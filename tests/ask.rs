@@ -472,3 +472,140 @@ echo '{"session_id": "session-7", "steps": []}' > "$export""#,
     assert_eq!(a.recorded("removed"), ["rm session-7 --force"]);
     assert_eq!(read_json(&a.run.join("asks/1.json"))["agent"], "devin");
 }
+
+#[test]
+fn a_review_stopped_before_it_wrote_run_json_is_asked_about_on_the_configs_review_agent() {
+    let a = Ask::new();
+    let stopped = a.run.parent().unwrap().join("20310727T020000Z-12");
+    let name = stopped.file_name().unwrap().to_str().unwrap().to_string();
+    // While whooper review fetches, the run directory has neither run.json nor failure.txt.
+    fs::create_dir_all(&stopped).unwrap();
+    let fetching = a.ask(&[&name, "Why did this review fail?"]);
+    assert_eq!(fetching.status.code(), Some(1));
+    assert!(
+        text(&fetching).2.contains(&format!("no run {name}")),
+        "{}",
+        text(&fetching).2
+    );
+    // The fetch failed, so whooper review saved why before it wrote run.json, and no agent ran. The
+    // agent the config's [jobs] review names answers: Devin, whose fake writes the answer.
+    fs::write(
+        stopped.join("failure.txt"),
+        "the review stopped at an unexpected error; see whooper review's error output\n",
+    )
+    .unwrap();
+    let config = fs::read_to_string(&a.w.config).unwrap();
+    fs::write(
+        &a.w.config,
+        config.replace("review = \"claude\"", "review = \"devin\""),
+    )
+    .unwrap();
+    a.w.fake(
+        "devin",
+        r#"fakes="${0%/*}"
+if [ "$1" = rm ]; then exit 0; fi
+while [ $# -gt 1 ]; do case "$1" in --export) export="$2" ;; esac; shift; done
+cp "$fakes/answer" answer.md
+echo '{"session_id": "s", "steps": []}' > "$export""#,
+    );
+    fs::write(
+        a.w.fakes.join("answer"),
+        "The fetch failed before the review started.",
+    )
+    .unwrap();
+    let out = a.ask(&[&name, "Why did this review fail?"]);
+    assert_eq!(
+        (out.status.code(), text(&out).1),
+        (
+            Some(0),
+            "The fetch failed before the review started.\n".into()
+        ),
+        "{}",
+        text(&out).2
+    );
+    assert_eq!(read_json(&stopped.join("asks/1.json"))["agent"], "devin");
+    let prompt = fs::read_to_string(stopped.join("asks/1.prompt.md")).unwrap();
+    let listed: Vec<&str> = prompt
+        .lines()
+        .filter(|l| l.starts_with(&format!("- {}/", stopped.display())))
+        .collect();
+    assert!(
+        listed[0].starts_with(&format!("- {}: ", stopped.join("failure.txt").display())),
+        "{listed:?}"
+    );
+    // A run.json left empty or cut short records no agent either, and the prompt leaves it out.
+    fs::write(a.w.fakes.join("answer"), "The skills could not be hashed.").unwrap();
+    for (n, run_json) in [(2, ""), (3, r#"{"repo": "example-org/exa"#)] {
+        fs::write(stopped.join("run.json"), run_json).unwrap();
+        let out = a.ask(&[&name, "Why did this review fail?"]);
+        assert_eq!(
+            (out.status.code(), text(&out).1),
+            (Some(0), "The skills could not be hashed.\n".into()),
+            "{}",
+            text(&out).2
+        );
+        assert_eq!(
+            read_json(&stopped.join(format!("asks/{n}.json")))["agent"],
+            "devin"
+        );
+        let prompt = fs::read_to_string(stopped.join(format!("asks/{n}.prompt.md"))).unwrap();
+        assert!(!prompt.contains(&format!("{}: ", stopped.join("run.json").display())));
+    }
+}
+
+#[test]
+fn a_finding_without_its_title_path_or_line_is_named_by_the_fields_it_has() {
+    // whooper review leaves findings.json as the run wrote it when it stops the review before its
+    // schema check, such as at the time limit, so a finding can lack any field but its ID.
+    let a = Ask::new();
+    let cases = [
+        (
+            json!({"id": "1", "title": "Bad JSON now returns 500"}),
+            "finding 1, Bad JSON now returns 500",
+        ),
+        (json!({"id": "1"}), "finding 1"),
+        (
+            json!({"id": "1", "path": "api/orders.go", "line": 88}),
+            "finding 1 (api/orders.go:88)",
+        ),
+        (
+            json!({"id": "1", "path": "api/orders.go"}),
+            "finding 1 (api/orders.go)",
+        ),
+        // A line number without its file points nowhere.
+        (
+            json!({"id": "1", "title": "Bad JSON now returns 500", "line": 88}),
+            "finding 1, Bad JSON now returns 500",
+        ),
+    ];
+    for (n, (finding, named)) in cases.into_iter().enumerate() {
+        fs::write(
+            a.run.join("findings.json"),
+            json!({"findings": [finding]}).to_string(),
+        )
+        .unwrap();
+        let out = a.ask(&[RUN_ID, QUESTION, "--finding", "1"]);
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out).2);
+        let prompt = a.prompt(n + 1);
+        assert!(
+            prompt.contains(&format!("The question is about {named}, in findings.json.")),
+            "{named}: {prompt}"
+        );
+    }
+}
+
+#[test]
+fn the_prompt_names_waiting_json_for_a_review_that_waits() {
+    let a = Ask::new();
+    fs::write(
+        a.run.join("waiting.json"),
+        json!({"id": "docker_unreachable"}).to_string(),
+    )
+    .unwrap();
+    let out = a.ask(&[RUN_ID, "Why does this review wait?"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out).2);
+    assert!(
+        a.prompt(1)
+            .contains(&format!("{}: ", a.run.join("waiting.json").display()))
+    );
+}
