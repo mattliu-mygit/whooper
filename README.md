@@ -155,6 +155,20 @@ Command-K. The format 1 fields, which the schema allows beside format 2's, stay 
 reads format 2 alone; whooper-status's header lists each field of both.
 
 ```sh
+bin/whooper reviews --since 2031-07-30   # every review since then, and each older one that waits on you
+```
+
+whooper-reviews lists what [Whooper's page](#whoopers-page) shows, with none left out: each review
+run that started since `--since`, a time with its offset such as `2031-07-30T00:00:00-07:00` or a date,
+which starts at midnight here, or every run without it, newest first; then each PR's newest review
+that started earlier and still waits on you, so a short window never hides one. Each review has the
+fields whooper-status gives it and `item`, its status format 2 item while it is its PR's newest run
+and you did not remove it, else null. For example, with `--since` this morning, a review of #12 that
+ended yesterday with a finding and still waits on you is listed after today's, in group `look`, while
+yesterday's skipped review of #13 is not. It prints `since` as it read it, in local time. It reads
+files only, as whooper-status does. Prompting Time runs it as the manifest's `reviews` action.
+
+```sh
 bin/whooper show <run-id>   # one review in full, for its review screen
 ```
 
@@ -352,6 +366,8 @@ meanwhile. For example, after you skip the review of #12 at head `abc1234`, the 
 skipped review that finished can still be submitted. It refuses a run ID that names no run
 directory. Prompting Time runs it as the manifest's `skip` action, adding the run ID, and `--undo`
 after it to undo; a review's row menu there adds `--item` before the run ID, which works too.
+`--item` given more than once skips each review, as [Act on several reviews](#act-on-several-reviews)
+says.
 
 ## Remove a review
 
@@ -376,7 +392,8 @@ took it off, so the next round reviews it again.
 
 It refuses a run ID that names no run directory and a review that is still running. Prompting Time
 runs it as the manifest's `remove` action, adding the run ID, and `--undo` after it to undo; a
-review's row menu there adds `--item` before the run ID, which works too.
+review's row menu there adds `--item` before the run ID, which works too. `--item` given more than
+once removes each review ([Act on several reviews](#act-on-several-reviews)).
 
 ## Ask about a review
 
@@ -426,6 +443,24 @@ retried, which no longer needs you. It unmarks a run you removed ([Remove a revi
 whooper-retry refuses a run ID that names no run directory, a review that is still running, and a run
 whose `run.json` it cannot read, since only that file names the PR's repo. Prompting Time runs it as
 the manifest's `retry` action, adding the run ID; a review's row menu there adds `--item` before it.
+`--item` given more than once queues each review ([Act on several reviews](#act-on-several-reviews)).
+
+## Act on several reviews
+
+`bin/whooper skip`, `remove`, and `retry` take `--item <run-id>` more than once, with `--undo` for
+skip and remove, and act on each run in turn, by each one's own rules: remove still refuses a review
+that is still running, and retry reads each PR's head with gh. Each run named twice counts once. One
+run prints its line, as the run ID alone does; several print JSON, each run's line as `result` or why
+it refused as `error`, and exit 0, since the results say which refused:
+
+```json
+{"format": 1, "results": [
+  {"item": "20310727T010246Z-12", "result": "marked 20310727T010246Z-12 (example-org/example-repo#12) as removed; its files stay, and bin/whooper remove 20310727T010246Z-12 --undo unmarks it"},
+  {"item": "20310727T020000Z-14", "error": "whooper-remove: the review is still running; remove it once it ends"}
+]}
+```
+
+Whooper's page acts on the reviews you select this way, with one call for all of them.
 
 ## Whooper in Prompting Time
 
