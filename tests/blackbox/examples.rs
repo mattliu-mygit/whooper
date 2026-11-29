@@ -401,16 +401,18 @@ fn the_examples_step_stops_at_its_time_limit_and_leaves_no_test_running() {
     );
     let run = prices_run(&w);
     let started = Instant::now();
+    // 8 seconds leaves time to build and start the test on a busy Mac: it takes about 2 with the whole
+    // suite running, and 3 with every core busy besides.
     let result = examples(
         &w,
         &run,
         Some(request(&[("Clamp", 9)], &[("Clamp", "Clamp(50)")]).to_string()),
         Some(&test),
-        Some(15.0),
+        Some(8.0),
         &[],
     )
     .unwrap();
-    assert!(started.elapsed() < Duration::from_secs(30));
+    assert!(started.elapsed() < Duration::from_secs(23));
     assert_eq!(
         result["rows"],
         json!([row(
@@ -420,7 +422,7 @@ fn the_examples_step_stops_at_its_time_limit_and_leaves_no_test_running() {
             None,
             "error",
             "not_compared",
-            Some("The test ran past Whooper's 15-second limit at the PR head.")
+            Some("The test ran past Whooper's 8-second limit at the PR head.")
         )])
     );
     let pid: i32 = fs::read_to_string(&pid).unwrap().trim().parse().unwrap();

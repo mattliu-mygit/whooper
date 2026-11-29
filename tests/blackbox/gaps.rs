@@ -237,11 +237,13 @@ fn the_go_tests_stop_at_the_steps_time_limit_and_leave_no_test_running() {
         .replace("\t\"testing\"", "\t\"os\"\n\t\"strconv\"\n\t\"testing\"");
     let run = w.run_dir(GAPS, &over(&gaps_pr(), &[("calc/calc_test.go", &tests)]));
     let started = Instant::now();
-    let gaps = gaps(&w, &run, Some(20.0), &[]).unwrap();
-    assert!(started.elapsed() < Duration::from_secs(35));
+    // 15 seconds leaves time to build and start the test on a busy Mac: it takes about 4 with the
+    // whole suite running, and 8 with every core busy besides.
+    let gaps = gaps(&w, &run, Some(15.0), &[]).unwrap();
+    assert!(started.elapsed() < Duration::from_secs(30));
     assert_eq!(
         pick(&gaps, &["measured", "reason", "lines"]),
-        json!({"measured": false, "reason": "The tests ran past Whooper's 20-second limit.", "lines": []})
+        json!({"measured": false, "reason": "The tests ran past Whooper's 15-second limit.", "lines": []})
     );
     assert_stopped(&pid);
 }
@@ -557,14 +559,16 @@ fn the_tests_of_a_package_stop_at_the_steps_time_limit_and_the_go_lines_stay_mea
     );
     let run = w.run_dir(&base, &head);
     install_vitest(&run.join("head/web"), &modules);
-    let gaps = gaps(&w, &run, Some(30.0), &[]).unwrap();
+    // 15 seconds leaves time for the Go tests and Vitest's start on a busy Mac: they take about 4 with
+    // the whole suite running, and 8 with every core busy besides.
+    let gaps = gaps(&w, &run, Some(15.0), &[]).unwrap();
     assert_eq!(
         pick(&gaps, &["measured", "lines"]),
         json!({"measured": true, "lines": [{"path": "calc/calc.go", "line": 7, "status": "not_run"}]})
     );
     assert_eq!(
         gaps["limits"].as_array().unwrap().last().unwrap(),
-        "Whooper did not measure 1 changed file in web, since its tests ran past Whooper's 30-second limit: web/src/calc.ts."
+        "Whooper did not measure 1 changed file in web, since its tests ran past Whooper's 15-second limit: web/src/calc.ts."
     );
     assert_stopped(&pid);
 }
