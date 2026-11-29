@@ -400,6 +400,10 @@ fn the_examples_step_stops_at_its_time_limit_and_leaves_no_test_running() {
         pid.display()
     );
     let run = prices_run(&w);
+    // The limit kills go test before it deletes its build folder in TMPDIR, which a review makes the
+    // run's tmp/ and deletes when it ends. Here the folder goes with the test's.
+    let tmp = run.join("tmp");
+    fs::create_dir(&tmp).unwrap();
     let started = Instant::now();
     // 8 seconds leaves time to build and start the test on a busy Mac: it takes about 2 with the whole
     // suite running, and 3 with every core busy besides.
@@ -409,7 +413,7 @@ fn the_examples_step_stops_at_its_time_limit_and_leaves_no_test_running() {
         Some(request(&[("Clamp", 9)], &[("Clamp", "Clamp(50)")]).to_string()),
         Some(&test),
         Some(8.0),
-        &[],
+        &[("TMPDIR", tmp.to_str().unwrap())],
     )
     .unwrap();
     assert!(started.elapsed() < Duration::from_secs(23));

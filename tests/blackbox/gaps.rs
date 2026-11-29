@@ -236,10 +236,14 @@ fn the_go_tests_stop_at_the_steps_time_limit_and_leave_no_test_running() {
     let tests = gaps_tests(&go_waits(&pid))
         .replace("\t\"testing\"", "\t\"os\"\n\t\"strconv\"\n\t\"testing\"");
     let run = w.run_dir(GAPS, &over(&gaps_pr(), &[("calc/calc_test.go", &tests)]));
+    // The limit kills go test before it deletes its build folder in TMPDIR, which a review makes the
+    // run's tmp/ and deletes when it ends. Here the folder goes with the test's.
+    let tmp = run.join("tmp");
+    fs::create_dir(&tmp).unwrap();
     let started = Instant::now();
     // 15 seconds leaves time to build and start the test on a busy Mac: it takes about 4 with the
     // whole suite running, and 8 with every core busy besides.
-    let gaps = gaps(&w, &run, Some(15.0), &[]).unwrap();
+    let gaps = gaps(&w, &run, Some(15.0), &[("TMPDIR", tmp.to_str().unwrap())]).unwrap();
     assert!(started.elapsed() < Duration::from_secs(30));
     assert_eq!(
         pick(&gaps, &["measured", "reason", "lines"]),
