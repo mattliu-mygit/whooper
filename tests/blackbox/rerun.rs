@@ -1,4 +1,4 @@
-//! Black-box tests of whooper retry and remove, and of select after them, on review runs of
+//! Black-box tests of whooper rerun and remove, and of select after them, on review runs of
 //! example-org/example-repo#12 and #13. gh is a fake that reports PR 12's head from the file head.
 
 use std::fs;
@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 const RUN_ID: &str = "20310727T010246Z-12";
 
-struct Retry {
+struct Rerun {
     w: Whooper,
     run: PathBuf,
     work: Value,
@@ -22,8 +22,8 @@ fn failed() -> Value {
     json!({"status": "failed", "failures": 3, "started_at": "2031-07-27T01:02:46+00:00"})
 }
 
-impl Retry {
-    fn new() -> Retry {
+impl Rerun {
+    fn new() -> Rerun {
         let w = Whooper::new();
         w.fake(
             "gh",
@@ -50,7 +50,7 @@ esac"#,
         asked_again["slack"]["ts"] = json!("1943198437.000200");
         asked_again["slack"]["permalink"] =
             json!("https://example.slack.com/archives/C0000000001/p1943198437000200");
-        let r = Retry {
+        let r = Rerun {
             w,
             run,
             work,
@@ -95,8 +95,8 @@ esac"#,
         .unwrap();
     }
 
-    fn retry(&self, args: &[&str]) -> Output {
-        let mut all = vec!["retry"];
+    fn rerun(&self, args: &[&str]) -> Output {
+        let mut all = vec!["rerun"];
         all.extend(args);
         self.w.run(&all)
     }
@@ -153,16 +153,16 @@ const QUEUED: &str = "queued another review of example-org/example-repo#12 at h1
 
 #[test]
 fn a_review_that_failed_three_times_is_reviewed_again_in_the_next_round() {
-    let r = Retry::new();
+    let r = Rerun::new();
     assert_eq!(r.select(), Vec::<Value>::new());
-    let result = r.retry(&[RUN_ID]);
+    let result = r.rerun(&[RUN_ID]);
     assert_eq!(
         (result.status.code(), text(&result).1),
         (Some(0), QUEUED.into())
     );
-    let mut retry = failed();
-    retry["status"] = json!("retry");
-    assert_eq!(read_json(&r.record("h1")), retry);
+    let mut queued = failed();
+    queued["status"] = json!("retry");
+    assert_eq!(read_json(&r.record("h1")), queued);
     // The poll lists the PR, so the round reviews the poll's item, and the list's item is done.
     assert_eq!(r.select(), std::slice::from_ref(&r.work));
     assert!(
@@ -174,9 +174,9 @@ fn a_review_that_failed_three_times_is_reviewed_again_in_the_next_round() {
 }
 
 #[test]
-fn a_rows_menu_retries_a_review_with_item() {
-    let r = Retry::new();
-    let result = r.retry(&["--item", RUN_ID]);
+fn a_rows_menu_reruns_a_review_with_item() {
+    let r = Rerun::new();
+    let result = r.rerun(&["--item", RUN_ID]);
     assert_eq!(
         (result.status.code(), text(&result).1),
         (Some(0), QUEUED.into())
@@ -185,8 +185,30 @@ fn a_rows_menu_retries_a_review_with_item() {
 }
 
 #[test]
+fn retry_the_old_name_of_rerun_still_queues_a_review() {
+    let r = Rerun::new();
+    let result = r.w.run(&["retry", "--item", RUN_ID]);
+    assert_eq!(
+        (result.status.code(), text(&result).1),
+        (Some(0), QUEUED.into())
+    );
+    assert_eq!(read_json(&r.record("h1"))["status"], "retry");
+    for args in [vec!["retry"], vec!["retry", "--undo"]] {
+        assert_eq!(
+            text(&r.w.run(&args)),
+            (
+                Some(1),
+                String::new(),
+                "usage: whooper rerun (<run-id> | --item <run-id>...)\n".into()
+            ),
+            "{args:?}"
+        );
+    }
+}
+
+#[test]
 fn a_review_that_left_its_record_running_is_reviewed_again_once_no_live_review_holds_its_lock() {
-    let r = Retry::new();
+    let r = Rerun::new();
     let mut running = failed();
     running["status"] = json!("running");
     running["failures"] = json!(1);
@@ -208,8 +230,8 @@ fn a_review_that_left_its_record_running_is_reviewed_again_once_no_live_review_h
 }
 
 #[test]
-fn a_retry_reviews_the_head_the_pr_has_now_whatever_brought_it_in() {
-    let r = Retry::new();
+fn a_rerun_reviews_the_head_the_pr_has_now_whatever_brought_it_in() {
+    let r = Rerun::new();
     let mut work = r.work.clone();
     work["source"] = json!("slack_ask");
     work["slack"] = r.ask["slack"].clone();
@@ -222,10 +244,10 @@ fn a_retry_reviews_the_head_the_pr_has_now_whatever_brought_it_in() {
     );
     r.poll(vec![]);
     assert_eq!(r.select(), Vec::<Value>::new());
-    assert_eq!(r.retry(&[RUN_ID]).status.code(), Some(0));
+    assert_eq!(r.rerun(&[RUN_ID]).status.code(), Some(0));
     assert_eq!(r.select(), [work.clone()]);
     fs::write(r.w.fakes.join("head"), "h2\n").unwrap();
-    let result = r.retry(&[RUN_ID]);
+    let result = r.rerun(&[RUN_ID]);
     assert_eq!(result.status.code(), Some(0));
     assert!(
         text(&result)
@@ -239,8 +261,8 @@ fn a_retry_reviews_the_head_the_pr_has_now_whatever_brought_it_in() {
 }
 
 #[test]
-fn retry_refuses_an_unknown_run_a_review_still_running_and_a_run_without_run_json() {
-    let r = Retry::new();
+fn rerun_refuses_an_unknown_run_a_review_still_running_and_a_run_without_run_json() {
+    let r = Rerun::new();
     let runs = r.w.state.join("runs");
     for bad in [
         "20310101T000000Z-1".to_string(),
@@ -248,11 +270,11 @@ fn retry_refuses_an_unknown_run_a_review_still_running_and_a_run_without_run_jso
         format!("../runs/{RUN_ID}"),
     ] {
         assert_eq!(
-            text(&r.retry(&[&bad])),
+            text(&r.rerun(&[&bad])),
             (
                 Some(1),
                 String::new(),
-                format!("whooper-retry: no run {bad} in {}\n", runs.display())
+                format!("whooper-rerun: no run {bad} in {}\n", runs.display())
             )
         );
     }
@@ -261,11 +283,11 @@ fn retry_refuses_an_unknown_run_a_review_still_running_and_a_run_without_run_jso
     r.w.hold(&lock, holder.id());
     fs::write(lock.join("run_id"), format!("{RUN_ID}\n")).unwrap();
     assert_eq!(
-        text(&r.retry(&[RUN_ID])),
+        text(&r.rerun(&[RUN_ID])),
         (
             Some(1),
             String::new(),
-            "whooper-retry: the review is still running; retry it once it ends\n".into()
+            "whooper-rerun: the review is still running; rerun it once it ends\n".into()
         )
     );
     holder.kill().unwrap();
@@ -278,12 +300,12 @@ fn retry_refuses_an_unknown_run_a_review_still_running_and_a_run_without_run_jso
     )
     .unwrap();
     assert_eq!(
-        text(&r.retry(&["20310727T000000Z-13"])),
+        text(&r.rerun(&["20310727T000000Z-13"])),
         (
             Some(1),
             String::new(),
             format!(
-                "whooper-retry: cannot read {}/run.json, which names the PR to review again\n",
+                "whooper-rerun: cannot read {}/run.json, which names the PR to review again\n",
                 stopped.display()
             )
         )
@@ -297,11 +319,11 @@ fn retry_refuses_an_unknown_run_a_review_still_running_and_a_run_without_run_jso
         vec![RUN_ID, "--item"],
     ] {
         assert_eq!(
-            text(&r.retry(&args)),
+            text(&r.rerun(&args)),
             (
                 Some(1),
                 String::new(),
-                "usage: whooper retry (<run-id> | --item <run-id>...)\n".into()
+                "usage: whooper rerun (<run-id> | --item <run-id>...)\n".into()
             ),
             "{args:?}"
         );
@@ -312,7 +334,7 @@ fn retry_refuses_an_unknown_run_a_review_still_running_and_a_run_without_run_jso
 
 #[test]
 fn a_removed_review_that_failed_or_waits_is_not_reviewed_again_until_a_new_request_for_its_pr() {
-    let r = Retry::new();
+    let r = Rerun::new();
     let mut once = failed();
     once["failures"] = json!(1);
     r.write_record("h1", &once);
@@ -339,10 +361,10 @@ fn a_removed_review_that_failed_or_waits_is_not_reviewed_again_until_a_new_reque
 }
 
 #[test]
-fn retrying_a_removed_review_unmarks_it() {
-    let r = Retry::new();
+fn rerunning_a_removed_review_unmarks_it() {
+    let r = Rerun::new();
     assert_eq!(r.remove(&[RUN_ID]).status.code(), Some(0));
-    let result = r.retry(&[RUN_ID]);
+    let result = r.rerun(&[RUN_ID]);
     assert_eq!(
         (result.status.code(), text(&result).1),
         (
@@ -356,7 +378,7 @@ fn retrying_a_removed_review_unmarks_it() {
 
 #[test]
 fn undoing_the_removal_of_a_review_that_waits_puts_it_back_on_the_recheck_list() {
-    let r = Retry::new();
+    let r = Rerun::new();
     r.poll(vec![]);
     let id = "20310727T030000Z-13";
     r.wait(&r.ask, id);
@@ -380,14 +402,14 @@ fn undoing_the_removal_of_a_review_that_waits_puts_it_back_on_the_recheck_list()
 }
 
 #[test]
-fn retry_queues_each_item_given_and_reports_what_gh_said_for_one_it_could_not_read() {
-    let r = Retry::new();
+fn rerun_queues_each_item_given_and_reports_what_gh_said_for_one_it_could_not_read() {
+    let r = Rerun::new();
     let other = r.w.state.join("runs/20310727T000000Z-13");
     fs::create_dir_all(&other).unwrap();
     let mut ran = r.ask.clone();
     ran["run_id"] = json!("20310727T000000Z-13");
     fs::write(other.join("run.json"), ran.to_string()).unwrap();
-    let out = r.retry(&["--item", RUN_ID, "--item", "20310727T000000Z-13"]);
+    let out = r.rerun(&["--item", RUN_ID, "--item", "20310727T000000Z-13"]);
     assert_eq!(out.status.code(), Some(0));
     let printed: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(
@@ -405,7 +427,7 @@ fn retry_queues_each_item_given_and_reports_what_gh_said_for_one_it_could_not_re
     );
     // One run fails with gh's words, as before.
     assert_eq!(
-        text(&r.retry(&["20310727T000000Z-13"])),
+        text(&r.rerun(&["20310727T000000Z-13"])),
         (
             Some(1),
             String::new(),

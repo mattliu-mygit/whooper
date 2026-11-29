@@ -43,7 +43,7 @@ export interface FakeHostOptions {
   status?: Partial<WhooperStatus>;
   /** What whooper-settings get prints, in place of the fixture's settings. */
   settings?: Record<string, unknown>;
-  /** The error a call of action with args fails with instead of running, as whooper-retry's when gh
+  /** The error a call of action with args fails with instead of running, as whooper-rerun's when gh
    * can't reach GitHub; null runs it. For skip, remove, and retry it is asked for each run, with the
    * run ID first, as for a call that names one run. */
   refuse?: (action: string, args: string[]) => string | null;
@@ -374,7 +374,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       case "remove":
         return mark(removed, "whooper-remove", "removed", runId, ...flags);
       default: {
-        const r = runOf(runId, "whooper-retry");
+        const r = runOf(runId, "whooper-rerun");
         removed.delete(runId);
         changed([`rechecks/${r.repo.replace("/", "-")}-${r.pr}.json`]);
         return `queued another review of ${r.repo}#${r.pr} at ${r.head_sha} for the next round; bin/whooper-round runs that round now`;

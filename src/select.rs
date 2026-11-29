@@ -54,7 +54,7 @@ pub struct Selection {
 /// An item is dropped when the config's [repos] has no table for its repo, or its record is done, has
 /// failed MAX_FAILURES times, or is running while a live whooper review holds the PR's lock. A record
 /// that says running while none does is that of a review that ended without writing how, as after a
-/// SIGKILL: it becomes failed, with one more failure. A record that says retry, which whooper retry
+/// SIGKILL: it becomes failed, with one more failure. A record that says retry, which whooper rerun
 /// writes, lets its item through whatever earlier reviews did, and the daily limit does not hold it.
 ///
 /// While the newest run of the PR is marked removed, an item that asks for the same review again is
@@ -544,7 +544,7 @@ mod tests {
                 vec![merged.clone(), closed]
             )
         );
-        // Not even a retry reviews a merged PR.
+        // Not even a rerun reviews a merged PR.
         state.record_in(
             "example-org-example-repo-13",
             "head3.first_review.json",
@@ -661,7 +661,7 @@ mod tests {
     }
 
     #[test]
-    fn a_retry_is_work_whatever_earlier_reviews_at_its_head_did() {
+    fn a_rerun_is_work_whatever_earlier_reviews_at_its_head_did() {
         let state = State::new();
         for head in ["head0", "head1", "head2"] {
             state.record(&format!("{head}.first_review.json"), "stale", 0);
@@ -723,7 +723,7 @@ mod tests {
                 vec![listed.clone()]
             )
         );
-        // whooper retry marks the record at the head retry: the user asked for the review.
+        // whooper rerun marks the record at the head retry: the user asked for the review.
         state.record("head3.first_review.json", "retry", 1);
         let only = |s: &State| got(s.select(std::slice::from_ref(&standing), &[]));
         assert_eq!(only(&state), (vec![standing.clone()], vec![], vec![]));

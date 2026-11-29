@@ -14,9 +14,9 @@ export function versionLabel(review: StatusReview, number: number): string {
 /**
  * The open review's header, which Prompting Time drew itself before page protocol 2: its version and
  * the commit it reviewed, the PR's other versions (an earlier one only shows, since only the newest
- * can be submitted), Skip with Undo, which also stops a review that runs, Remove, Rerun review (Retry
- * review after a failure), and banners for a removed review, an earlier version, and new commits since
- * the review. Each button runs the manifest's action for the run, and a refusal shows under the bar.
+ * can be submitted), Skip with Undo, which also stops a review that runs, Remove, Rerun review, and
+ * banners for a removed review, an earlier version, and new commits since the review. Each button
+ * runs the manifest's action for the run, and a refusal shows under the bar.
  * The store disables the buttons while one runs and briefly after (PageStore.held).
  * It reads the review as whooper-status lists it, so it shows nothing until the status arrives or for
  * a review older than the 30 days whooper-status lists. For a review with an overview, `modes` adds
@@ -66,7 +66,7 @@ export function ReviewHeader(props: {
         const running = () => review().outcome === "running";
         const problem = () => review().outcome === "failed" || review().outcome === "waiting";
         const removed = () => !earlier() && review().removed_by_user;
-        // whooper-retry reads the PR from run.json, which a review stopped before it wrote one lacks.
+        // whooper-rerun reads the PR from run.json, which a review stopped before it wrote one lacks.
         const canRerun = () => !earlier() && !running() && review().repo !== null;
         // whooper-skip stops a review that runs, and Whooper starts no new review of the PR until Undo.
         const canSkip = () => !earlier() && !removed() && review().submitted === null;
@@ -124,7 +124,7 @@ export function ReviewHeader(props: {
               </Show>
               <Show when={canRerun()}>
                 <Button variant={problem() || newCommits() ? "primary" : "plain"} disabled={store.held()} onClick={rerun}>
-                  {problem() ? "Retry review" : "Rerun review"}
+                  Rerun review
                 </Button>
               </Show>
               <Show when={props.modes}>

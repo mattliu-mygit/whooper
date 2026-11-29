@@ -182,22 +182,20 @@ describe("acting on many selected reviews at once", () => {
     expect(host.calls("remove")).toHaveLength(2);
   });
 
-  it("retries the reviews it fits with one call, says which failed and why, and leaves a running review alone and selected", async () => {
+  it("reruns the reviews it fits with one call, says which failed and why, and leaves a running review alone and selected", async () => {
     const running = review(90, at(27, 11, 30), { outcome: "running", ended_at: null, needs_you: false, verdict: null }, { group: "reviewing", dot: "running", actions: ["skip"], detail: "widgets#90 · @alex · reviewing since 11:30 AM" });
     const host = renderWithFakeHost({
       openOnReady: "/",
       status: statusOf(...today(3), running),
-      refuse: (action, [run]) => (action === "retry" && run.endsWith("-2") ? "whooper-retry: gh can't reach GitHub" : null),
+      refuse: (action, [run]) => (action === "retry" && run.endsWith("-2") ? "whooper-rerun: gh can't reach GitHub" : null),
     });
     const reviews = await list();
     press("a", { metaKey: true });
     expect(bar()).toHaveTextContent("4 selected");
-    expect(within(bar()!).getAllByRole("button").map((b) => b.textContent)).toEqual(["Skip", "Remove from the list", "Retry", "Clear"]);
-    click(await enabled(() => within(bar()!).getByRole("button", { name: "Retry" })));
-    expect(await screen.findByRole("status")).toHaveTextContent(
-      "Queued another review of 2 pull requests. Left “Change number 90” alone: still running.",
-    );
-    expect(screen.getByRole("alert")).toHaveTextContent("“Change number 2”: whooper-retry: gh can't reach GitHub");
+    expect(within(bar()!).getAllByRole("button").map((b) => b.textContent)).toEqual(["Skip", "Remove from the list", "Rerun", "Clear"]);
+    click(await enabled(() => within(bar()!).getByRole("button", { name: "Rerun" })));
+    expect(await screen.findByRole("status")).toHaveTextContent("Queued 2 reruns. Left “Change number 90” alone: still running.");
+    expect(screen.getByRole("alert")).toHaveTextContent("“Change number 2”: whooper-rerun: gh can't reach GitHub");
     expect(host.calls("retry")).toHaveLength(1);
     expect(host.calls("retry")[0].filter((arg) => arg !== "--item")).toHaveLength(3);
     expect(bar()).toHaveTextContent("2 selected");

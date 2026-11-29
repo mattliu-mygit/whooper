@@ -43,7 +43,8 @@
 //   submit <run-id> [--approve-anyway] [--allow-mentions]
 //                              bin/whooper-submit, after Prompting Time's confirmation
 //   skip <run-id> [--undo], remove <run-id> [--undo], retry <run-id>
-//                              bin/whooper-skip, bin/whooper-remove, bin/whooper-retry; for several
+//                              bin/whooper-skip, bin/whooper-remove, bin/whooper-rerun (retry is
+//                              Rerun's action, under its name from before the rename); for several
 //                              reviews, --item <run-id> for each instead of the run ID, which prints
 //                              a BatchResults
 //   round                      bin/whooper-round: reviews the waiting PRs again now

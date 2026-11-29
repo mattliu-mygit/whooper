@@ -69,7 +69,10 @@ enum Command {
         since: Option<String>,
     },
     /// Queues another review of each run's PR for the next round.
-    Retry {
+    // retry, its old name, still works for scripts and for a Prompting Time that read the manifest
+    // before the rename.
+    #[command(alias = "retry")]
+    Rerun {
         #[arg(long = "item")]
         item: Vec<String>,
         run_id: Option<String>,
@@ -137,7 +140,7 @@ enum Command {
     },
 }
 
-/// The runs retry, skip, or remove acts on: the one run ID, or each --item once, in order.
+/// The runs rerun, skip, or remove acts on: the one run ID, or each --item once, in order.
 fn runs_of(mut items: Vec<String>, run_id: Option<String>, command: &str) -> Result<Vec<String>> {
     match run_id {
         Some(id) if items.is_empty() => Ok(vec![id]),
@@ -249,8 +252,8 @@ fn run(cli: Cli) -> Result<()> {
                     let since = since.as_deref().map(status::since_time).transpose()?;
                     println!("{}", fsx::pretty(&status::list_reviews(&state, since)?))
                 }
-                Command::Retry { item, run_id } => each(&runs_of(item, run_id, "retry")?, |run| {
-                    work::retry(&state, run)
+                Command::Rerun { item, run_id } => each(&runs_of(item, run_id, "rerun")?, |run| {
+                    work::rerun(&state, run)
                 })?,
                 Command::Skip { item, run_id, undo } => {
                     each(&runs_of(item, run_id, "skip")?, |run| {
@@ -286,7 +289,7 @@ fn usage(command: &str) -> Option<&'static str> {
             "whooper-submit: usage: whooper submit <run-id> [--print] [--allow-mentions] [--approve-anyway] [--expect <fingerprint>]"
         }
         "reviews" => "usage: whooper reviews [--since <time>]",
-        "retry" => "usage: whooper retry (<run-id> | --item <run-id>...)",
+        "rerun" | "retry" => "usage: whooper rerun (<run-id> | --item <run-id>...)",
         "skip" => "usage: whooper skip (<run-id> | --item <run-id>...) [--undo]",
         "remove" => "usage: whooper remove (<run-id> | --item <run-id>...) [--undo]",
         "settings" => "usage: whooper settings get | set <json>",

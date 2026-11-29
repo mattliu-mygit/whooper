@@ -15,7 +15,7 @@ pub fn head(repo: &str, pr: &str) -> Result<String> {
         .args(["api", &path, "--jq", ".head.sha"])
         .output()?;
     if !out.status.success() {
-        // gh's own words, such as an HTTP 401, which a batch of retries reports per run.
+        // gh's own words, such as an HTTP 401, which a batch of reruns reports per run.
         let said = String::from_utf8_lossy(&out.stderr).trim().to_string();
         let code = out.status.code().unwrap_or(1);
         return Err(crate::fsx::Exit::new(

@@ -1,5 +1,5 @@
 //! Review work: the PR records under prs/, the recheck list under rechecks/, and the commands that
-//! change what a run means: retry, skip, remove, and a review that waits.
+//! change what a run means: rerun, skip, remove, and a review that waits.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -119,16 +119,17 @@ fn named(run_id: &str, item: &Object) -> String {
     }
 }
 
-/// whooper-retry: queues another review of the run's PR at the head it has now: the work item at that
+/// whooper-rerun: queues another review of the run's PR at the head it has now: the work item at that
 /// head goes on the recheck list, and the record at that head says retry, which select lets through
-/// whatever earlier reviews did there. A removed run is unmarked.
-pub fn retry(state: &Path, run_id: &str) -> Result<String> {
-    let run = run_dir(state, run_id, "whooper-retry")?;
+/// whatever earlier reviews did there. Records keep the word retry from before the command became
+/// rerun, so a record an older Whooper wrote still counts. A removed run is unmarked.
+pub fn rerun(state: &Path, run_id: &str) -> Result<String> {
+    let run = run_dir(state, run_id, "whooper-rerun")?;
     let Some(item) = read_object(&run.join("run.json"))
         .filter(|i| i.contains_key("repo") && i.contains_key("pr"))
     else {
         fail!(
-            "whooper-retry: cannot read {}, which names the PR to review again",
+            "whooper-rerun: cannot read {}, which names the PR to review again",
             run.join("run.json").display()
         )
     };
@@ -136,7 +137,7 @@ pub fn retry(state: &Path, run_id: &str) -> Result<String> {
         str_of(&item, "repo").unwrap_or_default(),
         &item["pr"].to_string(),
     )?;
-    let run = run_to_change(state, run_id, "whooper-retry", "retry")?;
+    let run = run_to_change(state, run_id, "whooper-rerun", "rerun")?;
     let mut at_head = item.clone();
     at_head.insert("head_sha".into(), json!(head_now));
     write_record(state, &at_head, "retry")?;

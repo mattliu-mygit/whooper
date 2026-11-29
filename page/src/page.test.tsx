@@ -292,12 +292,12 @@ describe("Whooper's page with the fake host", () => {
     expect(screen.getByRole("button", { name: "Undo" })).toBeDisabled();
     expect(within(screen.getByRole("region", { name: "Submit review" })).getByRole("button", { name: "Submit review" })).toBeDisabled();
     // Prompting Time opens the next review under Needs you, since the skip moved this one to Done, and
-    // a second click meant for Skip must not retry it.
+    // a second click meant for Skip must not rerun it.
     host.open("/reviews/20310727T005510Z-109");
-    const retry = await screen.findByRole("button", { name: "Retry review" });
-    expect(retry).toBeDisabled();
-    fireEvent.click(retry);
-    await enabled(() => screen.getByRole("button", { name: "Retry review" }));
+    const rerun = await screen.findByRole("button", { name: "Rerun review" });
+    expect(rerun).toBeDisabled();
+    fireEvent.click(rerun);
+    await enabled(() => screen.getByRole("button", { name: "Rerun review" }));
     expect(host.calls("retry")).toEqual([]);
   });
 
@@ -312,7 +312,7 @@ describe("Whooper's page with the fake host", () => {
     expect(screen.queryByRole("button", { name: "Remove" })).not.toBeInTheDocument();
   });
 
-  it("shows a failed review: why it failed, earlier answers, Ask why, and Retry review", async () => {
+  it("shows a failed review: why it failed, earlier answers, Ask why, and Rerun review", async () => {
     const failed = "20310727T005510Z-109";
     const host = renderWithFakeHost({ openOnReady: `/reviews/${failed}` });
     expect(await screen.findByRole("heading", { name: "Review failed" })).toBeInTheDocument();
@@ -326,7 +326,7 @@ describe("Whooper's page with the fake host", () => {
     expect(await screen.findByText(/about: Did it run out of time\?/)).toBeInTheDocument();
     expect(host.calls("ask")).toEqual([[failed, "Did it run out of time?"]]);
 
-    fireEvent.click(await enabled(() => screen.getByRole("button", { name: "Retry review" })));
+    fireEvent.click(await enabled(() => screen.getByRole("button", { name: "Rerun review" })));
     const queued = await screen.findByRole("status");
     expect(queued).toHaveTextContent("queued another review of sample-org/gadgets#109");
     fireEvent.click(await enabled(() => within(queued).getByRole("button", { name: "Poll now" })));
