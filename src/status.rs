@@ -1,6 +1,7 @@
-//! What whooper-status and whooper-show print: the reviews of the last 30 days, the round history,
-//! what blocks every review, and one review in full, read from the state folder without calling
-//! GitHub, Slack, or a model.
+//! What whooper-status, whooper-reviews, and whooper-show print: the reviews of the last 30 days, the
+//! round history, and what blocks every review; every review since a time and each older one that
+//! waits on the user; and one review in full, read from the state folder without calling GitHub,
+//! Slack, or a model.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -333,27 +334,62 @@ fn pr_head(state: &Path, polled: &Heads, repo: &str, pr: i64) -> Value {
         .unwrap_or(Value::Null)
 }
 
-/// The review runs that started in the 30 days before now, newest first.
-pub fn read_reviews(state: &Path, now: Timestamp) -> Result<Vec<Object>> {
-    let schema = findings_schema()?;
-    let mut runs = Vec::new();
-    for run in fsx::entries(&state.join("runs")).into_iter().rev() {
-        if let Some((started, pr)) = parse_run_id(&fsx::name_of(&run))
-            && started >= now - jiff::SignedDuration::from_hours(24 * REVIEW_DAYS)
-            && run.is_dir()
-        {
-            runs.push((run, started, pr));
-        }
+/// A review run's folder under runs/, with the UTC start time and the PR number its ID names.
+struct RunFolder {
+    path: PathBuf,
+    started: Timestamp,
+    pr: i64,
+}
+
+/// The review run folders under runs/, newest first.
+fn run_folders(state: &Path) -> Vec<RunFolder> {
+    fsx::entries(&state.join("runs"))
+        .into_iter()
+        .rev()
+        .filter_map(|path| {
+            let (started, pr) = parse_run_id(&fsx::name_of(&path))?;
+            path.is_dir().then_some(RunFolder { path, started, pr })
+        })
+        .collect()
+}
+
+/// The PR a run reviews: the repo its run.json names, None without one, and the PR number of its ID.
+fn pr_of(run: &RunFolder) -> (Option<String>, i64) {
+    let item = read_object(&run.path.join("run.json"));
+    (
+        item.as_ref()
+            .and_then(|i| str_of(i, "repo"))
+            .map(String::from),
+        run.pr,
+    )
+}
+
+/// What reading the reviews of run folders needs besides the folders: the findings schema, the runs a
+/// live whooper-review still runs, and the heads Whooper polled.
+struct Reader<'a> {
+    state: &'a Path,
+    schema: Value,
+    running: HashMap<String, i64>,
+    polled: Heads,
+}
+
+impl<'a> Reader<'a> {
+    /// whooper-review takes the PR's lock before it makes the run folder, so the locks, read here after
+    /// run_folders listed the runs, name every listed run whose review still runs.
+    fn new(state: &'a Path) -> Result<Reader<'a>> {
+        Ok(Reader {
+            state,
+            schema: findings_schema()?,
+            running: running_runs(state),
+            polled: polled_heads(state),
+        })
     }
-    // whooper-review takes the PR's lock before it makes the run folder, so the locks, read after the
-    // runs are listed, name every listed run whose review still runs.
-    let running = running_runs(state);
-    let polled = polled_heads(state);
-    let mut reviews = Vec::new();
-    let mut newer: HashSet<(Option<String>, i64)> = HashSet::new();
-    for (run, started, pr) in runs {
-        let review = read_review(&run, &running, &schema);
-        let (title, author) = title_and_author(&run);
+
+    /// The review in run as whooper-status lists it; superseded says a newer run of its PR started,
+    /// after which it no longer needs the user.
+    fn record(&self, run: &RunFolder, superseded: bool) -> Object {
+        let review = read_review(&run.path, &self.running, &self.schema);
+        let (title, author) = title_and_author(&run.path);
         let repo = review
             .item
             .as_ref()
@@ -369,41 +405,117 @@ pub fn read_reviews(state: &Path, now: Timestamp) -> Result<Vec<Object>> {
         let ended = if review.outcome == "running" {
             None
         } else {
-            fsx::modified(&run.join("failure.txt"))
-                .or_else(|| fsx::modified(&run.join("findings.json")))
+            fsx::modified(&run.path.join("failure.txt"))
+                .or_else(|| fsx::modified(&run.path.join("findings.json")))
         };
         let f = review.findings.as_ref();
-        let key = (repo.clone(), pr);
-        let needs_you = !newer.contains(&key)
+        let pr = run.pr;
+        let needs_you = !superseded
             && !matches!(review.outcome, "running" | "waiting")
             && review.posted.is_none()
             && !review.skipped
             && !review.removed;
-        reviews.push(json!({
-            "run_id": fsx::name_of(&run),
+        json!({
+            "run_id": fsx::name_of(&run.path),
             "repo": repo,
             "pr": pr,
             "title": title,
             "author": author,
             "url": repo.as_ref().map(|r| format!("https://github.com/{r}/pull/{pr}")),
-            "started_at": local_time(started.as_second()),
+            "started_at": local_time(run.started.as_second()),
             "ended_at": ended,
             "outcome": review.outcome,
             "verdict": f.map(|f| f["approval"]["verdict"].clone()),
             "skipped": f.is_some_and(|f| f["status"] == "skipped"),
             "findings": f.map(|f| f["findings"].as_array().map_or(0, Vec::len)).unwrap_or(0),
             "safe_to_approve": review.safe,
-            "submitted": review.posted.as_ref().map(|s| json!({"event": s["request"]["event"], "at": fsx::modified(&run.join("submit.json"))})),
+            "submitted": review.posted.as_ref().map(|s| json!({"event": s["request"]["event"], "at": fsx::modified(&run.path.join("submit.json"))})),
             "needs_you": needs_you,
             "cause": review.cause,
             "head_sha": head,
-            "pr_head_sha": repo.as_ref().map(|r| pr_head(state, &polled, r, pr)).unwrap_or(Value::Null),
+            "pr_head_sha": repo.as_ref().map(|r| pr_head(self.state, &self.polled, r, pr)).unwrap_or(Value::Null),
             "skipped_by_user": review.skipped,
             "removed_by_user": review.removed,
-        }).as_object().cloned().unwrap());
-        newer.insert(key);
+        })
+        .as_object()
+        .cloned()
+        .unwrap()
     }
-    Ok(reviews)
+}
+
+/// The review runs that started at or after since, newest first.
+pub fn read_reviews(state: &Path, since: Timestamp) -> Result<Vec<Object>> {
+    let runs: Vec<RunFolder> = run_folders(state)
+        .into_iter()
+        .filter(|run| run.started >= since)
+        .collect();
+    let reader = Reader::new(state)?;
+    let mut newer = HashSet::new();
+    Ok(runs
+        .iter()
+        .map(|run| reader.record(run, !newer.insert(pr_of(run))))
+        .collect())
+}
+
+/// The groups of status format 2 whose reviews wait on the user: those prompting-time-plugin.json
+/// marks needs_you, which tests/blackbox/commands.rs pins.
+const NEEDS_YOU: [&str; 3] = ["ready", "look", "failed"];
+
+/// The time whooper-reviews' --since names: an ISO 8601 time with an offset or Z, or a date, which
+/// starts at midnight in the system's zone.
+pub fn since_time(text: &str) -> Result<Timestamp> {
+    if let Some(when) = fsx::parse_time(text) {
+        return Ok(when);
+    }
+    match text
+        .parse::<Date>()
+        .ok()
+        .and_then(|day| day.to_zoned(TimeZone::system()).ok())
+    {
+        Some(midnight) => Ok(midnight.timestamp()),
+        None => fail!(
+            "whooper-reviews: --since takes a time such as 2031-07-30T00:00:00-07:00 or a date such as 2031-07-30, not {text}"
+        ),
+    }
+}
+
+/// What whooper-reviews prints for Whooper's page: each review run that started at or after since,
+/// every run without since, newest first, then each PR's newest review that started before since and
+/// waits on the user, so that no window leaves one out. Each has the fields whooper-status gives its
+/// reviews and item, its status format 2 item while it is its PR's newest run and the user did not
+/// remove it, else null; unlike whooper-status, it lists them all. A run before since is read in full
+/// only when it is its PR's newest. It prints the whole window at once, about 1 KB a review, so
+/// Prompting Time's 8 MiB output limit holds about 8,000; page the output if a window nears that.
+pub fn list_reviews(state: &Path, since: Option<Timestamp>) -> Result<Value> {
+    let runs = run_folders(state);
+    let reader = Reader::new(state)?;
+    let now = fsx::now();
+    let mut newer = HashSet::new();
+    let mut listed = Vec::new();
+    for run in &runs {
+        let newest = newer.insert(pr_of(run));
+        let in_window = since.is_none_or(|s| run.started >= s);
+        if !in_window && !newest {
+            continue;
+        }
+        let mut review = reader.record(run, !newest);
+        let item = if newest {
+            review_group(&review).map(|group| review_item(&review, group, &now))
+        } else {
+            None
+        };
+        let waits = item
+            .as_ref()
+            .is_some_and(|i| NEEDS_YOU.iter().any(|g| i["group"] == *g));
+        if in_window || waits {
+            review.insert("item".into(), item.unwrap_or(Value::Null));
+            listed.push(Value::Object(review));
+        }
+    }
+    Ok(json!({
+        "since": since.map(|s| local_time(s.as_second())),
+        "reviews": listed,
+    }))
 }
 
 /// What stops every review: while the newest review that ended or waits stopped at a cause whose
@@ -769,7 +881,10 @@ pub fn read_status(state: &Path) -> Result<Value> {
             }
         }
     }
-    let reviews = read_reviews(state, now.timestamp())?;
+    let reviews = read_reviews(
+        state,
+        now.timestamp() - jiff::SignedDuration::from_hours(24 * REVIEW_DAYS),
+    )?;
     let local = |v: &Value| v.as_i64().map(local_time);
     let last_round = last.map(|mut l| {
         let started = local(&l["started_at"]);

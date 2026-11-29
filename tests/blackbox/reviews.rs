@@ -1303,7 +1303,7 @@ fn skip_refuses_an_unknown_run_and_signals_no_other_program() {
             (
                 Some(1),
                 String::new(),
-                "usage: whooper skip [--item] <run-id> [--undo]\n".into()
+                "usage: whooper skip (<run-id> | --item <run-id>...) [--undo]\n".into()
             ),
             "{all:?}"
         );
@@ -1407,7 +1407,7 @@ fn remove_refuses_an_unknown_run_and_a_review_still_running() {
             (
                 Some(1),
                 String::new(),
-                "usage: whooper remove [--item] <run-id> [--undo]\n".into()
+                "usage: whooper remove (<run-id> | --item <run-id>...) [--undo]\n".into()
             ),
             "{all:?}"
         );
@@ -1449,4 +1449,234 @@ fn show_refuses_an_unknown_run() {
             )
         );
     }
+}
+
+impl Reviews {
+    /// What whooper reviews prints given args, which must succeed.
+    fn listed(&self, args: &[&str]) -> Value {
+        let mut all = vec!["reviews"];
+        all.extend(args);
+        let out = self.command(&all);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice(&out.stdout).unwrap()
+    }
+}
+
+/// Each listed review's run ID and its item's group, or null when it has no item.
+fn listed_groups(listed: &Value) -> Vec<Value> {
+    listed["reviews"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| json!([r["run_id"], r["item"]["group"]]))
+        .collect()
+}
+
+#[test]
+fn reviews_lists_the_runs_since_a_time_and_each_older_review_that_still_waits_on_you() {
+    let r = Reviews::new();
+    // In the window, the day before now: PR 3's newest review and the one it replaced, and PR 4's,
+    // which the user removed.
+    let removed = r.run(HOUR, 4);
+    r.finish(&removed, "look_first", vec![], "");
+    let newest = r.run(2 * HOUR, 3);
+    r.finish(&newest, "look_first", vec![], "");
+    let replaced = r.run(3 * HOUR, 3);
+    r.finish(&replaced, "look_first", vec![], "");
+    // Before it: PR 1's review, which waits on the user; PR 2's, which the user skipped; and PR 5's
+    // newest, which waits, over an earlier one that would wait too had nothing replaced it.
+    let waits = r.run(26 * HOUR, 1);
+    r.finish(&waits, "look_first", vec![bug()], "");
+    let skipped = r.run(28 * HOUR, 2);
+    r.finish(&skipped, "look_first", vec![], "");
+    let waits_too = r.stopped(30 * HOUR, 5, "time_limit");
+    let older = r.run(40 * HOUR, 5);
+    r.finish(&older, "approve_once_ci_passes", vec![], "");
+    for (args, run) in [(["remove"], &removed), (["skip"], &skipped)] {
+        let out = r.command(&[args[0], &Reviews::name(run)]);
+        assert!(out.status.success());
+    }
+    let since = r.now - 24 * HOUR;
+    let listed = r.listed(&["--since", &local(since)]);
+    assert_eq!(listed["since"], local(since));
+    assert_eq!(
+        listed_groups(&listed),
+        [
+            json!([Reviews::name(&removed), null]),
+            json!([Reviews::name(&newest), "look"]),
+            json!([Reviews::name(&replaced), null]),
+            json!([Reviews::name(&waits), "look"]),
+            json!([Reviews::name(&waits_too), "failed"]),
+        ]
+    );
+    // Each review has the fields whooper status gives it, and its item is the one status lists.
+    let status = r.status();
+    let first = &listed["reviews"][1];
+    let mut fields = first.clone();
+    fields.as_object_mut().unwrap().remove("item");
+    let in_status = status["reviews"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["run_id"] == first["run_id"])
+        .unwrap();
+    assert_eq!(&fields, in_status);
+    let item = status["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["id"] == first["run_id"])
+        .unwrap();
+    assert_eq!(&first["item"], item);
+    // Without --since, every run: the skipped review is done, and replaced runs have no item.
+    let all = r.listed(&[]);
+    assert!(all["since"].is_null());
+    assert_eq!(
+        listed_groups(&all),
+        [
+            json!([Reviews::name(&removed), null]),
+            json!([Reviews::name(&newest), "look"]),
+            json!([Reviews::name(&replaced), null]),
+            json!([Reviews::name(&waits), "look"]),
+            json!([Reviews::name(&skipped), "done"]),
+            json!([Reviews::name(&waits_too), "failed"]),
+            json!([Reviews::name(&older), null]),
+        ]
+    );
+    // A date starts at midnight in the system's zone; a UTC time works as well as a local one.
+    let zone = TimeZone::get("America/Los_Angeles").unwrap();
+    let today = Timestamp::from_second(r.now)
+        .unwrap()
+        .to_zoned(zone.clone())
+        .date();
+    let midnight = today.to_zoned(zone).unwrap().timestamp().as_second();
+    let by_date = r.listed(&["--since", &today.to_string()]);
+    assert_eq!(by_date["since"], local(midnight));
+    let utc = Timestamp::from_second(since).unwrap().to_string();
+    assert_eq!(
+        listed_groups(&r.listed(&["--since", &utc])),
+        listed_groups(&listed)
+    );
+    for bad in ["yesterday", "2031-13-01"] {
+        assert_eq!(
+            text(&r.command(&["reviews", "--since", bad])),
+            (
+                Some(1),
+                String::new(),
+                format!(
+                    "whooper-reviews: --since takes a time such as 2031-07-30T00:00:00-07:00 or a date such as 2031-07-30, not {bad}\n"
+                )
+            )
+        );
+    }
+    assert_eq!(
+        text(&r.command(&["reviews", "--since"])),
+        (
+            Some(1),
+            String::new(),
+            "usage: whooper reviews [--since <time>]\n".into()
+        )
+    );
+}
+
+#[test]
+fn reviews_lists_every_review_of_the_window_where_status_stops_at_50() {
+    let r = Reviews::new();
+    for pr in 1..=60 {
+        let run = r.run(pr * MIN, pr);
+        r.finish(&run, "look_first", vec![], "");
+    }
+    let status = r.status();
+    assert_eq!(status["items"].as_array().unwrap().len(), 50);
+    assert_eq!(status["truncated"], true);
+    let listed = r.listed(&["--since", &local(r.now - 2 * HOUR)]);
+    let reviews = listed["reviews"].as_array().unwrap();
+    assert_eq!(reviews.len(), 60);
+    assert!(reviews.iter().all(|v| v["item"]["group"] == "look"));
+    // A window that holds only the newest 10 still lists the 50 older ones that wait on you.
+    let listed = r.listed(&["--since", &local(r.now - 10 * MIN - 30)]);
+    assert_eq!(listed["reviews"].as_array().unwrap().len(), 60);
+}
+
+#[test]
+fn skip_and_remove_act_on_each_item_given_and_report_each_run() {
+    let r = Reviews::new();
+    let first = r.run(HOUR, 12);
+    r.finish(&first, "look_first", vec![bug()], "");
+    let second = r.run(2 * HOUR, 13);
+    r.finish(&second, "look_first", vec![], "");
+    let running = r.run(5 * MIN, 14);
+    r.fetched(&running);
+    r.hold(&running, None);
+    let (a, b, c) = (
+        Reviews::name(&first),
+        Reviews::name(&second),
+        Reviews::name(&running),
+    );
+    let runs = r.w.state.join("runs");
+    let out = r.command(&[
+        "remove", "--item", &a, "--item", &b, "--item", &c, "--item", "../x", "--item", &a,
+    ]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let printed: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        printed,
+        json!({"format": 1, "results": [
+            {"item": a, "result": format!("marked {a} (example-org/example-repo#12) as removed; its files stay, and bin/whooper remove {a} --undo unmarks it")},
+            {"item": b, "result": format!("marked {b} (example-org/example-repo#13) as removed; its files stay, and bin/whooper remove {b} --undo unmarks it")},
+            {"item": c, "error": "whooper-remove: the review is still running; remove it once it ends"},
+            {"item": "../x", "error": format!("whooper-remove: no run ../x in {}", runs.display())},
+        ]})
+    );
+    assert!(first.join("removed-by-user").exists() && second.join("removed-by-user").exists());
+    assert!(!running.join("removed-by-user").exists());
+    // Undo in one call; one --item prints its line, as the run ID alone does.
+    let undone: Value =
+        serde_json::from_str(&r.w.ok(&["remove", "--undo", "--item", &a, "--item", &b])).unwrap();
+    assert_eq!(
+        undone["results"],
+        json!([
+            {"item": a, "result": format!("unmarked {a} (example-org/example-repo#12) as removed")},
+            {"item": b, "result": format!("unmarked {b} (example-org/example-repo#13) as removed")},
+        ])
+    );
+    assert_eq!(
+        text(&r.command(&["skip", "--item", &a])),
+        (
+            Some(0),
+            format!(
+                "marked {a} (example-org/example-repo#12) as skipped, without submitting it; Whooper starts no other review of the PR until bin/whooper skip {a} --undo unmarks it\n"
+            ),
+            String::new()
+        )
+    );
+    let skipped: Value =
+        serde_json::from_str(&r.w.ok(&["skip", "--undo", "--item", &a, "--item", &b])).unwrap();
+    assert_eq!(
+        skipped["results"],
+        json!([
+            {"item": a, "result": format!("unmarked {a} (example-org/example-repo#12) as skipped")},
+            {"item": b, "result": format!("{b} (example-org/example-repo#13) is not marked as skipped")},
+        ])
+    );
+    // Even when every run refuses, the results say why, and the command succeeds.
+    let refused: Value =
+        serde_json::from_str(&r.w.ok(&["remove", "--item", &c, "--item", "../x"])).unwrap();
+    assert_eq!(refused["results"].as_array().unwrap().len(), 2);
+    assert!(
+        refused["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|v| v.get("error").is_some())
+    );
 }

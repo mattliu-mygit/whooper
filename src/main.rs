@@ -63,24 +63,29 @@ enum Command {
         #[arg(long)]
         expect: Option<String>,
     },
-    /// Queues another review of a run's PR for the next round.
+    /// Prints the reviews that started since a time, and each older one that still waits on you, as JSON.
+    Reviews {
+        #[arg(long)]
+        since: Option<String>,
+    },
+    /// Queues another review of each run's PR for the next round.
     Retry {
         #[arg(long = "item")]
-        item: Option<String>,
+        item: Vec<String>,
         run_id: Option<String>,
     },
-    /// Marks a review skipped, or with --undo unmarks it.
+    /// Marks reviews skipped, or with --undo unmarks them.
     Skip {
         #[arg(long = "item")]
-        item: Option<String>,
+        item: Vec<String>,
         run_id: Option<String>,
         #[arg(long)]
         undo: bool,
     },
-    /// Marks a review removed from the lists, or with --undo unmarks it.
+    /// Marks reviews removed from the lists, or with --undo unmarks them.
     Remove {
         #[arg(long = "item")]
-        item: Option<String>,
+        item: Vec<String>,
         run_id: Option<String>,
         #[arg(long)]
         undo: bool,
@@ -132,13 +137,43 @@ enum Command {
     },
 }
 
-fn run(cli: Cli) -> Result<()> {
-    let one = |item: Option<String>, run_id: Option<String>, usage: &str| -> Result<String> {
-        match (item, run_id) {
-            (Some(id), None) | (None, Some(id)) => Ok(id),
-            _ => Err(fsx::Exit::new(1, usage.to_string())),
+/// The runs retry, skip, or remove acts on: the one run ID, or each --item once, in order.
+fn runs_of(mut items: Vec<String>, run_id: Option<String>, command: &str) -> Result<Vec<String>> {
+    match run_id {
+        Some(id) if items.is_empty() => Ok(vec![id]),
+        None if !items.is_empty() => {
+            let mut seen = std::collections::HashSet::new();
+            items.retain(|id| seen.insert(id.clone()));
+            Ok(items)
         }
-    };
+        _ => Err(fsx::Exit::new(1, usage(command).unwrap_or_default())),
+    }
+}
+
+/// Runs act on each run, one after another, and prints what it did: for one run, the line act printed,
+/// failing as act failed; for several, as Prompting Time's page reads them, {"format": 1, "results":
+/// [...]} with each run's line as result or why it refused as error, and succeeds, since the results
+/// say which refused.
+fn each(runs: &[String], act: impl Fn(&str) -> Result<String>) -> Result<()> {
+    if let [run] = runs {
+        println!("{}", act(run)?);
+        return Ok(());
+    }
+    let results: Vec<serde_json::Value> = runs
+        .iter()
+        .map(|run| match act(run) {
+            Ok(line) => serde_json::json!({"item": run, "result": line}),
+            Err(refusal) => serde_json::json!({"item": run, "error": refusal.message}),
+        })
+        .collect();
+    println!(
+        "{}",
+        fsx::pretty(&serde_json::json!({"format": 1, "results": results}))
+    );
+    Ok(())
+}
+
+fn run(cli: Cli) -> Result<()> {
     match cli.command {
         Command::Settings { args } => {
             let config = config::load()?;
@@ -210,40 +245,22 @@ fn run(cli: Cli) -> Result<()> {
                         expect,
                     },
                 )?,
-                Command::Retry { item, run_id } => println!(
-                    "{}",
-                    work::retry(
-                        &state,
-                        &one(item, run_id, "usage: whooper retry [--item] <run-id>")?
-                    )?
-                ),
+                Command::Reviews { since } => {
+                    let since = since.as_deref().map(status::since_time).transpose()?;
+                    println!("{}", fsx::pretty(&status::list_reviews(&state, since)?))
+                }
+                Command::Retry { item, run_id } => each(&runs_of(item, run_id, "retry")?, |run| {
+                    work::retry(&state, run)
+                })?,
                 Command::Skip { item, run_id, undo } => {
-                    println!(
-                        "{}",
-                        work::skip(
-                            &state,
-                            &one(
-                                item,
-                                run_id,
-                                "usage: whooper skip [--item] <run-id> [--undo]"
-                            )?,
-                            undo
-                        )?
-                    )
+                    each(&runs_of(item, run_id, "skip")?, |run| {
+                        work::skip(&state, run, undo)
+                    })?
                 }
                 Command::Remove { item, run_id, undo } => {
-                    println!(
-                        "{}",
-                        work::remove(
-                            &state,
-                            &one(
-                                item,
-                                run_id,
-                                "usage: whooper remove [--item] <run-id> [--undo]"
-                            )?,
-                            undo
-                        )?
-                    )
+                    each(&runs_of(item, run_id, "remove")?, |run| {
+                        work::remove(&state, run, undo)
+                    })?
                 }
                 Command::Pause => {
                     std::fs::create_dir_all(&state)?;
@@ -268,9 +285,10 @@ fn usage(command: &str) -> Option<&'static str> {
         "submit" => {
             "whooper-submit: usage: whooper submit <run-id> [--print] [--allow-mentions] [--approve-anyway] [--expect <fingerprint>]"
         }
-        "retry" => "usage: whooper retry [--item] <run-id>",
-        "skip" => "usage: whooper skip [--item] <run-id> [--undo]",
-        "remove" => "usage: whooper remove [--item] <run-id> [--undo]",
+        "reviews" => "usage: whooper reviews [--since <time>]",
+        "retry" => "usage: whooper retry (<run-id> | --item <run-id>...)",
+        "skip" => "usage: whooper skip (<run-id> | --item <run-id>...) [--undo]",
+        "remove" => "usage: whooper remove (<run-id> | --item <run-id>...) [--undo]",
         "settings" => "usage: whooper settings get | set <json>",
         "review" => "whooper-review: usage: whooper review <work-item.json> [--as-of <time>]",
         _ => return None,

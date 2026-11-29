@@ -301,7 +301,7 @@ fn retry_refuses_an_unknown_run_a_review_still_running_and_a_run_without_run_jso
             (
                 Some(1),
                 String::new(),
-                "usage: whooper retry [--item] <run-id>\n".into()
+                "usage: whooper retry (<run-id> | --item <run-id>...)\n".into()
             ),
             "{args:?}"
         );
@@ -377,4 +377,39 @@ fn undoing_the_removal_of_a_review_that_waits_puts_it_back_on_the_recheck_list()
         )
     );
     assert_eq!(r.select(), std::slice::from_ref(&r.ask));
+}
+
+#[test]
+fn retry_queues_each_item_given_and_reports_what_gh_said_for_one_it_could_not_read() {
+    let r = Retry::new();
+    let other = r.w.state.join("runs/20310727T000000Z-13");
+    fs::create_dir_all(&other).unwrap();
+    let mut ran = r.ask.clone();
+    ran["run_id"] = json!("20310727T000000Z-13");
+    fs::write(other.join("run.json"), ran.to_string()).unwrap();
+    let out = r.retry(&["--item", RUN_ID, "--item", "20310727T000000Z-13"]);
+    assert_eq!(out.status.code(), Some(0));
+    let printed: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        printed,
+        json!({"format": 1, "results": [
+            {"item": RUN_ID, "result": QUEUED.trim_end()},
+            {"item": "20310727T000000Z-13", "error": "fake gh: unexpected call: gh api repos/example-org/example-repo/pulls/13 --jq .head.sha"},
+        ]})
+    );
+    assert_eq!(read_json(&r.record("h1"))["status"], "retry");
+    assert!(
+        !r.w.state
+            .join("rechecks/example-org-example-repo-13.json")
+            .exists()
+    );
+    // One run fails with gh's words, as before.
+    assert_eq!(
+        text(&r.retry(&["20310727T000000Z-13"])),
+        (
+            Some(1),
+            String::new(),
+            "fake gh: unexpected call: gh api repos/example-org/example-repo/pulls/13 --jq .head.sha\n".into()
+        )
+    );
 }
