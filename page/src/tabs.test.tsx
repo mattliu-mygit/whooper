@@ -47,7 +47,8 @@ describe("the page's tabs", () => {
     expect(tab("Reviews")).toHaveAttribute("aria-current", "page");
     expect(tab("Causes")).toHaveTextContent("Causes1");
     expect(tab("Past reviews")).not.toHaveAttribute("aria-current");
-    expect(screen.getByText("5 waiting on you · 7 listed")).toBeInTheDocument();
+    expect(screen.getByText("5 waiting on you")).toBeInTheDocument();
+    expect(screen.getByText("7 reviews from today")).toBeInTheDocument();
     expect(statusWords(reviews)).toEqual([
       "Ready to approve",
       "Ready to approve",
@@ -58,8 +59,9 @@ describe("the page's tabs", () => {
       "Waiting",
     ]);
     expect(within(reviews).getByRole("button", { name: CACHE })).toHaveTextContent("widgets#101 · @alex · 2 findings");
-    // Prompting Time lists the reviews, so the page reads only the status.
+    // Prompting Time lists the reviews, so the page reads only the status and today's reviews.
     expect(host.calls("status")).toEqual([[]]);
+    expect(host.calls("reviews")).toEqual([["--since", expect.any(String)]]);
     expect(host.calls("show-review")).toEqual([]);
   });
 
@@ -131,7 +133,7 @@ describe("the page's tabs", () => {
     const host = renderWithFakeHost({ openOnReady: "/" });
     await list();
     fireEvent.click(screen.getByRole("button", { name: `Actions for ${TITLE}` }));
-    expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toEqual(["Open", "Skip", "Remove from the list", "Retry"]);
+    expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toEqual(["Open", "Select", "Skip", "Remove from the list", "Retry"]);
     fireEvent.click(screen.getByRole("menuitem", { name: "Skip" }));
     expect(await screen.findByRole("status")).toHaveTextContent("Skipped “refactor(cache): separate the cache configuration”.");
     await waitFor(() => expect(within(screen.getByRole("button", { name: CACHE })).getByText("Done")).toBeInTheDocument());
@@ -167,7 +169,7 @@ describe("the page's tabs", () => {
     renderWithFakeHost({ openOnReady: "/" });
     await list();
     fireEvent.click(screen.getByRole("button", { name: /^Actions for feat\(api\)/ }));
-    expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toEqual(["Open", "Skip"]);
+    expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toEqual(["Open", "Select", "Skip"]);
   });
 
   it("pauses and resumes Whooper, and polls now, from any tab's header", async () => {
@@ -343,12 +345,17 @@ describe("selecting rows to act on several reviews at once", () => {
       shiftClick(box(1));
       expect(checkedRuns(reviews)).toEqual(runs(reviews).slice(0, 1));
 
-      // A running review offers only Skip, so the bar offers only what every checked row offers.
+      // A running review offers only Skip; the bar offers each action that fits any checked row.
       fireEvent.click(box(5));
       expect(within(reviews).getAllByRole("listitem")[5]).toHaveTextContent("Reviewing");
+      expect(barButtons()).toEqual(["Skip", "Remove from the list", "Retry", "Clear"]);
+      fireEvent.click(box(0));
       expect(barButtons()).toEqual(["Skip", "Clear"]);
+      // A click selects the row it checks or unchecks, and x then checks it again.
+      fireEvent.click(box(5));
+      expect(bar()).toBeNull();
       press("x");
-      expect(box(5)).not.toBeChecked();
+      expect(box(5)).toBeChecked();
       expect(bar()).toHaveTextContent("1 selected");
 
       press("Escape");
@@ -375,7 +382,7 @@ describe("selecting rows to act on several reviews at once", () => {
     }
   });
 
-  it("skips the selected reviews with one call each, with Undo, removes them to Past reviews, which restores them, and retries them", async () => {
+  it("skips the selected reviews with one call, with Undo, removes them to Past reviews, which restores them, and retries them", async () => {
     const host = renderWithFakeHost({ openOnReady: "/" });
     const reviews = await list();
     const [first, second] = runs(reviews);
@@ -385,40 +392,44 @@ describe("selecting rows to act on several reviews at once", () => {
     select(first, second);
     fireEvent.click(await barButton("Skip"));
     expect(await screen.findByRole("status")).toHaveTextContent("Skipped 2 reviews.");
-    expect(host.calls("skip")).toEqual([[first], [second]]);
+    expect(host.calls("skip")).toEqual([["--item", first, "--item", second]]);
     expect(bar()).toBeNull();
     await waitFor(() => expect(statusWords(reviews).filter((word) => word === "Done")).toHaveLength(2));
     fireEvent.click(await enabledIn(() => within(screen.getByRole("status")).getByRole("button", { name: "Undo" })));
     await waitFor(() => expect(statusWords(reviews).filter((word) => word === "Done")).toHaveLength(0));
-    expect(host.calls("skip").slice(2)).toEqual([[first, "--undo"], [second, "--undo"]]);
+    expect(host.calls("skip").slice(1)).toEqual([["--item", first, "--item", second, "--undo"]]);
 
     select(first, second);
     fireEvent.click(await barButton("Remove from the list"));
+    const confirm = await screen.findByRole("alertdialog", { name: "Remove 2 reviews from the list?" });
+    fireEvent.click(within(confirm).getByRole("button", { name: "Remove 2 reviews" }));
     expect(await screen.findByRole("status")).toHaveTextContent("Removed 2 reviews from the list.");
     await waitFor(() => expect(runs(reviews)).not.toContain(first));
     expect(runs(reviews)).not.toContain(second);
-    expect(host.calls("remove")).toEqual([[first], [second]]);
+    expect(host.calls("remove")).toEqual([["--item", first, "--item", second]]);
 
     fireEvent.click(tab("Past reviews"));
     const past = await list("Past reviews");
     expect(statusWords(past)).toEqual(["Removed", "Removed", "Earlier review"]);
-    // An earlier review offers nothing to do, so the bar offers no action for all three.
+    // Restore fits the removed reviews and not the earlier one, which it leaves alone and checked.
     press("a", { metaKey: true });
     expect(bar()).toHaveTextContent("3 selected");
-    expect(bar()).toHaveTextContent("No action fits every selected review.");
-    press("Escape");
-    for (const id of [first, second]) fireEvent.click(past.querySelector(`[data-row="${id}"] .w-row-check`)!);
+    expect(barButtons()).toEqual(["Restore to the list", "Clear"]);
     fireEvent.click(await barButton("Restore to the list"));
-    expect(await screen.findByRole("status")).toHaveTextContent("Restored 2 reviews to the list.");
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Restored 2 reviews to the list. Left “fix(store): make writers honor version constraints” alone: Restore to the list doesn't apply.",
+    );
     await waitFor(() => expect(statusWords(past)).toEqual(["Earlier review"]));
-    expect(host.calls("remove").slice(2)).toEqual([[first, "--undo"], [second, "--undo"]]);
+    expect(bar()).toHaveTextContent("1 selected");
+    press("Escape");
+    expect(host.calls("remove").slice(1)).toEqual([["--item", first, "--item", second, "--undo"]]);
 
     fireEvent.click(tab("Reviews"));
     const again = await list();
     for (const id of [first, second]) fireEvent.click(again.querySelector(`[data-row="${id}"] .w-row-check`)!);
     fireEvent.click(await barButton("Retry"));
     expect(await screen.findByRole("status")).toHaveTextContent("Queued another review of 2 pull requests.");
-    expect(host.calls("retry")).toEqual([[first], [second]]);
+    expect(host.calls("retry")).toEqual([["--item", first, "--item", second]]);
   }, 30_000);
 
   it("keeps the reviews whose call failed selected, beside why, and says what the others did", async () => {
@@ -435,6 +446,6 @@ describe("selecting rows to act on several reviews at once", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(`“${titleOf(refused)}”: whooper-retry: gh can't reach GitHub`);
     expect(checkedRuns(reviews)).toEqual([refused]);
     expect(bar()).toHaveTextContent("1 selected");
-    expect(host.calls("retry")).toEqual([[first], [refused]]);
+    expect(host.calls("retry")).toEqual([["--item", first, "--item", refused]]);
   });
 });

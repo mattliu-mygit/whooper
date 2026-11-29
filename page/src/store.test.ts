@@ -69,28 +69,51 @@ describe("the page store", () => {
     expect(held()).toBe(false);
   });
 
-  it("runs an action once per run, each after the last replied, holding throughout, and reads the status once at the end", async () => {
+  it("runs an action on several runs with one call of --item each, holding until it replies, and reads the lists once at the end", async () => {
     const { store, send, lastCall, held, calls } = storeWithHost();
-    // A reply settles in a few microtasks.
-    const settle = async () => {
-      for (let i = 0; i < 5; i++) await Promise.resolve();
-    };
-    const each = store.actOnEach("remove", ["r1", "r2"], ["--undo"]);
-    expect(calls("remove")).toEqual([["r1", "--undo"]]);
+    const several = store.actOn("remove", ["r1", "r2"], ["--undo"]);
+    expect(calls("remove")).toEqual([["--item", "r1", "--item", "r2", "--undo"]]);
     expect(held()).toBe(true);
-    send({ type: "result", reply_to: lastCall("remove"), json: "unmarked r1 as removed\n" });
-    await settle();
-    expect(calls("remove")).toEqual([["r1", "--undo"], ["r2", "--undo"]]);
     expect(calls("status")).toEqual([]);
-    expect(held()).toBe(true);
-    send({ type: "error", reply_to: lastCall("remove"), message: "whooper-remove: no run r2 in the state folder's runs" });
-    expect(await each).toEqual([
+    send({
+      type: "result",
+      reply_to: lastCall("remove"),
+      json: { format: 1, results: [{ item: "r1", result: "unmarked r1 as removed" }, { item: "r2", error: "whooper-remove: no run r2 in the state folder's runs" }] },
+    });
+    expect(await several).toEqual([
       { id: "r1", printed: "unmarked r1 as removed" },
       { id: "r2", error: "whooper-remove: no run r2 in the state folder's runs" },
     ]);
-    expect(calls("status")).toEqual([[]]);
+    expect([calls("status"), calls("reviews")]).toEqual([[[]], [["--since", expect.any(String)]]]);
     vi.advanceTimersByTime(HOLD_MS);
     expect(held()).toBe(false);
+    // One run goes by its ID alone, and a refusal fails it with the command's words.
+    const one = store.actOn("skip", ["r3"]);
+    expect(calls("skip")).toEqual([["r3"]]);
+    send({ type: "error", reply_to: lastCall("skip"), message: "whooper-skip: no run r3 in the state folder's runs" });
+    expect(await one).toEqual([{ id: "r3", error: "whooper-skip: no run r3 in the state folder's runs" }]);
+  });
+
+  it("reads the lists from midnight of the span's first day, and drops a reply for a span the user left", async () => {
+    const { store, send, lastCall, calls } = storeWithHost();
+    send({ type: "open", route: "/" });
+    const midnight = new Date();
+    midnight.setHours(0, 0, 0, 0);
+    expect(calls("reviews")).toEqual([["--since", midnight.toISOString()]]);
+    const today = lastCall("reviews");
+    store.setSpan("week");
+    const week = new Date(midnight.getFullYear(), midnight.getMonth(), midnight.getDate() - 6);
+    expect(calls("reviews").at(-1)).toEqual(["--since", week.toISOString()]);
+    store.setSpan("all");
+    expect(calls("reviews").at(-1)).toEqual([]);
+    send({ type: "result", reply_to: today, json: { since: midnight.toISOString(), reviews: [] } });
+    await Promise.resolve();
+    flush();
+    expect(store.state.listed).toBeNull();
+    send({ type: "result", reply_to: lastCall("reviews"), json: { since: null, reviews: [] } });
+    await Promise.resolve();
+    flush();
+    expect(store.state.listed).toEqual({ since: null, reviews: [] });
   });
 
   it("holds only the Ask buttons while an ask runs, so other actions stay usable, and every button for HOLD_MS after its reply", async () => {

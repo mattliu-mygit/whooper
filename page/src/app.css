@@ -715,9 +715,10 @@ ul {
   visibility: visible;
 }
 
-/* How many rows are checked, the actions that fit them all, and Clear; it stays in view while the list
-   scrolls. */
-.w-bulk {
+/* The line above the rows: how many the list shows, beside the checkbox that selects them all; while
+   rows are checked, how many, the actions that fit them, and Clear. It stays in view while the list
+   scrolls, and its checkbox lines up with the rows'. */
+.w-list-line {
   position: sticky;
   z-index: 1;
   top: 0;
@@ -725,11 +726,33 @@ ul {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--s-space-8);
-  padding: var(--s-space-8) var(--s-space-12);
-  border: var(--s-border-thin) var(--s-border-style) var(--s-border-interactive);
+  /* One height whether it counts or holds the bar's buttons, so selecting a row moves no row. */
+  min-block-size: 2.75rem;
+  padding: 0 var(--s-space-12) 0 0;
+  border: var(--s-border-thin) var(--s-border-style) transparent;
   border-radius: var(--s-radius-sm);
-  background: var(--s-surface);
+  background: var(--s-background);
+  color: var(--s-text-secondary);
   font-size: var(--s-size-sm);
+}
+
+.w-check-all {
+  flex: none;
+  margin: 0 var(--s-space-4) 0 var(--s-space-12);
+  accent-color: var(--s-primary);
+}
+
+.w-bulk {
+  border-color: var(--s-border-interactive);
+  background: var(--s-surface);
+  color: var(--s-text);
+}
+
+/* Show 50 more and Show all, under the rows. */
+.w-more {
+  display: flex;
+  gap: var(--s-space-8);
+  padding-inline-start: var(--s-space-12);
 }
 
 .w-bulk-count {

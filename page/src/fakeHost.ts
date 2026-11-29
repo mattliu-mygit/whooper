@@ -1,6 +1,20 @@
+import manifest from "../../prompting-time-plugin.json";
 import settingsSchema from "../../schemas/settings.json";
 import * as fixtures from "./fixtures";
-import { CallError, PROTOCOL_VERSION, readPageMessage, type Drafts, type FindingsResult, type HostMessage, type HostUpdate, type PageMessage, type Shown, type WhooperStatus } from "./protocol";
+import {
+  CallError,
+  PROTOCOL_VERSION,
+  readPageMessage,
+  type BatchResults,
+  type Drafts,
+  type FindingsResult,
+  type HostMessage,
+  type HostUpdate,
+  type PageMessage,
+  type ReviewList,
+  type Shown,
+  type WhooperStatus,
+} from "./protocol";
 
 // A stand-in for Prompting Time, for development (dev/index.html) and the page's tests. It runs the
 // page's calls of the manifest's actions on the invented reviews in fixtures.ts the way Whooper's
@@ -8,8 +22,9 @@ import { CallError, PROTOCOL_VERSION, readPageMessage, type Drafts, type Finding
 // whooper-submit's request and asks confirmSubmit first, or is refused as whooper-submit refuses a
 // comment outside the diff, an unsafe approval, or an @-mention, an ask answers at once, settings
 // save by whooper-settings set's checks and refusals, and skip, remove, retry, pause, and resume
-// change what status and show-review print, after which it says which files changed. It
-// refuses an action the manifest does not declare, as Prompting Time does. It reaches no Whooper,
+// change what status, reviews, and show-review print, after which it says which files changed;
+// given --item for several reviews, they act on each and print each one's result, as Whooper does.
+// It refuses an action the manifest does not declare, as Prompting Time does. It reaches no Whooper,
 // GitHub, or model.
 
 export interface FakeHostOptions {
@@ -23,19 +38,25 @@ export interface FakeHostOptions {
    * variation of a review, such as one without connections. */
   shown?: Record<string, Partial<Shown>>;
   /** Top-level fields of what status prints that replace the fixture's, as a test's variation of the
-   * status, such as an older Whooper's without rounds_by_day. */
+   * status, such as an older Whooper's without rounds_by_day. Its reviews and items are every review
+   * whooper-reviews lists; status, as Whooper's, lists at most 50 items. */
   status?: Partial<WhooperStatus>;
   /** What whooper-settings get prints, in place of the fixture's settings. */
   settings?: Record<string, unknown>;
   /** The error a call of action with args fails with instead of running, as whooper-retry's when gh
-   * can't reach GitHub; null runs it. */
+   * can't reach GitHub; null runs it. For skip, remove, and retry it is asked for each run, with the
+   * run ID first, as for a call that names one run. */
   refuse?: (action: string, args: string[]) => string | null;
 }
 
 /** The actions prompting-time-plugin.json declares. */
-const DECLARED = new Set([
-  "status", "round", "pause", "resume", "get-settings", "save-settings", "show-review", "draft", "ask", "skip", "remove", "retry", "submit",
-]);
+const DECLARED = new Set(manifest.actions.map((action) => action.name));
+
+/** The groups whose reviews wait on the user, which whooper-reviews lists however old. */
+const NEEDS_YOU = new Set(manifest.status.groups.filter((group) => group.needs_you).map((group) => group.id));
+
+/** Status format 2 lists at most this many items. */
+const STATUS_ITEMS = 50;
 
 /** Whooper's comment marker and the message of an approval left without one (lib/whooper.py). */
 const VETTED = "AI comment (vetted)";
@@ -160,6 +181,16 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     return found;
   }
 
+  /** What skip, remove, and retry read of a run: its record, or for a review a test's status lists
+   * without one, what the status says of it. */
+  function runOf(runId: string, command: string): { repo: string; pr: number; head_sha: string; outcome: Shown["outcome"] } {
+    const found = records.get(runId);
+    if (found) return found;
+    const listed = { ...fixtures.status(), ...options.status }.reviews.find((review) => review.run_id === runId);
+    if (!listed?.repo) return record(runId, command);
+    return { repo: listed.repo, pr: listed.pr, head_sha: listed.head_sha ?? "", outcome: listed.outcome };
+  }
+
   function findingsOf(runId: string, command: string): FindingsResult {
     const findings = record(runId, command).findings;
     if (!findings) throw new Error(`${command}: ${runId} has no findings.json, so its review did not finish`);
@@ -172,7 +203,29 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
   }
 
   /** What bin/whooper-status --json prints, with the user's marks and submissions since. */
-  function status() {
+  function status(): WhooperStatus {
+    const all = marked();
+    return { ...all, items: all.items.slice(0, STATUS_ITEMS), truncated: all.items.length > STATUS_ITEMS };
+  }
+
+  /** What bin/whooper reviews prints: each review since --since, every one without it, then each
+   * older one whose item waits on the user. */
+  function reviewList(args: string[]): ReviewList {
+    const since = args[0] === "--since" ? args[1] : null;
+    const all = marked();
+    const items = new Map(all.items.map((item) => [item.id, item]));
+    return {
+      since,
+      reviews: all.reviews.flatMap((review) => {
+        const item = items.get(review.run_id) ?? null;
+        const inSpan = since === null || Date.parse(review.started_at) >= Date.parse(since);
+        return inSpan || (item !== null && NEEDS_YOU.has(item.group)) ? [{ ...review, item }] : [];
+      }),
+    };
+  }
+
+  /** The status with the user's marks and submissions since, its items all of them. */
+  function marked(): WhooperStatus {
     const base: WhooperStatus = { ...fixtures.status(), ...structuredClone(options.status) };
     for (const review of base.reviews) {
       review.skipped_by_user = skipped.has(review.run_id);
@@ -290,7 +343,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
 
   /** Marks or unmarks a run as whooper-skip and whooper-remove do, and prints what it did. */
   function mark(marks: Set<string>, command: string, word: string, runId: string, ...flags: string[]): string {
-    const r = record(runId, command);
+    const r = runOf(runId, command);
     // whooper-skip stops a review that runs; the fake has no review to stop.
     if (r.outcome === "running" && command !== "whooper-skip")
       throw new Error(`${command}: the review is still running; ${command.slice(8)} it once it ends`);
@@ -311,14 +364,54 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     queueMicrotask(() => post({ type: "changed", files }));
   }
 
+  /** skip, remove, or retry on one run, as a call that names it alone. */
+  function actOnRun(action: string, runId: string, flags: string[]): string {
+    const refusal = options.refuse?.(action, [runId, ...flags]);
+    if (refusal) throw new Error(refusal);
+    switch (action) {
+      case "skip":
+        return mark(skipped, "whooper-skip", "skipped", runId, ...flags);
+      case "remove":
+        return mark(removed, "whooper-remove", "removed", runId, ...flags);
+      default: {
+        const r = runOf(runId, "whooper-retry");
+        removed.delete(runId);
+        changed([`rechecks/${r.repo.replace("/", "-")}-${r.pr}.json`]);
+        return `queued another review of ${r.repo}#${r.pr} at ${r.head_sha} for the next round; bin/whooper-round runs that round now`;
+      }
+    }
+  }
+
+  /** skip, remove, or retry as Whooper runs them: on the one run ID, printing its line, or on each
+   * --item, printing each run's line or refusal. */
+  function actOnRuns(action: string, args: string[]): string | BatchResults {
+    const items = args.flatMap((arg, i) => (args[i - 1] === "--item" ? [arg] : []));
+    const flags = args.filter((arg, i) => arg !== "--item" && args[i - 1] !== "--item");
+    if (items.length === 0) return `${actOnRun(action, flags[0], flags.slice(1))}\n`;
+    if (items.length === 1) return `${actOnRun(action, items[0], flags)}\n`;
+    return {
+      format: 1,
+      results: [...new Set(items)].map((item) => {
+        try {
+          return { item, result: actOnRun(action, item, flags) };
+        } catch (e) {
+          return { item, error: (e as Error).message };
+        }
+      }),
+    };
+  }
+
   async function run(action: string, args: string[]): Promise<unknown> {
     if (!DECLARED.has(action)) throw new Error(`Whooper declares no ${action} action.`);
+    if (action === "skip" || action === "remove" || action === "retry") return actOnRuns(action, args);
     const refusal = options.refuse?.(action, args);
     if (refusal) throw new Error(refusal);
     const [runId, ...rest] = args;
     switch (action) {
       case "status":
         return status();
+      case "reviews":
+        return reviewList(args);
       case "show-review":
         return show(runId);
       case "draft":
@@ -345,16 +438,6 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         const found = flag === "--finding" ? findingsOf(runId, "whooper-ask").findings.find((f) => f.id === finding) : undefined;
         const about = found ? `finding ${found.id}, ${found.title}` : "the review";
         return `The fake host stands in for whooper-ask here, which would run the review's agent on ${about} and answer from the review's record, about: ${question}\n`;
-      }
-      case "skip":
-        return `${mark(skipped, "whooper-skip", "skipped", runId, ...rest)}\n`;
-      case "remove":
-        return `${mark(removed, "whooper-remove", "removed", runId, ...rest)}\n`;
-      case "retry": {
-        const r = record(runId, "whooper-retry");
-        removed.delete(runId);
-        changed([`rechecks/${r.repo.replace("/", "-")}-${r.pr}.json`]);
-        return `queued another review of ${r.repo}#${r.pr} at ${r.head_sha} for the next round; bin/whooper-round runs that round now\n`;
       }
       case "get-settings":
         return structuredClone(settings);

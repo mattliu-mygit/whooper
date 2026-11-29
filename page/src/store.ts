@@ -3,9 +3,11 @@ import {
   CallError,
   PROTOCOL_VERSION,
   readHostMessage,
+  type BatchResults,
   type Drafts,
   type DraftChange,
   type Review,
+  type ReviewList,
   type Shown,
   type StatusReview,
   type WhooperStatus,
@@ -58,11 +60,27 @@ export function placeOf(route: string | null): Place {
   return match[1] === "reviews" ? { kind: "review", runId: id } : { kind: "cause", cause: id };
 }
 
+/** How far back the Reviews and Past reviews tabs list reviews: today, the last 7 or 30 days, or all of them. */
+export type Span = "today" | "week" | "month" | "all";
+
+/** The days each span covers, today among them; all time has none. */
+const SPAN_DAYS: Record<Span, number | null> = { today: 1, week: 7, month: 30, all: null };
+
+/** The start of span's first day at midnight here, as whooper-reviews' --since takes it, or null for all time. */
+export function sinceOf(span: Span, now = new Date()): string | null {
+  const days = SPAN_DAYS[span];
+  return days === null ? null : new Date(now.getFullYear(), now.getMonth(), now.getDate() - (days - 1)).toISOString();
+}
+
 export interface PageState {
   /** The route Prompting Time opened, or the page moved to since, or null until it opens one. */
   route: string | null;
   /** What whooper-status printed last, or null before the first read. */
   status: WhooperStatus | null;
+  /** How far back the lists go; today until the user picks another span. */
+  span: Span;
+  /** What whooper-reviews printed for the span, or null while it is read. */
+  listed: ReviewList | null;
   /** What whooper-show printed for the open review, or null while it is read. */
   shown: Shown | null;
   /** The open review, when it finished with findings, which the diff draws. */
@@ -120,6 +138,8 @@ export function createPageStore(link: HostLink) {
   const [state, setState] = createStore<PageState>({
     route: null,
     status: null,
+    span: "today",
+    listed: null,
     shown: null,
     review: null,
     loadError: null,
@@ -168,6 +188,32 @@ export function createPageStore(link: HostLink) {
         s.loadError = message(e);
       });
     }
+  }
+
+  // The span the lists show, kept beside the store as the route is, so a reply for a span the user
+  // left is dropped.
+  let span: Span = "today";
+  async function readReviews() {
+    const asked = span;
+    const since = sinceOf(asked);
+    try {
+      const listed = (await call("reviews", since === null ? [] : ["--since", since])) as ReviewList;
+      if (span !== asked) return;
+      setState((s) => {
+        s.listed = listed;
+      });
+    } catch (e) {
+      if (span === asked)
+        setState((s) => {
+          s.loadError = message(e);
+        });
+    }
+  }
+
+  /** Reads Whooper's status and the lists' reviews again, as after anything that may change them. */
+  function readLists() {
+    void readStatus();
+    void readReviews();
   }
 
   /** Reads the open review again; what arrives after the user opened another route is dropped. */
@@ -268,14 +314,14 @@ export function createPageStore(link: HostLink) {
       s.submitted = null;
     });
     const id = openRun();
-    void readStatus();
+    readLists();
     if (id) void readReview(id);
   }
 
   /** Reads again what the changed files bear on: the status always, and the open review when one of
    * its run's files changed, only its drafts when they alone did, which keeps the diff as it is. */
   function filesChanged(files: string[] | null) {
-    void readStatus();
+    readLists();
     const id = openRun();
     if (!id) return;
     const mine = files === null ? null : files.filter((file) => file.startsWith(`runs/${id}/`));
@@ -323,27 +369,34 @@ export function createPageStore(link: HostLink) {
 
   const printedText = (printed: unknown) => (typeof printed === "string" ? printed.trim() : JSON.stringify(printed));
 
-  /** Runs an action, holding the action buttons, and reads the status again; resolves with what it printed. */
+  /** Runs an action, holding the action buttons, and reads the lists again; resolves with what it printed. */
   async function act(action: string, args: string[]): Promise<string> {
     const printed = await holding(() => call(action, args));
-    void readStatus();
+    readLists();
     return printedText(printed);
   }
 
-  /** Runs action once for each run in ids, one after another, holding the action buttons until the last
-   * reply, then reads the status once; resolves with what each call printed or why it failed, in order. */
-  async function actOnEach(action: "skip" | "remove" | "retry", ids: readonly string[], flags: string[] = []): Promise<Outcome[]> {
-    const outcomes = await holding(async () => {
-      const done: Outcome[] = [];
-      for (const id of ids)
-        try {
-          done.push({ id, printed: printedText(await call(action, [id, ...flags])) });
-        } catch (e) {
-          done.push({ id, error: message(e) });
-        }
-      return done;
+  /** Runs action on every run in ids with one call, the run ID alone for one and --item for each of
+   * several, holding the action buttons until it replies, then reads the lists once; resolves with
+   * what the action printed for each run or why it refused, in order. A call that fails as a whole,
+   * as one run's refusal does, fails for each run. */
+  async function actOn(action: "skip" | "remove" | "retry", ids: readonly string[], flags: string[] = []): Promise<Outcome[]> {
+    const args = ids.length === 1 ? [ids[0], ...flags] : [...ids.flatMap((id) => ["--item", id]), ...flags];
+    const outcomes = await holding(async (): Promise<Outcome[]> => {
+      try {
+        const printed = await call(action, args);
+        if (ids.length === 1) return [{ id: ids[0], printed: printedText(printed) }];
+        const results = (printed as BatchResults).results;
+        return ids.map((id) => {
+          const result = results.find((r) => r.item === id);
+          if (result && "result" in result) return { id, printed: result.result };
+          return { id, error: result?.error ?? `${action} printed nothing for ${id}` };
+        });
+      } catch (e) {
+        return ids.map((id) => ({ id, error: message(e) }));
+      }
     });
-    void readStatus();
+    readLists();
     return outcomes;
   }
 
@@ -354,7 +407,7 @@ export function createPageStore(link: HostLink) {
     setRounds((n) => n + 1);
     try {
       const printed = await call("round");
-      void readStatus();
+      readLists();
       return printedText(printed);
     } finally {
       setRounds((n) => n - 1);
@@ -408,8 +461,18 @@ export function createPageStore(link: HostLink) {
     skip: (undo = false) => act("skip", [runId(), ...(undo ? ["--undo"] : [])]),
     remove: (undo = false) => act("remove", [runId(), ...(undo ? ["--undo"] : [])]),
     retry: () => act("retry", [runId()]),
-    /** Skip, Remove, or Retry for each of the runs a list checked, or the one its row's ⋯ menu acts on. */
-    actOnEach,
+    /** Skip, Remove, or Retry for the runs a list checked, or the one its row's ⋯ menu acts on. */
+    actOn,
+    /** Shows the lists' reviews from span on, which reads them again. */
+    setSpan: (next: Span) => {
+      if (next === span) return;
+      span = next;
+      setState((s) => {
+        s.span = next;
+        s.listed = null;
+      });
+      void readReviews();
+    },
     /** The settings whooper-settings get prints, with Whooper's defaults for what config.toml leaves out. */
     readSettings: async () => (await call("get-settings")) as Record<string, unknown>,
     /** Saves changed settings with whooper-settings set, which checks them and rejects with its reason. */

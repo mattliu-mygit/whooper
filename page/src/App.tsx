@@ -3,7 +3,7 @@ import { CausesTab } from "./Causes";
 import { FailedReview, RunningReview } from "./FailedReview";
 import { ReviewScreen } from "./Review";
 import { ReviewHeader } from "./ReviewHeader";
-import { createListFilters, PastTab, ReviewsTab, waitingOnYou } from "./Reviews";
+import { createListFilters, PastTab, ReviewsTab, waitingCount } from "./Reviews";
 import { createReviewMemory, type LastLook } from "./review/memory";
 import { OverviewReview, type ReviewMode } from "./review/OverviewReview";
 import { createReviewViews } from "./review/views";
@@ -47,13 +47,21 @@ export function App(props: { store: PageStore }) {
   });
   const railed = () => review() !== null && !unfolded();
   const railWords = () => {
-    const waiting = store.state.status ? waitingOnYou(store.state.status.items) : 0;
+    const waiting = waitingCount(store);
     return waiting > 0 ? `${TITLE} · ${waiting} waiting on you` : TITLE;
   };
-  /** The list a review belongs to: Reviews while whooper-status lists it as an item, else Past reviews. */
+  /** The list a review belongs to: Reviews while it is its PR's newest and the user did not remove it,
+   * as whooper-reviews or the 30 days whooper-status lists say, else Past reviews; Reviews for a review
+   * neither lists. */
   const listOf = (runId: string): Tab => {
-    const status = store.state.status;
-    return !status || status.items.some((item) => item.id === runId) ? "reviews" : "past";
+    const listed = store.state.listed?.reviews.find((review) => review.run_id === runId);
+    if (listed) return listed.item ? "reviews" : "past";
+    const reviews = store.state.status?.reviews ?? [];
+    const at = reviews.findIndex((review) => review.run_id === runId);
+    if (at < 0) return "reviews";
+    const review = reviews[at];
+    const replaced = reviews.slice(0, at).some((newer) => newer.repo === review.repo && newer.pr === review.pr);
+    return review.removed_by_user || replaced ? "past" : "reviews";
   };
   const tab = (): Tab => {
     const place = store.place();
