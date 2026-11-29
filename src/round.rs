@@ -19,6 +19,7 @@
 //! a stop of a round or a review stops all it started.
 
 use std::fs;
+use std::io::{Read, Seek};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -165,13 +166,16 @@ pub fn round() -> Result<()> {
             println!("--- review {pr} {kind}");
             record.insert("reviewing".into(), json!(pr));
             save(&record_path, &Value::Object(record.clone()))?;
-            let out = tempfile::NamedTempFile::new()?;
+            // The review's output goes to a file with no name, which a round killed meanwhile cannot
+            // leave behind.
+            let mut out = tempfile::tempfile()?;
             let ended = child(
                 &["review", &file.display().to_string()],
-                Stdio::from(out.reopen()?),
+                Stdio::from(out.try_clone()?),
             )?;
-            let run = fsx::read_text(out.path())
-                .unwrap_or_default()
+            let mut printed = vec![];
+            let _ = out.rewind().and_then(|()| out.read_to_end(&mut printed));
+            let run = String::from_utf8_lossy(&printed)
                 .lines()
                 .next()
                 .unwrap_or("")

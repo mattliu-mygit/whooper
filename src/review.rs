@@ -18,9 +18,12 @@
 //! head moved during the review, which also puts the PR on the recheck list.
 //!
 //! While it runs, the review holds the PR's lock, <state>/locks/<owner>-<repo>-<pr>/, with its process
-//! ID in pid and the run ID in run_id. On exit, a run that did not finish first counts as a failure in
-//! its record and leaves why as failure.txt, with the cause in failure.json; then the repo's teardown
-//! script runs, and the worktrees and the lock go away.
+//! ID in pid, the run ID in run_id, and in work/ the files it makes for itself, such as the list of
+//! changed files the setup and teardown scripts get. On exit, a run that did not finish first counts as
+//! a failure in its record and leaves why as failure.txt, with the cause in failure.json; then the
+//! repo's teardown script runs, and the worktrees and the lock, with work/, go away. A review killed
+//! before then, as when its round stops and the review has not ended 4 seconds later, leaves its lock,
+//! which the next review of the PR takes over and deletes.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -339,7 +342,8 @@ struct Review {
     run_id: String,
     run: PathBuf,
     lock: PathBuf,
-    work: tempfile::TempDir,
+    /// The lock's work/ folder, which holds the files the review makes for itself.
+    work: PathBuf,
     /// Whether the run directory exists, so a stop saves its reason there.
     has_run: bool,
     /// The step the review is at, for failure.json's cause, and the file holding its error output.
@@ -406,8 +410,12 @@ pub fn review(item_path: &Path, as_of: Option<&str>) -> Result<()> {
     let lock_dir = state
         .join("locks")
         .join(format!("{}-{pr}", repo_name.replace('/', "-")));
-    let work = tempfile::tempdir()?;
-    match lock::take(&state, &lock_dir, "whooper-review", |_| Ok(()))? {
+    // The work folder goes with the lock, so a review a SIGKILL cuts short leaves it for the next
+    // review of the PR to delete, not in $TMPDIR for good.
+    let work = lock_dir.join("work");
+    match lock::take(&state, &lock_dir, "whooper-review", |_| {
+        fs::create_dir(&work)
+    })? {
         lock::Taken::Mine => {}
         lock::Taken::HeldBy(pid) => {
             return Err(die(format!(
@@ -477,7 +485,7 @@ impl Review {
     }
 
     fn go(&mut self, as_of: Option<&str>) -> Result<()> {
-        let (run, work) = (self.run.clone(), self.work.path().to_path_buf());
+        let (run, work) = (self.run.clone(), self.work.clone());
         fs::write(self.lock.join("run_id"), format!("{}\n", self.run_id))?;
         fs::create_dir_all(run.join("tmp"))?;
         self.has_run = true;
@@ -816,7 +824,7 @@ impl Review {
 
     /// Cleans up however the review ended: a review that did not finish saves why and counts as a
     /// failure first, so that holds even when the cleanup is cut short; then the teardown script runs,
-    /// and the worktrees, the work folder, and the lock go.
+    /// and the worktrees go, and the lock with the work folder.
     fn cleanup(self, result: Result<()>) -> Result<()> {
         let result = match result {
             Err(e) if proc::stopping() && e.code != 130 => Err(proc::stopped()),
@@ -885,7 +893,6 @@ impl Review {
         let _ = fs::remove_dir_all(self.run.join("tmp"));
         let _ = &self.item_path;
         lock::release(&self.lock);
-        drop(self.work);
     }
 }
 
