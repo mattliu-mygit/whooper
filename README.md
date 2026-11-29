@@ -148,7 +148,8 @@ Whooper's reviews in before: Ready to approve, Needs a look, and Review failed, 
 then Reviewing, Waiting, which holds the reviews a cause that stops every review stopped, and Done.
 For example, a review that ended with an `approve_once_ci_passes` verdict and one nit is in group
 `ready` with a green dot, the line `example-repo#12 · @alice · 1 finding`, the route
-`/reviews/<run-id>`, where Whooper's page shows it, and the row actions retry, skip, and remove.
+`/reviews/<run-id>`, where Whooper's page shows it, and the row actions retry (Rerun review), skip,
+and remove.
 Prompting Time draws Whooper's row and its menu bar from `agent`, lists the blockers and the items of
 the groups that wait on you in its Needs you inbox, and reaches every item through Whooper's page and
 Command-K. The format 1 fields, which the schema allows beside format 2's, stay until Prompting Time
@@ -359,7 +360,7 @@ leaves the empty file `skipped-by-user` in the run directory, so whooper-status 
 is still running stops as `kill` stops it ([Stop it](#stop-it)): whooper-review saves `the review
 was interrupted`, and whooper-round sends no notice for it. While the run is its PR's newest,
 whooper-select starts no other review of the PR, whatever asks for one, such as new commits or a new
-Slack ask, until `--undo` or `bin/whooper retry`; a recheck-list item for the PR stays on the list
+Slack ask, until `--undo` or `bin/whooper rerun`; a recheck-list item for the PR stays on the list
 meanwhile. For example, after you skip the review of #12 at head `abc1234`, the author pushes
 `def5678`, and every round drops #12 until you undo the skip, after which the next round reviews
 `def5678`. Nothing else changes: nothing posts to GitHub, and the drafts and records stay, so a
@@ -376,7 +377,7 @@ empty file `removed-by-user` in the run directory, so whooper-status still lists
 `removed_by_user` true and `needs_you` false, and whooper-show gives `removed_by_user` true. The run's
 files and the records stay. `bin/whooper remove <run-id> --undo` deletes the file.
 
-Whooper does not retry a removed review on its own. While the run is its PR's newest, whooper-select
+Whooper does not rerun a removed review on its own. While the run is its PR's newest, whooper-select
 drops each item that asks for the same review again, saying `removed by the user`, and takes the PR
 off the recheck list, so a review that waits or failed is not reviewed again. The same review means
 the run's head and kind, and no Slack ask but the run's own. A new review request brings the PR back:
@@ -385,8 +386,8 @@ and are requested again. For example, after you remove a failed review of #12 at
 a GitHub review request brought in, every poll still lists #12 at `abc1234` while the request stands,
 and whooper-select drops it; once the author pushes `def5678`, the poll lists #12 at the new head and
 the round reviews it. A request on GitHub made again at the same head reads like the one before, so
-it does not count; `bin/whooper retry` brings the PR back whatever brought it in, and unmarks the run
-it retries. A new request that waits for the next round gets a run of its own rather than the
+it does not count; `bin/whooper rerun` brings the PR back whatever brought it in, and unmarks the run
+it reruns. A new request that waits for the next round gets a run of its own rather than the
 removed run that waits. `--undo` puts a review that waits back on the recheck list when whooper-select
 took it off, so the next round reviews it again.
 
@@ -419,7 +420,7 @@ holds the PR's change. [Approvals](#approvals) says what the run may do.
 whooper-ask refuses a review that is still running, and says so: one whose whooper-review holds the
 PR's lock with the run's ID in it. A lock whose process is gone, as after a `kill -9`, or whose
 process ID now belongs to a program other than whooper-review, does not count, so a review killed
-that way can be asked about. whooper-status, whooper-submit, whooper-retry, whooper-remove, and
+that way can be asked about. whooper-status, whooper-submit, whooper-rerun, whooper-remove, and
 whooper-skip tell a review that is still running the same way.
 
 whooper-ask saves each answer in the run directory as `asks/<n>.json`, numbered in order from 1:
@@ -429,9 +430,9 @@ whooper-ask saves each answer in the run directory as `asks/<n>.json`, numbered 
 when the limit passes before it starts, and, like a run that fails, saves no answer; its number is
 not used again.
 
-## Retry a review
+## Rerun a review
 
-`bin/whooper retry <run-id>` queues another review of a run's PR, such as one whose setup script
+`bin/whooper rerun <run-id>` queues another review of a run's PR, such as one whose setup script
 failed while Docker was not running, and prints what it queued. It reads the PR's head with your gh
 login, puts the run's work item at that head on the recheck list, and marks that head's record
 `retry`. The next round reviews it whatever earlier reviews at that head did: you asked for it, so
@@ -439,17 +440,23 @@ neither the limit of 3 failures at a head nor the limit of 3 re-checks a day hol
 `bin/whooper round` runs that round now. When the poll lists the PR at that head, as while its
 review request stands, the round reviews the poll's item instead, once. Once the new review starts,
 its record counts toward both limits as usual, and as the PR's newest run it supersedes the run you
-retried, which no longer needs you. It unmarks a run you removed ([Remove a review](#remove-a-review)).
-whooper-retry refuses a run ID that names no run directory, a review that is still running, and a run
+reran, which no longer needs you. It unmarks a run you removed ([Remove a review](#remove-a-review)).
+whooper-rerun refuses a run ID that names no run directory, a review that is still running, and a run
 whose `run.json` it cannot read, since only that file names the PR's repo. Prompting Time runs it as
-the manifest's `retry` action, adding the run ID; a review's row menu there adds `--item` before it.
-`--item` given more than once queues each review ([Act on several reviews](#act-on-several-reviews)).
+the manifest's `retry` action, titled Rerun review, adding the run ID; a review's row menu there adds
+`--item` before it. `--item` given more than once queues each review
+([Act on several reviews](#act-on-several-reviews)).
+
+Before Whooper's buttons said Rerun, the command was `bin/whooper retry`, and that name still works.
+The manifest's action keeps the name `retry`, since Prompting Time goes on using the manifest it read
+when it started or installed Whooper, and the record keeps the word `retry`, so a record an older
+Whooper wrote still counts.
 
 ## Act on several reviews
 
-`bin/whooper skip`, `remove`, and `retry` take `--item <run-id>` more than once, with `--undo` for
+`bin/whooper skip`, `remove`, and `rerun` take `--item <run-id>` more than once, with `--undo` for
 skip and remove, and act on each run in turn, by each one's own rules: remove still refuses a review
-that is still running, and retry reads each PR's head with gh. Each run named twice counts once. One
+that is still running, and rerun reads each PR's head with gh. Each run named twice counts once. One
 run prints its line, as the run ID alone does; several print JSON, each run's line as `result` or why
 it refused as `error`, and exit 0, since the results say which refused:
 
@@ -488,7 +495,7 @@ each with the day it ran. The list shows 50 rows, under a line that says how man
 `50 of 73 reviews from today`, with Show 50 more and Show all below them. Its tab counts every review
 waiting on you, however old, and its header says the same. Each row opens its
 review, and its ⋯ menu opens it, selects it, skips it or undoes the skip, removes it from the list,
-with Undo, or retries it. Past reviews, at `/past`, lists the reviews of the same span that you
+with Undo, or reruns it. Past reviews, at `/past`, lists the reviews of the same span that you
 removed, which its ⋯ menu restores, and earlier reviews of a pull request that a newer one replaced. Causes, at `/causes`, lists each cause
 that stops every review with the reviews it holds back, then Whooper's rounds per day over the last
 15 days, from whooper-status's `rounds_by_day`: a bar per day, stacked by how its rounds ended, red
@@ -623,7 +630,7 @@ Slack ask brought the PR in, which a poll reads once. Unless the PR is merged or
 whooper-fetch looks up each listed PR its searches did not find, and whooper-select drops a merged or
 closed one from the list, saying so on its error output, instead of reviewing it. A listed PR waits
 for the next day once it has 3 records of its kind for other heads started today.
-`bin/whooper retry` puts a PR on the list too, and no limit holds that review back ([Retry a review](#retry-a-review)). So does
+`bin/whooper rerun` puts a PR on the list too, and no limit holds that review back ([Rerun a review](#rerun-a-review)). So does
 whooper-round, for a review that waits for the next round after another review in the round stopped
 at a cause that stops every review, unless the list holds the PR already. Once you remove a PR's
 newest review, whooper-select takes the PR off the list and leaves it out of the work until a new
@@ -862,7 +869,7 @@ whooper-submit refuses that run until you check the PR on GitHub and delete the 
 whooper-run and whooper-round write each of their files through a temporary file and a rename, so a
 program watching the directory never reads half of one, whooper-draft and whooper-submit write a
 run's `drafts.json`, `submit-request.json`, and `submit.json` the same way, whooper-ask its
-`asks/<n>.json`, and whooper-review, whooper-submit, whooper-retry, and whooper-remove write the recheck
+`asks/<n>.json`, and whooper-review, whooper-submit, whooper-rerun, and whooper-remove write the recheck
 list's files the same way too. Commands that read such a file and write it back hold a lock on its
 folder meanwhile, so of two at once neither drops the other's change: whooper-round and whooper-run
 adding to `rounds.jsonl`, whooper-draft changing `drafts.json`, and whooper-select taking items off
@@ -881,7 +888,7 @@ the recheck list while the commands above write to it.
   `{"status": "running" | "done" | "failed" | "stale" | "retry", "failures": <n>, "started_at": "<ISO 8601 time>"}`.
   whooper-review writes running when it starts and failed, with one more failure, when it stops
   without findings. whooper-review writes done when the review ends with findings that fit, or stale when
-  the head moved during it, whooper-submit writes stale when the head moved, and whooper-retry writes retry, keeping the
+  the head moved during it, whooper-submit writes stale when the head moved, and whooper-rerun writes retry, keeping the
   count, at the head the PR has now. whooper-select writes failed, with one more failure, over a
   record that says running while no live whooper-review holds the PR's lock (`locks/`), as after a
   SIGKILL cut a review's cleanup short, so the head gets another review, as after any interrupted one.
@@ -897,7 +904,7 @@ the recheck list while the commands above write to it.
   an item whose record says retry. A record that cannot be read counts as none.
 - `rechecks/<owner>-<repo>-<pr>.json`: the recheck list: a PR whose head whooper-review or
   whooper-submit found moved since its review, as the work item for the new head, or whose review
-  you asked for again with whooper-retry, as the run's work item at the head the PR has now, or whose
+  you asked for again with whooper-rerun, as the run's work item at the head the PR has now, or whose
   review waits for the next round, as its work item, with the kind, source, and Slack ask it had. A
   later mark of the PR replaces it. whooper-select deletes it once the newest poll lists the PR for a
   first review, which then comes with the head the PR has now, once GitHub reports the PR merged or

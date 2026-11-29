@@ -457,11 +457,11 @@ export function createPageStore(link: HostLink) {
       });
       return answer;
     },
-    /** Skip, Remove, and Retry act on the open review. */
+    /** Skip, Remove, and Rerun review, whose action keeps its old name, retry, act on the open review. */
     skip: (undo = false) => act("skip", [runId(), ...(undo ? ["--undo"] : [])]),
     remove: (undo = false) => act("remove", [runId(), ...(undo ? ["--undo"] : [])]),
     retry: () => act("retry", [runId()]),
-    /** Skip, Remove, or Retry for the runs a list checked, or the one its row's ⋯ menu acts on. */
+    /** Skip, Remove, or Rerun for the runs a list checked, or the one its row's ⋯ menu acts on. */
     actOn,
     /** Shows the lists' reviews from span on, which reads them again. */
     setSpan: (next: Span) => {

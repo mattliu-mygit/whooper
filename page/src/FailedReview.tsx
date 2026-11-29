@@ -14,8 +14,8 @@ function prTitle(shown: Shown): string {
  * A review that failed or waits, which has no findings to draw, as Prompting Time drew it itself
  * before page protocol 2: the PR, the cause whooper-show names, why the review failed as
  * whooper-review recorded it, and the answers to earlier questions. Ask why runs whooper-ask with the
- * user's question and adds the answer; the header retries. A review that waits on a cause that stops
- * every review links to that cause's screen.
+ * user's question and adds the answer; the header has Rerun review. A review that waits on a cause
+ * that stops every review links to that cause's screen.
  */
 export function FailedReview(props: { store: PageStore; shown: Shown }) {
   const store = props.store;

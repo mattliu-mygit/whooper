@@ -129,11 +129,11 @@ describe("the page's tabs", () => {
     expect(host.calls("show-review")).toEqual([[RUN]]);
   });
 
-  it("skips a review from its row with Undo, removes it to Past reviews, which restores it, and retries it", async () => {
+  it("skips a review from its row with Undo, removes it to Past reviews, which restores it, and reruns it", async () => {
     const host = renderWithFakeHost({ openOnReady: "/" });
     await list();
     fireEvent.click(screen.getByRole("button", { name: `Actions for ${TITLE}` }));
-    expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toEqual(["Open", "Select", "Skip", "Remove from the list", "Retry"]);
+    expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toEqual(["Open", "Select", "Skip", "Remove from the list", "Rerun"]);
     fireEvent.click(screen.getByRole("menuitem", { name: "Skip" }));
     expect(await screen.findByRole("status")).toHaveTextContent("Skipped “refactor(cache): separate the cache configuration”.");
     await waitFor(() => expect(within(screen.getByRole("button", { name: CACHE })).getByText("Done")).toBeInTheDocument());
@@ -156,7 +156,7 @@ describe("the page's tabs", () => {
 
     fireEvent.click(tab("Reviews"));
     await list();
-    await choose(TITLE, "Retry");
+    await choose(TITLE, "Rerun");
     expect(await screen.findByRole("status")).toHaveTextContent("queued another review of example-org/widgets#101");
     expect(host.calls("retry")).toEqual([[RUN]]);
 
@@ -336,7 +336,7 @@ describe("selecting rows to act on several reviews at once", () => {
       expect(box(0)).toBeChecked();
       expect(boxes(reviews).every((b) => shown(b))).toBe(true);
       expect(bar()).toHaveTextContent("1 selected");
-      expect(barButtons()).toEqual(["Skip", "Remove from the list", "Retry", "Clear"]);
+      expect(barButtons()).toEqual(["Skip", "Remove from the list", "Rerun", "Clear"]);
 
       // Shift and a click checks every row from the last one checked to it, and unchecks the same way.
       shiftClick(box(3));
@@ -348,7 +348,7 @@ describe("selecting rows to act on several reviews at once", () => {
       // A running review offers only Skip; the bar offers each action that fits any checked row.
       fireEvent.click(box(5));
       expect(within(reviews).getAllByRole("listitem")[5]).toHaveTextContent("Reviewing");
-      expect(barButtons()).toEqual(["Skip", "Remove from the list", "Retry", "Clear"]);
+      expect(barButtons()).toEqual(["Skip", "Remove from the list", "Rerun", "Clear"]);
       fireEvent.click(box(0));
       expect(barButtons()).toEqual(["Skip", "Clear"]);
       // A click selects the row it checks or unchecks, and x then checks it again.
@@ -382,7 +382,7 @@ describe("selecting rows to act on several reviews at once", () => {
     }
   });
 
-  it("skips the selected reviews with one call, with Undo, removes them to Past reviews, which restores them, and retries them", async () => {
+  it("skips the selected reviews with one call, with Undo, removes them to Past reviews, which restores them, and reruns them", async () => {
     const host = renderWithFakeHost({ openOnReady: "/" });
     const reviews = await list();
     const [first, second] = runs(reviews);
@@ -427,23 +427,23 @@ describe("selecting rows to act on several reviews at once", () => {
     fireEvent.click(tab("Reviews"));
     const again = await list();
     for (const id of [first, second]) fireEvent.click(again.querySelector(`[data-row="${id}"] .w-row-check`)!);
-    fireEvent.click(await barButton("Retry"));
-    expect(await screen.findByRole("status")).toHaveTextContent("Queued another review of 2 pull requests.");
+    fireEvent.click(await barButton("Rerun"));
+    expect(await screen.findByRole("status")).toHaveTextContent("Queued 2 reruns.");
     expect(host.calls("retry")).toEqual([["--item", first, "--item", second]]);
   }, 30_000);
 
   it("keeps the reviews whose call failed selected, beside why, and says what the others did", async () => {
     const host = renderWithFakeHost({
       openOnReady: "/",
-      refuse: (action, [run]) => (action === "retry" && run === refused ? "whooper-retry: gh can't reach GitHub" : null),
+      refuse: (action, [run]) => (action === "retry" && run === refused ? "whooper-rerun: gh can't reach GitHub" : null),
     });
     const reviews = await list();
     const [first, refused] = runs(reviews);
     for (const box of boxes(reviews).slice(0, 2)) fireEvent.click(box);
-    fireEvent.click(await barButton("Retry"));
-    // One retry that worked says what whooper-retry printed.
+    fireEvent.click(await barButton("Rerun"));
+    // One rerun that worked says what whooper-rerun printed.
     expect(await screen.findByRole("status")).toHaveTextContent(/^queued another review of example-org\/widgets#\d+/);
-    expect(screen.getByRole("alert")).toHaveTextContent(`“${titleOf(refused)}”: whooper-retry: gh can't reach GitHub`);
+    expect(screen.getByRole("alert")).toHaveTextContent(`“${titleOf(refused)}”: whooper-rerun: gh can't reach GitHub`);
     expect(checkedRuns(reviews)).toEqual([refused]);
     expect(bar()).toHaveTextContent("1 selected");
     expect(host.calls("retry")).toEqual([["--item", first, "--item", refused]]);

@@ -13,7 +13,7 @@ mod examples;
 mod fetch;
 mod gaps;
 mod locks;
-mod retry;
+mod rerun;
 mod reviews;
 mod runs;
 mod steps;

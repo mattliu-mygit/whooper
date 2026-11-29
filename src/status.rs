@@ -704,6 +704,8 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
     };
     let running = outcome == "running";
     let mut actions = Vec::new();
+    // Rerun review's action keeps its old name, retry: Prompting Time keeps the manifest it read
+    // when it started, and drops a row action that manifest does not declare.
     if !running && repo.is_some() {
         actions.push("retry");
     }

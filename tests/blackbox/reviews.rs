@@ -792,7 +792,7 @@ fn status_gives_the_head_each_review_read_and_the_newest_head_whooper_knows_of_i
         1,
     );
     // Half an hour ago the latest poll saw PR 11 at h2 and PR 13 still at h1, and listed a Slack ask for
-    // PR 14 at h4; then retry queued PR 13 at h3, and submit found PR 12 at h5.
+    // PR 14 at h4; then rerun queued PR 13 at h3, and submit found PR 12 at h5.
     let poll = r.w.state.join("poll");
     fs::create_dir_all(&poll).unwrap();
     fs::write(poll.join("github.json"), json!([

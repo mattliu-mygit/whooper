@@ -88,7 +88,7 @@ interface Row {
   /** What the search looks in: the title, the repo, the PR number, and the author. */
   text: string;
   menu: RowAction[];
-  /** Whether its review still runs, which keeps Remove and Retry from it. */
+  /** Whether its review still runs, which keeps Remove and Rerun from it. */
   running: boolean;
 }
 
@@ -109,13 +109,13 @@ const ACTIONS: Record<
   },
   remove: { label: "Remove from the list", command: "remove", flags: [], done: (what) => `Removed ${what} from the list.`, undo: "restore" },
   restore: { label: "Restore to the list", command: "remove", flags: ["--undo"], done: (what) => `Restored ${what} to the list.` },
-  // One retry says what whooper-retry printed: which PR at which head the next round reviews.
+  // Rerun calls the manifest's retry action, which keeps its name from before the rename. One rerun
+  // says what whooper-rerun printed: which PR at which head the next round reviews.
   retry: {
-    label: "Retry",
+    label: "Rerun",
     command: "retry",
     flags: [],
-    done: (_, outcomes) =>
-      outcomes.length === 1 ? outcomes[0].printed! : `Queued another review of ${outcomes.length} pull requests.`,
+    done: (_, outcomes) => (outcomes.length === 1 ? outcomes[0].printed! : `Queued ${plural(outcomes.length, "rerun")}.`),
   },
 };
 const ORDER = Object.keys(ACTIONS) as RowAction[];
@@ -186,7 +186,7 @@ function Nothing(props: { store: PageStore; filters: ListFilters; filtered: bool
  * from before the span that still wait on the user fold to one line that counts them, which Show
  * them opens, so the span leaves none out unsaid. The list shows 50 rows, then 50 more or all of them
  * on request, under a line that says how many it shows of how many. Each row opens its review, and
- * its ⋯ menu skips it or undoes the skip, removes it from the list, or retries it, as the bar does
+ * its ⋯ menu skips it or undoes the skip, removes it from the list, or reruns it, as the bar does
  * for the rows the user selects. Removed reviews move to Past reviews, which restores them.
  */
 export function ReviewsTab(props: { store: PageStore; filters: ListFilters }) {
@@ -753,7 +753,7 @@ function RowList(props: {
           >
             <p>
               They move to Past reviews, where Restore puts them back, and Whooper reviews their pull requests again only after a new
-              review request or a Retry. Their files stay.
+              review request or a Rerun. Their files stay.
             </p>
             <Show when={removal().left.length}>
               {(kept) => (

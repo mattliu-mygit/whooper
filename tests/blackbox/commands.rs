@@ -1,5 +1,5 @@
 //! Black-box tests of the commands that read and change local state: status, show, pause, resume,
-//! settings, draft, submit, retry, skip, remove, and select.
+//! settings, draft, submit, rerun, skip, remove, and select.
 
 use std::fs;
 
@@ -243,7 +243,7 @@ fn select_drops_a_listed_pr_github_reported_merged_and_takes_it_off_the_list() {
 }
 
 #[test]
-fn retry_queues_the_pr_at_its_head_now() {
+fn rerun_queues_the_pr_at_its_head_now() {
     let w = Whooper::new();
     let id = "20310727T010246Z-12";
     w.finished_run(
@@ -253,7 +253,7 @@ fn retry_queues_the_pr_at_its_head_now() {
         findings(vec![], "look_first"),
     );
     w.fake("gh", &format!("echo {}", "d".repeat(40)));
-    w.ok(&["retry", id]);
+    w.ok(&["rerun", id]);
     let listed = read_json(&w.state.join("rechecks/sample-org-plain-repo-12.json"));
     assert_eq!(listed["head_sha"], "d".repeat(40));
     poll_output(&w, vec![]);
