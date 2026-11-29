@@ -1561,14 +1561,20 @@ fn reviews_lists_the_runs_since_a_time_and_each_older_review_that_still_waits_on
         listed_groups(&r.listed(&["--since", &utc])),
         listed_groups(&listed)
     );
-    for bad in ["yesterday", "2031-13-01"] {
+    // A time without its offset is refused, not read as its day's midnight.
+    for bad in [
+        "yesterday",
+        "2031-13-01",
+        "2031-07-30T09:00:00",
+        "2031-07-30 garbage",
+    ] {
         assert_eq!(
             text(&r.command(&["reviews", "--since", bad])),
             (
                 Some(1),
                 String::new(),
                 format!(
-                    "whooper-reviews: --since takes a time such as 2031-07-30T00:00:00-07:00 or a date such as 2031-07-30, not {bad}\n"
+                    "whooper-reviews: --since takes a time with its offset, such as 2031-07-30T00:00:00-07:00, or a date, such as 2031-07-30, not {bad}\n"
                 )
             )
         );

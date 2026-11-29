@@ -461,20 +461,23 @@ pub fn read_reviews(state: &Path, since: Timestamp) -> Result<Vec<Object>> {
 /// marks needs_you, which tests/blackbox/commands.rs pins.
 const NEEDS_YOU: [&str; 3] = ["ready", "look", "failed"];
 
-/// The time whooper-reviews' --since names: an ISO 8601 time with an offset or Z, or a date, which
-/// starts at midnight in the system's zone.
+/// The time whooper-reviews' --since names: an ISO 8601 time with its offset or Z, or a date alone,
+/// which starts at midnight in the system's zone.
 pub fn since_time(text: &str) -> Result<Timestamp> {
     if let Some(when) = fsx::parse_time(text) {
         return Ok(when);
     }
+    // jiff reads the date out of any text that starts with one, such as a time without its offset,
+    // so only a date alone names a day.
     match text
         .parse::<Date>()
         .ok()
+        .filter(|_| text.len() == "2031-07-30".len())
         .and_then(|day| day.to_zoned(TimeZone::system()).ok())
     {
         Some(midnight) => Ok(midnight.timestamp()),
         None => fail!(
-            "whooper-reviews: --since takes a time such as 2031-07-30T00:00:00-07:00 or a date such as 2031-07-30, not {text}"
+            "whooper-reviews: --since takes a time with its offset, such as 2031-07-30T00:00:00-07:00, or a date, such as 2031-07-30, not {text}"
         ),
     }
 }
