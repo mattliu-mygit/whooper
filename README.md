@@ -479,12 +479,17 @@ checkout.
 it shows, Prompting Time folds its own sidebar to a rail, so the page draws its own: Whooper's name
 and agent row, such as `Paused` or `Running · next poll 3:45 PM`, then four tabs, each at its route.
 Reviews, at `/`, which Prompting Time opens when you click Whooper's name, lists the newest review of
-each pull request in the groups status format 2 puts them in, those that wait on you first, with a
-search by title, repo, PR number, or author, and a chip per group with its count; its tab counts the
-reviews waiting on you, and its header says that and how many it lists. Each row opens its
-review, and its ⋯ menu opens it, skips it or undoes the skip, removes it from the list, with Undo, or
-retries it. Past reviews, at `/past`, lists the reviews you removed, which its ⋯ menu restores, and
-earlier reviews of a pull request that a newer one replaced. Causes, at `/causes`, lists each cause
+each pull request that started today, from whooper-reviews ([See reviews](#see-reviews)), in the groups
+status format 2 puts them in, those that wait on you first, with a search by title, repo, PR number, or
+author, and a chip per group with its count. A menu beside the search widens both lists to the last 7
+days, the last 30 days, or all time. Older reviews that still wait on you fold to one line that counts
+them, such as `3 reviews from today · 82 older ones still wait on you`, and Show them lists them too,
+each with the day it ran. The list shows 50 rows, under a line that says how many of how many, such as
+`50 of 73 reviews from today`, with Show 50 more and Show all below them. Its tab counts every review
+waiting on you, however old, and its header says the same. Each row opens its
+review, and its ⋯ menu opens it, selects it, skips it or undoes the skip, removes it from the list,
+with Undo, or retries it. Past reviews, at `/past`, lists the reviews of the same span that you
+removed, which its ⋯ menu restores, and earlier reviews of a pull request that a newer one replaced. Causes, at `/causes`, lists each cause
 that stops every review with the reviews it holds back, then Whooper's rounds per day over the last
 15 days, from whooper-status's `rounds_by_day`: a bar per day, stacked by how its rounds ended, red
 for a poll that failed, orange for a round interrupted, gray for one done, and an outline for one
@@ -494,10 +499,14 @@ below; an older Whooper's status, without `rounds_by_day`, shows no chart. In Re
 the next and previous row, around the ends, as they step through a walkthrough, and Enter opens it;
 Escape closes any open menu. To act on several reviews at once, x selects the selected row's
 checkbox, which shows on that row and on every row once one is selected, Shift and a click selects
-every row from the last one you selected, ⌘A selects every row the search and chip show, and Escape
-clears them. A bar then says how many are selected and offers each action every one of them offers,
-which runs once per review, one after another; Skip and Remove offer Undo, and the reviews whose
-call failed stay selected, beside why. While a review shows, the tabs fold to a narrow rail, as Prompting
+every row from the last one you selected, a row's ⋯ menu has Select, the checkbox on the line above
+the rows and ⌘A select every row shown, and Escape clears them. That line then says how many are
+selected, offers Select all for the rows past the 50 shown once every row shown is selected, and each
+action that fits at least one of them. It runs with one call for all of them
+([Act on several reviews](#act-on-several-reviews)) on the ones it fits, and says what it did and which it left
+alone and why, such as `Removed 8 reviews from the list. Left “…” alone: still running.`; Remove on
+more than one asks first, with how many. Skip and Remove offer Undo, and the reviews whose call
+failed, or that an action left alone, stay selected, the failed ones beside why. While a review shows, the tabs fold to a narrow rail, as Prompting
 Time's All work folds while a plugin shows: » and "Whooper · 2 waiting on you", or only "Whooper"
 when nothing waits on you, turned 90°, so only the walkthrough's own navigator stays beside the
 review. A click on the rail unfolds the tabs with the review still open, « at their top folds them

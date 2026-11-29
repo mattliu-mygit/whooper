@@ -31,8 +31,10 @@
 //                              lists. The page reads again with call.
 //
 // The actions the page calls, each with the arguments it adds:
-//   status                     bin/whooper-status --json: the reviews, for the tabs and the open
-//                              review's header
+//   status                     bin/whooper-status --json: Whooper's row, the causes, and the reviews
+//                              of the last 30 days, for the open review's header
+//   reviews [--since <time>]   bin/whooper reviews: every review since the start of the span the
+//                              lists show, and each older one that still waits on you, for the tabs
 //   show-review <run-id>       bin/whooper-show --json <run-id>: the review the page shows
 //   draft <run-id> [<op> [<finding>] [<text>]]
 //                              bin/whooper-draft: changes the drafts and prints them
@@ -41,7 +43,9 @@
 //   submit <run-id> [--approve-anyway] [--allow-mentions]
 //                              bin/whooper-submit, after Prompting Time's confirmation
 //   skip <run-id> [--undo], remove <run-id> [--undo], retry <run-id>
-//                              bin/whooper-skip, bin/whooper-remove, bin/whooper-retry
+//                              bin/whooper-skip, bin/whooper-remove, bin/whooper-retry; for several
+//                              reviews, --item <run-id> for each instead of the run ID, which prints
+//                              a BatchResults
 //   round                      bin/whooper-round: reviews the waiting PRs again now
 //   pause, resume              bin/whooper-pause, bin/whooper-resume
 //   get-settings               bin/whooper-settings get: the settings, for the Settings tab
@@ -128,6 +132,23 @@ export interface StatusItem {
 
 /** One review in the reviews of `bin/whooper-status --json`. */
 export type StatusReview = WhooperStatus["reviews"][number];
+
+/** One review of `bin/whooper reviews`: the fields whooper-status gives it, and its status format 2
+ * item while it is its PR's newest run and the user did not remove it, else null. */
+export type ListedReview = StatusReview & { item: StatusItem | null };
+
+/** `bin/whooper reviews [--since <time>]`: newest first, each review that started since `since`, every
+ * review when it is null, then each PR's newest review that started earlier and waits on the user. */
+export interface ReviewList {
+  since: string | null;
+  reviews: ListedReview[];
+}
+
+/** What skip, remove, and retry print given --item for several reviews: each one's line, or why it refused. */
+export interface BatchResults {
+  format: 1;
+  results: ({ item: string; result: string } | { item: string; error: string })[];
+}
 
 /** One day in the rounds_by_day of `bin/whooper-status --json`. */
 export type RoundsOfDay = NonNullable<WhooperStatus["rounds_by_day"]>[number];

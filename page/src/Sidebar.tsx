@@ -1,7 +1,7 @@
 import { For, Show } from "solid-js";
 import { StatusDot } from "@prompting-time/ui";
 import type { PageStore } from "./store";
-import { waitingOnYou } from "./Reviews";
+import { waitingCount } from "./Reviews";
 import { TITLE } from "./text";
 
 /** The page's tabs, each at its route. */
@@ -24,7 +24,7 @@ export function Sidebar(props: { store: PageStore; tab: Tab; onFold?: () => void
   const store = props.store;
   const status = () => store.state.status;
   const tabs = (): { id: Tab; label: string; route: string; count?: number }[] => [
-    { id: "reviews", label: "Reviews", route: "/", count: status() ? waitingOnYou(status()!.items) : undefined },
+    { id: "reviews", label: "Reviews", route: "/", count: status() ? waitingCount(store) : undefined },
     { id: "past", label: "Past reviews", route: "/past" },
     { id: "causes", label: "Causes", route: "/causes", count: status()?.blockers.length },
     { id: "settings", label: "Settings", route: "/settings" },
