@@ -494,14 +494,19 @@ no review has no section. A menu beside the search widens both lists to the last
 days, or all time. Older reviews that still wait on you fold to one line that counts them, such as `3
 reviews from today · 82 older ones still wait on you`, and Show them lists them too, in their sections,
 each with the day it ran. A section's header has the group's dot, name, and count, such as `Needs a look
-· 12`, which a click folds to that line and another unfolds; a checkbox that selects all of its
-reviews, those past the rows shown too; and a ⋯ menu with each action that fits at least one of them,
-which runs on all it fits, such as `Rerun all 4` or `Remove 2 of 3 from the list`. Each section shows 50
-rows, with Show 50 more and Show all below them. Its tab counts every review waiting on you, however
-old, and its header says the same. Each row opens its review, and its ⋯ menu opens it, selects it,
-skips it or undoes the skip, removes it from the list, with Undo, or reruns it. Past reviews, at
-`/past`, lists the reviews of the same span in two sections: the ones you removed, which a row's or the
-section's ⋯ menu restores, and earlier reviews of a pull request that a newer one replaced. Causes, at `/causes`, lists each cause
+· 12`, which a click folds to that line and another unfolds; a checkbox that selects all of its reviews,
+those past the rows shown too; a link with the section's most useful action, which runs on all of its
+reviews it fits and asks first, with how many, such as `Rerun 4 reviews?`, when that is more than one:
+`Rerun all 4` on Review failed, `Skip all 3` on Reviewing and on Waiting, `Remove all 64 from the list`
+on Done, and none on Ready to approve and Needs a look; and a ⋯ menu with each other action that fits at
+least one of them, which runs on all it fits, such as `Remove 2 of 3 from the list`. Each section shows
+10 rows, then Show 50 more, which shows the next 50, or as many as are left, such as `Show 4 more`, each
+time until all show, and Show all while more than 50 are left. Its tab counts every review waiting on
+you, however old, and its header says the same. Each row opens its review, and its ⋯ menu opens it,
+selects it, skips it or undoes the skip, removes it from the list, with Undo, or reruns it. Past
+reviews, at `/past`, lists the reviews of the same span in two sections: the ones you removed, which a
+row's ⋯ menu or the section's link, such as `Restore all 5 to the list`, restores, and earlier reviews
+of a pull request that a newer one replaced. Causes, at `/causes`, lists each cause
 that stops every review with the reviews it holds back, then Whooper's rounds per day over the last
 15 days, from whooper-status's `rounds_by_day`: a bar per day, stacked by how its rounds ended, red
 for a poll that failed, orange for a round interrupted, gray for one done, and an outline for one
@@ -510,14 +515,14 @@ Enter on the bar j and k move to once the strip has the focus, shows that day's 
 below; an older Whooper's status, without `rounds_by_day`, shows no chart. In Reviews and Past reviews, j and k select
 the next and previous row shown, from one section to the next, past a folded one, and around the
 ends, as they step through a walkthrough, and Enter opens it; Escape closes any open menu. To act on
-several reviews at once, in one section or several, x selects the selected row's checkbox, which shows
-on that row and on every row once one is selected, Shift and a click selects every row of its section
-from the last one you selected there, a row's ⋯ menu has Select, a section's checkbox selects all of
-its reviews, ⌘A selects every row shown, and Escape clears them. Only a review that some action fits
-has a checkbox, so Past reviews' earlier reviews have none. The line above the sections then says how
-many are selected and in how many sections, such as `7 selected in 3 sections`, and offers each action
-that fits at least one of them, with how many it fits, such as `Rerun 5 of 7`. An action, from that
-line or a section's menu, runs with one call for all the reviews it fits
+several reviews at once, in one section or several, a click on the checkbox at the start of each row
+selects its review without opening it, x selects the selected row's, Shift and a click selects every row
+of its section from the last one you selected there, a row's ⋯ menu has Select, a section's checkbox
+selects all of its reviews, ⌘A selects every row shown, and Escape clears them. Only a review that some
+action fits has a checkbox, so Past reviews' earlier reviews have none. The line above the sections then
+says how many are selected and in how many sections, such as `7 selected in 3 sections`, and offers each
+action that fits at least one of them, with how many it fits, such as `Rerun 5 of 7`. An action, from
+that line or a section's link or menu, runs with one call for all the reviews it fits
 ([Act on several reviews](#act-on-several-reviews)), and says what it did and which it left alone and
 why, such as `Removed 8 reviews from the list. Left “…” alone: still running.`; Remove on more than
 one asks first, with how many. Skip and Remove offer Undo. What an action did, with its Undo, and why
