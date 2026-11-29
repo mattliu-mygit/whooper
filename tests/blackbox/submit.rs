@@ -184,7 +184,7 @@ esac"#
 
     /// Has the lock of the run's PR name the run and a live stand-in for whooper review, as review's
     /// lock does while it reviews; returns the lock and the stand-in.
-    fn hold(&self) -> (PathBuf, std::process::Child) {
+    fn hold(&self) -> (PathBuf, Holder) {
         let lock = self.w.state.join("locks/example-org-example-repo-12");
         let holder = self.w.holder("whooper-review");
         self.w.hold(&lock, holder.id());

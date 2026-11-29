@@ -4,8 +4,9 @@
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Child, Command, Output};
 
 use serde_json::{Value, json};
 
@@ -341,11 +342,16 @@ impl Whooper {
         path.exists().then(|| read_json(&path))
     }
 
-    /// Starts a process whose command line names command, standing in for a live copy of it.
-    pub fn holder(&self, command: &str) -> std::process::Child {
-        let path = self.root().join("holders").join(command);
-        script(&path, "sleep 30");
-        Command::new(&path).spawn().unwrap()
+    /// Starts a process whose command line names command, standing in for a live copy of it. It is sleep
+    /// itself, under that name, so a kill ends it, where a script would leave its sleep running.
+    pub fn holder(&self, command: &str) -> Holder {
+        Holder(
+            Command::new("sleep")
+                .arg0(command)
+                .arg("30")
+                .spawn()
+                .unwrap(),
+        )
     }
 
     pub fn hold(&self, lock: &Path, pid: u32) {
@@ -369,6 +375,30 @@ impl Whooper {
         )
         .unwrap();
         run
+    }
+}
+
+/// A stand-in for a live copy of a Whooper command, from Whooper::holder, which is killed when the test
+/// drops it, even after a failed assertion.
+pub struct Holder(Child);
+
+impl std::ops::Deref for Holder {
+    type Target = Child;
+    fn deref(&self) -> &Child {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Holder {
+    fn deref_mut(&mut self) -> &mut Child {
+        &mut self.0
+    }
+}
+
+impl Drop for Holder {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
     }
 }
 

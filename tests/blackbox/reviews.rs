@@ -48,16 +48,7 @@ fn findings_json(verdict: &str, findings: Vec<Value>, skip_reason: &str) -> Valu
 struct Reviews {
     w: Whooper,
     now: i64,
-    holders: std::cell::RefCell<Vec<std::process::Child>>,
-}
-
-impl Drop for Reviews {
-    fn drop(&mut self) {
-        for h in self.holders.borrow_mut().iter_mut() {
-            let _ = h.kill();
-            let _ = h.wait();
-        }
-    }
+    holders: std::cell::RefCell<Vec<Holder>>,
 }
 
 fn run_id_at(t: i64, pr: i64) -> String {
