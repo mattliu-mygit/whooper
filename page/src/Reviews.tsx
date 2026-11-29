@@ -511,7 +511,8 @@ function leftWords(action: RowAction, left: Row[]): string {
  * fits at least one of its reviews, which runs on all it fits, "Rerun all 3" or "Remove 2 of 5 from the
  * list". Each section shows its first 50 rows, then Show 50 more and Show all under them. Above the
  * sections, one line says how many reviews the list has, `summary`, and under it what the last action
- * did, with Undo for a skip or a removal.
+ * did, with Undo for a skip or a removal, and why any of it failed. The line and those stay in view
+ * while the list scrolls, so they show wherever in the list the action ran.
  *
  * j and k select the next and previous row shown, across the sections, from the first or the last
  * and around, and move the focus to it, as they step through the walkthrough's places; Enter opens
@@ -707,41 +708,43 @@ function RowList(props: { store: PageStore; sections: Section[]; view: ListView;
 
   return (
     <>
-      <Show when={checkedRows().length > 0} fallback={<div class="w-list-line">{props.summary}</div>}>
-        <div class="w-list-line w-bulk" role="region" aria-label="Selected reviews">
-          <span class="w-bulk-count">{selectedWords()}</span>
-          <For each={actionsFor(checkedRows())}>
-            {(action) => (
-              <Button disabled={store.held()} onClick={() => void run(action, checkedRows())}>
-                {countedLabel(action, fitting(checkedRows(), action).length, checkedRows().length)}
-              </Button>
-            )}
-          </For>
-          <span class="w-bulk-keys">Esc clears · x selects · ⌘A selects all shown</span>
-          <Button onClick={clear}>Clear</Button>
-        </div>
-      </Show>
-      <Show when={notice()}>
-        {(current) => (
-          <div class="w-notice" role="status">
-            <span>{current().text}</span>
-            <Show when={current().undo}>
-              {(undo) => (
-                <button type="button" class="w-link" disabled={store.held()} onClick={() => undo()()}>
-                  Undo
-                </button>
+      <div class="w-list-top">
+        <Show when={checkedRows().length > 0} fallback={<div class="w-list-line">{props.summary}</div>}>
+          <div class="w-list-line w-bulk" role="region" aria-label="Selected reviews">
+            <span class="w-bulk-count">{selectedWords()}</span>
+            <For each={actionsFor(checkedRows())}>
+              {(action) => (
+                <Button disabled={store.held()} onClick={() => void run(action, checkedRows())}>
+                  {countedLabel(action, fitting(checkedRows(), action).length, checkedRows().length)}
+                </Button>
               )}
-            </Show>
+            </For>
+            <span class="w-bulk-keys">Esc clears · x selects · ⌘A selects all shown</span>
+            <Button onClick={clear}>Clear</Button>
           </div>
-        )}
-      </Show>
-      <Show when={error()}>
-        {(text) => (
-          <p class="w-error w-error-lines" role="alert">
-            {text()}
-          </p>
-        )}
-      </Show>
+        </Show>
+        <Show when={notice()}>
+          {(current) => (
+            <div class="w-notice" role="status">
+              <span>{current().text}</span>
+              <Show when={current().undo}>
+                {(undo) => (
+                  <button type="button" class="w-link" disabled={store.held()} onClick={() => undo()()}>
+                    Undo
+                  </button>
+                )}
+              </Show>
+            </div>
+          )}
+        </Show>
+        <Show when={error()}>
+          {(text) => (
+            <p class="w-error w-error-lines" role="alert">
+              {text()}
+            </p>
+          )}
+        </Show>
+      </div>
       <Show when={sections().length > 0} fallback={<p class="w-empty">{props.empty}</p>}>
         <div
           class="w-sections"
