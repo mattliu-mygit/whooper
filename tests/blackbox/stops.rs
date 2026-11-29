@@ -1,6 +1,7 @@
 //! Black-box tests of how Whooper's commands stop: an interrupted review, a setup or teardown script
-//! that ignores TERM, a stop of whooper run before Prompting Time's SIGKILL, a second signal, a round
-//! stopped during a review, a skip while a round runs the review, and a failed command's fixed reason.
+//! that ignores TERM, what a stopped review leaves behind, a stop of whooper run before Prompting
+//! Time's SIGKILL, a second signal, a round stopped during a review, a skip while a round runs the
+//! review, and a failed command's fixed reason.
 
 use std::fs;
 use std::os::unix::process::CommandExt;
@@ -224,6 +225,146 @@ fn a_stop_reaches_the_setup_or_teardown_script_and_kills_it_4_seconds_later_if_i
             "{hung}: {}",
             fs::read_to_string(&log).unwrap()
         );
+    }
+}
+
+/// A review stopped while a program it started waited, as stop_review leaves it.
+struct StoppedReview {
+    w: Whooper,
+    item: PathBuf,
+    exited: Option<i32>,
+    /// What is left in the TMPDIR of the commands.
+    left: Vec<String>,
+    /// Whether the teardown script found the files the review made for it.
+    saw: bool,
+    lock: PathBuf,
+    log: String,
+}
+
+/// Starts a review of PR 12 and stops it once the program waits names waits. For "setup script",
+/// "review run", or "teardown script", a TERM goes to whooper review, as README.md stops a review,
+/// and the setup script ignores it until the review kills the script 4 seconds later. For "round" or
+/// "run", a TERM goes to the group of that command, which runs the review, while the review's run
+/// waits. The run and the teardown script then ignore TERM, so the command kills the review 4 seconds
+/// later, before the review gets past its teardown script. The teardown script first notes whether it
+/// found the files the review made for it.
+fn stop_review(waits: &str) -> StoppedReview {
+    let w = Whooper::new();
+    let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
+    let tmp = w.root().join("tmp");
+    fs::create_dir_all(&tmp).unwrap();
+    let killed = waits == "round" || waits == "run";
+    let pid = |program: &str| w.root().join(format!("{program}.pid"));
+    // A script that writes its process ID to <program>.pid and waits.
+    let wait = |program: &str, ignores_term: bool| {
+        format!(
+            "echo $$ > '{}'\n{}exec sleep 600",
+            pid(program).display(),
+            if ignores_term { "trap '' TERM\n" } else { "" }
+        )
+    };
+    let setup = match waits {
+        "setup script" => wait("setup", true),
+        _ => "exit 0".into(),
+    };
+    set_script(&w, "setup", &setup);
+    let saw = w.root().join("saw");
+    let teardown = match waits {
+        "teardown script" => wait("teardown", false),
+        _ if killed => wait("teardown", true),
+        _ => "exit 0".into(),
+    };
+    set_script(
+        &w,
+        "teardown",
+        &format!(
+            "[ -f \"$WHOOPER_CHANGED\" ] && [ -f \"$WHOOPER_SETUP_ENV\" ] && touch '{}'\n{teardown}",
+            saw.display()
+        ),
+    );
+    let args = if killed {
+        fake_round(&w, &head_of(&item), &wait("run", true));
+        vec![waits]
+    } else {
+        w.fake_claude(&match waits {
+            "review run" => wait("run", false),
+            _ => "exit 1;".into(),
+        });
+        vec!["review", item.to_str().unwrap()]
+    };
+    let caught = pid(match waits {
+        "setup script" => "setup",
+        "teardown script" => "teardown",
+        _ => "run",
+    });
+    let log = w.root().join("log");
+    let mut command = start(&w, &args, &log, &[("TMPDIR", tmp.to_str().unwrap())]);
+    wait_for("the program the stop catches to wait", || {
+        fs::read_to_string(&caught).is_ok_and(|t| !t.is_empty())
+            || command.try_wait().unwrap().is_some()
+    });
+    let id = command.id() as i32;
+    unsafe { libc::kill(if killed { -id } else { id }, libc::SIGTERM) };
+    let exited = ends(&mut command, 15);
+    let mut started: Vec<i32> = ["setup", "run", "teardown"]
+        .into_iter()
+        .filter_map(|p| fs::read_to_string(pid(p)).ok()?.trim().parse().ok())
+        .collect();
+    started.push(id);
+    kill_groups(&started);
+    let left = fs::read_dir(&tmp)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    StoppedReview {
+        lock: w.state.join("locks/sample-org-plain-repo-12"),
+        log: fs::read_to_string(&log).unwrap(),
+        saw: saw.exists(),
+        w,
+        item,
+        exited,
+        left,
+    }
+}
+
+#[test]
+fn a_review_stopped_by_a_term_leaves_nothing_in_tmpdir_and_its_teardown_script_finds_its_files() {
+    for waits in ["setup script", "review run", "teardown script"] {
+        let s = stop_review(waits);
+        let code = if waits == "teardown script" { 1 } else { 130 };
+        assert_eq!(
+            (s.exited, s.left, s.saw, s.lock.exists()),
+            (Some(code), vec![], true, false),
+            "{waits}: {}",
+            s.log
+        );
+    }
+}
+
+#[test]
+fn a_killed_review_leaves_its_files_in_its_lock_for_the_next_review_not_in_tmpdir() {
+    for waits in ["round", "run"] {
+        let s = stop_review(waits);
+        assert_eq!(
+            (s.exited, s.left, s.lock.join("work/changed.txt").exists()),
+            (Some(130), vec![], true),
+            "{waits}: {}",
+            s.log
+        );
+        // The next review of the PR takes the lock over, and with it removes those files.
+        set_script(&s.w, "teardown", "exit 0");
+        s.w.fake_claude("");
+        let out =
+            s.w.command(&["review", s.item.to_str().unwrap()])
+                .env("TMPDIR", s.w.root().join("tmp"))
+                .output()
+                .unwrap();
+        assert!(
+            out.status.success(),
+            "{waits}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(!s.lock.exists(), "{waits}");
     }
 }
 

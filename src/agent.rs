@@ -143,7 +143,10 @@ pub fn run(
     folder: Option<&Path>,
     env: &[(String, String)],
 ) -> Result<Ended> {
-    let work = tempfile::tempdir()?;
+    // Claude's asks and Devin's polls and asks start in an empty folder of their own, deleted when this
+    // returns. A review starts in its head worktree and gets none, so a review killed during its run
+    // leaves no folder behind.
+    let mut work: Option<tempfile::TempDir> = None;
     let schemas = config::root().join("schemas");
     let started = Instant::now();
     let mut command;
@@ -212,9 +215,10 @@ pub fn run(
             // The run starts in an empty folder, so no project's settings or CLAUDE.md files load, and its
             // only tools read and search files or load skills; dontAsk denies any call that would wait for
             // an approval.
+            let folder = work.insert(tempfile::tempdir()?).path();
             command = Command::new("claude");
             command
-                .current_dir(work.path())
+                .current_dir(folder)
                 .env("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1")
                 .arg("-p")
                 .arg(fs::read_to_string(prompt)?)
@@ -276,10 +280,11 @@ pub fn run(
                 fs::read_to_string(prompt)?,
                 fs::read_to_string(schemas.join("slack-asks.json"))?
             );
-            fs::write(work.path().join("prompt.md"), text)?;
+            let folder = work.insert(tempfile::tempdir()?).path();
+            fs::write(folder.join("prompt.md"), text)?;
             command = devin_command();
             command
-                .current_dir(work.path())
+                .current_dir(folder)
                 .args(["-p", "--prompt-file", "prompt.md"])
                 .args(["--model", &whooper.agent_required("devin", "poll_model")?])
                 .args([
@@ -303,10 +308,11 @@ pub fn run(
                 "{}\nThis run rejects shell commands: read files with your file-reading and search tools, and write your answer to answer.md in the working directory with your file-writing tool. Write no other file.\n",
                 fs::read_to_string(prompt)?
             );
-            fs::write(work.path().join("prompt.md"), text)?;
+            let folder = work.insert(tempfile::tempdir()?).path();
+            fs::write(folder.join("prompt.md"), text)?;
             command = devin_command();
             command
-                .current_dir(work.path())
+                .current_dir(folder)
                 .args(["-p", "--prompt-file", "prompt.md", "--config"])
                 .arg(&config)
                 .args(["--model", &whooper.agent_required("devin", "review_model")?])
@@ -428,7 +434,10 @@ pub fn run(
             } else {
                 "answer.md"
             };
-            answer_or(fs::rename(work.path().join(name), answer).is_ok())
+            answer_or(
+                work.as_ref()
+                    .is_some_and(|work| fs::rename(work.path().join(name), answer).is_ok()),
+            )
         }
         _ => unreachable!(),
     }

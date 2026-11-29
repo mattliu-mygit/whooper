@@ -800,7 +800,8 @@ it started with a TERM, and sends SIGKILL to whatever of it is left 4 seconds la
 that ignores TERM or a cleanup that hangs, with everything that started, so a stop of whooper-run
 ends its round, the review, and the review's run within about 4 seconds, before the SIGKILL Prompting
 Time sends whooper-run 5 seconds after its TERM; a review cut short so may leave its worktrees and
-lock behind, and the next review of the PR takes the lock over. Once whooper-run or a round stops,
+lock behind, with the files it made for itself in the lock, and the next review of the PR takes the
+lock over and deletes them. Once whooper-run or a round stops,
 it ignores a second Ctrl-C, which could otherwise leave its lock behind. Interrupt any other
 script with Ctrl-C, or stop a review with `kill $(cat ~/.local/state/whooper/locks/*/pid)`.
 An interrupted review first saves `the review was interrupted` as its `failure.txt` and counts as a
@@ -859,9 +860,13 @@ the recheck list while the commands above write to it.
   closed, once the record at the listed head is done or has failed 3 times, or once it asks again for
   a review you removed.
 - `locks/<owner>-<repo>-<pr>/`: the lock of the review that holds the PR, with its process ID in
-  `pid` and its run ID in `run_id`. A lock whose process is gone is stale: the next review takes
-  it, and whooper-ask, whooper-status, and whooper-show no longer count its review as running. The
-  next review also takes over a lock whose process is now some other program.
+  `pid`, its run ID in `run_id`, and in `work/` the files the review makes for itself: the list of
+  changed files and the file for variables that the setup and teardown scripts get
+  (`WHOOPER_CHANGED`, `WHOOPER_SETUP_ENV`), the fetch's and the setup script's output, and the copy
+  of `test_gaps.json` from before the run. A lock whose process is gone is stale: the next review
+  takes it, deleting what it holds, and whooper-ask, whooper-status, and whooper-show no longer
+  count its review as running. The next review also takes over a lock whose process is now some
+  other program.
 - `run.lock/`: the running whooper-run's lock, with its process ID in `pid`. A lock whose process is
   gone, or is now some other program, is stale, and the next whooper-run takes it over.
 - `next-round`: the Unix time of the round whooper-run waits for, written before each wait and
