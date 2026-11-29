@@ -1,13 +1,11 @@
 //! Black-box tests of whooper retry and remove, and of select after them, on review runs of
 //! example-org/example-repo#12 and #13. gh is a fake that reports PR 12's head from the file head.
 
-mod common;
-
 use std::fs;
 use std::path::PathBuf;
 use std::process::Output;
 
-use common::*;
+use crate::common::*;
 use serde_json::{Value, json};
 
 const RUN_ID: &str = "20310727T010246Z-12";

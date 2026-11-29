@@ -1,11 +1,9 @@
 //! Black-box tests of the review steps whooper step runs on a run directory: connections, test-gaps,
 //! examples, and mutation, on a throwaway origin's PR with its head and base worktrees.
 
-mod common;
-
 use std::path::PathBuf;
 
-use common::*;
+use crate::common::*;
 use serde_json::Value;
 
 fn run_dir(w: &Whooper, base: &[(&str, &str)], head: &[(&str, &str)]) -> PathBuf {

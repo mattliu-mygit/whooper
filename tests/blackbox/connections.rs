@@ -3,15 +3,13 @@
 //! server's children, and TypeScript 5 and 6 through lib/ts-callers.mjs with the TypeScript page/
 //! installs.
 
-mod common;
-
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use common::*;
+use crate::common::*;
 use serde_json::{Value, json};
 
 const ONE_LEVEL: &str =

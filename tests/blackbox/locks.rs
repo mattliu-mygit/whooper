@@ -2,8 +2,6 @@
 //! locks/. Each command makes or takes over a lock under an exclusive flock on <state>/locks, which the
 //! test holds itself to stand for a copy that is still making its lock, so the race happens every time.
 
-mod common;
-
 use std::fs;
 use std::os::fd::AsRawFd;
 use std::os::unix::process::CommandExt;
@@ -11,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::time::Duration;
 
-use common::*;
+use crate::common::*;
 
 /// An exclusive flock on <state>/locks, held while the value lives, as a command holds it while it
 /// makes its lock.

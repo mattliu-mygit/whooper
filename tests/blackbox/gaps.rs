@@ -3,14 +3,12 @@
 //! with the Vitest page/ installs, Jest as a fake, and packages Whooper cannot measure; and gremlins as
 //! a fake.
 
-mod common;
-
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use common::*;
+use crate::common::*;
 use serde_json::{Value, json};
 
 const AND_LINES: &str = "Go counts a line as run when any part of it ran: in `a && b`, the line counts as run even when b never ran.";
@@ -757,7 +755,7 @@ fn gremlins_reads_the_lines_the_diff_adds_whatever_the_git_config_says() {
     // The user's git config changes what git diff prints. gremlins finds the changed lines with git
     // diff --merge-base in the folder it starts in; the fake also has git print the same diff with no
     // config but the mutation step's own. (review drops GIT_EXTERNAL_DIFF and GIT_DIFF_OPTS for
-    // everything it starts, the steps included; tests/diffs.rs checks that.)
+    // everything it starts, the steps included; diffs.rs checks that.)
     fs::write(
         w.home.join(".gitconfig"),
         "[diff]\n\tcontext = 10\n\tnoprefix = true\n\talgorithm = patience\n\tsrcPrefix = SRC/\n[color]\n\tui = always\n\tdiff = always\n[core]\n\tabbrev = 20\n",

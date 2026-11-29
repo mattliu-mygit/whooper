@@ -1,13 +1,11 @@
 //! Black-box tests of the config: the checks every command runs on it, and whooper settings, which
 //! reads and saves the part a settings form edits.
 
-mod common;
-
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use common::*;
+use crate::common::*;
 use serde_json::{Value, json};
 
 fn root() -> &'static Path {
