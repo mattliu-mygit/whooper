@@ -66,9 +66,12 @@ pub struct Whooper {
     pub home: PathBuf,
 }
 
+/// Writes body as an executable shell script at path. On macOS, /bin/sh only starts bash in its POSIX
+/// mode, so the script starts bash --posix itself, which saves a program start: on a Mac whose security
+/// software checks each program that starts, a call to a fake takes about 9 ms instead of 26.
 pub fn script(path: &Path, body: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    fs::write(path, format!("#!/bin/bash --posix\n{body}\n")).unwrap();
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
