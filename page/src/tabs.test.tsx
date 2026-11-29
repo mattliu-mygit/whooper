@@ -328,18 +328,29 @@ describe("selecting rows to act on several reviews at once", () => {
       { timeout: 2_000 },
     );
 
-  it("shows the checkboxes on the selected row, and on every row once one is checked; x, Shift-click within a section, ⌘A, and Escape", async () => {
+  it("shows a checkbox on every row an action fits, which a click checks without opening the review; x, Shift-click within a section, ⌘A, and Escape", async () => {
     const removeCss = usePageCss();
     try {
-      renderWithFakeHost({ openOnReady: "/" });
+      const host = renderWithFakeHost({ openOnReady: "/" });
       const reviews = await sections();
       const box = (i: number) => boxes(reviews)[i];
-      expect(boxes(reviews).filter((b) => shown(b))).toEqual([]);
-      press("j");
-      expect(box(0)).toBeVisible();
-      expect(box(1)).not.toBeVisible();
-      expect(bar()).toBeNull();
+      // Every row's checkbox shows from the start, before any row is selected or checked.
+      expect(boxes(reviews)).toHaveLength(7);
+      expect(boxes(reviews).every((b) => shown(b))).toBe(true);
+      expect(document.querySelector("[data-selected]")).toBeNull();
 
+      // A click checks the row and selects it, and opens nothing; another unchecks it.
+      fireEvent.click(box(1));
+      expect(box(1)).toBeChecked();
+      expect(bar()).toHaveTextContent("1 selected in Ready to approve");
+      expect(document.querySelector("[data-selected]")).toContainElement(box(1));
+      expect(screen.getByRole("heading", { name: "Reviews" })).toBeInTheDocument();
+      fireEvent.click(box(1));
+      expect(bar()).toBeNull();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(host.calls("show-review")).toEqual([]);
+
+      press("k");
       press("x");
       expect(box(0)).toBeChecked();
       expect(boxes(reviews).every((b) => shown(b))).toBe(true);
@@ -375,8 +386,7 @@ describe("selecting rows to act on several reviews at once", () => {
       press("Escape");
       expect(bar()).toBeNull();
       expect(checkedRuns(reviews)).toEqual([]);
-      // The row x last acted on stays selected, so its checkbox alone shows.
-      expect(boxes(reviews).filter((b) => shown(b))).toEqual([box(5)]);
+      expect(boxes(reviews).every((b) => shown(b))).toBe(true);
 
       // ⌘A selects every row the search shows, but not while typing in it, where it selects the text.
       fireEvent.input(search(), { target: { value: "widgets" } });
@@ -391,6 +401,11 @@ describe("selecting rows to act on several reviews at once", () => {
       expect(runs(reviews)).toHaveLength(7);
       fireEvent.click(within(bar()!).getByRole("button", { name: "Clear" }));
       expect(bar()).toBeNull();
+
+      // No action fits an earlier review, so its row keeps its checkbox's place with nothing in it.
+      fireEvent.click(tab("Past reviews"));
+      const earlier = await list("Earlier reviews");
+      expect(boxes(earlier).map((b) => [b.disabled, shown(b)])).toEqual([[true, false]]);
     } finally {
       removeCss();
     }

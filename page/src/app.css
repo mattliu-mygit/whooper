@@ -619,7 +619,7 @@ ul {
 
 /* A list's sections, one per status: a header with the checkbox that selects all of the section's
    reviews, which lines up with the rows' checkboxes, the status's dot, name, and count, which folds the
-   section, and its ⋯ menu; then its rows, and Show 50 more and Show all. */
+   section, its link, and its ⋯ menu; then its rows, and Show 50 more and Show all. */
 .w-sections {
   display: grid;
   gap: var(--s-space-16);
@@ -663,6 +663,21 @@ ul {
   inline-size: var(--s-space-12);
   block-size: var(--s-space-12);
   color: var(--s-text-secondary);
+}
+
+/* A section's link, before its ⋯ menu, or ending where the ⋯ would end when it has none, dimmer than
+   the section's name; a hover only brightens it. */
+.w-section-head .w-link {
+  flex: none;
+  color: var(--s-text-secondary);
+}
+
+.w-section-head .w-link:hover {
+  color: var(--s-text);
+}
+
+.w-section-head .w-link:last-child {
+  margin-inline-end: var(--s-space-8);
 }
 
 /* One review per row: its title and one line of detail, with its ⋯ menu at the end. */
@@ -714,19 +729,16 @@ ul {
   font-size: var(--s-size-sm);
 }
 
-/* A row's checkbox keeps its place while hidden, so the rows don't move when one shows. It shows on
-   the selected row, and on every row of every section once one is checked; never on a row no action
-   fits, whose checkbox is disabled. */
+/* Every row an action fits shows its checkbox. A row no action fits keeps its disabled checkbox's
+   place, hidden, so its title lines up with the others'. */
 .w-row-check {
   flex: none;
   margin: 0 0 0 var(--s-space-12);
   accent-color: var(--s-primary);
-  visibility: hidden;
 }
 
-.w-row[data-selected] .w-row-check:not(:disabled),
-.w-sections[data-checking] .w-row-check:not(:disabled) {
-  visibility: visible;
+.w-row-check:disabled {
+  visibility: hidden;
 }
 
 /* Above the sections: the list's line, then what the last action did and why any of it failed. They

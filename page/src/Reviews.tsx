@@ -48,12 +48,13 @@ const SPANS: { value: Span; label: string; words: string }[] = [
 ];
 const spanOf = (span: Span) => SPANS.find((s) => s.value === span)!;
 
-/** How many rows a section shows at first, and how many more each Show more adds. */
-export const PAGE = 50;
+/** How many rows a section shows at first, and how many more each Show more adds, until all show. */
+const FIRST_ROWS = 10;
+const MORE_ROWS = 50;
 
 /** What one list keeps while a review is open, so Back finds it as it was: the row j and k selected,
  * the sections folded, and how many rows each section shows, which a new search or span starts over
- * at PAGE. */
+ * at FIRST_ROWS. */
 function createListView() {
   const [selected, setSelected] = createSignal<string | null>(null);
   const [folded, setFolded] = createSignal<ReadonlySet<string>>(new Set());
@@ -68,7 +69,7 @@ function createListView() {
       else next.delete(section);
       setFolded(next);
     },
-    limit: (section: string) => limits()[section] ?? PAGE,
+    limit: (section: string) => limits()[section] ?? FIRST_ROWS,
     setLimit: (section: string, limit: number) => setLimits({ ...limits(), [section]: limit }),
     restart: () => setLimits({}),
   };
@@ -77,7 +78,7 @@ export type ListView = ReturnType<typeof createListView>;
 
 /** What the Reviews and Past reviews tabs keep while a review is open, so Back finds the lists as they
  * were: each one's search and view, and whether Reviews shows the older reviews that still wait on the
- * user. A new search, span, or choice of the older reviews starts every section over at PAGE rows. */
+ * user. A new search, span, or choice of the older reviews starts every section over at FIRST_ROWS rows. */
 export function createListFilters() {
   const [query, setQuery] = createSignal("");
   const [pastQuery, setPastQuery] = createSignal("");
@@ -129,22 +130,37 @@ type RowAction = "skip" | "unskip" | "remove" | "restore" | "retry";
 
 /** What each row action calls, and how its notice words what it did: `what` is the review's quoted
  * title, or "3 reviews". Skip and Remove offer Undo, which is Undo skip and Restore. `counted` puts how
- * many it acts on into its label, as countedLabel words it. */
+ * many it acts on into its label, as countedLabel words it. When the page asks before it runs on
+ * several reviews, the question is `counted`'s, "Rerun 4 reviews?", under it `asks` says what it does,
+ * and the button is `verb` and the count, "Rerun 4 reviews". */
 const ACTIONS: Record<
   RowAction,
   {
     label: string;
     counted(count: string): string;
+    verb: string;
+    asks: string;
     command: "skip" | "remove" | "retry";
     flags: string[];
     done(what: string, outcomes: Outcome[]): string;
     undo?: RowAction;
   }
 > = {
-  skip: { label: "Skip", counted: (count) => `Skip ${count}`, command: "skip", flags: [], done: (what) => `Skipped ${what}.`, undo: "unskip" },
+  skip: {
+    label: "Skip",
+    counted: (count) => `Skip ${count}`,
+    verb: "Skip",
+    asks: "They move to Done with nothing posted to GitHub, a review that still runs stops, and Whooper reviews their pull requests again only after Undo skip or a Rerun.",
+    command: "skip",
+    flags: [],
+    done: (what) => `Skipped ${what}.`,
+    undo: "unskip",
+  },
   unskip: {
     label: "Undo skip",
     counted: (count) => `Undo skip for ${count}`,
+    verb: "Undo skip for",
+    asks: "They go back to the sections they were in before the skip, and Whooper reviews their pull requests again when new commits or requests come in.",
     command: "skip",
     flags: ["--undo"],
     done: (what, outcomes) => `${what} ${outcomes.length === 1 ? "is" : "are"} no longer skipped.`,
@@ -152,6 +168,8 @@ const ACTIONS: Record<
   remove: {
     label: "Remove from the list",
     counted: (count) => `Remove ${count} from the list`,
+    verb: "Remove",
+    asks: "They move to Past reviews, where Restore puts them back, and Whooper reviews their pull requests again only after a new review request or a Rerun. Their files stay.",
     command: "remove",
     flags: [],
     done: (what) => `Removed ${what} from the list.`,
@@ -160,6 +178,8 @@ const ACTIONS: Record<
   restore: {
     label: "Restore to the list",
     counted: (count) => `Restore ${count} to the list`,
+    verb: "Restore",
+    asks: "They go back to Reviews, in their sections, and the next round reviews any that were waiting for one.",
     command: "remove",
     flags: ["--undo"],
     done: (what) => `Restored ${what} to the list.`,
@@ -169,12 +189,19 @@ const ACTIONS: Record<
   retry: {
     label: "Rerun",
     counted: (count) => `Rerun ${count}`,
+    verb: "Rerun",
+    asks: "The next round reviews each of their pull requests again, at the head it has now, and each new review replaces the one it reruns. A rerun has no Undo.",
     command: "retry",
     flags: [],
     done: (_, outcomes) => (outcomes.length === 1 ? outcomes[0].printed! : `Queued ${plural(outcomes.length, "rerun")}.`),
   },
 };
 const ORDER = Object.keys(ACTIONS) as RowAction[];
+
+/** The action a section's header shows as a link, with how many reviews it runs on, "Rerun all 4",
+ * beside its ⋯ menu, which holds the rest. Ready to approve, Needs a look, and Earlier reviews have
+ * none. */
+const LINKED: Record<string, RowAction> = { failed: "retry", reviewing: "skip", waiting: "skip", done: "remove", removed: "restore" };
 
 /** An action's label for the `fit` of `total` reviews it runs on: its plain label for one review,
  * "Rerun all 7" when it fits each of them, else "Rerun 5 of 7". */
@@ -247,8 +274,8 @@ function Nothing(props: { store: PageStore; filters: ListFilters; filtered: bool
  * each newest first, with a search by title, repo, PR number, or author. The reviews from before the
  * span that still wait on the user fold to one line that counts them, which Show them opens into their
  * sections, so the span leaves none out unsaid. Each row opens its review, and its ⋯ menu skips it or
- * undoes the skip, removes it from the list, or reruns it, as a section's menu does for all of its
- * reviews and the bar for the reviews the user selects. Removed reviews move to Past reviews, which
+ * undoes the skip, removes it from the list, or reruns it, as a section's link and menu do for all of
+ * its reviews and the bar for the reviews the user selects. Removed reviews move to Past reviews, which
  * restores them.
  */
 export function ReviewsTab(props: { store: PageStore; filters: ListFilters }) {
@@ -363,9 +390,9 @@ const PAST: { id: string; title: string; removed: boolean }[] = [
 
 /**
  * The Past reviews tab at /past: each review of the span that the Reviews tab doesn't list, newest
- * first, in two sections: the ones the user removed, which a row's ⋯ menu or the section's restores,
- * and earlier reviews of a pull request that a newer review replaced. Each section shows 50 rows at
- * first, as Reviews does.
+ * first, in two sections: the ones the user removed, which a row's ⋯ menu or the section's link
+ * restores, and earlier reviews of a pull request that a newer review replaced. Each section shows 10
+ * rows at first, as Reviews does.
  */
 export function PastTab(props: { store: PageStore; filters: ListFilters }) {
   const store = props.store;
@@ -507,20 +534,23 @@ function leftWords(action: RowAction, left: Row[]): string {
 /**
  * A list's sections, in the order given, leaving out each with no rows. Each has a header: a checkbox
  * that selects every review of the section an action fits, those past the rows shown among them; the
- * section's dot, name, and count, which a click folds or unfolds; and a ⋯ menu with each action that
- * fits at least one of its reviews, which runs on all it fits, "Rerun all 3" or "Remove 2 of 5 from the
- * list". Each section shows its first 50 rows, then Show 50 more and Show all under them. Above the
- * sections, one line says how many reviews the list has, `summary`, and under it what the last action
- * did, with Undo for a skip or a removal, and why any of it failed. The line and those stay in view
- * while the list scrolls, so they show wherever in the list the action ran.
+ * section's dot, name, and count, which a click folds or unfolds; the section's LINKED action as a link
+ * that runs on all of its reviews it fits, "Rerun all 4" or "Skip 2 of 3", asking first when that is
+ * more than one, since one click runs it and Rerun has no Undo; and a ⋯ menu with each other action
+ * that fits at least one of its reviews, which runs on all it fits, "Remove 2 of 5 from the list". Each
+ * section shows its first 10 rows, then Show 50 more, which shows the next 50, or as many as are left,
+ * "Show 4 more", until all show, and Show all while more than 50 are left. Above the sections, one line
+ * says how many reviews the list has, `summary`, and under it what the last action did, with Undo for
+ * a skip or a removal, and why any of it failed. The line and those stay in view while the list
+ * scrolls, so they show wherever in the list the action ran.
  *
  * j and k select the next and previous row shown, across the sections, from the first or the last
  * and around, and move the focus to it, as they step through the walkthrough's places; Enter opens
  * it, also once the focus left the rows for the page itself, as after Back to the list. Not while
  * typing, with a modifier, or while a menu or dialog is open, where Escape closes it.
  *
- * Each row an action fits has a checkbox, shown on the selected row and on every row once one is
- * checked, so rows of several sections can be checked at once: x checks or unchecks the selected row,
+ * Each row an action fits shows a checkbox, which a click checks or unchecks without opening the
+ * review, so rows of several sections can be checked at once: x checks or unchecks the selected row,
  * Shift and a click checks or unchecks every row of its section from the last one checked or unchecked
  * there, a row's ⋯ menu has Select, ⌘A checks every row shown, and Escape unchecks them all. The line
  * then says how many are checked and in how many sections, "7 selected in 3 sections", and offers
@@ -637,8 +667,8 @@ function RowList(props: { store: PageStore; sections: Section[]; view: ListView;
   });
   const [notice, setNotice] = createSignal<{ text: string; undo?: () => void } | null>(null);
   const [error, setError] = createSignal<string | null>(null);
-  // The removal Remove waits to confirm: the rows it removes, and the rows it leaves alone.
-  const [confirming, setConfirming] = createSignal<{ rows: Row[]; left: Row[] } | null>(null);
+  // The action that waits for the user to confirm it: the rows it runs on, and the rows it leaves alone.
+  const [confirming, setConfirming] = createSignal<{ action: RowAction; rows: Row[]; left: Row[] } | null>(null);
 
   /** Runs action on rows with one call, and says what it did, with Undo for a skip or a removal, unless
    * it is that Undo, which rows of `left` it did not run on and why, and which calls failed and why;
@@ -664,12 +694,12 @@ function RowList(props: { store: PageStore; sections: Section[]; view: ListView;
     return failed;
   }
 
-  /** Runs action on the rows it fits, the checked rows', a section's, or a row's, after a confirmation
-   * for a removal of more than one. */
-  async function run(action: RowAction, rows: Row[]) {
+  /** Runs action on the rows it fits, the checked rows', a section's, or a row's. When it fits more than
+   * one, it asks first for a removal, and for any action with `ask`, as a section's link passes. */
+  async function run(action: RowAction, rows: Row[], ask = false) {
     const fit = fitting(rows, action);
     const left = rows.filter((row) => !row.menu.includes(action));
-    if (action === "remove" && fit.length > 1) setConfirming({ rows: fit, left });
+    if (fit.length > 1 && (ask || action === "remove")) setConfirming({ action, rows: fit, left });
     else await finish(action, fit, left);
   }
 
@@ -689,12 +719,14 @@ function RowList(props: { store: PageStore; sections: Section[]; view: ListView;
     const count = section.rows.filter(selectable).length;
     return count === 1 ? `Select the review in ${section.title}` : `Select all ${count} in ${section.title}`;
   };
+  /** The action section's header shows as a link, when it fits at least one of the section's reviews. */
+  const linkOf = (section: Section): RowAction | undefined => actionsFor(section.rows).find((action) => action === LINKED[section.id]);
+  const sectionLabel = (section: Section, action: RowAction) =>
+    countedLabel(action, fitting(section.rows, action).length, section.rows.length);
   const sectionItems = (section: Section): MenuItem[] =>
-    actionsFor(section.rows).map((action) => ({
-      value: action,
-      label: countedLabel(action, fitting(section.rows, action).length, section.rows.length),
-      disabled: store.held(),
-    }));
+    actionsFor(section.rows)
+      .filter((action) => action !== linkOf(section))
+      .map((action) => ({ value: action, label: sectionLabel(section, action), disabled: store.held() }));
   const menuItems = (row: Row): MenuItem[] => [
     { value: "open", label: "Open" },
     ...(selectable(row) ? [{ value: "select", label: "Select" }] : []),
@@ -748,7 +780,6 @@ function RowList(props: { store: PageStore; sections: Section[]; view: ListView;
       <Show when={sections().length > 0} fallback={<p class="w-empty">{props.empty}</p>}>
         <div
           class="w-sections"
-          data-checking={checkedRows().length > 0 ? "" : undefined}
           ref={(element: HTMLDivElement) => {
             body = element;
           }}
@@ -781,7 +812,14 @@ function RowList(props: { store: PageStore; sections: Section[]; view: ListView;
                       </span>
                     </button>
                   </h2>
-                  <Show when={actionsFor(section().rows).length > 0}>
+                  <Show when={linkOf(section())}>
+                    {(action) => (
+                      <button type="button" class="w-link" disabled={store.held()} onClick={() => void run(action(), section().rows, true)}>
+                        {sectionLabel(section(), action())}
+                      </button>
+                    )}
+                  </Show>
+                  <Show when={sectionItems(section()).length > 0}>
                     <Menu
                       label={`Actions for ${section().title}`}
                       icon={<EllipsisIcon />}
@@ -815,10 +853,10 @@ function RowList(props: { store: PageStore; sections: Section[]; view: ListView;
                   </ul>
                   <Show when={section().rows.length > shownIn(section()).length}>
                     <div class="w-more">
-                      <Button onClick={() => view.setLimit(section().id, view.limit(section().id) + PAGE)}>
-                        Show {Math.min(PAGE, section().rows.length - shownIn(section()).length)} more
+                      <Button onClick={() => view.setLimit(section().id, view.limit(section().id) + MORE_ROWS)}>
+                        Show {Math.min(MORE_ROWS, section().rows.length - shownIn(section()).length)} more
                       </Button>
-                      <Show when={section().rows.length - shownIn(section()).length > PAGE}>
+                      <Show when={section().rows.length - shownIn(section()).length > MORE_ROWS}>
                         <Button onClick={() => view.setLimit(section().id, Infinity)}>Show all {section().rows.length}</Button>
                       </Show>
                     </div>
@@ -831,26 +869,23 @@ function RowList(props: { store: PageStore; sections: Section[]; view: ListView;
       </Show>
       {/* Mounted only while it asks, since the list's keys stand aside for any dialog in the page. */}
       <Show when={confirming()}>
-        {(removal) => (
+        {(asked) => (
           <ConfirmDialog
             open
-            title={`Remove ${removal().rows.length} reviews from the list?`}
-            confirmLabel={`Remove ${removal().rows.length} reviews`}
+            title={`${ACTIONS[asked().action].counted(plural(asked().rows.length, "review"))}?`}
+            confirmLabel={`${ACTIONS[asked().action].verb} ${plural(asked().rows.length, "review")}`}
             onConfirm={() => {
-              const { rows, left } = removal();
+              const { action, rows, left } = asked();
               setConfirming(null);
-              void finish("remove", rows, left);
+              void finish(action, rows, left);
             }}
             onCancel={() => setConfirming(null)}
           >
-            <p>
-              They move to Past reviews, where Restore puts them back, and Whooper reviews their pull requests again only after a new
-              review request or a Rerun. Their files stay.
-            </p>
-            <Show when={removal().left.length}>
+            <p>{ACTIONS[asked().action].asks}</p>
+            <Show when={asked().left.length}>
               {(kept) => (
                 <p>
-                  {plural(kept(), "other review")} {kept() === 1 ? "stays" : "stay"}, since Remove from the list doesn't apply to{" "}
+                  {plural(kept(), "other review")} {kept() === 1 ? "stays" : "stay"}, since {ACTIONS[asked().action].label} doesn't apply to{" "}
                   {kept() === 1 ? "it" : "them"}.
                 </p>
               )}
