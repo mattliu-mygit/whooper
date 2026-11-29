@@ -729,13 +729,27 @@ ul {
   visibility: visible;
 }
 
-/* The line above the sections: how many reviews the list has; while rows are checked, how many and in
-   how many sections, the actions that fit them, and Clear. It stays in view while the list scrolls, at
-   the very top of the tab's body, over its top padding, so no row shows above it. */
-.w-list-line {
+/* Above the sections: the list's line, then what the last action did and why any of it failed. They
+   stay in view together while the list scrolls, at the very top of the tab's body, over its top
+   padding, so no row shows above them, and an action's notice and its Undo show wherever in the list
+   the action ran. Many failures scroll within at most about six lines. */
+.w-list-top {
   position: sticky;
   z-index: 1;
   top: calc(-1 * var(--s-space-16));
+  display: grid;
+  gap: var(--s-space-12);
+  background: var(--s-background);
+}
+
+.w-list-top .w-error-lines {
+  max-block-size: 7.5rem;
+  overflow-y: auto;
+}
+
+/* The line: how many reviews the list has; while rows are checked, how many and in how many sections,
+   the actions that fit them, and Clear. */
+.w-list-line {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -745,7 +759,6 @@ ul {
   padding: 0 var(--s-space-12);
   border: var(--s-border-thin) var(--s-border-style) transparent;
   border-radius: var(--s-radius-sm);
-  background: var(--s-background);
   color: var(--s-text-secondary);
   font-size: var(--s-size-sm);
 }

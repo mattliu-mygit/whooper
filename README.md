@@ -520,9 +520,11 @@ that fits at least one of them, with how many it fits, such as `Rerun 5 of 7`. A
 line or a section's menu, runs with one call for all the reviews it fits
 ([Act on several reviews](#act-on-several-reviews)), and says what it did and which it left alone and
 why, such as `Removed 8 reviews from the list. Left “…” alone: still running.`; Remove on more than
-one asks first, with how many. Skip and Remove offer Undo. The reviews an action worked on leave the
-selection, and those whose call failed, or that it left alone, stay selected, the failed ones beside
-why. While a review shows, the tabs fold to a narrow rail, as Prompting
+one asks first, with how many. Skip and Remove offer Undo. What an action did, with its Undo, and why
+any of it failed show under the line, and stay at the top with it while the list scrolls, so they show
+wherever in the list you acted. The reviews an action worked on leave the selection, and those whose
+call failed, or that it left alone, stay selected, the failed ones beside why. While a review shows,
+the tabs fold to a narrow rail, as Prompting
 Time's All work folds while a plugin shows: » and "Whooper · 2 waiting on you", or only "Whooper"
 when nothing waits on you, turned 90°, so only the walkthrough's own navigator stays beside the
 review. A click on the rail unfolds the tabs with the review still open, « at their top folds them

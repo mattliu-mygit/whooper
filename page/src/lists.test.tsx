@@ -3,6 +3,7 @@ import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StatusItem, StatusReview, WhooperStatus } from "./protocol";
 import { renderWithFakeHost } from "./test/connect";
+import { usePageCss } from "./test/layout";
 
 // The span of time the Reviews and Past reviews lists show, their sections, one per status, which
 // count and page their rows on their own, and acting on all of a section's reviews or on reviews
@@ -102,6 +103,17 @@ async function sectionMenu(name: string): Promise<string[]> {
 }
 /** Waits until the notice of what the last action did says text. */
 const said = (text: string | RegExp) => waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(text));
+/** The block that keeps element in view while the list scrolls: the nearest element, element or one
+ * around it, that sticks, which must sit right in the tab's body that scrolls, so it sticks for the
+ * whole list. jsdom lays nothing out, so this reads the CSS rules that do it; the page's CSS must be in. */
+function stuckIn(element: Element): Element {
+  for (let at: Element | null = element; at; at = at.parentElement) {
+    if (getComputedStyle(at).position !== "sticky") continue;
+    expect(getComputedStyle(at.parentElement!).overflowY).toBe("auto");
+    return at;
+  }
+  throw new Error("nothing around the element sticks");
+}
 /** Chooses item from the ⋯ menu that is open, once the hold after the last action lets it. */
 async function choose(item: string) {
   const choice = await screen.findByRole("menuitem", { name: item });
@@ -369,5 +381,30 @@ describe("the sections, one per status", () => {
     (document.activeElement as HTMLElement).blur();
     press("Enter");
     await waitFor(() => expect(host.calls("show-review")).toEqual([[expect.stringMatching(/Z-20$/)]]));
+  });
+
+  it("keeps what an action did, its Undo, and why any of it failed in view with the list's line, wherever the list scrolled to", async () => {
+    const removeCss = usePageCss();
+    try {
+      renderWithFakeHost({
+        openOnReady: "/",
+        status: statusOf(...many(look, 1, 2), ...many(failed, 10, 3), ...many(done, 200, 60)),
+        refuse: (action, [run]) => (action === "skip" && run.endsWith("Z-11") ? "whooper-skip: no run directory names this run" : null),
+      });
+      await list("Review failed");
+      click(screen.getByRole("checkbox", { name: "Select all 3 in Review failed" }));
+      click(await enabled(() => within(bar()!).getByRole("button", { name: "Skip all 3" })));
+      await said(/^Skipped 2 reviews\.Undo$/);
+      expect(screen.getByRole("alert")).toHaveTextContent("“Change number 11”: whooper-skip: no run directory names this run");
+      // One block sticks at the top of the tab's body: the line, which now holds the review that failed,
+      // the notice with its Undo, and why it failed. The rows scroll under it.
+      const stuck = stuckIn(screen.getByRole("status"));
+      expect(stuckIn(bar()!)).toBe(stuck);
+      expect(stuckIn(screen.getByRole("alert"))).toBe(stuck);
+      expect(stuck).toContainElement(within(screen.getByRole("status")).getByRole("button", { name: "Undo" }));
+      expect(stuck).not.toContainElement(document.querySelector<HTMLElement>(".w-sections"));
+    } finally {
+      removeCss();
+    }
   });
 });
