@@ -3,13 +3,11 @@
 //! tests that do not compile, runs without the test or go, requests Whooper cannot read, and the time
 //! limit.
 
-mod common;
-
 use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use common::*;
+use crate::common::*;
 use serde_json::{Value, json};
 
 // PR 9 of a Go module: Clamp gains a cap at 100, and Half is new. Token, which the PR leaves alone,

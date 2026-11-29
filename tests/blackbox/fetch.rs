@@ -1,11 +1,9 @@
 //! Black-box tests of whooper fetch with a fake gh: the recheck list's PRs its searches miss, which it
 //! looks up and select then drops when merged or closed, and the 1,000 PRs a search returns at most.
 
-mod common;
-
 use std::fs;
 
-use common::*;
+use crate::common::*;
 use serde_json::{Value, json};
 
 /// A fake gh whose search for the user's review requests in example-org prints the URLs in the file

@@ -1,11 +1,9 @@
 //! Black-box tests of the commands that read and change local state: status, show, pause, resume,
 //! settings, draft, submit, retry, skip, remove, and select.
 
-mod common;
-
 use std::fs;
 
-use common::*;
+use crate::common::*;
 use serde_json::{Value, json};
 
 #[test]

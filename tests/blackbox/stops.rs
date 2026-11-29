@@ -2,15 +2,13 @@
 //! that ignores TERM, a stop of whooper run before Prompting Time's SIGKILL, a second signal, a round
 //! stopped during a review, a skip while a round runs the review, and a failed command's fixed reason.
 
-mod common;
-
 use std::fs;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::time::{Duration, Instant};
 
-use common::*;
+use crate::common::*;
 use serde_json::{Value, json};
 
 fn pid_in(path: &Path) -> i32 {

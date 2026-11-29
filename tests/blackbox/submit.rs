@@ -4,13 +4,11 @@
 //! reaches GitHub. Unless a test changes it, the run is not safe to approve: its verdict is look_first,
 //! and of its findings BUG, QUESTION, and NIT, only NIT is a nit.
 
-mod common;
-
 use std::fs;
 use std::path::PathBuf;
 use std::process::Output;
 
-use common::*;
+use crate::common::*;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 

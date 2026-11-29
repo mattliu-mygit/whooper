@@ -109,9 +109,11 @@ during the review, the record says stale and the PR goes on the recheck list, so
 reviews the new commits (see [What counts as work](#what-counts-as-work)).
 
 Tests: `cargo test`, with `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings`. Unit
-tests sit beside the code they test; `tests/` runs `bin/whooper` as a black box on a made-up config and
-state folder, with fake `gh`, `slackdump`, `claude`, and `devin` on PATH, so no test reads your config or
-reaches GitHub, Slack, or a model. The page has its own: `npm test` in page/.
+tests sit beside the code they test; `tests/blackbox/` runs `bin/whooper` as a black box on a made-up
+config and state folder, with fake `gh`, `slackdump`, `claude`, and `devin` on PATH, so no test reads
+your config or reaches GitHub, Slack, or a model. Its files build into one test binary, so all of their
+tests run side by side instead of one file after another; a new file there needs a `mod` line in its
+`main.rs`. The page has its own: `npm test` in page/.
 
 ## Change settings
 

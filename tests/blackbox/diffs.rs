@@ -2,12 +2,10 @@
 //! diff.patch and the setup script's list of changed files as git's defaults print them whatever the
 //! user's git config or git's diff variables say.
 
-mod common;
-
 use std::fs;
 use std::path::PathBuf;
 
-use common::*;
+use crate::common::*;
 use serde_json::json;
 
 fn app(changed: bool) -> String {

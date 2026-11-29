@@ -1,14 +1,12 @@
 //! Black-box tests of the commands that run agents and git: review, ask, fetch, poll, round, and run,
 //! with fake gh, slackdump, and claude, and a local origin for the PR.
 
-mod common;
-
 use std::fs;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
-use common::*;
+use crate::common::*;
 use serde_json::{Value, json};
 
 fn review(w: &Whooper, item: &std::path::Path) -> (std::process::Output, PathBuf) {

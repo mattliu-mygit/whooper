@@ -1,7 +1,6 @@
 //! A throwaway Whooper for black-box tests: a made-up config, a state folder, and fake gh, slackdump,
 //! claude, and devin on PATH that fail unless a test says otherwise, so no test reaches GitHub, Slack,
 //! or a model.
-#![allow(dead_code)]
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -58,6 +57,8 @@ notes = "notes.md"
 "#;
 
 pub struct Whooper {
+    /// The throwaway folder, kept only so TempDir deletes it when the test drops the Whooper.
+    #[allow(dead_code)]
     pub tmp: tempfile::TempDir,
     pub fakes: PathBuf,
     pub config: PathBuf,

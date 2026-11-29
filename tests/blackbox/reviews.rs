@@ -2,14 +2,12 @@
 //! of example-org/example-repo in a throwaway state folder, with times in Los Angeles, and of skip and
 //! remove, which mark them.
 
-mod common;
-
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 use std::time::{Duration, SystemTime};
 
-use common::*;
+use crate::common::*;
 use jiff::{Timestamp, tz::TimeZone};
 use serde_json::{Value, json};
 

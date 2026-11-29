@@ -2,13 +2,11 @@
 //! fake claude that records its arguments, working directory, and prompt, and answers with the file
 //! answer; and of the claude review run's arguments.
 
-mod common;
-
 use std::fs;
 use std::path::PathBuf;
 use std::process::Output;
 
-use common::*;
+use crate::common::*;
 use serde_json::{Value, json};
 
 const RUN_ID: &str = "20310727T010246Z-12";

@@ -1,0 +1,21 @@
+//! Whooper's black-box tests, which run bin/whooper on a throwaway config and state folder (common.rs).
+//! They build into one test binary because cargo test runs test binaries one after another: in one
+//! binary, all of their tests share its threads, one a CPU core, instead of each file's tests waiting
+//! for the slowest test of the file before.
+
+mod ask;
+mod commands;
+mod common;
+mod config;
+mod connections;
+mod diffs;
+mod examples;
+mod fetch;
+mod gaps;
+mod locks;
+mod retry;
+mod reviews;
+mod runs;
+mod steps;
+mod stops;
+mod submit;
