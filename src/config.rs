@@ -25,6 +25,10 @@ pub const ASK_TIMEOUT_MINUTES: i64 = 10;
 /// Whooper's folder: the program's own folder's parent, which holds schemas/, prompts/, queries/,
 /// skills/, examples/, and lib/.
 pub fn root() -> PathBuf {
+    // Unit tests run from wherever Cargo puts test binaries, which newer Cargo nests deeper.
+    if cfg!(test) {
+        return PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    }
     let exe = env::current_exe()
         .ok()
         .and_then(|p| fs::canonicalize(p).ok())
