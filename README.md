@@ -486,34 +486,43 @@ checkout.
 it shows, Prompting Time folds its own sidebar to a rail, so the page draws its own: Whooper's name
 and agent row, such as `Paused` or `Running · next poll 3:45 PM`, then four tabs, each at its route.
 Reviews, at `/`, which Prompting Time opens when you click Whooper's name, lists the newest review of
-each pull request that started today, from whooper-reviews ([See reviews](#see-reviews)), in the groups
-status format 2 puts them in, those that wait on you first, with a search by title, repo, PR number, or
-author, and a chip per group with its count. A menu beside the search widens both lists to the last 7
-days, the last 30 days, or all time. Older reviews that still wait on you fold to one line that counts
-them, such as `3 reviews from today · 82 older ones still wait on you`, and Show them lists them too,
-each with the day it ran. The list shows 50 rows, under a line that says how many of how many, such as
-`50 of 73 reviews from today`, with Show 50 more and Show all below them. Its tab counts every review
-waiting on you, however old, and its header says the same. Each row opens its
-review, and its ⋯ menu opens it, selects it, skips it or undoes the skip, removes it from the list,
-with Undo, or reruns it. Past reviews, at `/past`, lists the reviews of the same span that you
-removed, which its ⋯ menu restores, and earlier reviews of a pull request that a newer one replaced. Causes, at `/causes`, lists each cause
+each pull request that started today, from whooper-reviews ([See reviews](#see-reviews)), in one section
+per group status format 2 puts them in, in this order: Ready to approve, Needs a look, and Review failed,
+which wait on you, then Reviewing, Waiting, and Done, each newest first, under a line that counts them
+all, such as `73 reviews from today`, with a search by title, repo, PR number, or author. A group with
+no review has no section. A menu beside the search widens both lists to the last 7 days, the last 30
+days, or all time. Older reviews that still wait on you fold to one line that counts them, such as `3
+reviews from today · 82 older ones still wait on you`, and Show them lists them too, in their sections,
+each with the day it ran. A section's header has the group's dot, name, and count, such as `Needs a look
+· 12`, which a click folds to that line and another unfolds; a checkbox that selects all of its
+reviews, those past the rows shown too; and a ⋯ menu with each action that fits at least one of them,
+which runs on all it fits, such as `Rerun all 4` or `Remove 2 of 3 from the list`. Each section shows 50
+rows, with Show 50 more and Show all below them. Its tab counts every review waiting on you, however
+old, and its header says the same. Each row opens its review, and its ⋯ menu opens it, selects it,
+skips it or undoes the skip, removes it from the list, with Undo, or reruns it. Past reviews, at
+`/past`, lists the reviews of the same span in two sections: the ones you removed, which a row's or the
+section's ⋯ menu restores, and earlier reviews of a pull request that a newer one replaced. Causes, at `/causes`, lists each cause
 that stops every review with the reviews it holds back, then Whooper's rounds per day over the last
 15 days, from whooper-status's `rounds_by_day`: a bar per day, stacked by how its rounds ended, red
 for a poll that failed, orange for a round interrupted, gray for one done, and an outline for one
 skipped while paused, under a legend that names each color with its total. A click on a bar, or
 Enter on the bar j and k move to once the strip has the focus, shows that day's counts in a line
 below; an older Whooper's status, without `rounds_by_day`, shows no chart. In Reviews and Past reviews, j and k select
-the next and previous row, around the ends, as they step through a walkthrough, and Enter opens it;
-Escape closes any open menu. To act on several reviews at once, x selects the selected row's
-checkbox, which shows on that row and on every row once one is selected, Shift and a click selects
-every row from the last one you selected, a row's ⋯ menu has Select, the checkbox on the line above
-the rows and ⌘A select every row shown, and Escape clears them. That line then says how many are
-selected, offers Select all for the rows past the 50 shown once every row shown is selected, and each
-action that fits at least one of them. It runs with one call for all of them
-([Act on several reviews](#act-on-several-reviews)) on the ones it fits, and says what it did and which it left
-alone and why, such as `Removed 8 reviews from the list. Left “…” alone: still running.`; Remove on
-more than one asks first, with how many. Skip and Remove offer Undo, and the reviews whose call
-failed, or that an action left alone, stay selected, the failed ones beside why. While a review shows, the tabs fold to a narrow rail, as Prompting
+the next and previous row shown, from one section to the next, past a folded one, and around the
+ends, as they step through a walkthrough, and Enter opens it; Escape closes any open menu. To act on
+several reviews at once, in one section or several, x selects the selected row's checkbox, which shows
+on that row and on every row once one is selected, Shift and a click selects every row of its section
+from the last one you selected there, a row's ⋯ menu has Select, a section's checkbox selects all of
+its reviews, ⌘A selects every row shown, and Escape clears them. Only a review that some action fits
+has a checkbox, so Past reviews' earlier reviews have none. The line above the sections then says how
+many are selected and in how many sections, such as `7 selected in 3 sections`, and offers each action
+that fits at least one of them, with how many it fits, such as `Rerun 5 of 7`. An action, from that
+line or a section's menu, runs with one call for all the reviews it fits
+([Act on several reviews](#act-on-several-reviews)), and says what it did and which it left alone and
+why, such as `Removed 8 reviews from the list. Left “…” alone: still running.`; Remove on more than
+one asks first, with how many. Skip and Remove offer Undo. The reviews an action worked on leave the
+selection, and those whose call failed, or that it left alone, stay selected, the failed ones beside
+why. While a review shows, the tabs fold to a narrow rail, as Prompting
 Time's All work folds while a plugin shows: » and "Whooper · 2 waiting on you", or only "Whooper"
 when nothing waits on you, turned 90°, so only the walkthrough's own navigator stays beside the
 review. A click on the rail unfolds the tabs with the review still open, « at their top folds them
@@ -527,7 +536,7 @@ start, at least one day, and a value for a setting the config has, since whooper
 one out. Save sends only the changed settings, shows whooper-settings' reason when it refuses them,
 and then says when the change applies ([Change settings](#change-settings)). Each tab's header has
 Pause or Resume and Poll now; Start and Stop stay in Prompting Time, which runs `bin/whooper run`. A review Prompting Time opens marks the tab whose list holds it. A review shows Back
-to the list, which keeps the list's search and filter, then its header, with its versions, Skip, which also stops a review
+to the list, which keeps the list's search and folded sections, then its header, with its versions, Skip, which also stops a review
 that runs, and Undo, Remove and Restore, Rerun review, and a banner for new commits since the
 review; then the review's diff with Whooper's findings as draft comments under their lines, Include
 in review, Edit, Ask about this, Discard, and one bar that submits the review. When whooper-submit
@@ -592,7 +601,9 @@ npm run build   # page/dist, which the repo does not track
 The fake host runs the page's calls on invented reviews and settings in `page/src/fixtures.ts` the
 way Whooper's commands would, keeping saved settings in memory, and reaches no Whooper, GitHub, or
 model; `/dev/` opens the Reviews tab, `/dev/?review=<run id>` a review, and `/dev/?route=<route>`
-any route, such as `/past`, `/settings`, or `/causes/docker_unavailable`.
+any route, such as `/past`, `/settings`, or `/causes/docker_unavailable`. `/dev/?reviews=many` lists 92
+invented reviews instead of its own eight, today's in every section and 64 of them done, to see the
+lists full; none of them opens.
 The page installs `@prompting-time/ui` 0.1.0 from npm, and `package-lock.json` pins its sha512, so
 `npm ci` refuses a different build. The package bundles everything but Solid, which the page
 supplies; the page also installs `@pierre/diffs`, at the package's version, only for the types of

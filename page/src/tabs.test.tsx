@@ -21,12 +21,21 @@ const CACHE = /^(?!Actions for ).*refactor\(cache\)/;
 
 const tab = (name: string) => within(screen.getByRole("navigation", { name: "Whooper" })).getByRole("button", { name: new RegExp(`^${name}`) });
 const rail = () => screen.getByRole("button", { name: /^Whooper/, expanded: false });
-const list = (name = "Reviews") => screen.findByRole("list", { name });
-const rowTexts = (element: HTMLElement) => within(element).queryAllByRole("listitem").map((row) => row.textContent);
-const statusWords = (element: HTMLElement) =>
-  [...element.querySelectorAll(".w-row-status")].map((status) => status.textContent);
+/** A section's list of rows, by the section's name, once it shows. */
+const list = (name: string) => screen.findByRole("list", { name });
+/** The sections of the tab shown, once they show. */
+const sections = () =>
+  waitFor(() => {
+    const found = document.querySelector<HTMLElement>(".w-sections");
+    expect(found).not.toBeNull();
+    return found!;
+  });
+/** The names and counts of the sections shown, in order. */
+const headings = () => [...document.querySelectorAll(".w-section-title")].map((heading) => heading.textContent);
+const titlesIn = (element: ParentNode) => [...element.querySelectorAll(".w-row-title")].map((title) => title.textContent);
+/** The titles of the rows shown, section after section. */
+const rowTitles = () => titlesIn(document);
 const search = (name = "Search reviews") => screen.getByRole("searchbox", { name });
-const chip = (name: RegExp) => within(screen.getByRole("group", { name: "Show reviews" })).getByRole("button", { name });
 /** Opens a row's ⋯ menu and chooses item. */
 async function choose(title: string, item: string) {
   fireEvent.click(screen.getByRole("button", { name: `Actions for ${title}` }));
@@ -39,7 +48,7 @@ describe("the page's tabs", () => {
   it("opens on Reviews at /: Whooper's status, the tabs with their counts, and the reviews that wait on you first", async () => {
     const host = renderWithFakeHost({ openOnReady: "/" });
     expect(await screen.findByRole("heading", { name: "Reviews" })).toBeInTheDocument();
-    const reviews = await list();
+    const ready = await list("Ready to approve");
     const nav = screen.getByRole("navigation", { name: "Whooper" });
     expect(within(nav).getByText("Can't review · Docker isn't running")).toBeInTheDocument();
     // The tab counts the reviews waiting on you; the header also says how many the list holds.
@@ -49,16 +58,9 @@ describe("the page's tabs", () => {
     expect(tab("Past reviews")).not.toHaveAttribute("aria-current");
     expect(screen.getByText("5 waiting on you")).toBeInTheDocument();
     expect(screen.getByText("7 reviews from today")).toBeInTheDocument();
-    expect(statusWords(reviews)).toEqual([
-      "Ready to approve",
-      "Ready to approve",
-      "Ready to approve",
-      "Needs a look",
-      "Review failed",
-      "Reviewing",
-      "Waiting",
-    ]);
-    expect(within(reviews).getByRole("button", { name: CACHE })).toHaveTextContent("widgets#101 · @alex · 2 findings");
+    // One section per group, those that wait on you first; a group with no review has none.
+    expect(headings()).toEqual(["Ready to approve · 3", "Needs a look · 1", "Review failed · 1", "Reviewing · 1", "Waiting · 1"]);
+    expect(within(ready).getByRole("button", { name: CACHE })).toHaveTextContent("widgets#101 · @alex · 2 findings");
     // Prompting Time lists the reviews, so the page reads only the status and today's reviews.
     expect(host.calls("status")).toEqual([[]]);
     expect(host.calls("reviews")).toEqual([["--since", expect.any(String)]]);
@@ -67,11 +69,12 @@ describe("the page's tabs", () => {
 
   it("opens each tab at its route, and marks the tab whose list holds the review or cause Prompting Time opens", async () => {
     const host = renderWithFakeHost({ openOnReady: "/" });
-    await list();
+    await list("Ready to approve");
     fireEvent.click(tab("Past reviews"));
     expect(await screen.findByRole("heading", { name: "Past reviews" })).toBeInTheDocument();
     // The first review of #107, which a newer review replaced.
-    expect(statusWords(await list("Past reviews"))).toEqual(["Earlier review"]);
+    expect(titlesIn(await list("Earlier reviews"))).toEqual(["fix(store): make writers honor version constraints"]);
+    expect(headings()).toEqual(["Earlier reviews · 1"]);
 
     fireEvent.click(tab("Causes"));
     expect(await screen.findByRole("heading", { name: "Docker isn't running" })).toBeInTheDocument();
@@ -96,50 +99,50 @@ describe("the page's tabs", () => {
     expect(await screen.findByRole("heading", { name: "Waiting · Docker isn't running" })).toBeInTheDocument();
   }, 30_000);
 
-  it("searches by title, repo, PR number, or author, and filters by group with counts that follow the search", async () => {
+  it("searches by title, repo, PR number, or author, with section counts that follow the search, and keeps the search and folds for Back", async () => {
     const host = renderWithFakeHost({ openOnReady: "/" });
-    const reviews = await list();
+    await list("Ready to approve");
     fireEvent.input(search(), { target: { value: "gadgets" } });
-    expect(statusWords(reviews)).toEqual(["Review failed"]);
+    expect(headings()).toEqual(["Review failed · 1"]);
     fireEvent.input(search(), { target: { value: "#133" } });
-    expect(rowTexts(reviews)).toEqual([expect.stringMatching(/check names/)]);
+    expect(rowTitles()).toEqual(["feat(projects): check names before they name a bucket"]);
     fireEvent.input(search(), { target: { value: "@ALEX" } });
-    expect(rowTexts(reviews)).toEqual([expect.stringMatching(CACHE)]);
+    expect(rowTitles()).toEqual([TITLE]);
     fireEvent.input(search(), { target: { value: "widgets upload" } });
-    expect(rowTexts(reviews)).toEqual([expect.stringMatching(/retry uploads/)]);
+    expect(rowTitles()).toEqual(["feat(upload): retry uploads with a policy"]);
     fireEvent.input(search(), { target: { value: "nothing like this" } });
     expect(screen.getByText("No reviews match.")).toBeInTheDocument();
 
     fireEvent.input(search(), { target: { value: "widgets" } });
-    expect(chip(/^All/)).toHaveTextContent("All · 6");
-    expect(chip(/^Ready to approve/)).toHaveTextContent("Ready to approve · 3");
-    // A group with nothing that matches offers no chip.
-    expect(within(screen.getByRole("group", { name: "Show reviews" })).queryByRole("button", { name: /^Review failed/ })).not.toBeInTheDocument();
-    fireEvent.click(chip(/^Ready to approve/));
-    expect(chip(/^Ready to approve/)).toHaveAttribute("aria-pressed", "true");
-    expect(statusWords(await list())).toEqual(["Ready to approve", "Ready to approve", "Ready to approve"]);
+    // A section with nothing that matches isn't shown.
+    expect(headings()).toEqual(["Ready to approve · 3", "Needs a look · 1", "Reviewing · 1", "Waiting · 1"]);
+    // A click on a section's header folds it to that line, which keeps its count.
+    fireEvent.click(screen.getByRole("button", { name: "Needs a look · 1" }));
+    expect(screen.getByRole("button", { name: "Needs a look · 1" })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("list", { name: "Needs a look" })).not.toBeInTheDocument();
 
-    // The search and the filter wait while a review shows, for Back to the list.
-    fireEvent.click(within(await list()).getByRole("button", { name: CACHE }));
+    // The search and the folds wait while a review shows, for Back to the list.
+    fireEvent.click(within(await list("Ready to approve")).getByRole("button", { name: CACHE }));
     fireEvent.click(await screen.findByRole("button", { name: "Back to the list" }));
     expect(await screen.findByRole("searchbox", { name: "Search reviews" })).toHaveValue("widgets");
-    expect(chip(/^Ready to approve/)).toHaveAttribute("aria-pressed", "true");
-    fireEvent.click(chip(/^Ready to approve/));
-    expect(chip(/^All/)).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Needs a look · 1" })).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(screen.getByRole("button", { name: "Needs a look · 1" }));
+    expect(titlesIn(await list("Needs a look"))).toEqual(["fix(store): make writers honor version constraints"]);
     expect(host.calls("show-review")).toEqual([[RUN]]);
   });
 
   it("skips a review from its row with Undo, removes it to Past reviews, which restores it, and reruns it", async () => {
     const host = renderWithFakeHost({ openOnReady: "/" });
-    await list();
+    await list("Ready to approve");
     fireEvent.click(screen.getByRole("button", { name: `Actions for ${TITLE}` }));
     expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toEqual(["Open", "Select", "Skip", "Remove from the list", "Rerun"]);
     fireEvent.click(screen.getByRole("menuitem", { name: "Skip" }));
     expect(await screen.findByRole("status")).toHaveTextContent("Skipped “refactor(cache): separate the cache configuration”.");
-    await waitFor(() => expect(within(screen.getByRole("button", { name: CACHE })).getByText("Done")).toBeInTheDocument());
+    // A skipped review is done, so it moves to Done.
+    await waitFor(() => expect(within(screen.getByRole("list", { name: "Done" })).getByRole("button", { name: CACHE })).toBeInTheDocument());
     await waitFor(() => expect(within(screen.getByRole("status")).getByRole("button", { name: "Undo" })).toBeEnabled(), { timeout: 2_000 });
     fireEvent.click(within(screen.getByRole("status")).getByRole("button", { name: "Undo" }));
-    await waitFor(() => expect(within(screen.getByRole("button", { name: CACHE })).getByText("Ready to approve")).toBeInTheDocument());
+    await waitFor(() => expect(within(screen.getByRole("list", { name: "Ready to approve" })).getByRole("button", { name: CACHE })).toBeInTheDocument());
     expect(host.calls("skip")).toEqual([[RUN], [RUN, "--undo"]]);
 
     await choose(TITLE, "Remove from the list");
@@ -147,15 +150,15 @@ describe("the page's tabs", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: CACHE })).not.toBeInTheDocument());
     expect(tab("Reviews")).toHaveTextContent("Reviews4");
     fireEvent.click(tab("Past reviews"));
-    const past = await list("Past reviews");
-    expect(within(past).getByRole("button", { name: CACHE })).toHaveTextContent("Removed");
+    const past = await list("Removed");
+    expect(within(past).getByRole("button", { name: CACHE })).toBeInTheDocument();
     await choose(TITLE, "Restore to the list");
     expect(await screen.findByRole("status")).toHaveTextContent("Restored “refactor(cache): separate the cache configuration” to the list.");
     await waitFor(() => expect(within(past).queryByRole("button", { name: CACHE })).not.toBeInTheDocument());
     expect(host.calls("remove")).toEqual([[RUN], [RUN, "--undo"]]);
 
     fireEvent.click(tab("Reviews"));
-    await list();
+    await list("Ready to approve");
     await choose(TITLE, "Rerun");
     expect(await screen.findByRole("status")).toHaveTextContent("queued another review of example-org/widgets#101");
     expect(host.calls("retry")).toEqual([[RUN]]);
@@ -167,7 +170,7 @@ describe("the page's tabs", () => {
 
   it("offers only the row actions whooper-status lists for the review, such as Skip alone while it runs", async () => {
     renderWithFakeHost({ openOnReady: "/" });
-    await list();
+    await list("Reviewing");
     fireEvent.click(screen.getByRole("button", { name: /^Actions for feat\(api\)/ }));
     expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toEqual(["Open", "Select", "Skip"]);
   });
@@ -186,7 +189,7 @@ describe("the page's tabs", () => {
     expect(host.calls("resume")).toEqual([[]]);
 
     fireEvent.click(tab("Reviews"));
-    await list();
+    await list("Ready to approve");
     await waitFor(() => expect(screen.getByRole("button", { name: "Pause" })).toBeEnabled(), { timeout: 2_000 });
     fireEvent.click(screen.getByRole("button", { name: "Poll now" }));
     expect(screen.getByRole("button", { name: "Polling…" })).toBeDisabled();
@@ -198,9 +201,9 @@ describe("the page's tabs", () => {
 
   it("selects rows with j and k, around the ends, and opens the selected one with Enter, also after Back to the list", async () => {
     const host = renderWithFakeHost({ openOnReady: "/" });
-    const reviews = await list();
-    const selected = () => reviews.querySelector("[data-selected]")?.querySelector(".w-row-title")?.textContent;
-    const titles = [...reviews.querySelectorAll(".w-row-title")].map((title) => title.textContent);
+    await list("Ready to approve");
+    const selected = () => document.querySelector("[data-selected] .w-row-title")?.textContent;
+    const titles = rowTitles();
     press("j");
     expect(selected()).toBe(titles[0]);
     expect(document.activeElement).toHaveClass("w-row-open");
@@ -222,7 +225,7 @@ describe("the page's tabs", () => {
     dom.click(document.activeElement!);
     flush();
     fireEvent.click(await screen.findByRole("button", { name: "Back to the list" }));
-    await list();
+    await list("Ready to approve");
     expect(selected()).toMatch(/refactor\(cache\)/);
     expect(document.activeElement).toBe(document.body);
     press("Enter");
@@ -232,7 +235,7 @@ describe("the page's tabs", () => {
 
   it("moves through Past reviews with j and k, and leaves the list alone while a row's menu is open, which Escape closes from anywhere", async () => {
     renderWithFakeHost({ openOnReady: "/" });
-    await list();
+    await list("Ready to approve");
     fireEvent.click(screen.getByRole("button", { name: `Actions for ${TITLE}` }));
     const menu = await screen.findByRole("menu");
     await waitFor(() => expect(menu).toBeVisible());
@@ -244,9 +247,9 @@ describe("the page's tabs", () => {
     await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
 
     fireEvent.click(tab("Past reviews"));
-    const past = await list("Past reviews");
+    const past = await list("Earlier reviews");
     press("k");
-    expect(past.querySelector("[data-selected]")).toHaveTextContent("Earlier review");
+    expect(past.querySelector("[data-selected]")).toHaveTextContent("fix(store): make writers honor version constraints");
   });
 
   it("folds the tabs to a rail while a review shows, which unfolds them with the review open, « folds again, and Back unfolds", async () => {
@@ -278,9 +281,9 @@ describe("the page's tabs", () => {
     // Skip each review that waits on you, from a list.
     host.open("/");
     for (const title of await waitFor(() => {
-      const waiting = [...document.querySelectorAll(".w-row")].filter((row) => /Ready to approve|Needs a look|Review failed/.test(row.textContent ?? ""));
+      const waiting = ["Ready to approve", "Needs a look", "Review failed"].flatMap((name) => titlesIn(screen.getByRole("list", { name })));
       expect(waiting).toHaveLength(5);
-      return waiting.map((row) => row.querySelector(".w-row-title")!.textContent!);
+      return waiting as string[];
     }))
     {
       await choose(title, "Skip");
@@ -307,7 +310,12 @@ describe("selecting rows to act on several reviews at once", () => {
   const barButtons = () => within(bar()!).getAllByRole("button").map((button) => button.textContent);
   /** The run IDs of the rows whose checkbox is checked. */
   const checkedRuns = (element: HTMLElement) => boxes(element).filter((box) => box.checked).map((box) => box.closest("[data-row]")!.getAttribute("data-row"));
-  const runs = (element: HTMLElement) => [...element.querySelectorAll("[data-row]")].map((row) => row.getAttribute("data-row")!);
+  const runs = (element: ParentNode) => [...element.querySelectorAll("[data-row]")].map((row) => row.getAttribute("data-row")!);
+  /** The run IDs of the rows a section shows, or none while it isn't shown. */
+  const runsIn = (name: string) => {
+    const found = screen.queryByRole("list", { name });
+    return found ? runs(found) : [];
+  };
   const titleOf = (run: string) => document.querySelector(`[data-row="${run}"] .w-row-title`)!.textContent!;
   const shiftClick = (element: Element) => (dom.click(element, { shiftKey: true }), flush());
   const barButton = (name: string) => enabledIn(() => within(bar()!).getByRole("button", { name }));
@@ -320,11 +328,11 @@ describe("selecting rows to act on several reviews at once", () => {
       { timeout: 2_000 },
     );
 
-  it("shows the checkboxes on the selected row, and on every row once one is checked; x, Shift-click, ⌘A, and Escape", async () => {
+  it("shows the checkboxes on the selected row, and on every row once one is checked; x, Shift-click within a section, ⌘A, and Escape", async () => {
     const removeCss = usePageCss();
     try {
       renderWithFakeHost({ openOnReady: "/" });
-      const reviews = await list();
+      const reviews = await sections();
       const box = (i: number) => boxes(reviews)[i];
       expect(boxes(reviews).filter((b) => shown(b))).toEqual([]);
       press("j");
@@ -335,20 +343,26 @@ describe("selecting rows to act on several reviews at once", () => {
       press("x");
       expect(box(0)).toBeChecked();
       expect(boxes(reviews).every((b) => shown(b))).toBe(true);
-      expect(bar()).toHaveTextContent("1 selected");
+      expect(bar()).toHaveTextContent("1 selected in Ready to approve");
       expect(barButtons()).toEqual(["Skip", "Remove from the list", "Rerun", "Clear"]);
 
-      // Shift and a click checks every row from the last one checked to it, and unchecks the same way.
-      shiftClick(box(3));
-      expect(checkedRuns(reviews)).toEqual(runs(reviews).slice(0, 4));
-      expect(bar()).toHaveTextContent("4 selected");
+      // Shift and a click checks every row of its section from the last one checked to it, and unchecks the same way.
+      shiftClick(box(2));
+      expect(checkedRuns(reviews)).toEqual(runs(reviews).slice(0, 3));
+      expect(bar()).toHaveTextContent("3 selected in Ready to approve");
       shiftClick(box(1));
       expect(checkedRuns(reviews)).toEqual(runs(reviews).slice(0, 1));
+      // In another section it checks only the row clicked.
+      shiftClick(box(3));
+      expect(box(3).closest("ul")).toHaveAttribute("aria-label", "Needs a look");
+      expect(checkedRuns(reviews)).toEqual([runs(reviews)[0], runs(reviews)[3]]);
+      expect(bar()).toHaveTextContent("2 selected in 2 sections");
+      fireEvent.click(box(3));
 
-      // A running review offers only Skip; the bar offers each action that fits any checked row.
+      // A running review offers only Skip; the bar offers each action that fits any checked row, with how many it fits.
       fireEvent.click(box(5));
-      expect(within(reviews).getAllByRole("listitem")[5]).toHaveTextContent("Reviewing");
-      expect(barButtons()).toEqual(["Skip", "Remove from the list", "Rerun", "Clear"]);
+      expect(box(5).closest("ul")).toHaveAttribute("aria-label", "Reviewing");
+      expect(barButtons()).toEqual(["Skip all 2", "Remove 1 of 2 from the list", "Rerun 1 of 2", "Clear"]);
       fireEvent.click(box(0));
       expect(barButtons()).toEqual(["Skip", "Clear"]);
       // A click selects the row it checks or unchecks, and x then checks it again.
@@ -356,7 +370,7 @@ describe("selecting rows to act on several reviews at once", () => {
       expect(bar()).toBeNull();
       press("x");
       expect(box(5)).toBeChecked();
-      expect(bar()).toHaveTextContent("1 selected");
+      expect(bar()).toHaveTextContent("1 selected in Reviewing");
 
       press("Escape");
       expect(bar()).toBeNull();
@@ -371,10 +385,10 @@ describe("selecting rows to act on several reviews at once", () => {
       expect(bar()).toBeNull();
       search().blur();
       press("a", { metaKey: true });
-      expect(bar()).toHaveTextContent("6 selected");
+      expect(bar()).toHaveTextContent("6 selected in 4 sections");
       fireEvent.input(search(), { target: { value: "" } });
       expect(checkedRuns(reviews)).toHaveLength(6);
-      expect(within(reviews).getAllByRole("listitem")).toHaveLength(7);
+      expect(runs(reviews)).toHaveLength(7);
       fireEvent.click(within(bar()!).getByRole("button", { name: "Clear" }));
       expect(bar()).toBeNull();
     } finally {
@@ -384,23 +398,23 @@ describe("selecting rows to act on several reviews at once", () => {
 
   it("skips the selected reviews with one call, with Undo, removes them to Past reviews, which restores them, and reruns them", async () => {
     const host = renderWithFakeHost({ openOnReady: "/" });
-    const reviews = await list();
+    const reviews = await sections();
     const [first, second] = runs(reviews);
     const select = (...ids: string[]) => {
       for (const id of ids) fireEvent.click(reviews.querySelector(`[data-row="${id}"] .w-row-check`)!);
     };
     select(first, second);
-    fireEvent.click(await barButton("Skip"));
+    fireEvent.click(await barButton("Skip all 2"));
     expect(await screen.findByRole("status")).toHaveTextContent("Skipped 2 reviews.");
     expect(host.calls("skip")).toEqual([["--item", first, "--item", second]]);
     expect(bar()).toBeNull();
-    await waitFor(() => expect(statusWords(reviews).filter((word) => word === "Done")).toHaveLength(2));
+    await waitFor(() => expect(runsIn("Done")).toEqual([first, second]));
     fireEvent.click(await enabledIn(() => within(screen.getByRole("status")).getByRole("button", { name: "Undo" })));
-    await waitFor(() => expect(statusWords(reviews).filter((word) => word === "Done")).toHaveLength(0));
+    await waitFor(() => expect(runsIn("Done")).toEqual([]));
     expect(host.calls("skip").slice(1)).toEqual([["--item", first, "--item", second, "--undo"]]);
 
     select(first, second);
-    fireEvent.click(await barButton("Remove from the list"));
+    fireEvent.click(await barButton("Remove all 2 from the list"));
     const confirm = await screen.findByRole("alertdialog", { name: "Remove 2 reviews from the list?" });
     fireEvent.click(within(confirm).getByRole("button", { name: "Remove 2 reviews" }));
     expect(await screen.findByRole("status")).toHaveTextContent("Removed 2 reviews from the list.");
@@ -409,25 +423,22 @@ describe("selecting rows to act on several reviews at once", () => {
     expect(host.calls("remove")).toEqual([["--item", first, "--item", second]]);
 
     fireEvent.click(tab("Past reviews"));
-    const past = await list("Past reviews");
-    expect(statusWords(past)).toEqual(["Removed", "Removed", "Earlier review"]);
-    // Restore fits the removed reviews and not the earlier one, which it leaves alone and checked.
+    await list("Removed");
+    expect(headings()).toEqual(["Removed · 2", "Earlier reviews · 1"]);
+    // ⌘A selects the removed reviews, which Restore fits, and not the earlier one, which no action fits.
     press("a", { metaKey: true });
-    expect(bar()).toHaveTextContent("3 selected");
-    expect(barButtons()).toEqual(["Restore to the list", "Clear"]);
-    fireEvent.click(await barButton("Restore to the list"));
-    expect(await screen.findByRole("status")).toHaveTextContent(
-      "Restored 2 reviews to the list. Left “fix(store): make writers honor version constraints” alone: Restore to the list doesn't apply.",
-    );
-    await waitFor(() => expect(statusWords(past)).toEqual(["Earlier review"]));
-    expect(bar()).toHaveTextContent("1 selected");
-    press("Escape");
+    expect(bar()).toHaveTextContent("2 selected in Removed");
+    expect(barButtons()).toEqual(["Restore all 2 to the list", "Clear"]);
+    fireEvent.click(await barButton("Restore all 2 to the list"));
+    expect(await screen.findByRole("status")).toHaveTextContent(/^Restored 2 reviews to the list\.$/);
+    await waitFor(() => expect(headings()).toEqual(["Earlier reviews · 1"]));
+    expect(bar()).toBeNull();
     expect(host.calls("remove").slice(1)).toEqual([["--item", first, "--item", second, "--undo"]]);
 
     fireEvent.click(tab("Reviews"));
-    const again = await list();
+    const again = await sections();
     for (const id of [first, second]) fireEvent.click(again.querySelector(`[data-row="${id}"] .w-row-check`)!);
-    fireEvent.click(await barButton("Rerun"));
+    fireEvent.click(await barButton("Rerun all 2"));
     expect(await screen.findByRole("status")).toHaveTextContent("Queued 2 reruns.");
     expect(host.calls("retry")).toEqual([["--item", first, "--item", second]]);
   }, 30_000);
@@ -437,15 +448,15 @@ describe("selecting rows to act on several reviews at once", () => {
       openOnReady: "/",
       refuse: (action, [run]) => (action === "retry" && run === refused ? "whooper-rerun: gh can't reach GitHub" : null),
     });
-    const reviews = await list();
+    const reviews = await sections();
     const [first, refused] = runs(reviews);
     for (const box of boxes(reviews).slice(0, 2)) fireEvent.click(box);
-    fireEvent.click(await barButton("Rerun"));
+    fireEvent.click(await barButton("Rerun all 2"));
     // One rerun that worked says what whooper-rerun printed.
     expect(await screen.findByRole("status")).toHaveTextContent(/^queued another review of example-org\/widgets#\d+/);
     expect(screen.getByRole("alert")).toHaveTextContent(`“${titleOf(refused)}”: whooper-rerun: gh can't reach GitHub`);
     expect(checkedRuns(reviews)).toEqual([refused]);
-    expect(bar()).toHaveTextContent("1 selected");
+    expect(bar()).toHaveTextContent("1 selected in Ready to approve");
     expect(host.calls("retry")).toEqual([["--item", first, "--item", refused]]);
   });
 });

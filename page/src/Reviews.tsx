@@ -1,6 +1,16 @@
 import { createMemo, createSignal, For, onSettled, Show, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { Button, ConfirmDialog, EllipsisIcon, Menu, SearchIcon, StatusDot, type MenuItem } from "@prompting-time/ui";
+import {
+  Button,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  ConfirmDialog,
+  EllipsisIcon,
+  Menu,
+  SearchIcon,
+  StatusDot,
+  type MenuItem,
+} from "@prompting-time/ui";
 import manifest from "../../prompting-time-plugin.json";
 import type { Dot, ListedReview, StatusItem, StatusReview } from "./protocol";
 import type { Outcome, PageStore, Span } from "./store";
@@ -8,8 +18,13 @@ import { TabHeader } from "./TabHeader";
 import { plural, shortDate } from "./text";
 
 /** The groups prompting-time-plugin.json declares for status format 2, the ones that wait on the user
- * first, then by their order. */
+ * first, then by their order: the Reviews tab's sections, in that order. */
 const GROUPS = [...manifest.status.groups].sort((a, b) => Number(b.needs_you) - Number(a.needs_you) || a.order - b.order);
+
+/** The dot beside a group's name in its section's header: the dot whooper-status gives most of the
+ * group's reviews, green for Ready to approve, orange for Needs a look, red for Review failed, and the
+ * dot of work under way, which has no color, for Reviewing; none for the others. */
+const GROUP_DOTS: Record<string, Dot> = { ready: "success", look: "attention", failed: "error", reviewing: "running" };
 
 /** How many of the items are in a group the manifest marks needs_you: the reviews waiting on the user. */
 export function waitingOnYou(items: readonly StatusItem[]): number {
@@ -33,49 +48,61 @@ const SPANS: { value: Span; label: string; words: string }[] = [
 ];
 const spanOf = (span: Span) => SPANS.find((s) => s.value === span)!;
 
-/** How many rows a list shows at first, and how many more each Show more adds. */
+/** How many rows a section shows at first, and how many more each Show more adds. */
 export const PAGE = 50;
 
-/** What the Reviews and Past reviews tabs keep while a review is open, so Back finds the list as it
- * was: the search, the group, the row j and k selected, whether Reviews shows the older reviews that
- * still wait on the user, and how many rows each list shows, which a new search, group, or span
- * starts over at PAGE. */
+/** What one list keeps while a review is open, so Back finds it as it was: the row j and k selected,
+ * the sections folded, and how many rows each section shows, which a new search or span starts over
+ * at PAGE. */
+function createListView() {
+  const [selected, setSelected] = createSignal<string | null>(null);
+  const [folded, setFolded] = createSignal<ReadonlySet<string>>(new Set());
+  const [limits, setLimits] = createSignal<Readonly<Record<string, number>>>({});
+  return {
+    selected,
+    setSelected,
+    folded: (section: string) => folded().has(section),
+    setFolded: (section: string, fold: boolean) => {
+      const next = new Set(folded());
+      if (fold) next.add(section);
+      else next.delete(section);
+      setFolded(next);
+    },
+    limit: (section: string) => limits()[section] ?? PAGE,
+    setLimit: (section: string, limit: number) => setLimits({ ...limits(), [section]: limit }),
+    restart: () => setLimits({}),
+  };
+}
+export type ListView = ReturnType<typeof createListView>;
+
+/** What the Reviews and Past reviews tabs keep while a review is open, so Back finds the lists as they
+ * were: each one's search and view, and whether Reviews shows the older reviews that still wait on the
+ * user. A new search, span, or choice of the older reviews starts every section over at PAGE rows. */
 export function createListFilters() {
   const [query, setQuery] = createSignal("");
-  const [group, setGroup] = createSignal<string | null>(null);
-  const [selected, setSelected] = createSignal<string | null>(null);
   const [pastQuery, setPastQuery] = createSignal("");
-  const [pastSelected, setPastSelected] = createSignal<string | null>(null);
   const [older, setOlder] = createSignal(false);
-  const [limit, setLimit] = createSignal(PAGE);
-  const [pastLimit, setPastLimit] = createSignal(PAGE);
+  const reviews = createListView();
+  const past = createListView();
   const restart = () => {
-    setLimit(PAGE);
-    setPastLimit(PAGE);
+    reviews.restart();
+    past.restart();
   };
   return {
     query,
     setQuery: (value: string) => (setQuery(value), restart()),
-    group,
-    setGroup: (value: string | null) => (setGroup(value), restart()),
-    selected,
-    setSelected,
     pastQuery,
     setPastQuery: (value: string) => (setPastQuery(value), restart()),
-    pastSelected,
-    setPastSelected,
     older,
     setOlder: (value: boolean) => (setOlder(value), restart()),
-    limit,
-    setLimit,
-    pastLimit,
-    setPastLimit,
+    reviews,
+    past,
     restart,
   };
 }
 export type ListFilters = ReturnType<typeof createListFilters>;
 
-/** One row of a list: a review, its status as a dot and a word, and the actions its ⋯ menu offers. */
+/** One row of a list: a review, and the actions its ⋯ menu offers. Its section says its status. */
 interface Row {
   id: string;
   route: string;
@@ -83,8 +110,6 @@ interface Row {
   detail: string;
   /** The day its review started, for a review from before today. */
   day: string | null;
-  dot: Dot;
-  word: string;
   /** What the search looks in: the title, the repo, the PR number, and the author. */
   text: string;
   menu: RowAction[];
@@ -92,33 +117,71 @@ interface Row {
   running: boolean;
 }
 
+/** The reviews of one status, as a list shows them under one header: its dot, name, and rows. */
+interface Section {
+  id: string;
+  title: string;
+  dot: Dot;
+  rows: Row[];
+}
+
 type RowAction = "skip" | "unskip" | "remove" | "restore" | "retry";
 
 /** What each row action calls, and how its notice words what it did: `what` is the review's quoted
- * title, or "3 reviews". Skip and Remove offer Undo, which is Undo skip and Restore. */
+ * title, or "3 reviews". Skip and Remove offer Undo, which is Undo skip and Restore. `counted` puts how
+ * many it acts on into its label, as countedLabel words it. */
 const ACTIONS: Record<
   RowAction,
-  { label: string; command: "skip" | "remove" | "retry"; flags: string[]; done(what: string, outcomes: Outcome[]): string; undo?: RowAction }
+  {
+    label: string;
+    counted(count: string): string;
+    command: "skip" | "remove" | "retry";
+    flags: string[];
+    done(what: string, outcomes: Outcome[]): string;
+    undo?: RowAction;
+  }
 > = {
-  skip: { label: "Skip", command: "skip", flags: [], done: (what) => `Skipped ${what}.`, undo: "unskip" },
+  skip: { label: "Skip", counted: (count) => `Skip ${count}`, command: "skip", flags: [], done: (what) => `Skipped ${what}.`, undo: "unskip" },
   unskip: {
     label: "Undo skip",
+    counted: (count) => `Undo skip for ${count}`,
     command: "skip",
     flags: ["--undo"],
     done: (what, outcomes) => `${what} ${outcomes.length === 1 ? "is" : "are"} no longer skipped.`,
   },
-  remove: { label: "Remove from the list", command: "remove", flags: [], done: (what) => `Removed ${what} from the list.`, undo: "restore" },
-  restore: { label: "Restore to the list", command: "remove", flags: ["--undo"], done: (what) => `Restored ${what} to the list.` },
+  remove: {
+    label: "Remove from the list",
+    counted: (count) => `Remove ${count} from the list`,
+    command: "remove",
+    flags: [],
+    done: (what) => `Removed ${what} from the list.`,
+    undo: "restore",
+  },
+  restore: {
+    label: "Restore to the list",
+    counted: (count) => `Restore ${count} to the list`,
+    command: "remove",
+    flags: ["--undo"],
+    done: (what) => `Restored ${what} to the list.`,
+  },
   // Rerun calls the manifest's retry action, which keeps its name from before the rename. One rerun
   // says what whooper-rerun printed: which PR at which head the next round reviews.
   retry: {
     label: "Rerun",
+    counted: (count) => `Rerun ${count}`,
     command: "retry",
     flags: [],
     done: (_, outcomes) => (outcomes.length === 1 ? outcomes[0].printed! : `Queued ${plural(outcomes.length, "rerun")}.`),
   },
 };
 const ORDER = Object.keys(ACTIONS) as RowAction[];
+
+/** An action's label for the `fit` of `total` reviews it runs on: its plain label for one review,
+ * "Rerun all 7" when it fits each of them, else "Rerun 5 of 7". */
+function countedLabel(action: RowAction, fit: number, total: number): string {
+  if (total === 1) return ACTIONS[action].label;
+  return ACTIONS[action].counted(fit === total ? `all ${total}` : `${fit} of ${total}`);
+}
 
 /** Whether every word of query is in text, ignoring case; "#133" and "133" both find PR 133. */
 export function matches(query: string, text: string): boolean {
@@ -147,12 +210,11 @@ function inSpan(store: PageStore, review: ListedReview): boolean {
   return !since || Date.parse(review.started_at) >= Date.parse(since);
 }
 
-/** The words for "reviews from today" in a list's count, with how many it shows of them: "50 of 73
- * reviews from today", "12 reviews from the last 7 days", or "No reviews from today". */
-function countWords(shown: number, total: number, noun: string, span: Span): string {
+/** The words for "reviews from today" in a list's count: "73 reviews from today", "12 reviews from the
+ * last 7 days", or "No reviews from today". */
+function countWords(total: number, noun: string, span: Span): string {
   const words = spanOf(span).words;
-  if (total === 0) return `No ${noun}s ${words}`.trim();
-  return `${shown < total ? `${shown} of ` : ""}${plural(total, noun)} ${words}`.trim();
+  return (total === 0 ? `No ${noun}s ${words}` : `${plural(total, noun)} ${words}`).trim();
 }
 
 /** A list with nothing to show: that nothing matches the search, or a button that widens the span. */
@@ -181,20 +243,19 @@ function Nothing(props: { store: PageStore; filters: ListFilters; filtered: bool
 /**
  * The Reviews tab at /, which Prompting Time opens from Whooper's name: the newest review of each pull
  * request that whooper-reviews lists for the span, Today until the user picks Last 7 days, Last 30
- * days, or All time, in the groups of status format 2, those that wait on the user first, with a
- * search by title, repo, PR number, or author, and one chip per group with its count. The reviews
- * from before the span that still wait on the user fold to one line that counts them, which Show
- * them opens, so the span leaves none out unsaid. The list shows 50 rows, then 50 more or all of them
- * on request, under a line that says how many it shows of how many. Each row opens its review, and
- * its ⋯ menu skips it or undoes the skip, removes it from the list, or reruns it, as the bar does
- * for the rows the user selects. Removed reviews move to Past reviews, which restores them.
+ * days, or All time, in one section per group of status format 2, those that wait on the user first,
+ * each newest first, with a search by title, repo, PR number, or author. The reviews from before the
+ * span that still wait on the user fold to one line that counts them, which Show them opens into their
+ * sections, so the span leaves none out unsaid. Each row opens its review, and its ⋯ menu skips it or
+ * undoes the skip, removes it from the list, or reruns it, as a section's menu does for all of its
+ * reviews and the bar for the reviews the user selects. Removed reviews move to Past reviews, which
+ * restores them.
  */
 export function ReviewsTab(props: { store: PageStore; filters: ListFilters }) {
   const store = props.store;
   const f = props.filters;
   const rowOf = (review: Current): Row => {
     const item = review.item;
-    const group = GROUPS.find((g) => g.id === item.group);
     const actions = item.actions ?? [];
     const menu: RowAction[] = [];
     if (actions.includes("skip")) menu.push("skip");
@@ -207,8 +268,6 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters }) {
       title: item.title,
       detail: item.detail ?? "",
       day: earlierDay(review.started_at),
-      dot: item.dot,
-      word: group?.title ?? item.group,
       text: searchText(item.title, item.detail ?? "", review),
       menu,
       running: review.outcome === "running",
@@ -221,41 +280,36 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters }) {
   // filters, not each review's fields, which for a long span number in the thousands.
   const derive = <T,>(compute: () => T) =>
     createMemo(() => {
-      void [store.state.listed, f.query(), f.group(), f.older()];
+      void [store.state.listed, f.query(), f.older()];
       return untrack(compute);
     });
   // The reviews of the span, and the older ones that wait on the user, that the search finds.
   const recent = derive(() => found(current().filter((review) => inSpan(store, review))));
   const older = derive(() => found(current().filter((review) => !inSpan(store, review))));
-  const listed = () => [...recent(), ...(f.older() ? older() : [])];
-  const inGroup = (reviews: Current[]) => reviews.filter((review) => f.group() === null || review.item.group === f.group());
-  const counts = derive(() => {
-    const byGroup = new Map<string, number>();
-    for (const review of listed()) byGroup.set(review.item.group, (byGroup.get(review.item.group) ?? 0) + 1);
-    return { byGroup, recent: inGroup(recent()).length, older: inGroup(older()).length };
+  const sections = derive(() => {
+    const listed = [...recent(), ...(f.older() ? older() : [])];
+    return GROUPS.map(
+      (group): Section => ({
+        id: group.id,
+        title: group.title,
+        dot: GROUP_DOTS[group.id] ?? "idle",
+        rows: listed
+          .filter((review) => review.item.group === group.id)
+          .sort((a, b) => Date.parse(b.item.updated_at) - Date.parse(a.item.updated_at))
+          .map(rowOf),
+      }),
+    );
   });
-  const countIn = (group: string) => counts().byGroup.get(group) ?? 0;
-  const rank = (review: Current) => GROUPS.findIndex((g) => g.id === review.item.group);
-  const rows = derive(() =>
-    inGroup(listed())
-      .sort((a, b) => rank(a) - rank(b) || Date.parse(b.item.updated_at) - Date.parse(a.item.updated_at))
-      .map(rowOf),
-  );
   const words = () => {
     const waiting = waitingCount(store);
     return waiting === 0 ? "Nothing waiting on you" : `${waiting} waiting on you`;
   };
   const summary = () => {
-    const shown = Math.min(rows().length, f.limit());
-    const fromSpan = counts().recent;
-    const earlier = counts().older;
-    if (!f.older()) return { words: countWords(shown, fromSpan, "review", store.state.span), earlier };
-    const total = fromSpan + earlier;
+    const fromSpan = recent().length;
+    const earlier = older().length;
+    if (!f.older() || earlier === 0) return countWords(fromSpan, "review", store.state.span);
     const span = spanOf(store.state.span).words;
-    return {
-      words: `${shown < total ? `${shown} of ` : ""}${plural(total, "review")}: ${fromSpan} ${span} and ${earlier} older ${earlier === 1 ? "one that still waits" : "ones that still wait"} on you`,
-      earlier,
-    };
+    return `${plural(fromSpan + earlier, "review")}: ${fromSpan} ${span} and ${earlier} older ${earlier === 1 ? "one that still waits" : "ones that still wait"} on you`;
   };
   return (
     <>
@@ -265,39 +319,20 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters }) {
           <div class="w-toolbar">
             <SearchBox label="Search reviews" value={f.query()} onInput={f.setQuery} />
             <SpanMenu store={store} filters={f} />
-            <div class="w-chips" role="group" aria-label="Show reviews">
-              <button type="button" class="w-chip" aria-pressed={f.group() === null ? "true" : "false"} onClick={() => f.setGroup(null)}>
-                All · {listed().length}
-              </button>
-              <For each={GROUPS.filter((group) => countIn(group.id) > 0 || f.group() === group.id)}>
-                {(group) => (
-                  <button
-                    type="button"
-                    class="w-chip"
-                    aria-pressed={f.group() === group.id ? "true" : "false"}
-                    onClick={() => f.setGroup(f.group() === group.id ? null : group.id)}
-                  >
-                    {group.title} · {countIn(group.id)}
-                  </button>
-                )}
-              </For>
-            </div>
           </div>
           <RowList
             store={store}
-            label="Reviews"
-            rows={rows()}
-            limit={f.limit()}
-            onMore={f.setLimit}
+            sections={sections()}
+            view={f.reviews}
             summary={
               <>
-                <span>{summary().words}</span>
-                <Show when={summary().earlier > 0 && store.state.span !== "all"}>
+                <span>{summary()}</span>
+                <Show when={older().length > 0 && store.state.span !== "all"}>
                   <Show
                     when={f.older()}
                     fallback={
                       <>
-                        <span>{` · ${summary().earlier} older ${summary().earlier === 1 ? "one still waits" : "ones still wait"} on you`}</span>
+                        <span>{` · ${older().length} older ${older().length === 1 ? "one still waits" : "ones still wait"} on you`}</span>
                         <button type="button" class="w-link" onClick={() => f.setOlder(true)}>
                           Show them
                         </button>
@@ -311,9 +346,7 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters }) {
                 </Show>
               </>
             }
-            selected={f.selected()}
-            onSelected={f.setSelected}
-            empty={<Nothing store={store} filters={f} filtered={f.query() !== "" || f.group() !== null} noun="review" />}
+            empty={<Nothing store={store} filters={f} filtered={f.query() !== ""} noun="review" />}
           />
         </Loaded>
       </div>
@@ -321,10 +354,18 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters }) {
   );
 }
 
+/** Past reviews' sections: the reviews the user removed, which Restore puts back, then the earlier
+ * reviews of pull requests that a newer review replaced, which no action fits. */
+const PAST: { id: string; title: string; removed: boolean }[] = [
+  { id: "removed", title: "Removed", removed: true },
+  { id: "earlier", title: "Earlier reviews", removed: false },
+];
+
 /**
  * The Past reviews tab at /past: each review of the span that the Reviews tab doesn't list, newest
- * first: the ones the user removed, which its ⋯ menu restores, and earlier reviews of a pull request
- * that a newer review replaced. It shows 50 rows at first, as Reviews does.
+ * first, in two sections: the ones the user removed, which a row's ⋯ menu or the section's restores,
+ * and earlier reviews of a pull request that a newer review replaced. Each section shows 50 rows at
+ * first, as Reviews does.
  */
 export function PastTab(props: { store: PageStore; filters: ListFilters }) {
   const store = props.store;
@@ -341,24 +382,31 @@ export function PastTab(props: { store: PageStore; filters: ListFilters }) {
       title,
       detail,
       day: null,
-      dot: "idle",
-      word: review.removed_by_user ? "Removed" : "Earlier review",
       text: searchText(title, detail, review),
       menu: review.removed_by_user ? ["restore"] : [],
       running: review.outcome === "running",
     };
   };
   // whooper-reviews gives no item to a review the user removed or a newer review replaced.
-  // As in Reviews, the rows track the list the store replaces whole, and the search.
-  const rows = createMemo(() => {
+  // As in Reviews, the sections track the list the store replaces whole, and the search.
+  const sections = createMemo(() => {
     void [store.state.listed, f.pastQuery()];
-    return untrack(() =>
-      (store.state.listed?.reviews ?? [])
+    return untrack(() => {
+      const rows = (store.state.listed?.reviews ?? [])
         .filter((review) => review.item === null && inSpan(store, review))
-        .map(rowOf)
-        .filter((row) => matches(f.pastQuery(), row.text)),
-    );
+        .map((review) => ({ removed: review.removed_by_user, row: rowOf(review) }))
+        .filter(({ row }) => matches(f.pastQuery(), row.text));
+      return PAST.map(
+        (section): Section => ({
+          id: section.id,
+          title: section.title,
+          dot: "idle",
+          rows: rows.filter(({ removed }) => removed === section.removed).map(({ row }) => row),
+        }),
+      );
+    });
   });
+  const total = () => sections().reduce((sum, section) => sum + section.rows.length, 0);
   return (
     <>
       <TabHeader store={store} title="Past reviews" words="Removed and earlier reviews" />
@@ -370,13 +418,9 @@ export function PastTab(props: { store: PageStore; filters: ListFilters }) {
           </div>
           <RowList
             store={store}
-            label="Past reviews"
-            rows={rows()}
-            limit={f.pastLimit()}
-            onMore={f.setPastLimit}
-            summary={<span>{countWords(Math.min(rows().length, f.pastLimit()), rows().length, "past review", store.state.span)}</span>}
-            selected={f.pastSelected()}
-            onSelected={f.setPastSelected}
+            sections={sections()}
+            view={f.past}
+            summary={<span>{countWords(total(), "past review", store.state.span)}</span>}
             empty={<Nothing store={store} filters={f} filtered={f.pastQuery() !== ""} noun="past review" />}
           />
         </Loaded>
@@ -461,69 +505,81 @@ function leftWords(action: RowAction, left: Row[]): string {
 }
 
 /**
- * The rows, the first `limit` of them with Show more and Show all under them, and what the last row
- * action did, with Undo for a skip or a removal. j and k select the next and previous row shown, as
- * they step through the walkthrough's places, from the first or the last and around, and move the
- * focus to it; Enter opens it, also once the focus left the rows for the page itself, as after Back to
- * the list. Not while typing, with a modifier, or while a menu or dialog is open, where Escape closes it.
+ * A list's sections, in the order given, leaving out each with no rows. Each has a header: a checkbox
+ * that selects every review of the section an action fits, those past the rows shown among them; the
+ * section's dot, name, and count, which a click folds or unfolds; and a ⋯ menu with each action that
+ * fits at least one of its reviews, which runs on all it fits, "Rerun all 3" or "Remove 2 of 5 from the
+ * list". Each section shows its first 50 rows, then Show 50 more and Show all under them. Above the
+ * sections, one line says how many reviews the list has, `summary`, and under it what the last action
+ * did, with Undo for a skip or a removal.
  *
- * Above the rows, one line says how many it shows, `summary`, beside a checkbox that selects every row
- * shown. Each row has a checkbox too, shown on the selected row and on every row once one is checked:
- * x checks or unchecks the selected row, Shift and a click checks or unchecks every row from the last
- * one checked or unchecked, a row's ⋯ menu has Select, ⌘A checks every row shown, and Escape unchecks
- * them all. The line then says how many are selected, offers Select all for the rows past the limit
- * once every row shown is checked, and each action that fits at least one checked row. It runs on
- * the checked rows it fits with one call, and says what it did and which rows it left alone and why;
- * Remove on more than one asks first, with how many. The line counts and acts on only the checked rows
- * the search, group, and span find; a checked row the search hides stays checked, unseen, until an
- * action or Escape. The rows whose call failed, and those an action left alone, stay checked; the
- * failed ones beside why.
+ * j and k select the next and previous row shown, across the sections, from the first or the last
+ * and around, and move the focus to it, as they step through the walkthrough's places; Enter opens
+ * it, also once the focus left the rows for the page itself, as after Back to the list. Not while
+ * typing, with a modifier, or while a menu or dialog is open, where Escape closes it.
+ *
+ * Each row an action fits has a checkbox, shown on the selected row and on every row once one is
+ * checked, so rows of several sections can be checked at once: x checks or unchecks the selected row,
+ * Shift and a click checks or unchecks every row of its section from the last one checked or unchecked
+ * there, a row's ⋯ menu has Select, ⌘A checks every row shown, and Escape unchecks them all. The line
+ * then says how many are checked and in how many sections, "7 selected in 3 sections", and offers
+ * each action that fits at least one of them, with how many it fits, "Rerun 5 of 7". An action runs
+ * with one call on the reviews it fits, says what it did and which reviews it left alone and why, and
+ * the ones whose call failed beside why; Remove on more than one asks first, with how many. The
+ * reviews it worked on leave the selection; the ones whose call failed, or that it left alone, keep
+ * theirs. The line counts and acts on only the checked rows the search and span find; a checked row
+ * the search hides stays checked, unseen, until Escape or Clear.
  */
-function RowList(props: {
-  store: PageStore;
-  label: string;
-  rows: Row[];
-  limit: number;
-  onMore(limit: number): void;
-  summary: JSX.Element;
-  selected: string | null;
-  onSelected(id: string): void;
-  empty: JSX.Element;
-}) {
+function RowList(props: { store: PageStore; sections: Section[]; view: ListView; summary: JSX.Element; empty: JSX.Element }) {
   const store = props.store;
-  let list: HTMLUListElement | undefined;
-  const buttonOf = (id: string) => list?.querySelector<HTMLButtonElement>(`[data-row="${CSS.escape(id)}"] .w-row-open`) ?? null;
-  const shown = createMemo(() => props.rows.slice(0, props.limit));
+  const view = props.view;
+  let body: HTMLDivElement | undefined;
+  const buttonOf = (id: string) => body?.querySelector<HTMLButtonElement>(`[data-row="${CSS.escape(id)}"] .w-row-open`) ?? null;
+  const sections = createMemo(() => props.sections.filter((section) => section.rows.length > 0));
+  /** The rows section shows: none while folded, else its first limit. */
+  const shownIn = (section: Section) => (view.folded(section.id) ? [] : section.rows.slice(0, view.limit(section.id)));
+  const shown = createMemo(() => sections().flatMap(shownIn));
+  const selectable = (row: Row) => row.menu.length > 0;
 
   const [checked, setChecked] = createSignal<ReadonlySet<string>>(new Set());
   // The row last checked or unchecked, where a Shift-click's range starts.
   let anchor: string | null = null;
-  const checkedRows = createMemo(() => props.rows.filter((row) => checked().has(row.id)));
-  const everyShown = () => shown().length > 0 && shown().every((row) => checked().has(row.id));
-  const bulkActions = () => {
-    const rows = checkedRows();
-    return ORDER.filter((action) => rows.some((row) => row.menu.includes(action)));
+  const checkedRows = createMemo(() => sections().flatMap((section) => section.rows.filter((row) => checked().has(row.id))));
+  const checkedSections = createMemo(() => sections().filter((section) => section.rows.some((row) => checked().has(row.id))));
+  const fitting = (rows: Row[], action: RowAction) => rows.filter((row) => row.menu.includes(action));
+  /** The actions that fit at least one of rows, in the order the menus list them. */
+  const actionsFor = (rows: Row[]) => ORDER.filter((action) => rows.some((row) => row.menu.includes(action)));
+  const everyIn = (section: Section) => {
+    const rows = section.rows.filter(selectable);
+    return rows.length > 0 && rows.every((row) => checked().has(row.id));
   };
+  const someIn = (section: Section) => section.rows.some((row) => checked().has(row.id));
 
-  /** Checks or unchecks row, or with range every row shown from the anchor to it, and selects it. */
-  function check(row: Row, on: boolean, range: boolean) {
-    const rows = shown();
-    const to = rows.findIndex((r) => r.id === row.id);
-    const from = range && anchor !== null ? rows.findIndex((r) => r.id === anchor) : -1;
-    const ids = from < 0 || to < 0 ? [row.id] : rows.slice(Math.min(from, to), Math.max(from, to) + 1).map((r) => r.id);
+  function setMany(ids: readonly string[], on: boolean) {
     const next = new Set(checked());
     for (const id of ids) {
       if (on) next.add(id);
       else next.delete(id);
     }
     setChecked(next);
-    anchor = row.id;
-    props.onSelected(row.id);
   }
 
-  /** Checks rows besides the ones checked already. */
-  function checkAll(rows: Row[]) {
-    setChecked(new Set([...checked(), ...rows.map((row) => row.id)]));
+  /** Checks or unchecks row, or with range every row of its section shown from the anchor to it, and
+   * selects it. */
+  function check(row: Row, on: boolean, range: boolean) {
+    const section = sections().find((s) => s.rows.some((r) => r.id === row.id));
+    const rows = section ? shownIn(section).filter(selectable) : [];
+    const to = rows.findIndex((r) => r.id === row.id);
+    const from = range && anchor !== null ? rows.findIndex((r) => r.id === anchor) : -1;
+    setMany(from < 0 || to < 0 ? [row.id] : rows.slice(Math.min(from, to), Math.max(from, to) + 1).map((r) => r.id), on);
+    anchor = row.id;
+    view.setSelected(row.id);
+  }
+
+  /** Checks every review of section an action fits, those not shown among them, or unchecks them all
+   * once each is checked. */
+  function checkSection(section: Section) {
+    setMany(section.rows.filter(selectable).map((row) => row.id), !everyIn(section));
     anchor = null;
   }
 
@@ -540,10 +596,11 @@ function RowList(props: {
       if (!all && !["j", "k", "Enter", "x", "Escape"].includes(event.key)) return;
       if (covered()) return;
       const rows = untrack(shown);
-      const now = rows.findIndex((row) => row.id === untrack(() => props.selected));
+      const now = rows.findIndex((row) => row.id === untrack(view.selected));
       if (all) {
         event.preventDefault();
-        checkAll(rows);
+        setMany(rows.filter(selectable).map((row) => row.id), true);
+        anchor = null;
         return;
       }
       if (event.key === "Escape") {
@@ -553,13 +610,13 @@ function RowList(props: {
         return;
       }
       if (event.key === "x") {
-        if (now < 0) return;
+        if (now < 0 || !selectable(rows[now])) return;
         event.preventDefault();
         check(rows[now], !untrack(checked).has(rows[now].id), false);
         return;
       }
       if (event.key === "Enter") {
-        // A focused button, a selected row's among them, takes Enter itself.
+        // A focused button, a selected row's or a section's header among them, takes Enter itself.
         if (now < 0 || (document.activeElement && document.activeElement !== document.body)) return;
         event.preventDefault();
         store.open(rows[now].route);
@@ -569,7 +626,7 @@ function RowList(props: {
       event.preventDefault();
       const by = event.key === "j" ? 1 : -1;
       const next = rows[now < 0 ? (by > 0 ? 0 : rows.length - 1) : (now + by + rows.length) % rows.length];
-      props.onSelected(next.id);
+      view.setSelected(next.id);
       const button = buttonOf(next.id);
       button?.focus();
       button?.scrollIntoView?.({ block: "nearest" });
@@ -579,7 +636,7 @@ function RowList(props: {
   });
   const [notice, setNotice] = createSignal<{ text: string; undo?: () => void } | null>(null);
   const [error, setError] = createSignal<string | null>(null);
-  // The removal Remove waits to confirm: the rows it removes, and the checked rows it leaves alone.
+  // The removal Remove waits to confirm: the rows it removes, and the rows it leaves alone.
   const [confirming, setConfirming] = createSignal<{ rows: Row[]; left: Row[] } | null>(null);
 
   /** Runs action on rows with one call, and says what it did, with Undo for a skip or a removal, unless
@@ -606,68 +663,61 @@ function RowList(props: {
     return failed;
   }
 
-  /** Runs action on the checked rows it fits, after a confirmation for a removal of more than one. */
-  async function applyChecked(action: RowAction) {
-    const rows = checkedRows();
-    const fit = rows.filter((row) => row.menu.includes(action));
+  /** Runs action on the rows it fits, the checked rows', a section's, or a row's, after a confirmation
+   * for a removal of more than one. */
+  async function run(action: RowAction, rows: Row[]) {
+    const fit = fitting(rows, action);
     const left = rows.filter((row) => !row.menu.includes(action));
     if (action === "remove" && fit.length > 1) setConfirming({ rows: fit, left });
     else await finish(action, fit, left);
   }
 
+  /** Runs action on fit, and takes the rows it worked on out of the selection. */
   async function finish(action: RowAction, fit: Row[], left: Row[]) {
     const failed = await apply(fit, action, true, left);
-    setChecked(new Set([...failed, ...left].map((row) => row.id)));
+    const worked = new Set(fit.filter((row) => !failed.includes(row)).map((row) => row.id));
+    setChecked(new Set([...checked()].filter((id) => !worked.has(id))));
     anchor = null;
   }
 
+  const selectedWords = () => {
+    const among = checkedSections();
+    return `${checkedRows().length} selected in ${among.length === 1 ? among[0].title : `${among.length} sections`}`;
+  };
+  const selectAllWords = (section: Section) => {
+    const count = section.rows.filter(selectable).length;
+    return count === 1 ? `Select the review in ${section.title}` : `Select all ${count} in ${section.title}`;
+  };
+  const sectionItems = (section: Section): MenuItem[] =>
+    actionsFor(section.rows).map((action) => ({
+      value: action,
+      label: countedLabel(action, fitting(section.rows, action).length, section.rows.length),
+      disabled: store.held(),
+    }));
   const menuItems = (row: Row): MenuItem[] => [
     { value: "open", label: "Open" },
-    { value: "select", label: "Select" },
+    ...(selectable(row) ? [{ value: "select", label: "Select" }] : []),
     ...row.menu.map((action) => ({ value: action, label: ACTIONS[action].label, disabled: store.held() })),
   ];
   const onMenu = (row: Row, value: string) => {
     if (value === "open") store.open(row.route);
     else if (value === "select") check(row, true, false);
-    else void apply([row], value as RowAction);
+    else void run(value as RowAction, [row]);
   };
 
   return (
     <>
-      <Show
-        when={checkedRows().length > 0}
-        fallback={
-          <div class="w-list-line">
-            <Show when={shown().length > 0}>
-              <input type="checkbox" class="w-check-all" aria-label="Select every review shown" checked={false} onClick={() => checkAll(shown())} />
-            </Show>
-            {props.summary}
-          </div>
-        }
-      >
+      <Show when={checkedRows().length > 0} fallback={<div class="w-list-line">{props.summary}</div>}>
         <div class="w-list-line w-bulk" role="region" aria-label="Selected reviews">
-          <input
-            type="checkbox"
-            class="w-check-all"
-            aria-label={everyShown() ? "Unselect every review" : "Select every review shown"}
-            checked={everyShown()}
-            onClick={() => (everyShown() ? clear() : checkAll(shown()))}
-          />
-          <span class="w-bulk-count">{checkedRows().length} selected</span>
-          <Show when={everyShown() && checkedRows().length < props.rows.length}>
-            <button type="button" class="w-link" onClick={() => checkAll(props.rows)}>
-              Select all {props.rows.length}
-            </button>
-          </Show>
-          <For each={bulkActions()}>
+          <span class="w-bulk-count">{selectedWords()}</span>
+          <For each={actionsFor(checkedRows())}>
             {(action) => (
-              <Button disabled={store.held()} onClick={() => void applyChecked(action)}>
-                {ACTIONS[action].label}
+              <Button disabled={store.held()} onClick={() => void run(action, checkedRows())}>
+                {countedLabel(action, fitting(checkedRows(), action).length, checkedRows().length)}
               </Button>
             )}
           </For>
-          <span class="w-spacer" />
-          <span class="w-bulk-keys">x selects · ⌘A selects all shown · Esc clears</span>
+          <span class="w-bulk-keys">Esc clears · x selects · ⌘A selects all shown</span>
           <Button onClick={clear}>Clear</Button>
         </div>
       </Show>
@@ -692,50 +742,89 @@ function RowList(props: {
           </p>
         )}
       </Show>
-      <Show when={props.rows.length > 0} fallback={<p class="w-empty">{props.empty}</p>}>
-        <ul
-          class="w-rows"
-          aria-label={props.label}
+      <Show when={sections().length > 0} fallback={<p class="w-empty">{props.empty}</p>}>
+        <div
+          class="w-sections"
           data-checking={checkedRows().length > 0 ? "" : undefined}
-          ref={(element: HTMLUListElement) => {
-            list = element;
+          ref={(element: HTMLDivElement) => {
+            body = element;
           }}
         >
-          {/* Keyed by run, so a new read of the reviews keeps an open ⋯ menu open. */}
-          <For each={shown()} keyed={(row) => row.id}>
-            {(row) => (
-              <li class="w-row" data-row={row().id} data-selected={props.selected === row().id ? "" : undefined}>
-                <input
-                  type="checkbox"
-                  class="w-row-check"
-                  aria-label={`Select ${row().title}`}
-                  checked={checked().has(row().id)}
-                  onFocus={() => props.onSelected(row().id)}
-                  onClick={(e) => check(row(), e.currentTarget.checked, e.shiftKey)}
-                />
-                <button type="button" class="w-row-open" onFocus={() => props.onSelected(row().id)} onClick={() => store.open(row().route)}>
-                  <span class="w-row-status">
-                    <StatusDot status={row().dot} />
-                    {row().word}
-                  </span>
-                  <span class="w-row-title">{row().title}</span>
-                  <span class="w-row-detail">
-                    {row().day ? `${row().detail} · ${row().day}` : row().detail}
-                  </span>
-                </button>
-                <Menu label={`Actions for ${row().title}`} icon={<EllipsisIcon />} items={menuItems(row())} onSelect={(value) => onMenu(row(), value)} />
-              </li>
+          {/* Keyed by section and by run, so a new read of the reviews keeps an open ⋯ menu open. */}
+          <For each={sections()} keyed={(section) => section.id}>
+            {(section) => (
+              <section class="w-section" data-section={section().id}>
+                <div class="w-section-head">
+                  <input
+                    type="checkbox"
+                    class="w-check-all"
+                    aria-label={selectAllWords(section())}
+                    disabled={!section().rows.some(selectable)}
+                    checked={everyIn(section())}
+                    prop:indeterminate={someIn(section()) && !everyIn(section())}
+                    onClick={() => checkSection(section())}
+                  />
+                  <h2 class="w-section-title">
+                    <button
+                      type="button"
+                      class="w-section-fold"
+                      aria-expanded={view.folded(section().id) ? "false" : "true"}
+                      onClick={() => view.setFolded(section().id, !view.folded(section().id))}
+                    >
+                      {view.folded(section().id) ? <ChevronRightIcon /> : <ChevronDownIcon />}
+                      <StatusDot status={section().dot} />
+                      <span>
+                        {section().title} · {section().rows.length}
+                      </span>
+                    </button>
+                  </h2>
+                  <Show when={actionsFor(section().rows).length > 0}>
+                    <Menu
+                      label={`Actions for ${section().title}`}
+                      icon={<EllipsisIcon />}
+                      items={sectionItems(section())}
+                      onSelect={(value) => void run(value as RowAction, section().rows)}
+                    />
+                  </Show>
+                </div>
+                <Show when={!view.folded(section().id)}>
+                  <ul class="w-rows" aria-label={section().title}>
+                    <For each={shownIn(section())} keyed={(row) => row.id}>
+                      {(row) => (
+                        <li class="w-row" data-row={row().id} data-selected={view.selected() === row().id ? "" : undefined}>
+                          <input
+                            type="checkbox"
+                            class="w-row-check"
+                            aria-label={`Select ${row().title}`}
+                            disabled={!selectable(row())}
+                            checked={checked().has(row().id)}
+                            onFocus={() => view.setSelected(row().id)}
+                            onClick={(e) => check(row(), e.currentTarget.checked, e.shiftKey)}
+                          />
+                          <button type="button" class="w-row-open" onFocus={() => view.setSelected(row().id)} onClick={() => store.open(row().route)}>
+                            <span class="w-row-title">{row().title}</span>
+                            <span class="w-row-detail">{row().day ? `${row().detail} · ${row().day}` : row().detail}</span>
+                          </button>
+                          <Menu label={`Actions for ${row().title}`} icon={<EllipsisIcon />} items={menuItems(row())} onSelect={(value) => onMenu(row(), value)} />
+                        </li>
+                      )}
+                    </For>
+                  </ul>
+                  <Show when={section().rows.length > shownIn(section()).length}>
+                    <div class="w-more">
+                      <Button onClick={() => view.setLimit(section().id, view.limit(section().id) + PAGE)}>
+                        Show {Math.min(PAGE, section().rows.length - shownIn(section()).length)} more
+                      </Button>
+                      <Show when={section().rows.length - shownIn(section()).length > PAGE}>
+                        <Button onClick={() => view.setLimit(section().id, Infinity)}>Show all {section().rows.length}</Button>
+                      </Show>
+                    </div>
+                  </Show>
+                </Show>
+              </section>
             )}
           </For>
-        </ul>
-        <Show when={props.rows.length > shown().length}>
-          <div class="w-more">
-            <Button onClick={() => props.onMore(props.limit + PAGE)}>Show {Math.min(PAGE, props.rows.length - shown().length)} more</Button>
-            <Show when={props.rows.length - shown().length > PAGE}>
-              <Button onClick={() => props.onMore(Infinity)}>Show all {props.rows.length}</Button>
-            </Show>
-          </div>
-        </Show>
+        </div>
       </Show>
       {/* Mounted only while it asks, since the list's keys stand aside for any dialog in the page. */}
       <Show when={confirming()}>
@@ -758,8 +847,8 @@ function RowList(props: {
             <Show when={removal().left.length}>
               {(kept) => (
                 <p>
-                  {plural(kept(), "other selected review")} {kept() === 1 ? "stays" : "stay"}, since Remove from the list doesn't apply
-                  to {kept() === 1 ? "it" : "them"}.
+                  {plural(kept(), "other review")} {kept() === 1 ? "stays" : "stay"}, since Remove from the list doesn't apply to{" "}
+                  {kept() === 1 ? "it" : "them"}.
                 </p>
               )}
             </Show>

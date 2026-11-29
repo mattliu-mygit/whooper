@@ -164,8 +164,10 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
   );
   const drafts = new Map<string, Drafts>();
   const submitted = new Map<string, string>();
-  const skipped = new Set<string>();
-  const removed = new Set<string>();
+  // The reviews the status starts with marked as skipped or removed stay so until the page undoes it.
+  const start = { ...fixtures.status(), ...options.status }.reviews;
+  const skipped = new Set(start.filter((review) => review.skipped_by_user).map((review) => review.run_id));
+  const removed = new Set(start.filter((review) => review.removed_by_user).map((review) => review.run_id));
   let paused = false;
   let settings = options.settings ?? fixtures.settings();
   /** The exit code of each submit whooper-submit --print refused, in order. */

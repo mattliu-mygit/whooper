@@ -17,7 +17,7 @@ import { TITLE } from "./text";
  * tabs: the Reviews tab at /, which Prompting Time opens from Whooper's name, Past reviews at /past,
  * Causes at /causes and at a cause's route, and Settings at /settings. A review shows Back to the list, its header, then its
  * diff when it finished with findings, or the screen for a review that runs, waits, or failed, with the
- * tab whose list holds it marked. The lists keep their search and filter while a review shows. Each review stays
+ * tab whose list holds it marked. The lists keep their search and folded sections while a review shows. Each review stays
  * mounted while its run stays the same, so a new read of the same run updates it in place. A finished
  * review that wrote an overview opens on its walkthrough, and the header switches it to its diff.
  * While a review shows, the tabs fold to a rail, an arrow and "Whooper · 2 waiting on you" turned

@@ -19,7 +19,7 @@ const save = () => screen.getByRole("button", { name: "Save" });
 
 async function openSettings(settings?: Record<string, unknown>) {
   const host = renderWithFakeHost({ openOnReady: "/", settings });
-  await screen.findByRole("list", { name: "Reviews" });
+  await screen.findByRole("list", { name: "Ready to approve" });
   fireEvent.click(within(screen.getByRole("navigation", { name: "Whooper" })).getByRole("button", { name: "Settings" }));
   expect(await screen.findByRole("heading", { name: "Settings" })).toBeInTheDocument();
   await screen.findByRole("form", { name: "Whooper settings" });
