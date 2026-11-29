@@ -1,4 +1,5 @@
-import type { Cause, Connections, Drafts, Examples, FindingsResult, Overview, Shown, TestGaps, WhooperStatus } from "./protocol";
+import type { Cause, Connections, Drafts, Dot, Examples, FindingsResult, Overview, Shown, StatusItem, StatusReview, TestGaps, WhooperStatus } from "./protocol";
+import { plural } from "./text";
 
 // Invented reviews for the fake host: made-up repos, people, and code, never a real PR.
 
@@ -649,6 +650,110 @@ export function status(): WhooperStatus {
     ],
     truncated: false,
   };
+}
+
+/** How each kind of review in manyReviews stands in status format 2: its group, its dot, and its
+ * outcome. Reviewing holds a running review and a queued one; Done, the submitted, the skipped, and one
+ * a newer push made moot. */
+const STANDINGS = {
+  ready: { group: "ready", dot: "success", outcome: "reviewed" },
+  look: { group: "look", dot: "attention", outcome: "reviewed" },
+  failed: { group: "failed", dot: "error", outcome: "failed" },
+  running: { group: "reviewing", dot: "running", outcome: "running" },
+  queued: { group: "reviewing", dot: "idle", outcome: "waiting" },
+  waiting: { group: "waiting", dot: "idle", outcome: "waiting" },
+  approved: { group: "done", dot: "idle", outcome: "reviewed" },
+  commented: { group: "done", dot: "idle", outcome: "reviewed" },
+  skipped: { group: "done", dot: "idle", outcome: "reviewed" },
+  unsubmitted: { group: "done", dot: "idle", outcome: "reviewed" },
+} satisfies Record<string, { group: string; dot: Dot; outcome: StatusReview["outcome"] }>;
+type Standing = keyof typeof STANDINGS;
+
+const MANY_TITLES = [
+  "feat(search): rank exact matches first",
+  "fix(billing): stop charging a retried invoice twice",
+  "refactor(auth): keep token refresh in one client",
+  "perf(export): stream rows instead of buffering the file",
+  "fix(queue): release a job's lease when its worker exits",
+  "feat(orders): page the orders list by cursor",
+  "chore(deps): bump the HTTP client to 4.2",
+  "fix(webhooks): retry deliveries with backoff",
+  "feat(metrics): count cache hits per tenant",
+  "test(schema): cover the migration's rollback",
+  "fix(upload): resume an upload after a dropped connection",
+  "refactor(cache): split reads from writes",
+  "feat(invoices): show the tax line on every invoice",
+  "fix(auth): end sessions after a password change",
+  "docs(api): document the rate-limit headers",
+  "feat(export): export a filtered view as CSV",
+  "fix(search): keep the cursor stable across pages",
+];
+const MANY_AUTHORS = ["alex", "sam", "morgan", "riley", "casey", "jordan", "taylor", "quinn"];
+const MANY_REPOS = ["example-org/widgets", "example-org/billing", "sample-org/gadgets"];
+const MANY_FAILURES = ["The review ran past its time limit", "The review agent left no usable findings", "The setup script failed"];
+
+/**
+ * A busy day of invented reviews, for the dev page's ?reviews=many: today, 6 ready to approve, 9 that
+ * need a look, 4 failed, 2 under way and 1 queued, 3 held back by Docker, and 64 done, so Done shows 50
+ * and pages; and 3 older reviews that still wait on you. Today's are spread from midnight to now, so
+ * the page's Today holds them whatever the time.
+ */
+export function manyReviews(now = new Date()): Pick<WhooperStatus, "reviews" | "items"> {
+  const done: Standing[] = ["approved", "commented", "skipped", "approved", "unsubmitted", "skipped", "approved", "commented"];
+  const standings: Standing[] = [
+    ...Array<Standing>(6).fill("ready"),
+    ...Array<Standing>(9).fill("look"),
+    ...Array<Standing>(4).fill("failed"),
+    "running",
+    "running",
+    "queued",
+    ...Array<Standing>(3).fill("waiting"),
+    ...Array.from({ length: 64 }, (_, i) => done[i % done.length]),
+  ];
+  const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const step = (now.getTime() - midnight) / (standings.length + 1);
+  const dated: [Standing, Date][] = [
+    ...standings.map((standing, i): [Standing, Date] => [standing, new Date(midnight + step * (i + 1))]),
+    ...[2, 3, 5].map((days, i): [Standing, Date] => [i === 1 ? "ready" : "look", new Date(midnight - days * 86_400_000 + 10 * 3_600_000)]),
+  ];
+  const clock = (iso: string) => new Date(iso).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  const pairs = dated.map(([standing, started], i): [StatusReview, StatusItem] => {
+    const { group, dot, outcome } = STANDINGS[standing];
+    const pr = 200 + i;
+    const repo = MANY_REPOS[i % MANY_REPOS.length];
+    const author = MANY_AUTHORS[i % MANY_AUTHORS.length];
+    const title = MANY_TITLES[i % MANY_TITLES.length];
+    const runId = `${started.toISOString().replace(/[-:]/g, "").slice(0, 15)}Z-${pr}`;
+    const ended = outcome === "running" || outcome === "waiting" ? null : new Date(started.getTime() + 9 * 60_000).toISOString();
+    const findings = outcome === "reviewed" ? (i % 4) + (standing === "ready" ? 0 : 1) : 0;
+    const submitted = standing === "approved" || standing === "commented" ? { event: standing === "approved" ? ("APPROVE" as const) : ("COMMENT" as const), at: ended! } : null;
+    const cause: Cause | null =
+      standing === "failed" ? { id: `failed_${pr}`, summary: MANY_FAILURES[i % MANY_FAILURES.length], scope: "pr" } : standing === "waiting" ? DOCKER : null;
+    const words: Record<Standing, string> = {
+      ready: findings === 0 ? "no findings" : plural(findings, "finding"),
+      look: plural(findings, "finding"),
+      failed: cause?.summary ?? "",
+      running: `reviewing since ${clock(started.toISOString())}`,
+      queued: "waiting for the next round",
+      waiting: "waiting · Docker isn't running",
+      approved: `approved ${clock(ended!)}`,
+      commented: `commented ${clock(ended!)}`,
+      skipped: "skipped",
+      unsubmitted: "not submitted",
+    };
+    return [
+      { run_id: runId, repo, pr, title, author, url: `https://github.com/${repo}/pull/${pr}`, started_at: started.toISOString(), ended_at: ended, outcome,
+        verdict: outcome !== "reviewed" ? null : standing === "ready" || standing === "approved" ? "approve_once_ci_passes" : "look_first", skipped: false,
+        findings, safe_to_approve: standing === "ready", submitted, needs_you: group === "ready" || group === "look" || group === "failed", cause,
+        head_sha: "3c9e5a1f7b20", pr_head_sha: "3c9e5a1f7b20", skipped_by_user: standing === "skipped", removed_by_user: false },
+      { id: runId, group, title, detail: `${repo.split("/")[1]}#${pr} · @${author} · ${words[standing]}`, dot, project: null,
+        updated_at: ended ?? started.toISOString(), route: `/reviews/${runId}`,
+        actions: outcome === "running" ? ["skip"] : submitted || standing === "skipped" ? ["retry", "remove"] : ["retry", "skip", "remove"] },
+    ];
+  });
+  // Newest first, as whooper-status lists them.
+  pairs.sort((a, b) => Date.parse(b[0].started_at) - Date.parse(a[0].started_at));
+  return { reviews: pairs.map(([review]) => review), items: pairs.map(([, item]) => item) };
 }
 
 /** What bin/whooper-settings get prints for a config that sets its agents and models and leaves the
