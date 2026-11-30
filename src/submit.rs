@@ -67,18 +67,20 @@ pub fn read_valid_findings(run: &Path, command: &str) -> Result<Value> {
 
 /// The user's choices for a review run, from drafts.json: the review's event, APPROVE or COMMENT, its
 /// message, and per finding ID whether its comment is included and its edited text. Until the user
-/// changes anything, a run that run_concerns finds nothing against starts as an approval with every
-/// finding on a line of the diff included, and any other as a comment with nothing included, so the
-/// user decides. A finding the drafts don't name is left out by default; the page says why: its line
-/// is outside the diff, where GitHub takes no comment, or the run is not safe to approve.
+/// changes anything, every finding on a line of the diff starts included, and the review starts as an
+/// approval when run_concerns finds nothing against the run, else as a comment. A finding the drafts
+/// don't name is left out; the page says why: its line is outside the diff, where GitHub takes no
+/// comment.
 pub fn read_drafts(run: &Path) -> Result<Value> {
     if let Some(drafts) = fsx::read_json(&run.join("drafts.json")) {
         return Ok(drafts);
     }
     let result: Value = serde_json::from_slice(&fs::read(run.join("findings.json"))?)?;
-    if !run_concerns(run, &result).is_empty() {
-        return Ok(json!({"event": "COMMENT", "message": "", "findings": {}}));
-    }
+    let event = if run_concerns(run, &result).is_empty() {
+        "APPROVE"
+    } else {
+        "COMMENT"
+    };
     let files =
         crate::diff::diff_files(&fsx::read_text(&run.join("diff.patch")).unwrap_or_default());
     let included: Object = result["findings"]
@@ -93,7 +95,7 @@ pub fn read_drafts(run: &Path) -> Result<Value> {
             )
         })
         .collect();
-    Ok(json!({"event": "APPROVE", "message": "", "findings": included}))
+    Ok(json!({"event": event, "message": "", "findings": included}))
 }
 
 /// What argues against approving the PR: a review that failed, with failure.txt's reason; a review

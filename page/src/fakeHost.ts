@@ -125,11 +125,11 @@ function concerns(result: FindingsResult): string[] {
   return lines;
 }
 
-/** The drafts whooper-draft prints before any change (read_drafts in src/submit.rs): a safe run's
- * leave out only the findings outside the diff. */
+/** The drafts whooper-draft prints before any change (read_drafts in src/submit.rs): every finding on a
+ * line of the diff included, as an approval for a safe run and a comment for any other. */
 function firstDrafts(result: FindingsResult): Drafts {
-  if (concerns(result).length > 0) return { event: "COMMENT", message: "", findings: {} };
-  return { event: "APPROVE", message: "", findings: Object.fromEntries(result.findings.filter((f) => f.in_diff).map((f) => [f.id, { included: true }])) };
+  const findings = Object.fromEntries(result.findings.filter((f) => f.in_diff).map((f) => [f.id, { included: true }]));
+  return { event: concerns(result).length > 0 ? "COMMENT" : "APPROVE", message: "", findings };
 }
 
 interface SchemaNode {

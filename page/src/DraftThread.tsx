@@ -117,12 +117,11 @@ export function DraftThread(props: { store: PageStore; findingId: string }) {
     }
   }
 
-  /** Whether the comment goes out, and why one is left out that the user didn't leave out: Whooper
-   * can't post it, or leaves a run's comments out until the user picks (submit::read_drafts). */
+  /** Whether the comment goes out, and why one is left out that the user didn't leave out: GitHub
+   * takes no comment on its line, so Whooper starts it left out (submit::read_drafts). */
   const inclusion = () => {
     if (included()) return "included";
     if (finding()?.in_diff === false) return "left out: line isn't in the PR's diff";
-    if (choice() === undefined) return "left out by default: the review isn't safe to approve, so you pick";
     return "left out";
   };
   const place = () => `${finding()?.path.split("/").pop()}:${finding()?.line}`;

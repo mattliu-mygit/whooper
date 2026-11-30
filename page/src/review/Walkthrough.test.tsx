@@ -349,11 +349,10 @@ describe("a review's walkthrough", () => {
     await walkthrough();
     fireEvent.click(screen.getByRole("button", { name: "Decide…" }));
     const bar = screen.getByRole("group", { name: "Your decision" });
-    // A run not safe to approve starts as a comment with nothing included, so there is nothing to
-    // submit, and its card says why the comment is left out.
-    expect(bar).toHaveTextContent("1 draft comment: 0 included · 1 left out");
-    expect(await draftCard("retry.rs:7")).toHaveTextContent("Whooper's draft comment · question · retry.rs:7 · left out by default: the review isn't safe to approve, so you pick");
-    expect(within(bar).getByRole("button", { name: "Submit review" })).toBeDisabled();
+    // A run not safe to approve starts as a comment with its comment included.
+    expect(bar).toHaveTextContent("1 draft comment: 1 included · 0 left out");
+    expect(within(bar).getByRole("radio", { name: "Comment" })).toBeChecked();
+    expect(await draftCard("retry.rs:7")).toHaveTextContent("Whooper's draft comment · question · retry.rs:7 · included");
     fireEvent.click(within(bar).getByRole("radio", { name: "Approve" }));
     await waitFor(() => expect(host.calls("draft").filter((args) => args.length > 1)).toEqual([[RUN, "approve"]]));
     fireEvent.click(await enabled(() => within(bar).getByRole("button", { name: "Submit review" })));
@@ -392,7 +391,11 @@ describe("a review's walkthrough", () => {
     await walkthrough();
     fireEvent.click(screen.getByRole("button", { name: "Decide…" }));
     const bar = screen.getByRole("group", { name: "Your decision" });
-    // A run not safe to approve starts as a comment with nothing included.
+    // A run not safe to approve starts as a comment with its comment included; left out, there is
+    // nothing to submit.
+    expect(bar).toHaveTextContent("1 draft comment: 1 included · 0 left out");
+    fireEvent.click(within(await draftCard("retry.rs:7")).getByRole("button", { name: "Leave out" }));
+    await waitFor(() => expect(bar).toHaveTextContent("1 draft comment: 0 included · 1 left out"));
     const submit = within(bar).getByRole("button", { name: "Submit review" });
     expect(submit).toBeDisabled();
     expect(within(bar).getByText(NOTHING_TO_SUBMIT)).toBeVisible();
@@ -401,7 +404,7 @@ describe("a review's walkthrough", () => {
     expect(message).toHaveAttribute("placeholder", "Message (optional)");
     // Blanks are no message.
     typeAndLeave(message, "  ");
-    await waitFor(() => expect(host.calls("draft").filter((args) => args.length > 1)).toEqual([[RUN, "message", "  "]]));
+    await waitFor(() => expect(host.calls("draft").filter((args) => args.length > 1)).toEqual([[RUN, "leave-out", "1"], [RUN, "message", "  "]]));
     expect(submit).toBeDisabled();
     expect(within(bar).getByText(NOTHING_TO_SUBMIT)).toBeVisible();
 
@@ -433,6 +436,18 @@ describe("a review's walkthrough", () => {
     expect(within(bar).getAllByRole("button").map((button) => button.textContent)).toEqual(["Edit drafts in Diff", "Submit review"]);
     expect(host.refusals).toEqual([14]);
     expect(confirmSubmit).not.toHaveBeenCalled();
+  }, 30_000);
+
+  it("starts a run not safe to approve as a comment that leaves out only the comments outside the PR's diff, and says why", async () => {
+    // A question, which makes the run not safe to approve, on a line of src/client.rs the PR leaves alone.
+    renderReview({ findings: findingsOf("question", "approve_once_ci_passes", { path: "src/client.rs", line: 9, in_diff: false }) });
+    await walkthrough();
+    fireEvent.click(screen.getByRole("button", { name: "Decide…" }));
+    const bar = screen.getByRole("group", { name: "Your decision" });
+    expect(bar).toHaveTextContent("1 draft comment: 0 included · 1 left out");
+    expect(within(bar).getByRole("radio", { name: "Comment" })).toBeChecked();
+    fireEvent.click(within(bar).getByRole("button", { name: "Edit drafts in Diff" }));
+    expect(await draftCard("client.rs:9")).toHaveTextContent("Whooper's draft comment · question · client.rs:9 · left out: line isn't in the PR's diff");
   }, 30_000);
 
   it("opens the decision bar once you scroll to the end", async () => {

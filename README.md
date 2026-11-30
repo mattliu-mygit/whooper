@@ -338,9 +338,10 @@ finding it has is a nit, and its review did not fail. A run that skipped the PR,
 PRs from untagged asks did before every ask got a full review, read too little to vouch for it, so it
 is not safe whatever its verdict says. Nor is a review that failed, which has a `failure.txt`, whatever findings it left,
 such as a Devin review that passed its time limit after writing them. Until the user changes
-anything, a safe run starts as an approval with every nit on a line of the diff included, and any
-other run as a comment with nothing included, so the user decides. A nit outside the diff starts left
-out even in a safe run, since GitHub would refuse the whole review for it. whooper-show adds
+anything, every finding on a line of the diff starts included, in an approval for a safe run and in a
+comment for any other, so a run that is not safe never approves by default. A finding outside the diff
+starts left out in either, since GitHub would refuse the whole review for it. A run's drafts the user
+already changed keep what the user chose. whooper-show adds
 `in_diff` to each finding, from `diff.patch`, so the page can say why. A review that did not finish, whose `findings.json` is
 missing or does not fit `schemas/findings.json`, such as an empty file or findings without a
 verdict, has no drafts; whooper-draft names the first part that does not fit.
@@ -755,7 +756,7 @@ that runs, and Undo, Remove and Restore, Rerun review, and a banner for new comm
 review; then the review's diff with Whooper's findings as draft comments under their lines, Include
 in review, Edit, Ask about this, Discard, and one bar that submits the review. Each card says
 whether its comment is included and, when Whooper left it out, why: "left out: line isn't in the
-PR's diff", or "left out by default: the review isn't safe to approve, so you pick". The submit bar
+PR's diff". The submit bar
 and the walkthrough's decision bar count both, as "1 included · 2 left out". In Ask about this's box,
 ⌘↵ asks, as the Ask button does. When the diff can't
 show the saved patch, or part of it, it says `Couldn't show the diff:` and why, such as which file's

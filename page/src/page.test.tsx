@@ -350,8 +350,13 @@ describe("Whooper's page with the fake host", () => {
     const host = renderWithFakeHost({ openOnReady: `/reviews/${newest}`, confirmSubmit });
     const bar = await screen.findByRole("region", { name: "Submit review" }, SLOW);
     // The run has a question, so it is not safe to approve, and its drafts start as a comment with
-    // nothing included: there is nothing to submit, and a message of blanks changes nothing.
-    expect(within(bar).getByText("0 included · 2 left out")).toBeInTheDocument();
+    // both its comments included.
+    expect(within(bar).getByText("2 included · 0 left out")).toBeInTheDocument();
+    expect(within(bar).getByRole("radio", { name: "Comment" })).toBeChecked();
+    // With both left out there is nothing to submit, and a message of blanks changes nothing.
+    host.changeFromElsewhere(newest, "leave-out", "1");
+    host.changeFromElsewhere(newest, "leave-out", "2");
+    await waitFor(() => expect(within(bar).getByText("0 included · 2 left out")).toBeInTheDocument());
     expect(within(bar).getByRole("button", { name: "Submit review" })).toBeDisabled();
     const message = within(bar).getByRole("textbox", { name: "Review message" });
     fireEvent.input(message, { target: { value: "  " } });
