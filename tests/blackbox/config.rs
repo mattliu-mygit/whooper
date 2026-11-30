@@ -93,7 +93,7 @@ fn settings_get_fills_in_whoopers_defaults() {
             "jobs": {"review": "claude", "poll": "claude"},
             "agents": {"claude": {"review_model": "review-model", "poll_model": "poll-model", "budget_usd": 15},
                        "devin": {"review_model": "devin-review-model", "poll_model": "devin-poll-model"}},
-            "review": {"timeout_minutes": 45, "skills": ["review-skill", "language-skill"]},
+            "review": {"timeout_minutes": 45, "parallel": 3, "skills": ["review-skill", "language-skill"]},
             "ask": {"timeout_minutes": 10},
             "sync": {"interval_minutes": 15, "skip_closed": true},
         })
@@ -372,6 +372,40 @@ fn a_save_takes_the_ask_limits_whooper_ask_starts_on_and_refuses_the_rest() {
             assert_eq!(config_text(&w), example());
             use_config(&w, &edited);
             refused(&w, &["status"]);
+        }
+    }
+}
+
+#[test]
+fn a_save_takes_1_to_8_reviews_at_once_and_every_command_refuses_the_rest() {
+    let w = Whooper::new();
+    let line = "parallel = 3                       # how many";
+    for (text, works) in [
+        ("1", true),
+        ("8", true),
+        ("0", false),
+        ("9", false),
+        ("2.0", false),
+    ] {
+        use_config(&w, &example());
+        let values = format!(r#"{{"review": {{"parallel": {text}}}}}"#);
+        let edited = example().replacen(line, &line.replace("3 ", &format!("{text} ")), 1);
+        if works {
+            w.ok(&["settings", "set", &values]);
+            assert_eq!(config_text(&w), edited);
+            assert_eq!(
+                settings(&w)["review"]["parallel"],
+                text.parse::<i64>().unwrap()
+            );
+        } else {
+            refused(&w, &["settings", "set", &values]);
+            assert_eq!(config_text(&w), example());
+            use_config(&w, &edited);
+            assert!(
+                refused(&w, &["status"])
+                    .contains("[review] parallel takes a whole number of reviews from 1 to 8"),
+                "{text}"
+            );
         }
     }
 }

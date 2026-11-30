@@ -53,7 +53,7 @@ from `~/.claude/skills`, so copy them there or point the config at your own.
 ## Run it
 
 `bin/whooper run` runs Whooper until you stop it. Each round is `bin/whooper round`, which runs the
-steps below: a sync ([Sync with GitHub](#sync-with-github)), fetch, poll, and select, then for each selected item a dry-run review, and it prints what each step prints. The config's
+steps below: a sync ([Sync with GitHub](#sync-with-github)), fetch, poll, and select, then for each selected item a dry-run review, and it prints what each step prints. The round runs `[review] parallel` reviews at once (3 by default, at most 8), starting them in the order select chose them, and prints each review's error output once the review ends, each line marked with its PR. The config's
 `[schedule]` sets when: a round starts `interval_minutes` after the last one ended, the first at
 once, but only between `start` and `end` on the listed `days`, and otherwise whooper-run waits for
 the next start. The defaults are 15 minutes, 10:00 to 18:00, Monday to Friday. When a review
@@ -61,7 +61,8 @@ finishes or fails, unless you skipped it ([Skip a review](#skip-a-review)), whoo
 `[schedule] notify`, if the config names one, as
 `<notify> <title> <message>`. When a review stops at a cause that stops every review, such as a
 setup script that cannot reach Docker ([See reviews](#see-reviews)), the round starts none of its
-other reviews: each waits for the next round, which reviews it again. Only one copy runs at a time:
+other reviews: each waits for the next round, which reviews it again, while the reviews already
+running go on to their end. Only one copy runs at a time:
 whooper-run holds the lock `<state>/run.lock` and refuses to start while another whooper-run holds
 it. To run it in the background with a log:
 
@@ -120,15 +121,16 @@ tests run side by side instead of one file after another; a new file there needs
 `bin/whooper settings get` prints the settings `schemas/settings.json` describes as JSON, with
 Whooper's defaults for what the config leaves out. They are the ones a settings form may edit:
 `[schedule]`, `[poll] timeout_minutes`, `[jobs]`, each agent's models, `[review]`
-`timeout_minutes` and `skills`, `[ask] timeout_minutes`, and `[sync]`.
+`timeout_minutes`, `parallel`, and `skills`, `[ask] timeout_minutes`, and `[sync]`.
 `bin/whooper settings set '{"schedule": {"interval_minutes": 30}}'` saves part of them. It checks
 the values against the schema, and the config as it would be saved with the checks Whooper runs
 when it starts, and only then rewrites the lines of those keys, keeping the file's comments. On a
 failure it prints why and leaves the file as it was. It reads and rewrites the file under a lock on
 its folder, so of two saves at once neither drops the other's change. Nothing needs a restart:
 whooper-run reads `[schedule]` each time it sets the next round, so a round already set keeps its
-time, and whooper-poll, whooper-review, and whooper-ask read the config as each starts, so a run
-already going keeps the old settings. Prompting Time's settings form and the Settings tab of
+time, and whooper-round, whooper-poll, whooper-review, and whooper-ask read the config as each
+starts, so a run already going keeps the old settings, and a round already running keeps its number
+of reviews at once. Prompting Time's settings form and the Settings tab of
 [Whooper's page](#whoopers-page) both edit these settings with this command.
 
 ## See reviews
@@ -1120,11 +1122,11 @@ passed `--approve-anyway`.
 ## Stop it
 
 Stop whooper-run with Ctrl-C, or with `kill $(cat ~/.local/state/whooper/run.lock/pid)` when a
-shell started it in the background; either way the round it is running stops too, with the round's
-review, and a round or review that the stop catches starting never starts. Each command stops what
+shell started it in the background; either way the round it is running stops too, with every
+review the round runs, all at once, and a round or review that the stop catches starting never starts. Each command stops what
 it started with a TERM, and sends SIGKILL to whatever of it is left 4 seconds later, such as a run
 that ignores TERM or a cleanup that hangs, with everything that started, so a stop of whooper-run
-ends its round, the review, and the review's run within about 4 seconds, before the SIGKILL Prompting
+ends its round, the reviews, and their runs within about 4 seconds, before the SIGKILL Prompting
 Time sends whooper-run 5 seconds after its TERM; a review cut short so may leave its worktrees and
 lock behind, with the files it made for itself in the lock, and the next review of the PR takes the
 lock over and deletes them. Once whooper-run or a round stops,
@@ -1208,11 +1210,11 @@ the recheck list while the commands above write to it.
   its rounds.
 - `round.lock/`: the running whooper-round's lock, with its process ID in `pid` and the same stale
   rule as `run.lock/`. `round.json` holds the round's start as a Unix time, how many items it
-  selected, the PR it is reviewing as `<owner>/<repo>#<number>`, and each finished review's PR and
+  selected, the list of PRs it is reviewing now, each as `<owner>/<repo>#<number>`, and each finished review's PR and
   outcome: `reviewed`, `failed`, or `waiting`.
 - `last-round.json`: the last round that ended: its start and end as Unix times, its result
   (`done`, `poll_failed`, or `interrupted`), how many items it selected, and each review's PR and
-  outcome, where a review the round stopped in is `interrupted`, and one it did not start after
+  outcome, in the order the reviews ended, where each review the round stopped in is `interrupted`, and one it did not start after
   another stopped at a cause that stops every review is `waiting`.
 - `rounds.jsonl`: the rounds that started in the last 15 days, oldest
   first, one JSON object a line, which whooper-round adds as each round ends and whooper-run as it

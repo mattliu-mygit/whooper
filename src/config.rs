@@ -21,6 +21,11 @@ pub const DAYS: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 pub const POLL_TIMEOUT_MINUTES: i64 = 10;
 /// whooper-ask's time limit when the config's [ask] leaves out timeout_minutes.
 pub const ASK_TIMEOUT_MINUTES: i64 = 10;
+/// How many reviews a round runs at once when the config's [review] leaves out parallel, and the most
+/// it may set: each review holds two worktrees and its setup script's services, such as databases, and
+/// its steps start language servers and test runs.
+pub const REVIEW_PARALLEL: i64 = 3;
+pub const MAX_REVIEW_PARALLEL: i64 = 8;
 /// How often whooper run syncs the reviews' PRs with GitHub when the config's [sync] leaves out
 /// interval_minutes.
 pub const SYNC_INTERVAL_MINUTES: i64 = 15;
@@ -188,11 +193,13 @@ pub fn required<'a>(values: &'a Object, section: &str, key: &str) -> Result<&'a 
     }
 }
 
-/// The time limits of the commands that run agents, in minutes.
+/// The time limits of the commands that run agents, in minutes, and how many reviews a round runs at
+/// once.
 pub struct Limits {
     pub poll: i64,
     pub review: i64,
     pub ask: f64,
+    pub parallel: usize,
 }
 
 /// An integer, not a float or a bool, as the whole-number settings take.
@@ -201,7 +208,8 @@ fn whole(value: Option<&Value>) -> Option<i64> {
 }
 
 /// Fails unless config's [jobs] names an agent with a launcher for each of JOBS, and each of [poll],
-/// [review], and [ask] timeout_minutes is a time limit its command can use. Other keys in [jobs], such
+/// [review], and [ask] timeout_minutes is a time limit its command can use, and [review] parallel a
+/// whole number from 1 to MAX_REVIEW_PARALLEL. Other keys in [jobs], such
 /// as the summary job Whooper no longer runs, are ignored. A whole-number setting typed as a float,
 /// such as 45.0, is refused: the page sends whole numbers, so only a hand edit writes one.
 pub fn check(values: &Object) -> Result<Limits> {
@@ -257,8 +265,23 @@ pub fn check(values: &Object) -> Result<Limits> {
             config_path().display()
         )
     };
+    let parallel = match table(values, "review").get("parallel") {
+        None => Some(REVIEW_PARALLEL),
+        given => whole(given),
+    };
+    let Some(parallel) = parallel.filter(|n| (1..=MAX_REVIEW_PARALLEL).contains(n)) else {
+        fail!(
+            "whooper: [review] parallel takes a whole number of reviews from 1 to {MAX_REVIEW_PARALLEL}; see {}",
+            config_path().display()
+        )
+    };
     read_sync(values)?;
-    Ok(Limits { poll, review, ask })
+    Ok(Limits {
+        poll,
+        review,
+        ask,
+        parallel: parallel as usize,
+    })
 }
 
 /// The config's [sync]: how often whooper run syncs, 0 for only at the start of each round, and
@@ -415,6 +438,13 @@ pub fn read_settings(values: &Object) -> Result<Value> {
     with(
         "poll",
         json!({"timeout_minutes": POLL_TIMEOUT_MINUTES})
+            .as_object()
+            .cloned()
+            .unwrap(),
+    );
+    with(
+        "review",
+        json!({"parallel": REVIEW_PARALLEL})
             .as_object()
             .cloned()
             .unwrap(),
@@ -828,5 +858,53 @@ mod tests {
         let mut no_review_limit = base();
         no_review_limit.remove("review");
         assert!(check(&no_review_limit).is_err());
+    }
+
+    #[test]
+    fn a_round_runs_3_reviews_at_once_unless_review_parallel_says_1_to_8() {
+        let with = |parallel: Option<Value>| {
+            let mut review = json!({"timeout_minutes": 45});
+            if let Some(p) = parallel {
+                review["parallel"] = p;
+            }
+            check(&values(
+                json!({"jobs": {"review": "claude", "poll": "claude"}, "review": review}),
+            ))
+        };
+        assert_eq!(with(None).unwrap().parallel, 3);
+        for good in [1, 2, 8] {
+            assert_eq!(with(Some(json!(good))).unwrap().parallel, good as usize);
+        }
+        for bad in [
+            json!(0),
+            json!(9),
+            json!(-1),
+            json!(2.0),
+            json!("2"),
+            json!(true),
+        ] {
+            let e = with(Some(bad.clone())).err().expect("refused");
+            assert!(
+                e.message
+                    .contains("[review] parallel takes a whole number of reviews from 1 to 8"),
+                "{bad}: {}",
+                e.message
+            );
+        }
+        // The settings form's schema gives the same bounds and the same default.
+        let parallel =
+            &settings_schema().unwrap()["properties"]["review"]["properties"]["parallel"];
+        assert_eq!(
+            (
+                &parallel["minimum"],
+                &parallel["maximum"],
+                &parallel["type"]
+            ),
+            (&json!(1), &json!(MAX_REVIEW_PARALLEL), &json!("integer"))
+        );
+        assert_eq!(
+            read_settings(&values(json!({"review": {"timeout_minutes": 45}}))).unwrap()["review"]["parallel"],
+            json!(REVIEW_PARALLEL)
+        );
     }
 }

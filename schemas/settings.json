@@ -100,6 +100,13 @@
           "type": "integer",
           "minimum": 1
         },
+        "parallel": {
+          "title": "Reviews at once",
+          "description": "How many reviews a round runs at the same time, in the order it chose them. Each holds two checkouts of the repository and whatever its setup script starts, such as databases. From 1 to 8; 3 when left out.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8
+        },
         "skills": {
           "title": "Review skills",
           "description": "The skills each review run loads, by folder name in ~/.claude/skills.",

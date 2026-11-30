@@ -674,7 +674,7 @@ export function status(): WhooperStatus {
   return {
     paused: false,
     next_round: "2031-07-27T15:45:00-07:00",
-    round: { running: false, started_at: null, reviewing: null },
+    round: { running: false, started_at: null, reviewing: [] },
     last_round: {
       started_at: "2031-07-27T15:15:01-07:00",
       ended_at: "2031-07-27T15:22:40-07:00",
@@ -923,7 +923,7 @@ export function settings(): Record<string, unknown> {
       claude: { review_model: "opus", poll_model: "sonnet" },
       devin: { review_model: "claude-opus-4-high", poll_model: "claude-sonnet-4" },
     },
-    review: { timeout_minutes: 60, skills: ["code-review"] },
+    review: { timeout_minutes: 60, parallel: 3, skills: ["code-review"] },
     ask: { timeout_minutes: 10 },
     sync: { interval_minutes: 15, skip_closed: true },
   };

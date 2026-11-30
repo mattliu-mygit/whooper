@@ -1,12 +1,14 @@
 //! whooper round and whooper run.
 //!
-//! A round syncs (src/sync.rs), fetches, polls, and selects, then reviews each selected item, and runs [schedule] notify as
-//! <notify> <title> <message> when a review finishes or fails, unless whooper skip stopped it. When a
+//! A round syncs (src/sync.rs), fetches, polls, and selects, then reviews the selected items, up to
+//! [review] parallel at once, starting them in the order select chose them, and runs [schedule] notify
+//! as <notify> <title> <message> when a review finishes or fails, unless whooper skip stopped it. When a
 //! review stops at a cause that stops every review, such as a setup script that cannot reach Docker,
 //! the round starts none of its remaining reviews: each waits, with that cause, and goes on the recheck
-//! list. Only one round runs at a time: it holds <state>/round.lock, whose round.json holds when the round
-//! started and the PR it reviews. When the round ends it writes last-round.json and adds the round to
-//! rounds.jsonl with a reason. It exits 0 when the poll steps succeeded and 1 when one failed.
+//! list, while the reviews already running go on to their end. Only one round runs at a time: it holds
+//! <state>/round.lock, whose round.json holds when the round started and the PRs it reviews now. When
+//! the round ends it writes last-round.json and adds the round to rounds.jsonl with a reason. It exits
+//! 0 when the poll steps succeeded and 1 when one failed.
 //!
 //! whooper run runs rounds on the config's [schedule] until stopped: the first at once, each later one
 //! interval_minutes after the last ended, moved to the next start outside the configured hours and days.
@@ -14,15 +16,17 @@
 //! exists it skips each round it comes to and adds it to the history as skipped; a pause does not
 //! survive a restart. Every [sync] interval_minutes it also syncs, during waits and rounds alike,
 //! whatever the hours and a pause. Only one copy runs at a time, holding <state>/run.lock. A stop ends the round it
-//! runs, with the round's review, and waits for it to end.
+//! runs, with the round's reviews, and waits for it to end.
 //!
 //! Fetch, poll, each review, and each round run as processes of their own, in sessions of their own, so
 //! a stop of a round or a review stops all it started.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::{Read, Seek};
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::mpsc;
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -39,6 +43,47 @@ fn child(args: &[&str], stdout: Stdio) -> Result<Ended> {
     command.args(args).stdin(Stdio::null()).stdout(stdout);
     let mut child = proc::spawn(&mut command)?;
     Ok(proc::wait(&mut child, None))
+}
+
+/// What a review's thread sends once the review ended: its place in the round's selection, how it
+/// ended, and what it printed on its output, the run directory's path, and on its error output.
+struct Finished {
+    index: usize,
+    ended: Ended,
+    out: String,
+    err: String,
+}
+
+/// Starts whooper review <file> in a session of its own, as child does, and a thread that waits for it
+/// and sends done what it printed once it ends. Each thread watches the stop flag itself, so a stop
+/// stops every review the round runs at the same moment, within the bounds of one review's stop.
+/// The review's output goes to files with no name, which a round killed meanwhile cannot leave behind.
+fn start_review(file: &Path, index: usize, done: mpsc::Sender<Finished>) -> Result<()> {
+    let out = tempfile::tempfile()?;
+    let err = tempfile::tempfile()?;
+    let mut command = Command::new(crate::fsx::me()?);
+    command
+        .arg("review")
+        .arg(file)
+        .stdin(Stdio::null())
+        .stdout(out.try_clone()?)
+        .stderr(err.try_clone()?);
+    let mut child = proc::spawn(&mut command)?;
+    std::thread::spawn(move || {
+        let ended = proc::wait(&mut child, None);
+        let read = |mut file: fs::File| {
+            let mut bytes = vec![];
+            let _ = file.rewind().and_then(|()| file.read_to_end(&mut bytes));
+            String::from_utf8_lossy(&bytes).into_owned()
+        };
+        let _ = done.send(Finished {
+            index,
+            ended,
+            out: read(out),
+            err: read(err),
+        });
+    });
+    Ok(())
 }
 
 fn local_clock() -> String {
@@ -78,7 +123,7 @@ pub fn round() -> Result<()> {
     match lock::take(&state, &lock_dir, "whooper-round", |l| {
         save(
             &l.join("round.json"),
-            &json!({"started_at": started, "selected": null, "reviewing": null, "reviews": []}),
+            &json!({"started_at": started, "selected": null, "reviewing": [], "reviews": []}),
         )
         .map_err(|e| std::io::Error::other(e.message))
     })? {
@@ -143,56 +188,75 @@ pub fn round() -> Result<()> {
         println!("selected: {} item(s)", selected_items.len());
         record.insert("selected".into(), json!(selected_items.len()));
         save(&record_path, &Value::Object(record.clone()))?;
+        let push = |record: &mut Object, pr: &str, outcome: &str| {
+            if let Some(Value::Array(reviews)) = record.get_mut("reviews") {
+                reviews.push(json!({"pr": pr, "outcome": outcome}));
+            }
+        };
         let mut blocked: Option<Value> = None;
         let mut waited = 0;
-        for item in &selected_items {
-            let pr = format!("{}#{}", str_of(item, "repo").unwrap_or(""), item["pr"]);
-            let kind = str_of(item, "kind").unwrap_or("");
-            let file = items.join(format!(
-                "{}-{}-{kind}.json",
-                str_of(item, "repo").unwrap_or("").replacen('/', "-", 1),
-                item["pr"]
-            ));
-            fsx::write_file(&file, &(serde_json::to_string(item)? + "\n"), false)?;
-            let push = |record: &mut Object, pr: &str, outcome: &str| {
-                if let Some(Value::Array(reviews)) = record.get_mut("reviews") {
-                    reviews.push(json!({"pr": pr, "outcome": outcome}));
+        // The reviews running now, by their place in the selection, each with its PR.
+        let mut running: BTreeMap<usize, String> = BTreeMap::new();
+        let (done, finished) = mpsc::channel::<Finished>();
+        let mut next = 0;
+        loop {
+            // Reviews start in the order select chose them, while fewer than [review] parallel run. Once
+            // one stopped at a cause that stops every review, the rest wait; those running go on.
+            while next < selected_items.len()
+                && !proc::stopping()
+                && (blocked.is_some() || running.len() < whooper.limits.parallel)
+            {
+                let index = next;
+                next += 1;
+                let item = &selected_items[index];
+                let pr = format!("{}#{}", str_of(item, "repo").unwrap_or(""), item["pr"]);
+                let kind = str_of(item, "kind").unwrap_or("");
+                let file = items.join(format!(
+                    "{}-{}-{kind}.json",
+                    str_of(item, "repo").unwrap_or("").replacen('/', "-", 1),
+                    item["pr"]
+                ));
+                fsx::write_file(&file, &(serde_json::to_string(item)? + "\n"), false)?;
+                if let Some(cause) = &blocked {
+                    println!(
+                        "--- {pr} {kind} waits for the next round: {}",
+                        cause["summary"].as_str().unwrap_or("")
+                    );
+                    let cause = json!({"id": cause["id"], "summary": cause["summary"], "scope": cause["scope"]});
+                    work::wait_review(&state, item, &cause, &whooper.agent("review"))?;
+                    push(&mut record, &pr, "waiting");
+                    save(&record_path, &Value::Object(record.clone()))?;
+                    waited += 1;
+                    continue;
                 }
-            };
-            if let Some(cause) = &blocked {
-                println!(
-                    "--- {pr} {kind} waits for the next round: {}",
-                    cause["summary"].as_str().unwrap_or("")
+                println!("--- review {pr} {kind}");
+                start_review(&file, index, done.clone())?;
+                running.insert(index, pr);
+                record.insert(
+                    "reviewing".into(),
+                    json!(running.values().collect::<Vec<_>>()),
                 );
-                let cause = json!({"id": cause["id"], "summary": cause["summary"], "scope": cause["scope"]});
-                work::wait_review(&state, item, &cause, &whooper.agent("review"))?;
-                push(&mut record, &pr, "waiting");
                 save(&record_path, &Value::Object(record.clone()))?;
-                waited += 1;
+            }
+            if running.is_empty() {
+                break;
+            }
+            // Each review's thread sends once its review ended, or once a stop ended it.
+            let Ok(ended) = finished.recv() else { break };
+            let pr = running.remove(&ended.index).unwrap_or_default();
+            // The review's error output, which went to a file so that reviews running at once do not
+            // mix their lines, comes out whole, each line marked with its PR.
+            for line in ended.err.lines() {
+                eprintln!("[{pr}] {line}");
+            }
+            let run = ended.out.lines().next().unwrap_or("").to_string();
+            let run = Path::new(&run);
+            // A stop leaves the review listed as reviewing, which the round's end reports as
+            // interrupted, as it does a stop during the notification below.
+            if proc::stopping() {
                 continue;
             }
-            println!("--- review {pr} {kind}");
-            record.insert("reviewing".into(), json!(pr));
-            save(&record_path, &Value::Object(record.clone()))?;
-            // The review's output goes to a file with no name, which a round killed meanwhile cannot
-            // leave behind.
-            let mut out = tempfile::tempfile()?;
-            let ended = child(
-                &["review", &file.display().to_string()],
-                Stdio::from(out.try_clone()?),
-            )?;
-            let mut printed = vec![];
-            let _ = out.rewind().and_then(|()| out.read_to_end(&mut printed));
-            let run = String::from_utf8_lossy(&printed)
-                .lines()
-                .next()
-                .unwrap_or("")
-                .to_string();
-            let run = Path::new(&run);
-            if proc::stopping() {
-                return Err(proc::stopped());
-            }
-            let outcome = match ended {
+            let outcome = match ended.ended {
                 Ended::Exited(0) => {
                     let findings =
                         fsx::read_json(&run.join("findings.json")).unwrap_or(Value::Null);
@@ -220,11 +284,11 @@ pub fn round() -> Result<()> {
                     if !run.as_os_str().is_empty()
                         && run.join(status::SKIPPED_BY_USER).exists() =>
                 {
-                    println!("review stopped: skipped by the user");
+                    println!("review of {pr} stopped: skipped by the user");
                     "failed"
                 }
                 Ended::Exited(_) => {
-                    println!("review failed");
+                    println!("review of {pr} failed");
                     notify(
                         &whooper,
                         &format!("Whooper: {pr} review failed"),
@@ -233,20 +297,25 @@ pub fn round() -> Result<()> {
                     if !run.as_os_str().is_empty()
                         && let Some(failure) = fsx::read_json(&run.join("failure.json"))
                         && failure["scope"] == "all"
+                        && blocked.is_none()
                     {
                         blocked = Some(failure);
                     }
                     "failed"
                 }
-                _ => return Err(proc::stopped()),
+                _ => continue,
             };
-            // A stop during the notification leaves the review listed as interrupted.
-            proc::check()?;
+            if proc::stopping() {
+                continue;
+            }
             push(&mut record, &pr, outcome);
-            record.insert("reviewing".into(), Value::Null);
+            record.insert(
+                "reviewing".into(),
+                json!(running.values().collect::<Vec<_>>()),
+            );
             save(&record_path, &Value::Object(record.clone()))?;
-            proc::check()?;
         }
+        proc::check()?;
         result = "done";
         if waited > 0 {
             reason = Some(format!(
@@ -259,7 +328,7 @@ pub fn round() -> Result<()> {
         }
         Ok(())
     })();
-    // However the round ends, round.json becomes last-round.json, with a review still running listed
+    // However the round ends, round.json becomes last-round.json, with each review still running listed
     // as interrupted, and the history gets the round.
     proc::ignore_signals();
     if lock::pid_in(&lock_dir) == Some(std::process::id() as i64) {
@@ -269,7 +338,12 @@ pub fn round() -> Result<()> {
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
-        if let Some(pr) = record.get("reviewing").filter(|r| !r.is_null()) {
+        for pr in record
+            .get("reviewing")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
             reviews.push(json!({"pr": pr, "outcome": "interrupted"}));
         }
         let selected = record.get("selected").cloned().unwrap_or(Value::Null);

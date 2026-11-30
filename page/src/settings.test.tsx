@@ -37,6 +37,7 @@ describe("the Settings tab", () => {
     expect(field("Review agent")).toHaveValue("claude");
     expect(field("Review model", "Devin")).toHaveValue("claude-opus-4-high");
     expect(field("Review skills")).toHaveValue("code-review");
+    expect(field("Reviews at once")).toHaveValue(3);
     // Left out of config.toml with no default, so it shows empty and saves nothing.
     expect(field("Most one review may spend")).toHaveValue(null);
     expect(save()).toBeDisabled();
@@ -131,6 +132,19 @@ describe("the Settings tab", () => {
     expect(field("Review agent")).toHaveValue("devin");
   });
 
+  it("takes 1 to 8 reviews at once, and saves only that change", async () => {
+    const host = await openSettings();
+    for (const [value, problem] of [["0", "Enter 1 or more."], ["9", "Enter 8 or less."], ["2.5", "Enter a whole number."]]) {
+      fireEvent.input(field("Reviews at once"), value);
+      expect(screen.getByText(problem)).toBeInTheDocument();
+      expect(save()).toBeDisabled();
+    }
+    fireEvent.input(field("Reviews at once"), "5");
+    fireEvent.click(save());
+    await waitFor(() => expect(host.calls("save-settings")).toEqual([[JSON.stringify({ review: { parallel: 5 } })]]));
+    expect(await screen.findByText("Saved. The next round runs up to 5 reviews at once; a round already running keeps its number.")).toBeInTheDocument();
+  });
+
   it("reverts unsaved changes", async () => {
     await openSettings();
     fireEvent.input(field("Stop an answer after"), "3");
@@ -142,5 +156,8 @@ describe("the Settings tab", () => {
   it("words when each kind of change applies", () => {
     expect(appliesWhen({ ask: { timeout_minutes: 5 } }, null)).toBe("Saved. The next question you ask uses the new time limit.");
     expect(appliesWhen({ schedule: { start: "09:00" } }, null)).toBe("Saved. The new schedule times the next round whooper-run sets.");
+    expect(appliesWhen({ review: { timeout_minutes: 30, parallel: 2 } }, null)).toBe(
+      "Saved. Each poll and review that starts from now on uses the new settings; one already running keeps the old ones. The next round runs up to 2 reviews at once; a round already running keeps its number.",
+    );
   });
 });

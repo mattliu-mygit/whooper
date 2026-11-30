@@ -480,6 +480,7 @@ notes = "notes.md"
                 poll: 10,
                 review: 45,
                 ask: 10.0,
+                parallel: 3,
             },
             state: dir.join("state"),
             login: "sam-example".into(),

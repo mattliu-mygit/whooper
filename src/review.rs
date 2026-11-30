@@ -27,6 +27,11 @@
 //! setup.log and teardown.log), and the worktrees and the lock, with work/, go away. A review killed
 //! before then, as when its round stops and the review has not ended 4 seconds later, leaves its lock,
 //! which the next review of the PR takes over and deletes.
+//!
+//! Reviews of different PRs run side by side, as whooper round runs up to [review] parallel at once:
+//! each has its own run directory, worktrees, lock, and environment for its setup script. They take
+//! turns at the repo's clone for the fetch and checkouts and for removing them, and at most
+//! LANGUAGE_SERVERS run the connections step at a time.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -43,6 +48,9 @@ use crate::proc::{self, Ended};
 use crate::status::{SKIPPED_BY_USER, failure_cause};
 use crate::work::{list_failed, mark_new_commits, write_record};
 use crate::{agent, lock, prompt};
+
+/// How many reviews run the connections step, with its language servers, at once.
+const LANGUAGE_SERVERS: usize = 2;
 
 /// How many of a failed setup script's last lines of output failure.txt and failure.json keep.
 const TAIL_LINES: usize = 20;
@@ -522,6 +530,18 @@ impl Review {
     /// time limit of its own, in a session of its own, with the run's environment, since a step may run
     /// the PR's tests. Whatever it finds, and even if it fails, the review goes on.
     fn run_step(&self, name: &str, what: &str) -> Result<()> {
+        // The connections step starts gopls or TypeScript on the whole repository, a language server
+        // that can take gigabytes on a large one, so of the reviews a round runs at once at most
+        // LANGUAGE_SERVERS run it at a time, the rest waiting before the step's time limit starts.
+        let _slot = if name == "connections" {
+            Some(lock::wait_slot(
+                &self.whooper.state,
+                "connections",
+                LANGUAGE_SERVERS,
+            )?)
+        } else {
+            None
+        };
         let mut command = Command::new(crate::fsx::me()?);
         command
             .args(["step", name])
@@ -535,6 +555,19 @@ impl Review {
     }
 
     fn go(&mut self, as_of: Option<&str>) -> Result<()> {
+        // Two reviews a round starts at once, of PRs with one number in two repos, would take the same run
+        // ID; the second takes the next free second's.
+        let runs = self.whooper.state.join("runs");
+        fs::create_dir_all(&runs)?;
+        let mut at = jiff::Timestamp::now();
+        while let Err(e) = fs::create_dir(&self.run) {
+            if e.kind() != std::io::ErrorKind::AlreadyExists {
+                return Err(e.into());
+            }
+            at += jiff::SignedDuration::from_secs(1);
+            self.run_id = format!("{}-{}", at.strftime("%Y%m%dT%H%M%SZ"), self.item["pr"]);
+            self.run = runs.join(&self.run_id);
+        }
         let (run, work) = (self.run.clone(), self.work.clone());
         fs::write(self.lock.join("run_id"), format!("{}\n", self.run_id))?;
         fs::create_dir_all(run.join("tmp"))?;
@@ -565,6 +598,12 @@ impl Review {
                 core.display()
             )));
         }
+        // Reviews a round runs at once share the clone. Each holds an exclusive flock on its .git folder
+        // from its fetch through its checkouts, as its cleanup does to remove them, so git changes the
+        // clone for one review at a time: fetches into one repository can collide on its lock files and
+        // the gc --auto a fetch may start, and each checkout fetches the files the blob-less clone lacks.
+        // The wait is seconds, against the minutes of the run.
+        let clone_lock = lock::wait_exclusive(&core.join(".git"))?;
         // The fetch is the review's first use of the user's GitHub login, so its error output shows when
         // gh is signed out.
         self.step = "fetch".into();
@@ -604,6 +643,7 @@ impl Review {
                 .arg(run.join("base"))
                 .arg(&merge_base),
         )?;
+        drop(clone_lock);
         let patch = checked(git(&run.join("head")).args(PLAIN_DIFF).args([
             "--abbrev=12",
             &merge_base,
@@ -939,6 +979,8 @@ impl Review {
             proc::clear();
         }
         let core = &self.repo.clone;
+        // Under the clone's flock, as the review's checkouts; a new stop meanwhile removes them without it.
+        let _clone_lock = lock::wait_exclusive(&core.join(".git")).ok();
         for tree in ["head", "base"] {
             if self.run.join(tree).is_dir() {
                 let _ = git(core)

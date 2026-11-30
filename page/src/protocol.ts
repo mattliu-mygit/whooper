@@ -81,7 +81,7 @@ export interface Cause {
 export interface WhooperStatus {
   paused: boolean;
   next_round: string | null;
-  round: { running: boolean; started_at: string | null; reviewing: string | null };
+  round: { running: boolean; started_at: string | null; reviewing: string[] };
   last_round: {
     started_at: string;
     ended_at: string;
