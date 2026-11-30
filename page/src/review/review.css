@@ -551,7 +551,11 @@
 /* Calls before and after: green new, red struck removed, changed shows was → now; each with its word. */
 .flow {
   display: grid;
+  /* One track that may shrink below the diagram's width, so wide lanes scroll in .flow-canvas
+     instead of widening the column. */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--s-space-8);
+  min-inline-size: 0;
 }
 
 .flow p {
@@ -564,12 +568,18 @@
 }
 
 .flow-canvas {
+  min-inline-size: 0;
+  max-inline-size: 100%;
   overflow-x: auto;
+  overflow-y: hidden;
   padding-block-end: var(--s-space-4);
 }
 
 .flow-diagram {
   display: block;
+  /* Never scaled to the column: FlowDiagram sizes every box by its text at this size. */
+  max-inline-size: none;
+  flex-shrink: 0;
   font-family: var(--s-code-font-family);
   font-size: 12px;
 }
@@ -586,6 +596,22 @@
 
 .flow-actor text {
   fill: var(--s-text);
+  white-space: pre;
+}
+
+.flow-actor[role="button"] {
+  cursor: pointer;
+}
+
+.flow-actor:focus,
+.flow-call:focus {
+  /* The box's or row's own highlight shows focus, not the outline round the whole lane. */
+  outline: none;
+}
+
+.flow-actor:is([data-shown], [role="button"]:focus-visible) rect {
+  stroke: var(--s-text);
+  stroke-width: 1.5;
 }
 
 .flow-call line,
@@ -596,6 +622,12 @@
 
 .flow-call text {
   fill: var(--s-text);
+  white-space: pre;
+  /* A halo, so a label wider than its arrow reads cleanly over the lifelines it crosses. */
+  paint-order: stroke;
+  stroke: var(--s-surface);
+  stroke-width: 4px;
+  stroke-linejoin: round;
 }
 
 .flow-hit {
@@ -607,12 +639,9 @@
 }
 
 .flow-call[role="button"]:hover .flow-hit,
-.flow-call:focus-visible .flow-hit {
+.flow-call:focus-visible .flow-hit,
+.flow-call[data-shown] .flow-hit {
   fill: var(--s-surface-elevated);
-}
-
-.flow-call:focus-visible {
-  outline: none;
 }
 
 .flow-call[data-status="added"] :is(line, path) {
@@ -634,10 +663,23 @@
 .flow-old {
   fill: var(--s-error);
   text-decoration: line-through;
+  /* A halo would draw the strike's line thick as well: struck text goes without one. */
+  stroke: none;
 }
 
 .flow-tag {
   font-family: var(--s-font-body);
+}
+
+.flow-shown {
+  font-family: var(--s-code-font-family);
+  font-size: var(--s-size-xs);
+  overflow-wrap: anywhere;
+}
+
+.flow-shown[data-empty] {
+  font-family: inherit;
+  color: var(--s-text-muted);
 }
 
 .flow-legend {
@@ -1651,4 +1693,13 @@ body.review-dimming .w-review-header {
   border: var(--s-border-thin) var(--s-border-style) var(--s-border);
   font-family: var(--s-code-font-family);
   font-size: var(--s-size-xs);
+}
+
+/* A call's card under its line is neutral: orange marks a place to look. */
+.call-card {
+  border-inline-start-color: var(--s-border-strong);
+}
+
+.call-card code {
+  overflow-wrap: anywhere;
 }

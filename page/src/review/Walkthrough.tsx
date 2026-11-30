@@ -46,7 +46,7 @@ type PlaceEntry = { place: Place; number: number };
 type LayerFile = { path: string; file: FileDiffMetadata | null; ranges: LineRange[]; places: PlaceEntry[] };
 type LayerEntry = { layer: Layer; number: number; files: LayerFile[] };
 /** A draft comment carries only its ID: its card reads what it says and whether it is included from the store. */
-type Note = { kind: "place"; entry: PlaceEntry } | { kind: "draft"; id: string };
+type Note = { kind: "place"; entry: PlaceEntry } | { kind: "draft"; id: string } | { kind: "call"; text: string };
 
 const HINT: Record<Layer["read_hint"], string> = { read: "read closely", skim: "skim", skip: "skip" };
 const EVIDENCE: Record<Place["evidence"]["kind"], string> = { ran: "Ran it", read: "Read, not run", searched: "Searched the repo" };
@@ -69,9 +69,23 @@ function PlaceCard(props: { entry: PlaceEntry; gaps: PlaceGapLines | null; onClo
   );
 }
 
-/** What sits under a line of the walkthrough's code: an open place's reason, or a draft comment with its actions, as the Diff draws it. */
-function NoteCard(props: { store: PageStore; note: Note; gapsOf(id: string): PlaceGapLines | null; onClose(): void }) {
+/** The whole call a click in the calls before and after opened this line for, under the line. */
+function CallCard(props: { text: string; onClose(): void }) {
   return (
+    <div class="place-card call-card">
+      <p class="place-card-head">
+        <span class="place-title">Call: <code>{props.text}</code></span>
+        <IconButton label="Close" onClick={() => props.onClose()}><CloseIcon /></IconButton>
+      </p>
+    </div>
+  );
+}
+
+/** What sits under a line of the walkthrough's code: an open place's reason, or a draft comment with its actions, as the Diff draws it. */
+function NoteCard(props: { store: PageStore; note: Note; gapsOf(id: string): PlaceGapLines | null; onClose(): void; onCloseCall(): void }) {
+  const call = () => (props.note.kind === "call" ? props.note.text : null);
+  return (
+    <Show when={!call()} fallback={<CallCard text={call()!} onClose={props.onCloseCall} />}>
     <Show
       when={props.note.kind === "place" ? props.note : null}
       fallback={<DraftThread store={props.store} findingId={(props.note as Extract<Note, { kind: "draft" }>).id} />}
@@ -80,6 +94,7 @@ function NoteCard(props: { store: PageStore; note: Note; gapsOf(id: string): Pla
         const entry = () => (note() as Extract<Note, { kind: "place" }>).entry;
         return <PlaceCard entry={entry()} gaps={props.gapsOf(entry().place.id)} onClose={props.onClose} />;
       }}
+    </Show>
     </Show>
   );
 }
@@ -209,8 +224,11 @@ export function Walkthrough(props: Props) {
       setOpenPlace(id);
     }
   };
-  /** A call in the flow diagram opens its line where a layer shows it. */
-  function openLine(path: string, line: number) {
+  /** The call whose line a click in the flow diagram opened, written whole under that line. */
+  const [openCall, setOpenCall] = createSignal<{ path: string; line: number; text: string } | null>(null);
+  /** A call in the flow diagram opens its line where a layer shows it, with the whole call under it. */
+  function openLine(path: string, line: number, text: string) {
+    setOpenCall({ path, line, text });
     const home = untrack(layers).flatMap((entry) => entry.files.map((file) => ({ entry, file }))).find(({ file }) => file.path === path && file.ranges.some((range) => line >= range.start - 3 && line <= range.end + 3));
     if (home) reopen(home.entry.layer.id, true);
     setTarget({ path, range: { start: line, end: line } });
@@ -302,10 +320,16 @@ export function Walkthrough(props: Props) {
       // Only in the layer whose lines hold it, not in another's context lines, so each shows once.
       .filter((finding) => finding.path === fileProps.file.path && fileProps.file.ranges.some((range) => finding.line >= range.start && finding.line <= range.end))
       .map((finding): DiffLineAnnotation<Note> => ({ side: finding.side === "LEFT" ? "deletions" : "additions", lineNumber: finding.line, metadata: { kind: "draft", id: finding.id } })));
+    const callNote = createMemo((): DiffLineAnnotation<Note> | null => {
+      const call = openCall();
+      if (!call || call.path !== fileProps.file.path || !fileProps.file.ranges.some((range) => call.line >= range.start && call.line <= range.end)) return null;
+      return { side: side(), lineNumber: call.line, metadata: { kind: "call", text: call.text } };
+    });
     const annotations = () => {
       const open = openPlace();
       const note = open ? placeNotes().get(open) : undefined;
-      return note ? [...draftNotes(), note] : draftNotes();
+      const call = callNote();
+      return [...draftNotes(), ...(note ? [note] : []), ...(call ? [call] : [])];
     };
     const targeted = createMemo(() => {
       const now = target();
@@ -323,8 +347,8 @@ export function Walkthrough(props: Props) {
               onMark={toggleMark}
               target={targeted()?.range ?? null}
               annotations={annotations()}
-              annotationKey={(annotation) => (annotation.metadata.kind === "place" ? `place:${annotation.metadata.entry.place.id}` : `draft:${annotation.metadata.id}`)}
-              renderAnnotation={(annotation) => <NoteCard store={props.store} note={annotation().metadata} gapsOf={gapsOf} onClose={() => setOpenPlace(null)} />}
+              annotationKey={(annotation) => (annotation.metadata.kind === "place" ? `place:${annotation.metadata.entry.place.id}` : annotation.metadata.kind === "call" ? `call:${annotation.lineNumber}:${annotation.metadata.text}` : `draft:${annotation.metadata.id}`)}
+              renderAnnotation={(annotation) => <NoteCard store={props.store} note={annotation().metadata} gapsOf={gapsOf} onClose={() => setOpenPlace(null)} onCloseCall={() => setOpenCall(null)} />}
             />
           )}
         </Show>
