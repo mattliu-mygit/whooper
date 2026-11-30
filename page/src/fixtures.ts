@@ -265,6 +265,25 @@ export function retryOverview(): Overview {
 }
 
 /**
+ * Calls with long participant names and long labels, in the retry review's files, to see that every
+ * name and label stays in its box: the dev host shows them with ?flow=long.
+ */
+export function longFlow(): NonNullable<Overview["flow"]> {
+  return {
+    title: "Importing a conversation into a dataset",
+    input: "openImport(conversationImportId) from a conversation row's menu",
+    calls: [
+      { from: "ConversationRowActions", to: "DatasetImportProvider", label: "openImport(conversationImportId)", status: "added", old_label: null, path: "src/client.rs", line: 3 },
+      { from: "DatasetImportProvider", to: "datasetImports.run mutation", label: "mutateAsync({ datasetId, conversationImportId, overwriteExistingRows })", status: "changed", old_label: "mutate({ datasetId })", path: "src/retry.rs", line: 7 },
+      { from: "datasetImports.run mutation", to: "createDatasetImport run", label: "createDatasetImportRun(input)", status: "same", old_label: null, path: null, line: null },
+      { from: "createDatasetImport run", to: "DatasetImportProgressSubscriptionManagerWithRetries", label: "subscribeToProgress(runId)", status: "removed", old_label: null, path: null, line: null },
+      { from: "createDatasetImport run", to: "createDatasetImport run", label: "validateRowsAgainstSchema(rows, schemaVersion)", status: "added", old_label: null, path: "src/retry.rs", line: 6 },
+      { from: "createDatasetImport run", to: "ConversationRowActions", label: "onImportFinished({ importedRowCount })", status: "added", old_label: null, path: null, line: null },
+    ],
+  };
+}
+
+/**
  * An invented patch in the shape git writes for a review's diff.patch: four changed Go files in one
  * folder, each with git's 12-digit index line and one hunk whose header names the function, as in a
  * review whose Diff once showed nothing.

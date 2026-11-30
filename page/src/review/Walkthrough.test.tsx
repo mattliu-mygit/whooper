@@ -137,7 +137,7 @@ describe("a review's walkthrough", () => {
       renderReview();
       await walkthrough();
       expect(screen.getByRole("group", { name: "A failed upload: calls before and after this change" })).toBeInTheDocument();
-      expect(screen.getByRole("img", { name: "client to server: try_once, removed" })).toHaveAttribute("data-status", "removed");
+      expect(screen.getByRole("button", { name: "client to server: try_once, removed" })).toHaveAttribute("data-status", "removed");
       expect(screen.getByRole("button", { name: "policy to policy: sleep(0), now delay(n), changed" })).toBeInTheDocument();
       fireEvent.click(screen.getByRole("button", { name: "client to policy: retry, new" }));
       await waitFor(() => expect(scrolled).toHaveBeenCalledWith("3"), SLOW);
