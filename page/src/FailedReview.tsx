@@ -15,7 +15,8 @@ function prTitle(shown: Shown): string {
  * before page protocol 2: the PR, the cause whooper-show names, why the review failed as
  * whooper-review recorded it, and the answers to earlier questions. Ask why runs whooper-ask with the
  * user's question and adds the answer; the header has Rerun review. A review that waits on a cause
- * that stops every review links to that cause's screen.
+ * that stops every review links to that cause's screen. Once a rerun is queued, what it shows is the
+ * previous attempt, and it says so, with when the rerun runs.
  */
 export function FailedReview(props: { store: PageStore; shown: Shown }) {
   const store = props.store;
@@ -27,6 +28,9 @@ export function FailedReview(props: { store: PageStore; shown: Shown }) {
   const [error, setError] = createSignal<string | null>(null);
   const answers = () => [...props.shown.asks, ...(store.state.answers[""] ?? [])];
   const blocking = () => (props.shown.cause?.scope === "all" ? props.shown.cause : null);
+  // The rerun whooper-reviews lists for this review, queued and not yet started.
+  const rerun = () =>
+    (store.state.listed?.reviews ?? store.state.status?.reviews ?? []).find((review) => review.run_id === props.shown.run_id && review.rerun_queued_at);
   // The PRs whose newest review waits or failed at the same cause, which the cause's screen lists.
   const sameCause = () => {
     const cause = blocking();
@@ -65,8 +69,17 @@ export function FailedReview(props: { store: PageStore; shown: Shown }) {
       </header>
       {/* Tinted red like the verdict banner a finished review opens on: failed, or blocked by a cause. */}
       <section class="w-card w-failed verdict-banner" data-tone="error" aria-labelledby="failed-review-heading">
+        <Show when={rerun()}>
+          {(queued) => (
+            <p class="w-rerun">
+              <StatusDot status={queued().rerun_runs_now ? "running" : "idle"} />
+              {queued().rerun_runs_now ? "Rerun queued · runs now" : "Rerun queued · next round"}
+            </p>
+          )}
+        </Show>
         <h2 id="failed-review-heading">
           <StatusDot status="error" />
+          {rerun() ? "Previous attempt · " : ""}
           {waiting() ? `Waiting · ${props.shown.cause?.summary ?? "blocked"}` : "Review failed"}
         </h2>
         <Show when={!waiting() && props.shown.cause}>{(cause) => <p>{cause().summary}</p>}</Show>

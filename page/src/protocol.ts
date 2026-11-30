@@ -114,6 +114,11 @@ export interface WhooperStatus {
     pr_state?: "open" | "merged" | "closed" | null;
     /** How many commits the PR has after this review's head, by the last sync, or null. */
     new_commits?: number | null;
+    /** When whooper-rerun queued another review of the PR, while this is the PR's newest review and
+     * that review has not started; else null. An older Whooper leaves it out. */
+    rerun_queued_at?: string | null;
+    /** Whether the round that runs now runs that queued review, rather than the next round. */
+    rerun_runs_now?: boolean;
   }[];
   /** How many rounds started on each of the last 15 local days, oldest first and today last, by how
    * they ended: date is the local day, such as 2031-07-30. An older Whooper leaves it out. */

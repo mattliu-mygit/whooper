@@ -401,6 +401,14 @@ ul {
   font-weight: var(--s-weight-medium);
 }
 
+/* A queued rerun's line above the previous attempt it replaces. */
+.w-rerun {
+  display: flex;
+  align-items: center;
+  gap: var(--s-space-4);
+  font-weight: var(--s-weight-medium);
+}
+
 .w-log {
   overflow: auto;
   max-block-size: 16rem;

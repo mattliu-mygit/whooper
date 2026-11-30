@@ -145,7 +145,8 @@ next poll 3:45 PM`; `blockers`, each cause that stops every review; and `items`,
 each PR you did not remove, at most 50, with `truncated` saying whether any were left out. Each item
 names its group among those `prompting-time-plugin.json` declares, the ones Prompting Time showed
 Whooper's reviews in before: Ready to approve, Needs a look, and Review failed, which wait on you,
-then Reviewing, Waiting, which holds the reviews a cause that stops every review stopped, and Done.
+then Reviewing, which also holds the reviews whose rerun waits for its round, Waiting, which holds
+the reviews a cause that stops every review stopped, and Done.
 For example, a review that ended with an `approve_once_ci_passes` verdict and one nit is in group
 `ready` with a green dot, the line `example-repo#12 · @alice · 1 finding`, the route
 `/reviews/<run-id>`, where Whooper's page shows it, and the row actions retry (Rerun review), skip,
@@ -441,6 +442,16 @@ neither the limit of 3 failures at a head nor the limit of 3 re-checks a day hol
 review request stands, the round reviews the poll's item instead, once. Once the new review starts,
 its record counts toward both limits as usual, and as the PR's newest run it supersedes the run you
 reran, which no longer needs you. It unmarks a run you removed ([Remove a review](#remove-a-review)).
+Until that review starts, whooper-status and whooper-reviews give the PR's newest review
+`rerun_queued_at`, when the rerun was queued, and `rerun_runs_now`, true when the round running now
+runs it: one whose select has yet to read the recheck list, or that chose the PR. Its item moves to
+Reviewing, since another review is on its way, as for a review that waits; it no longer needs you,
+and its line says `Rerun queued · next round` or `Rerun queued · runs now` in place of what the
+review said, such as why it failed, which the page shows as the previous attempt when you open it.
+A recheck-list item that whooper-review, whooper-submit, or a round wrote on its own is no rerun:
+only whooper-rerun marks the head's record `retry`, and the review's start replaces that word. A
+round that stops at a cause that stops every review before it starts the rerun leaves the review
+waiting at that cause again, and its line says so; the rerun stays on the list for the round after.
 whooper-rerun refuses a run ID that names no run directory, a review that is still running, and a run
 whose `run.json` it cannot read, since only that file names the PR's repo. Prompting Time runs it as
 the manifest's `retry` action, titled Rerun review, adding the run ID; a review's row menu there adds

@@ -69,8 +69,15 @@ describe("the page store", () => {
     expect(held()).toBe(false);
   });
 
-  it("runs an action on several runs with one call of --item each, holding until it replies, and reads the lists once at the end", async () => {
+  it("runs an action on several runs with one call of --item each, holding until it replies, and reads the lists once before it resolves", async () => {
     const { store, send, lastCall, held, calls } = storeWithHost();
+    /** Answers the lists' reads the action starts once its call replies, which it waits for. */
+    const answerReads = async (count: number) => {
+      for (let i = 0; i < 20 && calls("reviews").length < count; i++) await Promise.resolve();
+      expect([calls("status"), calls("reviews")].map((c) => c.length)).toEqual([count, count]);
+      send({ type: "result", reply_to: lastCall("status"), json: {} });
+      send({ type: "result", reply_to: lastCall("reviews"), json: { since: null, reviews: [] } });
+    };
     const several = store.actOn("remove", ["r1", "r2"], ["--undo"]);
     expect(calls("remove")).toEqual([["--item", "r1", "--item", "r2", "--undo"]]);
     expect(held()).toBe(true);
@@ -80,6 +87,7 @@ describe("the page store", () => {
       reply_to: lastCall("remove"),
       json: { format: 1, results: [{ item: "r1", result: "unmarked r1 as removed" }, { item: "r2", error: "whooper-remove: no run r2 in the state folder's runs" }] },
     });
+    await answerReads(1);
     expect(await several).toEqual([
       { id: "r1", printed: "unmarked r1 as removed" },
       { id: "r2", error: "whooper-remove: no run r2 in the state folder's runs" },
@@ -91,6 +99,7 @@ describe("the page store", () => {
     const one = store.actOn("skip", ["r3"]);
     expect(calls("skip")).toEqual([["r3"]]);
     send({ type: "error", reply_to: lastCall("skip"), message: "whooper-skip: no run r3 in the state folder's runs" });
+    await answerReads(2);
     expect(await one).toEqual([{ id: "r3", error: "whooper-skip: no run r3 in the state folder's runs" }]);
   });
 

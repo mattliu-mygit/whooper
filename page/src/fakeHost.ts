@@ -197,6 +197,8 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
   const removed = new Set(start.filter((review) => review.removed_by_user).map((review) => review.run_id));
   /** The reason a sync wrote in each run's skip, which Undo skip deletes with the skip. */
   const skipReasons = new Map<string, string>();
+  /** When the page reran each run, whose review the fake never starts, so the rerun stays queued. */
+  const reruns = new Map<string, string>();
   let lastSync: WhooperStatus["sync"] | undefined;
   let paused = false;
   let settings = options.settings ?? fixtures.settings();
@@ -267,10 +269,26 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       review.removed_by_user = removed.has(review.run_id);
       if (submitted.has(review.run_id)) review.submitted = { event: draftsOf(review.run_id).event, at: "2031-07-27T15:40:00-07:00" };
       if (review.skipped_by_user || review.removed_by_user || review.submitted) review.needs_you = false;
+      // The fake runs no round, so a rerun waits for the next one. A skip after it holds it back.
+      const rerun = review.skipped_by_user ? undefined : reruns.get(review.run_id);
+      review.rerun_queued_at = rerun ?? null;
+      review.rerun_runs_now = false;
+      if (rerun) review.needs_you = false;
     }
     // In status format 2, a removed review leaves the items, and a skipped or submitted one is done,
     // with no dot, and can't be skipped again.
     base.items = base.items.filter((item) => !removed.has(item.id));
+    // As review_item words it, a queued rerun moves its review to Reviewing, and its line keeps the
+    // repo's name and the author but says the rerun in place of what the review said.
+    for (const item of base.items) {
+      const review = base.reviews.find((r) => r.run_id === item.id);
+      if (!review?.rerun_queued_at) continue;
+      item.group = "reviewing";
+      item.dot = "idle";
+      item.updated_at = review.rerun_queued_at;
+      const named = (item.detail ?? "").split(" · ").filter((part, i) => i === 0 || part === `@${review.author}`);
+      item.detail = [...named, "Rerun queued · next round"].join(" · ");
+    }
     for (const item of base.items)
       if (skipped.has(item.id) || submitted.has(item.id)) {
         item.group = "done";
@@ -417,6 +435,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       default: {
         const r = runOf(runId, "whooper-rerun");
         removed.delete(runId);
+        reruns.set(runId, "2031-07-27T15:40:00-07:00");
         changed([`rechecks/${r.repo.replace("/", "-")}-${r.pr}.json`]);
         return `queued another review of ${r.repo}#${r.pr} at ${r.head_sha} for the next round; bin/whooper-round runs that round now`;
       }

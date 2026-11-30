@@ -435,3 +435,187 @@ fn rerun_queues_each_item_given_and_reports_what_gh_said_for_one_it_could_not_re
         )
     );
 }
+
+/// What whooper reviews lists for each run of PR 12, by run ID: the review, with its item.
+fn listed(w: &Whooper) -> Vec<Value> {
+    let printed: Value = serde_json::from_str(&w.ok(&["reviews"])).unwrap();
+    printed["reviews"].as_array().unwrap().clone()
+}
+
+#[test]
+fn reviews_and_status_show_a_queued_rerun_until_its_review_starts() {
+    let r = Rerun::new();
+    // A review of PR 12 that started an hour ago and failed at the setup script, the newest run of PR
+    // 12 once the 2031 one Rerun::new makes is gone.
+    fs::remove_dir_all(&r.run).unwrap();
+    let ago = jiff::Timestamp::now() - jiff::SignedDuration::from_hours(1);
+    let id = format!("{}-12", ago.strftime("%Y%m%dT%H%M%SZ"));
+    let run = r.w.state.join("runs").join(&id);
+    fs::create_dir_all(&run).unwrap();
+    let mut ran = r.work.clone();
+    ran["run_id"] = json!(id);
+    fs::write(run.join("run.json"), ran.to_string()).unwrap();
+    fs::write(run.join("failure.txt"), "/config/setup.sh failed\n").unwrap();
+    fs::write(
+        run.join("failure.json"),
+        r#"{"id": "setup_failed", "summary": "The repo's setup script failed", "scope": "all"}"#,
+    )
+    .unwrap();
+    let list = r.w.state.join("rechecks");
+    fs::create_dir_all(&list).unwrap();
+    // The recheck list holds PR 12 without a rerun, as after whooper-submit found new commits: no
+    // record at the listed head says retry, so nothing shows a rerun.
+    fs::write(
+        list.join("example-org-example-repo-12.json"),
+        r.work.to_string(),
+    )
+    .unwrap();
+    let before = &listed(&r.w)[0];
+    assert_eq!(
+        (
+            &before["rerun_queued_at"],
+            &before["rerun_runs_now"],
+            &before["needs_you"],
+            &before["item"]["group"],
+            &before["item"]["detail"],
+        ),
+        (
+            &Value::Null,
+            &json!(false),
+            &json!(true),
+            &json!("waiting"),
+            &json!("example-repo#12 · The repo's setup script failed"),
+        )
+    );
+
+    assert_eq!(r.rerun(&[&id]).status.code(), Some(0));
+    let after = listed(&r.w);
+    let queued = &after[0];
+    let at = queued["rerun_queued_at"].as_str().expect("a time");
+    let at: jiff::Timestamp = at.parse().unwrap();
+    assert!(at > ago && at <= jiff::Timestamp::now(), "{at}");
+    assert_eq!(
+        (
+            &queued["rerun_runs_now"],
+            &queued["needs_you"],
+            &queued["cause"]["id"],
+            &queued["item"]["group"],
+            &queued["item"]["dot"],
+            &queued["item"]["detail"],
+        ),
+        (
+            &json!(false),
+            &json!(false),
+            &json!("setup_failed"),
+            &json!("reviewing"),
+            &json!("idle"),
+            &json!("example-repo#12 · Rerun queued · next round"),
+        )
+    );
+    // whooper status gives the review and its item the same way.
+    let status: Value = serde_json::from_str(&r.w.ok(&["status"])).unwrap();
+    assert_eq!(
+        status["reviews"][0]["rerun_queued_at"],
+        queued["rerun_queued_at"]
+    );
+    assert_eq!(status["items"][0]["detail"], queued["item"]["detail"]);
+
+    // A round runs: until its select reads the recheck list, and once it chose PR 12, it runs the
+    // rerun now; once it chose without PR 12, the rerun waits for the next round.
+    let round = r.w.state.join("round.lock");
+    let holder = r.w.holder("whooper-round");
+    r.w.hold(&round, holder.id());
+    let other = json!({"repo": "example-org/example-repo", "pr": 13});
+    for (selected, chosen, words) in [
+        (Value::Null, vec![], "runs now"),
+        (json!(1), vec![r.work.clone()], "runs now"),
+        (json!(1), vec![other], "next round"),
+    ] {
+        fs::write(
+            round.join("round.json"),
+            json!({"started_at": 0, "selected": selected, "reviewing": null, "reviews": []})
+                .to_string(),
+        )
+        .unwrap();
+        fs::create_dir_all(r.w.state.join("items")).unwrap();
+        let lines: String = chosen.iter().map(|i| format!("{i}\n")).collect();
+        fs::write(r.w.state.join("items/selected.jsonl"), lines).unwrap();
+        let review = &listed(&r.w)[0];
+        assert_eq!(
+            review["item"]["detail"],
+            json!(format!("example-repo#12 · Rerun queued · {words}")),
+            "{selected} {chosen:?}"
+        );
+        assert_eq!(review["rerun_runs_now"], json!(words == "runs now"));
+    }
+    drop(holder);
+
+    // The rerun's review starts: the record at h1 says running and a newer run of PR 12 runs, which
+    // supersedes the run it reruns.
+    let mut running = failed();
+    running["status"] = json!("running");
+    r.write_record("h1", &running);
+    let new_id = format!("{}-12", jiff::Timestamp::now().strftime("%Y%m%dT%H%M%SZ"));
+    let new_run = r.w.state.join("runs").join(&new_id);
+    fs::create_dir_all(&new_run).unwrap();
+    ran["run_id"] = json!(new_id);
+    fs::write(new_run.join("run.json"), ran.to_string()).unwrap();
+    let lock = r.w.state.join("locks/example-org-example-repo-12");
+    let reviewer = r.w.holder("whooper-review");
+    r.w.hold(&lock, reviewer.id());
+    fs::write(lock.join("run_id"), format!("{new_id}\n")).unwrap();
+    let started = listed(&r.w);
+    assert_eq!(started.len(), 2);
+    let (new, old) = (&started[0], &started[1]);
+    assert_eq!(
+        (
+            &new["outcome"],
+            &new["rerun_queued_at"],
+            &new["item"]["group"]
+        ),
+        (&json!("running"), &Value::Null, &json!("reviewing"))
+    );
+    assert!(
+        new["item"]["detail"]
+            .as_str()
+            .unwrap()
+            .starts_with("example-repo#12 · reviewing since "),
+        "{}",
+        new["item"]["detail"]
+    );
+    assert_eq!(
+        (&old["rerun_queued_at"], &old["item"]),
+        (&Value::Null, &Value::Null)
+    );
+    drop(reviewer);
+}
+
+#[test]
+fn a_rerun_of_a_review_that_waits_shows_until_a_round_leaves_it_waiting_again() {
+    let r = Rerun::new();
+    fs::remove_dir_all(&r.run).unwrap();
+    let ago = jiff::Timestamp::now() - jiff::SignedDuration::from_hours(1);
+    let id = format!("{}-12", ago.strftime("%Y%m%dT%H%M%SZ"));
+    let run = r.wait(&r.work, &id);
+    let detail = |w: &Whooper| listed(w)[0]["item"]["detail"].clone();
+    assert_eq!(
+        detail(&r.w),
+        json!("example-repo#12 · waiting · Docker isn't running")
+    );
+    assert_eq!(r.rerun(&[&id]).status.code(), Some(0));
+    assert_eq!(
+        detail(&r.w),
+        json!("example-repo#12 · Rerun queued · next round")
+    );
+    // The next round stops at the same cause before it starts the review, and leaves the run waiting.
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    fs::write(
+        run.join("waiting.json"),
+        r#"{"id": "docker_unavailable", "summary": "Docker isn't running", "scope": "all"}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        detail(&r.w),
+        json!("example-repo#12 · waiting · Docker isn't running")
+    );
+}

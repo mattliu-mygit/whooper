@@ -383,7 +383,7 @@ export function createPageStore(link: HostLink) {
   }
 
   /** Runs action on every run in ids with one call, the run ID alone for one and --item for each of
-   * several, holding the action buttons until it replies, then reads the lists once; resolves with
+   * several, holding the action buttons until it replies, then reads the lists once and resolves with
    * what the action printed for each run or why it refused, in order. A call that fails as a whole,
    * as one run's refusal does, fails for each run. */
   async function actOn(action: "skip" | "remove" | "retry", ids: readonly string[], flags: string[] = []): Promise<Outcome[]> {
@@ -402,7 +402,9 @@ export function createPageStore(link: HostLink) {
         return ids.map((id) => ({ id, error: message(e) }));
       }
     });
-    readLists();
+    // The call returns with the lists read again, so a row goes from what the action is doing straight
+    // to what Whooper now lists, such as "Rerun queued · next round", never back to what it said before.
+    await Promise.all([readStatus(), readReviews()]);
     return outcomes;
   }
 
