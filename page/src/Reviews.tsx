@@ -222,8 +222,7 @@ const ACTIONS: Record<
 const ORDER = Object.keys(ACTIONS) as RowAction[];
 
 /** The action a section's header shows as a link, with how many reviews it runs on, "Rerun all 4",
- * beside its ⋯ menu, which holds the rest. Ready to approve, Needs a look, and Earlier reviews have
- * none. */
+ * beside its ⋯ menu, which holds the rest. Ready to approve and Needs a look have none. */
 const LINKED: Record<string, RowAction> = { failed: "retry", reviewing: "skip", waiting: "skip", done: "remove", removed: "restore" };
 
 /** An action's label for the `fit` of `total` reviews it runs on: its plain label for one review,
@@ -406,18 +405,11 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters }) {
   );
 }
 
-/** Past reviews' sections: the reviews the user removed, which Restore puts back, then the earlier
- * reviews of pull requests that a newer review replaced, which no action fits. */
-const PAST: { id: string; title: string; removed: boolean }[] = [
-  { id: "removed", title: "Removed", removed: true },
-  { id: "earlier", title: "Earlier reviews", removed: false },
-];
-
 /**
- * The Past reviews tab at /past: each review of the span that the Reviews tab doesn't list, newest
- * first, in two sections: the ones the user removed, which a row's ⋯ menu or the section's link
- * restores, and earlier reviews of a pull request that a newer review replaced. Each section shows 10
- * rows at first, as Reviews does.
+ * The Past reviews tab at /past: the reviews of the span the user removed, newest first, in one
+ * section, which a row's ⋯ menu or the section's link restores. It shows 10 rows at first, as Reviews
+ * does. Like Reviews it has one row per pull request, its newest review: an earlier review of a pull
+ * request a newer one replaced is no row, and opens from the newer review's version menu.
  */
 export function PastTab(props: { store: PageStore; filters: ListFilters }) {
   const store = props.store;
@@ -435,33 +427,30 @@ export function PastTab(props: { store: PageStore; filters: ListFilters }) {
       detail,
       day: null,
       text: searchText(title, detail, review),
-      menu: review.removed_by_user ? ["restore"] : [],
+      menu: ["restore"],
       running: review.outcome === "running",
     };
   };
-  // whooper-reviews gives no item to a review the user removed or a newer review replaced.
+  // whooper-reviews gives no item to a review the user removed, and to no other.
   // As in Reviews, the sections track the list the store replaces whole, and the search.
   const sections = createMemo(() => {
     void [store.state.listed, f.pastQuery()];
-    return untrack(() => {
-      const rows = (store.state.listed?.reviews ?? [])
-        .filter((review) => review.item === null && inSpan(store, review))
-        .map((review) => ({ removed: review.removed_by_user, row: rowOf(review) }))
-        .filter(({ row }) => matches(f.pastQuery(), row.text));
-      return PAST.map(
-        (section): Section => ({
-          id: section.id,
-          title: section.title,
-          dot: "idle",
-          rows: rows.filter(({ removed }) => removed === section.removed).map(({ row }) => row),
-        }),
-      );
-    });
+    return untrack((): Section[] => [
+      {
+        id: "removed",
+        title: "Removed",
+        dot: "idle",
+        rows: (store.state.listed?.reviews ?? [])
+          .filter((review) => review.item === null && inSpan(store, review))
+          .map(rowOf)
+          .filter((row) => matches(f.pastQuery(), row.text)),
+      },
+    ]);
   });
   const total = () => sections().reduce((sum, section) => sum + section.rows.length, 0);
   return (
     <>
-      <TabHeader store={store} title="Past reviews" words="Removed and earlier reviews" />
+      <TabHeader store={store} title="Past reviews" words="Reviews you removed" />
       <div class="w-tab-body">
         <Loaded store={store}>
           <div class="w-toolbar">

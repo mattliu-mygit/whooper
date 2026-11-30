@@ -257,15 +257,19 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     return { ...all, items: all.items.slice(0, STATUS_ITEMS), truncated: all.items.length > STATUS_ITEMS };
   }
 
-  /** What bin/whooper reviews prints: each review since --since, every one without it, then each
-   * older one whose item waits on the user. */
+  /** What bin/whooper reviews prints: each PR's newest review, when it started since --since, always
+   * without it, or when its item waits on the user. */
   function reviewList(args: string[]): ReviewList {
     const since = args[0] === "--since" ? args[1] : null;
     const all = marked();
     const items = new Map(all.items.map((item) => [item.id, item]));
+    const prs = new Set<string>();
     return {
       since,
       reviews: all.reviews.flatMap((review) => {
+        const pr = `${review.repo}#${review.pr}`;
+        if (prs.has(pr)) return [];
+        prs.add(pr);
         const item = items.get(review.run_id) ?? null;
         const inSpan = since === null || Date.parse(review.started_at) >= Date.parse(since);
         return inSpan || (item !== null && NEEDS_YOU.has(item.group)) ? [{ ...review, item }] : [];

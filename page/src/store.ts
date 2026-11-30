@@ -359,18 +359,18 @@ export function createPageStore(link: HostLink) {
     });
   }
 
-  /** The list a review belongs to: Reviews while it is its PR's newest and the user did not remove it,
-   * as whooper-reviews or the 30 days whooper-status lists say, else Past reviews; Reviews for a review
+  /** The list a review belongs to: that of its PR's newest review, as whooper-reviews or the 30 days
+   * whooper-status lists say: Past reviews once the user removed it, else Reviews, which an earlier
+   * review, no row of either, opens from through the newest's version menu; Reviews for a review
    * neither lists. */
   function listOf(runId: string): "reviews" | "past" {
     const listed = state.listed?.reviews.find((review) => review.run_id === runId);
     if (listed) return listed.item ? "reviews" : "past";
     const reviews = state.status?.reviews ?? [];
-    const at = reviews.findIndex((review) => review.run_id === runId);
-    if (at < 0) return "reviews";
-    const review = reviews[at];
-    const replaced = reviews.slice(0, at).some((newer) => newer.repo === review.repo && newer.pr === review.pr);
-    return review.removed_by_user || replaced ? "past" : "reviews";
+    const review = reviews.find((r) => r.run_id === runId);
+    if (!review) return "reviews";
+    const newest = reviews.find((r) => r.repo === review.repo && r.pr === review.pr) ?? review;
+    return newest.removed_by_user ? "past" : "reviews";
   }
   /** The route of the list a review belongs to, which Back to the list opens. */
   const listRoute = (runId: string) => (listOf(runId) === "past" ? "/past" : "/");

@@ -84,8 +84,9 @@ export function ReviewHeader(props: {
         const running = () => review().outcome === "running";
         const problem = () => review().outcome === "failed" || review().outcome === "waiting";
         const removed = () => !earlier() && review().removed_by_user;
-        // whooper-rerun reads the PR from run.json, which a review stopped before it wrote one lacks.
-        const canRerun = () => !earlier() && !running() && review().repo !== null;
+        // whooper-rerun reads the PR from run.json, which a review stopped before it wrote one lacks: its
+        // head is null then, and its repo too unless another run of its PR names one.
+        const canRerun = () => !earlier() && !running() && review().repo !== null && review().head_sha !== null;
         // whooper-skip stops a review that runs, and Whooper starts no new review of the PR until Undo.
         const canSkip = () => !earlier() && !removed() && review().submitted === null;
         const canRemove = () => !earlier() && !running() && !removed();

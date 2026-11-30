@@ -2,6 +2,7 @@ import { fireEvent as dom, screen, waitFor, within } from "@testing-library/dom"
 import { flush } from "solid-js";
 import { describe, expect, it } from "vitest";
 import { matches } from "./Reviews";
+import { status } from "./fixtures";
 import { HOLD_MS } from "./store";
 import { renderWithFakeHost } from "./test/connect";
 import { usePageCss } from "./test/layout";
@@ -70,14 +71,45 @@ describe("the page's tabs", () => {
     expect(host.calls("show-review")).toEqual([]);
   });
 
+  it("lists one row per pull request, its newest review: earlier failed attempts are no rows, change no count, and open from the version menu", async () => {
+    const base = status().reviews;
+    const attempt = (run: string, minutes: number) => {
+      const newest = base.find((review) => review.run_id === run)!;
+      const at = new Date(Date.parse(newest.started_at) - minutes * 60_000);
+      const id = `${at.toISOString().replace(/[-:]|\.\d+/g, "")}-${newest.pr}`;
+      return { ...newest, run_id: id, started_at: at.toISOString(), ended_at: at.toISOString(), outcome: "failed" as const, verdict: null,
+        findings: 0, safe_to_approve: false, needs_you: false, cause: { id: "unknown", summary: "The review stopped unexpectedly", scope: "pr" as const } };
+    };
+    // #101 failed twice before its newest review, which is ready; #109 failed before its newest failed too.
+    const reviews = base.flatMap((review) =>
+      review.run_id === RUN ? [review, attempt(RUN, 20), attempt(RUN, 40)] : review.run_id === "20310727T005510Z-109" ? [review, attempt(review.run_id, 30)] : [review],
+    );
+    const host = renderWithFakeHost({ openOnReady: "/", status: { reviews } });
+    const failed = await list("Review failed");
+    expect(screen.getByText("5 waiting on you")).toBeInTheDocument();
+    expect(screen.getByText("7 reviews from today")).toBeInTheDocument();
+    expect(headings()).toEqual(["Ready to approve · 3", "Needs a look · 1", "Review failed · 1", "Reviewing · 1", "Waiting · 1"]);
+    expect(titlesIn(failed)).toEqual(["keep only shared types in domain"]);
+    expect(screen.getByRole("checkbox", { name: "Select the review in Review failed" })).toBeInTheDocument();
+    press("a", { metaKey: true });
+    expect(screen.getByRole("region", { name: "Selected reviews" })).toHaveTextContent("7 selected in 5 sections");
+    press("Escape");
+    fireEvent.click(tab("Past reviews"));
+    expect(await screen.findByText("No past reviews from today")).toBeInTheDocument();
+
+    host.open(`/reviews/${RUN}`);
+    const versions = await screen.findByRole("combobox", { name: "Versions of this review" });
+    await waitFor(() => expect(within(versions).getAllByRole("option")).toHaveLength(3));
+  });
+
   it("opens each tab at its route, and marks the tab whose list holds the review or cause Prompting Time opens", async () => {
     const host = renderWithFakeHost({ openOnReady: "/" });
     await list("Ready to approve");
     fireEvent.click(tab("Past reviews"));
     expect(await screen.findByRole("heading", { name: "Past reviews" })).toBeInTheDocument();
-    // The first review of #107, which a newer review replaced.
-    expect(titlesIn(await list("Earlier reviews"))).toEqual(["fix(store): make writers honor version constraints"]);
-    expect(headings()).toEqual(["Earlier reviews · 1"]);
+    // The first review of #107, which a newer review replaced, is no row: its version menu opens it.
+    expect(await screen.findByText("No past reviews from today")).toBeInTheDocument();
+    expect(headings()).toEqual([]);
 
     fireEvent.click(tab("Causes"));
     expect(await screen.findByRole("heading", { name: "Docker isn't running" })).toBeInTheDocument();
@@ -88,12 +120,13 @@ describe("the page's tabs", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Back to the list" }));
     expect(await screen.findByRole("heading", { name: "Reviews" })).toBeInTheDocument();
 
+    // An earlier review belongs to the list of its PR's newest.
     host.open(`/reviews/${EARLIER}`);
     await screen.findByText(/Review 1 of 2, read-only/, undefined, { timeout: 15_000 });
     fireEvent.click(rail());
-    expect(tab("Past reviews")).toHaveAttribute("aria-current", "page");
+    expect(tab("Reviews")).toHaveAttribute("aria-current", "page");
     fireEvent.click(screen.getByRole("button", { name: "Back to the list" }));
-    expect(await screen.findByRole("heading", { name: "Past reviews" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Reviews" })).toBeInTheDocument();
 
     host.open("/causes/docker_unavailable");
     expect(await screen.findByRole("heading", { name: "Causes" })).toBeInTheDocument();
@@ -237,7 +270,8 @@ describe("the page's tabs", () => {
   });
 
   it("moves through Past reviews with j and k, and leaves the list alone while a row's menu is open, which Escape closes from anywhere", async () => {
-    renderWithFakeHost({ openOnReady: "/" });
+    const removed = status().reviews.map((review) => (review.run_id === "20310727T014000Z-120" ? { ...review, removed_by_user: true } : review));
+    renderWithFakeHost({ openOnReady: "/", status: { reviews: removed } });
     await list("Ready to approve");
     fireEvent.click(screen.getByRole("button", { name: `Actions for ${TITLE}` }));
     const menu = await screen.findByRole("menu");
@@ -250,9 +284,9 @@ describe("the page's tabs", () => {
     await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
 
     fireEvent.click(tab("Past reviews"));
-    const past = await list("Earlier reviews");
+    const past = await list("Removed");
     press("k");
-    expect(past.querySelector("[data-selected]")).toHaveTextContent("fix(store): make writers honor version constraints");
+    expect(past.querySelector("[data-selected]")).toHaveTextContent("feat(api): page the orders list");
   });
 
   it("folds the tabs to a rail while a review shows, which unfolds them with the review open, « folds again, and Back unfolds", async () => {
@@ -405,10 +439,6 @@ describe("selecting rows to act on several reviews at once", () => {
       fireEvent.click(within(bar()!).getByRole("button", { name: "Clear" }));
       expect(bar()).toBeNull();
 
-      // No action fits an earlier review, so its row keeps its checkbox's place with nothing in it.
-      fireEvent.click(tab("Past reviews"));
-      const earlier = await list("Earlier reviews");
-      expect(boxes(earlier).map((b) => [b.disabled, shown(b)])).toEqual([[true, false]]);
     } finally {
       removeCss();
     }
@@ -442,14 +472,13 @@ describe("selecting rows to act on several reviews at once", () => {
 
     fireEvent.click(tab("Past reviews"));
     await list("Removed");
-    expect(headings()).toEqual(["Removed · 2", "Earlier reviews · 1"]);
-    // ⌘A selects the removed reviews, which Restore fits, and not the earlier one, which no action fits.
+    expect(headings()).toEqual(["Removed · 2"]);
     press("a", { metaKey: true });
     expect(bar()).toHaveTextContent("2 selected in Removed");
     expect(barButtons()).toEqual(["Restore all 2 to the list", "Clear"]);
     fireEvent.click(await barButton("Restore all 2 to the list"));
     await said(/^Restored 2 reviews to the list\.$/);
-    await waitFor(() => expect(headings()).toEqual(["Earlier reviews · 1"]));
+    await waitFor(() => expect(headings()).toEqual([]));
     expect(bar()).toBeNull();
     expect(host.calls("remove").slice(1)).toEqual([["--item", first, "--item", second, "--undo"]]);
 
