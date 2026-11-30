@@ -63,6 +63,18 @@ describe("Whooper's page with the fake host", () => {
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 
+  it("shows light or dark as Prompting Time says once the page is ready, and switches when it switches", async () => {
+    const root = document.documentElement;
+    try {
+      const host = renderWithFakeHost({ ...OPEN, theme: "dark" });
+      await waitFor(() => expect(root).toHaveAttribute("data-theme", "dark"));
+      host.theme("light");
+      await waitFor(() => expect(root).toHaveAttribute("data-theme", "light"));
+    } finally {
+      root.removeAttribute("data-theme");
+    }
+  });
+
   it("changes drafts only through the host and shows the drafts it answers with", async () => {
     const host = renderWithFakeHost(OPEN);
     const nit = await thread("config_test.go:43");

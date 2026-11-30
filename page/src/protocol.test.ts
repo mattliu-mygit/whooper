@@ -14,6 +14,8 @@ describe("the page's messages, page protocol 2", () => {
       { version: 2, type: "open", route: "/reviews/20310727T010246Z-101" },
       { version: 2, type: "changed", files: ["runs/20310727T010246Z-101/drafts.json"] },
       { version: 2, type: "changed", files: null },
+      { version: 2, type: "theme", mode: "light" },
+      { version: 2, type: "theme", mode: "dark" },
     ];
     for (const message of good) expect(readHostMessage(message)).toEqual(message);
     for (const bad of [
@@ -29,6 +31,8 @@ describe("the page's messages, page protocol 2", () => {
       { version: 2, type: "open", route: "reviews/r" },
       { version: 2, type: "open", route: "/reviews/r", extra: true },
       { version: 2, type: "changed", files: [1] },
+      { version: 2, type: "theme", mode: "system" },
+      { version: 2, type: "theme", mode: "dark", extra: true },
       "not an object",
       null,
     ]) {
