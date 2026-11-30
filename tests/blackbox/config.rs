@@ -95,6 +95,7 @@ fn settings_get_fills_in_whoopers_defaults() {
                        "devin": {"review_model": "devin-review-model", "poll_model": "devin-poll-model"}},
             "review": {"timeout_minutes": 45, "skills": ["review-skill", "language-skill"]},
             "ask": {"timeout_minutes": 10},
+            "sync": {"interval_minutes": 15, "skip_closed": true},
         })
     );
 }

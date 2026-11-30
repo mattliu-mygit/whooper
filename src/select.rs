@@ -168,6 +168,8 @@ pub fn select_work(
 /// whooper select: the work items to start, one JSON object per line, from the newest poll output and
 /// the recheck list, which loses the entries that no longer wait.
 pub fn select(state: &Path, repos: &Object) -> Result<Vec<Object>> {
+    // A sync marks reviews skipped, which decides what this selects, so the two never overlap.
+    let _sync = crate::sync::lock(state)?;
     let poll = state.join("poll");
     // Poll outputs are named by their UTC start time, so the last name is the newest.
     let newest = fsx::entries(&poll).into_iter().rfind(|p| {

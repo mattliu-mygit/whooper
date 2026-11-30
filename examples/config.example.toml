@@ -57,6 +57,14 @@ days = ["mon", "tue", "wed", "thu", "fri"]
 # fails, such as one that shows a macOS notification. Relative to this file's directory.
 notify = "notify.sh"
 
+# A sync reads whether each listed review's pull request is open, merged, or closed, and whether it
+# has new commits; it only reads GitHub. Each round starts with one, and bin/whooper run syncs every
+# interval_minutes besides, also outside the [schedule] hours; 0 syncs only at each round. A sync
+# skips the review of a merged pull request, and of a closed one with skip_closed. The defaults.
+[sync]
+interval_minutes = 15
+skip_closed = true
+
 # One table per repo Whooper reviews. Paths are relative to this file's directory. All three are
 # optional: setup and teardown run around each review (see examples/setup.example.sh), and notes
 # is Markdown added to the review prompt (see examples/repo-notes.example.md).

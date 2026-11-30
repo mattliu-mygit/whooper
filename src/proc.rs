@@ -102,11 +102,23 @@ fn ended(child: &Child) -> bool {
 /// Waits for child until it exits, passes limit, or a signal asks this command to stop (unless
 /// ignore_stop), and stops its whole tree before returning, whatever happened.
 pub fn wait_with(child: &mut Child, limit: Option<Duration>, ignore_stop: bool) -> Ended {
+    wait_ticking(child, limit, ignore_stop, &mut || {})
+}
+
+/// wait_with that calls tick between its looks at child, such as whooper run's check for a sync that
+/// is due while its round runs. The wait goes on while tick runs.
+pub fn wait_ticking(
+    child: &mut Child,
+    limit: Option<Duration>,
+    ignore_stop: bool,
+    tick: &mut dyn FnMut(),
+) -> Ended {
     let deadline = limit.map(|l| Instant::now() + l);
     let how = loop {
         if ended(child) {
             break None;
         }
+        tick();
         if !ignore_stop && stopping() {
             break Some(Ended::Stopped);
         }

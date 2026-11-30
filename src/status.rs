@@ -371,17 +371,48 @@ struct Reader<'a> {
     schema: Value,
     running: HashMap<String, i64>,
     polled: Heads,
+    /// The last sync's entry for each PR it read.
+    synced: HashMap<(String, i64), Object>,
 }
 
 impl<'a> Reader<'a> {
     /// whooper-review takes the PR's lock before it makes the run folder, so the locks, read here after
     /// run_folders listed the runs, name every listed run whose review still runs.
     fn new(state: &'a Path) -> Result<Reader<'a>> {
+        let last = crate::sync::last(state);
+        let mut polled = polled_heads(state);
+        let mut synced = HashMap::new();
+        let when = last
+            .as_ref()
+            .and_then(|l| str_of(l, "ended_at"))
+            .and_then(fsx::parse_time)
+            .map_or(0.0, |t| t.as_second() as f64);
+        for entry in last
+            .as_ref()
+            .and_then(|l| l.get("prs"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_object)
+        {
+            let (Some(repo), Some(pr)) = (str_of(entry, "repo"), entry["pr"].as_i64()) else {
+                continue;
+            };
+            let key = (repo.to_string(), pr);
+            // The sync's head is one more head Whooper knows, dated by when the sync ended.
+            if let Some(head) = str_of(entry, "head_sha")
+                && polled.get(&key).is_none_or(|(w, _)| when >= *w)
+            {
+                polled.insert(key.clone(), (when, head.to_string()));
+            }
+            synced.insert(key, entry.clone());
+        }
         Ok(Reader {
             state,
             schema: findings_schema()?,
             running: running_runs(state),
-            polled: polled_heads(state),
+            polled,
+            synced,
         })
     }
 
@@ -410,6 +441,19 @@ impl<'a> Reader<'a> {
         };
         let f = review.findings.as_ref();
         let pr = run.pr;
+        // What a sync wrote in the skip mark, such as merged; None for the user's own skip.
+        let skip_reason = fsx::read_text(&run.path.join(SKIPPED_BY_USER))
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty());
+        let synced = repo
+            .as_ref()
+            .and_then(|r| self.synced.get(&(r.clone(), pr)));
+        // The last sync's count of commits since this run's head, for the run it read only.
+        let new_commits = synced
+            .filter(|e| e.get("run_id").and_then(Value::as_str) == Some(&fsx::name_of(&run.path)))
+            .and_then(|e| e.get("new_commits"))
+            .cloned()
+            .unwrap_or(Value::Null);
         let needs_you = !superseded
             && !matches!(review.outcome, "running" | "waiting")
             && review.posted.is_none()
@@ -435,7 +479,10 @@ impl<'a> Reader<'a> {
             "head_sha": head,
             "pr_head_sha": repo.as_ref().map(|r| pr_head(self.state, &self.polled, r, pr)).unwrap_or(Value::Null),
             "skipped_by_user": review.skipped,
+            "skip_reason": skip_reason,
             "removed_by_user": review.removed,
+            "pr_state": synced.and_then(|e| e.get("state")).cloned().unwrap_or(Value::Null),
+            "new_commits": new_commits,
         })
         .as_object()
         .cloned()
@@ -660,7 +707,11 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
             None => verb.to_string(),
         }
     } else if review["skipped_by_user"] == true {
-        "skipped".into()
+        review
+            .get("skip_reason")
+            .and_then(Value::as_str)
+            .unwrap_or("skipped")
+            .into()
     } else if outcome == "running" {
         format!(
             "reviewing since {}",
@@ -723,6 +774,16 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
         detail.push(format!("@{author}"));
     }
     detail.push(standing);
+    if group != "done"
+        && review.get("pr_state").and_then(Value::as_str) == Some("open")
+        && review["head_sha"] != review["pr_head_sha"]
+    {
+        detail.push(match review.get("new_commits").and_then(Value::as_u64) {
+            Some(1) => "1 new commit since review".into(),
+            Some(n) if n > 0 => format!("{n} new commits since review"),
+            _ => "new commits since review".into(),
+        });
+    }
     let title = match (review["title"].as_str(), repo) {
         (Some(t), _) => t.to_string(),
         (None, Some(r)) => format!("{r}#{pr}"),
@@ -907,6 +968,10 @@ pub fn read_status(state: &Path) -> Result<Value> {
             "reviewing": record.as_ref().map(|r| r["reviewing"].clone()),
         },
         "last_round": last_round,
+        "sync": {
+            "last": crate::sync::last(state).map(|mut l| { l.remove("prs"); Value::Object(l) }),
+            "to_ask": crate::sync::to_ask(state),
+        },
         "blocked": read_blocked(&reviews),
         "reviews": reviews,
         "rounds_by_day": days.iter().map(|day| {

@@ -21,6 +21,9 @@ pub const DAYS: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 pub const POLL_TIMEOUT_MINUTES: i64 = 10;
 /// whooper-ask's time limit when the config's [ask] leaves out timeout_minutes.
 pub const ASK_TIMEOUT_MINUTES: i64 = 10;
+/// How often whooper run syncs the reviews' PRs with GitHub when the config's [sync] leaves out
+/// interval_minutes.
+pub const SYNC_INTERVAL_MINUTES: i64 = 15;
 
 /// Whooper's folder: the program's own folder's parent, which holds schemas/, prompts/, queries/,
 /// skills/, examples/, and lib/.
@@ -254,7 +257,40 @@ pub fn check(values: &Object) -> Result<Limits> {
             config_path().display()
         )
     };
+    read_sync(values)?;
     Ok(Limits { poll, review, ask })
+}
+
+/// The config's [sync]: how often whooper run syncs, 0 for only at the start of each round, and
+/// whether a sync skips the review of a PR closed without merging.
+pub struct SyncSettings {
+    pub interval_minutes: i64,
+    pub skip_closed: bool,
+}
+
+/// Reads [sync], with Whooper's defaults for what it leaves out, and fails on a value it cannot use.
+pub fn read_sync(values: &Object) -> Result<SyncSettings> {
+    let sync = table(values, "sync");
+    let interval = match sync.get("interval_minutes") {
+        None => Some(SYNC_INTERVAL_MINUTES),
+        given => whole(given),
+    };
+    let Some(interval_minutes) = interval.filter(|&n| n >= 0) else {
+        fail!(
+            "whooper: [sync] interval_minutes takes a whole number of minutes, 0 or more; see {}",
+            config_path().display()
+        )
+    };
+    let Some(skip_closed) = sync.get("skip_closed").map_or(Some(true), Value::as_bool) else {
+        fail!(
+            "whooper: [sync] skip_closed takes true or false; see {}",
+            config_path().display()
+        )
+    };
+    Ok(SyncSettings {
+        interval_minutes,
+        skip_closed,
+    })
 }
 
 /// The config's [schedule], with Whooper's defaults for what it leaves out.
@@ -386,6 +422,13 @@ pub fn read_settings(values: &Object) -> Result<Value> {
     with(
         "ask",
         json!({"timeout_minutes": ASK_TIMEOUT_MINUTES})
+            .as_object()
+            .cloned()
+            .unwrap(),
+    );
+    with(
+        "sync",
+        json!({"interval_minutes": SYNC_INTERVAL_MINUTES, "skip_closed": true})
             .as_object()
             .cloned()
             .unwrap(),

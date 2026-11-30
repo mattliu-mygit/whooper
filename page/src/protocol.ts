@@ -52,6 +52,8 @@
 //                              reviews, --item <run-id> for each instead of the run ID, which prints
 //                              a BatchResults
 //   round                      bin/whooper-round: reviews the waiting PRs again now
+//   sync                       bin/whooper sync: reads each listed review's PR on GitHub and skips the
+//                              reviews of merged ones; prints a SyncResult
 //   pause, resume              bin/whooper-pause, bin/whooper-resume
 //   get-settings               bin/whooper-settings get: the settings, for the Settings tab
 //   save-settings <json>       bin/whooper-settings set: saves the changed settings, or refuses why
@@ -78,6 +80,9 @@ export interface WhooperStatus {
     selected: number | null;
     reviews: { pr: string; outcome: "reviewed" | "failed" | "interrupted" | "waiting" }[];
   } | null;
+  /** The last sync, without its PRs, or null before the first, and how many PRs a sync would ask
+   * GitHub about now. An older Whooper leaves it out. */
+  sync?: { last: Omit<SyncResult, "prs"> | null; to_ask: number };
   /** What stops every review now, or null. */
   blocked: (Cause & { scope: "all"; since: string; waiting: number }) | null;
   /** The review runs that started in the last 30 days, newest first. */
@@ -102,7 +107,13 @@ export interface WhooperStatus {
     head_sha: string | null;
     pr_head_sha: string | null;
     skipped_by_user: boolean;
+    /** The word a sync wrote in its skip, merged or closed, or null for the user's own skip. */
+    skip_reason?: string | null;
     removed_by_user: boolean;
+    /** The PR's state as the last sync read it, or null. */
+    pr_state?: "open" | "merged" | "closed" | null;
+    /** How many commits the PR has after this review's head, by the last sync, or null. */
+    new_commits?: number | null;
   }[];
   /** How many rounds started on each of the last 15 local days, oldest first and today last, by how
    * they ended: date is the local day, such as 2031-07-30. An older Whooper leaves it out. */
@@ -147,6 +158,22 @@ export type ListedReview = StatusReview & { item: StatusItem | null };
 export interface ReviewList {
   since: string | null;
   reviews: ListedReview[];
+}
+
+/** What `bin/whooper sync` prints and saves in sync/last.json; its README section describes each field. */
+export interface SyncResult {
+  format: 1;
+  started_at: string;
+  ended_at: string;
+  result: "done" | "partial" | "failed";
+  /** Such as "82 merged and skipped, 2 closed, 1 with new commits", or why it failed. */
+  message: string;
+  asked: number;
+  calls: number;
+  counts: Record<string, number>;
+  rate_limit: { limit: number; remaining: number; reset_at: string; cost: number } | null;
+  errors: string[];
+  prs: { repo: string; pr: number; run_id: string; state: string | null; outcome: string; new_commits: number | null; error: string | null }[];
 }
 
 /** What skip, remove, and retry print given --item for several reviews: each one's line, or why it refused. */

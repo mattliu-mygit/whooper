@@ -44,6 +44,8 @@ export interface FakeHostOptions {
   status?: Partial<WhooperStatus>;
   /** What whooper-settings get prints, in place of the fixture's settings. */
   settings?: Record<string, unknown>;
+  /** The runs whose PRs the fake sync finds merged, which it skips with the reason merged. */
+  syncMerged?: string[];
   /** The error a call of action with args fails with instead of running, as whooper-rerun's when gh
    * can't reach GitHub; null runs it. For skip, remove, and retry it is asked for each run, with the
    * run ID first, as for a call that names one run. */
@@ -193,6 +195,9 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
   const start = { ...fixtures.status(), ...options.status }.reviews;
   const skipped = new Set(start.filter((review) => review.skipped_by_user).map((review) => review.run_id));
   const removed = new Set(start.filter((review) => review.removed_by_user).map((review) => review.run_id));
+  /** The reason a sync wrote in each run's skip, which Undo skip deletes with the skip. */
+  const skipReasons = new Map<string, string>();
+  let lastSync: WhooperStatus["sync"] | undefined;
   let paused = false;
   let settings = options.settings ?? fixtures.settings();
   /** The exit code of each submit whooper-submit --print refused, in order. */
@@ -258,6 +263,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     const base: WhooperStatus = { ...fixtures.status(), ...structuredClone(options.status) };
     for (const review of base.reviews) {
       review.skipped_by_user = skipped.has(review.run_id);
+      if (skipReasons.has(review.run_id)) review.skip_reason = skipReasons.get(review.run_id);
       review.removed_by_user = removed.has(review.run_id);
       if (submitted.has(review.run_id)) review.submitted = { event: draftsOf(review.run_id).event, at: "2031-07-27T15:40:00-07:00" };
       if (review.skipped_by_user || review.removed_by_user || review.submitted) review.needs_you = false;
@@ -270,7 +276,11 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         item.group = "done";
         item.dot = "idle";
         item.actions = item.actions?.filter((action) => action !== "skip");
+        // As review_item words it, a sync's skip shows its reason, such as merged, in place of the standing.
+        const reason = skipReasons.get(item.id);
+        if (reason && item.detail) item.detail = [...item.detail.split(" · ").slice(0, -1), reason].join(" · ");
       }
+    if (lastSync) base.sync = lastSync;
     // As status_v2 in lib/whooper.py words it, a cause that stops every review outranks a pause.
     base.paused = paused;
     if (paused && !base.blocked) base.agent = { words: "Paused", dot: "idle" };
@@ -379,6 +389,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     const name = `${runId} (${r.repo}#${r.pr})`;
     if (flags.includes("--undo")) {
       if (!marks.delete(runId)) return `${name} is not marked as ${word}`;
+      if (word === "skipped") skipReasons.delete(runId);
       changed([`runs/${runId}/${word}-by-user`]);
       return `unmarked ${name} as ${word}`;
     }
@@ -477,6 +488,31 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       case "round":
         changed(null);
         return "";
+      case "sync": {
+        // As whooper-sync does, it skips the merged PRs' reviews that are not skipped yet, and says so.
+        const merged = (options.syncMerged ?? []).filter((id) => !skipped.has(id));
+        for (const id of merged) {
+          skipped.add(id);
+          skipReasons.set(id, "merged");
+        }
+        const asked = { ...fixtures.status(), ...options.status }.sync?.to_ask ?? 0;
+        const now = new Date().toISOString();
+        const result = {
+          format: 1 as const,
+          started_at: now,
+          ended_at: now,
+          result: "done" as const,
+          message: merged.length > 0 ? `${merged.length} merged and skipped` : `nothing changed; ${asked} open PRs`,
+          asked,
+          calls: 1,
+          counts: { skipped_merged: merged.length, open: asked - merged.length },
+          rate_limit: null,
+          errors: [],
+        };
+        lastSync = { last: result, to_ask: asked - merged.length };
+        changed(["sync/last.json", ...merged.map((id) => `runs/${id}/skipped-by-user`)]);
+        return { ...result, prs: [] };
+      }
       case "pause":
       case "resume":
         paused = action === "pause";

@@ -21,6 +21,7 @@ mod schema;
 mod select;
 mod status;
 mod submit;
+mod sync;
 mod work;
 
 use std::ffi::OsString;
@@ -104,6 +105,9 @@ enum Command {
     },
     /// Runs rounds on the config's [schedule] until stopped.
     Run,
+    /// Reads whether each listed review's PR is open, merged, or closed, and whether it has new
+    /// commits, and skips the reviews of merged PRs. Reads GitHub; posts nothing.
+    Sync,
     /// Runs one round now: fetch, poll, select, and a review of each selected item. Posts nothing.
     Round,
     /// Answers a question about a review: <run-id> <question> [--finding <finding-id>].
@@ -216,6 +220,10 @@ fn run(cli: Cli) -> Result<()> {
             proc::catch_signals();
             return poll::poll(&config::Whooper::load()?);
         }
+        Command::Sync => {
+            proc::catch_signals();
+            return sync::command(&config::Whooper::load()?);
+        }
         Command::Select => {
             let whooper = config::Whooper::load()?;
             for item in select::select(&whooper.state, config::table(&whooper.values, "repos"))? {
@@ -293,6 +301,7 @@ fn usage(command: &str) -> Option<&'static str> {
         "skip" => "usage: whooper skip (<run-id> | --item <run-id>...) [--undo]",
         "remove" => "usage: whooper remove (<run-id> | --item <run-id>...) [--undo]",
         "settings" => "usage: whooper settings get | set <json>",
+        "sync" => "usage: whooper sync",
         "review" => "whooper-review: usage: whooper review <work-item.json> [--as-of <time>]",
         _ => return None,
     })
