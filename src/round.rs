@@ -1,6 +1,6 @@
 //! whooper round and whooper run.
 //!
-//! A round fetches, polls, and selects, then reviews each selected item, and runs [schedule] notify as
+//! A round syncs (src/sync.rs), fetches, polls, and selects, then reviews each selected item, and runs [schedule] notify as
 //! <notify> <title> <message> when a review finishes or fails, unless whooper skip stopped it. When a
 //! review stops at a cause that stops every review, such as a setup script that cannot reach Docker,
 //! the round starts none of its remaining reviews: each waits, with that cause, and goes on the recheck
@@ -12,7 +12,8 @@
 //! interval_minutes after the last ended, moved to the next start outside the configured hours and days.
 //! Before each wait it writes the next round's Unix time to <state>/next-round. While <state>/paused
 //! exists it skips each round it comes to and adds it to the history as skipped; a pause does not
-//! survive a restart. Only one copy runs at a time, holding <state>/run.lock. A stop ends the round it
+//! survive a restart. Every [sync] interval_minutes it also syncs, during waits and rounds alike,
+//! whatever the hours and a pause. Only one copy runs at a time, holding <state>/run.lock. A stop ends the round it
 //! runs, with the round's review, and waits for it to end.
 //!
 //! Fetch, poll, each review, and each round run as processes of their own, in sessions of their own, so
@@ -29,7 +30,7 @@ use serde_json::{Value, json};
 use crate::config::{self, Whooper};
 use crate::fsx::{self, Object, Result, read_object, str_of};
 use crate::proc::{self, Ended};
-use crate::{lock, status, work};
+use crate::{lock, status, sync, work};
 
 /// Runs whooper <args> in a session of its own with no input, and returns its exit code; a stop of
 /// this command stops it.
@@ -91,6 +92,13 @@ pub fn round() -> Result<()> {
     let mut result = "interrupted";
     let mut reason: Option<String> = None;
     let outcome = (|| -> Result<()> {
+        // Each round starts with a sync, so select sees merged PRs' reviews skipped. A sync that fails
+        // only logs: the round goes on without it.
+        match config::read_sync(&whooper.values).and_then(|s| sync::sync(&state, &s)) {
+            Ok(saved) => println!("=== {} {}", local_clock(), sync::log_line(&saved)),
+            Err(e) if e.code == 130 || proc::stopping() => return Err(proc::stopped()),
+            Err(e) => println!("=== {} sync failed: {}", local_clock(), e.message),
+        }
         println!("=== {} poll", local_clock());
         let steps: [(&str, &str); 3] = [
             ("The GitHub fetch", "fetch"),
@@ -281,6 +289,47 @@ pub fn round() -> Result<()> {
     }
 }
 
+/// How often whooper run looks whether a sync is due.
+const SYNC_LOOK: Duration = Duration::from_secs(2);
+
+/// whooper run's syncs beside its rounds: one once [sync] interval_minutes passed since the last sync
+/// started, whoever ran it, and since the last round started, which synced first; none while the
+/// interval is 0. They run whatever the schedule's hours and a pause, since a sync only reads GitHub.
+struct Syncs {
+    state: std::path::PathBuf,
+    round_started: i64,
+    looked: Option<std::time::Instant>,
+}
+
+impl Syncs {
+    /// Syncs when one is due, and logs its line. A failure logs and leaves the next try to the next
+    /// interval, since the failed sync's start counts; a stop returns at once and the caller sees it.
+    fn tick(&mut self) {
+        if self.looked.is_some_and(|l| l.elapsed() < SYNC_LOOK) || proc::stopping() {
+            return;
+        }
+        self.looked = Some(std::time::Instant::now());
+        let Ok(settings) = config::load().and_then(|c| config::read_sync(&c.values)) else {
+            return;
+        };
+        if settings.interval_minutes == 0 {
+            return;
+        }
+        let last = sync::last(&self.state)
+            .and_then(|l| str_of(&l, "started_at").and_then(fsx::parse_time))
+            .map_or(0, |t| t.as_second())
+            .max(self.round_started);
+        if jiff::Timestamp::now().as_second() < last + settings.interval_minutes * 60 {
+            return;
+        }
+        match sync::sync(&self.state, &settings) {
+            Ok(saved) => println!("=== {} {}", local_clock(), sync::log_line(&saved)),
+            Err(_) if proc::stopping() => {}
+            Err(e) => println!("=== {} sync failed: {}", local_clock(), e.message),
+        }
+    }
+}
+
 /// whooper run.
 pub fn run() -> Result<()> {
     let whooper = Whooper::load()?;
@@ -296,6 +345,11 @@ pub fn run() -> Result<()> {
     }
     // A pause does not survive a restart: Prompting Time starts whooper run each time it opens.
     let _ = fs::remove_file(state.join("paused"));
+    let mut syncs = Syncs {
+        state: state.clone(),
+        round_started: 0,
+        looked: None,
+    };
     let outcome = (|| -> Result<()> {
         let mut ended: Option<i64> = None;
         loop {
@@ -324,6 +378,7 @@ pub fn run() -> Result<()> {
             // the clock, start a round that came due during sleep within moments of waking.
             while jiff::Timestamp::now().as_second() < next {
                 proc::check()?;
+                syncs.tick();
                 std::thread::sleep(Duration::from_millis(200));
             }
             let _ = fs::remove_file(state.join("next-round"));
@@ -337,8 +392,17 @@ pub fn run() -> Result<()> {
                     &json!({"started_at": jiff::Timestamp::now().as_second(), "ended_at": null,
                             "result": "skipped", "selected": 0, "reason": "Whooper is paused"}),
                 )?;
-            } else if child(&["round"], Stdio::inherit())? == Ended::Stopped {
-                return Err(proc::stopped());
+            } else {
+                // The round syncs first, so the next sync is due an interval after it started.
+                syncs.round_started = jiff::Timestamp::now().as_second();
+                let mut command = Command::new(crate::fsx::me()?);
+                command.arg("round").stdin(Stdio::null());
+                let mut round = proc::spawn(&mut command)?;
+                if proc::wait_ticking(&mut round, None, false, &mut || syncs.tick())
+                    == Ended::Stopped
+                {
+                    return Err(proc::stopped());
+                }
             }
             proc::check()?;
             ended = Some(jiff::Timestamp::now().as_second());

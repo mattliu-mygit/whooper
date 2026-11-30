@@ -53,7 +53,7 @@ from `~/.claude/skills`, so copy them there or point the config at your own.
 ## Run it
 
 `bin/whooper run` runs Whooper until you stop it. Each round is `bin/whooper round`, which runs the
-steps below: fetch, poll, and select, then for each selected item a dry-run review, and it prints what each step prints. The config's
+steps below: a sync ([Sync with GitHub](#sync-with-github)), fetch, poll, and select, then for each selected item a dry-run review, and it prints what each step prints. The config's
 `[schedule]` sets when: a round starts `interval_minutes` after the last one ended, the first at
 once, but only between `start` and `end` on the listed `days`, and otherwise whooper-run waits for
 the next start. The defaults are 15 minutes, 10:00 to 18:00, Monday to Friday. When a review
@@ -120,7 +120,7 @@ tests run side by side instead of one file after another; a new file there needs
 `bin/whooper settings get` prints the settings `schemas/settings.json` describes as JSON, with
 Whooper's defaults for what the config leaves out. They are the ones a settings form may edit:
 `[schedule]`, `[poll] timeout_minutes`, `[jobs]`, each agent's models, `[review]`
-`timeout_minutes` and `skills`, and `[ask] timeout_minutes`.
+`timeout_minutes` and `skills`, `[ask] timeout_minutes`, and `[sync]`.
 `bin/whooper settings set '{"schedule": {"interval_minutes": 30}}'` saves part of them. It checks
 the values against the schema, and the config as it would be saved with the checks Whooper runs
 when it starts, and only then rewrites the lines of those keys, keeping the file's comments. On a
@@ -452,6 +452,51 @@ The manifest's action keeps the name `retry`, since Prompting Time goes on using
 when it started or installed Whooper, and the record keeps the word `retry`, so a record an older
 Whooper wrote still counts.
 
+## Sync with GitHub
+
+```sh
+bin/whooper sync   # reads each listed review's PR on GitHub; posts nothing
+```
+
+whooper-sync reads, for the newest review of each PR that you did not remove, whether GitHub has
+merged or closed the PR, its head, and its last 100 commits, with one GraphQL read (`gh api
+graphql`) for every 50 PRs, so about 90 PRs take 2 reads. Merging is final, so a PR the last sync
+found merged, whose newest review is still the same, is not asked about again, and later syncs
+mostly ask about the open PRs. It then:
+
+- skips the review of a merged PR, as whooper-skip does, with `merged` in its `skipped-by-user`
+  file, so the review leaves the reviews that wait on you, moves to Done, and its row says merged.
+  `bin/whooper skip <run-id> --undo`, the page's Undo skip, undoes it, and no later sync skips that
+  review again;
+- does the same for a PR closed without merging, with `closed`, while `[sync] skip_closed` is true,
+  the default, and undoes that skip if the PR reopens;
+- for an open PR with commits after the reviewed head, records how many, which whooper-status
+  gives the review as `new_commits` and its item's line as `3 new commits since review`. It starts
+  no review: Rerun does, as before.
+
+It leaves alone a review that is still running or that whooper-submit posted. It reads GitHub with
+your gh login and changes nothing there. It prints what it saved in `<state>/sync/last.json`:
+`started_at` and `ended_at`; `result`, `done`, `partial` when some PRs could not be read, or
+`failed` when none could, as when gh is signed out or GitHub's rate limit is used up, which also
+exits 1 with the reason; `message`, such as `82 merged and skipped, 2 closed, 1 with new commits`;
+`asked`, how many PRs it asked about; `calls`, its GitHub reads; `counts` per outcome; `rate_limit`,
+GitHub's GraphQL limit after the last read, with the points the sync cost; `errors`; and `prs`, one
+entry per PR with its `state`, `head_sha`, `reviewed_head`, `new_commits`, `outcome`
+(`skipped_merged`, `skipped_closed`, `merged` or `closed` when it left the review alone,
+`reopened`, `new_commits`, `open`, `error`, or `not_asked`), and `error`. A sync stops before its
+next read when the rate limit has fewer than 100 points left, and lists the PRs it did not read as
+errors.
+
+Every round starts with a sync, and `bin/whooper run` also syncs every `[sync] interval_minutes`
+(15 by default; 0 turns these off) after the last sync or round started, also outside the
+`[schedule]` hours and while paused, since a sync posts nothing. A sync that fails logs a line and
+the round or loop goes on. A sync holds the flock on `<state>/sync` while it runs, and whooper-select
+holds it too, so two syncs never run at once, and a sync never skips a review while a round selects
+its work. whooper-status gives `sync`: `last`, what the last sync saved without its `prs`, or null,
+and `to_ask`, how many PRs a sync would ask about now. Each review also has `skip_reason`, the word a
+sync wrote in its skip, or null, and `pr_state`, the PR's state as the last sync read it, or null.
+Prompting Time runs it as the manifest's `sync` action.
+
 ## Act on several reviews
 
 `bin/whooper skip`, `remove`, and `rerun` take `--item <run-id>` more than once, with `--undo` for
@@ -542,7 +587,9 @@ refused as you type: what the schema says, start and end as 24-hour times with t
 start, at least one day, and a value for a setting the config has, since whooper-settings can't take
 one out. Save sends only the changed settings, shows whooper-settings' reason when it refuses them,
 and then says when the change applies ([Change settings](#change-settings)). Each tab's header has
-Pause or Resume and Poll now; Start and Stop stay in Prompting Time, which runs `bin/whooper run`. A review Prompting Time opens marks the tab whose list holds it. A review shows Back
+Pause or Resume, Sync, which says `Syncing 6 PRs…` while it runs and then what it did, such as
+`Synced: 82 merged and skipped, 2 closed, 1 with new commits`, or `Failed:` and why, beside when the
+last sync ran, such as `Synced 3 min ago`, and Poll now; Start and Stop stay in Prompting Time, which runs `bin/whooper run`. A review Prompting Time opens marks the tab whose list holds it. A review shows Back
 to the list, which keeps the list's search and folded sections, then its header, with its versions, the PR as
 `owner/repo#123`, which a click opens on GitHub in your browser (Prompting Time opens it, since the manifest's
 `page.open_urls` lists `https://github.com`; the page's frame can open no link itself), Skip, which also stops a review
@@ -940,6 +987,8 @@ the recheck list while the commands above write to it.
   other program.
 - `run.lock/`: the running whooper-run's lock, with its process ID in `pid`. A lock whose process is
   gone, or is now some other program, is stale, and the next whooper-run takes it over.
+- `sync/last.json`: what the last sync found ([Sync with GitHub](#sync-with-github)). The folder
+  `sync/` is also the sync's lock.
 - `next-round`: the Unix time of the round whooper-run waits for, written before each wait and
   deleted when the round is due.
 - `paused`: an empty file that whooper-pause creates and whooper-resume deletes, and whooper-run

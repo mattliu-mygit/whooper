@@ -206,7 +206,8 @@ impl Reviews {
             "url": format!("https://github.com/example-org/example-repo/pull/{pr}"), "started_at": local(start),
             "ended_at": local(start + 20 * MIN), "outcome": "reviewed", "verdict": "look_first", "skipped": false,
             "findings": 0, "safe_to_approve": false, "submitted": null, "needs_you": true, "cause": null,
-            "head_sha": "h1", "pr_head_sha": null, "skipped_by_user": false, "removed_by_user": false});
+            "head_sha": "h1", "pr_head_sha": null, "skipped_by_user": false, "skip_reason": null,
+            "removed_by_user": false, "pr_state": null, "new_commits": null});
         for (k, v) in fields.as_object().unwrap() {
             r[k] = v.clone();
         }

@@ -561,6 +561,13 @@ export function status(): WhooperStatus {
         { pr: "example-org/widgets#115", outcome: "waiting" },
       ],
     },
+    sync: {
+      last: { format: 1, started_at: "2031-07-27T15:15:01-07:00", ended_at: "2031-07-27T15:15:03-07:00", result: "done",
+        message: "1 with new commits", asked: 7, calls: 1,
+        counts: { skipped_merged: 0, skipped_closed: 0, merged: 0, closed: 0, reopened: 0, new_commits: 1, error: 0, open: 6, not_asked: 0 },
+        rate_limit: { limit: 5000, remaining: 4990, reset_at: "2031-07-27T16:00:00-07:00", cost: 1 }, errors: [] },
+      to_ask: 7,
+    },
     blocked: { ...DOCKER, scope: "all", since: "2031-07-27T15:22:40-07:00", waiting: 1 },
     reviews: [
       { run_id: NAME_RUN, repo: "example-org/widgets", pr: 133, title: "feat(projects): check names before they name a bucket",
@@ -585,7 +592,7 @@ export function status(): WhooperStatus {
         author: "jordan", url: "https://github.com/example-org/widgets/pull/107", started_at: "2031-07-26T18:15:02-07:00",
         ended_at: "2031-07-26T18:31:27-07:00", outcome: "reviewed", verdict: "look_first", skipped: false, findings: 2,
         safe_to_approve: false, submitted: null, needs_you: true, cause: null, head_sha: "f1abd4c90b2e",
-        pr_head_sha: "c83d20e7f6a1", ...UNMARKED },
+        pr_head_sha: "c83d20e7f6a1", ...UNMARKED, pr_state: "open", new_commits: 3 },
       { run_id: "20310727T010246Z-101", repo: "example-org/widgets", pr: 101, title: "refactor(cache): separate the cache configuration",
         author: "alex", url: "https://github.com/example-org/widgets/pull/101", started_at: "2031-07-26T18:02:46-07:00",
         ended_at: "2031-07-26T18:14:58-07:00", outcome: "reviewed", verdict: "approve_once_ci_passes", skipped: false, findings: 2,
@@ -636,7 +643,7 @@ export function status(): WhooperStatus {
         detail: "widgets#120 · @casey · reviewing since Jul 26", dot: "running", project: null,
         updated_at: "2031-07-26T18:40:00-07:00", route: "/reviews/20310727T014000Z-120", actions: ["skip"] },
       { id: "20310727T011502Z-107", group: "look", title: "fix(store): make writers honor version constraints",
-        detail: "widgets#107 · @jordan · 2 findings", dot: "attention", project: null,
+        detail: "widgets#107 · @jordan · 2 findings · 3 new commits since review", dot: "attention", project: null,
         updated_at: "2031-07-26T18:31:27-07:00", route: "/reviews/20310727T011502Z-107", actions: ["retry", "skip", "remove"] },
       { id: "20310727T013000Z-115", group: "waiting", title: "example-org/widgets#115",
         detail: "widgets#115 · waiting · Docker isn't running", dot: "idle", project: null,
@@ -769,5 +776,6 @@ export function settings(): Record<string, unknown> {
     },
     review: { timeout_minutes: 60, skills: ["code-review"] },
     ask: { timeout_minutes: 10 },
+    sync: { interval_minutes: 15, skip_closed: true },
   };
 }

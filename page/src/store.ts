@@ -10,6 +10,7 @@ import {
   type ReviewList,
   type Shown,
   type StatusReview,
+  type SyncResult,
   type WhooperStatus,
 } from "./protocol";
 
@@ -419,6 +420,13 @@ export function createPageStore(link: HostLink) {
     }
   }
 
+  /** Runs a sync, which takes seconds and opens nothing, so like a round it holds no button but its own. */
+  async function sync(): Promise<SyncResult> {
+    const printed = (await call("sync")) as SyncResult;
+    readLists();
+    return printed;
+  }
+
   return {
     state,
     place,
@@ -494,6 +502,8 @@ export function createPageStore(link: HostLink) {
     resume: () => act("resume", []),
     /** Runs a round now, which reviews the PRs on the recheck list, such as those that wait. */
     round,
+    /** Runs a sync now: reads each listed review's PR on GitHub and skips merged PRs' reviews. */
+    sync,
     /** Whether a round runs: one the page asked for, or one whooper-status says runs. */
     polling: () => rounds() > 0 || state.status?.round.running === true,
     /** Leaves the finding out of the review and folds its comment to one line. */

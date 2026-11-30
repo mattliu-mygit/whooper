@@ -58,6 +58,15 @@ export function shortDate(iso: string, now = new Date()): string {
   });
 }
 
+/** How long ago iso was, as the header's last sync says it: just now, 3 min ago, 2 h ago, or on Jul 26. */
+export function ago(iso: string, now = new Date()): string {
+  const minutes = Math.floor((now.getTime() - Date.parse(iso)) / 60_000);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)} h ago`;
+  return `on ${shortDate(iso, now)}`;
+}
+
 /** "36 reviews waiting", "1 review waiting", or "no reviews waiting". */
 export function waitingText(count: number): string {
   return count === 0 ? "no reviews waiting" : `${count} ${count === 1 ? "review" : "reviews"} waiting`;

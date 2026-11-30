@@ -120,6 +120,25 @@
           "exclusiveMinimum": 0
         }
       }
+    },
+    "sync": {
+      "title": "Sync with GitHub",
+      "description": "A sync reads whether each listed review's pull request is open, merged, or closed, and whether it has new commits since its review. It only reads GitHub and starts no review. Each round starts with one.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "interval_minutes": {
+          "title": "Sync every (minutes)",
+          "description": "Minutes between syncs while Whooper runs, also outside the polling hours. 0 syncs only at the start of each round.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "skip_closed": {
+          "title": "Skip reviews of closed pull requests",
+          "description": "A sync always skips the review of a merged pull request. With this on, it also skips the review of one closed without merging, and undoes that skip if the pull request reopens.",
+          "type": "boolean"
+        }
+      }
     }
   }
 }

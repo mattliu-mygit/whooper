@@ -220,6 +220,15 @@ function FieldView(props: { field: SettingField; value: (field: LeafField) => Fo
           <Show when={error()}>{(text) => <p class="w-error">{text()}</p>}</Show>
         </fieldset>
       );
+    case "switch":
+      return (
+        <div class="w-settings-switch">
+          <Checkbox label={field.title} checked={props.value(field) === true} disabled={props.disabled} onChange={(event) => props.onChange(field, event.currentTarget.checked)} />
+          <Show when={hint}>
+            <p class="w-hint">{hint}</p>
+          </Show>
+        </div>
+      );
     case "list": {
       const id = createUniqueId();
       return (

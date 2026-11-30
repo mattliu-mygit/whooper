@@ -126,3 +126,18 @@ pub fn reading(state: &Path) -> Option<Flock> {
         }
     }
 }
+
+/// Waits for an exclusive flock on folder, looking again every 50 ms, so a stop ends the wait; the
+/// flock goes with the process, so a sync killed while it holds one leaves no stale lock.
+pub fn wait_exclusive(folder: &Path) -> fsx::Result<Flock> {
+    loop {
+        match flock(folder, libc::LOCK_EX | libc::LOCK_NB) {
+            Ok(held) => return Ok(held),
+            Err(e) if e.raw_os_error() == Some(libc::EWOULDBLOCK) => {
+                crate::proc::check()?;
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+}

@@ -1,0 +1,515 @@
+//! whooper sync: reads, for the newest review of each PR in the lists, whether GitHub has merged or
+//! closed the PR and whether it has new commits since the review, with a few batched GraphQL reads.
+//! It skips the review of a merged PR, and of a closed one when [sync] skip_closed is on, as
+//! whooper-skip does but with the reason in the mark, so Undo skip undoes it. It starts no review and
+//! posts nothing. It saves what it found in <state>/sync/last.json, which whooper-status reads.
+//!
+//! A sync holds an exclusive flock on <state>/sync while it runs, and whooper-select holds it too, so
+//! no two syncs run at once and a sync never marks a review while a round selects its work.
+
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+use regex::Regex;
+use serde_json::{Value, json};
+
+use crate::config::SyncSettings;
+use crate::fsx::{self, Object, Result, read_object, str_of};
+use crate::status::{REMOVED_BY_USER, SKIPPED_BY_USER, parse_run_id, running_runs};
+
+/// PRs a GraphQL read asks about at once: about 90 PRs take 2 reads. Each PR asks for its last
+/// COMMITS commits, so a read returns at most 5,000 commit nodes, far under GitHub's 500,000.
+const CHUNK: usize = 50;
+/// The commits a read lists for each PR, to count those after the reviewed head. A PR with more new
+/// commits than this, or whose reviewed head a force push dropped, has new commits but no count.
+const COMMITS: usize = 100;
+/// A gh call that takes longer is stopped, so a hung network never holds the sync lock.
+const GH_SECONDS: u64 = 60;
+/// A sync stops before its next read when GitHub's GraphQL rate limit has fewer points left than
+/// this, leaving the rest for the user's own gh.
+const RESERVE: i64 = 100;
+
+/// The folder a sync locks and saves last.json in.
+pub fn folder(state: &Path) -> PathBuf {
+    state.join("sync")
+}
+
+/// Waits for the sync lock, the flock on <state>/sync, and holds it while the value lives. A stop
+/// while it waits ends the wait.
+pub fn lock(state: &Path) -> Result<crate::lock::Flock> {
+    let dir = folder(state);
+    fs::create_dir_all(&dir)?;
+    crate::lock::wait_exclusive(&dir)
+}
+
+/// What the last sync saved, or None before the first.
+pub fn last(state: &Path) -> Option<Object> {
+    read_object(&folder(state).join("last.json"))
+}
+
+/// The newest review of one PR, which a sync reads the PR for.
+struct Target {
+    repo: String,
+    pr: i64,
+    run: PathBuf,
+    run_id: String,
+    head: Option<String>,
+}
+
+/// The newest run of each PR whose run.json names its repo, oldest PR number first within a repo,
+/// leaving out a PR whose newest run the user removed, as the lists do.
+fn targets(state: &Path) -> Vec<Target> {
+    let mut seen = std::collections::HashSet::new();
+    let mut found = vec![];
+    for run in fsx::entries(&state.join("runs")).into_iter().rev() {
+        let run_id = fsx::name_of(&run);
+        let Some((_, pr)) = parse_run_id(&run_id) else {
+            continue;
+        };
+        let Some(item) = read_object(&run.join("run.json")) else {
+            continue;
+        };
+        let Some(repo) = str_of(&item, "repo").map(String::from) else {
+            continue;
+        };
+        if !seen.insert((repo.clone(), pr)) || run.join(REMOVED_BY_USER).exists() {
+            continue;
+        }
+        found.push(Target {
+            head: str_of(&item, "head_sha").map(String::from),
+            repo,
+            pr,
+            run,
+            run_id,
+        });
+    }
+    found.sort_by(|a, b| (&a.repo, a.pr).cmp(&(&b.repo, b.pr)));
+    found
+}
+
+fn key(repo: &str, pr: i64) -> String {
+    format!("{repo}#{pr}")
+}
+
+/// The last sync's entry for each PR, by <owner>/<repo>#<pr>.
+fn previous(state: &Path) -> HashMap<String, Object> {
+    last(state)
+        .and_then(|l| l.get("prs").and_then(Value::as_array).cloned())
+        .into_iter()
+        .flatten()
+        .filter_map(|p| p.as_object().cloned())
+        .map(|p| {
+            (
+                key(
+                    str_of(&p, "repo").unwrap_or(""),
+                    p["pr"].as_i64().unwrap_or(0),
+                ),
+                p,
+            )
+        })
+        .collect()
+}
+
+/// Whether the last sync found the PR merged with this same newest run: merging is final, so a sync
+/// does not ask again, and an Undo skip of it stays undone.
+fn known_merged(entry: Option<&Object>, target: &Target) -> bool {
+    entry.is_some_and(|e| {
+        str_of(e, "state") == Some("merged") && str_of(e, "run_id") == Some(&target.run_id)
+    })
+}
+
+/// How many PRs a sync would ask GitHub about now, for the page's "Syncing 6 PRs…".
+pub fn to_ask(state: &Path) -> usize {
+    let previous = previous(state);
+    targets(state)
+        .iter()
+        .filter(|t| !known_merged(previous.get(&key(&t.repo, t.pr)), t))
+        .count()
+}
+
+/// The GraphQL read of the PRs in chunk, each under the alias p<index>, with the rate limit.
+fn query(chunk: &[&Target]) -> String {
+    let mut text = String::from("query {\n  rateLimit { limit remaining resetAt cost }\n");
+    for (i, target) in chunk.iter().enumerate() {
+        let (owner, name) = target.repo.split_once('/').unwrap_or_default();
+        text.push_str(&format!(
+            "  p{i}: repository(owner: {}, name: {}) {{ pullRequest(number: {}) {{ state headRefOid commits(last: {COMMITS}) {{ nodes {{ commit {{ oid }} }} }} }} }}\n",
+            json!(owner),
+            json!(name),
+            target.pr
+        ));
+    }
+    text.push('}');
+    text
+}
+
+/// What one gh read returned: the response, or why the whole read failed and whether it was for the
+/// rate limit.
+enum Read {
+    Answer(Value),
+    Failed { why: String, rate_limited: bool },
+}
+
+fn read(query: &str) -> Result<Read> {
+    let captured = crate::proc::run_captured(
+        Command::new("gh").args(["api", "graphql", "-f", &format!("query={query}")]),
+        Some(Duration::from_secs(GH_SECONDS)),
+    )?;
+    crate::proc::check()?;
+    // gh prints GitHub's answer even when it exits 1 for errors inside it, such as one PR not found.
+    if let Ok(answer) = serde_json::from_str::<Value>(captured.out.trim())
+        && answer.get("data").is_some_and(Value::is_object)
+    {
+        return Ok(Read::Answer(answer));
+    }
+    let said = format!("{}{}", captured.err.trim(), captured.out.trim());
+    let rate_limited = Regex::new(r"(?i)rate limit").unwrap().is_match(&said);
+    let why = match captured.code {
+        None => format!("gh api graphql took longer than {GH_SECONDS} seconds"),
+        Some(_) if said.is_empty() => "gh api graphql failed".to_string(),
+        Some(_) => said.lines().next().unwrap_or_default().to_string(),
+    };
+    Ok(Read::Failed { why, rate_limited })
+}
+
+/// What GitHub said of one PR: its state, head, and recent commits, oldest first.
+struct Found {
+    state: String,
+    head: String,
+    commits: Vec<String>,
+}
+
+/// The PR under alias in a response, or why there is none, such as a repo the user cannot see.
+fn found(answer: &Value, alias: &str) -> std::result::Result<Found, String> {
+    let said: Vec<&str> = answer["errors"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|e| e["path"][0] == alias)
+        .filter_map(|e| e["message"].as_str())
+        .collect();
+    let pr = &answer["data"][alias]["pullRequest"];
+    match (pr["state"].as_str(), pr["headRefOid"].as_str()) {
+        (Some(state), Some(head)) => Ok(Found {
+            state: state.to_lowercase(),
+            head: head.to_string(),
+            commits: pr["commits"]["nodes"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|n| n["commit"]["oid"].as_str().map(String::from))
+                .collect(),
+        }),
+        _ if !said.is_empty() => Err(said.join("; ")),
+        _ => Err("GitHub returned no such pull request".into()),
+    }
+}
+
+/// The commits after reviewed among commits, oldest first: 0 when the head is the reviewed one, and
+/// None when reviewed is not among them, after a force push or more than COMMITS new commits.
+fn new_commits(found: &Found, reviewed: Option<&str>) -> Option<usize> {
+    let reviewed = reviewed?;
+    if found.head == reviewed {
+        return Some(0);
+    }
+    let at = found.commits.iter().position(|c| c == reviewed)?;
+    Some(found.commits.len() - at - 1)
+}
+
+/// What a sync does with one PR's newest review, given what GitHub said, and the entry it saves.
+fn apply(
+    target: &Target,
+    found: &Found,
+    before: Option<&Object>,
+    settings: &SyncSettings,
+    running: &HashMap<String, i64>,
+) -> Result<Object> {
+    let mark = target.run.join(SKIPPED_BY_USER);
+    let reason = fsx::read_text(&mark).map(|t| t.trim().to_string());
+    // The run this or an earlier sync skipped, so an Undo skip of it is not skipped again.
+    let mut skipped_run = before
+        .filter(|b| str_of(b, "run_id") == Some(&target.run_id))
+        .and_then(|b| str_of(b, "skipped_run"))
+        .map(String::from);
+    let posted = read_object(&target.run.join("submit.json"))
+        .is_some_and(|s| str_of(&s, "status") == Some("posted"));
+    let can_skip = reason.is_none()
+        && !posted
+        && !running.contains_key(&target.run_id)
+        && skipped_run.as_deref() != Some(&target.run_id);
+    let count = new_commits(found, target.head.as_deref());
+    let moved = target.head.as_deref() != Some(&found.head);
+    let outcome = match found.state.as_str() {
+        "merged" if can_skip => "skipped_merged",
+        "closed" if can_skip && settings.skip_closed => "skipped_closed",
+        "merged" => "merged",
+        "closed" => "closed",
+        // A PR that reopened gets back the review a sync skipped when it closed.
+        _ if reason.as_deref() == Some("closed") => "reopened",
+        _ if moved => "new_commits",
+        _ => "open",
+    };
+    match outcome {
+        "skipped_merged" | "skipped_closed" => {
+            fs::write(&mark, format!("{}\n", found.state))?;
+            skipped_run = Some(target.run_id.clone());
+        }
+        "reopened" => {
+            fs::remove_file(&mark)?;
+            skipped_run = None;
+        }
+        _ => {}
+    }
+    Ok(json!({
+        "repo": target.repo, "pr": target.pr, "run_id": target.run_id, "asked": true,
+        "state": found.state, "head_sha": found.head, "reviewed_head": target.head,
+        "new_commits": if found.state == "open" { json!(count) } else { Value::Null },
+        "outcome": outcome, "error": null, "skipped_run": skipped_run,
+    })
+    .as_object()
+    .cloned()
+    .unwrap())
+}
+
+fn failed_entry(target: &Target, why: &str) -> Value {
+    json!({"repo": target.repo, "pr": target.pr, "run_id": target.run_id, "asked": true,
+           "state": null, "head_sha": null, "reviewed_head": target.head, "new_commits": null,
+           "outcome": "error", "error": why, "skipped_run": null})
+}
+
+/// The outcomes a sync counts, in the order its message names them.
+const OUTCOMES: [(&str, &str); 9] = [
+    ("skipped_merged", "merged and skipped"),
+    ("skipped_closed", "closed and skipped"),
+    ("merged", "merged"),
+    ("closed", "closed"),
+    ("reopened", "reopened and unskipped"),
+    ("new_commits", "with new commits"),
+    ("error", "couldn't be read"),
+    ("open", "open"),
+    ("not_asked", "known merged, not asked"),
+];
+
+/// The sync's one-line summary, such as "82 merged and skipped, 2 closed, 1 with new commits": each
+/// outcome but open and not asked, or "nothing changed" with how many are open.
+fn message(counts: &Object) -> String {
+    let n = |k: &str| counts.get(k).and_then(Value::as_u64).unwrap_or(0);
+    let parts: Vec<String> = OUTCOMES
+        .iter()
+        .filter(|(k, _)| !matches!(*k, "open" | "not_asked") && n(k) > 0)
+        .map(|(k, words)| format!("{} {words}", n(k)))
+        .collect();
+    if parts.is_empty() {
+        format!(
+            "nothing changed; {} open",
+            fsx::plural(n("open") as usize, "PR", "PRs")
+        )
+    } else {
+        parts.join(", ")
+    }
+}
+
+/// whooper sync: reads the PRs, marks their reviews, saves last.json, and returns what it saves. It
+/// fails, after saving, when every read failed.
+pub fn sync(state: &Path, settings: &SyncSettings) -> Result<Value> {
+    let _held = lock(state)?;
+    let started = fsx::now();
+    let before = previous(state);
+    let running = running_runs(state);
+    let all = targets(state);
+    let (carried, asking): (Vec<&Target>, Vec<&Target>) = all
+        .iter()
+        .partition(|t| known_merged(before.get(&key(&t.repo, t.pr)), t));
+    let mut prs: Vec<Value> = carried
+        .iter()
+        .map(|t| {
+            let mut entry = before[&key(&t.repo, t.pr)].clone();
+            entry.insert("asked".into(), json!(false));
+            entry.insert("outcome".into(), json!("not_asked"));
+            Value::Object(entry)
+        })
+        .collect();
+    let (mut calls, mut cost, mut rate, mut errors) = (0, 0, Value::Null, Vec::<String>::new());
+    let valid = Regex::new(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$").unwrap();
+    let (asked, invalid): (Vec<&Target>, Vec<&Target>) =
+        asking.into_iter().partition(|t| valid.is_match(&t.repo));
+    for target in invalid {
+        prs.push(failed_entry(
+            target,
+            "the repo's name is not one GitHub allows",
+        ));
+    }
+    let chunks: Vec<&[&Target]> = asked.chunks(CHUNK).collect();
+    let mut stop: Option<String> = None;
+    for chunk in chunks {
+        if let Some(why) = &stop {
+            prs.extend(chunk.iter().map(|t| failed_entry(t, why)));
+            continue;
+        }
+        calls += 1;
+        let answer = match read(&query(chunk))? {
+            Read::Answer(answer) => answer,
+            Read::Failed { why, rate_limited } => {
+                errors.push(why.clone());
+                prs.extend(chunk.iter().map(|t| failed_entry(t, &why)));
+                if rate_limited {
+                    stop = Some(format!("not read: {why}"));
+                }
+                continue;
+            }
+        };
+        if answer["data"]["rateLimit"].is_object() {
+            let limit = &answer["data"]["rateLimit"];
+            cost += limit["cost"].as_i64().unwrap_or(0);
+            rate = json!({"limit": limit["limit"], "remaining": limit["remaining"], "reset_at": limit["resetAt"]});
+            if limit["remaining"].as_i64().is_some_and(|r| r < RESERVE) {
+                stop = Some(format!(
+                    "not read: GitHub's rate limit has {} points left until {}",
+                    limit["remaining"],
+                    limit["resetAt"].as_str().unwrap_or("its reset")
+                ));
+            }
+        }
+        for (i, target) in chunk.iter().enumerate() {
+            let entry = match found(&answer, &format!("p{i}")) {
+                Ok(found) => Value::Object(apply(
+                    target,
+                    &found,
+                    before.get(&key(&target.repo, target.pr)),
+                    settings,
+                    &running,
+                )?),
+                Err(why) => failed_entry(target, &why),
+            };
+            prs.push(entry);
+        }
+    }
+    if let Some(why) = stop.filter(|_| errors.is_empty()) {
+        errors.push(why);
+    }
+    prs.sort_by_key(|p| {
+        (
+            p["repo"].as_str().unwrap_or("").to_string(),
+            p["pr"].as_i64(),
+        )
+    });
+    let mut counts = Object::new();
+    for (k, _) in OUTCOMES {
+        let n = prs.iter().filter(|p| p["outcome"] == k).count();
+        counts.insert(k.into(), json!(n));
+    }
+    let asked_count = prs.iter().filter(|p| p["asked"] == true).count();
+    let failed = counts["error"].as_u64().unwrap_or(0) as usize;
+    let result = if failed == 0 {
+        "done"
+    } else if failed < asked_count {
+        "partial"
+    } else {
+        "failed"
+    };
+    let text = if result == "failed" {
+        errors
+            .first()
+            .cloned()
+            .unwrap_or_else(|| "GitHub returned none of the pull requests".into())
+    } else {
+        message(&counts)
+    };
+    let saved = json!({
+        "format": 1,
+        "started_at": fsx::iso(&started),
+        "ended_at": fsx::iso(&fsx::now()),
+        "result": result,
+        "message": text,
+        "asked": asked_count,
+        "calls": calls,
+        "counts": counts,
+        "rate_limit": if rate.is_null() { Value::Null } else { let mut r = rate; r["cost"] = json!(cost); r },
+        "errors": errors,
+        "prs": prs,
+    });
+    fsx::write_file(
+        &folder(state).join("last.json"),
+        &(fsx::pretty(&saved) + "\n"),
+        false,
+    )?;
+    Ok(saved)
+}
+
+/// whooper sync, the command: syncs with the config's [sync] and prints what it saved, failing with
+/// its message when every read failed.
+pub fn command(whooper: &crate::config::Whooper) -> Result<()> {
+    let settings = crate::config::read_sync(&whooper.values)?;
+    let saved = sync(&whooper.state, &settings)?;
+    println!("{}", fsx::pretty(&saved));
+    if saved["result"] == "failed" {
+        crate::fail!(
+            "whooper-sync: {}",
+            saved["message"].as_str().unwrap_or_default()
+        );
+    }
+    Ok(())
+}
+
+/// The line whooper-round and whooper-run log for a sync, such as "sync: 2 merged and skipped (1
+/// GitHub read)".
+pub fn log_line(saved: &Value) -> String {
+    let message = saved["message"].as_str().unwrap_or_default();
+    match saved["result"].as_str() {
+        Some("failed") => format!("sync failed: {message}"),
+        _ => format!(
+            "sync: {message} ({})",
+            fsx::plural(
+                saved["calls"].as_u64().unwrap_or(0) as usize,
+                "GitHub read",
+                "GitHub reads"
+            )
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn found(head: &str, commits: &[&str]) -> Found {
+        Found {
+            state: "open".into(),
+            head: head.into(),
+            commits: commits.iter().map(|c| c.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn new_commits_count_those_after_the_reviewed_head() {
+        assert_eq!(
+            new_commits(&found("c", &["a", "b", "c"]), Some("c")),
+            Some(0)
+        );
+        assert_eq!(
+            new_commits(&found("c", &["a", "b", "c"]), Some("a")),
+            Some(2)
+        );
+        // A force push dropped the reviewed head.
+        assert_eq!(new_commits(&found("z", &["x", "z"]), Some("a")), None);
+        assert_eq!(new_commits(&found("z", &["x", "z"]), None), None);
+    }
+
+    #[test]
+    fn the_query_quotes_each_repo_and_aliases_each_pr() {
+        let t = Target {
+            repo: "example-org/example-repo".into(),
+            pr: 12,
+            run: PathBuf::new(),
+            run_id: "r".into(),
+            head: None,
+        };
+        let q = query(&[&t, &t]);
+        assert!(q.contains(r#"p0: repository(owner: "example-org", name: "example-repo") { pullRequest(number: 12)"#), "{q}");
+        assert!(q.contains("p1: repository("));
+        assert!(q.contains("rateLimit { limit remaining resetAt cost }"));
+    }
+}
