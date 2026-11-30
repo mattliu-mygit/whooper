@@ -2,7 +2,8 @@
 //! closed the PR and whether it has new commits since the review, with a few batched GraphQL reads.
 //! It skips the review of a merged PR, and of a closed one when [sync] skip_closed is on, as
 //! whooper-skip does but with the reason in the mark, so Undo skip undoes it. It starts no review and
-//! posts nothing. It saves what it found in <state>/sync/last.json, which whooper-status reads.
+//! posts nothing. It saves what it found in <state>/sync/last.json, which whooper-status reads, with
+//! each PR's base and head branches, from which whooper-status finds the stacks among the lists' PRs.
 //!
 //! A sync holds an exclusive flock on <state>/sync while it runs, and whooper-select holds it too, so
 //! no two syncs run at once and a sync never marks a review while a round selects its work.
@@ -60,8 +61,9 @@ struct Target {
 }
 
 /// The newest run of each PR whose run.json names its repo, oldest PR number first within a repo,
-/// leaving out a PR whose newest run the user removed, as the lists do.
-fn targets(state: &Path) -> Vec<Target> {
+/// leaving out a PR whose newest run the user removed, as the lists do; and beside them each PR
+/// that has a run, by <owner>/<repo>#<pr>, those the user removed too.
+fn targets(state: &Path) -> (Vec<Target>, std::collections::HashSet<String>) {
     let mut seen = std::collections::HashSet::new();
     let mut found = vec![];
     for run in fsx::entries(&state.join("runs")).into_iter().rev() {
@@ -75,7 +77,7 @@ fn targets(state: &Path) -> Vec<Target> {
         let Some(repo) = str_of(&item, "repo").map(String::from) else {
             continue;
         };
-        if !seen.insert((repo.clone(), pr)) || run.join(REMOVED_BY_USER).exists() {
+        if !seen.insert(key(&repo, pr)) || run.join(REMOVED_BY_USER).exists() {
             continue;
         }
         found.push(Target {
@@ -87,7 +89,7 @@ fn targets(state: &Path) -> Vec<Target> {
         });
     }
     found.sort_by(|a, b| (&a.repo, a.pr).cmp(&(&b.repo, b.pr)));
-    found
+    (found, seen)
 }
 
 fn key(repo: &str, pr: i64) -> String {
@@ -125,6 +127,7 @@ fn known_merged(entry: Option<&Object>, target: &Target) -> bool {
 pub fn to_ask(state: &Path) -> usize {
     let previous = previous(state);
     targets(state)
+        .0
         .iter()
         .filter(|t| !known_merged(previous.get(&key(&t.repo, t.pr)), t))
         .count()
@@ -136,7 +139,7 @@ fn query(chunk: &[&Target]) -> String {
     for (i, target) in chunk.iter().enumerate() {
         let (owner, name) = target.repo.split_once('/').unwrap_or_default();
         text.push_str(&format!(
-            "  p{i}: repository(owner: {}, name: {}) {{ pullRequest(number: {}) {{ state headRefOid commits(last: {COMMITS}) {{ nodes {{ commit {{ oid }} }} }} }} }}\n",
+            "  p{i}: repository(owner: {}, name: {}) {{ pullRequest(number: {}) {{ state headRefOid baseRefName headRefName isCrossRepository commits(last: {COMMITS}) {{ nodes {{ commit {{ oid }} }} }} }} }}\n",
             json!(owner),
             json!(name),
             target.pr
@@ -175,11 +178,15 @@ fn read(query: &str) -> Result<Read> {
     Ok(Read::Failed { why, rate_limited })
 }
 
-/// What GitHub said of one PR: its state, head, and recent commits, oldest first.
+/// What GitHub said of one PR: its state, head, recent commits, oldest first, base and head
+/// branches, and whether its head branch is in a fork.
 struct Found {
     state: String,
     head: String,
     commits: Vec<String>,
+    base_ref: String,
+    head_ref: String,
+    fork: bool,
 }
 
 /// The PR under alias in a response, or why there is none, such as a repo the user cannot see.
@@ -202,6 +209,9 @@ fn found(answer: &Value, alias: &str) -> std::result::Result<Found, String> {
                 .flatten()
                 .filter_map(|n| n["commit"]["oid"].as_str().map(String::from))
                 .collect(),
+            base_ref: pr["baseRefName"].as_str().unwrap_or_default().to_string(),
+            head_ref: pr["headRefName"].as_str().unwrap_or_default().to_string(),
+            fork: pr["isCrossRepository"] == true,
         }),
         _ if !said.is_empty() => Err(said.join("; ")),
         _ => Err("GitHub returned no such pull request".into()),
@@ -319,7 +329,14 @@ pub fn sync(state: &Path, settings: &SyncSettings) -> Result<Value> {
     let started = fsx::now();
     let before = previous(state);
     let running = running_runs(state);
-    let all = targets(state);
+    let (all, with_runs) = targets(state);
+    // Each PR's branches, as this sync read them, else as an earlier one did, while the PR has a run:
+    // a merged PR a sync no longer asks about, one the user removed, and one whose read failed keep
+    // theirs, so Past reviews finds stacks too.
+    let mut branches: Object = last(state)
+        .and_then(|l| l.get("branches").and_then(Value::as_object).cloned())
+        .unwrap_or_default();
+    branches.retain(|k, _| with_runs.contains(k));
     let (carried, asking): (Vec<&Target>, Vec<&Target>) = all
         .iter()
         .partition(|t| known_merged(before.get(&key(&t.repo, t.pr)), t));
@@ -375,13 +392,20 @@ pub fn sync(state: &Path, settings: &SyncSettings) -> Result<Value> {
         }
         for (i, target) in chunk.iter().enumerate() {
             let entry = match found(&answer, &format!("p{i}")) {
-                Ok(found) => Value::Object(apply(
-                    target,
-                    &found,
-                    before.get(&key(&target.repo, target.pr)),
-                    settings,
-                    &running,
-                )?),
+                Ok(found) => Value::Object({
+                    branches.insert(
+                        key(&target.repo, target.pr),
+                        json!({"state": found.state, "base_ref": found.base_ref,
+                               "head_ref": found.head_ref, "fork": found.fork}),
+                    );
+                    apply(
+                        target,
+                        &found,
+                        before.get(&key(&target.repo, target.pr)),
+                        settings,
+                        &running,
+                    )?
+                }),
                 Err(why) => failed_entry(target, &why),
             };
             prs.push(entry);
@@ -430,6 +454,7 @@ pub fn sync(state: &Path, settings: &SyncSettings) -> Result<Value> {
         "rate_limit": if rate.is_null() { Value::Null } else { let mut r = rate; r["cost"] = json!(cost); r },
         "errors": errors,
         "prs": prs,
+        "branches": branches,
     });
     fsx::write_file(
         &folder(state).join("last.json"),
@@ -480,6 +505,9 @@ mod tests {
             state: "open".into(),
             head: head.into(),
             commits: commits.iter().map(|c| c.to_string()).collect(),
+            base_ref: String::new(),
+            head_ref: String::new(),
+            fork: false,
         }
     }
 

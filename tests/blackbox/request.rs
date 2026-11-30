@@ -388,6 +388,19 @@ fn queue_puts_each_chosen_pr_on_the_recheck_list_with_its_place_in_the_stack() {
         ),
         (json!(102), json!(2), json!(3))
     );
+    // Their place among the PRs the lists show, before any sync: 102, 103, and 104's skipped review,
+    // from the stack the request read, as the page groups them; 101 has no review in the lists.
+    assert_eq!(requests[0]["stack"]["position"], 1);
+    assert_eq!(requests[0]["stack"]["size"], 3);
+    assert_eq!(requests[0]["stack"]["id"], format!("{REPO}#102"));
+    let skipped = listed["reviews"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["pr"] == 104)
+        .unwrap();
+    assert_eq!(skipped["stack"]["position"], 3);
+    assert_eq!(skipped["stack"]["parent"], format!("{REPO}#103"));
 
     // A pick queues the reviewed one too: the user asked for it.
     let out = request(

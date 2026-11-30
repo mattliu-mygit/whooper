@@ -15,6 +15,7 @@ use crate::diff;
 use crate::fail;
 use crate::fsx::{self, Object, Result, local_time, read_object, str_of};
 use crate::lock;
+use crate::request::{Branches, Ref, list_stacks};
 use crate::submit;
 use crate::work::MAX_FAILURES;
 
@@ -384,6 +385,18 @@ struct RunFolder {
     repo: Option<String>,
 }
 
+/// A PR's branches from a sync's or a request's entry for it, which needs both branch names.
+fn branches_of(repo: &str, pr: i64, entry: &Value) -> Option<Branches> {
+    Some(Branches {
+        repo: repo.to_string(),
+        pr,
+        state: entry["state"].as_str()?.to_lowercase(),
+        fork: entry["fork"] == true,
+        base_ref: entry["base_ref"].as_str()?.to_string(),
+        head_ref: entry["head_ref"].as_str()?.to_string(),
+    })
+}
+
 /// The review run folders under runs/, newest first. Each run's repo is the one its run.json names. A
 /// run that stopped before it wrote run.json, as one interrupted while it fetched, takes the repo of
 /// the run of the same PR number nearest in time that names one, so it counts as one more run of that
@@ -440,6 +453,8 @@ struct Reader<'a> {
     requested: Requested,
     /// The last sync's entry for each PR it read.
     synced: HashMap<(String, i64), Object>,
+    /// Each PR's branches as the last sync saved them, which it keeps while the PR has a run.
+    branches: HashMap<(String, i64), Branches>,
     /// The round that runs now: None while none runs, Some(None) until its select chose its work,
     /// then the PRs it chose, which items/selected.jsonl lists.
     round_work: Option<Option<HashSet<(String, i64)>>>,
@@ -478,6 +493,18 @@ impl<'a> Reader<'a> {
             }
             synced.insert(key, entry.clone());
         }
+        let branches = last
+            .as_ref()
+            .and_then(|l| l.get("branches"))
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+            .filter_map(|(key, b)| {
+                let (repo, pr) = key.rsplit_once('#')?;
+                let pr = pr.parse().ok()?;
+                Some(((repo.to_string(), pr), branches_of(repo, pr, b)?))
+            })
+            .collect();
         let round_work = {
             let _held = lock::reading(state);
             lock::holder(&state.join("round.lock"), "whooper-round").map(|_| {
@@ -502,8 +529,66 @@ impl<'a> Reader<'a> {
             polled,
             requested,
             synced,
+            branches,
             round_work,
         })
+    }
+
+    /// Sets each listed PR's "stack" to its place in its stack among the PRs listed with it, as
+    /// request::list_stacks finds it, or null outside one. A PR's branches are those the last sync
+    /// saved, else those whooper request read: the stack in run.json of the PR's run beside it, or in
+    /// the recheck list's item a request queued.
+    fn set_stacks(&self, listed: &mut [(&mut Object, Option<&Path>)]) {
+        let key = |review: &Object| {
+            Some((
+                str_of(review, "repo")?.to_string(),
+                review.get("pr")?.as_i64()?,
+            ))
+        };
+        let wanted: HashSet<(String, i64)> = listed.iter().filter_map(|(r, _)| key(r)).collect();
+        let mut known: HashMap<(String, i64), Branches> = wanted
+            .iter()
+            .filter_map(|k| Some((k.clone(), self.branches.get(k)?.clone())))
+            .collect();
+        for (review, run) in listed.iter() {
+            let Some((repo, pr)) = key(review).filter(|k| !known.contains_key(k)) else {
+                continue;
+            };
+            let mut at = Object::new();
+            at.insert("repo".into(), json!(repo));
+            at.insert("pr".into(), json!(pr));
+            let items = [
+                run.and_then(|run| read_object(&run.join("run.json"))),
+                read_object(&crate::work::recheck_path(self.state, &at))
+                    .filter(|i| str_of(i, "source") == Some("request")),
+            ];
+            for entry in items
+                .iter()
+                .flatten()
+                .filter_map(|item| item.get("stack")?["prs"].as_array())
+                .flatten()
+            {
+                let (Some(repo), Some(pr)) = (entry["repo"].as_str(), entry["pr"].as_i64()) else {
+                    continue;
+                };
+                let k = (repo.to_string(), pr);
+                if wanted.contains(&k)
+                    && !known.contains_key(&k)
+                    && let Some(b) = branches_of(repo, pr, entry)
+                {
+                    known.insert(k, b);
+                }
+            }
+        }
+        let mut prs: Vec<Branches> = known.into_values().collect();
+        prs.sort_by(|a, b| (&a.repo, a.pr).cmp(&(&b.repo, b.pr)));
+        let places = list_stacks(&prs);
+        for (review, _) in listed.iter_mut() {
+            let place = key(review)
+                .and_then(|(repo, pr)| places.get(&Ref { repo, pr }).cloned())
+                .unwrap_or(Value::Null);
+            review.insert("stack".into(), place);
+        }
     }
 
     /// When whooper-rerun queued another review of the run's PR, in Unix seconds, while that review
@@ -586,11 +671,6 @@ impl<'a> Reader<'a> {
                 "head_sha": item["head_sha"],
                 "queued_at": written_at(&path).map(|at| local_time(at as i64)),
                 "runs_now": self.runs_now(repo, pr),
-                "stack": if item["stack"].is_object() {
-                    json!({"position": item["stack"]["position"], "size": item["stack"]["size"]})
-                } else {
-                    Value::Null
-                },
                 "stack_words": crate::request::stack_words(&item),
             }));
         }
@@ -754,7 +834,9 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// The review runs that started at or after since, newest first.
+/// The review runs that started at or after since, newest first. Each PR's newest run says where
+/// its PR sits in a stack among the other PRs' newest runs, those the user removed apart from the
+/// rest, as the page's two lists show them; an older run's stack is null.
 pub fn read_reviews(state: &Path, since: Timestamp) -> Result<Vec<Object>> {
     let runs: Vec<RunFolder> = run_folders(state)
         .into_iter()
@@ -762,10 +844,25 @@ pub fn read_reviews(state: &Path, since: Timestamp) -> Result<Vec<Object>> {
         .collect();
     let reader = Reader::new(state)?;
     let mut newer = HashSet::new();
-    Ok(runs
+    let mut reviews: Vec<(Object, bool)> = runs
         .iter()
-        .map(|run| reader.record(run, !newer.insert(pr_of(run))))
-        .collect())
+        .map(|run| {
+            let newest = newer.insert(pr_of(run));
+            let mut review = reader.record(run, !newest);
+            review.insert("stack".into(), Value::Null);
+            (review, newest)
+        })
+        .collect();
+    for removed in [false, true] {
+        let mut listed: Vec<(&mut Object, Option<&Path>)> = reviews
+            .iter_mut()
+            .zip(&runs)
+            .filter(|((r, newest), _)| *newest && (r["removed_by_user"] == true) == removed)
+            .map(|((r, _), run)| (r, Some(run.path.as_path())))
+            .collect();
+        reader.set_stacks(&mut listed);
+    }
+    Ok(reviews.into_iter().map(|(r, _)| r).collect())
 }
 
 /// The groups of status format 2 whose reviews wait on the user: those prompting-time-plugin.json
@@ -806,7 +903,7 @@ pub fn list_reviews(state: &Path, since: Option<Timestamp>) -> Result<Value> {
     let reader = Reader::new(state)?;
     let now = fsx::now();
     let mut newer = HashSet::new();
-    let mut listed = Vec::new();
+    let mut listed: Vec<(Object, &Path)> = Vec::new();
     for run in &runs {
         if !newer.insert(pr_of(run)) {
             continue;
@@ -819,13 +916,26 @@ pub fn list_reviews(state: &Path, since: Option<Timestamp>) -> Result<Value> {
             .is_some_and(|i| NEEDS_YOU.iter().any(|g| i["group"] == *g));
         if in_window || waits {
             review.insert("item".into(), item.unwrap_or(Value::Null));
-            listed.push(Value::Object(review));
+            listed.push((review, &run.path));
         }
     }
+    let mut requests: Vec<Object> = reader
+        .requests()
+        .into_iter()
+        .filter_map(|r| r.as_object().cloned())
+        .collect();
+    // The stacks of each list apart: Reviews, with the queued requests, and Past reviews.
+    let (mut current, mut past): (Vec<_>, Vec<_>) = listed
+        .iter_mut()
+        .map(|(review, run)| (review, Some(*run)))
+        .partition(|(review, _)| !review["item"].is_null());
+    current.extend(requests.iter_mut().map(|r| (r, None)));
+    reader.set_stacks(&mut current);
+    reader.set_stacks(&mut past);
     Ok(json!({
         "since": since.map(|s| local_time(s.as_second())),
-        "reviews": listed,
-        "requests": reader.requests(),
+        "reviews": listed.into_iter().map(|(r, _)| r).collect::<Vec<_>>(),
+        "requests": requests,
     }))
 }
 
@@ -1320,7 +1430,7 @@ pub fn read_status(state: &Path) -> Result<Value> {
         },
         "last_round": last_round,
         "sync": {
-            "last": crate::sync::last(state).map(|mut l| { l.remove("prs"); Value::Object(l) }),
+            "last": crate::sync::last(state).map(|mut l| { l.remove("prs"); l.remove("branches"); Value::Object(l) }),
             "to_ask": crate::sync::to_ask(state),
         },
         "blocked": read_blocked(&reviews),

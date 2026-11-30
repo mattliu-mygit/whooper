@@ -592,8 +592,9 @@ retry keeps them.
 Until the review starts, whooper-reviews lists a queued PR that has no review in the lists, never
 reviewed or with its newest review removed, under `requests`: `repo`, `pr`, `title`, `author`, `additions`,
 `deletions`, and `changed_files` (the PR's size as GitHub gave it to the request, null for a request
-queued by an older Whooper), `url`, `head_sha`, `queued_at`, `runs_now`, `stack` (`position` and `size`), and `stack_words`, such as `2 of 4
-in stack`. A queued PR that has a review shows on that review's row instead, as a rerun does, with
+queued by an older Whooper), `url`, `head_sha`, `queued_at`, `runs_now`, `stack` (see [Stacks in the
+lists](#stacks-in-the-lists)), and `stack_words`, such as `2 of 4 in stack`, its place in the stack
+the request read. A queued PR that has a review shows on that review's row instead, as a rerun does, with
 `rerun_requested` true, and its line says `Queued · next round · 2 of 4 in stack` or `Queued · runs
 now`. Prompting Time runs it as the manifest's `request` action.
 
@@ -628,19 +629,35 @@ exits 1 with the reason; `message`, such as `82 merged and skipped, 2 closed, 1 
 GitHub's GraphQL limit after the last read, with the points the sync cost; `errors`; and `prs`, one
 entry per PR with its `state`, `head_sha`, `reviewed_head`, `new_commits`, `outcome`
 (`skipped_merged`, `skipped_closed`, `merged` or `closed` when it left the review alone,
-`reopened`, `new_commits`, `open`, `error`, or `not_asked`), and `error`. A sync stops before its
-next read when the rate limit has fewer than 100 points left, and lists the PRs it did not read as
-errors.
+`reopened`, `new_commits`, `open`, `error`, or `not_asked`), and `error`; and `branches`, each PR's
+`state`, `base_ref`, `head_ref`, and `fork` (its head branch is in a fork), by `owner/repo#123`, as
+this sync read them, else as an earlier sync did, while the PR has a run, so a removed PR and one no
+longer asked about keep theirs. A sync stops before its next read when the rate limit has fewer than
+100 points left, and lists the PRs it did not read as errors.
 
 Every round starts with a sync, and `bin/whooper run` also syncs every `[sync] interval_minutes`
 (15 by default; 0 turns these off) after the last sync or round started, also outside the
 `[schedule]` hours and while paused, since a sync posts nothing. A sync that fails logs a line and
 the round or loop goes on. A sync holds the flock on `<state>/sync` while it runs, and whooper-select
 holds it too, so two syncs never run at once, and a sync never skips a review while a round selects
-its work. whooper-status gives `sync`: `last`, what the last sync saved without its `prs`, or null,
+its work. whooper-status gives `sync`: `last`, what the last sync saved without its `prs` and
+`branches`, or null,
 and `to_ask`, how many PRs a sync would ask about now. Each review also has `skip_reason`, the word a
 sync wrote in its skip, or null, and `pr_state`, the PR's state as the last sync read it, or null.
 Prompting Time runs it as the manifest's `sync` action.
+
+### Stacks in the lists
+
+whooper-reviews and whooper-status give each PR's newest review `stack`, and each queued request
+too: where the PR sits in a stack of two or more of the PRs listed with it, or null. A stack is found
+as whooper request finds one by branch: a PR's parent is the open PR whose head branch is its base
+branch, leaving out PRs whose head is in a fork. `stack` is `id`, the bottom PR's `owner/repo#123`;
+`position` and `size`, bottom first; `parent` and `children`, as `owner/repo#123`; and
+`bottom_base_ref`, the branch the bottom PR merges into, such as `main`. The branches are those the
+last sync saved, else, for a PR it has none for, those in the stack a request read for the review or
+the queued request. The stacks are of each list apart: Reviews' reviews with the queued requests, and
+Past reviews' removed ones; a PR the list leaves out, as one never reviewed, splits its stack there.
+The page shows each stack as one block, in the section of its most urgent PR.
 
 ## Act on several reviews
 
