@@ -8,7 +8,8 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "check:webkit": "node scripts/check-webkit.mjs"
   },
   "dependencies": {
     "@prompting-time/ui": "0.1.0",
@@ -22,6 +23,7 @@
     "@testing-library/jest-dom": "6.10.0",
     "@vitest/coverage-v8": "4.1.11",
     "jsdom": "30.0.1",
+    "playwright": "1.65.1",
     "typescript": "5.9.3",
     "vite": "8.2.2",
     "vitest": "4.1.11"

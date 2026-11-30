@@ -2,6 +2,7 @@ import { createMemo, createSignal, Errored, For, Show, untrack } from "solid-js"
 import { Button, Diff, type DiffLineAnnotation } from "@prompting-time/ui";
 import type { JSX } from "@solidjs/web";
 import { DraftThread } from "./DraftThread";
+import { highlighterProblem } from "./highlighter";
 import { readPatch, showsLine, type PatchFile } from "./patch";
 import { createDecision, SubmitRefusal } from "./decision";
 import type { Finding, Review } from "./protocol";
@@ -162,26 +163,40 @@ function FileCard(props: { store: PageStore; file: PatchFile; findings: Finding[
         </div>
       </Show>
       {/* A diff that fails to draw says why, in place of a blank card; an uncaught error in Solid 2.0 would also stop every update in the page. */}
-      <Errored fallback={(error) => <DiffProblem problem={`${props.file.path} could not be drawn (${errorText(error())})`} patch={props.patch} />}>
-        <Diff
-          file={props.file.diff}
-          layout={props.layout}
-          annotations={annotations()}
-          annotationKey={(annotation) => annotation.metadata}
-          renderAnnotation={(annotation) => <DraftThread store={props.store} findingId={untrack(annotation).metadata} />}
-        />
-      </Errored>
+      {/* Pierre draws nothing, and throws nothing, when its highlighter can't load. */}
+      <Show when={highlighterProblem()} fallback={
+        <Errored fallback={(error) => <DiffProblem problem={`${props.file.path} could not be drawn (${errorText(error())})`} patch={props.patch} />}>
+          <Diff
+            file={props.file.diff}
+            layout={props.layout}
+            annotations={annotations()}
+            annotationKey={(annotation) => annotation.metadata}
+            renderAnnotation={(annotation) => <DraftThread store={props.store} findingId={untrack(annotation).metadata} />}
+          />
+        </Errored>
+      }>
+        {(problem) => <DiffProblem problem={problem()} patch={props.patch} reload />}
+      </Show>
     </article>
   );
 }
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-/** Says why the diff can't show the patch, or part of it, and shows the patch as Whooper saved it, in place of a blank diff. */
-function DiffProblem(props: { problem: string; patch: string }) {
+/**
+ * Says why the diff can't show the patch, or part of it, and shows the patch as Whooper saved it, in place of a blank diff.
+ * With `reload`, for a page whose files changed since it opened, it offers to load the page again.
+ */
+function DiffProblem(props: { problem: string; patch: string; reload?: boolean }) {
   return (
     <section class="w-card w-diff-problem" role="alert" aria-label="Couldn't show the diff">
       <p class="w-error">Couldn't show the diff: {props.problem}.</p>
+      {/* Prompting Time opens the review again when the page loads again. */}
+      <Show when={props.reload}>
+        <p>
+          <Button onClick={() => location.reload()}>Reload the page</Button>
+        </p>
+      </Show>
       <Show when={props.patch.trim() !== ""} fallback={<p class="w-hint">The patch is empty.</p>}>
         <p class="w-hint">The patch as Whooper saved it:</p>
         <pre class="w-log w-raw-patch" tabindex="0" aria-label="The raw patch">

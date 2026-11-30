@@ -682,7 +682,13 @@ npm ci          # exact versions from package-lock.json, as the registry stood o
 npm test        # the page's tests, against the fake host in page/src/fakeHost.ts
 npm run dev     # http://localhost:5175/dev/ shows the page in a sandboxed iframe with the fake host
 npm run build   # page/dist, which the repo does not track
+npm run check:webkit  # the built page in WebKit as Prompting Time shows it; needs `npx playwright install webkit` once
 ```
+
+`check:webkit` serves the page with Prompting Time's page policy to an iframe sandboxed to scripts
+only, and checks that its diff still draws after the page's files change on disk while it is open,
+as when Whooper is rebuilt, and that a page that loaded while they changed says so and offers to
+reload. Run it after changing the page's build or how it draws diffs.
 
 The fake host runs the page's calls on invented reviews and settings in `page/src/fixtures.ts` the
 way Whooper's commands would, keeping saved settings in memory, and reaches no Whooper, GitHub, or
