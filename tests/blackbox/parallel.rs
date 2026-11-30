@@ -82,7 +82,7 @@ fn fake_prs(w: &Whooper, prs: &[i64], parallel: usize, review: &str) -> String {
     }
     fs::write(w.fakes.join("requested"), urls).unwrap();
     fs::write(w.fakes.join("head"), format!("{head}\n")).unwrap();
-    w.fake("gh", "case \"$*\" in\n  \"search prs user-review-requested:sam-example --owner sample-org\"*) cat \"${0%/*}/requested\" ;;\n  \"search prs \"*) ;;\n  \"api graphql \"*) for arg; do case \"$arg\" in url=https://github.com/*) cat \"${0%/*}/$(echo \"${arg#url=https://github.com/}\" | tr / -).json\"; exit ;; esac; done; exit 1 ;;\n  \"api repos/sample-org/plain-repo/pulls/\"*) cat \"${0%/*}/head\" ;;\n  *) exit 1 ;;\nesac");
+    w.fake("gh", &format!("case \"$*\" in\n  \"search prs user-review-requested:sam-example --owner sample-org\"*) cat \"${{0%/*}}/requested\" ;;\n  \"search prs \"*) ;;\n{GH_PULL_REQUESTS}  \"api repos/sample-org/plain-repo/pulls/\"*) cat \"${{0%/*}}/head\" ;;\n  *) exit 1 ;;\nesac"));
     fs::write(w.fakes.join("dump.json"), r#"{"messages": []}"#).unwrap();
     w.fake("slackdump", "while [ $# -gt 1 ]; do [ \"$1\" = -o ] && out=\"$2\"; shift; done\nmkdir -p \"$out\" && cp \"${0%/*}/dump.json\" \"$out/$1.json\"");
     fs::write(

@@ -513,3 +513,19 @@ pub fn pr(number: i64, requested: &[&str], reviews: Vec<Value>) -> Value {
            "reviews": {"totalCount": reviews.len(), "nodes": reviews},
            "reviewThreads": {"totalCount": 0, "nodes": []}})
 }
+
+/// The case of a fake gh's script that answers gh::pull_requests' query: each URL it asks about, an
+/// argument u<i>=https://github.com/<owner>/<repo>/pull/<n>, is the PR saved beside the fake as
+/// <owner>-<repo>-pull-<n>.json, and one without a file fails alone, with an error for its alias, as
+/// GitHub answers a lookup it refuses. A query that asks about no URL, such as a review's, fails. Each
+/// call adds a line to pr-queries, so a test can count them.
+pub const GH_PULL_REQUESTS: &str = r#"  "api graphql "*u0=*)
+    echo call >> "${0%/*}/pr-queries"
+    out='' errs='' code=0
+    for arg; do case "$arg" in u[0-9]*=https://github.com/*)
+      i="${arg%%=*}"; i="${i#u}"; file="${arg#*=https://github.com/}"; file="${0%/*}/${file//\//-}.json"
+      if [ -f "$file" ]; then out="$out${out:+,}\"p$i\":$(< "$file")"
+      else out="$out${out:+,}\"p$i\":null"; errs="$errs${errs:+,}{\"path\":[\"p$i\"],\"message\":\"Could not resolve to a PullRequest\"}"; code=1; fi ;;
+    esac; done
+    printf '{"data":{%s}%s}\n' "$out" "${errs:+,\"errors\":[$errs]}"; exit $code ;;
+"#;

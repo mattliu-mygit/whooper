@@ -1256,7 +1256,9 @@ adding to `rounds.jsonl`, whooper-draft changing `drafts.json`, and whooper-sele
 the recheck list while the commands above write to it.
 
 - `poll/github.json`: whooper-fetch's latest output, one entry per PR as `queries/pr.graphql`
-  returns it.
+  returns it. whooper-fetch and whooper-poll look PRs up 25 to a gh call, so a fetch of the 20 PRs
+  on a recheck list starts gh twice: once for the search and once for the lookups. GitHub can fail
+  one lookup in a call alone, and then only that PR's lookup fails.
 - `poll/recheck-prs.json`: each PR on the recheck list that whooper-fetch's latest searches did not
   find, as `queries/pr.graphql` returns it, which says whether GitHub has merged or closed it. A PR
   whose lookup failed is left out, with a line on whooper-fetch's error output, and stays listed.
