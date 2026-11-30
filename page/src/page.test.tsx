@@ -373,6 +373,24 @@ describe("Whooper's page with the fake host", () => {
     expect(host.calls("retry")).toEqual([[failed]]);
   });
 
+  it("shows a failed setup script's last lines and where its whole log is", async () => {
+    const failed = "20310727T005510Z-109";
+    const log = "/state/runs/20310727T005510Z-109/setup.log";
+    renderWithFakeHost({
+      openOnReady: `/reviews/${failed}`,
+      shown: {
+        [failed]: {
+          failure: `/config/setup.sh failed: exit status 1\n\nThe last lines of ${log}, which holds all it printed:\n{"msg":"server failed","error":"invalid database TLS mode \\"\\""}\nexit status 1\n`,
+          failure_log: log,
+          cause: { id: "setup_failed", summary: "The repo's setup script failed", scope: "all" },
+        },
+      },
+    });
+    expect(await screen.findByRole("heading", { name: "Review failed" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Why it failed")).toHaveTextContent('invalid database TLS mode \\"\\"');
+    expect(screen.getByText(log)).toBeInTheDocument();
+  });
+
   it("links a review that waits to the cause that stops every review, and the cause back to it", async () => {
     const waits = "20310727T013000Z-115";
     renderWithFakeHost({ openOnReady: `/reviews/${waits}` });

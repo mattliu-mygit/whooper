@@ -162,10 +162,18 @@ pub fn ask(
 
 /// The files of a review's record an ask may read, each with what it holds, in the order the prompt
 /// lists them.
-const ASK_RECORD: [(&str, &str); 17] = [
+const ASK_RECORD: [(&str, &str); 19] = [
     (
         "failure.txt",
         "the reason whooper-review gave for stopping the review before it finished",
+    ),
+    (
+        "setup.log",
+        "everything the repo's setup script printed before the review started, its stdout first",
+    ),
+    (
+        "teardown.log",
+        "everything the repo's teardown script printed after the review ended, its stdout first",
     ),
     (
         "log.md",

@@ -301,6 +301,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       drafts: r.findings ? structuredClone(draftsOf(runId)) : null,
       diff: r.patch,
       failure: r.failure,
+      failure_log: null,
       asks: structuredClone(r.asks),
       submitted: submitted.has(runId) ? { status: "posted" } : null,
       cause: r.cause,

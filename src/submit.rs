@@ -94,7 +94,11 @@ pub fn read_drafts(run: &Path) -> Result<Value> {
 pub fn run_concerns(run: &Path, result: &Value) -> Vec<String> {
     let mut concerns = Vec::new();
     if let Some(text) = fsx::read_text(&run.join("failure.txt")) {
-        concerns.push(format!("the review failed: {}", text.trim()));
+        // Its first line is the reason; any lines after it are the output of the step that failed.
+        concerns.push(format!(
+            "the review failed: {}",
+            text.trim().lines().next().unwrap_or_default()
+        ));
     }
     let approval = &result["approval"];
     if result["status"] == "skipped" {

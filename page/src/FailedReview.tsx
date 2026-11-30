@@ -87,6 +87,13 @@ export function FailedReview(props: { store: PageStore; shown: Shown }) {
             </pre>
           )}
         </Show>
+        <Show when={props.shown.failure_log}>
+          {(log) => (
+            <p class="w-hint">
+              Everything it printed: <code>{log()}</code>
+            </p>
+          )}
+        </Show>
         <div class="w-thread-actions">
           <Button disabled={asking()} onClick={() => setAsking(true)}>
             Ask why
