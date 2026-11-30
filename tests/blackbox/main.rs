@@ -14,6 +14,7 @@ mod fetch;
 mod gaps;
 mod locks;
 mod not_reviewed;
+mod parallel;
 mod request;
 mod rerun;
 mod retries;

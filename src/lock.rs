@@ -2,7 +2,8 @@
 //! folder holding the process ID of the command that holds it. mkdir is atomic, so of two commands
 //! started at once only one gets the lock. A lock whose process is gone, or now runs another program,
 //! is stale, and the next command takes it over. Commands hold an exclusive flock on <state>/locks
-//! while they make a lock or take one over, so no command reads a lock another is still making.
+//! while they make a lock or take one over, so no command reads a lock another is still making. Slots
+//! (wait_slot) let a few commands at a time do a step, such as reviews running language servers.
 
 use std::fs;
 use std::os::fd::AsRawFd;
@@ -153,9 +154,28 @@ pub fn wait_exclusive(folder: &Path) -> fsx::Result<Flock> {
     }
 }
 
+/// Waits for one of count slots named name, each an exclusive flock on the file <state>/locks/<name>.<n>,
+/// looking again every 50 ms, so a stop ends the wait; the slot goes when the value or the process
+/// does, so a review killed while it holds one leaves none taken.
+pub fn wait_slot(state: &Path, name: &str, count: usize) -> fsx::Result<Flock> {
+    let locks = state.join("locks");
+    fs::create_dir_all(&locks)?;
+    loop {
+        for n in 0..count {
+            let path = locks.join(format!("{name}.{n}"));
+            let file = fs::File::options().create(true).append(true).open(&path)?;
+            if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+                return Ok(Flock(file));
+            }
+        }
+        crate::proc::check()?;
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::names;
+    use super::*;
 
     #[test]
     fn a_command_line_names_a_command_only_as_whole_words() {
@@ -177,5 +197,21 @@ mod tests {
         }
         assert!(names("/x/bin/whooper run", "whooper-run"));
         assert!(!names("/x/bin/whooper round", "whooper-run"));
+    }
+
+    #[test]
+    fn a_slot_waits_while_every_one_is_taken() {
+        let state = tempfile::tempdir().unwrap();
+        let first = wait_slot(state.path(), "steps", 2).unwrap();
+        let _second = wait_slot(state.path(), "steps", 2).unwrap();
+        let (sender, taken) = std::sync::mpsc::channel();
+        let folder = state.path().to_path_buf();
+        std::thread::spawn(move || {
+            let slot = wait_slot(&folder, "steps", 2);
+            let _ = sender.send(slot.is_ok());
+        });
+        assert!(taken.recv_timeout(Duration::from_millis(300)).is_err());
+        drop(first);
+        assert_eq!(taken.recv_timeout(Duration::from_secs(5)), Ok(true));
     }
 }

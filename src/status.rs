@@ -1282,9 +1282,16 @@ fn status_v2(status: &Object, now: &Zoned) -> Object {
     let agent = if !blocked.is_null() {
         json!({"words": format!("Can't review · {}", blocked["summary"].as_str().unwrap_or_default()), "dot": "error"})
     } else if round["running"] == true {
-        let words = match round["reviewing"].as_str() {
-            Some(pr) => format!("Reviewing {pr}"),
-            None => "Polling now".into(),
+        let prs: Vec<&str> = round["reviewing"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        let words = match prs[..] {
+            [] => "Polling now".into(),
+            [pr] => format!("Reviewing {pr}"),
+            _ => format!("Reviewing {} PRs", prs.len()),
         };
         json!({"words": words, "dot": "running"})
     } else if status["paused"] == true {
@@ -1426,7 +1433,7 @@ pub fn read_status(state: &Path) -> Result<Value> {
         "round": {
             "running": current.is_some(),
             "started_at": record.as_ref().and_then(|r| local(&r["started_at"])),
-            "reviewing": record.as_ref().map(|r| r["reviewing"].clone()),
+            "reviewing": reviewing_now(record.as_ref()),
         },
         "last_round": last_round,
         "sync": {
@@ -1450,6 +1457,16 @@ pub fn read_status(state: &Path) -> Result<Value> {
     let v2 = status_v2(&status, &now);
     status.extend(v2);
     Ok(Value::Object(status))
+}
+
+/// The PRs the running round reviews now, from its round.json: a list, which a round from before
+/// rounds ran reviews at once kept as one PR or null.
+fn reviewing_now(record: Option<&Value>) -> Value {
+    match record.map(|r| &r["reviewing"]) {
+        Some(Value::Array(prs)) => json!(prs),
+        Some(Value::String(pr)) => json!([pr]),
+        _ => json!([]),
+    }
 }
 
 /// Adds entry, a round that ended or one whooper-run skipped, to rounds.jsonl, the history
@@ -1818,7 +1835,7 @@ mod tests {
     }
 
     fn v2(reviews: Vec<Value>, fields: Value) -> Object {
-        let mut status = json!({"blocked": null, "last_round": null, "round": {"running": false, "reviewing": null},
+        let mut status = json!({"blocked": null, "last_round": null, "round": {"running": false, "reviewing": []},
             "paused": false, "next_round": null, "reviews": reviews});
         for (k, v) in fields.as_object().unwrap() {
             status[k] = v.clone();
@@ -2117,16 +2134,20 @@ mod tests {
                 json!({"words": "Paused", "dot": "idle"}),
             ),
             (
-                json!({"round": {"running": true, "reviewing": null}}),
+                json!({"round": {"running": true, "reviewing": []}}),
                 json!({"words": "Polling now", "dot": "running"}),
             ),
             (
-                json!({"round": {"running": true, "reviewing": "example-org/example-repo#12"}, "paused": true}),
+                json!({"round": {"running": true, "reviewing": ["example-org/example-repo#12"]}, "paused": true}),
                 json!({"words": "Reviewing example-org/example-repo#12", "dot": "running"}),
             ),
             (
+                json!({"round": {"running": true, "reviewing": ["example-org/example-repo#12", "example-org/example-repo#13", "sample-org/plain-repo#4"]}}),
+                json!({"words": "Reviewing 3 PRs", "dot": "running"}),
+            ),
+            (
                 json!({"blocked": with_fields(cause("docker_unavailable"), json!({"since": today, "waiting": 2})),
-                    "round": {"running": true, "reviewing": null}}),
+                    "round": {"running": true, "reviewing": []}}),
                 json!({"words": "Can't review · Docker isn't running", "dot": "error"}),
             ),
         ] {

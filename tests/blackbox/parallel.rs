@@ -1,0 +1,442 @@
+//! Black-box tests of a round that runs reviews at once ([review] parallel): how many run together and
+//! in which order they start, a stop of every one, within Prompting Time's bounds, and what a stopped
+//! round reports, a setup script that fails at a cause that stops
+//! every review, and the clone's fetches and checkouts, which the reviews take turns at.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use crate::common::*;
+use serde_json::{Value, json};
+
+/// A round or run started in a process group of its own, which a TERM and then a SIGKILL to the group
+/// stop when the test ends, even after a failed assertion.
+struct Started(Child);
+
+impl Drop for Started {
+    fn drop(&mut self) {
+        if self.0.try_wait().unwrap().is_none() {
+            unsafe { libc::killpg(self.0.id() as i32, libc::SIGTERM) };
+            ends(&mut self.0, 8);
+        }
+        unsafe { libc::killpg(self.0.id() as i32, libc::SIGKILL) };
+        let _ = self.0.wait();
+    }
+}
+
+fn start(w: &Whooper, args: &[&str], log: &Path) -> Started {
+    use std::os::unix::process::CommandExt;
+    let out = fs::File::create(log).unwrap();
+    Started(
+        w.command(args)
+            .process_group(0)
+            .stdout(out.try_clone().unwrap())
+            .stderr(out)
+            .spawn()
+            .unwrap(),
+    )
+}
+
+/// Waits up to seconds for child to end and returns its exit code, or None.
+fn ends(child: &mut Child, seconds: u64) -> Option<i32> {
+    let deadline = Instant::now() + Duration::from_secs(seconds);
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            return status.code();
+        }
+        if Instant::now() > deadline {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Makes PRs prs of sample-org/plain-repo, all at the head of the PR pull_request makes, and has gh
+/// list them as review requests in that order, slackdump an ask channel with no posts, and claude
+/// run review, lines of sh, in each review run, which starts in its head worktree and has
+/// WHOOPER_RUN_ID, then answer with findings; a poll run finds no asks. Returns the head. The round
+/// runs parallel reviews at once.
+fn fake_prs(w: &Whooper, prs: &[i64], parallel: usize, review: &str) -> String {
+    let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
+    let head = read_json(&item)["head_sha"].as_str().unwrap().to_string();
+    w.set_config(
+        "timeout_minutes = 45\n",
+        &format!("timeout_minutes = 45\nparallel = {parallel}\n"),
+    );
+    let mut urls = String::new();
+    for &number in prs {
+        let mut p = pr(number, &[LOGIN], vec![]);
+        let url = format!("https://github.com/sample-org/plain-repo/pull/{number}");
+        p["url"] = json!(url);
+        p["repository"]["nameWithOwner"] = json!("sample-org/plain-repo");
+        p["headRefOid"] = json!(head);
+        fs::write(
+            w.fakes
+                .join(format!("sample-org-plain-repo-pull-{number}.json")),
+            p.to_string(),
+        )
+        .unwrap();
+        urls += &format!("{url}\n");
+    }
+    fs::write(w.fakes.join("requested"), urls).unwrap();
+    fs::write(w.fakes.join("head"), format!("{head}\n")).unwrap();
+    w.fake("gh", "case \"$*\" in\n  \"search prs user-review-requested:sam-example --owner sample-org\"*) cat \"${0%/*}/requested\" ;;\n  \"search prs \"*) ;;\n  \"api graphql \"*) for arg; do case \"$arg\" in url=https://github.com/*) cat \"${0%/*}/$(echo \"${arg#url=https://github.com/}\" | tr / -).json\"; exit ;; esac; done; exit 1 ;;\n  \"api repos/sample-org/plain-repo/pulls/\"*) cat \"${0%/*}/head\" ;;\n  *) exit 1 ;;\nesac");
+    fs::write(w.fakes.join("dump.json"), r#"{"messages": []}"#).unwrap();
+    w.fake("slackdump", "while [ $# -gt 1 ]; do [ \"$1\" = -o ] && out=\"$2\"; shift; done\nmkdir -p \"$out\" && cp \"${0%/*}/dump.json\" \"$out/$1.json\"");
+    fs::write(
+        w.fakes.join("answer.json"),
+        json!({"type": "result", "subtype": "success", "structured_output": {"asks": [], "not_asks": []}})
+            .to_string(),
+    )
+    .unwrap();
+    let result = json!({"type": "result", "subtype": "success", "total_cost_usd": 0, "duration_ms": 0,
+        "num_turns": 1, "structured_output": {"status": "reviewed", "skip_reason": "", "findings": [],
+        "approval": {"verdict": "approve_once_ci_passes", "reason": "Read the diff."}}});
+    fs::write(w.fakes.join("result.json"), result.to_string()).unwrap();
+    w.fake(
+        "claude",
+        &format!(
+            "case \"$PWD\" in\n  */head)\n{review}\n  cat \"${{0%/*}}/result.json\" ;;\n  *) cat \"${{0%/*}}/answer.json\" ;;\nesac"
+        ),
+    );
+    head
+}
+
+/// A review run's lines of sh that count the review runs running as it starts, in <folder>/counts,
+/// add its run ID to <folder>/order, and run for seconds.
+fn counted(folder: &Path, seconds: f64) -> String {
+    let d = folder.display();
+    format!(
+        "mkdir -p '{d}/running'\ntouch \"{d}/running/$WHOOPER_RUN_ID\"\nls '{d}/running' | wc -l | tr -d ' ' >> '{d}/counts'\necho \"$WHOOPER_RUN_ID\" >> '{d}/order'\nsleep {seconds}\nrm \"{d}/running/$WHOOPER_RUN_ID\""
+    )
+}
+
+fn lines(path: &Path) -> Vec<String> {
+    fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .map(String::from)
+        .collect()
+}
+
+/// The PRs whose reviews the round's log says it started, in order.
+fn started_reviews(log: &str) -> Vec<String> {
+    log.lines()
+        .filter_map(|l| l.strip_prefix("--- review "))
+        .map(|l| l.split(' ').next().unwrap().to_string())
+        .collect()
+}
+
+/// The PRs of items/selected.jsonl, in the order select chose them.
+fn selected(w: &Whooper) -> Vec<String> {
+    lines(&w.state.join("items/selected.jsonl"))
+        .iter()
+        .map(|l| {
+            let item: Value = serde_json::from_str(l).unwrap();
+            format!("{}#{}", item["repo"].as_str().unwrap(), item["pr"])
+        })
+        .collect()
+}
+
+/// Each review in last-round.json as (PR, outcome), sorted, since reviews run at once end in any order.
+fn outcomes(w: &Whooper) -> Vec<(String, String)> {
+    let last = read_json(&w.state.join("last-round.json"));
+    let mut all: Vec<(String, String)> = last["reviews"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            (
+                r["pr"].as_str().unwrap().to_string(),
+                r["outcome"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    all.sort();
+    all
+}
+
+fn pid_in(path: &Path) -> i32 {
+    fs::read_to_string(path).unwrap().trim().parse().unwrap()
+}
+
+#[test]
+fn a_round_runs_parallel_reviews_at_once_in_the_order_it_chose_them_and_no_more() {
+    let w = Whooper::new();
+    let agents = w.root().join("agents");
+    let prs = [12, 13, 14, 15];
+    let head = fake_prs(&w, &prs, 2, &counted(&agents, 4.0));
+    let log = w.root().join("log");
+    let mut round = start(&w, &["round"], &log);
+    // While two run, the round lists both, and each has its row in Reviewing.
+    let rows = |status: &Value| {
+        status["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|i| i["detail"].as_str().unwrap().contains("reviewing since "))
+            .count()
+    };
+    let mut two = Value::Null;
+    wait_for("two reviews to run", || {
+        let status = w.status();
+        let running =
+            status["round"]["reviewing"].as_array().map_or(0, Vec::len) == 2 && rows(&status) == 2;
+        if running {
+            two = status;
+        }
+        running || round.0.try_wait().unwrap().is_some()
+    });
+    assert_eq!(two["agent"]["words"], "Reviewing 2 PRs", "{two}");
+    assert_eq!(
+        ends(&mut round.0, 60),
+        Some(0),
+        "{}",
+        fs::read_to_string(&log).unwrap()
+    );
+    let text = fs::read_to_string(&log).unwrap();
+    assert_eq!(started_reviews(&text), selected(&w), "{text}");
+    assert_eq!(selected(&w).len(), 4);
+    let counts: Vec<usize> = lines(&agents.join("counts"))
+        .iter()
+        .map(|c| c.parse().unwrap())
+        .collect();
+    assert_eq!(counts.len(), 4, "{text}");
+    assert_eq!(counts.iter().max(), Some(&2), "{counts:?} {text}");
+    let expected: Vec<(String, String)> = prs
+        .iter()
+        .map(|n| (format!("sample-org/plain-repo#{n}"), "reviewed".to_string()))
+        .collect();
+    assert_eq!(outcomes(&w), expected);
+    let last = read_json(&w.state.join("last-round.json"));
+    assert_eq!(
+        (&last["result"], &last["selected"]),
+        (&json!("done"), &json!(4))
+    );
+    // Each PR's record says done, with no failure, and each review sent its notice.
+    for n in prs {
+        let record = read_json(&w.state.join(format!(
+            "prs/sample-org-plain-repo-{n}/{head}.first_review.json"
+        )));
+        assert_eq!(
+            (&record["status"], &record["failures"]),
+            (&json!("done"), &json!(0))
+        );
+    }
+    let notices = fs::read_to_string(w.root().join("notifications.log")).unwrap();
+    assert_eq!(
+        notices
+            .matches("Whooper reviewed sample-org/plain-repo#")
+            .count(),
+        4
+    );
+    // Each review's error output comes out whole, its lines marked with its PR.
+    assert!(text.contains("[sample-org/plain-repo#15] "), "{text}");
+    assert!(!w.state.join("round.lock").exists());
+}
+
+#[test]
+fn a_stop_of_whooper_run_ends_every_review_its_round_runs_before_prompting_times_sigkill() {
+    // Each review run ignores TERM, so each review's stop takes the 4 seconds of a SIGKILL; the stops run
+    // side by side, so the run still ends within Prompting Time's 5 seconds.
+    let w = Whooper::new();
+    let pids = w.root().join("pids");
+    fs::create_dir_all(&pids).unwrap();
+    let prs = [12, 13, 14];
+    fake_prs(
+        &w,
+        &prs,
+        3,
+        &format!(
+            "echo $$ > '{}/'\"$WHOOPER_RUN_ID\"\ntrap '' TERM\nexec sleep 600",
+            pids.display()
+        ),
+    );
+    let log = w.root().join("log");
+    let mut run = start(&w, &["run"], &log);
+    wait_for("three review runs to start", || {
+        fs::read_dir(&pids).unwrap().count() == 3 || run.0.try_wait().unwrap().is_some()
+    });
+    let mut started: Vec<(String, i32)> =
+        vec![("round".into(), pid_in(&w.state.join("round.lock/pid")))];
+    for n in prs {
+        started.push((
+            format!("review of #{n}"),
+            pid_in(&w.state.join(format!("locks/sample-org-plain-repo-{n}/pid"))),
+        ));
+    }
+    for entry in fs::read_dir(&pids).unwrap() {
+        let path = entry.unwrap().path();
+        started.push((format!("run {}", path.display()), pid_in(&path)));
+    }
+    assert_eq!(
+        read_json(&w.state.join("round.lock/round.json"))["reviewing"]
+            .as_array()
+            .map(Vec::len),
+        Some(3)
+    );
+    let stopped = Instant::now();
+    unsafe { libc::killpg(run.0.id() as i32, libc::SIGTERM) };
+    let exited = ends(&mut run.0, 5);
+    let took = stopped.elapsed();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let left = loop {
+        let left: Vec<&str> = started
+            .iter()
+            .filter(|(_, p)| alive(*p))
+            .map(|(n, _)| n.as_str())
+            .collect();
+        if left.is_empty() || Instant::now() > deadline {
+            break left.into_iter().map(String::from).collect::<Vec<_>>();
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    for (_, pid) in &started {
+        unsafe {
+            libc::kill(-pid, libc::SIGKILL);
+            libc::kill(*pid, libc::SIGKILL);
+        }
+    }
+    assert_eq!(
+        (exited, left),
+        (Some(130), vec![]),
+        "after {took:?}: {}",
+        fs::read_to_string(&log).unwrap()
+    );
+}
+
+#[test]
+fn a_stopped_round_reports_every_review_it_ran_as_interrupted() {
+    let w = Whooper::new();
+    let pids = w.root().join("pids");
+    fs::create_dir_all(&pids).unwrap();
+    let prs = [12, 13, 14];
+    fake_prs(
+        &w,
+        &prs,
+        3,
+        &format!(
+            "echo $$ > '{}/'\"$WHOOPER_RUN_ID\"\nexec sleep 600",
+            pids.display()
+        ),
+    );
+    let log = w.root().join("log");
+    let mut round = start(&w, &["round"], &log);
+    wait_for("three review runs to start", || {
+        fs::read_dir(&pids).unwrap().count() == 3 || round.0.try_wait().unwrap().is_some()
+    });
+    unsafe { libc::killpg(round.0.id() as i32, libc::SIGTERM) };
+    assert_eq!(
+        ends(&mut round.0, 10),
+        Some(130),
+        "{}",
+        fs::read_to_string(&log).unwrap()
+    );
+    let interrupted: Vec<(String, String)> = prs
+        .iter()
+        .map(|n| {
+            (
+                format!("sample-org/plain-repo#{n}"),
+                "interrupted".to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(outcomes(&w), interrupted);
+    assert_eq!(
+        read_json(&w.state.join("last-round.json"))["result"],
+        "interrupted"
+    );
+    assert!(!w.state.join("round.lock").exists());
+    for entry in fs::read_dir(&pids).unwrap() {
+        assert!(ends_within(pid_in(&entry.unwrap().path()), 5));
+    }
+}
+
+#[test]
+fn a_setup_script_that_fails_for_every_review_starts_no_more_reviews_and_lets_running_ones_end() {
+    let w = Whooper::new();
+    let agents = w.root().join("agents");
+    let prs = [12, 13, 14];
+    fake_prs(&w, &prs, 2, &counted(&agents, 3.0));
+    w.set_config(
+        "[repos.\"sample-org/plain-repo\"]\n",
+        "[repos.\"sample-org/plain-repo\"]\nsetup = \"setup.sh\"\n",
+    );
+    script(
+        &w.config.parent().unwrap().join("setup.sh"),
+        "case \"$WHOOPER_RUN_ID\" in\n  *-12) echo 'Cannot connect to the Docker daemon' >&2; exit 1 ;;\nesac\necho 'Nothing to set up.'",
+    );
+    let out = w.run(&["round"]);
+    let text =
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{text}");
+    assert_eq!(
+        outcomes(&w),
+        vec![
+            ("sample-org/plain-repo#12".to_string(), "failed".to_string()),
+            (
+                "sample-org/plain-repo#13".to_string(),
+                "reviewed".to_string()
+            ),
+            (
+                "sample-org/plain-repo#14".to_string(),
+                "waiting".to_string()
+            ),
+        ],
+        "{text}"
+    );
+    // Only #13's review run ran: #12 stopped at its setup, and #14 never started.
+    let order = lines(&agents.join("order"));
+    assert_eq!(order.len(), 1, "{order:?}");
+    assert!(order[0].ends_with("-13"), "{order:?}");
+    assert!(
+        w.state
+            .join("rechecks/sample-org-plain-repo-14.json")
+            .exists()
+    );
+    let history = fs::read_to_string(w.state.join("rounds.jsonl")).unwrap();
+    assert!(
+        history.contains("Docker isn't running, so 1 review(s) wait for the next round"),
+        "{history}"
+    );
+}
+
+#[test]
+fn reviews_running_at_once_take_turns_at_the_clones_fetches_and_checkouts() {
+    // A git on PATH before the real one runs each fetch, worktree add, and worktree remove for 0.3
+    // seconds inside a folder only one may hold, and notes any that finds it held.
+    let w = Whooper::new();
+    let agents = w.root().join("agents");
+    let prs = [12, 13, 14];
+    fake_prs(&w, &prs, 3, &counted(&agents, 0.5));
+    let real = Command::new("/bin/sh")
+        .args(["-c", "command -v git"])
+        .stderr(Stdio::null())
+        .output()
+        .unwrap();
+    let real = PathBuf::from(String::from_utf8_lossy(&real.stdout).trim());
+    let calls = w.root().join("git");
+    fs::create_dir_all(&calls).unwrap();
+    w.fake(
+        "git",
+        &format!(
+            "case \" $* \" in\n  *\" fetch \"*|*\" worktree add \"*|*\" worktree remove \"*)\n    if mkdir '{c}/inside' 2>/dev/null; then\n      echo \"$*\" >> '{c}/calls'; sleep 0.3; '{r}' \"$@\"; code=$?; rmdir '{c}/inside'; exit $code\n    fi\n    echo \"$*\" >> '{c}/overlaps'; sleep 0.3; exec '{r}' \"$@\" ;;\n  *) exec '{r}' \"$@\" ;;\nesac",
+            c = calls.display(),
+            r = real.display()
+        ),
+    );
+    let out = w.run(&["round"]);
+    let text =
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{text}");
+    assert_eq!(
+        outcomes(&w).iter().filter(|(_, o)| o == "reviewed").count(),
+        3,
+        "{text}"
+    );
+    assert_eq!(lines(&calls.join("overlaps")), Vec::<String>::new());
+    // A fetch, two checkouts, and two removals a review.
+    assert_eq!(lines(&calls.join("calls")).len(), 15, "{text}");
+}

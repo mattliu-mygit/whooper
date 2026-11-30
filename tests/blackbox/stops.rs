@@ -514,7 +514,7 @@ fn a_round_stopped_during_a_review_reports_that_review_as_interrupted() {
     let running = status["round"].clone();
     assert_eq!(
         (&running["running"], &running["reviewing"]),
-        (&json!(true), &json!("sample-org/plain-repo#12")),
+        (&json!(true), &json!(["sample-org/plain-repo#12"])),
         "{status}"
     );
     unsafe { libc::killpg(run.id() as i32, libc::SIGTERM) };
@@ -573,7 +573,7 @@ fn skipping_a_review_a_round_runs_stops_it_quietly_and_holds_back_its_pr_until_u
     );
     let out = fs::read_to_string(&log).unwrap();
     assert!(
-        out.contains("review stopped: skipped by the user\n"),
+        out.contains("review of sample-org/plain-repo#12 stopped: skipped by the user\n"),
         "{out}"
     );
     assert!(!w.root().join("notifications.log").exists());

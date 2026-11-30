@@ -15,15 +15,18 @@ const optionLabel = (option: string) => option.charAt(0).toUpperCase() + option.
 
 /**
  * When saved settings take effect, from what changed. Nothing restarts: whooper-run reads [schedule]
- * each time it sets the next round, and whooper-poll, whooper-review, and whooper-ask read the config
- * as each starts, so a run that already started keeps the old settings.
+ * each time it sets the next round, and whooper-round, whooper-poll, whooper-review, and whooper-ask
+ * read the config as each starts, so a run that already started keeps the old settings.
  */
 export function appliesWhen(changes: Settings, nextRound: string | null): string {
   const parts: string[] = [];
   if (changes.schedule)
     parts.push(nextRound ? `The round already set for ${roundTime(nextRound)} still starts then; the new schedule times the rounds after it.` : "The new schedule times the next round whooper-run sets.");
-  if (changes.poll || changes.jobs || changes.agents || changes.review)
+  const review = (changes.review ?? {}) as Record<string, unknown>;
+  const { parallel, ...reviewRest } = review;
+  if (changes.poll || changes.jobs || changes.agents || Object.keys(reviewRest).length > 0)
     parts.push("Each poll and review that starts from now on uses the new settings; one already running keeps the old ones.");
+  if (parallel !== undefined) parts.push(`The next round runs up to ${parallel} reviews at once; a round already running keeps its number.`);
   if (changes.ask) parts.push("The next question you ask uses the new time limit.");
   return ["Saved.", ...parts].join(" ");
 }
