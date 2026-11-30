@@ -270,8 +270,23 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         head_sha: pr.head_sha,
         queued_at: "2031-07-27T15:41:00-07:00",
         runs_now: false,
-        stack: { position: pr.stack.position, size: pr.stack.size },
+        stack: null,
         stack_words: pr.stack.size > 1 ? `${pr.stack.position} of ${pr.stack.size} in stack` : null,
+      });
+    }
+    // As whooper-reviews finds them, the queued PRs of one request that link by branch are a stack
+    // among the list's PRs; the fake takes those it queues now, bottom first, as one.
+    const chain = prs.filter((pr) => pr.queued);
+    if (chain.length > 1) {
+      chain.forEach((pr, i) => {
+        requested.get(ref(pr))!.stack = {
+          id: ref(chain[0]),
+          position: i + 1,
+          size: chain.length,
+          parent: i === 0 ? null : ref(chain[i - 1]),
+          children: i === chain.length - 1 ? [] : [ref(chain[i + 1])],
+          bottom_base_ref: chain[0].base_ref,
+        };
       });
     }
     if (queue) changed(prs.filter((pr) => pr.queued).map((pr) => `rechecks/${pr.repo.replace("/", "-")}-${pr.pr}.json`));

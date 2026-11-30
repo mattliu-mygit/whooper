@@ -832,6 +832,81 @@ ul {
   font-size: var(--s-size-sm);
 }
 
+/* A stack's block among a section's rows: a header like a row's, with its checkbox, its size and the
+   branch it merges into, which folds it, then how many are in each status while folded, and its ⋯
+   menu; then its rows, bottom first, indented behind a thin line so they read as one stack. */
+.w-stack {
+  display: grid;
+  gap: var(--s-space-4);
+}
+
+.w-stack-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s-space-8);
+  border-radius: var(--s-radius-sm);
+}
+
+.w-stack-head:hover,
+.w-stack-head:focus-within {
+  background: var(--s-surface);
+}
+
+.w-stack-head[data-selected] {
+  background: var(--s-surface);
+  box-shadow: inset 2px 0 0 var(--s-border-interactive);
+}
+
+.w-stack-fold {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--s-space-8);
+  min-inline-size: 0;
+  min-block-size: var(--s-control-height-sm);
+  padding: var(--s-space-8) var(--s-space-12);
+  border: 0;
+  background: none;
+  color: var(--s-text);
+  font-size: var(--s-size-sm);
+  text-align: start;
+  cursor: pointer;
+}
+
+.w-stack-fold svg {
+  flex: none;
+  inline-size: var(--s-space-12);
+  block-size: var(--s-space-12);
+  color: var(--s-text-secondary);
+}
+
+.w-stack-title {
+  flex: none;
+  font-weight: var(--s-weight-medium);
+}
+
+.w-stack-counts {
+  min-inline-size: 0;
+  overflow: hidden;
+  color: var(--s-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.w-stack-rows {
+  margin-inline-start: var(--s-space-16);
+  padding-inline-start: var(--s-space-4);
+  border-inline-start: var(--s-border-thin) var(--s-border-style) var(--s-border);
+}
+
+/* Under a section's rows: how many of the reviews it counts show in a stack under another section. */
+.w-elsewhere {
+  margin: 0;
+  padding-inline-start: var(--s-space-12);
+  color: var(--s-text-muted);
+  font-size: var(--s-size-sm);
+}
+
 /* Every row an action fits shows its checkbox. A row no action fits keeps its disabled checkbox's
    place, hidden, so its title lines up with the others'. */
 .w-row-check {
@@ -923,6 +998,7 @@ ul {
 }
 
 .w-row .pt-icon-button,
+.w-stack-head .pt-icon-button,
 .w-section-head .pt-icon-button {
   margin-inline-end: var(--s-space-8);
   border-color: transparent;
