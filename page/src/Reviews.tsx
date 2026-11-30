@@ -14,7 +14,7 @@ import {
 import manifest from "../../prompting-time-plugin.json";
 import type { Dot, ListedReview, StatusItem, StatusReview } from "./protocol";
 import type { Outcome, PageStore, Span } from "./store";
-import { createFeedback, FeedbackLine } from "./feedback";
+import { createFeedback, FeedbackLine, LineView } from "./feedback";
 import { TabHeader } from "./TabHeader";
 import { plural, shortDate } from "./text";
 
@@ -53,16 +53,24 @@ const spanOf = (span: Span) => SPANS.find((s) => s.value === span)!;
 const FIRST_ROWS = 10;
 const MORE_ROWS = 50;
 
-/** What one list keeps while a review is open, so Back finds it as it was: the row j and k selected,
- * the sections folded, and how many rows each section shows, which a new search or span starts over
- * at FIRST_ROWS. */
+/** What one list keeps while a review is open, so Back, or an approval's return, finds it as it was:
+ * the row j and k selected, the rows checked, the sections folded, how many rows each section shows,
+ * which a new search or span starts over at FIRST_ROWS, and how far the list was scrolled. */
 function createListView() {
   const [selected, setSelected] = createSignal<string | null>(null);
+  const [checked, setChecked] = createSignal<ReadonlySet<string>>(new Set());
+  let scrolled = 0;
   const [folded, setFolded] = createSignal<ReadonlySet<string>>(new Set());
   const [limits, setLimits] = createSignal<Readonly<Record<string, number>>>({});
   return {
     selected,
     setSelected,
+    checked,
+    setChecked,
+    scrolled: () => scrolled,
+    setScrolled: (top: number) => {
+      scrolled = top;
+    },
     folded: (section: string) => folded().has(section),
     setFolded: (section: string, fold: boolean) => {
       const next = new Set(folded());
@@ -562,6 +570,10 @@ function leftWords(action: RowAction, left: Row[]): string {
  * action control waits, then what it did, with Undo for a skip or a removal, and why any of it failed. The line and those stay in view while the list
  * scrolls, so they show wherever in the list the action ran.
  *
+ * The line also says what the last approval is doing and did, which the store keeps across the
+ * review it came from, until the list's own next action. The list opens scrolled where it was; after
+ * an approval's return the focus is on the row after the approved one, or before it for the last.
+ *
  * j and k select the next and previous row shown, across the sections, from the first or the last
  * and around, and move the focus to it, as they step through the walkthrough's places; Enter opens
  * it, also once the focus left the rows for the page itself, as after Back to the list. Not while
@@ -590,7 +602,7 @@ function RowList(props: { store: PageStore; sections: Section[]; view: ListView;
   const shown = createMemo(() => sections().flatMap(shownIn));
   const selectable = (row: Row) => row.menu.length > 0;
 
-  const [checked, setChecked] = createSignal<ReadonlySet<string>>(new Set());
+  const { checked, setChecked } = view;
   // The row last checked or unchecked, where a Shift-click's range starts.
   let anchor: string | null = null;
   const checkedRows = createMemo(() => sections().flatMap((section) => section.rows.filter((row) => checked().has(row.id))));
@@ -637,6 +649,29 @@ function RowList(props: { store: PageStore; sections: Section[]; view: ListView;
     anchor = null;
   }
 
+  // The list opens scrolled where it was, and after an approval's return, with the focus on the row
+  // after the approved one's, or before it for the last, so the keyboard carries on down the list.
+  let top: HTMLDivElement | undefined;
+  onSettled(() => {
+    const scroller = top?.closest<HTMLElement>(".w-tab-body");
+    if (!scroller) return;
+    scroller.scrollTop = view.scrolled();
+    const keep = () => view.setScrolled(scroller.scrollTop);
+    scroller.addEventListener("scroll", keep, { passive: true });
+    return () => scroller.removeEventListener("scroll", keep);
+  });
+  onSettled(() => {
+    const from = store.takeReturned();
+    if (from === null) return;
+    const rows = untrack(shown);
+    const at = rows.findIndex((row) => row.id === from);
+    const next = at < 0 ? rows.find((row) => row.id === untrack(view.selected)) : (rows[at + 1] ?? rows[at - 1]);
+    if (!next) return;
+    view.setSelected(next.id);
+    const button = buttonOf(next.id);
+    button?.focus({ preventScroll: true });
+    button?.scrollIntoView?.({ block: "nearest" });
+  });
   onSettled(() => {
     const keys = (event: KeyboardEvent) => {
       if (event.defaultPrevented || typing(event) || event.altKey) return;
@@ -698,6 +733,8 @@ function RowList(props: { store: PageStore; sections: Section[]; view: ListView;
   async function apply(rows: Row[], action: RowAction, left: Row[] = []) {
     if (store.heldNow() || feedback.busy()) return;
     const { command, flags, done, undo, pending, row } = ACTIONS[action];
+    // The list's own action takes its line from an approval's word.
+    store.clearNotice();
     setActing({ ids: new Set(rows.map((r) => r.id)), words: row });
     // The selection when the action was pressed: a row checked while the call and the lists' read
     // after it run stays checked.
@@ -777,7 +814,7 @@ function RowList(props: { store: PageStore; sections: Section[]; view: ListView;
 
   return (
     <>
-      <div class="w-list-top">
+      <div class="w-list-top" ref={(element: HTMLDivElement) => (top = element)}>
         <Show when={checkedRows().length > 0} fallback={<div class="w-list-line">{props.summary}</div>}>
           <div class="w-list-line w-bulk" role="region" aria-label="Selected reviews">
             <span class="w-bulk-count">{selectedWords()}</span>
@@ -792,6 +829,7 @@ function RowList(props: { store: PageStore; sections: Section[]; view: ListView;
             <Button onClick={clear}>Clear</Button>
           </div>
         </Show>
+        <LineView line={props.store.state.notice} held={busy()} />
         <FeedbackLine feedback={feedback} held={busy()} />
       </div>
       <Show when={sections().length > 0} fallback={<p class="w-empty">{props.empty}</p>}>

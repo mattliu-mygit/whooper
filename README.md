@@ -670,6 +670,12 @@ message saves with whooper-draft when its box loses focus, and Submit review sav
 Prompting Time's confirmation shows it: an approval with no comments may say only `lgtm`, and a
 comment review with no comments posts its message alone. A comment review with neither can't be
 submitted, and the decision bar says why: "Add a comment or a message to submit a comment review".
+An approval, from either bar or Approve anyway, goes back to the list as soon as you confirm it and
+whooper-submit claims it, as Back to the list does: the list keeps its scroll, folds, span, and
+checked rows, the focus goes to the row after the approved one, and the list's line says "Posting
+approval for example-org/widgets#4187…", then "Approved example-org/widgets#4187." or "Failed:" in red and why. An
+approval refused or cancelled before then stays on the review with the reason there. A comment
+review stays on the review, which says what Whooper posted.
 The header's Views menu turns
 each extra view off or on: how the changed code connects, changes no test would catch, and example
 inputs before and after each show a summary where its question comes up and open in full in the

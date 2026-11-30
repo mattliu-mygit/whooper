@@ -35,6 +35,10 @@ export interface FakeHostOptions {
    * --print wrote, and returns whether the user confirmed. Without it every submit is cancelled. A
    * request whooper-submit --print refuses never reaches it. */
   confirmSubmit?: (text: string) => boolean | Promise<boolean>;
+  /** GitHub's answer to a confirmed submit, after whooper-submit claimed submit.json, saying posting,
+   * which the page hears of as a changed file: resolves once it posted, or rejects with why posting
+   * failed, after which the claim is gone as whooper-submit deletes it; without it, it posts at once. */
+  post?: (runId: string) => Promise<void> | void;
   /** The route the host opens once the page is ready, as when the user opened a row in Prompting Time. */
   openOnReady?: string;
   /** Top-level fields of what show-review prints, by run ID, that replace the fixture's, as a test's
@@ -198,6 +202,8 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
   /** The asks the page saved, by run, which show-review lists after the record's own. */
   const asks = new Map<string, Ask[]>();
   const submitted = new Map<string, string>();
+  /** The runs whose submit claimed submit.json and posts. */
+  const posting = new Set<string>();
   // The reviews the status starts with marked as skipped or removed stay so until the page undoes it.
   const start = { ...fixtures.status(), ...options.status }.reviews;
   const skipped = new Set(start.filter((review) => review.skipped_by_user).map((review) => review.run_id));
@@ -328,7 +334,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       failure: r.failure,
       failure_log: null,
       asks: structuredClone(r.asks),
-      submitted: submitted.has(runId) ? { status: "posted" } : null,
+      submitted: submitted.has(runId) ? { status: "posted" } : posting.has(runId) ? { status: "posting" } : null,
       cause: r.cause,
       head_sha: r.head_sha,
       skipped_by_user: skipped.has(runId),
@@ -396,7 +402,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
    * flag that allows it, of an approval of a run that is not safe to approve (exit 11) or of an
    * @-mention (exit 12), which it checks in that order. */
   function submitRequest(runId: string, flags: string[]): { text: string } | { refused: 11 | 12 | 14; stderr: string } {
-    if (submitted.has(runId)) throw new Error(`whooper-submit: ${runId} was already submitted; see its submit.json`);
+    if (submitted.has(runId) || posting.has(runId)) throw new Error(`whooper-submit: ${runId} was already submitted; see its submit.json`);
     const { repo, pr } = record(runId, "whooper-submit");
     const findings = findingsOf(runId, "whooper-submit");
     const choices = draftsOf(runId);
@@ -530,6 +536,21 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         }
         if (!(await options.confirmSubmit?.(preview.text))) throw new CallError("Nothing ran: the confirmation was cancelled.", { stage: "cancelled" });
         const { repo, pr } = record(runId);
+        // whooper-submit claims submit.json before it posts, which Prompting Time's watch reports
+        // while it posts.
+        posting.add(runId);
+        changed([`runs/${runId}/submit.json`]);
+        try {
+          await options.post?.(runId);
+        } catch (e) {
+          posting.delete(runId);
+          changed([`runs/${runId}/submit.json`]);
+          throw new CallError(`whooper-submit: posting failed; unless GitHub answered with an error, check the PR before submitting again:\n${(e as Error).message}`, {
+            stage: "run",
+            exit_code: 1,
+          });
+        }
+        posting.delete(runId);
         const printed = `posted the review: https://github.com/${repo}/pull/${pr}#pullrequestreview-1`;
         submitted.set(runId, printed);
         changed([`runs/${runId}/submit.json`]);

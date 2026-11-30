@@ -48,7 +48,8 @@ export type Decision = ReturnType<typeof createDecision>;
  * offer: how many comments go out, Comment or Approve, which whooper-draft saves at once, the review's
  * message, which it saves when the box loses focus, and Submit review, which Prompting Time confirms
  * first. After a refusal the page knows, `refusal` says why, and names the button that sends the
- * review again with the flag that lets it through, if one does.
+ * review again with the flag that lets it through, if one does. An approval goes back to the list
+ * once the user confirmed it (store.submit), so only its refusals and failures before then show here.
  */
 export function createDecision(store: PageStore) {
   const drafts = () => store.state.review!.drafts;

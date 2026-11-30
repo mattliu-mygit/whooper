@@ -29,6 +29,8 @@ const confirmed = (confirmSubmit: Mock) => {
   const shown = confirmSubmit.mock.calls[0][0] as string;
   return JSON.parse(shown.slice(shown.indexOf("{")));
 };
+/** What the list says once the retry review's approval posted. */
+const APPROVED = "Approved example-org/widgets#131.";
 const NOTHING_TO_SUBMIT = "Add a comment or a message to submit a comment review";
 const OUTSIDE_THE_CHANGE = "Some included comments sit on lines outside this PR's change. Leave them out or make the point in the review's message.";
 
@@ -327,11 +329,15 @@ describe("a review's walkthrough", () => {
     expect(bar).toHaveTextContent("1 draft comment, 1 included");
     expect(within(bar).getByRole("radio", { name: "Approve" })).toBeChecked();
     fireEvent.click(await enabled(() => within(bar).getByRole("button", { name: "Submit review" })));
-    expect(await screen.findByText(/Submitted\. Whooper says: posted the review/)).toBeInTheDocument();
+    // An approval goes back to the list, which says what it did.
+    expect(await screen.findByText(APPROVED)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Back to the list" })).not.toBeInTheDocument();
     expect(confirmSubmit).toHaveBeenCalledOnce();
     expect(host.calls("submit")).toEqual([[RUN]]);
-    expect(screen.queryByRole("group", { name: "Your decision" })).not.toBeInTheDocument();
-    // The card's changes are disabled, and it says why.
+    // Opened again, it offers no decision, and the card's changes are disabled, and it says why.
+    host.open(`/reviews/${RUN}`);
+    await walkthrough();
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Decide…" })).not.toBeInTheDocument());
     await waitFor(async () => expect(within(await draftCard("retry.rs:7")).getByRole("button", { name: "Leave out" })).toBeDisabled());
     const card = await draftCard("retry.rs:7");
     expect(within(card).getByRole("button", { name: "Edit" })).toHaveAccessibleDescription("The review was submitted, so its drafts no longer change.");
@@ -353,7 +359,7 @@ describe("a review's walkthrough", () => {
     expect(bar).toHaveTextContent("the review approves, and the run is not safe to approve");
     expect(confirmSubmit).not.toHaveBeenCalled();
     fireEvent.click(await enabled(() => anyway));
-    expect(await screen.findByText(/Submitted\. Whooper says:/)).toBeInTheDocument();
+    expect(await screen.findByText(APPROVED)).toBeInTheDocument();
     expect(host.calls("submit")).toEqual([[RUN], [RUN, "--approve-anyway"]]);
   }, 30_000);
 
@@ -371,7 +377,7 @@ describe("a review's walkthrough", () => {
     // Submit review saves what the box holds first, even when its blur did not.
     fireEvent.input(message, { target: { value: "lgtm" } });
     fireEvent.click(await enabled(() => within(bar).getByRole("button", { name: "Submit review" })));
-    expect(await screen.findByText(/Submitted\. Whooper says: posted the review/)).toBeInTheDocument();
+    expect(await screen.findByText(APPROVED)).toBeInTheDocument();
     expect(host.calls("draft").filter((args) => args.length > 1)).toEqual([[RUN, "message", "lgtm"]]);
     // The confirmation showed the message.
     const request = confirmed(confirmSubmit);
