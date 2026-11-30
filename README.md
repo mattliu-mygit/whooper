@@ -480,13 +480,28 @@ process ID now belongs to a program other than whooper-review, does not count, s
 that way can be asked about. whooper-status, whooper-submit, whooper-rerun, whooper-remove, and
 whooper-skip tell a review that is still running the same way.
 
-whooper-ask saves each answer in the run directory as `asks/<n>.json`, numbered in order from 1:
-`id`, its number, `thread`, the number of the ask that started its conversation (its own for a new
-one), `question`, `finding` (its ID or null), `quote` and `from` (or null), `answer`, `agent`, `started_at` and `ended_at` in UTC, and
+whooper-ask saves each ask in the run directory as `asks/<n>.json`, numbered in order from 1. It
+writes the record before the agent starts, with `status` `asking` and `pid`, its own process ID,
+and rewrites it when the run ends: `answered` with `answer`, or `failed` with `error`, why. So an ask
+whose page the user leaves, by opening another review, reloading the page, or opening another of
+Prompting Time's plugins, keeps running and saves its answer, since Prompting Time runs the command
+apart from the page. Each record holds `id`, its number, `thread`, the number of the ask that started
+its conversation (its own for a new one), `question`, `finding` (its ID or null), `quote` and `from`
+(or null), `agent`, `started_at`, and once it ends `ended_at`, both in UTC, and for an answer
 `transcript`, the transcript's path. `asks/<n>.prompt.md` is the run's prompt. A run that passes
 `[ask] timeout_minutes` (10 by default) is stopped with everything it started, or kept from starting
-when the limit passes before it starts, and, like a run that fails, saves no answer; its number is
-not used again.
+when the limit passes before it starts, and, like a run that fails, saves `failed`; its number is
+not used again. An ask stopped by a signal, as when Prompting Time quits, or killed, leaves its
+record `asking`; whooper show reports such a record as `interrupted` once its `pid` no longer names a
+live whooper ask, or a day after it started, whatever the process. An ask's prompt names only the
+earlier asks that have their answer, and a follow-up carries only those.
+
+`bin/whooper ask <run-id> --retry <n> [--json]` asks an interrupted or failed ask again in place: it
+rewrites `asks/<n>.json` as `asking`, with the same number, thread, question, quote, and finding,
+and a prompt that carries the conversation's answered asks before it, then saves the answer or the
+failure there. It refuses an ask still being answered or one that has its answer. The page's Ask
+panel shows an interrupted ask as "Interrupted: the answer didn't finish." in red, and a failed one
+as "Failed:" and why, each with Retry, which runs this.
 
 ## Rerun a review
 
@@ -800,7 +815,11 @@ review; then the review's diff with Whooper's findings as draft comments under t
 in review, Edit, Discard, and one bar that submits the review. Each card says whether its comment is
 included and, when Whooper left it out, why: "left out: line isn't in the PR's diff". The submit bar
 and the walkthrough's decision bar count both, as "1 included · 2 left out". To ask about a comment,
-select its text: the Ask panel quotes it with the comment's file and line. When the diff can't
+select its text: the Ask panel quotes it with the comment's file and line. A question you leave
+keeps running, and coming back to the review shows it: the Ask panel opens on the conversation whose
+newest question has no answer, with "Asking…" (and "still working" once it has run 10 seconds) until
+the answer comes, or "Interrupted: the answer didn't finish." in red, or "Failed:" and why, with
+Retry, which asks the same question again in place. When the diff can't
 show the saved patch, or part of it, it says `Couldn't show the diff:` and why, such as which file's
 lines it could not read, above the patch as Whooper saved it, in place of a blank diff. When whooper-submit
 refuses the submit because the run is not safe to approve (exit 11) or the review @-mentions someone
@@ -1298,7 +1317,7 @@ the recheck list while the commands above write to it.
   `submit-request.json` is the exact request whooper-submit last showed with `--print` or set out
   to post, and its SHA-256 is the fingerprint `--print` prints. `submit.json` is the review it
   posted: the request and GitHub's `response`, with `status` `posted`, or `posting` while gh posts.
-  `asks/` holds whooper-ask's answers, `<n>.json`, each beside its run's `<n>.prompt.md`,
+  `asks/` holds whooper-ask's asks and answers, `<n>.json`, each beside its run's `<n>.prompt.md`,
   transcript, and `<n>.stderr.log`, and for Devin `<n>.devin-config.json`.
   `skipped-by-user` is the empty file whooper-skip leaves when you skip the review, and
   `removed-by-user` the one whooper-remove leaves when you remove it. `rebased.json` and

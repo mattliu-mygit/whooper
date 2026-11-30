@@ -729,3 +729,320 @@ fn ask_refuses_a_follow_up_or_quote_it_cannot_place() {
     }
     assert!(!a.run.join("asks/3.json").exists());
 }
+
+/// A claude that answers only once the test creates fakes/go, as a slow ask, and writes its process ID
+/// to fakes/claude.pid; it gives up after 15 seconds.
+fn slow_claude(a: &Ask) {
+    a.w.fake(
+        "claude",
+        r#"fakes="${0%/*}"
+echo $$ > "$fakes/claude.pid"
+i=0
+while [ ! -e "$fakes/go" ] && [ $i -lt 300 ]; do sleep 0.05; i=$((i+1)); done
+answer=$(cat "$fakes/answer")
+printf '{"type": "result", "subtype": "success", "result": "%s"}\n' "$answer""#,
+    );
+}
+
+impl Ask {
+    /// whooper ask with args, started in the background.
+    fn start(&self, args: &[&str]) -> std::process::Child {
+        let mut all = vec!["ask"];
+        all.extend(args);
+        self.w
+            .command(&all)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap()
+    }
+
+    /// Ask n's record once whooper ask wrote it.
+    fn record_when_written(&self, n: u64) -> Value {
+        let path = self.run.join(format!("asks/{n}.json"));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !path.exists() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "no {}",
+                path.display()
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        read_json(&path)
+    }
+
+    /// The asks whooper show lists.
+    fn shown(&self) -> Vec<Value> {
+        let shown: Value = serde_json::from_str(&self.w.ok(&["show", RUN_ID])).unwrap();
+        shown["asks"].as_array().unwrap().clone()
+    }
+
+    /// Stops the slow claude a killed ask left running.
+    fn stop_claude(&self) {
+        if let Ok(pid) = fs::read_to_string(self.w.fakes.join("claude.pid")) {
+            let _ = std::process::Command::new("kill").arg(pid.trim()).status();
+        }
+    }
+}
+
+#[test]
+fn the_record_says_asking_before_the_agent_answers_and_the_answer_rewrites_it() {
+    let a = Ask::new();
+    slow_claude(&a);
+    let child = a.start(&[
+        RUN_ID,
+        QUESTION,
+        "--quote",
+        "a zero-width space",
+        "--from",
+        "README.md:3",
+        "--json",
+    ]);
+    let asking = a.record_when_written(1);
+    assert_eq!(
+        asking,
+        json!({"id": 1, "thread": 1, "question": QUESTION, "quote": "a zero-width space",
+               "from": "README.md:3", "finding": null, "agent": "claude", "status": "asking",
+               "pid": child.id(), "started_at": asking["started_at"]})
+    );
+    assert!(asking["started_at"].as_str().unwrap().ends_with('Z'));
+    assert_eq!(a.shown()[0]["status"], "asking");
+    fs::write(a.w.fakes.join("go"), "").unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out).2);
+    let saved = read_json(&a.run.join("asks/1.json"));
+    assert_eq!(saved, serde_json::from_str::<Value>(&text(&out).1).unwrap());
+    assert_eq!(
+        (&saved["status"], &saved["answer"], &saved["pid"]),
+        (
+            &json!("answered"),
+            &json!("They hide a change from the reader."),
+            &Value::Null
+        )
+    );
+    assert_eq!(
+        (&saved["started_at"], &saved["quote"]),
+        (&asking["started_at"], &asking["quote"])
+    );
+    assert!(saved["ended_at"].is_string() && saved["transcript"].is_string());
+    assert_eq!(a.shown()[0]["status"], "answered");
+}
+
+#[test]
+fn an_ask_whose_agent_gives_no_answer_saves_why_it_failed() {
+    let a = Ask::new();
+    a.w.fake("claude", "echo 'it broke' >&2; exit 3");
+    let out = a.ask(&[RUN_ID, QUESTION, "--json"]);
+    let (code, stdout, stderr) = text(&out);
+    assert_eq!((code, stdout), (Some(1), String::new()));
+    let saved = read_json(&a.run.join("asks/1.json"));
+    assert_eq!(saved["status"], "failed");
+    let why = saved["error"].as_str().unwrap();
+    assert!(
+        why.starts_with("the ask run exited 3 without an answer; see "),
+        "{why}"
+    );
+    assert!(stderr.contains(&format!("whooper-ask: {why}")), "{stderr}");
+    assert_eq!(
+        (&saved["answer"], &saved["pid"]),
+        (&Value::Null, &Value::Null)
+    );
+    assert_eq!(a.shown()[0]["status"], "failed");
+}
+
+#[test]
+fn a_killed_ask_shows_as_interrupted_and_retry_asks_it_again_in_place() {
+    let a = Ask::new();
+    assert_eq!(a.ask(&[RUN_ID, "Why 500?"]).status.code(), Some(0));
+    slow_claude(&a);
+    let mut child = a.start(&[RUN_ID, "And before this PR?", "--thread", "1"]);
+    let asking = a.record_when_written(2);
+    assert_eq!(
+        (&asking["status"], &asking["thread"]),
+        (&json!("asking"), &json!(1))
+    );
+    // A retry of an ask still being answered is refused.
+    let out = a.ask(&[RUN_ID, "--retry", "2"]);
+    assert!(
+        text(&out).2.contains(&format!(
+            "ask 2 is still being answered, in process {}",
+            child.id()
+        )),
+        "{}",
+        text(&out).2
+    );
+    child.kill().unwrap();
+    child.wait().unwrap();
+    a.stop_claude();
+    // The record still says asking; whooper show sees its process is gone.
+    assert_eq!(read_json(&a.run.join("asks/2.json"))["status"], "asking");
+    let shown = a.shown();
+    assert_eq!(
+        (&shown[1]["id"], &shown[1]["status"], &shown[1]["answer"]),
+        (&json!(2), &json!("interrupted"), &Value::Null)
+    );
+    // A new ask's prompt names only the asks that have their answer, and a follow-up carries only those.
+    let prompt = |n: usize| a.prompt(n);
+    a.w.fake(
+        "claude",
+        r#"printf '{"type": "result", "subtype": "success", "result": "%s"}\n' "It returned 422.""#,
+    );
+    assert_eq!(
+        a.ask(&[RUN_ID, "Is 422 right?", "--thread", "1"])
+            .status
+            .code(),
+        Some(0)
+    );
+    assert!(prompt(3).contains(&format!(
+        "{}: an earlier question",
+        a.run.join("asks/1.json").display()
+    )));
+    assert!(!prompt(3).contains(&a.run.join("asks/2.json").display().to_string()));
+    assert!(prompt(3).contains("### Question 1\n\nWhy 500?\n"));
+    assert!(!prompt(3).contains("And before this PR?"));
+
+    // Retry asks ask 2 again under its own number, in its conversation, with the answers before it.
+    let out = a.ask(&[RUN_ID, "--retry", "2", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out).2);
+    let saved: Value = serde_json::from_str(&text(&out).1).unwrap();
+    assert_eq!(saved, read_json(&a.run.join("asks/2.json")));
+    assert_eq!(
+        (
+            &saved["id"],
+            &saved["thread"],
+            &saved["question"],
+            &saved["status"],
+            &saved["answer"]
+        ),
+        (
+            &json!(2),
+            &json!(1),
+            &json!("And before this PR?"),
+            &json!("answered"),
+            &json!("It returned 422.")
+        )
+    );
+    assert!(!a.run.join("asks/4.json").exists());
+    assert!(prompt(2).contains("### Question 1\n\nWhy 500?\n"));
+    assert!(!prompt(2).contains("Is 422 right?"));
+    assert!(prompt(2).ends_with("## The question\n\nAnd before this PR?\n"));
+    let shown = a.shown();
+    assert_eq!(shown.len(), 3);
+    assert_eq!(shown[1]["status"], "answered");
+
+    // An answered ask, or one that does not exist, is not retried.
+    for (n, why) in [
+        ("2", "ask 2 has its answer; ask a follow-up instead"),
+        ("9", "no saved ask 9"),
+    ] {
+        let out = a.ask(&[RUN_ID, "--retry", n]);
+        assert_eq!(out.status.code(), Some(1));
+        assert!(text(&out).2.contains(why), "{}", text(&out).2);
+    }
+    let out = a.ask(&[RUN_ID, "Q", "--retry", "2"]);
+    assert!(
+        text(&out)
+            .2
+            .contains("--retry asks a saved ask's question again")
+    );
+}
+
+#[test]
+fn a_retry_asks_a_failed_first_question_again_with_its_quote() {
+    let a = Ask::new();
+    a.w.fake("claude", "exit 1");
+    let out = a.ask(&[
+        RUN_ID,
+        QUESTION,
+        "--quote",
+        "a zero-width space",
+        "--from",
+        "README.md:3",
+    ]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(read_json(&a.run.join("asks/1.json"))["status"], "failed");
+    a.w.fake(
+        "claude",
+        r#"printf '{"type": "result", "subtype": "success", "result": "%s"}\n' "They hide it.""#,
+    );
+    let out = a.ask(&[RUN_ID, "--retry", "1", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out).2);
+    let saved = read_json(&a.run.join("asks/1.json"));
+    assert_eq!(
+        (
+            &saved["status"],
+            &saved["quote"],
+            &saved["from"],
+            &saved["answer"],
+            &saved["error"]
+        ),
+        (
+            &json!("answered"),
+            &json!("a zero-width space"),
+            &json!("README.md:3"),
+            &json!("They hide it."),
+            &Value::Null
+        )
+    );
+    assert!(a.prompt(1).contains(
+        "The user selected this text in the review, in README.md:3:\n\n> a zero-width space\n"
+    ));
+}
+
+#[test]
+fn an_ask_stopped_by_a_signal_leaves_its_record_asking_which_show_reports_as_interrupted() {
+    let a = Ask::new();
+    slow_claude(&a);
+    let child = a.start(&[RUN_ID, QUESTION]);
+    a.record_when_written(1);
+    // As Prompting Time stops the commands it runs when it quits.
+    std::process::Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    a.stop_claude();
+    assert_eq!(out.status.code(), Some(130), "{}", text(&out).2);
+    assert_eq!(read_json(&a.run.join("asks/1.json"))["status"], "asking");
+    assert_eq!(a.shown()[0]["status"], "interrupted");
+}
+
+#[test]
+fn an_asking_record_counts_only_while_a_live_whooper_ask_holds_its_pid_for_less_than_a_day() {
+    let a = Ask::new();
+    fs::create_dir_all(a.run.join("asks")).unwrap();
+    let mut ask = a.w.holder("whooper-ask");
+    let mut other = std::process::Command::new("sleep")
+        .arg("30")
+        .spawn()
+        .unwrap();
+    let now = jiff::Timestamp::now();
+    let write = |n: u32, pid: u32, started: jiff::Timestamp| {
+        fs::write(
+            a.run.join(format!("asks/{n}.json")),
+            json!({"id": n, "thread": n, "question": "Q?", "status": "asking", "pid": pid,
+                   "started_at": started.strftime("%Y-%m-%dT%H:%M:%SZ").to_string()})
+            .to_string(),
+        )
+        .unwrap();
+    };
+    write(1, ask.id(), now);
+    write(2, other.id(), now);
+    write(
+        3,
+        ask.id(),
+        now.checked_sub(jiff::SignedDuration::from_hours(25))
+            .unwrap(),
+    );
+    let statuses: Vec<Value> = a.shown().iter().map(|s| s["status"].clone()).collect();
+    assert_eq!(
+        statuses,
+        [json!("asking"), json!("interrupted"), json!("interrupted")]
+    );
+    ask.kill().unwrap();
+    ask.wait().unwrap();
+    other.kill().unwrap();
+    other.wait().unwrap();
+    assert_eq!(a.shown()[0]["status"], "interrupted");
+}

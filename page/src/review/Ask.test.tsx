@@ -5,7 +5,7 @@ import { SLOW_MS } from "../feedback";
 import { NAME_RUN } from "../fixtures";
 import type { Ask } from "../protocol";
 import { ASK_WIDTH, askWidth } from "./askWidth";
-import { fireEvent, openReview, press, SLOW, walkthrough } from "../test/review";
+import { enabled, fireEvent, openReview, press, SLOW, walkthrough } from "../test/review";
 
 const RUN = NAME_RUN;
 const WHAT = "What this PR does";
@@ -132,7 +132,9 @@ describe("selecting text in a review", () => {
     typeQuestion("Who calls ValidateName?");
     sendQuestion();
     await within(panel()!).findByText("Answer to Who calls ValidateName?");
+    // The answer may show from a read of whooper ask's record a moment before the call's own reply ends the Asking….
     typeQuestion("And from the API?");
+    await enabled(() => within(panel()!).getByRole("button", { name: /^Ask/ }));
     sendQuestion();
     await within(panel()!).findByText("Answer to And from the API?");
     expect(host.calls("ask").map((args) => args.slice(1))).toEqual([
@@ -330,5 +332,115 @@ describe("resizing the Ask panel", () => {
     dom.pointerMove(handle(), { pointerId: 1, clientX: 100 });
     flush();
     expect(handle()).toHaveAttribute("aria-valuenow", "570");
+  }, 30_000);
+});
+
+describe("an ask the user leaves", () => {
+  const rail = () => screen.getByRole("button", { name: "Ask about this PR · A" });
+  const answered: Ask = { id: 1, thread: 1, question: "Is the pattern right?", finding: null, quote: null, from: null, answer: "It allows a--b.", status: "answered" };
+
+  it("shows a question still being answered when the review opens, then its answer once whooper ask saves it", async () => {
+    const asking: Ask = { id: 2, thread: 1, question: "And from the API?", finding: null, status: "asking", started_at: new Date(Date.now() - 20_000).toISOString() };
+    const host = openReview(RUN, { asks: [answered, asking] });
+    await walkthrough();
+    // The panel opens by itself on the conversation whose newest question has no answer yet.
+    await waitFor(() => expect(panel()).toBeInTheDocument());
+    expect(panel()).toHaveTextContent("It allows a--b.");
+    expect(panel()).toHaveTextContent("And from the API?");
+    expect(within(panel()!).getByRole("status")).toHaveTextContent("Asking… still working");
+    host.answerFromElsewhere(RUN, 2, "The handler calls it too.");
+    await within(panel()!).findByText("The handler calls it too.");
+    expect(within(panel()!).queryByRole("status")).toBeNull();
+    expect(host.calls("ask")).toEqual([]);
+  }, 30_000);
+
+  it("keeps asking a question the user leaves, which shows as asking on coming back and then its answer", async () => {
+    const asked = gate();
+    const host = openReview(RUN, {}, { wait: (action) => (action === "ask" ? asked.promise : undefined), answer: (question) => `Answer to ${question}` });
+    await walkthrough();
+    fireEvent.click(rail());
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    typeQuestion("Who calls ValidateName?");
+    sendQuestion();
+    expect(within(panel()!).getByRole("status")).toHaveTextContent(/^Asking…$/);
+    vi.useRealTimers();
+    // whooper ask's record arrives with a read of the review, and the question shows once, in its own conversation.
+    await waitFor(() => expect(askBox()).toHaveAttribute("placeholder", "Ask a follow-up"));
+    expect(within(panel()!).getAllByText("Who calls ValidateName?")).toHaveLength(1);
+    expect(within(panel()!).getByRole("status")).toHaveTextContent(/^Asking…/);
+
+    host.open("/");
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Ask about this PR · A" })).toBeNull());
+    host.open(`/reviews/${RUN}`);
+    await walkthrough();
+    await waitFor(() => expect(panel()).toHaveTextContent("Who calls ValidateName?"));
+    expect(within(panel()!).getByRole("status")).toHaveTextContent(/^Asking…/);
+    asked.open();
+    await within(panel()!).findByText("Answer to Who calls ValidateName?");
+    expect(within(panel()!).queryByRole("status")).toBeNull();
+    expect(host.calls("ask")).toEqual([[RUN, "Who calls ValidateName?", "--json"]]);
+  }, 30_000);
+
+  it("says an interrupted question's answer didn't finish, in red, with Retry, which asks it again in place", async () => {
+    const asked = gate();
+    const interrupted: Ask = { id: 2, thread: 1, question: "And from the API?", finding: null, status: "interrupted", started_at: "2031-07-27T10:00:00Z" };
+    const host = openReview(RUN, { asks: [answered, interrupted] }, { wait: (action) => (action === "ask" ? asked.promise : undefined), answer: (question) => `Answer to ${question}` });
+    await walkthrough();
+    await waitFor(() => expect(panel()).toBeInTheDocument());
+    const alert = within(panel()!).getByRole("alert");
+    expect(alert).toHaveTextContent("Interrupted: the answer didn't finish.");
+    expect(alert.querySelector(".w-failed")).toHaveTextContent("Interrupted: the answer didn't finish.");
+    fireEvent.click(within(panel()!).getByRole("button", { name: "Retry" }));
+    // Retry says it asks the moment it is pressed.
+    expect(within(panel()!).getByRole("status")).toHaveTextContent(/^Asking…/);
+    expect(within(panel()!).queryByRole("alert")).toBeNull();
+    expect(within(panel()!).queryByRole("button", { name: "Retry" })).toBeNull();
+    asked.open();
+    await within(panel()!).findByText("Answer to And from the API?");
+    expect(host.calls("ask")).toEqual([[RUN, "--retry", "2", "--json"]]);
+    // In place: the conversation still holds its two questions, and no other conversation started.
+    expect(within(panel()!).getAllByText(/^(Is the pattern right\?|And from the API\?)$/)).toHaveLength(2);
+    expect(panel()).not.toHaveTextContent("Other conversations");
+  }, 30_000);
+
+  it("says Failed and why for a question whose run gives no answer, with Retry in place of the question back in the box", async () => {
+    let fail = true;
+    const host = openReview(RUN, {}, { askFails: () => (fail ? "the ask run exited 1 without an answer; see asks/1.*" : null), answer: (question) => `Answer to ${question}` });
+    await walkthrough();
+    fireEvent.click(rail());
+    typeQuestion("Who calls ValidateName?");
+    sendQuestion();
+    await waitFor(() => expect(within(panel()!).getByRole("button", { name: "Retry" })).toBeInTheDocument());
+    const failed = within(panel()!).getByRole("alert");
+    expect(failed).toHaveTextContent("Failed: the ask run exited 1 without an answer; see asks/1.*");
+    expect(within(panel()!).getAllByRole("alert")).toHaveLength(1);
+    expect(within(panel()!).getAllByText("Who calls ValidateName?")).toHaveLength(1);
+    expect(askBox()).toHaveValue("");
+
+    // A retry that fails again says so the same way; one that answers shows the answer.
+    fireEvent.click(within(panel()!).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(within(panel()!).queryByRole("status")).toBeNull());
+    expect(within(panel()!).getAllByRole("alert")).toHaveLength(1);
+    fail = false;
+    fireEvent.click(await within(panel()!).findByRole("button", { name: "Retry" }));
+    await within(panel()!).findByText("Answer to Who calls ValidateName?");
+    expect(within(panel()!).queryByRole("alert")).toBeNull();
+    expect(host.calls("ask")).toEqual([
+      [RUN, "Who calls ValidateName?", "--json"],
+      [RUN, "--retry", "1", "--json"],
+      [RUN, "--retry", "1", "--json"],
+    ]);
+  }, 30_000);
+
+  it("says why a retry whooper ask refuses before it starts, under the interrupted question", async () => {
+    const interrupted: Ask = { id: 1, thread: 1, question: "Why 500?", finding: null, status: "interrupted", started_at: "2031-07-27T10:00:00Z" };
+    openReview(RUN, { asks: [interrupted] }, { refuse: (action) => (action === "ask" ? "whooper-ask: the review is still running, in process 42; ask again once it ends" : null) });
+    await walkthrough();
+    await waitFor(() => expect(panel()).toBeInTheDocument());
+    fireEvent.click(within(panel()!).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(within(panel()!).getAllByRole("alert")).toHaveLength(2));
+    expect(panel()).toHaveTextContent("Interrupted: the answer didn't finish.");
+    expect(panel()).toHaveTextContent("Failed: whooper-ask: the review is still running, in process 42; ask again once it ends");
+    expect(within(panel()!).getByRole("button", { name: "Retry" })).toBeInTheDocument();
   }, 30_000);
 });

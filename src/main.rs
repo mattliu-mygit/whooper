@@ -125,7 +125,7 @@ enum Command {
     Sync,
     /// Runs one round now: fetch, poll, select, and a review of each selected item. Posts nothing.
     Round,
-    /// Answers a question about a review: <run-id> <question> [--finding <finding-id>] [--quote <text> [--from <where>]] [--thread <n>] [--json].
+    /// Answers a question about a review: <run-id> <question> [--finding <finding-id>] [--quote <text> [--from <where>]] [--thread <n>] [--json], or asks an interrupted or failed one again: <run-id> --retry <n> [--json].
     Ask {
         #[arg(allow_hyphen_values = true, num_args = 0..)]
         args: Vec<String>,

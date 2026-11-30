@@ -261,10 +261,14 @@ enum Origin {
 }
 
 /// The number of the ask that given names, a saved answer in the run's asks/<n>.json; refuses any
-/// other.
+/// other, such as an ask still being answered.
 fn ask_id(run: &Path, given: &str) -> Result<u64> {
+    let answered = |n: u64| {
+        crate::ask::read_ask(&run.join("asks").join(format!("{n}.json")))
+            .is_some_and(|a| a["status"] == "answered")
+    };
     match given.parse::<u64>() {
-        Ok(n) if n > 0 && run.join("asks").join(format!("{n}.json")).is_file() => Ok(n),
+        Ok(n) if n > 0 && answered(n) => Ok(n),
         _ => fail!(
             "whooper-draft: the run has no answered ask {given}; --from-ask takes the number of a saved ask, asks/<n>.json"
         ),

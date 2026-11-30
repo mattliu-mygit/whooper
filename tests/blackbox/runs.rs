@@ -411,7 +411,7 @@ fn an_ask_saves_each_answer_numbered_and_refuses_what_it_cannot_ask_about() {
 }
 
 #[test]
-fn an_ask_past_its_time_limit_is_stopped_and_saves_nothing() {
+fn an_ask_past_its_time_limit_is_stopped_and_saves_why_it_failed() {
     let w = Whooper::new();
     let id = "20310727T010246Z-12";
     w.finished_run(
@@ -430,7 +430,19 @@ fn an_ask_past_its_time_limit_is_stopped_and_saves_nothing() {
     let out = w.run(&["ask", id, "Q"]);
     assert!(started.elapsed() < Duration::from_secs(15));
     assert!(err(&out).contains("the ask run passed its 0.02-minute limit"));
-    assert!(!w.state.join("runs").join(id).join("asks/1.json").exists());
+    let saved = read_json(&w.state.join("runs").join(id).join("asks/1.json"));
+    assert_eq!(saved["status"], "failed");
+    assert!(
+        saved["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("the ask run passed its 0.02-minute limit"),
+        "{saved}"
+    );
+    assert_eq!(
+        (&saved["answer"], &saved["pid"]),
+        (&Value::Null, &Value::Null)
+    );
 }
 
 fn fake_github_and_slack(w: &Whooper, prs: &[Value], posts: Value, answer: Value) {

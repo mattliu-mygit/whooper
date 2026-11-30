@@ -1,6 +1,7 @@
 import { createSignal, createStore } from "solid-js";
 import { applyTheme } from "@prompting-time/ui";
 import {
+  askStatus,
   CallError,
   MAX_CALL_ARGS,
   PROTOCOL_VERSION,
@@ -162,9 +163,11 @@ export function addedComment(review: Review, id: string): AddedComment | undefin
 }
 
 /** The review's asks in conversations, each oldest first, the conversations in the order they started:
- * whooper-show's, then this session's that it does not list yet. */
+ * whooper-show's, then this session's that it does not list yet, or lists from before its answer. */
 export function askThreads(shown: readonly Ask[], asked: readonly Ask[]): Ask[][] {
-  const all = [...shown, ...asked.filter((a) => !shown.some((s) => s.id === a.id))].sort((a, b) => a.id - b.id);
+  const answers = new Map(asked.map((a) => [a.id, a]));
+  const listed = shown.map((s) => (askStatus(s) === "answered" ? s : answers.get(s.id) ?? s));
+  const all = [...listed, ...asked.filter((a) => !shown.some((s) => s.id === a.id))].sort((a, b) => a.id - b.id);
   const threads = new Map<number, Ask[]>();
   for (const ask of all) threads.set(ask.thread, [...(threads.get(ask.thread) ?? []), ask]);
   return [...threads.values()];
@@ -217,7 +220,11 @@ export function createPageStore(link: HostLink) {
     notice: null,
   });
   const waiting = new Map<number, { resolve: (json: unknown) => void; reject: (error: Error) => void }>();
-  let lastId = 0;
+  // A reload of the page while a call runs, such as a long Ask, leaves Prompting Time to reply to it
+  // later in the new page, so each load numbers its calls from its own start time, above any number
+  // the page before it used (unless it made over 1,000 calls a millisecond), and the new page drops
+  // that reply rather than take it for one of its own calls.
+  let lastId = Date.now() * 1000;
 
   /** Posts a message that the host answers, with the next id, and settles with the answer. */
   function request(message: { type: "call"; action: string; args: string[] } | { type: "open_url"; url: string }): Promise<unknown> {
@@ -373,6 +380,25 @@ export function createPageStore(link: HostLink) {
           });
       }
     });
+  }
+
+  /** Runs whooper ask with args for the Ask panel, about run `id`, and keeps the ask it saved until
+   * whooper-show lists it, unless the user opened another route meanwhile. When it fails, it reads the
+   * review again before it rejects, so the panel knows whether whooper ask saved the ask as failed,
+   * which then says why with Retry, or refused before it started. */
+  async function askInRun(id: string, args: string[]): Promise<Ask> {
+    let saved: Ask;
+    try {
+      saved = (await holdingAsk(() => call("ask", args))) as Ask;
+    } catch (e) {
+      if (openRun() === id) await readReview(id);
+      throw e;
+    }
+    setState((s) => {
+      if (openRun() !== id) return;
+      s.asked = [...s.asked.filter((a) => a.id !== saved.id), saved];
+    });
+    return saved;
   }
 
   function readDrafts(id: string) {
@@ -746,11 +772,13 @@ export function createPageStore(link: HostLink) {
       const args = [id, question];
       if (about && "quote" in about) args.push("--quote", about.quote, "--from", about.from);
       if (about && "thread" in about) args.push("--thread", String(about.thread));
-      const saved = (await holdingAsk(() => call("ask", [...args, "--json"]))) as Ask;
-      setState((s) => {
-        if (openRun() === id) s.asked.push(saved);
-      });
-      return saved;
+      return askInRun(id, [...args, "--json"]);
+    },
+    /** Asks ask `ask` of the open review again, in place, after it was interrupted or failed. Resolves
+     * with the saved ask. */
+    retryAsk: (ask: number) => {
+      const id = runId();
+      return askInRun(id, [id, "--retry", String(ask), "--json"]);
     },
     /** Asks Prompting Time to open url in the user's browser, which it does only for an origin the
      * manifest's page.open_urls lists; rejects with its refusal. */

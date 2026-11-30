@@ -161,8 +161,8 @@ pub fn ask(
 }
 
 /// What an ask's question is about besides the review: a finding's ID, text the user selected in the
-/// review with where it sits, and for a follow-up, the conversation's saved asks so far, oldest first,
-/// whose first holds the quote.
+/// review with where it sits, which a follow-up takes from its conversation's first ask, and for a
+/// follow-up, the conversation's answered asks so far, oldest first.
 pub struct AskContext<'a> {
     pub finding: Option<&'a str>,
     pub quote: Option<&'a str>,
@@ -317,7 +317,11 @@ pub fn ask_facts(run: &Path, question: &str, context: &AskContext) -> Result<Str
             lines.push(format!("- {}: {what}", run.join(name).display()));
         }
     }
-    for path in crate::ask::ask_files(run) {
+    // An ask still being answered, or one that got no answer, has nothing to read yet.
+    for path in crate::ask::ask_files(run)
+        .into_iter()
+        .filter(|p| crate::ask::read_ask(p).is_some_and(|a| a["status"] == "answered"))
+    {
         lines.push(format!(
             "- {}: an earlier question about this review, with its answer",
             path.display()
@@ -374,19 +378,12 @@ pub fn ask_facts(run: &Path, question: &str, context: &AskContext) -> Result<Str
             format!("The question is about {name}, in findings.json."),
         ]);
     }
-    let first = context.conversation.first();
-    let quote = context
-        .quote
-        .or_else(|| first.and_then(|a| a["quote"].as_str()));
-    if let Some(quote) = quote {
-        let from = context
-            .from
-            .or_else(|| first.and_then(|a| a["from"].as_str()));
+    if let Some(quote) = context.quote {
         lines.extend([
             String::new(),
             "## The text the question is about".into(),
             String::new(),
-            match from {
+            match context.from {
                 Some(from) => format!("The user selected this text in the review, in {from}:"),
                 None => "The user selected this text in the review:".into(),
             },
