@@ -128,6 +128,9 @@ pub fn check(value: &Value, schema: &Value, place: &str) -> Result<(), String> {
         ValidationErrorKind::MinLength { limit } => {
             format!("{at} is shorter than {limit} characters")
         }
+        ValidationErrorKind::MaxLength { limit } => {
+            format!("{at} is longer than {limit} characters")
+        }
         ValidationErrorKind::Minimum { limit } => format!("{at} is below {limit}"),
         ValidationErrorKind::ExclusiveMinimum { limit } => format!("{at} is not above {limit}"),
         ValidationErrorKind::Maximum { limit } => format!("{at} is above {limit}"),

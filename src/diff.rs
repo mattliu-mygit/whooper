@@ -474,6 +474,12 @@ mod tests {
     #[test]
     fn an_overview_that_keeps_every_rule_passes() {
         check_overview(&overview(), PATCH).unwrap();
+        // The caps on a place's words only catch runaway text, and count characters, not bytes.
+        let mut at_caps = overview();
+        at_caps["places"][0]["title"] = json!("é".repeat(120));
+        at_caps["places"][0]["reason"] = json!("é".repeat(500));
+        at_caps["places"][0]["evidence"]["detail"] = json!("é".repeat(500));
+        check_overview(&at_caps, PATCH).unwrap();
         // A PR that changes no flow between components has none.
         let mut no_flow = overview();
         no_flow["flow"] = Value::Null;
@@ -540,6 +546,18 @@ mod tests {
             (
                 |o| o["places"] = json!(vec![o["places"][0].clone(); 6]),
                 "overview.places has more than 5 items",
+            ),
+            (
+                |o| o["places"][0]["title"] = json!("a".repeat(121)),
+                "overview.places[0].title is longer than 120 characters",
+            ),
+            (
+                |o| o["places"][0]["reason"] = json!("a".repeat(501)),
+                "overview.places[0].reason is longer than 500 characters",
+            ),
+            (
+                |o| o["places"][0]["evidence"]["detail"] = json!("a".repeat(501)),
+                "overview.places[0].evidence.detail is longer than 500 characters",
             ),
             (
                 |o| o["flow"] = json!([o["flow"], o["flow"]]),

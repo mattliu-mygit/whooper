@@ -552,6 +552,14 @@
   color: var(--s-text);
 }
 
+/* more and less after a place's first sentence, in the sentence's own line. */
+.walk-more {
+  min-block-size: 0;
+  padding: 0;
+  font-family: inherit;
+  font-size: inherit;
+}
+
 /* A place's reason under its lines in the code. */
 .place-card {
   display: grid;

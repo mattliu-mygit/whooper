@@ -1,4 +1,4 @@
-import { For } from "solid-js";
+import { createSignal, For, Show } from "solid-js";
 import manifest from "../../prompting-time-plugin.json";
 import type { Finding, Verdict } from "./protocol";
 
@@ -73,6 +73,53 @@ export function Series(props: { items: ReadonlyArray<{ text: string; code: boole
 export function Inline(props: { text: string }) {
   const parts = () => props.text.split("`").map((text, index) => ({ text, code: index % 2 === 1 }));
   return <For each={parts()}>{(part) => (part.code ? <code class="walk-code">{part.text}</code> : part.text)}</For>;
+}
+
+/** Words a period ends that do not end a sentence, as "such as" is often written. */
+const NOT_ENDS = new Set(["e.g", "i.e", "vs", "cf"]);
+
+/**
+ * text's first sentence and the rest: the first sentence ends at a ".", "?", or "!", with any closing
+ * quote or bracket, outside `code`, followed by a space and a letter, a digit, "`", or a quote, so
+ * "7.17.0", "main.tf", and "e.g. this" stay inside it. The rest is "" when text is one sentence.
+ */
+export function firstSentence(text: string): [string, string] {
+  let code = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const char = text[i];
+    if (char === "`") code = !code;
+    if (code || !".?!".includes(char)) continue;
+    let end = i + 1;
+    while (end < text.length && "\"'”’)]".includes(text[end])) end += 1;
+    const space = text.slice(end).match(/^\s+/);
+    if (!space) continue;
+    const next = text[end + space[0].length];
+    if (next === undefined || !/[\p{L}\d`"'“‘]/u.test(next)) continue;
+    if (char === "." && NOT_ENDS.has(text.slice(0, i).split(/\s/).at(-1)!.replace(/^[("'[“‘]+/, "").toLowerCase())) continue;
+    return [text.slice(0, end), text.slice(end + space[0].length)];
+  }
+  return [text.trim(), ""];
+}
+
+/** Text with `code` spans, its first sentence shown and the rest behind a more button, as a place to look's reason shows. */
+export function FirstSentence(props: { text: string }) {
+  const [open, setOpen] = createSignal(false);
+  const parts = () => firstSentence(props.text);
+  return (
+    <>
+      <Inline text={parts()[0]} />
+      <Show when={parts()[1]}>
+        {(rest) => (
+          <>
+            <Show when={open()}> <Inline text={rest()} /></Show>{" "}
+            <button type="button" class="walk-link walk-more" aria-expanded={open() ? "true" : "false"} onClick={() => setOpen(!open())}>
+              {open() ? "less" : "more"}
+            </button>
+          </>
+        )}
+      </Show>
+    </>
+  );
 }
 
 /** "at 3:12 PM" today, "on Nov 24" before. */
