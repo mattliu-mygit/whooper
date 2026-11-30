@@ -4,8 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ListStack, StatusItem, StatusReview, WhooperStatus } from "./protocol";
 import { renderWithFakeHost } from "./test/connect";
 
-// The Reviews and Past reviews lists show the reviews of one stack of pull requests as one block, in
-// the section of its most urgent review, on invented reviews dated in the machine's own zone.
+// The Reviews and Past reviews lists show the reviews of one stack of pull requests as one group in
+// each section that holds some of them, on invented reviews dated in the machine's own zone.
 
 const click = (element: Element, init: object = {}) => (dom.click(element, init), flush());
 const press = (key: string, init: object = {}) => (dom.keyDown(document.activeElement ?? document.body, { key, ...init }), flush());
@@ -14,8 +14,8 @@ const press = (key: string, init: object = {}) => (dom.keyDown(document.activeEl
 const NOW = new Date(2031, 6, 27, 12, 0, 0);
 const REPO = "example-org/widgets";
 
-/** PR pr's place in the stack 11 <- 12 <- 13 <- 14, onto main. */
-function inStack(pr: number, size = 4): ListStack {
+/** PR pr's place in the stack 11 <- 12 <- ... of size PRs, onto main. */
+function inStack(pr: number, size = 5): ListStack {
   const position = pr - 10;
   return {
     id: `${REPO}#11`,
@@ -58,145 +58,202 @@ function statusOf(...pairs: [StatusReview, StatusItem | null][]): Partial<Whoope
   return { blocked: null, blockers: [], agent: { words: "Running", dot: "idle" }, reviews: sorted.map(([r]) => r), items: sorted.flatMap(([, item]) => (item ? [item] : [])) };
 }
 
-/** The stack of four, bottom up: failed, needs a look, ready (the newest), and reviewing; beside it
- * 20 needs a look and 21 is ready, older than 13. */
+/** The stack of five, bottom up: 11 ready, 12 and 14 need a look, 13 (the newest) and 15 under
+ * review; beside it 20 needs a look and 21 is ready, both newer than all of it but 13. */
 const STACK = () =>
   statusOf(
-    review(11, "failed", 1, { stack: inStack(11) }),
+    review(11, "ready", 1, { stack: inStack(11) }),
     review(12, "look", 2, { stack: inStack(12), additions: 78, deletions: 1, changed_files: 2 }),
-    review(13, "ready", 30, { stack: inStack(13) }),
-    review(14, "reviewing", 4, { stack: inStack(14) }),
+    review(13, "reviewing", 30, { stack: inStack(13) }),
+    review(14, "look", 4, { stack: inStack(14) }),
+    review(15, "reviewing", 5, { stack: inStack(15) }),
     review(20, "look", 10),
     review(21, "ready", 20),
   );
 
 const headings = () => [...document.querySelectorAll(".w-section-title")].map((heading) => heading.textContent);
 const section = (id: string) => document.querySelector<HTMLElement>(`[data-section="${id}"]`)!;
-const block = () => document.querySelector<HTMLElement>(`[data-stack="${REPO}#11"]`)!;
-const fold = () => block().querySelector<HTMLElement>(".w-stack-fold")!;
-/** What a section shows, in order: each row's title, and a stack's header as "stack". */
+/** The stack's group in section id. */
+const group = (id: string) => section(id).querySelector<HTMLElement>(`[data-stack="${REPO}#11"]`)!;
+const fold = (id: string) => group(id).querySelector<HTMLElement>(".w-stack-fold")!;
+const elsewhere = (id: string) => group(id).querySelector<HTMLElement>(".w-stack-elsewhere")!;
+/** What a section shows, in order: each row's title, and a stack's group as "stack". */
 const shownIn = (id: string) =>
   [...section(id).querySelectorAll<HTMLElement>(":scope > .w-rows > li")].map((li) => (li.dataset.stack ? "stack" : li.querySelector(".w-row-title")!.textContent));
-const details = () => [...block().querySelectorAll(".w-row-detail")].map((detail) => detail.textContent);
+const details = (id: string) => [...group(id).querySelectorAll(".w-row-detail")].map((detail) => detail.textContent);
 const bar = () => screen.queryByRole("region", { name: "Selected reviews" });
 const said = (text: string | RegExp) => waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(text));
+const opened = () => screen.findByRole("list", { name: "Ready to approve" });
 
 describe("stacks in the lists", () => {
   beforeEach(() => vi.useFakeTimers({ toFake: ["Date"], now: NOW }));
   afterEach(() => vi.useRealTimers());
 
-  it("shows a stack as one block, bottom first, in its most urgent review's section, and counts each review in its own section", async () => {
+  it("shows, in each section, the stack's reviews of its status as one group, each with its place in the stack", async () => {
     renderWithFakeHost({ openOnReady: "/", status: STACK() });
-    await screen.findByRole("list", { name: "Ready to approve" });
-    // Each section counts its own status's reviews, those in the stack under Ready to approve too.
-    expect(headings()).toEqual(["Ready to approve · 2", "Needs a look · 2", "Review failed · 1", "Reviewing · 1"]);
-    // The block takes the place of 13, the newest of Ready to approve.
-    expect(shownIn("ready")).toEqual(["stack", "Change number 21"]);
-    expect(fold()).toHaveTextContent(/^Stack · 4 PRs · main$/);
-    expect(fold()).toHaveAttribute("aria-expanded", "true");
-    expect([...block().querySelectorAll(".w-row-title")].map((t) => t.textContent)).toEqual(["Change number 11", "Change number 12", "Change number 13", "Change number 14"]);
-    // Each row says its place and its own status, and keeps its PR's size.
-    expect(details()).toEqual([
-      "1 of 4 · Review failed · widgets#11 · @alex",
-      "2 of 4 · Needs a look · widgets#12 · @alex · +78 −1 · 2 files",
-      "3 of 4 · Ready to approve · widgets#13 · @alex",
-      "4 of 4 · Reviewing · widgets#14 · @alex",
-    ]);
-    // No review shows twice: the other sections say which of theirs show in the stack.
-    expect(shownIn("look")).toEqual(["Change number 20"]);
-    expect(section("look").querySelector(".w-elsewhere")).toHaveTextContent("1 shows in a stack under Ready to approve");
-    expect(shownIn("failed")).toEqual([]);
-    expect(section("failed").querySelector(".w-elsewhere")).toHaveTextContent("1 shows in a stack under Ready to approve");
-    expect(section("reviewing").querySelector(".w-elsewhere")).toHaveTextContent("1 shows in a stack under Ready to approve");
-    expect(section("ready").querySelector(".w-elsewhere")).toBeNull();
-    expect(document.querySelectorAll("[data-row]")).toHaveLength(6);
+    await opened();
+    // Each section counts what it shows: its own status's reviews, those in the stack's group among them.
+    expect(headings()).toEqual(["Ready to approve · 2", "Needs a look · 3", "Reviewing · 2"]);
+    // Each group takes the place of the section's newest review of the stack.
+    expect(shownIn("ready")).toEqual(["Change number 21", "stack"]);
+    expect(shownIn("look")).toEqual(["Change number 20", "stack"]);
+    expect(shownIn("reviewing")).toEqual(["stack"]);
+    // A group of one still shows as the stack's, with the review's place in it.
+    expect(fold("ready")).toHaveTextContent(/^Stack · 1 of 5 PRs · main$/);
+    expect(details("ready")).toEqual(["1 of 5 · widgets#11 · @alex"]);
+    expect(fold("look")).toHaveTextContent(/^Stack · 2 of 5 PRs · main$/);
+    expect(details("look")).toEqual(["2 of 5 · widgets#12 · @alex · +78 −1 · 2 files", "4 of 5 · widgets#14 · @alex"]);
+    expect(fold("reviewing")).toHaveTextContent(/^Stack · 2 of 5 PRs · main$/);
+    expect(details("reviewing").map((d) => d.split(" · ")[0])).toEqual(["3 of 5", "5 of 5"]);
+    // Each group says where the stack's other reviews are, in the sections' order.
+    expect(elsewhere("ready")).toHaveTextContent(/^2 more in Needs a look, 2 in Reviewing$/);
+    expect(elsewhere("look")).toHaveTextContent(/^1 more in Ready to approve, 2 in Reviewing$/);
+    expect(elsewhere("reviewing")).toHaveTextContent(/^1 more in Ready to approve, 2 in Needs a look$/);
+    // No review shows twice, and no section points to its reviews in another section's stack.
+    expect(document.querySelectorAll("[data-row]")).toHaveLength(7);
+    expect(screen.queryByText(/show in stacks?|shows in a stack/)).toBeNull();
   });
 
-  it("places the stack by its most urgent review: in Needs a look once none is ready", async () => {
+  it("jumps from a group's words to the stack's group in another section, unfolding what hides it", async () => {
+    renderWithFakeHost({ openOnReady: "/", status: STACK() });
+    await opened();
+    click(within(elsewhere("ready")).getByRole("button", { name: "2 more in Needs a look" }));
+    expect(document.activeElement).toBe(fold("look"));
+    expect(group("look").querySelector(".w-stack-head")).toHaveAttribute("data-selected");
+    // A folded group in a folded section opens on the way.
+    click(fold("reviewing"));
+    expect(fold("reviewing")).toHaveAttribute("aria-expanded", "false");
+    click(screen.getByRole("button", { name: "Reviewing · 2" }));
+    expect(section("reviewing").querySelector(".w-rows")).toBeNull();
+    click(within(elsewhere("look")).getByRole("button", { name: "2 in Reviewing" }));
+    expect(document.activeElement).toBe(fold("reviewing"));
+    expect(fold("reviewing")).toHaveAttribute("aria-expanded", "true");
+    expect(details("reviewing")).toHaveLength(2);
+  });
+
+  it("jumps to a group past the rows a section shows at first", async () => {
+    const newer = Array.from({ length: 12 }, (_, i) => review(40 + i, "look", 40 + i));
     renderWithFakeHost({
       openOnReady: "/",
-      status: statusOf(review(11, "failed", 1, { stack: inStack(11, 3) }), review(12, "look", 2, { stack: inStack(12, 3) }), review(13, "reviewing", 3, { stack: inStack(13, 3) })),
+      status: statusOf(review(11, "ready", 1, { stack: inStack(11, 2) }), review(12, "look", 2, { stack: inStack(12, 2) }), ...newer),
+    });
+    await opened();
+    expect(group("look")).toBeNull();
+    click(within(elsewhere("ready")).getByRole("button", { name: "1 more in Needs a look" }));
+    expect(document.activeElement).toBe(fold("look"));
+    expect(shownIn("look")).toHaveLength(13);
+  });
+
+  it("says how many of the stack's PRs the list leaves out", async () => {
+    renderWithFakeHost({
+      openOnReady: "/",
+      status: statusOf(review(11, "look", 1, { stack: inStack(11, 3) }), review(12, "reviewing", 2, { stack: inStack(12, 3) })),
     });
     await screen.findByRole("list", { name: "Needs a look" });
-    expect(headings()).toEqual(["Needs a look · 1", "Review failed · 1", "Reviewing · 1"]);
-    expect(shownIn("look")).toEqual(["stack"]);
-    expect(fold()).toHaveTextContent("Stack · 3 PRs · main");
+    expect(fold("look")).toHaveTextContent(/^Stack · 1 of 3 PRs · main$/);
+    expect(elsewhere("look")).toHaveTextContent(/^1 more in Reviewing, 1 not shown$/);
+    expect(within(elsewhere("look")).getAllByRole("button").map((b) => b.textContent)).toEqual(["1 more in Reviewing"]);
   });
 
-  it("folds a stack to its header, which then counts its reviews by status", async () => {
+  it("folds a group to its header, which still says where the others are", async () => {
     renderWithFakeHost({ openOnReady: "/", status: STACK() });
-    await screen.findByRole("list", { name: "Ready to approve" });
-    click(fold());
-    expect(fold()).toHaveAttribute("aria-expanded", "false");
-    expect(block().querySelectorAll("[data-row]")).toHaveLength(0);
-    expect(fold()).toHaveTextContent(/^Stack · 4 PRs · main· 1 ready to approve, 1 needs a look, 1 review failed, 1 reviewing$/);
-    click(fold());
-    expect(block().querySelectorAll("[data-row]")).toHaveLength(4);
-    expect(block().querySelector(".w-stack-counts")).toBeNull();
+    await opened();
+    click(fold("look"));
+    expect(fold("look")).toHaveAttribute("aria-expanded", "false");
+    expect(group("look").querySelectorAll("[data-row]")).toHaveLength(0);
+    expect(fold("look")).toHaveTextContent(/^Stack · 2 of 5 PRs · main$/);
+    expect(elsewhere("look")).toHaveTextContent("1 more in Ready to approve, 2 in Reviewing");
+    // The other sections' groups stay open.
+    expect(group("reviewing").querySelectorAll("[data-row]")).toHaveLength(2);
+    click(fold("look"));
+    expect(group("look").querySelectorAll("[data-row]")).toHaveLength(2);
   });
 
-  it("selects the whole stack from its checkbox, and runs its ⋯ menu's actions on the reviews they fit", async () => {
-    const host = renderWithFakeHost({ openOnReady: "/", status: STACK() });
-    await screen.findByRole("list", { name: "Ready to approve" });
-    const box = screen.getByRole("checkbox", { name: "Select the stack of 4" });
+  it("selects a group's reviews from its checkbox, and the whole stack from its ⋯ menu", async () => {
+    renderWithFakeHost({ openOnReady: "/", status: STACK() });
+    await opened();
+    const box = screen.getByRole("checkbox", { name: `Select the 2 PRs of stack ${REPO}#11 in Needs a look` });
     click(box);
-    expect(bar()).toHaveTextContent("4 selected in 4 sections");
+    expect(bar()).toHaveTextContent("2 selected in Needs a look");
     expect((box as HTMLInputElement).checked).toBe(true);
-    click(screen.getByRole("checkbox", { name: "Select Change number 12" }));
+    // The section's own checkbox, which also takes 20, is not checked.
+    expect((screen.getByRole("checkbox", { name: "Select all 3 in Needs a look" }) as HTMLInputElement).indeterminate).toBe(true);
+    click(screen.getByRole("checkbox", { name: "Select Change number 14" }));
     expect((box as HTMLInputElement).indeterminate).toBe(true);
     click(box);
-    expect(bar()).toHaveTextContent("4 selected in 4 sections");
+    expect(bar()).toHaveTextContent("2 selected in Needs a look");
     click(box);
     expect(bar()).toBeNull();
+    click(screen.getByRole("checkbox", { name: `Select the PR of stack ${REPO}#11 in Ready to approve` }));
+    expect(bar()).toHaveTextContent("1 selected in Ready to approve");
+    press("Escape");
 
-    click(screen.getByRole("button", { name: "Actions for the stack of 4" }));
+    click(screen.getByRole("button", { name: `Actions for the 2 PRs of stack ${REPO}#11 in Reviewing` }));
     const items = await screen.findAllByRole("menuitem");
-    expect(items.map((item) => item.textContent)).toEqual(["Skip all 4", "Remove 3 of 4 from the list", "Rerun 3 of 4"]);
+    expect(items.map((item) => item.textContent)).toEqual(["Skip all 2", "Select whole stack"]);
+    click(items[1]);
+    await waitFor(() => expect(bar()).toHaveTextContent("5 selected in 3 sections"));
+    expect(screen.getByRole("checkbox", { name: "Select Change number 20" })).not.toBeChecked();
+  });
+
+  it("runs a group's ⋯ menu's actions on the group's reviews alone", async () => {
+    const host = renderWithFakeHost({ openOnReady: "/", status: STACK() });
+    await opened();
+    click(screen.getByRole("button", { name: `Actions for the 2 PRs of stack ${REPO}#11 in Needs a look` }));
+    const items = await screen.findAllByRole("menuitem");
+    expect(items.map((item) => item.textContent)).toEqual(["Skip all 2", "Remove all 2 from the list", "Rerun all 2", "Select whole stack"]);
     const rerun = items[2];
     await waitFor(() => expect(rerun).not.toHaveAttribute("data-disabled"));
     click(rerun);
-    await said("Queued 3 reruns for the next round. Left “Change number 14” alone: still running.");
-    expect(host.calls("retry")).toEqual([
-      ["--item", expect.stringMatching(/Z-11$/), "--item", expect.stringMatching(/Z-12$/), "--item", expect.stringMatching(/Z-13$/)],
-    ]);
+    await said("Queued 2 reruns for the next round.");
+    expect(host.calls("retry")).toEqual([["--item", expect.stringMatching(/Z-12$/), "--item", expect.stringMatching(/Z-14$/)]]);
   });
 
-  it("walks j and k into a stack: its header, then each review bottom first, past its reviews while it is folded; x on the header selects it", async () => {
+  it("walks the sections in order with j and k, each group's header before its rows, and x selects the group", async () => {
     renderWithFakeHost({ openOnReady: "/", status: STACK() });
-    await screen.findByRole("list", { name: "Ready to approve" });
+    await opened();
     const selected = () => {
       const at = document.querySelector<HTMLElement>("[data-selected]")!;
-      return at.classList.contains("w-stack-head") ? "stack" : at.querySelector(".w-row-title")!.textContent;
+      return at.classList.contains("w-stack-head") ? `stack in ${at.closest<HTMLElement>("[data-section]")!.dataset.section}` : at.querySelector(".w-row-title")!.textContent;
     };
     const walk = (count: number) => Array.from({ length: count }, () => (press("j"), selected()));
-    expect(walk(7)).toEqual(["stack", "Change number 11", "Change number 12", "Change number 13", "Change number 14", "Change number 21", "Change number 20"]);
-    expect(document.activeElement).toHaveTextContent("Change number 20");
-    // Around to the first stop, the stack's header, which has the focus.
-    press("j");
-    expect(selected()).toBe("stack");
-    expect(document.activeElement).toBe(fold());
+    expect(walk(9)).toEqual([
+      "Change number 21",
+      "stack in ready",
+      "Change number 11",
+      "Change number 20",
+      "stack in look",
+      "Change number 12",
+      "Change number 14",
+      "stack in reviewing",
+      "Change number 13",
+    ]);
+    expect(document.activeElement).toHaveTextContent("Change number 13");
+    for (let i = 0; i < 4; i++) press("k");
+    expect(selected()).toBe("stack in look");
+    expect(document.activeElement).toBe(fold("look"));
     press("x");
-    expect(bar()).toHaveTextContent("4 selected in 4 sections");
+    expect(bar()).toHaveTextContent("2 selected in Needs a look");
     press("Escape");
-    // Folded, the stack is one stop.
-    click(fold());
-    expect(walk(2)).toEqual(["Change number 21", "Change number 20"]);
+    // Folded, the group is one stop.
+    click(fold("look"));
+    expect(walk(2)).toEqual(["stack in reviewing", "Change number 13"]);
     press("k");
     press("k");
-    expect(selected()).toBe("stack");
-    // Enter on the body opens the folded stack again.
+    expect(selected()).toBe("stack in look");
+    // Enter on the body opens the folded group again.
     (document.activeElement as HTMLElement).blur();
     press("Enter");
-    expect(fold()).toHaveAttribute("aria-expanded", "true");
+    expect(fold("look")).toHaveAttribute("aria-expanded", "true");
   });
 
   it("shows a review as a plain row once the search leaves out the rest of its stack", async () => {
     renderWithFakeHost({ openOnReady: "/", status: STACK() });
-    await screen.findByRole("list", { name: "Ready to approve" });
+    await opened();
     dom.input(screen.getByRole("searchbox", { name: "Search reviews" }), { target: { value: "#12" } });
     flush();
     await waitFor(() => expect(headings()).toEqual(["Needs a look · 1"]));
-    expect(block()).toBeNull();
+    expect(group("look")).toBeNull();
     expect(shownIn("look")).toEqual(["Change number 12"]);
     expect(section("look").querySelector(".w-row-detail")).toHaveTextContent(/^widgets#12 · @alex · \+78 −1 · 2 files$/);
   });
@@ -213,9 +270,10 @@ describe("stacks in the lists", () => {
     await screen.findByRole("list", { name: "Removed" });
     expect(headings()).toEqual(["Removed · 3"]);
     expect(shownIn("removed")).toEqual(["Change number 30", "stack"]);
-    expect(fold()).toHaveTextContent("Stack · 2 PRs · main");
-    expect(details().map((d) => d.split(" · ").slice(0, 2).join(" · "))).toEqual(["1 of 2 · Removed", "2 of 2 · Removed"]);
-    click(screen.getByRole("button", { name: "Actions for the stack of 2" }));
+    expect(fold("removed")).toHaveTextContent(/^Stack · 2 PRs · main$/);
+    expect(elsewhere("removed")).toBeEmptyDOMElement();
+    expect(details("removed").map((d) => d.split(" · ").slice(0, 2).join(" · "))).toEqual(["1 of 2 · example-org/widgets#11", "2 of 2 · example-org/widgets#12"]);
+    click(screen.getByRole("button", { name: `Actions for the 2 PRs of stack ${REPO}#11 in Removed` }));
     expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toEqual(["Restore all 2 to the list"]);
   });
 });

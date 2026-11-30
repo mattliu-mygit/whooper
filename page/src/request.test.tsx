@@ -67,7 +67,7 @@ describe("Request a review", () => {
     expect(host.calls("request")).toEqual([["--", "the CES rows stack by andrew"]]);
   });
 
-  it("queues the checked PRs, which then show in Reviewing as queued, in one stack block", async () => {
+  it("queues the checked PRs, which then show in Reviewing as queued, in one stack group", async () => {
     const host = renderWithFakeHost({ openOnReady: "/" });
     const box = await openBox();
     ask(box, "#302");
@@ -89,8 +89,8 @@ describe("Request a review", () => {
     const reviewing = await screen.findByRole("list", { name: "Reviewing" });
     const row = reviewing.querySelector<HTMLElement>('[data-row="request:example-org/widgets#302"]')!;
     expect(row.querySelector(".w-row-title")).toHaveTextContent("Write CES rows from the ingest worker");
-    // The two queued PRs are one stack among the list's PRs, which shows as one block, bottom first.
-    expect(row.querySelector(".w-row-detail")).toHaveTextContent(/^1 of 2 · Reviewing · widgets#302 · @andrew · Queued · next round · \+80 −2 · 3 files$/);
+    // The two queued PRs are one stack among the list's PRs, which shows as one group, bottom first.
+    expect(row.querySelector(".w-row-detail")).toHaveTextContent(/^1 of 2 · widgets#302 · @andrew · Queued · next round · \+80 −2 · 3 files$/);
     expect(reviewing.querySelector('[data-stack="example-org/widgets#302"] .w-stack-fold')).toHaveTextContent("Stack · 2 PRs · andrew/ces-rows-1");
     expect(reviewing.querySelector('[data-row="request:example-org/widgets#304"]')).toBeNull();
     expect(host.calls("round")).toEqual([]);
