@@ -4,7 +4,9 @@
 // that a page whose files changed before it loaded says so in place of a blank diff, then draws
 // it once reloaded, and that in a narrow window a long line scrolled right stays scrolled once the
 // scroll ends and after the page reads the review again, as it does when Prompting Time says files
-// changed. Run `npx playwright install webkit` once, then `npm run check:webkit`.
+// changed, and that typing in a draft comment's editor keeps its text and caret while running reviews
+// change their files and a terminal adds comments to the same file. Run `npx playwright install webkit`
+// once, then `npm run check:webkit`.
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -187,6 +189,67 @@ async function main() {
     if (!(await walk.pageFrame().evaluate(() => window.drawnLines.every((line) => line.isConnected))))
       throw new Error("The walkthrough drew its code anew when the page read the review again, which scrolls a long line back to its start.");
     console.log("ok: the walkthrough keeps its code as drawn when the page reads the review again");
+
+    // Typing in a draft comment's editor while running reviews rewrite their logs, which the page
+    // reads nothing again for, and a terminal adds comments on the same file, which draws it again
+    // once the focus leaves the editor.
+    const typing = await open();
+    await typing.tab.goto(`${origin}/host/index.html?review=${REVIEW.run}`);
+    await typing.drawn();
+    await typing.tab.waitForTimeout(1000);
+    const card = typing.frame.getByRole("region", { name: /^Draft comment on config_test\.go/ }).first();
+    await card.getByRole("button", { name: "Edit" }).click();
+    const editor = card.getByRole("textbox", { name: "Comment" });
+    await editor.waitFor();
+    await typing.tab.waitForTimeout(300);
+    await editor.press("End");
+    let text = await editor.inputValue();
+    let caret = text.length;
+    const reads = await typing.tab.evaluate(() => window.reviewReads ?? 0);
+    const other = "20310727T030000Z-150";
+    let tick = 0;
+    const changing = setInterval(() => {
+      tick += 1;
+      void typing.tab
+        .evaluate(
+          ([version, run, other, tick]) => {
+            const files = [`runs/${other}/stdout.log`, `runs/${other}/transcript.json`, `runs/${other}/tmp/go-build${tick}/a.o`, `runs/${run}/stderr.log`];
+            document.querySelector("iframe").contentWindow.postMessage({ version, type: "changed", files }, "*");
+            if (tick % 2 === 0) window.whooperHost.changeFromElsewhere(run, "add", "internal/cacheconfig/config_test.go", "RIGHT", String(38 + tick / 2), `From a terminal ${tick}`);
+          },
+          [PROTOCOL_VERSION, REVIEW.run, other, tick],
+        )
+        .catch(() => {});
+    }, 500);
+    try {
+      for (let i = 0; i < 16; i++) {
+        await typing.tab.keyboard.type("x");
+        text = `${text.slice(0, caret)}x${text.slice(caret)}`;
+        caret += 1;
+        if (i % 3 === 0) {
+          await typing.tab.keyboard.press("ArrowLeft");
+          caret -= 1;
+        }
+        await typing.tab.waitForTimeout(200);
+      }
+    } finally {
+      clearInterval(changing);
+    }
+    await typing.tab.waitForTimeout(600);
+    const typed = await typing.pageFrame().evaluate(() => {
+      const box = document.activeElement;
+      return { label: box?.getAttribute("aria-label"), value: box?.value, start: box?.selectionStart, end: box?.selectionEnd };
+    });
+    if (typed.label !== "Comment") throw new Error(`The draft comment's editor lost the focus to ${typed.label ?? "the page"} while files changed.`);
+    if (typed.value !== text) throw new Error(`The editor holds ${JSON.stringify(typed.value.slice(-40))}, not the typed ${JSON.stringify(text.slice(-40))}.`);
+    if (typed.start !== caret || typed.end !== caret) throw new Error(`The caret went from ${caret} to ${typed.start}-${typed.end} while files changed.`);
+    if ((await typing.tab.evaluate(() => window.reviewReads ?? 0)) !== reads) throw new Error("The page read the review again for files nothing on it shows.");
+    if (tick < 6) throw new Error(`Only ${tick} change events fired while typing.`);
+    // The focus leaves the editor; the terminal's comments show, and the editor keeps its text.
+    await typing.frame.getByRole("heading", { level: 1 }).first().click();
+    await typing.frame.getByText("From a terminal 2").first().waitFor();
+    if ((await editor.inputValue()) !== text) throw new Error("The editor lost its text once the terminal's comments showed.");
+    console.log("ok: typing in a draft comment keeps its text and caret while files change, and what changed shows once the focus leaves");
   } finally {
     await browser.close();
     server.close();

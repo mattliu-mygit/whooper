@@ -392,6 +392,10 @@ describe("Whooper's page with the fake host", () => {
     fireEvent.click(within(first).getByRole("button", { name: "Edit" }));
     const editor = within(first).getByRole("textbox", { name: "Comment" }) as HTMLTextAreaElement;
     fireEvent.input(editor, { target: { value: "**nit:** half-typed" } });
+    // While the focus is in a box with text, re-reads wait (typing.test.tsx); here it left the box,
+    // after the frame in which the editor takes it.
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    editor.blur();
     const slot = first.closest("[data-annotation-slot]");
 
     // A file of the run changed, so the page reads the review again, and a change from a terminal,

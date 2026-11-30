@@ -14,8 +14,10 @@ import { kindLabel, TITLE } from "./text";
  * "Discarding…" until the host answers and then what it did or "Failed:" and why, and the drafts the
  * host answers with are what every card and the Submit count show. While the review takes no more
  * changes, the buttons that change it are disabled and the card says why. The editor keeps its text
- * for as long as the card lives, which the diff keeps across its rebuilds. To ask about the comment,
- * the user selects its text, which the Ask panel quotes with the comment's line (selection.ts).
+ * for as long as the card lives, which the diff keeps across its rebuilds; when the comment's text
+ * changes elsewhere meanwhile, the editor says "Changed elsewhere" with Reload, which takes the new
+ * text. To ask about the comment, the user selects its text, which the Ask panel quotes with the
+ * comment's line (selection.ts).
  */
 export function DraftThread(props: { store: PageStore; findingId: string }) {
   const store = props.store;
@@ -32,10 +34,15 @@ export function DraftThread(props: { store: PageStore; findingId: string }) {
   // While the host has not answered, the card shows the user's Include or Leave out.
   const [pendingInclude, setPendingInclude] = createSignal<boolean | null>(null);
   const included = () => pendingInclude() ?? choice()?.included ?? false;
-  const text = () => choice()?.text ?? finding()?.draft ?? "";
+  // A string, so a new read that brings the same text draws nothing again.
+  const text = createMemo(() => choice()?.text ?? finding()?.draft ?? "");
   const [editing, setEditing] = createSignal(false);
   const [edited, setEdited] = createSignal("");
+  // The text the editor started from. The editor keeps what the user typed until they save or cancel;
+  // when the comment's text changes elsewhere meanwhile, as from a terminal, it says so and offers it.
+  const [base, setBase] = createSignal("");
   const busy = () => feedback.pending();
+  const changedElsewhere = () => editing() && !busy() && text() !== base();
   const changeOff = () => busy() || locked();
   let editButton: HTMLButtonElement | undefined;
 
@@ -61,9 +68,15 @@ export function DraftThread(props: { store: PageStore; findingId: string }) {
   }
 
   function edit() {
-    setEdited(text());
+    reload();
     setEditing(true);
     feedback.clear();
+  }
+
+  /** Starts the editor over from the comment's text as it is now. */
+  function reload() {
+    setBase(text());
+    setEdited(text());
   }
 
   function stopEditing() {
@@ -73,11 +86,15 @@ export function DraftThread(props: { store: PageStore; findingId: string }) {
 
   async function save() {
     if (feedback.busy()) return;
+    // The saved text comes back as the comment's text, which is no change from elsewhere.
+    const before = base();
+    setBase(edited());
     const saved = await change("Saving…", async () => {
       await store.changeDraft({ op: "text", finding: props.findingId, text: edited() });
       return { text: "Saved." };
     });
     if (saved) stopEditing();
+    else setBase(before);
   }
 
   async function discard() {
@@ -164,6 +181,14 @@ export function DraftThread(props: { store: PageStore; findingId: string }) {
               <div class="w-thread-body">
                 <Markdown content={text()} />
               </div>
+            </Show>
+            <Show when={changedElsewhere()}>
+              <p class="w-hint" role="status">
+                Changed elsewhere ·{" "}
+                <button type="button" class="w-link" onClick={reload}>
+                  Reload
+                </button>
+              </p>
             </Show>
             <Show when={editing() || locked()}>
               <div class="w-thread-actions">

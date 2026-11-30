@@ -877,7 +877,13 @@ actions, such as `status`, `show-review`, `draft`, `ask`, `skip`, `retry`, `get-
 Prompting Time confirms before `whooper-submit` posts. When files in the state folder change,
 Prompting Time sends `changed` with their paths, and the page reads the status again, and the open
 review when one of its run's files changed: only its drafts when `drafts.json` alone did, which
-keeps the diff as it is.
+keeps the diff as it is. It reads nothing again for files no view shows, which running reviews
+rewrite several times a second: a run's logs, `transcript.json`, `log.md`, `prompt.md`, `tmp/`, and
+the `head/` and `base/` checkouts, an ask's prompt and transcript, a review lock's `work/`, and
+Whooper's own logs. A re-read of the open review that arrives while the user types in a box that
+holds text waits until the focus leaves the box, and a draft comment's editor keeps what the user
+typed until they save or cancel, saying "Changed elsewhere" with Reload when the comment's text
+changed meanwhile.
 
 The page needs Node 22.12 or later. In `page/`:
 
@@ -894,8 +900,10 @@ only, and checks that its diff still draws after the page's files change on disk
 as when Whooper is rebuilt, that a page that loaded while they changed says so and offers to
 reload, and that in a 960-pixel window a long line scrolled sideways in the Diff stays scrolled once
 the scroll ends and after the page reads the review again, as it does each time Prompting Time says
-files changed, and the walkthrough keeps its code as drawn then too. Run it after changing the
-page's build or how it draws diffs.
+files changed, and the walkthrough keeps its code as drawn then too, and that typing in a draft
+comment's editor keeps its text, caret, and focus while running reviews change their files and a
+terminal adds comments on the same file. Run it after changing the page's build, how it draws
+diffs, or how it reads the review again.
 
 The fake host runs the page's calls on invented reviews and settings in `page/src/fixtures.ts` the
 way Whooper's commands would, keeping saved settings in memory, and reaches no Whooper, GitHub, or

@@ -346,14 +346,15 @@ export function Walkthrough(props: Props) {
     }) : []);
   });
   const gapsOf = (id: string) => placeGaps().get(id) ?? null;
-  const parts = () => [
+  // The same entries while they read the same, so a new read of the review keeps the navigator's buttons, and the focus on one.
+  const parts = createSameMemo(() => [
     { id: "verdict", name: "Verdict" },
     { id: "what", name: "What this PR does" },
     { id: "places", name: "Places to look", count: places().length },
     ...(showCalls() ? [{ id: "calls", name: viewName("calls") }] : []),
     { id: "checked", name: `What ${TITLE} checked` },
     ...(connections() ? [{ id: "connections", name: viewName("connections") }] : []),
-  ];
+  ]);
   const fileCount = () => new Set(layers().flatMap((entry) => entry.files.map((file) => file.path))).size;
   /** One file of a layer: its excerpts, with the places' marks, the open place's reason, and Whooper's draft comments. */
   function LayerFileView(fileProps: { file: LayerFile }) {

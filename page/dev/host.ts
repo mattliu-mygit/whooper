@@ -40,3 +40,5 @@ const host = createFakeHost((message) => frame.contentWindow?.postMessage(messag
 window.addEventListener("message", (event) => {
   if (event.source === frame.contentWindow) host.receive(event.data);
 });
+// For check:webkit, which changes a review's drafts as a terminal would while the user types.
+Object.assign(window, { whooperHost: host });
