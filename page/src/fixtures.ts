@@ -1,4 +1,4 @@
-import type { Cause, Connections, Drafts, Dot, Examples, FindingsResult, Overview, Shown, StatusItem, StatusReview, TestGaps, WhooperStatus } from "./protocol";
+import type { Cause, Connections, Drafts, Dot, Examples, FindingsResult, Overview, RequestedPr, Shown, StatusItem, StatusReview, TestGaps, WhooperStatus } from "./protocol";
 import { plural } from "./text";
 
 // Invented reviews for the fake host: made-up repos, people, and code, never a real PR.
@@ -839,5 +839,59 @@ export function settings(): Record<string, unknown> {
     review: { timeout_minutes: 60, skills: ["code-review"] },
     ask: { timeout_minutes: 10 },
     sync: { interval_minutes: 15, skip_closed: true },
+  };
+}
+
+/** An invented stack of four in example-org/widgets that whooper request finds, bottom first: Jamie's
+ * ledger rows change, whose first PR Whooper already reviewed at its head. */
+export function requestStack(): RequestedPr[] {
+  const titles = ["Add the ledger rows table", "Write ledger rows from the ingest worker", "Read ledger rows in the rows query", "Show ledger rows in the runs table"];
+  return titles.map((title, i) => {
+    const pr = 301 + i;
+    const reviewed = i === 0;
+    return {
+      repo: "example-org/widgets",
+      pr,
+      url: `https://github.com/example-org/widgets/pull/${pr}`,
+      title,
+      author: "jamie",
+      state: "open",
+      draft: false,
+      base_ref: i === 0 ? "main" : `jamie/ledger-rows-${i}`,
+      head_ref: `jamie/ledger-rows-${i + 1}`,
+      head_sha: `${pr}`.padEnd(40, "a"),
+      stack: {
+        id: 1,
+        position: i + 1,
+        size: titles.length,
+        parent: i === 0 ? null : `example-org/widgets#${pr - 1}`,
+        children: i === titles.length - 1 ? [] : [`example-org/widgets#${pr + 1}`],
+        base_sha: i === 0 ? null : `${pr - 1}`.padEnd(40, "a"),
+      },
+      reviewed_at_head: reviewed,
+      queueable: true,
+      selected: !reviewed,
+      notes: reviewed ? ["reviewed at this head"] : [],
+      queued: null,
+    };
+  });
+}
+
+/** A merged PR whooper request finds alone: example-org/widgets#290. */
+export function mergedRequest(): RequestedPr {
+  return {
+    ...requestStack()[0],
+    pr: 290,
+    url: "https://github.com/example-org/widgets/pull/290",
+    title: "Drop the old rows cache",
+    author: "jordan",
+    state: "merged",
+    base_ref: "main",
+    head_ref: "jordan/drop-cache",
+    stack: { id: 1, position: 1, size: 1, parent: null, children: [], base_sha: null },
+    reviewed_at_head: false,
+    queueable: false,
+    selected: false,
+    notes: ["merged on GitHub, so not queued"],
   };
 }

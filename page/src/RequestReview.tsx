@@ -1,0 +1,162 @@
+import { createSignal, For, Show } from "solid-js";
+import { Button } from "@prompting-time/ui";
+import type { RequestedPr, RequestResult } from "./protocol";
+import type { PageStore } from "./store";
+import { createFeedback, FeedbackLine } from "./feedback";
+import { plural } from "./text";
+
+/** How whooper request names a PR, and how --pick takes it. */
+const refOf = (pr: RequestedPr) => `${pr.repo}#${pr.pr}`;
+
+/** A preview row's detail line: the repo's name and number, the author, its state, and its notes,
+ * such as "widgets#102 · @jamie · open · reviewed at this head". */
+function detailOf(pr: RequestedPr): string {
+  const name = `${pr.repo.split("/").pop()}#${pr.pr}`;
+  // A merged or closed PR's note, "merged on GitHub, so not queued", takes the place of its state.
+  const stateNote = pr.notes.find((note) => note.startsWith(pr.state));
+  return [name, pr.author ? `@${pr.author}` : null, stateNote ?? pr.state, ...pr.notes.filter((note) => note !== stateNote)].filter(Boolean).join(" · ");
+}
+
+/** A preview row's place in its stack, "2 of 4", or nothing for a PR alone. */
+const placeOf = (pr: RequestedPr) => (pr.stack.size > 1 ? `${pr.stack.position} of ${pr.stack.size}` : "");
+
+/**
+ * The Reviews tab's Request a review: a click opens a box where the user types PR links,
+ * owner/repo#123, #123, or a description, such as "the ledger rows stack by jamie". Enter or Find runs
+ * whooper request, saying "Finding the stack…" at once, then lists what it found in stack order, bottom
+ * first: a checkbox, the place in the stack, the title, and the repo's name and number, author, state,
+ * and notes, such as "reviewed at this head". The boxes start as whooper request selects, and a PR it
+ * can't queue, such as a merged one, has its box disabled and says why. Queue 3 reviews queues the
+ * checked ones; Queue and run now then runs a round, as Poll now does. The box closes and its line says
+ * what it queued, and the queued PRs show in Reviewing as "Queued · next round". Esc, Cancel, or the
+ * button closes the box; why anything failed shows as "Failed:" in red.
+ */
+export function RequestReview(props: { store: PageStore }) {
+  const store = props.store;
+  const feedback = createFeedback();
+  const [open, setOpen] = createSignal(false);
+  const [text, setText] = createSignal("");
+  const [found, setFound] = createSignal<RequestResult | null>(null);
+  const [picked, setPicked] = createSignal<ReadonlySet<string>>(new Set());
+  let input: HTMLInputElement | undefined;
+
+  const close = () => {
+    setOpen(false);
+    setFound(null);
+  };
+  const toggle = () => {
+    if (open()) return close();
+    feedback.clear();
+    setOpen(true);
+    queueMicrotask(() => input?.focus());
+  };
+
+  async function find(event: Event) {
+    event.preventDefault();
+    const asked = text().trim();
+    if (!asked || feedback.busy()) return;
+    setFound(null);
+    await feedback.run("Finding the stack…", async () => {
+      const result = await store.findRequest(asked);
+      setFound(result);
+      setPicked(new Set(result.prs.filter((pr) => pr.selected).map(refOf)));
+      const queueable = result.prs.filter((pr) => pr.queueable).length;
+      return { text: queueable === 0 ? "None of these can be queued." : undefined };
+    });
+  }
+
+  const check = (pr: RequestedPr, on: boolean) => {
+    const next = new Set(picked());
+    if (on) next.add(refOf(pr));
+    else next.delete(refOf(pr));
+    setPicked(next);
+  };
+
+  async function queue(runNow: boolean) {
+    const result = found();
+    const picks = result?.prs.filter((pr) => picked().has(refOf(pr))).map(refOf) ?? [];
+    if (!result || picks.length === 0 || feedback.busy()) return;
+    // The PRs found, by reference, so whooper request reads the same stacks again without the agent.
+    const refs = result.prs.map(refOf).join(" ");
+    await feedback.run(`Queuing ${plural(picks.length, "review")}…`, async () => {
+      const printed = await store.queueRequest(refs, picks);
+      const count = printed.queued ?? picks.length;
+      close();
+      if (!runNow) return { text: `Queued ${plural(count, "review")} for the next round.` };
+      // A round can take minutes; the rows say "runs now" while it runs, and the header's Poll now
+      // says it polls.
+      void store.round().catch(() => undefined);
+      return { text: `Queued ${plural(count, "review")} and started a round to run ${count === 1 ? "it" : "them"} now.` };
+    });
+  }
+
+  const count = () => picked().size;
+
+  return (
+    <div class="w-request" onKeyDown={(e) => e.key === "Escape" && open() && (e.preventDefault(), close())}>
+      <div class="w-request-bar">
+        <Button aria-expanded={open() ? "true" : "false"} onClick={toggle}>
+          Request a review
+        </Button>
+      </div>
+      <Show when={open()}>
+        <div class="w-request-box" role="region" aria-label="Request a review">
+          <form class="w-request-form" onSubmit={(e) => void find(e)}>
+            <input
+              ref={(element: HTMLInputElement) => (input = element)}
+              class="pt-input w-request-input"
+              type="text"
+              aria-label="Pull requests to review"
+              placeholder="PR links, owner/repo#123, #123, or a description, such as “the ledger rows stack by jamie”"
+              value={text()}
+              onInput={(e) => setText(e.currentTarget.value)}
+            />
+            <Button variant="primary" type="submit" disabled={feedback.pending() || !text().trim()}>
+              Find
+            </Button>
+          </form>
+          <Show when={found()}>
+            {(result) => (
+              <>
+                <ul class="w-request-list" aria-label="Pull requests found">
+                  <For each={result().prs}>
+                    {(pr) => (
+                      <li class="w-request-row" data-pr={refOf(pr)}>
+                        <input
+                          type="checkbox"
+                          class="w-row-check"
+                          aria-label={`Queue ${pr.title}`}
+                          disabled={!pr.queueable}
+                          checked={picked().has(refOf(pr))}
+                          onClick={(e) => check(pr, e.currentTarget.checked)}
+                        />
+                        <span class="w-request-place">{placeOf(pr)}</span>
+                        <span class="w-request-text">
+                          <span class="w-row-title">{pr.title}</span>
+                          <span class="w-row-detail">{detailOf(pr)}</span>
+                        </span>
+                      </li>
+                    )}
+                  </For>
+                </ul>
+                <Show when={result().notes.length > 0}>
+                  <p class="w-row-detail">{result().notes.join(" · ")}</p>
+                </Show>
+                <div class="w-request-actions">
+                  <Button variant="primary" disabled={count() === 0 || feedback.pending()} onClick={() => void queue(false)}>
+                    {`Queue ${plural(count(), "review")}`}
+                  </Button>
+                  <Button disabled={count() === 0 || feedback.pending()} onClick={() => void queue(true)}>
+                    Queue and run now
+                  </Button>
+                  <Button onClick={close}>Cancel</Button>
+                </div>
+              </>
+            )}
+          </Show>
+        </div>
+      </Show>
+      <FeedbackLine feedback={feedback} held={false} />
+    </div>
+  );
+}

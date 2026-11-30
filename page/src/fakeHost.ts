@@ -13,6 +13,9 @@ import {
   type HostMessage,
   type HostUpdate,
   type PageMessage,
+  type QueuedRequest,
+  type RequestedPr,
+  type RequestResult,
   type ReviewList,
   type Shown,
   type WhooperStatus,
@@ -62,6 +65,10 @@ export interface FakeHostOptions {
   /** What whooper-ask answers to question, with the ask's arguments after it; without it, a sentence
    * that names the question. */
   answer?: (question: string, args: string[]) => string;
+  /** What whooper request finds for text, in place of the fake's own: the invented stack of
+   * fixtures.requestStack for a reference to one of its PRs or a description that says stack or ledger,
+   * and the merged fixtures.mergedRequest for #290. */
+  request?: (text: string) => RequestedPr[];
   /** Opens a URL the page may open, as Prompting Time hands it to the user's browser; without it the
    * fake host only records it in `opened`. */
   openUrl?: (url: string) => void;
@@ -214,6 +221,58 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
   const reruns = new Map<string, string>();
   let lastSync: WhooperStatus["sync"] | undefined;
   let paused = false;
+  /** The reviews whooper request queued, by owner/repo#n, which the fake never starts. */
+  const requested = new Map<string, QueuedRequest>();
+  /** How many rounds the page started that still run, as a slow round keeps one running. */
+  let roundsRunning = 0;
+
+  /** What whooper request prints for text, and with --queue queues each --pick, or each selected PR. */
+  function request(args: string[]): RequestResult {
+    const text = args[0] ?? "";
+    const queue = args.includes("--queue");
+    const picks = args.flatMap((arg, i) => (args[i - 1] === "--pick" ? [arg] : []));
+    const refs = [...text.matchAll(/#(\d+)/g)].map((m) => Number(m[1]));
+    const own = (): RequestedPr[] => {
+      if (refs.includes(290)) return [fixtures.mergedRequest()];
+      const stack = fixtures.requestStack();
+      if (refs.length > 0) {
+        if (refs.some((pr) => stack.some((p) => p.pr === pr))) return stack;
+        throw new Error(`whooper-request: found no pull requests for “${text}”: example-org/widgets#${refs[0]}: GitHub has no such pull request`);
+      }
+      if (/stack|ledger/i.test(text)) return stack;
+      throw new Error(`whooper-request: the agent found no pull requests for “${text}”: none: no open pull request fits`);
+    };
+    const prs = options.request?.(text) ?? own();
+    const ref = (pr: RequestedPr) => `${pr.repo}#${pr.pr}`;
+    let queued = 0;
+    for (const pr of prs) {
+      if (requested.has(ref(pr))) {
+        pr.notes = [...pr.notes, "already queued"];
+        pr.selected = false;
+      }
+      if (!queue) continue;
+      const chosen = picks.length > 0 ? picks.includes(ref(pr)) : pr.selected;
+      if (chosen && !pr.queueable) throw new Error(`whooper-request: ${ref(pr)} can't be queued: ${pr.notes.join("; ")}`);
+      pr.queued = chosen;
+      if (!chosen) continue;
+      queued += 1;
+      requested.set(ref(pr), {
+        repo: pr.repo,
+        pr: pr.pr,
+        title: pr.title,
+        author: pr.author,
+        url: pr.url,
+        head_sha: pr.head_sha,
+        queued_at: "2031-07-27T15:41:00-07:00",
+        runs_now: false,
+        stack: { position: pr.stack.position, size: pr.stack.size },
+        stack_words: pr.stack.size > 1 ? `${pr.stack.position} of ${pr.stack.size} in stack` : null,
+      });
+    }
+    if (queue) changed(prs.filter((pr) => pr.queued).map((pr) => `rechecks/${pr.repo.replace("/", "-")}-${pr.pr}.json`));
+    const resolved = refs.length > 0 ? "refs" : "agent";
+    return { format: 1, text: text.trim(), resolved_by: resolved, prs, notes: [], ...(queue ? { queued } : {}) };
+  }
   let settings = options.settings ?? fixtures.settings();
   /** The exit code of each submit whooper-submit --print refused, in order. */
   const refusals: number[] = [];
@@ -266,6 +325,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     const prs = new Set<string>();
     return {
       since,
+      requests: [...requested.values()].map((r) => ({ ...r, runs_now: roundsRunning > 0 })),
       reviews: all.reviews.flatMap((review) => {
         const pr = `${review.repo}#${review.pr}`;
         if (prs.has(pr)) return [];
@@ -514,7 +574,16 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
 
   async function run(action: string, args: string[]): Promise<unknown> {
     if (!DECLARED.has(action)) throw new Error(`Whooper declares no ${action} action.`);
-    await options.wait?.(action, args);
+    if (action === "round") {
+      // As a round that runs, which the lists read while it does: queued requests say "runs now".
+      roundsRunning += 1;
+      changed(null);
+      try {
+        await options.wait?.(action, args);
+      } finally {
+        roundsRunning -= 1;
+      }
+    } else await options.wait?.(action, args);
     if (action === "skip" || action === "remove" || action === "retry") return actOnRuns(action, args);
     const refusal = options.refuse?.(action, args);
     if (refusal) throw new Error(refusal);
@@ -588,6 +657,8 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       case "round":
         changed(null);
         return "";
+      case "request":
+        return request(args);
       case "sync": {
         // As whooper-sync does, it skips the merged PRs' reviews that are not skipped yet, and says so.
         const merged = (options.syncMerged ?? []).filter((id) => !skipped.has(id));
