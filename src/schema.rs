@@ -359,6 +359,16 @@ mod tests {
                 json!({"entry": "page/dist/index.html", "protocol": 3}),
             ),
             (
+                "a page that may open http URLs",
+                "page",
+                json!({"entry": "page/dist/index.html", "protocol": 2, "open_urls": ["http://github.com"]}),
+            ),
+            (
+                "a page that may open an origin with a path",
+                "page",
+                json!({"entry": "page/dist/index.html", "protocol": 2, "open_urls": ["https://github.com/example-org"]}),
+            ),
+            (
                 "a status format Prompting Time does not read",
                 "status",
                 format_1,

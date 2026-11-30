@@ -150,12 +150,17 @@ export function createPageStore(link: HostLink) {
   const waiting = new Map<number, { resolve: (json: unknown) => void; reject: (error: Error) => void }>();
   let lastId = 0;
 
-  function call(action: string, args: string[] = []): Promise<unknown> {
+  /** Posts a message that the host answers, with the next id, and settles with the answer. */
+  function request(message: { type: "call"; action: string; args: string[] } | { type: "open_url"; url: string }): Promise<unknown> {
     const id = ++lastId;
     return new Promise((resolve, reject) => {
       waiting.set(id, { resolve, reject });
-      link.post({ version: PROTOCOL_VERSION, type: "call", id, action, args });
+      link.post({ version: PROTOCOL_VERSION, ...message, id });
     });
+  }
+
+  function call(action: string, args: string[] = []): Promise<unknown> {
+    return request({ type: "call", action, args });
   }
 
   // The open route, kept beside the store, which applies a change only at its next flush, so the
@@ -459,6 +464,11 @@ export function createPageStore(link: HostLink) {
         if (openRun() === id) (s.answers[finding ?? ""] ??= []).push({ question, answer });
       });
       return answer;
+    },
+    /** Asks Prompting Time to open url in the user's browser, which it does only for an origin the
+     * manifest's page.open_urls lists; rejects with its refusal. */
+    openUrl: async (url: string) => {
+      await request({ type: "open_url", url });
     },
     /** Skip, Remove, and Rerun review, whose action keeps its old name, retry, act on the open review. */
     skip: (undo = false) => act("skip", [runId(), ...(undo ? ["--undo"] : [])]),

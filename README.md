@@ -543,7 +543,9 @@ start, at least one day, and a value for a setting the config has, since whooper
 one out. Save sends only the changed settings, shows whooper-settings' reason when it refuses them,
 and then says when the change applies ([Change settings](#change-settings)). Each tab's header has
 Pause or Resume and Poll now; Start and Stop stay in Prompting Time, which runs `bin/whooper run`. A review Prompting Time opens marks the tab whose list holds it. A review shows Back
-to the list, which keeps the list's search and folded sections, then its header, with its versions, Skip, which also stops a review
+to the list, which keeps the list's search and folded sections, then its header, with its versions, the PR as
+`owner/repo#123`, which a click opens on GitHub in your browser (Prompting Time opens it, since the manifest's
+`page.open_urls` lists `https://github.com`; the page's frame can open no link itself), Skip, which also stops a review
 that runs, and Undo, Remove and Restore, Rerun review, and a banner for new commits since the
 review; then the review's diff with Whooper's findings as draft comments under their lines, Include
 in review, Edit, Ask about this, Discard, and one bar that submits the review. When whooper-submit

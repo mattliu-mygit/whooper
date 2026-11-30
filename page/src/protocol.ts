@@ -13,6 +13,10 @@
 //                              one marked confirm only after the user confirms it: it runs the command
 //                              with --print, shows what it printed, and runs it again with --expect
 //                              <fingerprint>, so the page never passes either flag.
+//   open_url {id, url}         Opens url in the user's browser, since the sandbox lets the page open
+//                              no link itself. Prompting Time opens only an https URL whose origin
+//                              prompting-time-plugin.json lists in page.open_urls (https://github.com)
+//                              and answers with result (json null) or error, with the id as reply_to.
 // Host -> page:
 //   result {reply_to, json}    What the action printed: JSON when it printed JSON, else the text.
 //   error {reply_to?, message, stage?, exit_code?, stderr?}
@@ -373,7 +377,8 @@ export type DraftChange =
 
 export type PageMessage =
   | { version: typeof PROTOCOL_VERSION; type: "ready" }
-  | { version: typeof PROTOCOL_VERSION; type: "call"; id: number; action: string; args: string[] };
+  | { version: typeof PROTOCOL_VERSION; type: "call"; id: number; action: string; args: string[] }
+  | { version: typeof PROTOCOL_VERSION; type: "open_url"; id: number; url: string };
 
 /** How far a failed call got, and when Whooper's command refused, its exit code and stderr. */
 export type ActionFailure = { stage?: "cancelled" | "preview" | "run"; exit_code?: number | null; stderr?: string };
@@ -440,6 +445,8 @@ export function readHostMessage(data: unknown): HostMessage | null {
 export function readPageMessage(data: unknown): PageMessage | null {
   if (!isRecord(data) || data.version !== PROTOCOL_VERSION) return null;
   if (data.type === "ready") return hasKeys(data, ["version", "type"]) ? (data as PageMessage) : null;
+  if (data.type === "open_url")
+    return hasKeys(data, ["version", "type", "id", "url"]) && Number.isSafeInteger(data.id) && typeof data.url === "string" ? (data as PageMessage) : null;
   if (data.type !== "call" || !hasKeys(data, ["version", "type", "id", "action", "args"])) return null;
   const fits =
     Number.isSafeInteger(data.id) &&

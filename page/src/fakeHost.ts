@@ -24,8 +24,9 @@ import {
 // save by whooper-settings set's checks and refusals, and skip, remove, retry, pause, and resume
 // change what status, reviews, and show-review print, after which it says which files changed;
 // given --item for several reviews, they act on each and print each one's result, as Whooper does.
-// It refuses an action the manifest does not declare, as Prompting Time does. It reaches no Whooper,
-// GitHub, or model.
+// It refuses an action the manifest does not declare, as Prompting Time does, and opens a URL only
+// as Prompting Time would: https, of an origin the manifest's page.open_urls lists. It reaches no
+// Whooper, GitHub, or model.
 
 export interface FakeHostOptions {
   /** Prompting Time's confirmation: gets the text it would show for the request whooper-submit
@@ -50,10 +51,31 @@ export interface FakeHostOptions {
   /** What a call of action with args waits for before it runs, as a slow command keeps the page
    * waiting; undefined runs it at once. */
   wait?: (action: string, args: string[]) => Promise<void> | undefined;
+  /** Opens a URL the page may open, as Prompting Time hands it to the user's browser; without it the
+   * fake host only records it in `opened`. */
+  openUrl?: (url: string) => void;
 }
 
 /** The actions prompting-time-plugin.json declares. */
 const DECLARED = new Set(manifest.actions.map((action) => action.name));
+
+/** The origins prompting-time-plugin.json lets the page open, such as https://github.com. */
+const OPEN_URLS: readonly string[] = manifest.page.open_urls;
+
+/** Prompting Time's check of an open_url: the URL when it is https and its origin is one the manifest
+ * lists exactly, else the refusal in Prompting Time's words. */
+function allowedUrl(text: string): string {
+  let url: URL;
+  try {
+    url = new URL(text);
+  } catch {
+    throw new Error(`Prompting Time opens only a full https URL, and ${JSON.stringify(text.slice(0, 200))} is not a URL.`);
+  }
+  if (url.protocol !== "https:") throw new Error(`Prompting Time opens only https URLs, not ${url.protocol} ones.`);
+  if (!OPEN_URLS.includes(url.origin))
+    throw new Error(`${manifest.title}'s manifest does not list ${url.origin} in page.open_urls, so Prompting Time did not open it.`);
+  return url.href;
+}
 
 /** The groups whose reviews wait on the user, which whooper-reviews lists however old. */
 const NEEDS_YOU = new Set(manifest.status.groups.filter((group) => group.needs_you).map((group) => group.id));
@@ -177,6 +199,8 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
   const refusals: number[] = [];
   /** Every message the page sent that fits the protocol, in order. */
   const received: PageMessage[] = [];
+  /** Every URL the host opened for the page, in order. */
+  const opened: string[] = [];
 
   const post = (update: HostUpdate) => send({ ...update, version: PROTOCOL_VERSION });
 
@@ -466,6 +490,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
   return {
     received,
     refusals,
+    opened,
     /** The calls of action the page made, each with its arguments. */
     calls: (action: string) => received.flatMap((m) => (m.type === "call" && m.action === action ? [m.args] : [])),
     /** Takes one message from the page. One that does not fit the protocol is dropped, as Prompting Time drops it. */
@@ -475,6 +500,17 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       received.push(message);
       if (message.type === "ready") {
         if (options.openOnReady) post({ type: "open", route: options.openOnReady });
+        return;
+      }
+      if (message.type === "open_url") {
+        try {
+          const url = allowedUrl(message.url);
+          opened.push(url);
+          options.openUrl?.(url);
+          post({ type: "result", reply_to: message.id, json: null });
+        } catch (error) {
+          post({ type: "error", reply_to: message.id, message: (error as Error).message });
+        }
         return;
       }
       run(message.action, message.args).then(

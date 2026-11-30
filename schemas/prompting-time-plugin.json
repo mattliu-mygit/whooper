@@ -53,6 +53,16 @@
         "protocol": {
           "description": "The version of the messages the page and Prompting Time exchange: 2, in which the page runs the manifest's actions itself, or 1, Whooper's review messages, which Prompting Time reads until no page speaks it.",
           "enum": [1, 2]
+        },
+        "open_urls": {
+          "description": "The origins whose URLs the page may ask Prompting Time to open in the user's browser with open_url: https, a lowercase host, a port only when it is not 443, and no path. Prompting Time opens a URL only when its origin is one of these exactly.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^https://[a-z0-9-]+(\\.[a-z0-9-]+)*(:[1-9][0-9]{0,4})?$",
+            "not": { "pattern": ":443$" }
+          }
         }
       }
     },

@@ -343,6 +343,10 @@ ul {
   flex: 1;
 }
 
+.w-pr-link {
+  font-size: var(--s-size-xs);
+}
+
 .w-versions {
   border: 1px solid var(--s-border);
   border-radius: var(--s-radius-sm);

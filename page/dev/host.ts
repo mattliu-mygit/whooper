@@ -16,6 +16,7 @@ document.body.append(frame);
 const query = new URLSearchParams(location.search);
 const host = createFakeHost((message) => frame.contentWindow?.postMessage(message, "*"), {
   confirmSubmit: (text) => window.confirm(text),
+  openUrl: (url) => window.open(url, "_blank", "noopener"),
   openOnReady: query.get("route") ?? (query.has("review") ? `/reviews/${query.get("review")}` : "/"),
   status: query.get("reviews") === "many" ? manyReviews() : undefined,
 });
