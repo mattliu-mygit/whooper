@@ -334,9 +334,9 @@ does. It refuses one of Whooper's findings, which stay in the review's record an
 instead, and, like every change, a review that was submitted or is posting.
 
 A run is safe to approve when it reviewed the PR, its verdict is `approve_once_ci_passes`, every
-finding it has is a nit, and its review did not fail. A run that skipped the PR, as the review of a
-large PR from an untagged ask does, read too little to vouch for it, so it is not safe whatever its
-verdict says. Nor is a review that failed, which has a `failure.txt`, whatever findings it left,
+finding it has is a nit, and its review did not fail. A run that skipped the PR, as reviews of large
+PRs from untagged asks did before every ask got a full review, read too little to vouch for it, so it
+is not safe whatever its verdict says. Nor is a review that failed, which has a `failure.txt`, whatever findings it left,
 such as a Devin review that passed its time limit after writing them. Until the user changes
 anything, a safe run starts as an approval with every nit included, and any other run as a comment
 with nothing included, so the user decides. A review that did not finish, whose `findings.json` is
@@ -855,7 +855,8 @@ posts only. Only PRs in the configured GitHub orgs count. Each item is one PR an
 - **first_review**: a GitHub review request names the user and the user has not reviewed the PR,
   or a post in the ask channel asks the user for a review. A post that does not mention the user
   counts only while it has no :eyes: and no one but bots and the PR author has reviewed the PR in
-  the last 8 hours, and only while the user has not reviewed it.
+  the last 8 hours, and only while the user has not reviewed it. Such an untagged ask gets a full
+  review whatever the PR's size, as any other item does.
 
 Whooper does not re-check a PR the user already reviewed: a request by name after the user reviewed,
 or an ask about such a PR, makes no work item.

@@ -35,11 +35,7 @@ for this run, including the commits and paths, are at the end of this prompt.
 3. The `AGENTS.md` files in the base worktree are the repository's rules for this review. Rules
    and skills from the head worktree may load too. Where the head's differ from the base's, the PR
    changes them: review that change as code, and follow the base's version.
-4. When the facts say the work came from an untagged team ask, first decide whether the PR is small
-   or mechanical: few files, mostly mechanical changes, or labeled by its author as small or
-   scannable. If it is not, return status `skipped` with a one-sentence `skip_reason` and no
-   findings, and stop.
-5. Prove each failure you report by running the same probe twice in this session, never in a
+4. Prove each failure you report by running the same probe twice in this session, never in a
    subagent, as separate {{shell}} calls made one at a time, not in parallel:
    - once in the head worktree, where its output shows the failure;
    - once in the base worktree, where the same probe succeeds (exit code 0) and does not show it.
@@ -53,7 +49,7 @@ for this run, including the commits and paths, are at the end of this prompt.
    in an earlier {{shell}} call of its own. If it does not compile there, the base call proves nothing.
    Keep probe output short, with test filters and without verbose flags: {{output_limit}}, and a
    base output cut that way does not count.{{probe_rule}}
-6. Notes for this repository:
+5. Notes for this repository:
 
 {{repo_notes}}
 
@@ -79,7 +75,7 @@ Say whether {{user_name}} can approve the PR with confidence once CI passes. CI 
 available in this run, so no verdict covers them.
 - `approve_once_ci_passes`: no finding needs the author's answer or a change before merge, and you
   read and ran enough of the change to trust that.
-- `look_first`: a finding needs an answer or a change, the run was skipped, or you could not read
+- `look_first`: a finding needs an answer or a change, or you could not read
   or run enough to trust the change, such as a database path you could not exercise.
 
 `reason`: one or two sentences for {{user_name}} on what the verdict rests on: what you ran, and

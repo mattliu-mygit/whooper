@@ -1,5 +1,6 @@
-//! Black-box tests of reviews the review agent declined, which status lists as Not reviewed, and of
-//! Review anyway (whooper rerun --force-full), which queues the full review they lack.
+//! Black-box tests of reviews the review agent declined, which status lists as Not reviewed, of
+//! Review anyway (whooper rerun --force-full), which queues the full review they lack, and of the
+//! review prompt, which no longer lets the agent decline an untagged team ask for its size.
 
 use std::fs;
 use std::path::PathBuf;
@@ -195,4 +196,28 @@ fn a_plain_rerun_asks_for_no_full_review_and_new_commits_drop_it() {
     let selected = w.ok(&["select"]);
     let selected: Value = serde_json::from_str(selected.lines().next().unwrap()).unwrap();
     assert_eq!(selected["force_full"], true);
+}
+
+#[test]
+fn an_untagged_team_ask_gets_a_full_review_whatever_its_size() {
+    let w = Whooper::new();
+    let (item, _) = w.pull_request(&[("app.py", "x = 1\n")], &[("app.py", "x = 2\n")]);
+    let mut work = read_json(&item);
+    work["source"] = json!("slack_ask");
+    work["slack"] = json!({"ts": "1943194837.000100", "tagged_user": false,
+        "permalink": "https://example.slack.com/archives/C0000000001/p1943194837000100"});
+    fs::write(&item, work.to_string()).unwrap();
+    w.fake_claude("echo '# log' > \"$WHOOPER_RUN/log.md\";");
+    let out = w.run(&["review", item.to_str().unwrap()]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+    let prompt = fs::read_to_string(run.join("prompt.md")).unwrap();
+    // Nothing in the prompt lets the agent skip the PR: no size rule, and no word of skipping.
+    for words in ["small or mechanical", "untagged", "skipped", "full review"] {
+        assert!(!prompt.contains(words), "{words}: {prompt}");
+    }
 }
