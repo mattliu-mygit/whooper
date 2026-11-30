@@ -7,6 +7,7 @@ import { DraftThread } from "../DraftThread";
 import { Inline, plural, TITLE } from "../text";
 import { createNarrowFold } from "../narrowFold";
 import type { DiffLines } from "../Review";
+import { createSameMemo } from "../same";
 import { ConnectionsSummary } from "./Connections";
 import { DecideBar } from "./DecideBar";
 import { ExamplesLine } from "./Examples";
@@ -158,18 +159,20 @@ export function Walkthrough(props: Props) {
     fit.close();
   };
   // Plain copies, not the store's proxies: the diff's annotations carry places and findings as their
-  // metadata, which Pierre reads outside any tracking scope.
-  const overview = createMemo(() => snapshot(review().overview));
-  const findings = createMemo(() => snapshot(draftFindings(review())));
-  const patchFiles = createMemo(() => (review().patch ? parsePatchFiles(review().patch).flatMap((parsed) => parsed.files) : []));
-  const placesPatchFiles = createMemo(() => {
+  // metadata, which Pierre reads outside any tracking scope. Each keeps what a live re-read didn't
+  // change, down to the layers' files, so their diffs aren't drawn again, which would scroll a long
+  // line back to its start.
+  const overview = createSameMemo(() => snapshot(review().overview));
+  const findings = createSameMemo(() => snapshot(draftFindings(review())));
+  const patchFiles = createSameMemo(() => (review().patch ? parsePatchFiles(review().patch).flatMap((parsed) => parsed.files) : []));
+  const placesPatchFiles = createSameMemo(() => {
     const text = review().places_patch;
     return text ? parsePatchFiles(text).flatMap((parsed) => parsed.files) : [];
   });
-  const places = createMemo((): PlaceEntry[] => overview().places.map((place, index) => ({ place, number: index + 1 })));
+  const places = createSameMemo((): PlaceEntry[] => overview().places.map((place, index) => ({ place, number: index + 1 })));
 
   /** The layers with their files, and a last "Other places to look" for places outside every layer's lines. */
-  const layers = createMemo((): LayerEntry[] => {
+  const layers = createSameMemo((): LayerEntry[] => {
     const covered = (entry: PlaceEntry) => overview().layers.some((layer) => layer.ranges.some((range) => overlaps(range, entry.place)));
     const others = places().filter((entry) => !covered(entry));
     const all: Layer[] = [
@@ -355,9 +358,9 @@ export function Walkthrough(props: Props) {
   /** One file of a layer: its excerpts, with the places' marks, the open place's reason, and Whooper's draft comments. */
   function LayerFileView(fileProps: { file: LayerFile }) {
     const side = () => (fileProps.file.file?.type === "deleted" ? "deletions" : "additions");
-    const marks = createMemo((): DiffMark[] => fileProps.file.places.map((entry) => ({ id: entry.place.id, label: String(entry.number), start: entry.place.start_line, end: entry.place.end_line })));
+    const marks = createSameMemo((): DiffMark[] => fileProps.file.places.map((entry) => ({ id: entry.place.id, label: String(entry.number), start: entry.place.start_line, end: entry.place.end_line })));
     const placeNotes = createMemo(() => new Map(fileProps.file.places.map((entry): [string, DiffLineAnnotation<Note>] => [entry.place.id, { side: side(), lineNumber: entry.place.end_line, metadata: { kind: "place", entry } }])));
-    const draftNotes = createMemo(() => findings()
+    const draftNotes = createSameMemo(() => findings()
       // Only in the layer whose lines hold it, not in another's context lines, so each shows once.
       .filter((finding) => finding.path === fileProps.file.path && fileProps.file.ranges.some((range) => finding.line >= range.start && finding.line <= range.end))
       .map((finding): DiffLineAnnotation<Note> => ({ side: finding.side === "LEFT" ? "deletions" : "additions", lineNumber: finding.line, metadata: { kind: "draft", id: finding.id } })));

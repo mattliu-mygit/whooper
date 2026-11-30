@@ -2,7 +2,7 @@ import { fireEvent as dom, screen, waitFor, within } from "@testing-library/dom"
 import { flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { reviewRecords, ORDERS_PATCH, status } from "./fixtures";
-import type { FindingsResult } from "./protocol";
+import type { FindingsResult, Shown } from "./protocol";
 import { renderWithFakeHost } from "./test/connect";
 
 const RUN = "20310727T010246Z-101";
@@ -386,21 +386,29 @@ describe("Whooper's page with the fake host", () => {
   }, 30_000);
 
   it("keeps a half-typed draft when the diff rebuilds", async () => {
-    const host = renderWithFakeHost(OPEN);
+    const shown: Record<string, Partial<Shown>> = {};
+    const host = renderWithFakeHost({ ...OPEN, shown });
     const first = await thread("config_test.go:18");
     fireEvent.click(within(first).getByRole("button", { name: "Edit" }));
     const editor = within(first).getByRole("textbox", { name: "Comment" }) as HTMLTextAreaElement;
     fireEvent.input(editor, { target: { value: "**nit:** half-typed" } });
     const slot = first.closest("[data-annotation-slot]");
 
-    // A file of the run changed, so the page reads the review again: the patch is parsed again, and
-    // Pierre builds every thread's element anew.
+    // A file of the run changed, so the page reads the review again, and a change from a terminal,
+    // which the page reads as the drafts alone. Neither changes what the diff shows, so it keeps its elements.
     host.changed([`runs/${RUN}/findings.json`]);
-    await waitFor(() => expect(slot).not.toBeInTheDocument(), SLOW);
-    // A change from a terminal, which the page reads as the drafts alone, and a switch to one column.
+    await waitFor(() => expect(host.calls("show-review")).toHaveLength(2));
     host.changeFromElsewhere(RUN, "leave-out", "2");
-    fireEvent.click(screen.getByRole("button", { name: "Unified" }));
     await waitFor(() => expect(within(screen.getByRole("region", { name: "Submit review" })).getByText("1 included · 1 left out")).toBeInTheDocument());
+    expect(slot).toBeInTheDocument();
+    // The file's patch changes, so the diff draws it anew, and Pierre builds every thread's element anew;
+    // then a switch to one column.
+    const patch = reviewRecords().find((record) => record.run_id === RUN)!.patch!;
+    shown[RUN] = { diff: patch.replace("// Validate must run before Open dials the cache.", "// Validate runs before Open dials the cache.") };
+    expect(shown[RUN].diff).not.toBe(patch);
+    host.changed([`runs/${RUN}/diff.patch`]);
+    await waitFor(() => expect(slot).not.toBeInTheDocument(), SLOW);
+    fireEvent.click(screen.getByRole("button", { name: "Unified" }));
 
     const again = await thread("config_test.go:18");
     expect(again).toBe(first);
