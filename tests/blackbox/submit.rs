@@ -1171,7 +1171,7 @@ fn a_comment_added_on_a_diff_line_is_drafted_and_posts_as_written_without_the_ve
     let drafts = s.draft(&["add", orders, "RIGHT", "42", "Why sleep here?"]);
     assert_eq!(
         drafts["comments"],
-        json!([{"id": "you-1", "path": orders, "line": 42, "side": "RIGHT", "text": "Why sleep here?"}])
+        json!([{"id": "you-1", "path": orders, "line": 42, "side": "RIGHT", "text": "Why sleep here?", "origin": "user"}])
     );
     assert_eq!(drafts["findings"], json!({"you-1": {"included": true}}));
     s.draft(&[
@@ -1217,6 +1217,183 @@ fn a_comment_added_on_a_diff_line_is_drafted_and_posts_as_written_without_the_ve
     assert_eq!(
         posted["body"],
         "> the retry loop\n\nI wrote this part myself."
+    );
+}
+
+/// Saves asks/<n>.json in the run, as whooper ask --json does for an answered question.
+fn save_ask(s: &Submit, n: u64, answer: &str) {
+    let asks = s.run.join("asks");
+    fs::create_dir_all(&asks).unwrap();
+    let ask = json!({"id": n, "thread": n, "question": "Why?", "finding": null, "answer": answer});
+    fs::write(asks.join(format!("{n}.json")), ask.to_string()).unwrap();
+}
+
+fn bodies(posted: &Value) -> Vec<String> {
+    posted["comments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["body"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn an_answer_added_from_an_ask_posts_with_the_vetted_marker_even_edited_and_the_users_own_without()
+{
+    let s = Submit::new();
+    save_ask(&s, 1, "The loop retries 3 times.");
+    save_ask(&s, 2, "It sleeps to back off.");
+    let orders = "services/orders/internal/api/orders.go";
+    s.draft(&["add", orders, "RIGHT", "40", "Why sleep here?"]);
+    // --from-ask may stand anywhere after add.
+    s.draft(&[
+        "add",
+        orders,
+        "RIGHT",
+        "41",
+        "The loop retries 3 times.",
+        "--from-ask",
+        "1",
+    ]);
+    let drafts = s.draft(&[
+        "add",
+        "--from-ask",
+        "2",
+        orders,
+        "LEFT",
+        "42",
+        "It sleeps to back off.",
+    ]);
+    assert_eq!(
+        drafts["comments"],
+        json!([
+            {"id": "you-1", "path": orders, "line": 40, "side": "RIGHT", "text": "Why sleep here?", "origin": "user"},
+            {"id": "you-2", "path": orders, "line": 41, "side": "RIGHT", "text": "The loop retries 3 times.", "origin": "ask", "ask": 1},
+            {"id": "you-3", "path": orders, "line": 42, "side": "LEFT", "text": "It sleeps to back off.", "origin": "ask", "ask": 2},
+        ])
+    );
+    s.draft(&["text", "you-3", "It sleeps 2 s to back off."]);
+    s.shown(&[]);
+    let shown = s.request();
+    let result = s.submit(&[]);
+    assert_eq!(code(&result), Some(0), "{}", err(&result));
+    let posted = &s.posted()[0];
+    assert_eq!(posted, &shown);
+    assert_eq!(
+        bodies(posted),
+        [
+            "Why sleep here?".to_string(),
+            format!("{VETTED}The loop retries 3 times."),
+            format!("{VETTED}It sleeps 2 s to back off."),
+        ]
+    );
+}
+
+#[test]
+fn a_comment_saved_before_comments_had_an_origin_posts_as_the_users() {
+    let s = Submit::new();
+    let orders = "services/orders/internal/api/orders.go";
+    let drafts = json!({"event": "COMMENT", "message": "", "findings": {"you-1": {"included": true}},
+        "comments": [{"id": "you-1", "path": orders, "line": 42, "side": "RIGHT", "text": "Why sleep here?"}]});
+    fs::write(s.run.join("drafts.json"), drafts.to_string()).unwrap();
+    s.draft(&["text", "you-1", "Why sleep 2 s here?"]);
+    let result = s.submit(&[]);
+    assert_eq!(code(&result), Some(0), "{}", err(&result));
+    assert_eq!(bodies(&s.posted()[0]), ["Why sleep 2 s here?"]);
+}
+
+#[test]
+fn draft_refuses_from_ask_without_a_saved_ask() {
+    let s = Submit::new();
+    save_ask(&s, 1, "x");
+    let orders = "services/orders/internal/api/orders.go";
+    for (change, why) in [
+        (
+            &["add", orders, "RIGHT", "40", "x", "--from-ask", "2"][..],
+            "no answered ask 2",
+        ),
+        (
+            &["add", orders, "RIGHT", "40", "x", "--from-ask", "one"],
+            "no answered ask one",
+        ),
+        (&["add", orders, "RIGHT", "40", "x", "--from-ask"], "usage"),
+        (&["text", "1", "--from-ask", "1"], "usage"),
+    ] {
+        let mut args = vec!["draft", RUN_ID];
+        args.extend(change);
+        let out = s.w.run(&args);
+        assert_eq!(code(&out), Some(1), "{change:?}");
+        assert!(err(&out).contains(why), "{change:?}: {}", err(&out));
+    }
+    assert!(!s.run.join("drafts.json").exists());
+}
+
+#[test]
+fn remove_deletes_an_added_comment_of_either_origin_and_nothing_else() {
+    let s = Submit::new();
+    save_ask(&s, 1, "It retries.");
+    let orders = "services/orders/internal/api/orders.go";
+    s.draft(&["include", "2"]);
+    s.draft(&["add", orders, "RIGHT", "40", "Mine"]);
+    s.draft(&[
+        "add",
+        orders,
+        "RIGHT",
+        "41",
+        "It retries.",
+        "--from-ask",
+        "1",
+    ]);
+    s.draft(&["add", orders, "RIGHT", "42", "Mine too"]);
+    let drafts = s.draft(&["remove", "you-2"]);
+    let ids: Vec<&str> = drafts["comments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["you-1", "you-3"]);
+    assert_eq!(
+        drafts["findings"],
+        json!({"2": {"included": true}, "you-1": {"included": true}, "you-3": {"included": true}})
+    );
+    let drafts = s.draft(&["remove", "you-1"]);
+    assert_eq!(drafts["comments"].as_array().unwrap().len(), 1);
+    assert_eq!(read_json(&s.run.join("drafts.json")), drafts);
+    s.shown(&[]);
+    let comments = s.request()["comments"].clone();
+    assert_eq!(comments.as_array().unwrap().len(), 2, "{comments}");
+    assert_eq!(comments[1]["body"], "Mine too");
+
+    for (change, why) in [
+        (&["remove", "2"][..], "is Whooper's finding"),
+        (&["remove", "you-1"], "no added comment you-1"),
+        (&["remove"], "usage"),
+        (&["remove", "you-3", "extra"], "usage"),
+    ] {
+        let mut args = vec!["draft", RUN_ID];
+        args.extend(change);
+        let out = s.w.run(&args);
+        assert_eq!(code(&out), Some(1), "{change:?}");
+        assert!(err(&out).contains(why), "{change:?}: {}", err(&out));
+    }
+    assert_eq!(read_json(&s.run.join("drafts.json")), drafts);
+}
+
+#[test]
+fn remove_refuses_a_review_that_was_submitted_or_is_posting() {
+    let s = Submit::new();
+    let orders = "services/orders/internal/api/orders.go";
+    s.draft(&["add", orders, "RIGHT", "40", "Mine"]);
+    for submit in [json!({"status": "posting"}), json!({"status": "posted"})] {
+        fs::write(s.run.join("submit.json"), submit.to_string()).unwrap();
+        let out = s.w.run(&["draft", RUN_ID, "remove", "you-1"]);
+        assert_eq!(code(&out), Some(1));
+        assert!(err(&out).contains("was already submitted"), "{}", err(&out));
+    }
+    assert_eq!(
+        read_json(&s.run.join("drafts.json"))["comments"][0]["id"],
+        "you-1"
     );
 }
 

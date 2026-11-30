@@ -259,23 +259,43 @@ describe("a review's walkthrough", () => {
     expect(within(card).getByRole("textbox", { name: "Comment" })).toHaveValue("**nit:** cap it");
   }, 30_000);
 
-  it("discards your own draft comment from its card, which the decision bar and the Diff show", async () => {
+  it("discards your own draft comment from its card, which goes from the walkthrough, the decision bar's count, and the Diff", async () => {
     const host = renderReview();
     await walkthrough();
     await draftCard("retry.rs:7");
     host.changeFromElsewhere(RUN, "add", "src/retry.rs", "RIGHT", "3", "Why three attempts?");
     const mine = await draftCard("retry.rs:3");
-    expect(mine).toHaveTextContent("Your draft comment · comment · retry.rs:3 · included");
+    expect(mine).toHaveTextContent("You · draft comment · retry.rs:3 · included");
     expect(within(mine).queryByRole("button", { name: "Ask about this" })).not.toBeInTheDocument();
     fireEvent.click(within(mine).getByRole("button", { name: "Discard" }));
-    const folded = await screen.findByText("Your draft comment · retry.rs:3 · discarded");
-    await waitFor(() => expect(within(folded.closest("section")!).getByRole("button", { name: "Show" })).toHaveFocus());
-    expect(host.calls("draft").filter((args) => args.length > 1).at(-1)).toEqual([RUN, "leave-out", "you-1"]);
+    expect(within(mine).getByRole("status")).toHaveTextContent("Discarding…");
+    // The card is gone, so the corner by Decide… says what happened.
+    expect(await screen.findByText("Discarded. Your draft comment on retry.rs:3 is out of the review.")).toHaveAttribute("role", "status");
+    expect(screen.queryByRole("region", { name: "Draft comment on retry.rs:3" })).not.toBeInTheDocument();
+    expect(host.calls("draft").filter((args) => args.length > 1).at(-1)).toEqual([RUN, "remove", "you-1"]);
     fireEvent.click(screen.getByRole("button", { name: "Decide…" }));
-    await waitFor(() => expect(screen.getByRole("group", { name: "Your decision" })).toHaveTextContent("2 draft comments, 1 included"));
+    await waitFor(() => expect(screen.getByRole("group", { name: "Your decision" })).toHaveTextContent("1 draft comment, 1 included"));
 
     fireEvent.click(screen.getByRole("button", { name: "Diff" }));
-    expect(await screen.findByText("Your draft comment · retry.rs:3 · discarded", {}, SLOW)).toBeInTheDocument();
+    await draftCard("retry.rs:7");
+    expect(screen.queryByRole("region", { name: "Draft comment on retry.rs:3" })).not.toBeInTheDocument();
+  }, 30_000);
+
+  it("calls a comment saved before comments had an origin yours, and one from an answer From Ask", async () => {
+    renderReview({
+      drafts: {
+        event: "COMMENT",
+        message: "",
+        findings: { "1": { included: true }, "you-1": { included: true }, "you-2": { included: true } },
+        comments: [
+          { id: "you-1", path: "src/retry.rs", line: 3, side: "RIGHT", text: "Why three attempts?" },
+          { id: "you-2", path: "src/retry.rs", line: 5, side: "RIGHT", text: "It backs off.", origin: "ask", ask: 1 },
+        ],
+      },
+    });
+    await walkthrough();
+    expect(await draftCard("retry.rs:3")).toHaveTextContent("You · draft comment · retry.rs:3 · included");
+    expect(await draftCard("retry.rs:5")).toHaveTextContent("From Ask · draft comment · retry.rs:5 · included");
   }, 30_000);
 
   it("turns a view off for every review from the Views menu, and shows no summary for a view without data", async () => {

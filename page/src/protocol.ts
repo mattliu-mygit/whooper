@@ -41,8 +41,10 @@
 //                              lists show, and each older one that still waits on you, for the tabs
 //   show-review <run-id>       bin/whooper-show --json <run-id>: the review the page shows
 //   draft <run-id> [<op> [<finding>] [<text>]], draft <run-id> add <path> <side> <line> <text>
-//                              bin/whooper-draft: changes the drafts and prints them; add puts the
-//                              user's own comment on a line of the diff
+//   [--from-ask <ask-id>], draft <run-id> remove <id>
+//                              bin/whooper-draft: changes the drafts and prints them; add puts a
+//                              comment on a line of the diff, the user's own or, with --from-ask, an
+//                              Ask answer's; remove deletes an added comment
 //   ask <run-id> <question> [--finding <id>]
 //                              bin/whooper-ask: prints the answer
 //   ask <run-id> <question> (--quote <text> --from <where> | --thread <n>)? --json
@@ -227,6 +229,10 @@ export interface Shown {
 }
 
 /** One of whooper-ask's saved answers, asks/<id>.json. */
+/** The line whooper-submit opens an AI-written comment with, a finding's or an Ask answer's, and the
+ * page writes before an Ask answer it adds to the review's message. */
+export const VETTED = "AI comment (vetted)";
+
 export interface Ask {
   /** Its number, n of asks/<n>.json. */
   id: number;
@@ -275,18 +281,22 @@ export interface Drafts {
   message: string;
   /** Per finding or added comment ID. */
   findings: Record<string, { included: boolean; text?: string }>;
-  /** The comments the user added on lines of the diff, `whooper draft add`, as you-1, you-2, and so
-   * on, in the order added; absent before the first. */
+  /** The comments added on lines of the diff, `whooper draft add`, as you-1, you-2, and so on, in
+   * the order added; absent before the first. */
   comments?: AddedComment[];
 }
 
-/** A comment the user added on a line of the diff, from a selection or an answer. */
+/** A comment added on a line of the diff, from a selection or an answer. */
 export interface AddedComment {
   id: string;
   path: string;
   line: number;
   side: "LEFT" | "RIGHT";
   text: string;
+  /** Who wrote it: the user, or the review's agent in its answer to ask `ask`, which submit marks
+   * "AI comment (vetted)". Absent, from before comments had an origin, it is the user's. */
+  origin?: "user" | "ask";
+  ask?: number;
 }
 
 /** Lines inside one hunk of a file of diff.patch, counted in the head, or for a deleted file at the
@@ -438,11 +448,13 @@ export interface Review {
   examples: Examples | null;
 }
 
-/** One whooper-draft change: include <id>, leave-out <id>, text <id> <text>, approve, comment, or message <text>. */
+/** One whooper-draft change: include <id>, leave-out <id>, text <id> <text>, add <path> <side> <line>
+ * <text> [--from-ask <ask>], remove <id>, approve, comment, or message <text>. */
 export type DraftChange =
   | { op: "include" | "leave-out"; finding: string }
   | { op: "text"; finding: string; text: string }
-  | { op: "add"; path: string; side: "LEFT" | "RIGHT"; line: number; text: string }
+  | { op: "add"; path: string; side: "LEFT" | "RIGHT"; line: number; text: string; fromAsk?: number }
+  | { op: "remove"; finding: string }
   | { op: "approve" | "comment" }
   | { op: "message"; text: string };
 

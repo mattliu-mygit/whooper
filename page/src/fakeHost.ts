@@ -359,7 +359,17 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       const choice = (current.findings[finding] ??= { included: false });
       if (op === "text") choice.text = text;
       else choice.included = op === "include";
+    } else if (op === "remove") {
+      const [id] = rest;
+      if (findingsOf(runId, "whooper-draft").findings.some((f) => f.id === id))
+        throw new Error(`whooper-draft: ${id} is Whooper's finding, which stays in the review's record; leave it out with whooper draft <run-id> leave-out ${id}`);
+      const at = (current.comments ?? []).findIndex((c) => c.id === id);
+      if (at < 0) throw new Error(`whooper-draft: the run has no added comment ${id}`);
+      current.comments!.splice(at, 1);
+      delete current.findings[id];
     } else if (op === "add") {
+      const flag = rest.indexOf("--from-ask");
+      const fromAsk = flag >= 0 ? rest.splice(flag, 2)[1] : undefined;
       const [path, side, line, text] = rest;
       const file = readPatch(record(runId).patch ?? "").files.find((f) => f.path === path);
       if (side !== "LEFT" && side !== "RIGHT") throw new Error(`whooper-draft: the side is ${side}, not LEFT (a deleted line) or RIGHT`);
@@ -371,7 +381,8 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       let k = 1;
       while (taken.has(`you-${k}`)) k++;
       const id = `you-${k}`;
-      (current.comments ??= []).push({ id, path, line: Number(line), side, text });
+      const origin = fromAsk ? { origin: "ask" as const, ask: Number(fromAsk) } : { origin: "user" as const };
+      (current.comments ??= []).push({ id, path, line: Number(line), side, text, ...origin });
       current.findings[id] = { included: true };
     } else if (op === "message") current.message = rest[0] ?? "";
     else if (op === "approve" || op === "comment") current.event = op === "approve" ? "APPROVE" : "COMMENT";
@@ -401,10 +412,13 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       const body = /^\*\*[A-Za-z]+(?: \([^)]*\))?:\*\*/.test(text) ? text : `${LABELS[f.kind]} ${text}`;
       return { path: f.path, line: f.line, side: f.side, body: `${VETTED}\n\n${body}` };
     });
-    // The comments the user added come after, as written, with no marker: the user wrote them.
+    // The added comments come after, as written: an Ask answer's with the marker, since an AI wrote
+    // it, and the user's own, or one without an origin, with none.
     for (const c of choices.comments ?? [])
-      if (choices.findings[c.id]?.included)
-        comments.push({ path: c.path, line: c.line, side: c.side, body: (choices.findings[c.id].text ?? c.text).trim() });
+      if (choices.findings[c.id]?.included) {
+        const text = (choices.findings[c.id].text ?? c.text).trim();
+        comments.push({ path: c.path, line: c.line, side: c.side, body: c.origin === "ask" ? `${VETTED}\n\n${text}` : text });
+      }
     if (comments.length === 0 && choices.event === "COMMENT" && !choices.message.trim())
       throw new Error(
         "whooper-submit: nothing to submit: the drafts include no comment, have no message, and do not approve; change them with bin/whooper-draft",
