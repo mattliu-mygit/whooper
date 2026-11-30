@@ -1,8 +1,9 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show, snapshot, untrack } from "solid-js";
-import { CheckIcon, ChevronsLeftIcon, ChevronsRightIcon, CloseIcon, Diff, IconButton, Markdown, parsePatchFiles, type DiffLineAnnotation, type DiffMark, type FileDiffMetadata, type LineRange } from "@prompting-time/ui";
+import { CheckIcon, ChevronsLeftIcon, ChevronsRightIcon, CloseIcon, Diff, IconButton, parsePatchFiles, type DiffLineAnnotation, type DiffMark, type FileDiffMetadata, type LineRange } from "@prompting-time/ui";
 import type { JSX } from "@solidjs/web";
-import type { LineRange as CodeRange, Finding, Overview, Review } from "../protocol";
+import type { LineRange as CodeRange, Overview, Review } from "../protocol";
 import { draftFindings, type PageStore } from "../store";
+import { DraftThread } from "../DraftThread";
 import { Inline, plural, TITLE } from "../text";
 import { ConnectionsSummary } from "./Connections";
 import { DecideBar } from "./DecideBar";
@@ -39,7 +40,8 @@ type PlaceEntry = { place: Place; number: number };
 /** One file of a layer: its patch file, the lines the layer shows, and the places to look in them. */
 type LayerFile = { path: string; file: FileDiffMetadata | null; ranges: LineRange[]; places: PlaceEntry[] };
 type LayerEntry = { layer: Layer; number: number; files: LayerFile[] };
-type Note = { kind: "place"; entry: PlaceEntry } | { kind: "draft"; finding: Finding; included: boolean; text: string };
+/** A draft comment carries only its ID: its card reads what it says and whether it is included from the store. */
+type Note = { kind: "place"; entry: PlaceEntry } | { kind: "draft"; id: string };
 
 const HINT: Record<Layer["read_hint"], string> = { read: "read closely", skim: "skim", skip: "skip" };
 const EVIDENCE: Record<Place["evidence"]["kind"], string> = { ran: "Ran it", read: "Read, not run", searched: "Searched the repo" };
@@ -62,17 +64,12 @@ function PlaceCard(props: { entry: PlaceEntry; gaps: PlaceGapLines | null; onClo
   );
 }
 
-/** What sits under a line of the walkthrough's code: an open place's reason, or one of Whooper's draft comments, headed with its title. */
-function NoteCard(props: { note: Note; gapsOf(id: string): PlaceGapLines | null; onClose(): void }) {
+/** What sits under a line of the walkthrough's code: an open place's reason, or a draft comment with its actions, as the Diff draws it. */
+function NoteCard(props: { store: PageStore; note: Note; gapsOf(id: string): PlaceGapLines | null; onClose(): void }) {
   return (
     <Show
       when={props.note.kind === "place" ? props.note : null}
-      fallback={
-        <div class="draft-card" data-included={(props.note as Extract<Note, { kind: "draft" }>).included ? "" : undefined}>
-          <p class="draft-card-head">{(props.note as Extract<Note, { kind: "draft" }>).finding.kind === "comment" ? "Your" : `${TITLE}'s`} draft comment · {(props.note as Extract<Note, { kind: "draft" }>).included ? "included" : "left out"}</p>
-          <Markdown content={(props.note as Extract<Note, { kind: "draft" }>).text} />
-        </div>
-      }
+      fallback={<DraftThread store={props.store} findingId={(props.note as Extract<Note, { kind: "draft" }>).id} />}
     >
       {(note) => {
         const entry = () => (note() as Extract<Note, { kind: "place" }>).entry;
@@ -286,10 +283,7 @@ export function Walkthrough(props: Props) {
     const draftNotes = createMemo(() => findings()
       // Only in the layer whose lines hold it, not in another's context lines, so each shows once.
       .filter((finding) => finding.path === fileProps.file.path && fileProps.file.ranges.some((range) => finding.line >= range.start && finding.line <= range.end))
-      .map((finding): DiffLineAnnotation<Note> => {
-        const choice = review().drafts.findings[finding.id];
-        return { side: finding.side === "LEFT" ? "deletions" : "additions", lineNumber: finding.line, metadata: { kind: "draft", finding, included: choice?.included ?? false, text: choice?.text ?? finding.draft } };
-      }));
+      .map((finding): DiffLineAnnotation<Note> => ({ side: finding.side === "LEFT" ? "deletions" : "additions", lineNumber: finding.line, metadata: { kind: "draft", id: finding.id } })));
     const annotations = () => {
       const open = openPlace();
       const note = open ? placeNotes().get(open) : undefined;
@@ -311,8 +305,8 @@ export function Walkthrough(props: Props) {
               onMark={toggleMark}
               target={targeted()?.range ?? null}
               annotations={annotations()}
-              annotationKey={(annotation) => (annotation.metadata.kind === "place" ? `place:${annotation.metadata.entry.place.id}` : `draft:${annotation.metadata.finding.id}`)}
-              renderAnnotation={(annotation) => <NoteCard note={annotation().metadata} gapsOf={gapsOf} onClose={() => setOpenPlace(null)} />}
+              annotationKey={(annotation) => (annotation.metadata.kind === "place" ? `place:${annotation.metadata.entry.place.id}` : `draft:${annotation.metadata.id}`)}
+              renderAnnotation={(annotation) => <NoteCard store={props.store} note={annotation().metadata} gapsOf={gapsOf} onClose={() => setOpenPlace(null)} />}
             />
           )}
         </Show>

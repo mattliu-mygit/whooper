@@ -6,6 +6,8 @@ import { enabled, fireEvent, openReview, press, SLOW, viewsButton, walkthrough }
 
 const RUN = RETRY_RUN;
 const placeCard = () => document.querySelector<HTMLElement>(".place-card");
+/** A draft comment's card, under its line in the walkthrough's code or the Diff. */
+const draftCard = (place: string) => screen.findByRole("region", { name: `Draft comment on ${place}` }, SLOW);
 /** The retry review's findings with `kind` for its one finding, which `where` may move. */
 const findingsOf = (
   kind: Finding["kind"],
@@ -175,10 +177,105 @@ describe("a review's walkthrough", () => {
     expect(screen.getByLabelText("Files that usually change with these")).toHaveTextContent("src/server.rs changed with client.rs in 80% of 10 commits");
   }, 30_000);
 
-  it("shows Whooper's draft comment under its line, saying whether it is included", async () => {
+  it("shows Whooper's draft comment under its line with its actions, saying whether it is included", async () => {
     renderReview();
     await walkthrough();
-    await waitFor(() => expect(document.querySelector(".draft-card-head")).toHaveTextContent("Whooper's draft comment · included"), SLOW);
+    const card = await draftCard("retry.rs:7");
+    expect(card).toHaveTextContent("Whooper's draft comment · nit · retry.rs:7 · included");
+    for (const name of ["Leave out", "Edit", "Ask about this"]) expect(within(card).getByRole("button", { name })).toBeEnabled();
+    expect(within(card).queryByRole("button", { name: "Discard" })).not.toBeInTheDocument();
+  }, 30_000);
+
+  it("leaves Whooper's draft comment out from its card and includes it again, which the decision bar and the Diff show", async () => {
+    const waiting: Array<() => void> = [];
+    const release = async () => {
+      await waitFor(() => expect(waiting).toHaveLength(1));
+      waiting.shift()!();
+    };
+    const host = renderReview({}, { wait: (action, args) => (action === "draft" && args.length > 1 ? new Promise<void>((resolve) => waiting.push(resolve)) : undefined) });
+    await walkthrough();
+    const card = await draftCard("retry.rs:7");
+    fireEvent.click(within(card).getByRole("button", { name: "Leave out" }));
+    expect(within(card).getByRole("status")).toHaveTextContent("Leaving out…");
+    expect(card).toHaveClass("w-thread-folded");
+    await release();
+    expect(await within(card).findByText("Left out.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Decide…" }));
+    await waitFor(() => expect(screen.getByRole("group", { name: "Your decision" })).toHaveTextContent("1 draft comment, 0 included"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Diff" }));
+    expect(await draftCard("retry.rs:7")).toHaveTextContent("· left out");
+    expect(screen.getByRole("region", { name: "Submit review" })).toHaveTextContent("0 comments");
+    fireEvent.click(screen.getByRole("button", { name: "Walkthrough" }));
+
+    const back = await draftCard("retry.rs:7");
+    fireEvent.click(within(back).getByRole("button", { name: "Include" }));
+    await release();
+    expect(await within(back).findByText("Included.")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("group", { name: "Your decision" })).toHaveTextContent("1 draft comment, 1 included"));
+    expect(host.calls("draft").filter((args) => args.length > 1)).toEqual([
+      [RUN, "leave-out", "1"],
+      [RUN, "include", "1"],
+    ]);
+  }, 30_000);
+
+  it("edits Whooper's draft comment in its card, where Esc cancels and ⌘↵ saves, and the Diff shows the saved text", async () => {
+    const host = renderReview();
+    await walkthrough();
+    const card = await draftCard("retry.rs:7");
+    fireEvent.click(within(card).getByRole("button", { name: "Edit" }));
+    const editor = within(card).getByRole("textbox", { name: "Comment" });
+    fireEvent.input(editor, { target: { value: "**nit:** not this" } });
+    fireEvent.keyDown(editor, { key: "Escape" });
+    expect(within(card).queryByRole("textbox", { name: "Comment" })).not.toBeInTheDocument();
+
+    fireEvent.click(within(card).getByRole("button", { name: "Edit" }));
+    const suggestion = "**nit:** Cap the delay.\n\n```suggestion\n        2u64.saturating_pow(n)\n```";
+    fireEvent.input(within(card).getByRole("textbox", { name: "Comment" }), { target: { value: suggestion } });
+    // A drafts change from elsewhere keeps the card and its half-typed text.
+    const reads = host.calls("draft").length;
+    host.changeFromElsewhere(RUN, "message", "From a terminal");
+    await waitFor(() => expect(host.calls("draft").length).toBeGreaterThan(reads));
+    expect(await draftCard("retry.rs:7")).toBe(card);
+    expect(within(card).getByRole("textbox", { name: "Comment" })).toHaveValue(suggestion);
+    fireEvent.keyDown(within(card).getByRole("textbox", { name: "Comment" }), { key: "Enter", metaKey: true });
+    expect(await within(card).findByText("Saved.")).toBeInTheDocument();
+    await waitFor(() => expect(within(card).queryByRole("textbox", { name: "Comment" })).not.toBeInTheDocument());
+    expect(card).toHaveTextContent("Cap the delay.");
+    expect(host.calls("draft").filter((args) => args.length > 1)).toEqual([[RUN, "text", "1", suggestion]]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Diff" }));
+    expect(await draftCard("retry.rs:7")).toHaveTextContent("2u64.saturating_pow(n)");
+  }, 30_000);
+
+  it("says Failed: in red on the card and keeps the editor open when whooper-draft refuses an edit", async () => {
+    renderReview({}, { refuse: (action, args) => (action === "draft" && args[1] === "text" ? "whooper-draft: the drafts are busy" : null) });
+    await walkthrough();
+    const card = await draftCard("retry.rs:7");
+    fireEvent.click(within(card).getByRole("button", { name: "Edit" }));
+    fireEvent.input(within(card).getByRole("textbox", { name: "Comment" }), { target: { value: "**nit:** cap it" } });
+    fireEvent.click(within(card).getByRole("button", { name: "Save" }));
+    expect(await within(card).findByRole("alert")).toHaveTextContent("Failed: whooper-draft: the drafts are busy");
+    expect(within(card).getByRole("textbox", { name: "Comment" })).toHaveValue("**nit:** cap it");
+  }, 30_000);
+
+  it("discards your own draft comment from its card, which the decision bar and the Diff show", async () => {
+    const host = renderReview();
+    await walkthrough();
+    await draftCard("retry.rs:7");
+    host.changeFromElsewhere(RUN, "add", "src/retry.rs", "RIGHT", "3", "Why three attempts?");
+    const mine = await draftCard("retry.rs:3");
+    expect(mine).toHaveTextContent("Your draft comment · comment · retry.rs:3 · included");
+    expect(within(mine).queryByRole("button", { name: "Ask about this" })).not.toBeInTheDocument();
+    fireEvent.click(within(mine).getByRole("button", { name: "Discard" }));
+    const folded = await screen.findByText("Your draft comment · retry.rs:3 · discarded");
+    await waitFor(() => expect(within(folded.closest("section")!).getByRole("button", { name: "Show" })).toHaveFocus());
+    expect(host.calls("draft").filter((args) => args.length > 1).at(-1)).toEqual([RUN, "leave-out", "you-1"]);
+    fireEvent.click(screen.getByRole("button", { name: "Decide…" }));
+    await waitFor(() => expect(screen.getByRole("group", { name: "Your decision" })).toHaveTextContent("2 draft comments, 1 included"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Diff" }));
+    expect(await screen.findByText("Your draft comment · retry.rs:3 · discarded", {}, SLOW)).toBeInTheDocument();
   }, 30_000);
 
   it("turns a view off for every review from the Views menu, and shows no summary for a view without data", async () => {
@@ -214,6 +311,10 @@ describe("a review's walkthrough", () => {
     expect(confirmSubmit).toHaveBeenCalledOnce();
     expect(host.calls("submit")).toEqual([[RUN]]);
     expect(screen.queryByRole("group", { name: "Your decision" })).not.toBeInTheDocument();
+    // The card's changes are disabled, and it says why.
+    await waitFor(async () => expect(within(await draftCard("retry.rs:7")).getByRole("button", { name: "Leave out" })).toBeDisabled());
+    const card = await draftCard("retry.rs:7");
+    expect(within(card).getByRole("button", { name: "Edit" })).toHaveAccessibleDescription("The review was submitted, so its drafts no longer change.");
   }, 30_000);
 
   it("saves Comment or Approve with whooper-draft, and lets an approval whooper-submit refused through with Approve anyway", async () => {

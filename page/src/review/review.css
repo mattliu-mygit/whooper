@@ -516,9 +516,8 @@
   color: var(--s-text);
 }
 
-/* A place's reason, or a draft comment, under its lines in the code. */
-.place-card,
-.draft-card {
+/* A place's reason under its lines in the code. */
+.place-card {
   display: grid;
   gap: var(--s-space-4);
   margin: var(--s-space-4) var(--s-space-8);
@@ -531,12 +530,7 @@
   white-space: normal;
 }
 
-.draft-card {
-  border-inline-start-color: var(--s-border-strong);
-}
-
-.place-card p,
-.draft-card p {
+.place-card p {
   margin: 0;
 }
 
@@ -550,15 +544,6 @@
   flex: 1;
   min-inline-size: 0;
   overflow-wrap: anywhere;
-}
-
-.draft-card-head {
-  color: var(--s-text-muted);
-  font-size: var(--s-size-xs);
-}
-
-.draft-card:not([data-included]) .pt-markdown {
-  color: var(--s-text-muted);
 }
 
 /* Calls before and after: green new, red struck removed, changed shows was → now; each with its word. */

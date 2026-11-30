@@ -12,6 +12,7 @@ const fireEvent = {
   click: (element: Element) => (dom.click(element), flush()),
   input: (element: Element, init: object) => (dom.input(element, init), flush()),
   change: (element: Element, init: object) => (dom.change(element, init), flush()),
+  keyDown: (element: Element, init: object) => (dom.keyDown(element, init), flush()),
 };
 // Pierre loads Shiki and the Go grammar before it draws the threads.
 const SLOW = { timeout: 15_000 };
@@ -68,15 +69,15 @@ describe("Whooper's page with the fake host", () => {
     expect(within(bar).getByRole("radio", { name: "Approve" })).toBeChecked();
     expect(within(bar).getByRole("textbox", { name: "Review message" })).toHaveAttribute("placeholder", "Pre-approving to unblock");
 
-    fireEvent.click(within(nit).getByRole("checkbox", { name: "Include in review" }));
-    await waitFor(() => expect(within(bar).getByText("1 comment")).toBeInTheDocument());
-    expect(within(nit).getByText(/left out/)).toBeInTheDocument();
-
     fireEvent.click(within(nit).getByRole("button", { name: "Edit" }));
     fireEvent.input(within(nit).getByRole("textbox", { name: "Comment" }), { target: { value: "**nit:** A `depguard` rule would do." } });
     fireEvent.click(within(nit).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(within(nit).queryByRole("textbox", { name: "Comment" })).not.toBeInTheDocument());
     expect(within(nit).getByText("depguard", { selector: "code" })).toBeInTheDocument();
+
+    fireEvent.click(await enabled(() => within(nit).getByRole("button", { name: "Leave out" })));
+    await waitFor(() => expect(within(bar).getByText("1 comment")).toBeInTheDocument());
+    expect(within(nit).getByText(/left out/)).toBeInTheDocument();
 
     fireEvent.click(within(bar).getByRole("radio", { name: "Comment" }));
     await waitFor(() => expect(within(bar).getByRole("textbox", { name: "Review message" })).toHaveAttribute("placeholder", "Message (optional)"));
@@ -86,12 +87,101 @@ describe("Whooper's page with the fake host", () => {
 
     await waitFor(() =>
       expect(changes(host)).toEqual([
-        [RUN, "leave-out", "2"],
         [RUN, "text", "2", "**nit:** A `depguard` rule would do."],
+        [RUN, "leave-out", "2"],
         [RUN, "comment"],
         [RUN, "message", "Thanks, this reads well."],
       ]),
     );
+  }, 30_000);
+
+  it("leaves a comment out from its card, folding it to one line, and includes it again, each saying so on the card's line", async () => {
+    // Each change waits until the test lets it run, so the card's pending line shows.
+    const waiting: Array<() => void> = [];
+    const release = async () => {
+      await waitFor(() => expect(waiting).toHaveLength(1));
+      waiting.shift()!();
+    };
+    const host = renderWithFakeHost({ ...OPEN, wait: (action, args) => (action === "draft" && args.length > 1 ? new Promise<void>((resolve) => waiting.push(resolve)) : undefined) });
+    const nit = await thread("config_test.go:43");
+    const bar = screen.getByRole("region", { name: "Submit review" });
+    const toggle = within(nit).getByRole("button", { name: "Leave out" });
+    fireEvent.click(toggle);
+    expect(within(nit).getByRole("status")).toHaveTextContent("Leaving out…");
+    expect(nit).toHaveTextContent("Whooper's draft comment · nit · config_test.go:43 · left out");
+    expect(nit).toHaveClass("w-thread-folded");
+    expect(within(nit).queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
+    await release();
+    expect(await within(nit).findByText("Left out.")).toBeInTheDocument();
+    await waitFor(() => expect(within(bar).getByText("1 comment")).toBeInTheDocument());
+    // The same button, so the keyboard's focus stays on it as the card folds.
+    expect(within(nit).getByRole("button", { name: "Include" })).toBe(toggle);
+
+    fireEvent.click(toggle);
+    expect(within(nit).getByRole("status")).toHaveTextContent("Including…");
+    await release();
+    expect(await within(nit).findByText("Included.")).toBeInTheDocument();
+    await waitFor(() => expect(within(bar).getByText("2 comments")).toBeInTheDocument());
+    expect(nit).not.toHaveClass("w-thread-folded");
+    expect(changes(host)).toEqual([
+      [RUN, "leave-out", "2"],
+      [RUN, "include", "2"],
+    ]);
+  }, 30_000);
+
+  it("edits a comment in place, where ⌘↵ saves and Esc cancels", async () => {
+    const host = renderWithFakeHost(OPEN);
+    const nit = await thread("config_test.go:18");
+    fireEvent.click(within(nit).getByRole("button", { name: "Edit" }));
+    const editor = within(nit).getByRole("textbox", { name: "Comment" }) as HTMLTextAreaElement;
+    const before = editor.value;
+    fireEvent.input(editor, { target: { value: "**nit:** not this" } });
+    fireEvent.keyDown(editor, { key: "Escape" });
+    expect(within(nit).queryByRole("textbox", { name: "Comment" })).not.toBeInTheDocument();
+    expect(changes(host)).toEqual([]);
+
+    fireEvent.click(within(nit).getByRole("button", { name: "Edit" }));
+    const again = within(nit).getByRole("textbox", { name: "Comment" });
+    expect(again).toHaveValue(before);
+    fireEvent.input(again, { target: { value: "**nit:** Use `t.Setenv` here." } });
+    fireEvent.keyDown(again, { key: "Enter", metaKey: true });
+    expect(await within(nit).findByText("Saved.")).toBeInTheDocument();
+    await waitFor(() => expect(within(nit).queryByRole("textbox", { name: "Comment" })).not.toBeInTheDocument());
+    expect(within(nit).getByText("t.Setenv", { selector: "code" })).toBeInTheDocument();
+    expect(changes(host)).toEqual([[RUN, "text", "1", "**nit:** Use `t.Setenv` here."]]);
+  }, 30_000);
+
+  it("says Failed: in red on the card when whooper-draft refuses a change, and shows the comment as it was", async () => {
+    renderWithFakeHost({ ...OPEN, refuse: (action, args) => (action === "draft" && args[1] === "leave-out" ? "whooper-draft: the drafts are busy" : null) });
+    const nit = await thread("config_test.go:43");
+    fireEvent.click(within(nit).getByRole("button", { name: "Leave out" }));
+    const failed = await within(nit).findByRole("alert");
+    expect(failed).toHaveTextContent("Failed: whooper-draft: the drafts are busy");
+    expect(within(failed).getByText("Failed:")).toHaveClass("w-failed");
+    await waitFor(() => expect(nit).toHaveTextContent("· included"));
+    expect(within(screen.getByRole("region", { name: "Submit review" })).getByText("2 comments")).toBeInTheDocument();
+  }, 30_000);
+
+  it("discards the user's own comment, which leaves it out and folds it to a line with Show", async () => {
+    const host = renderWithFakeHost(OPEN);
+    await thread("config_test.go:18");
+    host.changeFromElsewhere(RUN, "add", "internal/cacheconfig/config_test.go", "RIGHT", "12", "Why a second bound?");
+    const mine = await thread("config_test.go:12");
+    const bar = screen.getByRole("region", { name: "Submit review" });
+    await waitFor(() => expect(within(bar).getByText("3 comments")).toBeInTheDocument());
+    expect(mine).toHaveTextContent("Your draft comment · comment · config_test.go:12 · included");
+    expect(within(mine).queryByRole("button", { name: "Ask about this" })).not.toBeInTheDocument();
+    // Whooper's findings have Leave out, not Discard.
+    expect(within(await thread("config_test.go:18")).queryByRole("button", { name: "Discard" })).not.toBeInTheDocument();
+
+    fireEvent.click(within(mine).getByRole("button", { name: "Discard" }));
+    const folded = await screen.findByText("Your draft comment · config_test.go:12 · discarded");
+    await waitFor(() => expect(within(bar).getByText("2 comments")).toBeInTheDocument());
+    const show = within(folded.closest("section")!).getByRole("button", { name: "Show" });
+    await waitFor(() => expect(show).toHaveFocus());
+    expect(changes(host)).toEqual([[RUN, "leave-out", "you-1"]]);
+    fireEvent.click(show);
+    expect(await thread("config_test.go:12")).toHaveTextContent("· left out");
   }, 30_000);
 
   it("shows whooper-draft's refusal in the thread and keeps the editor open", async () => {
@@ -126,7 +216,10 @@ describe("Whooper's page with the fake host", () => {
     expect(request.comments.map((c: { line: number }) => c.line)).toEqual([18, 43]);
     expect(request.comments[0].body).toMatch(/^AI comment \(vetted\)\n\n\*\*nit:\*\* /);
     expect(await within(bar).findByRole("button", { name: "Submit review" })).toBeDisabled();
-    expect(within(await thread("config_test.go:18")).getByRole("checkbox", { name: "Include in review" })).toBeDisabled();
+    const locked = await thread("config_test.go:18");
+    expect(within(locked).getByRole("button", { name: "Leave out" })).toBeDisabled();
+    expect(within(locked).getByRole("button", { name: "Edit" })).toBeDisabled();
+    expect(within(locked).getByRole("button", { name: "Leave out" })).toHaveAccessibleDescription("The review was submitted, so its drafts no longer change.");
   }, 30_000);
 
   it("sends the @-mentions whooper-submit refused once the user presses Send with the mentions", async () => {
@@ -195,7 +288,7 @@ describe("Whooper's page with the fake host", () => {
     expect(confirmSubmit).not.toHaveBeenCalled();
 
     // Leaving the comment out lets the review post.
-    fireEvent.click(await enabled(() => within(outside).getByRole("checkbox", { name: "Include in review" })));
+    fireEvent.click(await enabled(() => within(outside).getByRole("button", { name: "Leave out" })));
     await waitFor(() => expect(within(bar).getByText("1 comment")).toBeInTheDocument());
     fireEvent.click(await enabled(() => within(bar).getByRole("button", { name: "Submit review" })));
     expect(await within(bar).findByText(/posted the review/)).toBeInTheDocument();
