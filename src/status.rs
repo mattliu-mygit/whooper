@@ -230,6 +230,15 @@ fn title_and_author(run: &Path) -> (Value, Value) {
 
 type Heads = HashMap<(String, i64), (f64, String)>;
 
+/// When path was last written, in Unix seconds with the fraction, or None when it cannot be read.
+fn written_at(path: &Path) -> Option<f64> {
+    fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs_f64())
+}
+
 /// The head of each PR that Whooper's latest poll saw, in poll/github.json and the newest poll's
 /// items, or the recheck list holds, each dated by when its file was written, and of two for one PR
 /// the newer.
@@ -244,12 +253,7 @@ fn polled_heads(state: &Path) -> Heads {
         }
     };
     let stamped = |path: &Path| -> (f64, Option<Value>) {
-        let when = fs::metadata(path)
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|d| d.as_secs_f64());
-        match (when, fsx::read_json(path)) {
+        match (written_at(path), fsx::read_json(path)) {
             (Some(w), Some(v)) => (w, Some(v)),
             _ => (0.0, None),
         }
@@ -373,6 +377,9 @@ struct Reader<'a> {
     polled: Heads,
     /// The last sync's entry for each PR it read.
     synced: HashMap<(String, i64), Object>,
+    /// The round that runs now: None while none runs, Some(None) until its select chose its work,
+    /// then the PRs it chose, which items/selected.jsonl lists.
+    round_work: Option<Option<HashSet<(String, i64)>>>,
 }
 
 impl<'a> Reader<'a> {
@@ -407,13 +414,55 @@ impl<'a> Reader<'a> {
             }
             synced.insert(key, entry.clone());
         }
+        let round_work = {
+            let _held = lock::reading(state);
+            lock::holder(&state.join("round.lock"), "whooper-round").map(|_| {
+                fsx::read_json(&state.join("round.lock").join("round.json"))
+                    .filter(|r| !r["selected"].is_null())
+                    .map(|_| {
+                        fsx::read_text(&state.join("items").join("selected.jsonl"))
+                            .unwrap_or_default()
+                            .lines()
+                            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+                            .filter_map(|i| {
+                                Some((i["repo"].as_str()?.to_string(), i["pr"].as_i64()?))
+                            })
+                            .collect()
+                    })
+            })
+        };
         Ok(Reader {
             state,
             schema: findings_schema()?,
             running: running_runs(state),
             polled,
             synced,
+            round_work,
         })
+    }
+
+    /// When whooper-rerun queued another review of the run's PR, in Unix seconds, while that review
+    /// has not started: the recheck list holds the PR, the record at the listed head still says
+    /// retry, which whooper-rerun alone writes and a review's start replaces, and the list's file was
+    /// written after the run started and after a round last left it waiting. A recheck-list item that
+    /// whooper-review, whooper-submit, or a round wrote on its own leaves no retry record, so it is no
+    /// rerun.
+    fn rerun_queued(&self, run: &RunFolder, repo: &str, outcome: &str) -> Option<f64> {
+        if outcome == "running" {
+            return None;
+        }
+        let mut key = Object::new();
+        key.insert("repo".into(), json!(repo));
+        key.insert("pr".into(), json!(run.pr));
+        let path = crate::work::recheck_path(self.state, &key);
+        let listed = read_object(&path)?;
+        let record = read_object(&crate::work::record_path(self.state, &listed))?;
+        let at = written_at(&path)?;
+        let left = written_at(&run.path.join("waiting.json")).unwrap_or(0.0);
+        (str_of(&record, "status") == Some("retry")
+            && at > run.started.as_second() as f64
+            && at > left)
+            .then_some(at)
     }
 
     /// The review in run as whooper-status lists it; superseded says a newer run of its PR started,
@@ -454,7 +503,21 @@ impl<'a> Reader<'a> {
             .and_then(|e| e.get("new_commits"))
             .cloned()
             .unwrap_or(Value::Null);
+        // Only a PR's newest run shows the rerun the recheck list holds for the PR.
+        let rerun_at = repo
+            .as_ref()
+            .filter(|_| !superseded)
+            .and_then(|r| self.rerun_queued(run, r, review.outcome));
+        // The round that runs now reviews the PR when its select has yet to read the recheck list, or
+        // chose the PR when it did.
+        let runs_now = rerun_at.is_some()
+            && match (&self.round_work, &repo) {
+                (Some(None), _) => true,
+                (Some(Some(chosen)), Some(r)) => chosen.contains(&(r.clone(), pr)),
+                _ => false,
+            };
         let needs_you = !superseded
+            && rerun_at.is_none()
             && !matches!(review.outcome, "running" | "waiting")
             && review.posted.is_none()
             && !review.skipped
@@ -483,6 +546,8 @@ impl<'a> Reader<'a> {
             "removed_by_user": review.removed,
             "pr_state": synced.and_then(|e| e.get("state")).cloned().unwrap_or(Value::Null),
             "new_commits": new_commits,
+            "rerun_queued_at": rerun_at.map(|at| local_time(at as i64)),
+            "rerun_runs_now": runs_now,
         })
         .as_object()
         .cloned()
@@ -657,13 +722,25 @@ pub fn short_time(iso: &str, now: &Zoned) -> String {
     }
 }
 
-/// The status group of a PR's newest review: None once the user removed it; ready or look while it
-/// waits on the user's decision; done once the user is finished with it; reviewing while it runs or
-/// waits without a cause that stops every review; waiting while it waits or failed at such a cause;
-/// and failed when it failed at a cause of its own PR's.
+/// Whether whooper-rerun queued another review of the review's PR that has not started.
+fn rerun_queued(review: &Object) -> bool {
+    review
+        .get("rerun_queued_at")
+        .is_some_and(|at| !at.is_null())
+}
+
+/// The status group of a PR's newest review: None once the user removed it; done once the user
+/// skipped it; reviewing while a rerun the user queued waits for its round, since the next review is
+/// on its way as for one that waits, and the run it reruns no longer needs the user; ready or look
+/// while it waits on the user's decision; done once the user is finished with it; reviewing while it
+/// runs or waits without a cause that stops every review; waiting while it waits or failed at such a
+/// cause; and failed when it failed at a cause of its own PR's.
 fn review_group(review: &Object) -> Option<&'static str> {
     if review["removed_by_user"] == true {
         return None;
+    }
+    if review["skipped_by_user"] != true && rerun_queued(review) {
+        return Some("reviewing");
     }
     let reviewed = review["outcome"] == "reviewed";
     let finished = !review["submitted"].is_null()
@@ -696,7 +773,17 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
         None => format!("#{pr}"),
     };
     let outcome = review["outcome"].as_str().unwrap_or_default();
-    let standing = if let Some(submitted) = review["submitted"].as_object() {
+    // A queued rerun's line replaces what the run it reruns says, such as why it failed, which
+    // whooper-show still gives as the previous attempt.
+    let rerun = group == "reviewing" && rerun_queued(review);
+    let runs_now = review.get("rerun_runs_now") == Some(&json!(true));
+    let standing = if rerun {
+        if runs_now {
+            "Rerun queued · runs now".into()
+        } else {
+            "Rerun queued · next round".into()
+        }
+    } else if let Some(submitted) = review["submitted"].as_object() {
         let verb = if submitted["event"] == "APPROVE" {
             "approved"
         } else {
@@ -742,7 +829,9 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
             n => format!("{n} findings"),
         }
     };
-    let dot = if !review["submitted"].is_null() || review["skipped_by_user"] == true {
+    let dot = if rerun {
+        if runs_now { "running" } else { "idle" }
+    } else if !review["submitted"].is_null() || review["skipped_by_user"] == true {
         "idle"
     } else {
         match outcome {
@@ -774,7 +863,9 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
         detail.push(format!("@{author}"));
     }
     detail.push(standing);
+    // A rerun reviews the PR's head as it is now, so the commits since this review need no word.
     if group != "done"
+        && !rerun
         && review.get("pr_state").and_then(Value::as_str) == Some("open")
         && review["head_sha"] != review["pr_head_sha"]
     {
@@ -789,10 +880,11 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
         (None, Some(r)) => format!("{r}#{pr}"),
         (None, None) => format!("PR #{pr}"),
     };
-    let updated = review["submitted"]["at"]
-        .as_str()
-        .map(|s| json!(s))
-        .filter(|_| true)
+    let updated = review
+        .get("rerun_queued_at")
+        .filter(|_| rerun)
+        .cloned()
+        .or_else(|| review["submitted"]["at"].as_str().map(|s| json!(s)))
         .or_else(|| {
             if review["ended_at"].is_null() {
                 None
@@ -1466,6 +1558,61 @@ mod tests {
             json!({}),
         );
         assert_eq!(removed["items"], json!([]));
+    }
+
+    #[test]
+    fn a_queued_rerun_moves_its_review_to_reviewing_and_says_when_it_runs() {
+        let queued_at = "2031-07-30T14:58:00-07:00";
+        let failed = json!({"outcome": "failed", "verdict": null, "author": "alice",
+                            "cause": cause("setup_failed"), "rerun_queued_at": queued_at});
+        for (fields, group, dot, detail) in [
+            (
+                with_fields(failed.clone(), json!({"rerun_runs_now": false})),
+                "reviewing",
+                "idle",
+                "example-repo#12 · @alice · Rerun queued · next round",
+            ),
+            (
+                with_fields(failed.clone(), json!({"rerun_runs_now": true})),
+                "reviewing",
+                "running",
+                "example-repo#12 · @alice · Rerun queued · runs now",
+            ),
+            // The commits since the review need no word, since the rerun reviews them.
+            (
+                with_fields(
+                    failed.clone(),
+                    json!({"pr_state": "open", "pr_head_sha": "h2", "new_commits": 2}),
+                ),
+                "reviewing",
+                "idle",
+                "example-repo#12 · @alice · Rerun queued · next round",
+            ),
+            // Without a queued rerun it waits with the others the setup script stopped.
+            (
+                with_fields(failed.clone(), json!({"rerun_queued_at": null})),
+                "waiting",
+                "error",
+                "example-repo#12 · @alice · The repo's setup script failed",
+            ),
+            // A skip after the rerun holds it back, so the review is done.
+            (
+                with_fields(failed.clone(), json!({"skipped_by_user": true})),
+                "done",
+                "idle",
+                "example-repo#12 · @alice · skipped",
+            ),
+        ] {
+            let status = v2(vec![v2_review(5, 12, fields.clone())], json!({}));
+            let item = &status["items"][0];
+            assert_eq!(
+                (&item["group"], &item["dot"], &item["detail"]),
+                (&json!(group), &json!(dot), &json!(detail)),
+                "{fields}"
+            );
+        }
+        let queued = v2(vec![v2_review(5, 12, failed.clone())], json!({}));
+        assert_eq!(queued["items"][0]["updated_at"], json!(queued_at));
     }
 
     #[test]

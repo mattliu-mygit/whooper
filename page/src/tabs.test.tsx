@@ -457,7 +457,7 @@ describe("selecting rows to act on several reviews at once", () => {
     const again = await sections();
     for (const id of [first, second]) fireEvent.click(again.querySelector(`[data-row="${id}"] .w-row-check`)!);
     fireEvent.click(await barButton("Rerun all 2"));
-    await said("Queued 2 reruns.");
+    await said("Queued 2 reruns for the next round.");
     expect(host.calls("retry")).toEqual([["--item", first, "--item", second]]);
   }, 30_000);
 

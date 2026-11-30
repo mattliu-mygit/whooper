@@ -316,9 +316,15 @@ describe("the sections, one per status", () => {
     click(rowBox("Change number 1"));
     expect(bar()).toHaveTextContent("1 selected in Needs a look");
 
+    // A running review fits Skip alone, so the menu's Remove runs on the other review only, without asking first.
+    expect(await sectionMenu("Reviewing")).toEqual(["Remove 1 of 2 from the list", "Rerun 1 of 2"]);
+    await choose("Remove 1 of 2 from the list");
+    await said("Removed “Change number 21” from the list. Left “Change number 20” alone: still running.");
+    expect(host.calls("remove")).toEqual([[expect.stringMatching(/Z-21$/)]]);
+
     // Rerun has no Undo, so its link asks first, with how many; Escape cancels.
     expect(link("failed")).toHaveTextContent(/^Rerun all 3$/);
-    click(link("failed")!);
+    click(await enabled(() => link("failed")!));
     const rerun = await screen.findByRole("alertdialog", { name: "Rerun 3 reviews?" });
     expect(rerun).toHaveTextContent(
       "The next round reviews each of their pull requests again, at the head it has now, and each new review replaces the one it reruns. A rerun has no Undo.",
@@ -328,14 +334,12 @@ describe("the sections, one per status", () => {
     expect(host.calls("retry")).toEqual([]);
     click(link("failed")!);
     click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Rerun 3 reviews" }));
-    await said(/^Queued 3 reruns\.$/);
+    await said(/^Queued 3 reruns for the next round\.$/);
     expect(host.calls("retry")).toEqual([["--item", expect.stringMatching(/Z-12$/), "--item", expect.stringMatching(/Z-11$/), "--item", expect.stringMatching(/Z-10$/)]]);
 
-    // A running review fits Skip alone, so the menu's Remove runs on the other review only, without asking first.
-    expect(await sectionMenu("Reviewing")).toEqual(["Remove 1 of 2 from the list", "Rerun 1 of 2"]);
-    await choose("Remove 1 of 2 from the list");
-    await said("Removed “Change number 21” from the list. Left “Change number 20” alone: still running.");
-    expect(host.calls("remove")).toEqual([[expect.stringMatching(/Z-21$/)]]);
+    // The reruns wait for the next round, so their reviews move to Reviewing.
+    await waitFor(() => expect(headings()).not.toContain("Review failed · 3"));
+    expect(headings()).toContain("Reviewing · 4");
 
     // Done's reviews were skipped, so its menu undoes the skips; its link removes them all, after asking, with Undo.
     expect(await sectionMenu("Done")).toEqual(["Undo skip for all 120", "Rerun all 120"]);
@@ -366,18 +370,20 @@ describe("the sections, one per status", () => {
     const rerun = await screen.findByRole("alertdialog", { name: "Rerun 2 reviews?" });
     expect(rerun).toHaveTextContent("1 other review stays, since Rerun doesn't apply to it.");
     click(within(rerun).getByRole("button", { name: "Rerun 2 reviews" }));
-    await said("Queued 2 reruns. Left “Change number 10” alone: Rerun doesn't apply.");
+    await said("Queued 2 reruns for the next round. Left “Change number 10” alone: Rerun doesn't apply.");
     expect(host.calls("retry")).toEqual([["--item", expect.stringMatching(/Z-12$/), "--item", expect.stringMatching(/Z-11$/)]]);
 
+    // The two reruns wait in Reviewing beside the three reviews that wait for the next round.
+    await waitFor(() => expect(headings()).toEqual(["Review failed · 1", "Reviewing · 5", "Done · 1"]));
     click(await enabled(() => link("reviewing")!));
-    const skip = await screen.findByRole("alertdialog", { name: "Skip 3 reviews?" });
+    const skip = await screen.findByRole("alertdialog", { name: "Skip 5 reviews?" });
     expect(skip).toHaveTextContent("They move to Done with nothing posted to GitHub, a review that still runs stops");
-    click(within(skip).getByRole("button", { name: "Skip 3 reviews" }));
-    await said(/^Skipped 3 reviews\.Undo$/);
-    await waitFor(() => expect(headings()).toEqual(["Review failed · 3", "Done · 4"]));
+    click(within(skip).getByRole("button", { name: "Skip 5 reviews" }));
+    await said(/^Skipped 5 reviews\.Undo$/);
+    await waitFor(() => expect(headings()).toEqual(["Review failed · 1", "Done · 6"]));
     click(await enabled(() => within(screen.getByRole("status")).getByRole("button", { name: "Undo" })));
-    await waitFor(() => expect(headings()).toEqual(["Review failed · 3", "Reviewing · 3", "Done · 1"]));
-    const queuedRuns = ["--item", expect.stringMatching(/Z-22$/), "--item", expect.stringMatching(/Z-21$/), "--item", expect.stringMatching(/Z-20$/)];
+    await waitFor(() => expect(headings()).toEqual(["Review failed · 1", "Reviewing · 5", "Done · 1"]));
+    const queuedRuns = ["--item", expect.stringMatching(/Z-12$/), "--item", expect.stringMatching(/Z-11$/), "--item", expect.stringMatching(/Z-22$/), "--item", expect.stringMatching(/Z-21$/), "--item", expect.stringMatching(/Z-20$/)];
     expect(host.calls("skip")).toEqual([queuedRuns, [...queuedRuns, "--undo"]]);
 
     // A link on one review says its plain label, and runs without asking.
@@ -402,7 +408,7 @@ describe("the sections, one per status", () => {
     expect(barButtons()).toEqual(["Skip all 4", "Remove 3 of 4 from the list", "Rerun 3 of 4", "Clear"]);
 
     click(await enabled(() => within(bar()!).getByRole("button", { name: "Rerun 3 of 4" })));
-    await said("Queued 2 reruns. Left “Change number 90” alone: still running.");
+    await said("Queued 2 reruns for the next round. Left “Change number 90” alone: still running.");
     expect(screen.getByRole("alert")).toHaveTextContent("“Change number 3”: whooper-rerun: gh can't reach GitHub");
     expect(host.calls("retry")).toEqual([["--item", expect.stringMatching(/Z-2$/), "--item", expect.stringMatching(/Z-4$/), "--item", expect.stringMatching(/Z-3$/)]]);
     // The one that failed and the one Rerun left alone stay selected; the others don't.
@@ -422,7 +428,8 @@ describe("the sections, one per status", () => {
     expect(ask).toHaveTextContent("1 other review stays, since Remove from the list doesn't apply to it.");
     click(within(ask).getByRole("button", { name: "Remove 2 reviews" }));
     await said("Removed 2 reviews from the list. Left “Change number 90” alone: still running.");
-    await waitFor(() => expect(headings()).toEqual(["Ready to approve · 1", "Needs a look · 1", "Reviewing · 1"]));
+    // The reruns of 2 and 4 wait in Reviewing beside 90.
+    await waitFor(() => expect(headings()).toEqual(["Reviewing · 3"]));
     expect(bar()).toHaveTextContent("1 selected in Reviewing");
   });
 

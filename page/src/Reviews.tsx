@@ -206,7 +206,7 @@ const ACTIONS: Record<
     asks: "The next round reviews each of their pull requests again, at the head it has now, and each new review replaces the one it reruns. A rerun has no Undo.",
     command: "retry",
     flags: [],
-    done: (_, outcomes) => (outcomes.length === 1 ? outcomes[0].printed! : `Queued ${plural(outcomes.length, "rerun")}.`),
+    done: (_, outcomes) => (outcomes.length === 1 ? outcomes[0].printed! : `Queued ${plural(outcomes.length, "rerun")} for the next round.`),
     pending: (what, count) => (count === 1 ? `Queuing a rerun of ${what}…` : `Queuing ${plural(count, "rerun")}…`),
     row: "queuing rerun…",
   },
@@ -699,15 +699,24 @@ function RowList(props: { store: PageStore; sections: Section[]; view: ListView;
     if (store.heldNow() || feedback.busy()) return;
     const { command, flags, done, undo, pending, row } = ACTIONS[action];
     setActing({ ids: new Set(rows.map((r) => r.id)), words: row });
+    // The selection when the action was pressed: a row checked while the call and the lists' read
+    // after it run stays checked.
+    const before = checked();
     await feedback.run(pending(whatOf(rows), rows.length), async () => {
-      const outcomes = rows.length > 0 ? await store.actOn(command, rows.map((r) => r.id), flags) : [];
+      let outcomes: Outcome[];
+      try {
+        outcomes = rows.length > 0 ? await store.actOn(command, rows.map((r) => r.id), flags) : [];
+      } finally {
+        // Once the call returns, or throws, no row says it runs: each says what Whooper now lists,
+        // such as "Rerun queued · next round".
+        setActing(null);
+      }
       const worked = rows.filter((_, i) => outcomes[i].error === undefined);
       const failed = rows.filter((_, i) => outcomes[i].error !== undefined);
-      // The rows it worked on leave the selection, and stop saying it runs, as its line says what it did.
+      // The rows it worked on leave the selection, as its line says what it did.
       const ids = new Set(worked.map((r) => r.id));
-      setChecked(new Set([...checked()].filter((id) => !ids.has(id))));
+      setChecked(new Set([...checked()].filter((id) => !(ids.has(id) && before.has(id)))));
       anchor = null;
-      setActing(null);
       const did = worked.length > 0 ? done(whatOf(worked), outcomes.filter((outcome) => outcome.error === undefined)) : "";
       return {
         text: [did, leftWords(action, left)].filter(Boolean).join(" "),
