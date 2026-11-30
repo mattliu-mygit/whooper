@@ -5,6 +5,7 @@ import { readPatch, showsLine } from "../patch";
 import { VETTED, type Ask, type Review } from "../protocol";
 import { askThreads, type PageStore } from "../store";
 import { TITLE } from "../text";
+import { ASK_WIDTH, askWidth, fitAskWidth, type AskWidth } from "./askWidth";
 import { anchorText, readSelection, withQuote, type Anchor, type Selected } from "./selection";
 
 /** What the Ask panel shows: a new question, about text the user selected or about the whole review,
@@ -17,7 +18,7 @@ type Current = { kind: "new"; quote: { text: string; from: string } | null } | {
  * closes it. Ask opens the panel on a new question quoting the selection and where it sits; Comment
  * opens a box at the selection that saves a draft comment on the selected line of the diff, or for
  * prose adds the quote and the comment to the review's message. The panel folds to a rail on the
- * right, which a click or A opens; Esc closes it.
+ * right, which a click or A opens; Esc closes it. The handle on its left edge resizes it.
  */
 export function createAsk(store: PageStore) {
   const [open, setOpen] = createSignal(false);
@@ -254,10 +255,75 @@ function AnswerItem(props: { store: PageStore; ask: Ask; quote: string | null; f
   );
 }
 
+/**
+ * The handle on the Ask panel's left edge, a separator that resizes the panel: drag it, or focus it
+ * and press ← to widen the panel and → to narrow it a step at a time (Shift for four steps), Home for
+ * its narrowest and End for its widest; a double-click puts it back at its first width. The panel
+ * stays between 320 pixels and 70% of the window, and keeps the width for the next review.
+ */
+function ResizeHandle(props: { width: AskWidth; shown: () => number; max: () => number }) {
+  // Where the drag started, and the width it last showed, kept here since a signal's write reads back only after its flush.
+  let drag: { x: number; from: number; to: number } | null = null;
+  const end = (event: PointerEvent) => {
+    if (!drag) return;
+    const to = drag.to;
+    drag = null;
+    document.body.classList.remove("ask-resizing");
+    (event.currentTarget as HTMLElement).releasePointerCapture?.(event.pointerId);
+    props.width.save(to);
+  };
+  return (
+    <div
+      class="ask-resize"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Resize the Ask panel"
+      aria-controls="ask-panel"
+      aria-valuemin={ASK_WIDTH.min}
+      aria-valuemax={props.max()}
+      aria-valuenow={props.shown()}
+      aria-valuetext={`${props.shown()} pixels wide`}
+      tabindex="0"
+      onPointerDown={(event) => {
+        if (event.button !== 0) return;
+        event.preventDefault();
+        event.currentTarget.setPointerCapture?.(event.pointerId);
+        drag = { x: event.clientX, from: props.shown(), to: props.shown() };
+        document.body.classList.add("ask-resizing");
+      }}
+      onPointerMove={(event) => {
+        // The panel sits at the window's right, so moving the handle left widens it.
+        if (!drag) return;
+        drag.to = fitAskWidth(drag.from + drag.x - event.clientX, window.innerWidth);
+        props.width.preview(drag.to);
+      }}
+      onPointerUp={end}
+      onPointerCancel={end}
+      onDblClick={() => props.width.save(ASK_WIDTH.initial)}
+      onKeyDown={(event) => {
+        const step = ASK_WIDTH.step * (event.shiftKey ? 4 : 1);
+        const to = { ArrowLeft: props.shown() + step, ArrowRight: props.shown() - step, Home: ASK_WIDTH.min, End: props.max() }[event.key];
+        if (to === undefined || event.metaKey || event.ctrlKey || event.altKey) return;
+        event.preventDefault();
+        props.width.save(fitAskWidth(to, window.innerWidth));
+      }}
+    />
+  );
+}
+
 /** The Ask panel at the review's right: a conversation with the review's agent about this PR, which
- * folds to a rail. */
-export function AskPanel(props: { ask: AskState }) {
+ * folds to a rail, and which its left edge resizes. */
+export function AskPanel(props: { ask: AskState; width?: AskWidth }) {
   const store = props.ask.store;
+  const width = props.width ?? askWidth;
+  const [windowWidth, setWindowWidth] = createSignal(window.innerWidth);
+  onSettled(() => {
+    const resized = () => setWindowWidth(window.innerWidth);
+    window.addEventListener("resize", resized);
+    return () => window.removeEventListener("resize", resized);
+  });
+  const shownWidth = () => fitAskWidth(width.width(), windowWidth());
+  const maxWidth = () => fitAskWidth(Number.POSITIVE_INFINITY, windowWidth());
   const threads = createMemo(() => askThreads(store.state.shown?.asks ?? [], store.state.asked));
   const [question, setQuestion] = createSignal("");
   // The question that runs, shown in the conversation while it does, or after it failed.
@@ -322,8 +388,10 @@ export function AskPanel(props: { ask: AskState }) {
       }
     >
       <aside
+        id="ask-panel"
         class="ask-panel"
         aria-label="Ask about this PR"
+        style={{ "--ask-width": `${shownWidth()}px` }}
         onKeyDown={(event) => {
           if (event.key === "Escape" && !event.defaultPrevented) {
             event.preventDefault();
@@ -331,6 +399,7 @@ export function AskPanel(props: { ask: AskState }) {
           }
         }}
       >
+        <ResizeHandle width={width} shown={shownWidth} max={maxWidth} />
         <header class="ask-panel-head">
           <span class="ask-panel-title">Ask about this PR</span>
           <Show when={props.ask.current().kind === "thread" || quote()}>

@@ -1,9 +1,10 @@
-import { screen, waitFor, within } from "@testing-library/dom";
+import { fireEvent as dom, screen, waitFor, within } from "@testing-library/dom";
 import { flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SLOW_MS } from "../feedback";
 import { NAME_RUN } from "../fixtures";
 import type { Ask } from "../protocol";
+import { ASK_WIDTH, askWidth } from "./askWidth";
 import { fireEvent, openReview, press, SLOW, walkthrough } from "../test/review";
 
 const RUN = NAME_RUN;
@@ -254,5 +255,80 @@ describe("selecting text in a review", () => {
     fireEvent.click(screen.getByRole("button", { name: "Diff" }));
     fireEvent.click(await screen.findByRole("button", { name: /create\.go/ }, SLOW));
     expect(await screen.findByText("From Ask · draft comment · create.go:11 · included", {}, SLOW)).toBeInTheDocument();
+  }, 30_000);
+});
+
+describe("resizing the Ask panel", () => {
+  afterEach(() => askWidth.save(ASK_WIDTH.initial));
+  const handle = () => within(panel()!).getByRole("separator", { name: "Resize the Ask panel" });
+  const width = () => panel()!.style.getPropertyValue("--ask-width");
+  const key = (name: string, init: object = {}) => fireEvent.keyDown(handle(), { key: name, ...init });
+
+  it("widens and narrows the panel from its handle by keyboard, between 320 pixels and 70% of the window, and keeps the width for the panel's next opening", async () => {
+    openReview(RUN);
+    await walkthrough();
+    press("a");
+    // jsdom's window is 1024 pixels wide, so the panel goes up to 716.
+    expect(handle()).toHaveAttribute("aria-orientation", "vertical");
+    expect(handle()).toHaveAttribute("aria-controls", panel()!.id);
+    expect(handle()).toHaveAttribute("tabindex", "0");
+    expect([handle().getAttribute("aria-valuemin"), handle().getAttribute("aria-valuenow"), handle().getAttribute("aria-valuemax")]).toEqual(["320", "420", "716"]);
+    expect(width()).toBe("420px");
+    // ← moves the panel's edge left, widening it; → narrows it; Shift takes four steps.
+    key("ArrowLeft");
+    expect(handle()).toHaveAttribute("aria-valuenow", "436");
+    expect(width()).toBe("436px");
+    key("ArrowRight", { shiftKey: true });
+    expect(handle()).toHaveAttribute("aria-valuenow", "372");
+    key("Home");
+    expect(handle()).toHaveAttribute("aria-valuenow", "320");
+    key("ArrowRight");
+    expect(handle()).toHaveAttribute("aria-valuenow", "320");
+    key("End");
+    expect(handle()).toHaveAttribute("aria-valuenow", "716");
+    expect(handle()).toHaveAttribute("aria-valuetext", "716 pixels wide");
+    key("ArrowLeft");
+    expect(handle()).toHaveAttribute("aria-valuenow", "716");
+
+    // Folded and opened again, the panel keeps its width.
+    fireEvent.click(within(panel()!).getByRole("button", { name: "Fold the Ask panel" }));
+    expect(panel()).toBeNull();
+    press("a");
+    expect(width()).toBe("716px");
+    expect(askWidth.kept()).toBe(716);
+
+    // A double-click puts it back at its first width.
+    dom.dblClick(handle());
+    flush();
+    expect(handle()).toHaveAttribute("aria-valuenow", "420");
+    expect(askWidth.kept()).toBe(420);
+  }, 30_000);
+
+  it("resizes the panel by dragging its handle, keeping the width once the drag ends", async () => {
+    openReview(RUN);
+    await walkthrough();
+    press("a");
+    dom.pointerDown(handle(), { button: 0, pointerId: 1, clientX: 600 });
+    flush();
+    expect(document.body).toHaveClass("ask-resizing");
+    // Dragged 100 pixels left, the panel is 100 pixels wider; the width is kept only once the drag ends.
+    dom.pointerMove(handle(), { pointerId: 1, clientX: 500 });
+    flush();
+    expect(handle()).toHaveAttribute("aria-valuenow", "520");
+    expect(askWidth.kept()).toBe(420);
+    // Past the window's 70%, the panel stops at it.
+    dom.pointerMove(handle(), { pointerId: 1, clientX: 0 });
+    flush();
+    expect(handle()).toHaveAttribute("aria-valuenow", "716");
+    dom.pointerMove(handle(), { pointerId: 1, clientX: 450 });
+    dom.pointerUp(handle(), { pointerId: 1, clientX: 450 });
+    flush();
+    expect(handle()).toHaveAttribute("aria-valuenow", "570");
+    expect(askWidth.kept()).toBe(570);
+    expect(document.body).not.toHaveClass("ask-resizing");
+    // A move after the drag ended resizes nothing.
+    dom.pointerMove(handle(), { pointerId: 1, clientX: 100 });
+    flush();
+    expect(handle()).toHaveAttribute("aria-valuenow", "570");
   }, 30_000);
 });

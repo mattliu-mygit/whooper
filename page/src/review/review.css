@@ -414,6 +414,14 @@
   overflow-wrap: anywhere;
 }
 
+/* The before-and-after table keeps each word whole and scrolls sideways in its own box when its
+   columns don't fit, as in a narrow column beside a wide Ask panel, rather than breaking "Before"
+   into letters; its column headers stay on one line. */
+.walk-table-box {
+  max-inline-size: 100%;
+  overflow-x: auto;
+}
+
 .walk-before-after {
   inline-size: 100%;
   border-collapse: collapse;
@@ -423,14 +431,19 @@
 .walk-before-after th,
 .walk-before-after td {
   padding: var(--s-space-8);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
   border-block-start: var(--s-border-thin) var(--s-border-style) var(--s-border-muted);
   text-align: start;
   vertical-align: top;
 }
 
+.walk-before-after .walk-code {
+  overflow-wrap: break-word;
+}
+
 .walk-before-after thead th {
   border: 0;
+  white-space: nowrap;
   color: var(--s-text-muted);
   font-size: var(--s-size-xs);
   font-weight: var(--s-weight-medium);
@@ -1600,12 +1613,55 @@ body.review-dimming .w-review-header {
   white-space: nowrap;
 }
 
+/* The panel's width is the one its handle chose, between 320 pixels and 70% of the window, so the
+   review's column beside it takes what is left. */
 .ask-panel {
+  position: relative;
   display: flex;
   flex-direction: column;
-  inline-size: 26rem;
+  inline-size: clamp(320px, var(--ask-width, 420px), max(320px, 70vw));
   min-block-size: 0;
   border-inline-start: var(--s-border-thin) var(--s-border-style) var(--s-border);
+}
+
+/* The resize handle on the panel's left edge: a strip inside the panel, so it leaves the review's
+   scroll bar alone, with a grip that always shows. Hover and a drag only darken it. */
+.ask-resize {
+  position: absolute;
+  z-index: 1;
+  inset-block: 0;
+  inset-inline-start: 0;
+  display: grid;
+  place-items: center;
+  inline-size: 0.5rem;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.ask-resize::before {
+  content: "";
+  inline-size: 3px;
+  block-size: 2rem;
+  border-radius: 2px;
+  background: var(--s-border-strong);
+}
+
+.ask-resize:hover::before,
+.ask-resize:focus-visible::before,
+body.ask-resizing .ask-resize::before {
+  background: var(--s-text-muted);
+}
+
+.ask-resize:focus-visible {
+  outline: var(--s-focus-ring-width) solid var(--s-focus-ring-color);
+  outline-offset: -2px;
+}
+
+/* While a drag resizes the panel, the pointer keeps its resize arrows and no text gets selected. */
+body.ask-resizing {
+  cursor: col-resize;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .ask-panel-head {
