@@ -119,6 +119,95 @@ fn a_setup_script_that_cannot_reach_docker_stops_the_review_names_the_cause_and_
 }
 
 #[test]
+fn the_run_keeps_what_the_setup_and_teardown_scripts_print_and_a_failed_setup_shows_its_last_lines()
+{
+    let w = Whooper::new();
+    let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
+    w.set_config(
+        "[repos.\"sample-org/plain-repo\"]\n",
+        "[repos.\"sample-org/plain-repo\"]\nsetup = \"setup.sh\"\nteardown = \"teardown.sh\"\n",
+    );
+    let setup = w.config.parent().unwrap().join("setup.sh");
+    script(
+        &setup,
+        "echo 'Databases: starting'\nfor i in $(seq 25); do echo \"step $i\" >&2; done\nexit 1",
+    );
+    script(
+        &w.config.parent().unwrap().join("teardown.sh"),
+        "echo 'removed the containers'\necho 'no such container' >&2",
+    );
+    let (out, run) = review(&w, &item);
+    assert_eq!(out.status.code(), Some(1));
+    let steps = |from: usize| {
+        (from..=25)
+            .map(|i| format!("step {i}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    assert_eq!(
+        fs::read_to_string(run.join("setup.log")).unwrap(),
+        format!(
+            "--- stdout ---\nDatabases: starting\n--- stderr ---\n{}\n",
+            steps(1)
+        )
+    );
+    let log = run.join("setup.log");
+    assert_eq!(
+        fs::read_to_string(run.join("failure.txt")).unwrap(),
+        format!(
+            "{} failed: step 25\n\nThe last lines of {}, which holds all it printed:\n{}\n",
+            setup.display(),
+            log.display(),
+            steps(6)
+        )
+    );
+    let failure = read_json(&run.join("failure.json"));
+    assert_eq!(
+        (&failure["id"], &failure["log"], &failure["detail"]),
+        (
+            &json!("setup_failed"),
+            &json!("setup.log"),
+            &json!(steps(6))
+        )
+    );
+    assert_eq!(
+        fs::read_to_string(run.join("teardown.log")).unwrap(),
+        "--- stdout ---\nremoved the containers\n--- stderr ---\nno such container\n"
+    );
+    let shown: Value =
+        serde_json::from_str(&w.ok(&["show", run.file_name().unwrap().to_str().unwrap()])).unwrap();
+    assert_eq!(shown["failure_log"], json!(log.display().to_string()));
+    assert!(shown["failure"].as_str().unwrap().ends_with("step 25\n"));
+    assert_eq!(w.status()["blocked"]["id"], "setup_failed");
+
+    // A setup script that succeeds leaves its log too, and its stdout goes into the prompt. Run IDs go
+    // by the second, so the next review may get the same run directory.
+    fs::remove_dir_all(&run).unwrap();
+    script(
+        &setup,
+        "echo 'checking the tools' >&2\necho 'Databases: none.'",
+    );
+    w.fake_claude("echo '# log' > \"$WHOOPER_RUN/log.md\";");
+    let (out, run) = review(&w, &item);
+    assert!(out.status.success(), "{}", err(&out));
+    assert_eq!(
+        fs::read_to_string(run.join("setup.log")).unwrap(),
+        "--- stdout ---\nDatabases: none.\n--- stderr ---\nchecking the tools\n"
+    );
+    assert!(
+        fs::read_to_string(run.join("prompt.md"))
+            .unwrap()
+            .contains("- Repository setup: Databases: none.\n")
+    );
+    assert!(
+        !run.join("failure.txt").exists(),
+        "{:?}",
+        fs::read_to_string(run.join("failure.txt"))
+    );
+    assert!(run.join("teardown.log").is_file());
+}
+
+#[test]
 fn a_review_of_a_repo_without_a_clone_or_table_fails_with_its_cause() {
     let w = Whooper::new();
     let item = w.root().join("item.json");

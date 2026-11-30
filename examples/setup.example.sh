@@ -10,7 +10,10 @@
 #   WHOOPER_CHANGED     a file listing the changed paths, one per line
 #   WHOOPER_SETUP_ENV   a file to append KEY=value lines to; the review run gets them as variables
 # Whatever this prints on stdout goes into the review prompt's facts, so say what the run can use.
-# A non-zero exit stops the review. The teardown script runs afterwards either way.
+# A non-zero exit stops the review. The teardown script runs afterwards either way. The run directory
+# keeps everything this prints as setup.log, and failure.txt quotes its last lines when it fails.
+# On macOS, #!/usr/bin/env bash is /bin/bash 3.2 when /usr/bin comes first in PATH, as in the PATH
+# Prompting Time starts Whooper with, and its source reads nothing from source <(...).
 #
 # This example starts a PostgreSQL container when a change touches the made-up services/orders.
 set -euo pipefail

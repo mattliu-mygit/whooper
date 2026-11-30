@@ -1033,6 +1033,16 @@ pub fn add_round(state: &Path, entry: &Value) -> Result<()> {
 /// them; at most 5 show.
 const CO_CHANGE_DAYS: i64 = 90;
 
+/// The log of the step a failed review stopped at that failure.json names, such as setup.log with
+/// everything the setup script printed, as its path, or None when it names none the run has.
+fn failure_log(run: &Path) -> Option<String> {
+    let saved = read_object(&run.join("failure.json"))?;
+    let name = str_of(&saved, "log")?;
+    let fits = !name.is_empty() && !name.contains('/') && name != "." && name != "..";
+    let path = run.join(name);
+    (fits && path.is_file()).then(|| path.display().to_string())
+}
+
 /// One review run for Prompting Time's review screen, as whooper-show prints it.
 pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
     let run = state.join("runs").join(run_id);
@@ -1136,6 +1146,7 @@ pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
         "drafts": if review.findings.is_some() { submit::read_drafts(&run).ok() } else { None },
         "diff": patch,
         "failure": text("failure.txt"),
+        "failure_log": failure_log(&run),
         "asks": asks,
         "submitted": review.posted,
         "cause": review.cause,

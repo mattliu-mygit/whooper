@@ -860,11 +860,16 @@ process the run started, or, when it exits before the run has its process group,
 starting at all. When whooper-review stops a review for a reason it names, such as the time
 limit, a failed setup script, or findings that do not fit the schema, it saves that reason in the
 run directory as `failure.txt`; the reason a failed setup script gets ends with the last line the
-script printed on stderr. A review stopped any other way gets a fixed reason there:
+script printed on stderr, and `failure.txt` then quotes the script's last 20 lines of stderr, or of
+stdout when it printed nothing on stderr. The run directory keeps everything the setup and teardown
+scripts print, failed or not, as `setup.log` and `teardown.log`: stdout first, under `--- stdout ---`,
+when the script printed any, then stderr. A review stopped any other way gets a fixed reason there:
 `the review was interrupted` after Ctrl-C or a `kill`, and, after a command that failed,
 `the review stopped at an unexpected error; see whooper-review's error output`, where the
 command's own message went. Beside it, `failure.json` names the cause, from the step the review
-stopped at and what that step printed on stderr ([See reviews](#see-reviews) lists the causes). A
+stopped at and what that step printed on stderr ([See reviews](#see-reviews) lists the causes), and
+for a failed setup script also `log`, `setup.log`, and `detail`, the lines `failure.txt` quotes;
+whooper-show prints that log's path as `failure_log`, and the review screen shows it. A
 repo the config lists but the cache has no clone of fails the review once its run directory exists,
 so the failure shows in whooper-status.
 
@@ -980,7 +985,8 @@ the recheck list while the commands above write to it.
 - `locks/<owner>-<repo>-<pr>/`: the lock of the review that holds the PR, with its process ID in
   `pid`, its run ID in `run_id`, and in `work/` the files the review makes for itself: the list of
   changed files and the file for variables that the setup and teardown scripts get
-  (`WHOOPER_CHANGED`, `WHOOPER_SETUP_ENV`), the fetch's and the setup script's output, and the copy
+  (`WHOOPER_CHANGED`, `WHOOPER_SETUP_ENV`), the fetch's output and the setup and teardown scripts'
+  stdout, and the copy
   of `test_gaps.json` from before the run. A lock whose process is gone is stale: the next review
   takes it, deleting what it holds, and whooper-ask, whooper-status, and whooper-show no longer
   count its review as running. The next review also takes over a lock whose process is now some
@@ -1023,7 +1029,8 @@ the recheck list while the commands above write to it.
   code the diff changes connects, `test_gaps.json` the changed lines no test ran, `examples.json` the
   results of the example inputs the run chose, which it wrote with `whooper_examples_test.go` and which
   whooper-review moved to `examples.request.json`, `failure.txt` the reason
-  whooper-review gave when it stopped the run and `failure.json` its cause, `log.md` its evidence
+  whooper-review gave when it stopped the run and `failure.json` its cause, `setup.log` and
+  `teardown.log` everything the repo's setup and teardown scripts printed, `log.md` its evidence
   for each finding and the candidates it dropped.
   `drafts.json` holds the user's choices for the review: `event` (`APPROVE` or `COMMENT`),
   `message`, and `findings`, which maps a finding ID to `included` and, once edited, `text`.

@@ -21,7 +21,8 @@
 //! ID in pid, the run ID in run_id, and in work/ the files it makes for itself, such as the list of
 //! changed files the setup and teardown scripts get. On exit, a run that did not finish first counts as
 //! a failure in its record and leaves why as failure.txt, with the cause in failure.json; then the
-//! repo's teardown script runs, and the worktrees and the lock, with work/, go away. A review killed
+//! repo's teardown script runs (the run directory keeps what the setup and teardown scripts print as
+//! setup.log and teardown.log), and the worktrees and the lock, with work/, go away. A review killed
 //! before then, as when its round stops and the review has not ended 4 seconds later, leaves its lock,
 //! which the next review of the PR takes over and deletes.
 
@@ -40,6 +41,15 @@ use crate::proc::{self, Ended};
 use crate::status::failure_cause;
 use crate::work::{mark_new_commits, write_record};
 use crate::{agent, lock, prompt};
+
+/// How many of a failed setup script's last lines of output failure.txt and failure.json keep.
+const TAIL_LINES: usize = 20;
+
+/// The last n lines of text, without the blank lines it ends with.
+fn tail(text: &str, n: usize) -> String {
+    let lines: Vec<&str> = text.trim_end().lines().collect();
+    lines[lines.len().saturating_sub(n)..].join("\n")
+}
 
 /// What failure.txt says when the review stops at a command that failed, without its own reason.
 const UNEXPECTED: &str =
@@ -349,6 +359,9 @@ struct Review {
     /// The step the review is at, for failure.json's cause, and the file holding its error output.
     step: String,
     step_log: Option<PathBuf>,
+    /// For a failed setup script, its log's file name in the run directory and the log's last lines,
+    /// which failure.txt and failure.json keep.
+    failure_detail: Option<(String, String)>,
     /// The environment of the setup and teardown scripts, the steps, and the run, once set.
     env: Vec<(String, String)>,
 }
@@ -435,6 +448,7 @@ pub fn review(item_path: &Path, as_of: Option<&str>) -> Result<()> {
         has_run: false,
         step: String::new(),
         step_log: None,
+        failure_detail: None,
         env: vec![],
     };
     let result = review.go(as_of);
@@ -443,17 +457,51 @@ pub fn review(item_path: &Path, as_of: Option<&str>) -> Result<()> {
 
 impl Review {
     fn save_failure(&self, reason: &str) {
-        let _ = fs::write(self.run.join("failure.txt"), format!("{reason}\n"));
-        let text = self
+        let mut text = format!("{reason}\n");
+        if let Some((log, lines)) = &self.failure_detail {
+            text += &format!(
+                "\nThe last lines of {}, which holds all it printed:\n{lines}\n",
+                self.run.join(log).display()
+            );
+        }
+        let _ = fs::write(self.run.join("failure.txt"), text);
+        let output = self
             .step_log
             .as_ref()
             .and_then(|p| fsx::read_text(p))
             .unwrap_or_default();
-        let _ = fsx::write_file(
-            &self.run.join("failure.json"),
-            &failure_cause(&self.step, &text).to_string(),
-            false,
-        );
+        let mut cause = failure_cause(&self.step, &output);
+        if let Some((log, lines)) = &self.failure_detail {
+            cause["log"] = json!(log);
+            cause["detail"] = json!(lines);
+        }
+        let _ = fsx::write_file(&self.run.join("failure.json"), &cause.to_string(), false);
+    }
+
+    /// Runs the repo's setup or teardown script, named name, as run_script does, with its stdout in
+    /// work/<name>.out and its stderr in the run directory's <name>.log, which once the script ends
+    /// starts with the stdout too, so the run directory keeps everything the script printed. Returns its
+    /// exit code, stdout, and stderr; a stop still leaves the log.
+    fn run_repo_script(&self, script: &Path, name: &str) -> Result<(i32, String, String)> {
+        let out_file = self.work.join(format!("{name}.out"));
+        let log = self.run.join(format!("{name}.log"));
+        let mut command = Command::new(script);
+        command
+            .stdout(fs::File::create(&out_file)?)
+            .stderr(fs::File::create(&log)?);
+        let ended = self.run_script(command);
+        let out = fsx::read_text(&out_file).unwrap_or_default();
+        let err = fsx::read_text(&log).unwrap_or_default();
+        if !out.is_empty() {
+            let _ = fs::write(
+                &log,
+                format!(
+                    "--- stdout ---\n{}\n--- stderr ---\n{err}",
+                    out.trim_end_matches('\n')
+                ),
+            );
+        }
+        Ok((ended?, out, err))
     }
 
     /// Runs a program in a session of its own with the review's environment, and waits for it; a stop
@@ -655,23 +703,22 @@ impl Review {
         let mut setup = "none".to_string();
         if let Some(script) = self.repo.setup.clone() {
             // What the script leaves running, such as a database the run uses, stays until the teardown
-            // script removes it. When it fails, its last line ends the reason.
+            // script removes it. The run directory keeps what it printed as setup.log. When it fails, its
+            // last line on stderr ends the reason, and failure.txt and failure.json keep its last lines.
             self.step = "setup".into();
-            let log = work.join("setup.log");
-            self.step_log = Some(log.clone());
-            let mut command = Command::new(&script);
-            command
-                .stdout(fs::File::create(work.join("setup.out"))?)
-                .stderr(fs::File::create(&log)?);
-            let code = self.run_script(command)?;
-            setup = fsx::read_text(&work.join("setup.out"))
-                .unwrap_or_default()
-                .trim_end_matches('\n')
-                .to_string();
-            let text = fsx::read_text(&log).unwrap_or_default();
+            self.step_log = Some(run.join("setup.log"));
+            let (code, out, text) = self.run_repo_script(&script, "setup")?;
+            setup = out.trim_end_matches('\n').to_string();
             eprint!("{text}");
             if code != 0 {
                 let last = text.lines().rev().find(|l| !l.trim().is_empty());
+                let lines = tail(
+                    if text.trim().is_empty() { &out } else { &text },
+                    TAIL_LINES,
+                );
+                if !lines.is_empty() {
+                    self.failure_detail = Some(("setup.log".into(), lines));
+                }
                 return Err(die(format!(
                     "{} failed{}",
                     script.display(),
@@ -863,11 +910,18 @@ impl Review {
         if let Some(teardown) = &self.repo.teardown
             && !self.env.is_empty()
         {
-            let mut command = Command::new(teardown);
-            command.stdout(to_stderr());
-            match self.run_script(command) {
-                Ok(0) => {}
-                _ => eprintln!("whooper-review: {} failed", teardown.display()),
+            // The run directory keeps what it printed as teardown.log.
+            match self.run_repo_script(teardown, "teardown") {
+                Ok((0, out, err)) => eprint!("{out}{err}"),
+                Ok((_, out, err)) => {
+                    eprint!("{out}{err}");
+                    eprintln!(
+                        "whooper-review: {} failed; see {}",
+                        teardown.display(),
+                        self.run.join("teardown.log").display()
+                    );
+                }
+                Err(_) => eprintln!("whooper-review: {} failed", teardown.display()),
             }
             proc::clear();
         }

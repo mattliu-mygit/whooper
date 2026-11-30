@@ -906,7 +906,7 @@ fn show_prints_a_finished_review() {
         json!({"run_id": Reviews::name(&run), "run": read_json(&run.join("run.json")), "title": TITLE, "author": "alice",
             "outcome": "reviewed", "findings": findings_json("look_first", vec![bug(), nit()], ""),
             "safe_to_approve": false, "drafts": {"event": "COMMENT", "message": "", "findings": {}},
-            "diff": DIFF, "failure": null, "asks": [], "submitted": null, "cause": null, "head_sha": "h1",
+            "diff": DIFF, "failure": null, "failure_log": null, "asks": [], "submitted": null, "cause": null, "head_sha": "h1",
             "skipped_by_user": false, "removed_by_user": false, "overview": null, "commits_since_review": null,
             "co_change": [], "connections": null, "test_gaps": null, "examples": null})
     );
@@ -918,7 +918,7 @@ fn show_prints_a_finished_review() {
 #[test]
 fn show_prints_a_review_that_failed_stopped_early_or_still_runs() {
     let r = Reviews::new();
-    let nothing = json!({"findings": null, "safe_to_approve": false, "drafts": null, "asks": [], "submitted": null,
+    let nothing = json!({"findings": null, "safe_to_approve": false, "drafts": null, "failure_log": null, "asks": [], "submitted": null,
         "overview": null, "commits_since_review": null, "co_change": [], "connections": null, "test_gaps": null,
         "examples": null});
     let with = |extra: Value| {

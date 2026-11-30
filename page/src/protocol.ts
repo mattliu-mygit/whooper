@@ -199,6 +199,9 @@ export interface Shown {
   diff: string | null;
   /** failure.txt, the reason whooper-review gave when it stopped the review. */
   failure: string | null;
+  /** The run directory's log of the step the review failed at, such as setup.log with everything the
+   * repo's setup script printed, whose last lines end failure; null when it has none. */
+  failure_log: string | null;
   /** whooper-ask's answers, oldest first. */
   asks: { question: string; finding: string | null; answer: string }[];
   submitted: object | null;
