@@ -47,6 +47,9 @@ export interface FakeHostOptions {
    * can't reach GitHub; null runs it. For skip, remove, and retry it is asked for each run, with the
    * run ID first, as for a call that names one run. */
   refuse?: (action: string, args: string[]) => string | null;
+  /** What a call of action with args waits for before it runs, as a slow command keeps the page
+   * waiting; undefined runs it at once. */
+  wait?: (action: string, args: string[]) => Promise<void> | undefined;
 }
 
 /** The actions prompting-time-plugin.json declares. */
@@ -405,6 +408,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
 
   async function run(action: string, args: string[]): Promise<unknown> {
     if (!DECLARED.has(action)) throw new Error(`Whooper declares no ${action} action.`);
+    await options.wait?.(action, args);
     if (action === "skip" || action === "remove" || action === "retry") return actOnRuns(action, args);
     const refusal = options.refuse?.(action, args);
     if (refusal) throw new Error(refusal);

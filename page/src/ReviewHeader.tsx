@@ -1,5 +1,6 @@
-import { createSignal, For, Show } from "solid-js";
+import { For, Show } from "solid-js";
 import { ArrowLeftIcon, Button, Menu, type MenuItem } from "@prompting-time/ui";
+import { createFeedback, FeedbackLine, type Said } from "./feedback";
 import type { Review, StatusReview } from "./protocol";
 import type { ReviewMode } from "./review/OverviewReview";
 import { REVIEW_VIEWS, viewHasData, viewListed, type ReviewViews } from "./review/views";
@@ -16,8 +17,10 @@ export function versionLabel(review: StatusReview, number: number): string {
  * the commit it reviewed, the PR's other versions (an earlier one only shows, since only the newest
  * can be submitted), Skip with Undo, which also stops a review that runs, Remove, Rerun review, and
  * banners for a removed review, an earlier version, and new commits since the review. Each button
- * runs the manifest's action for the run, and a refusal shows under the bar.
- * The store disables the buttons while one runs and briefly after (PageStore.held).
+ * runs the manifest's action for the run. Under the bar, a line says at once what the pressed button
+ * does, "Queuing a rerun…", then what it did, with Poll now after a rerun, or "Failed:" and why.
+ * The buttons stay disabled while one runs and briefly after (PageStore.held); a poll, which can take
+ * minutes, has its own line and holds only Poll now.
  * It reads the review as whooper-status lists it, so it shows nothing until the status arrives or for
  * a review older than the 30 days whooper-status lists. For a review with an overview, `modes` adds
  * Walkthrough | Diff and the Views menu, and the since notice under the verdict says what the
@@ -29,18 +32,19 @@ export function ReviewHeader(props: {
   modes?: { mode: ReviewMode; onMode(mode: ReviewMode): void; views: ReviewViews };
 }) {
   const store = props.store;
-  const [queued, setQueued] = createSignal<string | null>(null);
-  const [error, setError] = createSignal<string | null>(null);
+  const feedback = createFeedback();
+  const polling = createFeedback();
+  const busy = () => store.held() || feedback.pending();
 
-  async function run(task: () => Promise<string>, done?: (printed: string) => void) {
-    setError(null);
-    try {
-      const printed = await task();
-      done?.(printed);
-    } catch (e) {
-      setError((e as Error).message);
-    }
+  /** Says pending at once, runs task, then says what `said` makes of what it printed, or why it failed. */
+  function run(pending: string, task: () => Promise<string>, said: (printed: string) => Said) {
+    if (store.heldNow()) return;
+    void feedback.run(pending, async () => said(await task()));
   }
+  const poll = () => {
+    feedback.clear();
+    void polling.run("Polling GitHub and Slack…", async () => (await store.round(), { text: "Polled GitHub and Slack." }));
+  };
 
   const back = () => (
     <Button class="w-back" onClick={() => props.back()}>
@@ -84,7 +88,8 @@ export function ReviewHeader(props: {
             checked: views.isOn(view.id),
           }));
         };
-        const rerun = () => run(() => store.retry(), (printed) => setQueued(printed));
+        const rerun = () =>
+          run("Queuing a rerun…", store.retry, (printed) => ({ text: printed || "Queued a rerun.", follow: { label: "Poll now", run: poll } }));
         return (
           <header class="w-review-header">
             <div class="w-review-header-bar">
@@ -110,20 +115,31 @@ export function ReviewHeader(props: {
                 <span class="w-hint">Reviewing… started {shortDate(review().started_at)}</span>
               </Show>
               <Show when={canSkip()}>
-                <Show when={review().skipped_by_user} fallback={<Button disabled={store.held()} onClick={() => run(() => store.skip())}>Skip</Button>}>
+                <Show when={review().skipped_by_user} fallback={
+                    <Button disabled={busy()} onClick={() => run("Skipping this review…", () => store.skip(), () => ({ text: "Skipped this review." }))}>
+                      Skip
+                    </Button>
+                  }
+                >
                   <span class="w-hint">Skipped</span>
-                  <Button disabled={store.held()} onClick={() => run(() => store.skip(true))}>
+                  <Button
+                    disabled={busy()}
+                    onClick={() => run("Undoing the skip…", () => store.skip(true), () => ({ text: "This review is no longer skipped." }))}
+                  >
                     Undo
                   </Button>
                 </Show>
               </Show>
               <Show when={canRemove()}>
-                <Button disabled={store.held()} onClick={() => run(() => store.remove())}>
+                <Button
+                  disabled={busy()}
+                  onClick={() => run("Removing this review from the list…", () => store.remove(), () => ({ text: "Removed this review from the list." }))}
+                >
                   Remove
                 </Button>
               </Show>
               <Show when={canRerun()}>
-                <Button variant={problem() || newCommits() ? "primary" : "plain"} disabled={store.held()} onClick={rerun}>
+                <Button variant={problem() || newCommits() ? "primary" : "plain"} disabled={busy()} onClick={rerun}>
                   Rerun review
                 </Button>
               </Show>
@@ -160,7 +176,10 @@ export function ReviewHeader(props: {
                 <span>
                   <strong>Removed from your lists</strong> · its files stay on disk.
                 </span>
-                <Button disabled={store.held()} onClick={() => run(() => store.remove(true))}>
+                <Button
+                  disabled={busy()}
+                  onClick={() => run("Restoring this review to the list…", () => store.remove(true), () => ({ text: "Restored this review to the list." }))}
+                >
                   Restore
                 </Button>
               </div>
@@ -181,23 +200,8 @@ export function ReviewHeader(props: {
                 </span>
               </div>
             </Show>
-            <Show when={queued()}>
-              {(text) => (
-                <div class="w-banner" role="status">
-                  <span>{text()}</span>
-                  <Button disabled={store.held()} onClick={() => run(() => store.round(), () => setQueued(null))}>
-                    Poll now
-                  </Button>
-                </div>
-              )}
-            </Show>
-            <Show when={error()}>
-              {(text) => (
-                <p class="w-error" role="alert">
-                  {text()}
-                </p>
-              )}
-            </Show>
+            <FeedbackLine feedback={feedback} held={busy() || polling.pending()} />
+            <FeedbackLine feedback={polling} held={false} />
           </header>
         );
       }}

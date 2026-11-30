@@ -423,6 +423,9 @@ export function createPageStore(link: HostLink) {
     /** Whether the action buttons are disabled: while an action other than Ask or a round runs, and for HOLD_MS
      * after any action's reply. */
     held,
+    /** held, read at once rather than at the signal's next flush, for a click handler that must not
+     * send a second call while the first runs. */
+    heldNow: () => running > 0 || release !== undefined,
     /** Whether an Ask runs, which disables only the Ask buttons. */
     asking,
     /** Whether the open review takes no more changes: submitted, or superseded by a newer run. */

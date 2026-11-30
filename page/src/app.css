@@ -1091,3 +1091,14 @@ ul {
   background: var(--s-surface-elevated);
   color: var(--s-text);
 }
+
+/* An action's failure: "Failed:" in red, then the command's words in the text's color. */
+.w-failed-line {
+  margin: 0;
+  font-size: var(--s-size-sm);
+}
+
+.w-failed {
+  color: var(--s-error);
+  font-weight: inherit;
+}
