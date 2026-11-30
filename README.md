@@ -590,7 +590,9 @@ changes, even after the parent's branch moved on or was deleted once it merged. 
 lists the stack, bottom to top, marks the PR, names its parent and the PRs built on it, and says to
 review only its own changes. When the poll lists the PR at the same head, as while a review request
 for it stands, the poll's item takes the request's `stack` and `base_sha`, and a failed review's
-retry keeps them.
+retry keeps them. A review of the PR at a new head, from a rerun or from new commits, keeps `stack`
+but not `base_sha`, and diffs against the base branch: after a restack the new head may not descend
+from the parent's old head, and a diff from there would hold the parent's changes too.
 
 Until the review starts, whooper-reviews lists a queued PR that has no review in the lists, never
 reviewed or with its newest review removed, under `requests`: `repo`, `pr`, `title`, `author`, `additions`,

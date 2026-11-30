@@ -88,15 +88,21 @@ fn put_on_list(state: &Path, item: &Object, head: &str, replace: bool) -> Result
     ] {
         work.insert(key.into(), item.get(key).cloned().unwrap_or(Value::Null));
     }
-    // A request's place in its stack and the base it reviews against, which only requests carry.
-    for key in ["base_sha", "stack"] {
-        if let Some(value) = item.get(key).filter(|v| !v.is_null()) {
-            work.insert(key.into(), value.clone());
-        }
+    // A request's place in its stack, which only requests carry.
+    if let Some(stack) = item.get("stack").filter(|v| !v.is_null()) {
+        work.insert("stack".into(), stack.clone());
     }
-    // Review anyway's full review holds for the head it was asked at, so new commits drop it.
-    if item.get("force_full") == Some(&json!(true)) && str_of(item, "head_sha") == Some(head) {
-        work.insert("force_full".into(), json!(true));
+    // The parent's head a request reviews against, and Review anyway's full review, hold for the head
+    // they were asked at, so new commits drop them: after a restack the PR's new head may not descend
+    // from the parent's old head, and its diff from there would hold the parent's changes too. The
+    // review then diffs against base_ref, as a poll's item does.
+    if str_of(item, "head_sha") == Some(head) {
+        if let Some(base) = item.get("base_sha").filter(|v| !v.is_null()) {
+            work.insert("base_sha".into(), base.clone());
+        }
+        if item.get("force_full") == Some(&json!(true)) {
+            work.insert("force_full".into(), json!(true));
+        }
     }
     work.insert("head_sha".into(), json!(head));
     let _lock = fsx::folder_lock(folder)?;
@@ -170,6 +176,10 @@ pub fn rerun(state: &Path, run_id: &str, force_full: bool) -> Result<String> {
     )?;
     let run = run_to_change(state, run_id, "whooper-rerun", "rerun")?;
     let mut at_head = item.clone();
+    // The parent's head a request reviewed against holds only at the head it was asked at.
+    if str_of(&item, "head_sha") != Some(&head_now) {
+        at_head.remove("base_sha");
+    }
     at_head.insert("head_sha".into(), json!(head_now));
     at_head.remove("force_full");
     if force_full {
@@ -364,6 +374,29 @@ mod tests {
         assert_eq!(
             wait_review(state.path(), &again_ask, &cause, "claude").unwrap(),
             again
+        );
+    }
+
+    #[test]
+    fn new_commits_keep_a_requests_stack_but_not_the_parents_head_it_was_reviewed_against() {
+        let state = tempfile::tempdir().unwrap();
+        let mut item = ask("1");
+        item.insert("base_sha".into(), json!("p1"));
+        item.insert("stack".into(), json!({"position": 2, "size": 2, "prs": []}));
+        item.insert("force_full".into(), json!(true));
+        mark_new_commits(state.path(), &item, "h8").unwrap();
+        let listed = read_object(&recheck_path(state.path(), &item)).unwrap();
+        assert_eq!(listed["head_sha"], "h8");
+        assert_eq!(listed["stack"], item["stack"]);
+        assert!(!listed.contains_key("base_sha"));
+        assert!(!listed.contains_key("force_full"));
+        // A failed review's retry at its own head keeps both.
+        fs::remove_file(recheck_path(state.path(), &item)).unwrap();
+        list_failed(state.path(), &item).unwrap();
+        let listed = read_object(&recheck_path(state.path(), &item)).unwrap();
+        assert_eq!(
+            (&listed["base_sha"], &listed["force_full"]),
+            (&json!("p1"), &json!(true))
         );
     }
 }
