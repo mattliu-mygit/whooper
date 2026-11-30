@@ -818,6 +818,7 @@ impl<'a> Reader<'a> {
             "removed_by_user": review.removed,
             "pr_state": pr_state,
             "new_commits": new_commits,
+            "rebased": rebased(&run.path),
             "rerun_queued_at": rerun_at.map(|at| local_time(at as i64)),
             "rerun_runs_now": runs_now,
             "rerun_requested": request.as_ref().is_some_and(|l| str_of(l, "source") == Some("request")),
@@ -832,6 +833,15 @@ impl<'a> Reader<'a> {
         .cloned()
         .unwrap()
     }
+}
+
+/// What rebased.json says when a no-op rebase carried the run's review forward to a newer head of its
+/// PR: that head, the head the review read, the merge base at the new head, when, and which command,
+/// select or sync, found it; else null.
+fn rebased(run: &Path) -> Value {
+    read_object(&run.join(crate::rebase::REBASED))
+        .map(Value::Object)
+        .unwrap_or(Value::Null)
 }
 
 /// The review runs that started at or after since, newest first. Each PR's newest run says where
@@ -1233,7 +1243,21 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
     }
     detail.push(standing);
     // A rerun reviews the PR's head as it is now, so the commits since this review need no word.
-    if group != "done"
+    let carried = review
+        .get("rebased")
+        .and_then(|r| r["head_sha"].as_str())
+        .is_some_and(|h| review.get("pr_head_sha").and_then(Value::as_str) == Some(h));
+    if group != "done" && !rerun && carried {
+        // A no-op rebase carried the review forward to the PR's newest head.
+        let reviewed = review["ended_at"]
+            .as_str()
+            .or(review["started_at"].as_str())
+            .unwrap_or_default();
+        detail.push(format!(
+            "rebased, no code change · review from {} still applies",
+            short_time(reviewed, now)
+        ));
+    } else if group != "done"
         && !rerun
         && review.get("pr_state").and_then(Value::as_str) == Some("open")
         && review["head_sha"] != review["pr_head_sha"]
@@ -1522,6 +1546,30 @@ fn failure_log(run: &Path) -> Option<String> {
 }
 
 /// One review run for Prompting Time's review screen, as whooper-show prints it.
+/// rebased.json with lines: where each finding and added comment sits at the head a no-op rebase
+/// carried the review to, by ID, {path, side, line}, or null for one whose line has no place there and
+/// needs a new look; null for a run that does not carry forward.
+fn rebased_at_head(run: &Path, findings: Option<&Value>, drafts: Option<&Value>) -> Value {
+    let Value::Object(mut out) = rebased(run) else {
+        return Value::Null;
+    };
+    let comments: Vec<Value> = findings
+        .and_then(|f| f["findings"].as_array())
+        .into_iter()
+        .flatten()
+        .chain(
+            drafts
+                .and_then(|d| d["comments"].as_array())
+                .into_iter()
+                .flatten(),
+        )
+        .cloned()
+        .collect();
+    let lines = crate::rebase::lines_at_head(run, &comments).unwrap_or_default();
+    out.insert("lines".into(), Value::Object(lines));
+    Value::Object(out)
+}
+
 pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
     let run = state.join("runs").join(run_id);
     let Some((started, pr)) = parse_run_id(run_id).filter(|_| run.is_dir()) else {
@@ -1637,6 +1685,7 @@ pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
         "submitted": review.posted,
         "cause": review.cause,
         "head_sha": head,
+        "rebased": rebased_at_head(&run, findings.as_ref(), review.findings.as_ref().and_then(|_| submit::read_drafts(&run).ok()).as_ref()),
         "skipped_by_user": review.skipped,
         "removed_by_user": review.removed,
         "overview": if dropped.is_some() { Value::Null } else { overview.unwrap_or(Value::Null) },

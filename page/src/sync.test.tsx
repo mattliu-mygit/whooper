@@ -55,6 +55,26 @@ describe("Sync in the tab header", () => {
     expect(screen.getByRole("button", { name: "Sync" })).toBeEnabled();
   });
 
+  it("says in a row and on its review that a rebase which changed no code keeps the review", async () => {
+    const status = fixtures.status();
+    const run = "20310727T011502Z-107";
+    const rebased = { head_sha: "c83d20e7f6a1", reviewed_head: "f1abd4c90b2e", merge_base: "9e0d1c2b3a4f", at: "2031-07-26T19:00:00-07:00", by: "sync" as const };
+    const reviews = status.reviews.map((review) => (review.run_id === run ? { ...review, new_commits: 3, rebased } : review));
+    // whooper-status words the row's line.
+    const items = status.items!.map((item) =>
+      item.id === run ? { ...item, detail: "widgets#107 · @jordan · 2 findings · rebased, no code change · review from 6:31 PM still applies" } : item
+    );
+    renderWithFakeHost({ openOnReady: "/", status: { reviews, items } });
+    const look = await screen.findByRole("list", { name: "Needs a look" });
+    expect(
+      within(look).getByText(/^widgets#107 · @jordan · 2 findings · rebased, no code change · review from 6:31 PM still applies( · .*)?$/)
+    ).toBeInTheDocument();
+    fireEvent.click(within(look).getByText("fix(store): make writers honor version constraints"));
+    const note = (await screen.findByText("Rebased, no code change")).closest("[role=note]");
+    expect(note).toHaveTextContent("this review of f1abd4c still applies at c83d20e, where Submit posts it.");
+    expect(screen.queryByText("New commits since this review")).not.toBeInTheDocument();
+  }, 30_000);
+
   it("says Not synced yet before the first sync", async () => {
     renderWithFakeHost({ openOnReady: "/", status: { sync: { last: null, to_ask: 0 } } });
     await screen.findByRole("list", { name: "Ready to approve" });

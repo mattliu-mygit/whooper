@@ -93,7 +93,7 @@ pub fn to_stderr() -> Stdio {
 /// unusual paths, each file up to 512 MiB compared as text, and only the repo's .gitattributes; each
 /// changed submodule shown; and object names of 12 digits. It runs in the head worktree, so git applies
 /// the .gitattributes it finds there.
-const PLAIN_DIFF: [&str; 24] = [
+pub const PLAIN_DIFF: [&str; 24] = [
     "-c",
     "diff.suppressBlankEmpty=false",
     "-c",

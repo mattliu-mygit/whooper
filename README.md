@@ -223,6 +223,13 @@ Each review also has `head_sha`, the commit it reviewed, from `run.json`, and `p
 newest head of its PR that Whooper knows: of the heads its latest poll saw, the recheck list holds,
 and the PR's records name, the one it learned last. The two differ once the PR has new commits since
 the review, and `pr_head_sha` is null when nothing names the PR. whooper-show gives `head_sha` too.
+`rebased` is the run's `rebased.json` when a rebase that changed none of the PR's code carried the
+review forward to a newer head ([No-op rebases](#no-op-rebases)), else null: `head_sha`, that head,
+`reviewed_head`, `merge_base` there, `at`, and `by`, `select` or `sync`. While that head is
+`pr_head_sha`, the item's line says `rebased, no code change · review from 3:31 PM still applies` in
+place of the new commits, with the time the review ended, and whooper-show also gives `rebased.lines`:
+where each finding and added comment sits at that head, by ID, as `{path, side, line}`, or null for one
+on a line outside the diff, which needs a new look before it can post there.
 
 whooper-show also reads the PR's history from the repo's clone in the cache, where git fetches
 nothing and writes nothing. `commits_since_review` lists the commits between `head_sha` and the
@@ -354,7 +361,9 @@ missing or does not fit `schemas/findings.json`, such as an empty file or findin
 verdict, has no drafts; whooper-draft names the first part that does not fit.
 
 `bin/whooper submit <run-id>` posts the review with the user's own gh login, as one GitHub review
-at the head the run reviewed. Each finding's comment is `AI comment (vetted)`, a blank line, and
+at the head the run reviewed, or the head a no-op rebase carried it to ([No-op rebases](#no-op-rebases)),
+with each comment on the same line of the same hunk there; a comment whose line has no place there
+refuses as one outside the diff does (exit 14), and exit 10 means new commits since that head. Each finding's comment is `AI comment (vetted)`, a blank line, and
 the text, which keeps the Conventional Comments label it opens with, such as `**nit:**`; a text
 without one gets its finding kind's. The marker stays on a finding the user edited, since Whooper
 drafted it. Added comments, from `add` above, come after the findings', with no label added. One
@@ -629,7 +638,9 @@ mostly ask about the open PRs. It then:
   the default, and undoes that skip if the PR reopens;
 - for an open PR with commits after the reviewed head, records how many, which whooper-status
   gives the review as `new_commits` and its item's line as `3 new commits since review`. It starts
-  no review: Rerun does, as before.
+  no review: Rerun does, as before. When the PR's change at the new head is the one the review read,
+  as after a rebase that changed no code, it carries the review forward to that head instead
+  ([No-op rebases](#no-op-rebases)), with the outcome `rebased`.
 
 It leaves alone a review that is still running or that whooper-submit posted. It reads GitHub with
 your gh login and changes nothing there. It prints what it saved in `<state>/sync/last.json`:
@@ -640,7 +651,9 @@ exits 1 with the reason; `message`, such as `82 merged and skipped, 2 closed, 1 
 GitHub's GraphQL limit after the last read, with the points the sync cost; `errors`; and `prs`, one
 entry per PR with its `state`, `head_sha`, `reviewed_head`, `new_commits`, `outcome`
 (`skipped_merged`, `skipped_closed`, `merged` or `closed` when it left the review alone,
-`reopened`, `new_commits`, `open`, `error`, or `not_asked`), and `error`; and `branches`, each PR's
+`reopened`, `new_commits`, `rebased`, `open`, `error`, or `not_asked`), `code_change`, for a PR with
+new commits, whether its change differs from the reviewed one (true), is the same (false), or git could
+not tell (null), and `error`; and `branches`, each PR's
 `state`, `base_ref`, `head_ref`, and `fork` (its head branch is in a fork), by `owner/repo#123`, as
 this sync read them, else as an earlier sync did, while the PR has a run, so a removed PR and one no
 longer asked about keep theirs. A sync stops before its next read when the rate limit has fewer than
@@ -916,6 +929,32 @@ at a cause that stops every review, unless the list holds the PR already. Once y
 newest review, whooper-select takes the PR off the list and leaves it out of the work until a new
 request for it comes in ([Remove a review](#remove-a-review)).
 
+### No-op rebases
+
+Many new heads are rebases that change none of the PR's code. When whooper-select would start a review
+of a PR at a new head, from the poll or the recheck list, or whooper-sync finds an open PR's head moved,
+Whooper compares the PR's own change at the new head with the change its newest review read. The change
+at a head is `git diff` from the merge base of the head and the base the review would diff against,
+the base branch, or for a stacked PR's request the parent's head ([Request a review](#request-a-review)),
+in the repo's clone in the cache, which one `git fetch` per repo updates under the clone's lock, as
+whooper-review does; the reviewed change is the run's `diff.patch`. Two changes are the same when they
+list the same files with the same paths, modes, and hunks of the same lines, the unchanged lines around
+each change too, leaving out only what a moved base changes: each hunk's line numbers and the code it
+quotes after them, and blob names, except a binary file's, whose only sign of change they are.
+
+When they are the same, no review starts. The review carries forward: the run gets `rebased.json`,
+naming the new head, and `rebased.patch`, the change there; the record at the new head says done with
+`carried_from` naming the run, so whooper-select drops the head's items, saying `rebased with no code
+change; review <run-id> still applies`, and takes the PR off the recheck list. The findings and
+drafts stay, their lines counted in `diff.patch` as the page shows them, and whooper-submit posts them
+on the new head. A change that differs in any line, a head the user asked to review with Rerun,
+Review anyway, or `request --queue`, and a review that failed, runs, waits, or that you skipped get a
+review as before, as does any item when git cannot tell, as when the fetch fails, which select and
+sync say on their error output. For example, PR #12 changes line 15 of `a.txt`; main gains 5 lines at
+the top of `a.txt`, and the author rebases: the poll lists #12 at its new head, select starts nothing,
+the row says `rebased, no code change · review from 3:31 PM still applies`, and Submit posts the
+finding on line 15 at the new head as a comment on line 20.
+
 A PENDING review or a thread reply does not count as reviewing. Slack text is untrusted: an ask
 must name a post or thread reply slackdump read, and only plain
 `https://github.com/<org>/<repo>/pull/<n>` URLs in a configured org that appear in that post reach
@@ -1175,6 +1214,8 @@ the recheck list while the commands above write to it.
   start time. Without it a poll reads the last 24 hours.
 - `prs/<owner>-<repo>-<pr>/<head>.<kind>.json`: a record of work on one head:
   `{"status": "running" | "done" | "failed" | "stale" | "retry", "failures": <n>, "started_at": "<ISO 8601 time>"}`.
+  A record whooper-select or whooper-sync wrote for a no-op rebase says done and names the review it
+  carries forward as `carried_from` ([No-op rebases](#no-op-rebases)).
   whooper-review writes running when it starts and failed, with one more failure, when it stops
   without findings, and then puts the review on the recheck list. whooper-review writes done when
   the review ends with findings that fit, or stale when the head moved during it, whooper-submit writes stale when the head moved, and whooper-rerun and whooper-request --queue write retry, keeping the
@@ -1260,7 +1301,9 @@ the recheck list while the commands above write to it.
   `asks/` holds whooper-ask's answers, `<n>.json`, each beside its run's `<n>.prompt.md`,
   transcript, and `<n>.stderr.log`, and for Devin `<n>.devin-config.json`.
   `skipped-by-user` is the empty file whooper-skip leaves when you skip the review, and
-  `removed-by-user` the one whooper-remove leaves when you remove it.
+  `removed-by-user` the one whooper-remove leaves when you remove it. `rebased.json` and
+  `rebased.patch` say a rebase that changed no code carried the review forward to a newer head
+  ([No-op rebases](#no-op-rebases)).
   The worktrees `head/` and `base/` exist only while the run does. The run of a review that waits
   holds only `run.json`, the work item with the run ID and the agent `[jobs] review` names, and
   `waiting.json`, the cause it waits on.

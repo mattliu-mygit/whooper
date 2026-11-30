@@ -213,7 +213,7 @@ impl Reviews {
             "ended_at": local(start + 20 * MIN), "outcome": "reviewed", "verdict": "look_first", "skipped": false,
             "findings": 0, "safe_to_approve": false, "submitted": null, "needs_you": true, "cause": null,
             "head_sha": "h1", "pr_head_sha": null, "skipped_by_user": false, "skip_reason": null,
-            "removed_by_user": false, "pr_state": null, "new_commits": null,
+            "removed_by_user": false, "pr_state": null, "new_commits": null, "rebased": null,
             "rerun_queued_at": null, "rerun_runs_now": false, "rerun_requested": false, "rerun_forced": false,
             "stack_words": null, "retry": null, "not_reviewed_reason": null,
             "stack": null});
@@ -972,7 +972,7 @@ fn show_prints_a_finished_review() {
             "outcome": "reviewed", "findings": findings_json("look_first", findings, ""),
             "safe_to_approve": false, "drafts": {"event": "COMMENT", "message": "", "findings": {"1": {"included": true}}},
             "diff": DIFF, "failure": null, "failure_log": null, "asks": [], "submitted": null, "cause": null, "head_sha": "h1",
-            "skipped_by_user": false, "removed_by_user": false, "overview": null, "commits_since_review": null,
+            "rebased": null, "skipped_by_user": false, "removed_by_user": false, "overview": null, "commits_since_review": null,
             "co_change": [], "connections": null, "test_gaps": null, "examples": null, "places_patch": null})
     );
     let drafts: Value =
@@ -983,7 +983,7 @@ fn show_prints_a_finished_review() {
 #[test]
 fn show_prints_a_review_that_failed_stopped_early_or_still_runs() {
     let r = Reviews::new();
-    let nothing = json!({"findings": null, "safe_to_approve": false, "drafts": null, "failure_log": null, "asks": [], "submitted": null,
+    let nothing = json!({"findings": null, "safe_to_approve": false, "drafts": null, "failure_log": null, "asks": [], "submitted": null, "rebased": null,
         "overview": null, "commits_since_review": null, "co_change": [], "connections": null, "test_gaps": null,
         "examples": null, "places_patch": null});
     let with = |extra: Value| {

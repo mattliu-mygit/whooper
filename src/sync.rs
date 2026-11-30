@@ -284,6 +284,64 @@ fn apply(
     .unwrap())
 }
 
+/// For each open PR whose head moved since its newest review, at prs[i], whether its change at the new
+/// head is the one the review read, as after a rebase that changed no code: such a review carries forward
+/// to the head (crate::rebase), and the entry's outcome says rebased. The entry's code_change says true
+/// when the change differs, false when it is the same, and null when git could not tell. A head this or
+/// an earlier sync found changed is not compared again, so each sync fetches only for heads that are new.
+fn check_rebases(
+    state: &Path,
+    before: &HashMap<String, Object>,
+    moved: &[(usize, &Target, Found)],
+    prs: &mut [Value],
+) -> Result<()> {
+    let mut moves = vec![];
+    let mut at = vec![];
+    for (i, target, found) in moved {
+        let entry = &mut prs[*i];
+        entry["code_change"] = Value::Null;
+        let ran = read_object(&target.run.join("run.json")).unwrap_or_default();
+        if crate::rebase::applies_to(&target.run, &ran).as_deref() == Some(&found.head) {
+            entry["outcome"] = json!("rebased");
+            entry["code_change"] = json!(false);
+            continue;
+        }
+        let checked = before.get(&key(&target.repo, target.pr)).is_some_and(|b| {
+            str_of(b, "run_id") == Some(&target.run_id)
+                && str_of(b, "head_sha") == Some(&found.head)
+                && b.get("code_change") == Some(&json!(true))
+        });
+        if checked {
+            entry["code_change"] = json!(true);
+            continue;
+        }
+        // The review's work item at the new head, as whooper-select would review it: against the base
+        // branch the PR has now, since a request's parent head holds only at the head it was asked at.
+        let mut item = ran;
+        item.insert("head_sha".into(), json!(found.head));
+        item.insert("base_ref".into(), json!(found.base_ref));
+        item.remove("base_sha");
+        item.remove("force_full");
+        if let Some(m) = crate::rebase::candidate(state, &item) {
+            moves.push(m);
+            at.push(*i);
+        }
+    }
+    if moves.is_empty() {
+        return Ok(());
+    }
+    for (i, same) in at
+        .into_iter()
+        .zip(crate::rebase::carry_forward(state, &moves, "sync")?)
+    {
+        prs[i]["code_change"] = same.map_or(Value::Null, |s| json!(!s));
+        if same == Some(true) {
+            prs[i]["outcome"] = json!("rebased");
+        }
+    }
+    Ok(())
+}
+
 fn failed_entry(target: &Target, why: &str) -> Value {
     json!({"repo": target.repo, "pr": target.pr, "run_id": target.run_id, "asked": true,
            "state": null, "head_sha": null, "reviewed_head": target.head, "new_commits": null,
@@ -291,13 +349,14 @@ fn failed_entry(target: &Target, why: &str) -> Value {
 }
 
 /// The outcomes a sync counts, in the order its message names them.
-const OUTCOMES: [(&str, &str); 9] = [
+const OUTCOMES: [(&str, &str); 10] = [
     ("skipped_merged", "merged and skipped"),
     ("skipped_closed", "closed and skipped"),
     ("merged", "merged"),
     ("closed", "closed"),
     ("reopened", "reopened and unskipped"),
     ("new_commits", "with new commits"),
+    ("rebased", "rebased with no code change"),
     ("error", "couldn't be read"),
     ("open", "open"),
     ("not_asked", "known merged, not asked"),
@@ -361,6 +420,7 @@ pub fn sync(state: &Path, settings: &SyncSettings) -> Result<Value> {
     }
     let chunks: Vec<&[&Target]> = asked.chunks(CHUNK).collect();
     let mut stop: Option<String> = None;
+    let mut moved: Vec<(usize, &Target, Found)> = vec![];
     for chunk in chunks {
         if let Some(why) = &stop {
             prs.extend(chunk.iter().map(|t| failed_entry(t, why)));
@@ -398,19 +458,24 @@ pub fn sync(state: &Path, settings: &SyncSettings) -> Result<Value> {
                         json!({"state": found.state, "base_ref": found.base_ref,
                                "head_ref": found.head_ref, "fork": found.fork}),
                     );
-                    apply(
+                    let entry = apply(
                         target,
                         &found,
                         before.get(&key(&target.repo, target.pr)),
                         settings,
                         &running,
-                    )?
+                    )?;
+                    if entry["outcome"] == "new_commits" {
+                        moved.push((prs.len(), target, found));
+                    }
+                    entry
                 }),
                 Err(why) => failed_entry(target, &why),
             };
             prs.push(entry);
         }
     }
+    check_rebases(state, &before, &moved, &mut prs)?;
     if let Some(why) = stop.filter(|_| errors.is_empty()) {
         errors.push(why);
     }

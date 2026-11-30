@@ -15,6 +15,7 @@ mod lock;
 mod poll;
 mod proc;
 mod prompt;
+mod rebase;
 mod request;
 mod review;
 mod round;
