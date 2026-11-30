@@ -6,6 +6,7 @@ import type { StatusItem, StatusReview, WhooperStatus } from "./protocol";
 import { renderWithFakeHost } from "./test/connect";
 import { usePageCss } from "./test/layout";
 
+
 // The span of time the Reviews and Past reviews lists show, their sections, one per status, which
 // count and page their rows on their own, and acting on all of a section's reviews or on reviews
 // selected across sections, on invented reviews dated in the machine's own zone, so that "today" is
@@ -434,7 +435,7 @@ describe("the sections, one per status", () => {
     click(select);
     await waitFor(() => expect(bar()).toHaveTextContent("1 selected in Needs a look"));
     click(await enabled(() => within(bar()!).getByRole("button", { name: "Skip" })));
-    expect(await screen.findByRole("status")).toHaveTextContent("Skipped “Change number 2”.");
+    await said("Skipped “Change number 2”.");
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(host.calls("skip")).toEqual([[expect.stringMatching(/Z-2$/)]]);
   });

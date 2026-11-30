@@ -1,0 +1,140 @@
+import { fireEvent as dom, screen, waitFor, within } from "@testing-library/dom";
+import { flush } from "solid-js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createFeedback, FeedbackLine, SLOW_MS, type Feedback } from "./feedback";
+import { renderWithFakeHost } from "./test/connect";
+import { render } from "./test/render";
+
+// What the page says the moment an action is pressed, while its call runs, and once it returns, with
+// the fake host holding the call until the test lets it go.
+
+const click = (element: Element) => (dom.click(element), flush());
+
+const RUN = "20310727T010246Z-101";
+const TITLE = "refactor(cache): separate the cache configuration";
+
+/** A call the fake host holds until `open`. */
+function gate() {
+  let open!: () => void;
+  const promise = new Promise<void>((resolve) => (open = resolve));
+  return { promise, open };
+}
+
+/** Waits for the line to say text, past the pending words. */
+const said = (text: string | RegExp) => waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(text));
+
+describe("instant feedback on actions", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("says at once that a row's rerun is being queued, marks the row, holds the actions, and then says what it did", async () => {
+    const held = gate();
+    const host = renderWithFakeHost({ openOnReady: "/", wait: (action) => (action === "retry" ? held.promise : undefined) });
+    const ready = await screen.findByRole("list", { name: "Ready to approve" });
+    click(screen.getByRole("button", { name: `Actions for ${TITLE}` }));
+    click(await screen.findByRole("menuitem", { name: "Rerun" }));
+
+    // Before the host answers: the line, the row's detail, and the other actions held. (The menu hands
+    // its choice over after it closes; the bar and header tests below check the line in the click's turn.)
+    expect(await screen.findByRole("status")).toHaveTextContent(`Queuing a rerun of “${TITLE}”…`);
+    expect(ready.querySelector(`[data-row="${RUN}"] .w-row-detail`)).toHaveTextContent(/ · queuing rerun…$/);
+    click(screen.getByRole("button", { name: `Actions for ${TITLE}` }));
+    expect(await screen.findByRole("menuitem", { name: "Skip" })).toHaveAttribute("data-disabled");
+
+    held.open();
+    await said(/^queued another review of example-org\/widgets#101/);
+    expect(ready.querySelector(`[data-row="${RUN}"] .w-row-detail`)).not.toHaveTextContent("queuing rerun…");
+    expect(host.calls("retry")).toEqual([[RUN]]);
+  });
+
+  it("sends one call for a double click on the selection bar, says how many it queues, then how many it queued", async () => {
+    const held = gate();
+    const host = renderWithFakeHost({ openOnReady: "/", wait: (action) => (action === "retry" ? held.promise : undefined) });
+    const sections = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>(".w-sections");
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    const boxes = [...sections.querySelectorAll<HTMLInputElement>(".w-row-check:not(:disabled)")].slice(0, 2);
+    for (const box of boxes) click(box);
+    const rerun = within(screen.getByRole("region", { name: "Selected reviews" })).getByRole("button", { name: /^Rerun/ });
+
+    // Two clicks before Solid draws the first one's disabled button.
+    dom.click(rerun);
+    dom.click(rerun);
+    flush();
+    expect(screen.getByRole("status")).toHaveTextContent("Queuing 2 reruns…");
+    expect(rerun).toBeDisabled();
+    expect(sections.querySelectorAll(".w-row-detail")[0]).toHaveTextContent("queuing rerun…");
+
+    held.open();
+    await said("Queued 2 reruns.");
+    expect(host.calls("retry")).toHaveLength(1);
+  });
+
+  it("says a header action at once, holds its button, and replaces the words with the failure, Failed: in red", async () => {
+    const held = gate();
+    const host = renderWithFakeHost({
+      openOnReady: `/reviews/${RUN}`,
+      wait: (action) => (action === "skip" ? held.promise : undefined),
+      refuse: (action) => (action === "skip" ? "whooper-skip: the review's state folder is read-only" : null),
+    });
+    const skip = await waitFor(() => {
+      const button = screen.getByRole("button", { name: "Skip" });
+      expect(button).toBeEnabled();
+      return button;
+    });
+    dom.click(skip);
+    dom.click(skip);
+    flush();
+    expect(screen.getByRole("status")).toHaveTextContent("Skipping this review…");
+    expect(skip).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Rerun review" })).toBeDisabled();
+
+    held.open();
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Failed: whooper-skip: the review's state folder is read-only");
+    expect(alert.querySelector(".w-failed")).toHaveTextContent(/^Failed:$/);
+    expect(screen.queryByText("Skipping this review…")).not.toBeInTheDocument();
+    expect(host.calls("skip")).toEqual([[RUN]]);
+  });
+
+  it("says Pause at once and then that it paused", async () => {
+    const held = gate();
+    renderWithFakeHost({ openOnReady: "/", wait: (action) => (action === "pause" ? held.promise : undefined) });
+    const pause = await waitFor(() => {
+      const button = screen.getByRole("button", { name: "Pause" });
+      expect(button).toBeEnabled();
+      return button;
+    });
+    click(pause);
+    expect(screen.getByRole("status")).toHaveTextContent("Pausing the scheduled rounds…");
+    expect(pause).toBeDisabled();
+    held.open();
+    await said("Paused the scheduled rounds.");
+  });
+
+  it("adds still working once a call runs 10 seconds, and refuses a second call meanwhile", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let feedback!: Feedback;
+    render(() => {
+      feedback = createFeedback();
+      return <FeedbackLine feedback={feedback} held={false} />;
+    });
+    const held = gate();
+    const first = feedback.run("Queuing 4 reruns…", async () => (await held.promise, { text: "Queued 4 reruns." }));
+    flush();
+    expect(screen.getByRole("status")).toHaveTextContent(/^Queuing 4 reruns…$/);
+    vi.advanceTimersByTime(SLOW_MS - 1);
+    flush();
+    expect(screen.getByRole("status")).toHaveTextContent(/^Queuing 4 reruns…$/);
+    vi.advanceTimersByTime(1);
+    flush();
+    expect(screen.getByRole("status")).toHaveTextContent(/^Queuing 4 reruns… still working$/);
+
+    expect(await feedback.run("Queuing 4 reruns…", async () => ({ text: "sent twice" }))).toBe(false);
+    held.open();
+    expect(await first).toBe(true);
+    flush();
+    expect(screen.getByRole("status")).toHaveTextContent(/^Queued 4 reruns\.$/);
+  });
+});

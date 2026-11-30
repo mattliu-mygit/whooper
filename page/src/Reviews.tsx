@@ -14,6 +14,7 @@ import {
 import manifest from "../../prompting-time-plugin.json";
 import type { Dot, ListedReview, StatusItem, StatusReview } from "./protocol";
 import type { Outcome, PageStore, Span } from "./store";
+import { createFeedback, FeedbackLine } from "./feedback";
 import { TabHeader } from "./TabHeader";
 import { plural, shortDate } from "./text";
 
@@ -143,6 +144,10 @@ const ACTIONS: Record<
     command: "skip" | "remove" | "retry";
     flags: string[];
     done(what: string, outcomes: Outcome[]): string;
+    /** What the list's line says the moment the action is pressed, for `what` of `count` reviews. */
+    pending(what: string, count: number): string;
+    /** What a row's detail line adds while the action runs on it. */
+    row: string;
     undo?: RowAction;
   }
 > = {
@@ -154,6 +159,8 @@ const ACTIONS: Record<
     command: "skip",
     flags: [],
     done: (what) => `Skipped ${what}.`,
+    pending: (what) => `Skipping ${what}…`,
+    row: "skipping…",
     undo: "unskip",
   },
   unskip: {
@@ -164,6 +171,8 @@ const ACTIONS: Record<
     command: "skip",
     flags: ["--undo"],
     done: (what, outcomes) => `${what} ${outcomes.length === 1 ? "is" : "are"} no longer skipped.`,
+    pending: (what) => `Undoing skip for ${what}…`,
+    row: "undoing skip…",
   },
   remove: {
     label: "Remove from the list",
@@ -173,6 +182,8 @@ const ACTIONS: Record<
     command: "remove",
     flags: [],
     done: (what) => `Removed ${what} from the list.`,
+    pending: (what) => `Removing ${what} from the list…`,
+    row: "removing…",
     undo: "restore",
   },
   restore: {
@@ -183,6 +194,8 @@ const ACTIONS: Record<
     command: "remove",
     flags: ["--undo"],
     done: (what) => `Restored ${what} to the list.`,
+    pending: (what) => `Restoring ${what} to the list…`,
+    row: "restoring…",
   },
   // Rerun calls the manifest's retry action, which keeps its name from before the rename. One rerun
   // says what whooper-rerun printed: which PR at which head the next round reviews.
@@ -194,6 +207,8 @@ const ACTIONS: Record<
     command: "retry",
     flags: [],
     done: (_, outcomes) => (outcomes.length === 1 ? outcomes[0].printed! : `Queued ${plural(outcomes.length, "rerun")}.`),
+    pending: (what, count) => (count === 1 ? `Queuing a rerun of ${what}…` : `Queuing ${plural(count, "rerun")}…`),
+    row: "queuing rerun…",
   },
 };
 const ORDER = Object.keys(ACTIONS) as RowAction[];
@@ -224,6 +239,8 @@ const searchText = (title: string, detail: string, review: StatusReview | undefi
   [title, detail, review?.repo, review ? `#${review.pr}` : null, review?.author ? `@${review.author}` : null].filter(Boolean).join(" ");
 
 const quoted = (title: string) => `“${title}”`;
+/** The reviews an action runs on, in its words: the review's quoted title, or "3 reviews". */
+const whatOf = (rows: Row[]) => (rows.length === 1 ? quoted(rows[0].title) : `${rows.length} reviews`);
 
 /** The day a review started, as a row shows it, when that was before today; null for today's. */
 const earlierDay = (iso: string) => (new Date(iso).toDateString() === new Date().toDateString() ? null : shortDate(iso));
@@ -540,8 +557,9 @@ function leftWords(action: RowAction, left: Row[]): string {
  * that fits at least one of its reviews, which runs on all it fits, "Remove 2 of 5 from the list". Each
  * section shows its first 10 rows, then Show 50 more, which shows the next 50, or as many as are left,
  * "Show 4 more", until all show, and Show all while more than 50 are left. Above the sections, one line
- * says how many reviews the list has, `summary`, and under it what the last action did, with Undo for
- * a skip or a removal, and why any of it failed. The line and those stay in view while the list
+ * says how many reviews the list has, `summary`, and under it, the moment an action is pressed, what
+ * it is doing, "Queuing 4 reruns…", while the rows it runs on say so in their detail line and every
+ * action control waits, then what it did, with Undo for a skip or a removal, and why any of it failed. The line and those stay in view while the list
  * scrolls, so they show wherever in the list the action ran.
  *
  * j and k select the next and previous row shown, across the sections, from the first or the last
@@ -665,51 +683,61 @@ function RowList(props: { store: PageStore; sections: Section[]; view: ListView;
     document.addEventListener("keydown", keys);
     return () => document.removeEventListener("keydown", keys);
   });
-  const [notice, setNotice] = createSignal<{ text: string; undo?: () => void } | null>(null);
-  const [error, setError] = createSignal<string | null>(null);
+  // The list's line under the count: what the last action is doing, then what it did, with Undo for
+  // a skip or a removal, and why any of it failed. The rows it runs on say so in their detail line.
+  const feedback = createFeedback();
+  const [acting, setActing] = createSignal<{ ids: ReadonlySet<string>; words: string } | null>(null);
+  /** Whether the action controls are disabled: while an action runs, and the store's hold after it. */
+  const busy = () => store.held() || feedback.pending();
   // The action that waits for the user to confirm it: the rows it runs on, and the rows it leaves alone.
   const [confirming, setConfirming] = createSignal<{ action: RowAction; rows: Row[]; left: Row[] } | null>(null);
 
-  /** Runs action on rows with one call, and says what it did, with Undo for a skip or a removal, unless
-   * it is that Undo, which rows of `left` it did not run on and why, and which calls failed and why;
-   * returns the rows that failed. */
-  async function apply(rows: Row[], action: RowAction, say = true, left: Row[] = []): Promise<Row[]> {
-    const { command, flags, done, undo } = ACTIONS[action];
-    setError(null);
-    setNotice(null);
-    const outcomes = rows.length > 0 ? await store.actOn(command, rows.map((row) => row.id), flags) : [];
-    const worked = rows.filter((_, i) => outcomes[i].error === undefined);
-    const failed = rows.filter((_, i) => outcomes[i].error !== undefined);
-    if (say && (worked.length > 0 || left.length > 0)) {
-      const what = worked.length === 1 ? quoted(worked[0].title) : `${worked.length} reviews`;
-      const did = worked.length > 0 ? done(what, outcomes.filter((outcome) => outcome.error === undefined)) : "";
-      setNotice({
+  /** Runs action on rows with one call: says at once that it runs, then what it did, with Undo for a
+   * skip or a removal, which rows of `left` it did not run on and why, and which calls failed and why;
+   * the rows it worked on leave the selection. Runs nothing while another action runs or is held. */
+  async function apply(rows: Row[], action: RowAction, left: Row[] = []) {
+    if (store.heldNow() || feedback.busy()) return;
+    const { command, flags, done, undo, pending, row } = ACTIONS[action];
+    setActing({ ids: new Set(rows.map((r) => r.id)), words: row });
+    await feedback.run(pending(whatOf(rows), rows.length), async () => {
+      const outcomes = rows.length > 0 ? await store.actOn(command, rows.map((r) => r.id), flags) : [];
+      const worked = rows.filter((_, i) => outcomes[i].error === undefined);
+      const failed = rows.filter((_, i) => outcomes[i].error !== undefined);
+      // The rows it worked on leave the selection, and stop saying it runs, as its line says what it did.
+      const ids = new Set(worked.map((r) => r.id));
+      setChecked(new Set([...checked()].filter((id) => !ids.has(id))));
+      anchor = null;
+      setActing(null);
+      const did = worked.length > 0 ? done(whatOf(worked), outcomes.filter((outcome) => outcome.error === undefined)) : "";
+      return {
         text: [did, leftWords(action, left)].filter(Boolean).join(" "),
-        undo: undo && worked.length > 0 ? () => void apply(worked, undo, false) : undefined,
-      });
-    }
-    // One review's failure reads as before: the command's own words.
-    if (failed.length > 0)
-      setError(rows.length === 1 ? outcomes[0].error! : failed.map((row) => `${quoted(row.title)}: ${outcomes[rows.indexOf(row)].error}`).join("\n"));
-    return failed;
+        follow: undo && worked.length > 0 ? { label: "Undo", run: () => void apply(worked, undo) } : undefined,
+        // One review's failure reads as before: the command's own words.
+        failed:
+          failed.length === 0
+            ? undefined
+            : rows.length === 1
+              ? outcomes[0].error
+              : failed.map((r) => `${quoted(r.title)}: ${outcomes[rows.indexOf(r)].error}`).join("\n"),
+      };
+    });
   }
 
   /** Runs action on the rows it fits, the checked rows', a section's, or a row's. When it fits more than
    * one, it asks first for a removal, and for any action with `ask`, as a section's link passes. */
   async function run(action: RowAction, rows: Row[], ask = false) {
+    if (store.heldNow() || feedback.busy()) return;
     const fit = fitting(rows, action);
     const left = rows.filter((row) => !row.menu.includes(action));
     if (fit.length > 1 && (ask || action === "remove")) setConfirming({ action, rows: fit, left });
-    else await finish(action, fit, left);
+    else await apply(fit, action, left);
   }
 
-  /** Runs action on fit, and takes the rows it worked on out of the selection. */
-  async function finish(action: RowAction, fit: Row[], left: Row[]) {
-    const failed = await apply(fit, action, true, left);
-    const worked = new Set(fit.filter((row) => !failed.includes(row)).map((row) => row.id));
-    setChecked(new Set([...checked()].filter((id) => !worked.has(id))));
-    anchor = null;
-  }
+  /** A row's detail line, with the day it started before today, and what an action does to it now. */
+  const detailOf = (row: Row) => {
+    const now = acting();
+    return [row.detail, row.day, now?.ids.has(row.id) ? now.words : null].filter(Boolean).join(" · ");
+  };
 
   const selectedWords = () => {
     const among = checkedSections();
@@ -726,11 +754,11 @@ function RowList(props: { store: PageStore; sections: Section[]; view: ListView;
   const sectionItems = (section: Section): MenuItem[] =>
     actionsFor(section.rows)
       .filter((action) => action !== linkOf(section))
-      .map((action) => ({ value: action, label: sectionLabel(section, action), disabled: store.held() }));
+      .map((action) => ({ value: action, label: sectionLabel(section, action), disabled: busy() }));
   const menuItems = (row: Row): MenuItem[] => [
     { value: "open", label: "Open" },
     ...(selectable(row) ? [{ value: "select", label: "Select" }] : []),
-    ...row.menu.map((action) => ({ value: action, label: ACTIONS[action].label, disabled: store.held() })),
+    ...row.menu.map((action) => ({ value: action, label: ACTIONS[action].label, disabled: busy() })),
   ];
   const onMenu = (row: Row, value: string) => {
     if (value === "open") store.open(row.route);
@@ -746,7 +774,7 @@ function RowList(props: { store: PageStore; sections: Section[]; view: ListView;
             <span class="w-bulk-count">{selectedWords()}</span>
             <For each={actionsFor(checkedRows())}>
               {(action) => (
-                <Button disabled={store.held()} onClick={() => void run(action, checkedRows())}>
+                <Button disabled={busy()} onClick={() => void run(action, checkedRows())}>
                   {countedLabel(action, fitting(checkedRows(), action).length, checkedRows().length)}
                 </Button>
               )}
@@ -755,27 +783,7 @@ function RowList(props: { store: PageStore; sections: Section[]; view: ListView;
             <Button onClick={clear}>Clear</Button>
           </div>
         </Show>
-        <Show when={notice()}>
-          {(current) => (
-            <div class="w-notice" role="status">
-              <span>{current().text}</span>
-              <Show when={current().undo}>
-                {(undo) => (
-                  <button type="button" class="w-link" disabled={store.held()} onClick={() => undo()()}>
-                    Undo
-                  </button>
-                )}
-              </Show>
-            </div>
-          )}
-        </Show>
-        <Show when={error()}>
-          {(text) => (
-            <p class="w-error w-error-lines" role="alert">
-              {text()}
-            </p>
-          )}
-        </Show>
+        <FeedbackLine feedback={feedback} held={busy()} />
       </div>
       <Show when={sections().length > 0} fallback={<p class="w-empty">{props.empty}</p>}>
         <div
@@ -814,7 +822,7 @@ function RowList(props: { store: PageStore; sections: Section[]; view: ListView;
                   </h2>
                   <Show when={linkOf(section())}>
                     {(action) => (
-                      <button type="button" class="w-link" disabled={store.held()} onClick={() => void run(action(), section().rows, true)}>
+                      <button type="button" class="w-link" disabled={busy()} onClick={() => void run(action(), section().rows, true)}>
                         {sectionLabel(section(), action())}
                       </button>
                     )}
@@ -844,7 +852,7 @@ function RowList(props: { store: PageStore; sections: Section[]; view: ListView;
                           />
                           <button type="button" class="w-row-open" onFocus={() => view.setSelected(row().id)} onClick={() => store.open(row().route)}>
                             <span class="w-row-title">{row().title}</span>
-                            <span class="w-row-detail">{row().day ? `${row().detail} · ${row().day}` : row().detail}</span>
+                            <span class="w-row-detail">{detailOf(row())}</span>
                           </button>
                           <Menu label={`Actions for ${row().title}`} icon={<EllipsisIcon />} items={menuItems(row())} onSelect={(value) => onMenu(row(), value)} />
                         </li>
@@ -877,7 +885,7 @@ function RowList(props: { store: PageStore; sections: Section[]; view: ListView;
             onConfirm={() => {
               const { action, rows, left } = asked();
               setConfirming(null);
-              void finish(action, rows, left);
+              void apply(rows, action, left);
             }}
             onCancel={() => setConfirming(null)}
           >

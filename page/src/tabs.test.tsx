@@ -6,6 +6,9 @@ import { HOLD_MS } from "./store";
 import { renderWithFakeHost } from "./test/connect";
 import { usePageCss } from "./test/layout";
 
+/** Waits for the line under the list or header to say what an action did, past its pending words. */
+const said = (text: string | RegExp) => waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(text));
+
 // Solid applies updates in a microtask, so each event is followed by flush() to see its effect.
 const fireEvent = {
   click: (element: Element) => (dom.click(element), flush()),
@@ -137,7 +140,7 @@ describe("the page's tabs", () => {
     fireEvent.click(screen.getByRole("button", { name: `Actions for ${TITLE}` }));
     expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toEqual(["Open", "Select", "Skip", "Remove from the list", "Rerun"]);
     fireEvent.click(screen.getByRole("menuitem", { name: "Skip" }));
-    expect(await screen.findByRole("status")).toHaveTextContent("Skipped “refactor(cache): separate the cache configuration”.");
+    await said("Skipped “refactor(cache): separate the cache configuration”.");
     // A skipped review is done, so it moves to Done.
     await waitFor(() => expect(within(screen.getByRole("list", { name: "Done" })).getByRole("button", { name: CACHE })).toBeInTheDocument());
     await waitFor(() => expect(within(screen.getByRole("status")).getByRole("button", { name: "Undo" })).toBeEnabled(), { timeout: 2_000 });
@@ -146,21 +149,21 @@ describe("the page's tabs", () => {
     expect(host.calls("skip")).toEqual([[RUN], [RUN, "--undo"]]);
 
     await choose(TITLE, "Remove from the list");
-    expect(await screen.findByRole("status")).toHaveTextContent("Removed “refactor(cache): separate the cache configuration” from the list.");
+    await said("Removed “refactor(cache): separate the cache configuration” from the list.");
     await waitFor(() => expect(screen.queryByRole("button", { name: CACHE })).not.toBeInTheDocument());
     expect(tab("Reviews")).toHaveTextContent("Reviews4");
     fireEvent.click(tab("Past reviews"));
     const past = await list("Removed");
     expect(within(past).getByRole("button", { name: CACHE })).toBeInTheDocument();
     await choose(TITLE, "Restore to the list");
-    expect(await screen.findByRole("status")).toHaveTextContent("Restored “refactor(cache): separate the cache configuration” to the list.");
+    await said("Restored “refactor(cache): separate the cache configuration” to the list.");
     await waitFor(() => expect(within(past).queryByRole("button", { name: CACHE })).not.toBeInTheDocument());
     expect(host.calls("remove")).toEqual([[RUN], [RUN, "--undo"]]);
 
     fireEvent.click(tab("Reviews"));
     await list("Ready to approve");
     await choose(TITLE, "Rerun");
-    expect(await screen.findByRole("status")).toHaveTextContent("queued another review of example-org/widgets#101");
+    await said("queued another review of example-org/widgets#101");
     expect(host.calls("retry")).toEqual([[RUN]]);
 
     await choose(TITLE, "Open");
@@ -420,7 +423,7 @@ describe("selecting rows to act on several reviews at once", () => {
     };
     select(first, second);
     fireEvent.click(await barButton("Skip all 2"));
-    expect(await screen.findByRole("status")).toHaveTextContent("Skipped 2 reviews.");
+    await said("Skipped 2 reviews.");
     expect(host.calls("skip")).toEqual([["--item", first, "--item", second]]);
     expect(bar()).toBeNull();
     await waitFor(() => expect(runsIn("Done")).toEqual([first, second]));
@@ -432,7 +435,7 @@ describe("selecting rows to act on several reviews at once", () => {
     fireEvent.click(await barButton("Remove all 2 from the list"));
     const confirm = await screen.findByRole("alertdialog", { name: "Remove 2 reviews from the list?" });
     fireEvent.click(within(confirm).getByRole("button", { name: "Remove 2 reviews" }));
-    expect(await screen.findByRole("status")).toHaveTextContent("Removed 2 reviews from the list.");
+    await said("Removed 2 reviews from the list.");
     await waitFor(() => expect(runs(reviews)).not.toContain(first));
     expect(runs(reviews)).not.toContain(second);
     expect(host.calls("remove")).toEqual([["--item", first, "--item", second]]);
@@ -445,7 +448,7 @@ describe("selecting rows to act on several reviews at once", () => {
     expect(bar()).toHaveTextContent("2 selected in Removed");
     expect(barButtons()).toEqual(["Restore all 2 to the list", "Clear"]);
     fireEvent.click(await barButton("Restore all 2 to the list"));
-    expect(await screen.findByRole("status")).toHaveTextContent(/^Restored 2 reviews to the list\.$/);
+    await said(/^Restored 2 reviews to the list\.$/);
     await waitFor(() => expect(headings()).toEqual(["Earlier reviews · 1"]));
     expect(bar()).toBeNull();
     expect(host.calls("remove").slice(1)).toEqual([["--item", first, "--item", second, "--undo"]]);
@@ -454,7 +457,7 @@ describe("selecting rows to act on several reviews at once", () => {
     const again = await sections();
     for (const id of [first, second]) fireEvent.click(again.querySelector(`[data-row="${id}"] .w-row-check`)!);
     fireEvent.click(await barButton("Rerun all 2"));
-    expect(await screen.findByRole("status")).toHaveTextContent("Queued 2 reruns.");
+    await said("Queued 2 reruns.");
     expect(host.calls("retry")).toEqual([["--item", first, "--item", second]]);
   }, 30_000);
 
@@ -468,7 +471,7 @@ describe("selecting rows to act on several reviews at once", () => {
     for (const box of boxes(reviews).slice(0, 2)) fireEvent.click(box);
     fireEvent.click(await barButton("Rerun all 2"));
     // One rerun that worked says what whooper-rerun printed.
-    expect(await screen.findByRole("status")).toHaveTextContent(/^queued another review of example-org\/widgets#\d+/);
+    await said(/^queued another review of example-org\/widgets#\d+/);
     expect(screen.getByRole("alert")).toHaveTextContent(`“${titleOf(refused)}”: whooper-rerun: gh can't reach GitHub`);
     expect(checkedRuns(reviews)).toEqual([refused]);
     expect(bar()).toHaveTextContent("1 selected in Ready to approve");
