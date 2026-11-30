@@ -1,7 +1,8 @@
 import { fireEvent as dom, screen, waitFor, within } from "@testing-library/dom";
 import { flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
-import { reviewRecords, status } from "./fixtures";
+import { reviewRecords, ORDERS_PATCH, status } from "./fixtures";
+import type { FindingsResult } from "./protocol";
 import { renderWithFakeHost } from "./test/connect";
 
 const RUN = "20310727T010246Z-101";
@@ -432,5 +433,46 @@ describe("Whooper's page with the fake host", () => {
     expect([host.calls("show-review").length, host.calls("draft").length]).toEqual([1, 0]);
     host.changed(null);
     await waitFor(() => expect(host.calls("show-review")).toHaveLength(2));
+  });
+
+  describe("the diff of a review's patch", () => {
+    const ORDERS = "services/shop/internal/orders/";
+    const findings: FindingsResult = {
+      status: "reviewed",
+      skip_reason: "",
+      approval: { verdict: "approve_once_ci_passes", reason: "Both guards have tests." },
+      findings: [{ id: "f1", path: `${ORDERS}field.go`, line: 23, side: "RIGHT", in_diff: true, title: "Say which field", draft: "**nit:** Name the parameter.", kind: "nit" }],
+    };
+    const drawnLines = () => document.querySelector("diffs-container")?.shadowRoot?.querySelectorAll("[data-line]").length ?? 0;
+
+    it("draws every file of a patch of changed Go files, with the finding under its line", async () => {
+      renderWithFakeHost({ ...OPEN, shown: { [RUN]: { diff: ORDERS_PATCH, findings } } });
+      expect(await thread("field.go:23")).toBeInTheDocument();
+      const list = screen.getByRole("navigation", { name: "Changed files" });
+      expect(list).toHaveTextContent("4 files");
+      expect(within(list).getAllByRole("button").map((b) => b.title)).toEqual(["sort.go", "sort_test.go", "field.go", "field_test.go"].map((name) => ORDERS + name));
+      expect(screen.getByRole("article", { name: `${ORDERS}field.go` })).toBeInTheDocument();
+      await waitFor(() => expect(drawnLines()).toBeGreaterThan(0), SLOW);
+      expect(screen.queryByRole("alert", { name: "Couldn't show the diff" })).not.toBeInTheDocument();
+    }, 30_000);
+
+    it("says why it can't show a patch it reads no file from, and shows the patch, in place of a blank diff", async () => {
+      const patch = "this is not\na patch\n";
+      renderWithFakeHost({ ...OPEN, shown: { [RUN]: { diff: patch } } });
+      const problem = await screen.findByRole("alert", { name: "Couldn't show the diff" }, SLOW);
+      expect(problem).toHaveTextContent("Couldn't show the diff: no file's changes could be read from the patch.");
+      expect(within(problem).getByLabelText("The raw patch").textContent).toBe(patch);
+      expect(screen.getByRole("navigation", { name: "Changed files" })).toHaveTextContent("0 files");
+    }, 30_000);
+
+    it("names a file whose lines it can't read, shows the patch, and still draws the files it can", async () => {
+      const patch = ORDERS_PATCH.replace("@@ -20,6 +20,9 @@ const (", "@@ -x,6 +20,9 @@ const (");
+      renderWithFakeHost({ ...OPEN, shown: { [RUN]: { diff: patch, findings: { ...findings, findings: [] } } } });
+      const problem = await screen.findByRole("alert", { name: "Couldn't show the diff" }, SLOW);
+      expect(problem).toHaveTextContent(`Couldn't show the diff: the changed lines of ${ORDERS}field.go could not be read.`);
+      expect(within(problem).getByLabelText("The raw patch").textContent).toBe(patch);
+      expect(screen.getByRole("article", { name: `${ORDERS}sort.go` })).toBeInTheDocument();
+      await waitFor(() => expect(drawnLines()).toBeGreaterThan(0), SLOW);
+    }, 30_000);
   });
 });

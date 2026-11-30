@@ -19,17 +19,59 @@ const STATUS: Record<FileDiffMetadata["type"], PatchFile["status"]> = {
   change: "M",
 };
 
-/** The files of a review's diff.patch, in the patch's order. */
-export function readPatch(patch: string): PatchFile[] {
-  return parsePatchFiles(patch)
-    .flatMap((parsed) => parsed.files)
-    .map((diff) => ({
-      path: diff.name,
-      status: STATUS[diff.type],
-      additions: diff.hunks.reduce((sum, hunk) => sum + hunk.additionLines, 0),
-      deletions: diff.hunks.reduce((sum, hunk) => sum + hunk.deletionLines, 0),
-      diff,
-    }));
+/** A review's diff.patch as the diff shows it: its files, and why the diff can't show all of it, or null. */
+export interface ReadPatch {
+  files: PatchFile[];
+  /** Why some or all of the patch can't show, such as a patch Pierre reads no file from; null when every file shows. */
+  problem: string | null;
+}
+
+/** git diff's line that starts each file's section. */
+const FILE_HEADER = /^diff --git /;
+/** A hunk's header, which git writes before each hunk's lines. */
+const HUNK_HEADER = /^@@ /;
+
+/**
+ * The files of a review's diff.patch, in the patch's order, and why the diff can't show them when it
+ * can't: Pierre's parser failed, it read no file from a patch that has text, it read fewer files than
+ * git's `diff --git` lines name, or a file whose section has hunks came out with none, which would
+ * each leave a blank or partial diff. An empty patch has no files and no problem.
+ */
+export function readPatch(patch: string): ReadPatch {
+  let diffs: FileDiffMetadata[];
+  try {
+    diffs = parsePatchFiles(patch).flatMap((parsed) => parsed.files);
+  } catch (error) {
+    return { files: [], problem: `the patch could not be parsed (${error instanceof Error ? error.message : String(error)})` };
+  }
+  const files = diffs.map((diff) => ({
+    path: diff.name,
+    status: STATUS[diff.type],
+    additions: diff.hunks.reduce((sum, hunk) => sum + hunk.additionLines, 0),
+    deletions: diff.hunks.reduce((sum, hunk) => sum + hunk.deletionLines, 0),
+    diff,
+  }));
+  return { files, problem: patchProblem(patch, files) };
+}
+
+function patchProblem(patch: string, files: PatchFile[]): string | null {
+  if (patch.trim() === "") return null;
+  if (files.length === 0) return "no file's changes could be read from the patch";
+  const sections = fileSections(patch);
+  if (sections.length > files.length) return `only ${files.length} of the ${sections.length} files the patch names could be read`;
+  const lost = files.filter((file, index) => file.diff.hunks.length === 0 && sections[index]?.some((line) => HUNK_HEADER.test(line)));
+  if (lost.length > 0) return `the changed lines of ${lost.map((file) => file.path).join(", ")} could not be read`;
+  return null;
+}
+
+/** The patch's lines, split at each `diff --git` line; lines before the first are left out. */
+function fileSections(patch: string): string[][] {
+  const sections: string[][] = [];
+  for (const line of patch.split("\n")) {
+    if (FILE_HEADER.test(line)) sections.push([]);
+    else sections[sections.length - 1]?.push(line);
+  }
+  return sections;
 }
 
 /**

@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, Show, untrack } from "solid-js";
+import { createMemo, createSignal, Errored, For, Show, untrack } from "solid-js";
 import { Button, Diff, type DiffLineAnnotation } from "@prompting-time/ui";
 import type { JSX } from "@solidjs/web";
 import { DraftThread } from "./DraftThread";
@@ -18,7 +18,8 @@ export function ReviewScreen(props: { store: PageStore; top?: JSX.Element }) {
   const store = props.store;
   const review = () => store.state.review as Review;
   // A new review message, even for the same run, parses the patch again, and the diff rebuilds.
-  const files = createMemo(() => readPatch(review().patch));
+  const read = createMemo(() => readPatch(review().patch));
+  const files = () => read().files;
   const findings = () => review().findings.findings;
   const [layout, setLayout] = createSignal<"split" | "unified">("split");
   const [chosen, setChosen] = createSignal<string | null>(null);
@@ -68,13 +69,14 @@ export function ReviewScreen(props: { store: PageStore; top?: JSX.Element }) {
       <div class="w-body">
         <FileList files={files()} selected={file()?.path} findingsIn={findingsIn} onSelect={setChosen} />
         <div class="w-files-pane">
+          <Show when={read().problem}>{(problem) => <DiffProblem problem={problem()} patch={review().patch} />}</Show>
           <Show when={elsewhere().length > 0}>
             <section class="w-card" aria-label="Comments on files outside the diff">
               <header class="w-card-header">Comments on files the diff does not change</header>
               <For each={elsewhere()}>{(f) => <DraftThread store={store} findingId={f.id} />}</For>
             </section>
           </Show>
-          <Show when={file()}>{(f) => <FileCard store={store} file={f()} findings={findingsIn(f().path)} layout={layout()} />}</Show>
+          <Show when={file()}>{(f) => <FileCard store={store} file={f()} findings={findingsIn(f().path)} layout={layout()} patch={review().patch} />}</Show>
         </div>
       </div>
       <SubmitBar store={store} />
@@ -141,7 +143,7 @@ function FileList(props: {
   );
 }
 
-function FileCard(props: { store: PageStore; file: PatchFile; findings: Finding[]; layout: "split" | "unified" }) {
+function FileCard(props: { store: PageStore; file: PatchFile; findings: Finding[]; layout: "split" | "unified"; patch: string }) {
   // Each annotation's metadata is the finding's ID, a string, which Pierre compares by value, so
   // a drafts change does not rebuild a thread; the thread reads the finding from the store.
   const annotations = createMemo((): DiffLineAnnotation<string>[] =>
@@ -159,14 +161,34 @@ function FileCard(props: { store: PageStore; file: PatchFile; findings: Finding[
           <For each={offLine()}>{(f) => <DraftThread store={props.store} findingId={f.id} />}</For>
         </div>
       </Show>
-      <Diff
-        file={props.file.diff}
-        layout={props.layout}
-        annotations={annotations()}
-        annotationKey={(annotation) => annotation.metadata}
-        renderAnnotation={(annotation) => <DraftThread store={props.store} findingId={untrack(annotation).metadata} />}
-      />
+      {/* A diff that fails to draw says why, in place of a blank card; an uncaught error in Solid 2.0 would also stop every update in the page. */}
+      <Errored fallback={(error) => <DiffProblem problem={`${props.file.path} could not be drawn (${errorText(error())})`} patch={props.patch} />}>
+        <Diff
+          file={props.file.diff}
+          layout={props.layout}
+          annotations={annotations()}
+          annotationKey={(annotation) => annotation.metadata}
+          renderAnnotation={(annotation) => <DraftThread store={props.store} findingId={untrack(annotation).metadata} />}
+        />
+      </Errored>
     </article>
+  );
+}
+
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** Says why the diff can't show the patch, or part of it, and shows the patch as Whooper saved it, in place of a blank diff. */
+function DiffProblem(props: { problem: string; patch: string }) {
+  return (
+    <section class="w-card w-diff-problem" role="alert" aria-label="Couldn't show the diff">
+      <p class="w-error">Couldn't show the diff: {props.problem}.</p>
+      <Show when={props.patch.trim() !== ""} fallback={<p class="w-hint">The patch is empty.</p>}>
+        <p class="w-hint">The patch as Whooper saved it:</p>
+        <pre class="w-log w-raw-patch" tabindex="0" aria-label="The raw patch">
+          {props.patch}
+        </pre>
+      </Show>
+    </section>
   );
 }
 
