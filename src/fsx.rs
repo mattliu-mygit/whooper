@@ -152,18 +152,6 @@ pub fn parse_time(text: &str) -> Option<Timestamp> {
     text.parse::<Timestamp>().ok()
 }
 
-/// The modification time of path, as local_time prints it, or None when it cannot be read.
-pub fn modified(path: &Path) -> Option<String> {
-    let meta = fs::metadata(path).ok()?;
-    let seconds = meta
-        .modified()
-        .ok()?
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()?
-        .as_secs();
-    Some(local_time(seconds as i64))
-}
-
 /// The entries of folder, sorted by name, or none when it cannot be read.
 pub fn entries(folder: &Path) -> Vec<PathBuf> {
     let mut found: Vec<PathBuf> = fs::read_dir(folder)

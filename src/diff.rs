@@ -5,6 +5,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 use std::process::Command;
+use std::sync::LazyLock;
 
 use regex::Regex;
 use serde_json::{Value, json};
@@ -106,10 +107,13 @@ pub fn files_named(patch: &str, paths: &HashSet<String>) -> String {
 /// a file's paths; the first line names them only for a file without those, since a path with a space
 /// and " b/" in it reads two ways there. Only a newline ends a line.
 pub fn diff_files(patch: &str) -> Vec<FileDiff> {
-    let hunk = Regex::new(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@").unwrap();
-    let header =
+    static HUNK: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@").unwrap());
+    static HEADER: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"^diff --git ("a/(?:[^"\\]|\\.)*"|a/.+?) ("b/(?:[^"\\]|\\.)*"|b/.+?)$"#)
-            .unwrap();
+            .unwrap()
+    });
+    let (hunk, header) = (&*HUNK, &*HEADER);
     let mut files = Vec::new();
     for part in file_parts(patch) {
         let mut lines = part.split('\n');

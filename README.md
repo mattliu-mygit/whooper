@@ -45,7 +45,8 @@ name search. A package's TypeScript 7, which has no JavaScript API, gets name se
 Whooper follows the XDG Base Directory spec: the config is under `$XDG_CONFIG_HOME/whooper`
 (default `~/.config/whooper`, or set `WHOOPER_CONFIG` to the file), runs and records under
 `$XDG_STATE_HOME/whooper` (default `~/.local/state/whooper`), and clones under
-`$XDG_CACHE_HOME/whooper` (default `~/.cache/whooper`). The checkout holds no private data.
+`$XDG_CACHE_HOME/whooper` (default `~/.cache/whooper`), beside the caches in `derived/` that only
+save time ([Caches](#caches)). The checkout holds no private data.
 
 `skills/` holds public versions of the two review skills a review run loads. A run loads skills
 from `~/.claude/skills`, so copy them there or point the config at your own.
@@ -1218,6 +1219,30 @@ review goes on removing its worktrees and lock. The
 Slack cursor moves only after a poll writes its output, so an interrupted poll is simply repeated.
 A whooper-submit interrupted while gh posts leaves the run's `submit.json` saying `posting`, and
 whooper-submit refuses that run until you check the PR on GitHub and delete the file.
+
+## Caches
+
+Whooper keeps values that take long to work out again in `$XDG_CACHE_HOME/whooper/derived`
+(default `~/.cache/whooper/derived`), outside the state directory, so writing them changes nothing
+the page watches. Each one is used only while what it came from is unchanged, so deleting the folder
+loses nothing but time; `bin/whooper cache clear` deletes it.
+
+- whooper-status and whooper-reviews read each run's review from its files: `run.json`,
+  `findings.json` checked against the schema, `diff.patch` for the PR's size, and the rest. They save
+  what they read in one index a state directory, `runs-<hash>.json`, with the device, inode, size,
+  and modification and change times in nanoseconds of each of those files, and read a run's files
+  again once any of them changes, appears, or goes. Every write sets a file's change time and nothing
+  can set it back, so a rewrite of the same size within the same second still counts. The heads that
+  each PR's records under `prs/` name are saved the same way, in `prs-<hash>.json`.
+- whooper-show reads 90 days of the repo's history from the review's merge base to find the files
+  that change together with the PR's (`co_change`). A commit's history cannot change once its full
+  hash names it, so whooper-show saves the answer under the merge base, the start of the 90 days, and
+  the PR's files in `co-change/`, and reads the history once a run instead of on every show. A git
+  that fails, as for a merge base the clone lacks yet, saves nothing.
+
+Every key also holds the stamp of the running `bin/whooper`, so a new build never uses an older
+one's values, and the first command of a new build empties the folder. Nothing that posts to GitHub
+reads a cache: whooper-submit reads the drafts, findings, and the PR's head fresh each time.
 
 ## Files under the state directory
 

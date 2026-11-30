@@ -3,14 +3,17 @@
 //! one that waits on the user; and one review in full, read from the state folder without calling GitHub,
 //! Slack, or a model.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 use jiff::{Timestamp, Zoned, civil::Date, tz::TimeZone};
 use regex::Regex;
 use serde_json::{Value, json};
 
+use crate::cache;
 use crate::diff;
 use crate::fail;
 use crate::fsx::{self, Object, Result, local_time, read_object, str_of};
@@ -34,8 +37,9 @@ pub const REMOVED_BY_USER: &str = "removed-by-user";
 /// The UTC start time and the PR number in a review run's ID, such as 20310727T010246Z-12, or None
 /// for a name that is not a run ID.
 pub fn parse_run_id(run_id: &str) -> Option<(Timestamp, i64)> {
-    let re = Regex::new(r"^([0-9]{8})T([0-9]{6})Z-([0-9]+)$").unwrap();
-    let m = re.captures(run_id)?;
+    static RUN_ID: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^([0-9]{8})T([0-9]{6})Z-([0-9]+)$").unwrap());
+    let m = RUN_ID.captures(run_id)?;
     let (d, t) = (&m[1], &m[2]);
     let date = Date::new(
         d[..4].parse().ok()?,
@@ -75,19 +79,30 @@ pub fn run_dir(state: &Path, run_id: &str, command: &str) -> Result<PathBuf> {
 /// names: the PR's lock names the run in run_id, and its process runs whooper-review. A lock whose
 /// process is gone, or now runs another program, is stale.
 pub fn running_runs(state: &Path) -> HashMap<String, i64> {
-    let mut running = HashMap::new();
-    for lock in fsx::entries(&state.join("locks")) {
-        let (Some(pid), Some(run_id)) = (
-            lock::pid_in(&lock),
-            fs::read_to_string(lock.join("run_id")).ok(),
-        ) else {
-            continue;
-        };
-        if lock::runs(pid, "whooper-review") {
-            running.insert(run_id.trim().to_string(), pid);
-        }
-    }
-    running
+    let held = held_locks(state);
+    let live = lock::Processes::of(held.iter().map(|(pid, _)| *pid));
+    running_of(held, &live)
+}
+
+/// Each PR lock's process ID with the run it names, read before ps is asked which of them live.
+fn held_locks(state: &Path) -> Vec<(i64, String)> {
+    fsx::entries(&state.join("locks"))
+        .iter()
+        .filter_map(|lock| {
+            Some((
+                lock::pid_in(lock)?,
+                fs::read_to_string(lock.join("run_id")).ok()?,
+            ))
+        })
+        .collect()
+}
+
+/// The runs of the held locks whose process live says runs whooper-review, by run ID.
+fn running_of(held: Vec<(i64, String)>, live: &lock::Processes) -> HashMap<String, i64> {
+    held.into_iter()
+        .filter(|(pid, _)| live.runs(*pid, "whooper-review"))
+        .map(|(pid, run_id)| (run_id.trim().to_string(), pid))
+        .collect()
 }
 
 /// What stops a review, by the cause's ID: a summary, and whether it stops every review ("all") or
@@ -115,11 +130,16 @@ const CAUSES: [(&str, &str, &str); 7] = [
 /// Docker and setup_failed otherwise, and the fetch's is gh_signed_out when GitHub refused it for want
 /// of a login. Any other step, such as an interrupt, is unknown.
 pub fn failure_cause(step: &str, output: &str) -> Value {
-    let docker = Regex::new(r"(?i)Cannot connect to the Docker daemon|failed to connect to the docker API|Is the docker daemon running").unwrap();
-    let signed_out = Regex::new(
-        r"(?i)could not read Username for 'https://github\.com'|Invalid username or token|Authentication failed for 'https://github\.com/|gh auth login|Bad credentials",
-    )
-    .unwrap();
+    static DOCKER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)Cannot connect to the Docker daemon|failed to connect to the docker API|Is the docker daemon running").unwrap()
+    });
+    static SIGNED_OUT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?i)could not read Username for 'https://github\.com'|Invalid username or token|Authentication failed for 'https://github\.com/|gh auth login|Bad credentials",
+        )
+        .unwrap()
+    });
+    let (docker, signed_out) = (&*DOCKER, &*SIGNED_OUT);
     let id = match step {
         "setup" if docker.is_match(output) => "docker_unavailable",
         "setup" => "setup_failed",
@@ -211,6 +231,79 @@ pub fn read_review(run: &Path, running: &HashMap<String, i64>, schema: &Value) -
         removed: run.join(REMOVED_BY_USER).exists(),
         safe,
     }
+}
+
+/// The run files a run's summary comes from: each one summarize reads, directly or through
+/// read_review, title_and_author, patch_size, and rebased. Its saved copy is used only while these are
+/// unchanged, so a file summarize starts to read must be added here.
+const SUMMARY_FILES: &[&str] = &[
+    "run.json",
+    "findings.json",
+    "failure.txt",
+    "failure.json",
+    "waiting.json",
+    "submit.json",
+    "github.json",
+    "diff.patch",
+    SKIPPED_BY_USER,
+    REMOVED_BY_USER,
+    crate::rebase::REBASED,
+];
+
+/// The modification time of path in whole Unix seconds, or None when it cannot be read.
+fn modified_unix(path: &Path) -> Option<u64> {
+    Some(
+        fs::metadata(path)
+            .ok()?
+            .modified()
+            .ok()?
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?
+            .as_secs(),
+    )
+}
+
+/// What whooper status and whooper reviews read from a run folder's files, SUMMARY_FILES, for its
+/// review: read_review's review as it reads with no review running, and the PR's title, author, and
+/// size, with times in Unix seconds, so the saved summary holds nothing that depends on the time zone
+/// or on what else runs. Reader::record works out the rest. A run is the same in every command, so its
+/// summary is saved (cache::Index) and worked out again only once one of the files changes.
+fn summarize(run: &Path, schema: &Value) -> Value {
+    let review = read_review(run, &HashMap::new(), schema);
+    let (title, author) = title_and_author(run);
+    let (additions, deletions, changed_files) = patch_size(run);
+    let f = review.findings.as_ref();
+    json!({
+        "item": review.item,
+        "outcome": review.outcome,
+        "verdict": f.map(|f| f["approval"]["verdict"].clone()),
+        "not_reviewed_reason": f.filter(|f| f["status"] == "skipped").map(|f| f["skip_reason"].clone()),
+        "findings": f.map(|f| f["findings"].as_array().map_or(0, Vec::len)).unwrap_or(0),
+        "safe": review.safe,
+        "posted": review.posted.as_ref().map(|s| json!({"event": s["request"]["event"], "at": modified_unix(&run.join("submit.json"))})),
+        "cause": review.cause,
+        "skipped": review.skipped,
+        "removed": review.removed,
+        "skip_reason": fsx::read_text(&run.join(SKIPPED_BY_USER)).map(|t| t.trim().to_string()).filter(|t| !t.is_empty()),
+        "title": title,
+        "author": author,
+        "additions": additions,
+        "deletions": deletions,
+        "changed_files": changed_files,
+        "ended_at": modified_unix(&run.join("failure.txt")).or_else(|| modified_unix(&run.join("findings.json"))),
+        "rebased": rebased(run),
+    })
+}
+
+/// The run summaries of the state folder (summarize), saved while their files are unchanged and while
+/// the findings schema they were checked against is.
+fn summaries(state: &Path, schema: &Value) -> cache::Index {
+    cache::Index::open(
+        "runs",
+        &state.join("runs"),
+        |name| SUMMARY_FILES.contains(&name),
+        &format!("schema {}", cache::hash(&schema.to_string())),
+    )
 }
 
 /// The PR's title and its author's login in the run's github.json, each None when missing.
@@ -337,36 +430,23 @@ fn polled_heads(state: &Path, requested: &Requested) -> Heads {
 
 /// The newest poll output, <state>/poll/<UTC start time>.json, whose names sort by time.
 pub fn newest_poll(poll: &Path) -> Option<PathBuf> {
-    let re = Regex::new(r"^[0-9].*Z\.json$").unwrap();
+    static POLL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9].*Z\.json$").unwrap());
     fsx::entries(poll)
         .into_iter()
-        .rfind(|p| re.is_match(&fsx::name_of(p)))
+        .rfind(|p| POLL.is_match(&fsx::name_of(p)))
 }
 
 /// The newest head Whooper knows of repo's PR: of its polled head and the heads its records under
-/// prs/ name, the one Whooper learned last. A record dates its head by its started_at.
-fn pr_head(state: &Path, polled: &Heads, repo: &str, pr: i64) -> Value {
+/// prs/ name (recorded_heads), the one Whooper learned last.
+fn pr_head(polled: &Heads, recorded: &Value, repo: &str, pr: i64) -> Value {
     let mut known: Vec<(f64, String)> = polled
         .get(&(repo.to_string(), pr))
         .cloned()
         .into_iter()
         .collect();
-    for path in fsx::entries(
-        &state
-            .join("prs")
-            .join(format!("{}-{pr}", repo.replace('/', "-"))),
-    ) {
-        if path.extension().is_none_or(|e| e != "json") {
-            continue;
-        }
-        let record = read_object(&path).unwrap_or_default();
-        if let Some(when) = str_of(&record, "started_at").and_then(fsx::parse_time) {
-            let head = fsx::name_of(&path)
-                .split('.')
-                .next()
-                .unwrap_or_default()
-                .to_string();
-            known.push((when.as_second() as f64, head));
+    for entry in recorded.as_array().into_iter().flatten() {
+        if let (Some(when), Some(head)) = (entry[0].as_i64(), entry[1].as_str()) {
+            known.push((when as f64, head.to_string()));
         }
     }
     known
@@ -376,13 +456,47 @@ fn pr_head(state: &Path, polled: &Heads, repo: &str, pr: i64) -> Value {
         .unwrap_or(Value::Null)
 }
 
-/// A review run's folder under runs/, with the UTC start time, the PR number its ID names, and the
-/// repo of its PR (see run_folders).
+/// The folder of repo's PR pr's records under prs/.
+fn records_folder(state: &Path, repo: &str, pr: i64) -> PathBuf {
+    state
+        .join("prs")
+        .join(format!("{}-{pr}", repo.replace('/', "-")))
+}
+
+/// The record files of a PR's folder under prs/, those recorded_heads reads.
+fn is_record(name: &str) -> bool {
+    Path::new(name).extension().is_some_and(|e| e == "json")
+}
+
+/// The heads a PR's records name, from their file names, each dated by the record's started_at in
+/// Unix seconds, as [[seconds, head], ...]; a record without a start time names none.
+fn recorded_heads(folder: &Path) -> Value {
+    let mut heads = vec![];
+    for path in fsx::entries(folder) {
+        if !is_record(&fsx::name_of(&path)) {
+            continue;
+        }
+        let record = read_object(&path).unwrap_or_default();
+        if let Some(when) = str_of(&record, "started_at").and_then(fsx::parse_time) {
+            let head = fsx::name_of(&path)
+                .split('.')
+                .next()
+                .unwrap_or_default()
+                .to_string();
+            heads.push(json!([when.as_second(), head]));
+        }
+    }
+    Value::Array(heads)
+}
+
+/// A review run's folder under runs/, with the UTC start time, the PR number its ID names, the repo
+/// of its PR (see run_folders), and its summary (summarize).
 struct RunFolder {
     path: PathBuf,
     started: Timestamp,
     pr: i64,
     repo: Option<String>,
+    summary: Object,
 }
 
 /// A PR's branches from a sync's or a request's entry for it, which needs both branch names.
@@ -403,21 +517,33 @@ fn branches_of(repo: &str, pr: i64, entry: &Value) -> Option<Branches> {
 /// PR rather than of a PR of its own; with no such run its repo is None. Two repos with PRs of the same
 /// number, each with runs, could claim such a run for the wrong one; tell them apart by the PR's lock or
 /// record if that happens.
-fn run_folders(state: &Path) -> Vec<RunFolder> {
+fn run_folders(state: &Path, summaries: &mut cache::Index, schema: &Value) -> Vec<RunFolder> {
     let mut runs: Vec<RunFolder> = fsx::entries(&state.join("runs"))
         .into_iter()
         .rev()
         .filter_map(|path| {
-            let (started, pr) = parse_run_id(&fsx::name_of(&path))?;
-            let repo = read_object(&path.join("run.json"))
-                .as_ref()
-                .and_then(|i| str_of(i, "repo"))
+            let name = fsx::name_of(&path);
+            let (started, pr) = parse_run_id(&name)?;
+            if !path.is_dir() {
+                return None;
+            }
+            let summary = match summaries.value(&name, || summarize(&path, schema)) {
+                Value::Object(summary) => summary,
+                _ => summarize(&path, schema)
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default(),
+            };
+            let repo = summary["item"]
+                .get("repo")
+                .and_then(Value::as_str)
                 .map(String::from);
-            path.is_dir().then_some(RunFolder {
+            Some(RunFolder {
                 path,
                 started,
                 pr,
                 repo,
+                summary,
             })
         })
         .collect();
@@ -443,11 +569,10 @@ fn pr_of(run: &RunFolder) -> (Option<String>, i64) {
     (run.repo.clone(), run.pr)
 }
 
-/// What reading the reviews of run folders needs besides the folders: the findings schema, the runs a
-/// live whooper-review still runs, and the heads Whooper polled.
+/// What reading the reviews of run folders needs besides the folders and their summaries: the runs a
+/// live whooper-review still runs, the locks' other holders, and the heads Whooper polled.
 struct Reader<'a> {
     state: &'a Path,
-    schema: Value,
     running: HashMap<String, i64>,
     polled: Heads,
     requested: Requested,
@@ -458,6 +583,17 @@ struct Reader<'a> {
     /// The round that runs now: None while none runs, Some(None) until its select chose its work,
     /// then the PRs it chose, which items/selected.jsonl lists.
     round_work: Option<Option<HashSet<(String, i64)>>>,
+    /// The process of whooper-run while it runs.
+    looping: Option<i64>,
+    /// The process of whooper-round while a round runs, and its round.json, None when unreadable.
+    round_holder: Option<i64>,
+    round: Option<Value>,
+    /// The URLs of the PRs the fetch found merged or closed (closed_on_github).
+    closed: HashSet<String>,
+    /// Each PR's newest head (pr_head) once a run of it asked, since a PR has many runs.
+    pr_heads: RefCell<HashMap<(String, i64), Value>>,
+    /// The heads each PR's records name (recorded_heads), saved while its records are unchanged.
+    records: RefCell<cache::Index>,
 }
 
 impl<'a> Reader<'a> {
@@ -505,40 +641,75 @@ impl<'a> Reader<'a> {
                 Some(((repo.to_string(), pr), branches_of(repo, pr, b)?))
             })
             .collect();
-        let round_work = {
+        // The processes of run.lock, round.lock, and the PR locks go to one ps call. round.json and the
+        // selection are read with the round lock's process ID, under the flock, and count once ps says
+        // it runs a round.
+        let (looping, round_pid, round, round_work) = {
             let _held = lock::reading(state);
-            lock::holder(&state.join("round.lock"), "whooper-round").map(|_| {
-                fsx::read_json(&state.join("round.lock").join("round.json"))
-                    .filter(|r| !r["selected"].is_null())
-                    .map(|_| {
-                        fsx::read_text(&state.join("items").join("selected.jsonl"))
-                            .unwrap_or_default()
-                            .lines()
-                            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-                            .filter_map(|i| {
-                                Some((i["repo"].as_str()?.to_string(), i["pr"].as_i64()?))
-                            })
-                            .collect()
-                    })
-            })
+            let looping = lock::pid_in(&state.join("run.lock"));
+            let pid = lock::pid_in(&state.join("round.lock"));
+            let round =
+                pid.and_then(|_| fsx::read_json(&state.join("round.lock").join("round.json")));
+            let work = round.as_ref().map(|record| {
+                Some(record).filter(|r| !r["selected"].is_null()).map(|_| {
+                    fsx::read_text(&state.join("items").join("selected.jsonl"))
+                        .unwrap_or_default()
+                        .lines()
+                        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+                        .filter_map(|i| Some((i["repo"].as_str()?.to_string(), i["pr"].as_i64()?)))
+                        .collect()
+                })
+            });
+            (looping, pid, round, work)
         };
+        let held = held_locks(state);
+        let live = lock::Processes::of(
+            held.iter()
+                .map(|(pid, _)| *pid)
+                .chain(round_pid)
+                .chain(looping),
+        );
+        let round_pid = round_pid.filter(|&p| live.runs(p, "whooper-round"));
+        let round_work = round_work.filter(|_| round_pid.is_some());
         Ok(Reader {
             state,
-            schema: findings_schema()?,
-            running: running_runs(state),
+            running: running_of(held, &live),
             polled,
             requested,
             synced,
             branches,
             round_work,
+            looping: looping.filter(|&p| live.runs(p, "whooper-run")),
+            round_holder: round_pid,
+            round: round_pid.and(round),
+            closed: closed_on_github(state),
+            pr_heads: RefCell::default(),
+            records: RefCell::new(cache::Index::open("prs", &state.join("prs"), is_record, "")),
         })
+    }
+
+    /// The newest head Whooper knows of repo's PR pr (see pr_head), read once a PR.
+    fn pr_head(&self, repo: &str, pr: i64) -> Value {
+        self.pr_heads
+            .borrow_mut()
+            .entry((repo.to_string(), pr))
+            .or_insert_with(|| {
+                let folder = records_folder(self.state, repo, pr);
+                let name = fsx::name_of(&folder);
+                let recorded = self
+                    .records
+                    .borrow_mut()
+                    .value(&name, || recorded_heads(&folder));
+                pr_head(&self.polled, &recorded, repo, pr)
+            })
+            .clone()
     }
 
     /// Sets each listed PR's "stack" to its place in its stack among the PRs listed with it, as
     /// request::list_stacks finds it, or null outside one. A PR's branches are those the last sync
     /// saved, else those whooper request read: the stack in run.json of the PR's run beside it, or in
     /// the recheck list's item a request queued.
-    fn set_stacks(&self, listed: &mut [(&mut Object, Option<&Path>)]) {
+    fn set_stacks(&self, listed: &mut [(&mut Object, Option<&Object>)]) {
         let key = |review: &Object| {
             Some((
                 str_of(review, "repo")?.to_string(),
@@ -558,7 +729,7 @@ impl<'a> Reader<'a> {
             at.insert("repo".into(), json!(repo));
             at.insert("pr".into(), json!(pr));
             let items = [
-                run.and_then(|run| read_object(&run.join("run.json"))),
+                run.cloned(),
                 read_object(&crate::work::recheck_path(self.state, &at))
                     .filter(|i| str_of(i, "source") == Some("request")),
             ];
@@ -722,29 +893,33 @@ impl<'a> Reader<'a> {
     /// The review in run as whooper-status lists it; superseded says a newer run of its PR started,
     /// after which it no longer needs the user.
     fn record(&self, run: &RunFolder, superseded: bool) -> Object {
-        let review = read_review(&run.path, &self.running, &self.schema);
-        let (title, author) = title_and_author(&run.path);
-        let (additions, deletions, changed_files) = patch_size(&run.path);
+        let summary = &run.summary;
+        // A review that runs now has, as read_review reads it, no findings, cause, or end yet.
+        let running = self.running.contains_key(&fsx::name_of(&run.path));
+        let ended_review = |key: &str| {
+            if running {
+                Value::Null
+            } else {
+                summary.get(key).cloned().unwrap_or(Value::Null)
+            }
+        };
+        let outcome = if running {
+            "running"
+        } else {
+            summary["outcome"].as_str().unwrap_or("failed")
+        };
+        let item = summary.get("item").and_then(Value::as_object);
+        let posted = summary.get("posted").filter(|p| !p.is_null());
+        let skipped = summary["skipped"] == true;
+        let removed = summary["removed"] == true;
+        let not_reviewed = ended_review("not_reviewed_reason");
         let repo = run.repo.clone();
-        let head = review
-            .item
-            .as_ref()
+        let head = item
             .and_then(|i| i.get("head_sha"))
             .filter(|h| h.is_string())
             .cloned()
             .unwrap_or(Value::Null);
-        let ended = if review.outcome == "running" {
-            None
-        } else {
-            fsx::modified(&run.path.join("failure.txt"))
-                .or_else(|| fsx::modified(&run.path.join("findings.json")))
-        };
-        let f = review.findings.as_ref();
         let pr = run.pr;
-        // What a sync wrote in the skip mark, such as merged; None for the user's own skip.
-        let skip_reason = fsx::read_text(&run.path.join(SKIPPED_BY_USER))
-            .map(|t| t.trim().to_string())
-            .filter(|t| !t.is_empty());
         let synced = repo
             .as_ref()
             .and_then(|r| self.synced.get(&(r.clone(), pr)));
@@ -758,7 +933,7 @@ impl<'a> Reader<'a> {
         let rerun_at = repo
             .as_ref()
             .filter(|_| !superseded)
-            .and_then(|r| self.rerun_queued(run, r, review.outcome));
+            .and_then(|r| self.rerun_queued(run, r, outcome));
         let runs_now = rerun_at.is_some() && repo.as_ref().is_some_and(|r| self.runs_now(r, pr));
         // The recheck list's item of a queued rerun: whether whooper request queued it, and where the PR
         // sits in its stack, and whether Review anyway asked for a full review.
@@ -772,53 +947,52 @@ impl<'a> Reader<'a> {
             .and_then(|e| e.get("state"))
             .cloned()
             .unwrap_or(Value::Null);
-        let held = review.skipped
-            || review.removed
+        let held = skipped
+            || removed
             || matches!(pr_state.as_str(), Some("merged" | "closed"))
-            || repo
-                .as_ref()
-                .is_some_and(|r| closed_on_github(self.state, r, pr));
+            || repo.as_ref().is_some_and(|r| {
+                self.closed
+                    .contains(&format!("https://github.com/{r}/pull/{pr}"))
+            });
         // Why the review agent declined to review the PR, which then waits on no one: the user reads
         // it in Not reviewed and may ask for the review anyway.
-        let not_reviewed = f
-            .filter(|f| f["status"] == "skipped")
-            .map(|f| f["skip_reason"].clone());
         let needs_you = !superseded
             && rerun_at.is_none()
-            && !matches!(review.outcome, "running" | "waiting")
-            && review.posted.is_none()
-            && !review.skipped
-            && !review.removed
-            && not_reviewed.is_none();
+            && !matches!(outcome, "running" | "waiting")
+            && posted.is_none()
+            && !skipped
+            && !removed
+            && not_reviewed.is_null();
+        let local = |at: &Value| at.as_i64().map(local_time);
         json!({
             "run_id": fsx::name_of(&run.path),
             "repo": repo,
             "pr": pr,
-            "title": title,
-            "author": author,
-            "additions": additions,
-            "deletions": deletions,
-            "changed_files": changed_files,
+            "title": summary["title"],
+            "author": summary["author"],
+            "additions": summary["additions"],
+            "deletions": summary["deletions"],
+            "changed_files": summary["changed_files"],
             "url": repo.as_ref().map(|r| format!("https://github.com/{r}/pull/{pr}")),
             "started_at": local_time(run.started.as_second()),
-            "ended_at": ended,
-            "outcome": review.outcome,
-            "verdict": f.map(|f| f["approval"]["verdict"].clone()),
-            "skipped": not_reviewed.is_some(),
-            "not_reviewed_reason": not_reviewed.unwrap_or(Value::Null),
-            "findings": f.map(|f| f["findings"].as_array().map_or(0, Vec::len)).unwrap_or(0),
-            "safe_to_approve": review.safe,
-            "submitted": review.posted.as_ref().map(|s| json!({"event": s["request"]["event"], "at": fsx::modified(&run.path.join("submit.json"))})),
+            "ended_at": local(&ended_review("ended_at")),
+            "outcome": outcome,
+            "verdict": ended_review("verdict"),
+            "skipped": !not_reviewed.is_null(),
+            "not_reviewed_reason": not_reviewed,
+            "findings": ended_review("findings").as_u64().unwrap_or(0),
+            "safe_to_approve": !running && summary["safe"] == true,
+            "submitted": posted.map(|p| json!({"event": p["event"], "at": local(&p["at"])})),
             "needs_you": needs_you,
-            "cause": review.cause,
+            "cause": ended_review("cause"),
             "head_sha": head,
-            "pr_head_sha": repo.as_ref().map(|r| pr_head(self.state, &self.polled, r, pr)).unwrap_or(Value::Null),
-            "skipped_by_user": review.skipped,
-            "skip_reason": skip_reason,
-            "removed_by_user": review.removed,
+            "pr_head_sha": repo.as_ref().map(|r| self.pr_head(r, pr)).unwrap_or(Value::Null),
+            "skipped_by_user": skipped,
+            "skip_reason": summary["skip_reason"],
+            "removed_by_user": removed,
             "pr_state": pr_state,
             "new_commits": new_commits,
-            "rebased": rebased(&run.path),
+            "rebased": summary["rebased"],
             "rerun_queued_at": rerun_at.map(|at| local_time(at as i64)),
             "rerun_runs_now": runs_now,
             "rerun_requested": request.as_ref().is_some_and(|l| str_of(l, "source") == Some("request")),
@@ -827,7 +1001,7 @@ impl<'a> Reader<'a> {
                 .as_ref()
                 .filter(|l| str_of(l, "source") == Some("request"))
                 .and_then(crate::request::stack_words),
-            "retry": review.item.as_ref().filter(|_| review.outcome == "failed").and_then(|i| self.retry(i, held)),
+            "retry": item.filter(|_| outcome == "failed").and_then(|i| self.retry(i, held)),
         })
         .as_object()
         .cloned()
@@ -844,15 +1018,24 @@ fn rebased(run: &Path) -> Value {
         .unwrap_or(Value::Null)
 }
 
-/// The review runs that started at or after since, newest first. Each PR's newest run says where
+/// The review run folders, newest first, each with its summary, and the reader of their reviews,
+/// made after run_folders listed them (see Reader::new).
+fn read_runs(state: &Path) -> Result<(Vec<RunFolder>, Reader<'_>)> {
+    let schema = findings_schema()?;
+    let mut summaries = summaries(state, &schema);
+    let runs = run_folders(state, &mut summaries, &schema);
+    drop(summaries);
+    Ok((runs, Reader::new(state)?))
+}
+
+/// The reviews of the runs that started at or after since, newest first. Each PR's newest run says where
 /// its PR sits in a stack among the other PRs' newest runs, those the user removed apart from the
 /// rest, as the page's two lists show them; an older run's stack is null.
-pub fn read_reviews(state: &Path, since: Timestamp) -> Result<Vec<Object>> {
-    let runs: Vec<RunFolder> = run_folders(state)
+fn reviews_since(runs: Vec<RunFolder>, reader: &Reader, since: Timestamp) -> Vec<Object> {
+    let runs: Vec<RunFolder> = runs
         .into_iter()
         .filter(|run| run.started >= since)
         .collect();
-    let reader = Reader::new(state)?;
     let mut newer = HashSet::new();
     let mut reviews: Vec<(Object, bool)> = runs
         .iter()
@@ -864,15 +1047,15 @@ pub fn read_reviews(state: &Path, since: Timestamp) -> Result<Vec<Object>> {
         })
         .collect();
     for removed in [false, true] {
-        let mut listed: Vec<(&mut Object, Option<&Path>)> = reviews
+        let mut listed: Vec<(&mut Object, Option<&Object>)> = reviews
             .iter_mut()
             .zip(&runs)
             .filter(|((r, newest), _)| *newest && (r["removed_by_user"] == true) == removed)
-            .map(|((r, _), run)| (r, Some(run.path.as_path())))
+            .map(|((r, _), run)| (r, run.summary["item"].as_object()))
             .collect();
         reader.set_stacks(&mut listed);
     }
-    Ok(reviews.into_iter().map(|(r, _)| r).collect())
+    reviews.into_iter().map(|(r, _)| r).collect()
 }
 
 /// The groups of status format 2 whose reviews wait on the user: those prompting-time-plugin.json
@@ -909,11 +1092,10 @@ pub fn since_time(text: &str) -> Result<Timestamp> {
 /// whooper-status, it lists them all. It prints the whole window at once, about 1 KB a review, so
 /// Prompting Time's 8 MiB output limit holds about 8,000; page the output if a window nears that.
 pub fn list_reviews(state: &Path, since: Option<Timestamp>) -> Result<Value> {
-    let runs = run_folders(state);
-    let reader = Reader::new(state)?;
+    let (runs, reader) = read_runs(state)?;
     let now = fsx::now();
     let mut newer = HashSet::new();
-    let mut listed: Vec<(Object, &Path)> = Vec::new();
+    let mut listed: Vec<(Object, Option<&Object>)> = Vec::new();
     for run in &runs {
         if !newer.insert(pr_of(run)) {
             continue;
@@ -926,7 +1108,7 @@ pub fn list_reviews(state: &Path, since: Option<Timestamp>) -> Result<Value> {
             .is_some_and(|i| NEEDS_YOU.iter().any(|g| i["group"] == *g));
         if in_window || waits {
             review.insert("item".into(), item.unwrap_or(Value::Null));
-            listed.push((review, &run.path));
+            listed.push((review, run.summary["item"].as_object()));
         }
     }
     let mut requests: Vec<Object> = reader
@@ -937,7 +1119,7 @@ pub fn list_reviews(state: &Path, since: Option<Timestamp>) -> Result<Value> {
     // The stacks of each list apart: Reviews, with the queued requests, and Past reviews.
     let (mut current, mut past): (Vec<_>, Vec<_>) = listed
         .iter_mut()
-        .map(|(review, run)| (review, Some(*run)))
+        .map(|(review, run)| (review, *run))
         .partition(|(review, _)| !review["item"].is_null());
     current.extend(requests.iter_mut().map(|r| (r, None)));
     reader.set_stacks(&mut current);
@@ -1090,17 +1272,17 @@ fn review_group(review: &Object) -> Option<&'static str> {
     Some(if blocking { "waiting" } else { "failed" })
 }
 
-/// Whether whooper-fetch's look at the recheck list (poll/recheck-prs.json) found repo's PR pr merged
-/// or closed, which select drops from the list.
-fn closed_on_github(state: &Path, repo: &str, pr: i64) -> bool {
-    let url = format!("https://github.com/{repo}/pull/{pr}");
+/// The URLs of the PRs whooper-fetch's look at the recheck list (poll/recheck-prs.json) found merged or
+/// closed, which select drops from the list.
+fn closed_on_github(state: &Path) -> HashSet<String> {
     fsx::read_json(&state.join("poll").join("recheck-prs.json"))
         .as_ref()
         .and_then(Value::as_array)
-        .is_some_and(|prs| {
-            prs.iter()
-                .any(|p| p["url"] == url.as_str() && p["state"] != "OPEN")
-        })
+        .into_iter()
+        .flatten()
+        .filter(|p| p["state"] != "OPEN")
+        .filter_map(|p| p["url"].as_str().map(String::from))
+        .collect()
 }
 
 /// What a failed review's row says about trying it again, from its retry (see Reader::retry): that the
@@ -1398,14 +1580,8 @@ fn status_v2(status: &Object, now: &Zoned) -> Object {
 /// days by result, and beside them the same status in Prompting Time's status format 2.
 pub fn read_status(state: &Path) -> Result<Value> {
     let read = |name: &str| fsx::read_text(&state.join(name));
-    let (looping, current, record) = {
-        let _held = lock::reading(state);
-        let looping = lock::holder(&state.join("run.lock"), "whooper-run");
-        let current = lock::holder(&state.join("round.lock"), "whooper-round");
-        let record =
-            current.and_then(|_| fsx::read_json(&state.join("round.lock").join("round.json")));
-        (looping, current, record)
-    };
+    let (runs, reader) = read_runs(state)?;
+    let (looping, current, record) = (reader.looping, reader.round_holder, reader.round.clone());
     // whooper-run writes next-round before each wait and deletes it when the round is due.
     let next_round = looping
         .and_then(|_| read("next-round"))
@@ -1439,10 +1615,21 @@ pub fn read_status(state: &Path) -> Result<Value> {
             }
         }
     }
-    let reviews = read_reviews(
+    let to_ask = crate::sync::to_ask(
         state,
+        runs.iter().map(|run| {
+            (
+                run.path.clone(),
+                run.summary["item"].as_object().cloned(),
+                run.summary["removed"] == true,
+            )
+        }),
+    );
+    let reviews = reviews_since(
+        runs,
+        &reader,
         now.timestamp() - jiff::SignedDuration::from_hours(24 * REVIEW_DAYS),
-    )?;
+    );
     let local = |v: &Value| v.as_i64().map(local_time);
     let last_round = last.map(|mut l| {
         let started = local(&l["started_at"]);
@@ -1462,7 +1649,7 @@ pub fn read_status(state: &Path) -> Result<Value> {
         "last_round": last_round,
         "sync": {
             "last": crate::sync::last(state).map(|mut l| { l.remove("prs"); l.remove("branches"); Value::Object(l) }),
-            "to_ask": crate::sync::to_ask(state),
+            "to_ask": to_ask,
         },
         "blocked": read_blocked(&reviews),
         "reviews": reviews,
@@ -1570,6 +1757,56 @@ fn rebased_at_head(run: &Path, findings: Option<&Value>, drafts: Option<&Value>)
     Value::Object(out)
 }
 
+/// The files that changed together with paths, the review's files, in the CO_CHANGE_DAYS before the
+/// review started, from repo's history at merge_base in its clone (diff::co_change). A commit's history
+/// is fixed once its full hash names it, so the answer is saved (cache::get) under the hash, the
+/// history's start, and paths, which reading 90 days of history again would take most of whooper
+/// show's time for. A git that fails, as for a commit the clone lacks yet, gives no files and saves
+/// nothing, since a later fetch may bring the commit.
+fn co_change_at(
+    repo: Option<&str>,
+    merge_base: Option<&str>,
+    started: Timestamp,
+    paths: &HashSet<String>,
+) -> Value {
+    let (Some(repo), Some(base)) = (repo, merge_base) else {
+        return diff::co_change(&[], paths);
+    };
+    if paths.is_empty() {
+        return diff::co_change(&[], paths);
+    }
+    let since = fsx::iso(
+        &(started - jiff::SignedDuration::from_hours(24 * CO_CHANGE_DAYS)).to_zoned(TimeZone::UTC),
+    );
+    let mut sorted: Vec<&String> = paths.iter().collect();
+    sorted.sort();
+    let key = json!([repo, base, since, sorted]).to_string();
+    let fixed = matches!(base.len(), 40 | 64) && base.bytes().all(|b| b.is_ascii_hexdigit());
+    if fixed && let Some(saved) = cache::get("co-change", &key) {
+        return saved;
+    }
+    let Some(history) = diff::clone_log(repo, &[&format!("--since={since}"), "--no-merges", base])
+    else {
+        return diff::co_change(&[], paths);
+    };
+    let commits: Vec<HashSet<String>> = history
+        .iter()
+        .map(|c| {
+            c["files"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|f| f.as_str().map(String::from))
+                .collect()
+        })
+        .collect();
+    let value = diff::co_change(&commits, paths);
+    if fixed {
+        cache::put("co-change", &key, &value);
+    }
+    value
+}
+
 pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
     let run = state.join("runs").join(run_id);
     let Some((started, pr)) = parse_run_id(run_id).filter(|_| run.is_dir()) else {
@@ -1599,9 +1836,14 @@ pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
         .and_then(|i| str_of(i, "head_sha"))
         .map(String::from);
     let newest = repo.as_ref().and_then(|r| {
-        pr_head(state, &polled_heads(state, &requested_heads(state)), r, pr)
-            .as_str()
-            .map(String::from)
+        pr_head(
+            &polled_heads(state, &requested_heads(state)),
+            &recorded_heads(&records_folder(state, r, pr)),
+            r,
+            pr,
+        )
+        .as_str()
+        .map(String::from)
     });
     let since = match (&head, &newest, &repo) {
         (Some(h), Some(n), _) if h == n => json!([]),
@@ -1621,33 +1863,6 @@ pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
         .as_ref()
         .and_then(|i| str_of(i, "merge_base"))
         .map(String::from);
-    let history = match (&repo, &merge_base) {
-        (Some(r), Some(base)) if !paths.is_empty() => {
-            let since = (started - jiff::SignedDuration::from_hours(24 * CO_CHANGE_DAYS))
-                .to_zoned(TimeZone::UTC);
-            diff::clone_log(
-                r,
-                &[
-                    &format!("--since={}", fsx::iso(&since)),
-                    "--no-merges",
-                    base,
-                ],
-            )
-        }
-        _ => None,
-    };
-    let commits: Vec<HashSet<String>> = history
-        .unwrap_or_default()
-        .iter()
-        .map(|c| {
-            c["files"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|f| f.as_str().map(String::from))
-                .collect()
-        })
-        .collect();
     // Each finding says whether its line is in the diff, where GitHub takes an inline comment, so the
     // page can say why one it leaves out by default can't post.
     let findings = review.findings.clone().map(|mut result| {
@@ -1690,7 +1905,7 @@ pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
         "removed_by_user": review.removed,
         "overview": if dropped.is_some() { Value::Null } else { overview.unwrap_or(Value::Null) },
         "commits_since_review": since,
-        "co_change": diff::co_change(&commits, &paths),
+        "co_change": co_change_at(repo.as_deref(), merge_base.as_deref(), started, &paths),
         "connections": after("connections.json"),
         "test_gaps": after("test_gaps.json"),
         "examples": after("examples.json"),
