@@ -76,6 +76,18 @@ exit "$(cat "$dir/replies/$n.code" 2>/dev/null || echo 0)""#,
         self.raw(n, &json!({"data": data}).to_string(), "", 0);
     }
 
+    /// Has gh answer its call n for open PRs, each as (base branch, head branch, whether its head is
+    /// in a fork), in the order the query asks for them.
+    fn reply_branches(&self, n: usize, prs: &[(&str, &str, bool)]) {
+        let mut data = json!({"rateLimit": {"limit": 5000, "remaining": 4900, "resetAt": "2031-07-27T02:00:00Z", "cost": 1}});
+        for (i, (base, head, fork)) in prs.iter().enumerate() {
+            data[format!("p{i}")] = json!({"pullRequest": {"state": "OPEN", "headRefOid": reviewed(),
+                "baseRefName": base, "headRefName": head, "isCrossRepository": fork,
+                "commits": {"nodes": [{"commit": {"oid": reviewed()}}]}}});
+        }
+        self.raw(n, &json!({"data": data}).to_string(), "", 0);
+    }
+
     fn raw(&self, n: usize, out: &str, err: &str, code: i32) {
         let dir = self.w.fakes.join("replies");
         fs::write(dir.join(format!("{n}.json")), out).unwrap();
@@ -490,4 +502,133 @@ fn the_sync_settings_have_defaults_and_refuse_a_negative_interval() {
 unsafe extern "C" {
     #[link_name = "kill"]
     fn libc_kill(pid: i32, signal: i32) -> i32;
+}
+
+/// A review's place in its stack: position, size, parent, and children.
+type Place = (i64, i64, Value, Value);
+
+/// Each review's stack in whooper reviews, by PR, or None.
+fn stacks(w: &Whooper) -> Vec<(i64, Option<Place>)> {
+    let listed: Value = serde_json::from_str(&w.ok(&["reviews"])).unwrap();
+    let mut out: Vec<_> = listed["reviews"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            let s = &r["stack"];
+            (
+                r["pr"].as_i64().unwrap(),
+                s.is_object().then(|| {
+                    (
+                        s["position"].as_i64().unwrap(),
+                        s["size"].as_i64().unwrap(),
+                        s["parent"].clone(),
+                        s["children"].clone(),
+                    )
+                }),
+            )
+        })
+        .collect();
+    out.sort_by_key(|(pr, _)| *pr);
+    out
+}
+
+#[test]
+fn a_sync_reads_each_prs_branches_and_the_lists_give_the_stacks_among_their_prs() {
+    // 11 <- 12 <- 13 and 11 <- 16, by base branch; 14 alone; 15's head is in a fork, so though its
+    // base is 12's head it is no PR's child.
+    let s = Sync::new([11, 12, 13, 14, 15, 16]);
+    s.reply_branches(
+        1,
+        &[
+            ("main", "a", false),
+            ("a", "b", false),
+            ("b", "c", false),
+            ("main", "d", false),
+            ("b", "e", true),
+            ("a", "f", false),
+        ],
+    );
+    let saved = s.sync();
+    assert!(s.calls()[0].contains("baseRefName headRefName isCrossRepository"));
+    assert_eq!(
+        saved["branches"][format!("{REPO}#12")],
+        json!({"state": "open", "base_ref": "a", "head_ref": "b", "fork": false})
+    );
+    let name = |pr: i64| json!(format!("{REPO}#{pr}"));
+    // Bottom to top, depth first, a PR's children by number: 11, 12, 13, then 16.
+    assert_eq!(
+        stacks(&s.w),
+        vec![
+            (11, Some((1, 4, Value::Null, json!([name(12), name(16)])))),
+            (12, Some((2, 4, name(11), json!([name(13)])))),
+            (13, Some((3, 4, name(12), json!([])))),
+            (14, None),
+            (15, None),
+            (16, Some((4, 4, name(11), json!([])))),
+        ]
+    );
+    let listed: Value = serde_json::from_str(&s.w.ok(&["reviews"])).unwrap();
+    let thirteen = listed["reviews"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["pr"] == 13)
+        .unwrap();
+    assert_eq!(thirteen["stack"]["id"], name(11));
+    assert_eq!(thirteen["stack"]["bottom_base_ref"], "main");
+    // whooper status gives each PR's newest review the same place.
+    assert_eq!(s.review(12)["stack"]["position"], 2);
+    assert!(s.w.status()["sync"]["last"].get("branches").is_none());
+
+    // Removing 13 leaves a stack of three in Reviews and 13 alone in Past reviews; the next sync,
+    // which no longer asks about 13, keeps its branches.
+    s.w.ok(&["remove", &run_id(13)]);
+    s.reply_branches(
+        2,
+        &[
+            ("main", "a", false),
+            ("a", "b", false),
+            ("main", "d", false),
+            ("b", "e", true),
+            ("a", "f", false),
+        ],
+    );
+    let saved = s.sync();
+    assert!(!s.calls()[1].contains("number: 13)"));
+    assert_eq!(saved["branches"][format!("{REPO}#13")]["head_ref"], "c");
+    let after = stacks(&s.w);
+    assert_eq!(
+        after[0],
+        (11, Some((1, 3, Value::Null, json!([name(12), name(16)]))))
+    );
+    assert_eq!(after[2], (13, None));
+    assert_eq!(after[5].1.as_ref().unwrap().0, 3);
+}
+
+#[test]
+fn before_any_sync_the_lists_take_the_stack_a_request_read() {
+    let s = Sync::new([20, 21, 22]);
+    let entry = |pr: i64, base: &str, head: &str| json!({"repo": REPO, "pr": pr, "state": "open", "base_ref": base, "head_ref": head});
+    let prs = json!([
+        entry(20, "main", "g"),
+        entry(21, "g", "h"),
+        entry(23, "h", "i")
+    ]);
+    for (pr, position) in [(20, 1), (21, 2)] {
+        let path = s.w.state.join("runs").join(run_id(pr)).join("run.json");
+        let mut item: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        item["stack"] = json!({"position": position, "size": 3, "prs": prs});
+        fs::write(&path, item.to_string()).unwrap();
+    }
+    // 23, which the request read, has no review in the lists, so the stack the lists show is 20 and 21.
+    let name = |pr: i64| json!(format!("{REPO}#{pr}"));
+    assert_eq!(
+        stacks(&s.w),
+        vec![
+            (20, Some((1, 2, Value::Null, json!([name(21)])))),
+            (21, Some((2, 2, name(20), json!([])))),
+            (22, None),
+        ]
+    );
 }

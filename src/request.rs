@@ -444,6 +444,81 @@ fn stacks(found: &Found, parents: &HashMap<Ref, Parent>, seeds: &[Ref]) -> Vec<V
     all
 }
 
+/// The PRs of stack whose parent is r, as owner/repo#123.
+fn children_of(stack: &[Ref], parents: &HashMap<Ref, Parent>, r: &Ref) -> Vec<String> {
+    stack
+        .iter()
+        .filter(|c| parents.get(c).is_some_and(|p| &p.of == r))
+        .map(Ref::name)
+        .collect()
+}
+
+/// One PR of the lists with the branches a sync or a request read for it.
+#[derive(Clone)]
+pub struct Branches {
+    pub repo: String,
+    pub pr: i64,
+    /// open, merged, or closed.
+    pub state: String,
+    pub fork: bool,
+    pub base_ref: String,
+    pub head_ref: String,
+}
+
+/// The place of each of prs that is in a stack of two or more among prs alone, linked as a request
+/// links them by branch: {id, position, size, parent, children, bottom_base_ref}, as whooper request
+/// gives its PRs, bottom first. id is the bottom PR's owner/repo#123, the same for each read of the
+/// stack, and bottom_base_ref the branch the bottom PR merges into, such as main. A PR the lists leave
+/// out splits its stack in two here, since the lists show only their own PRs.
+pub fn list_stacks(prs: &[Branches]) -> HashMap<Ref, Value> {
+    let found = Found {
+        prs: prs
+            .iter()
+            .map(|b| Pr {
+                repo: b.repo.clone(),
+                number: b.pr,
+                url: String::new(),
+                title: String::new(),
+                body: String::new(),
+                state: b.state.clone(),
+                draft: false,
+                fork: b.fork,
+                base_ref: b.base_ref.clone(),
+                head_ref: b.head_ref.clone(),
+                head_sha: String::new(),
+                author: None,
+                trunk: String::new(),
+                additions: None,
+                deletions: None,
+                changed_files: None,
+            })
+            .collect(),
+        notes: vec![],
+    };
+    let parents = parents(&found);
+    let mut out = HashMap::new();
+    for stack in stacks(&found, &parents, &[]) {
+        if stack.len() < 2 {
+            continue;
+        }
+        let bottom = found.get(&stack[0]).unwrap();
+        for (at, r) in stack.iter().enumerate() {
+            out.insert(
+                r.clone(),
+                json!({
+                    "id": stack[0].name(),
+                    "position": at + 1,
+                    "size": stack.len(),
+                    "parent": parents.get(r).map(|p| p.of.name()),
+                    "children": children_of(&stack, &parents, r),
+                    "bottom_base_ref": bottom.base_ref,
+                }),
+            );
+        }
+    }
+    out
+}
+
 /// Whether a review of the PR at head is done: its record there says done.
 fn reviewed_at(state: &Path, pr: &Pr) -> bool {
     let item = work_key(pr);
@@ -532,11 +607,7 @@ pub fn request(whooper: &Whooper, text: &str, queue: bool, picks: &[String]) -> 
                 .filter(|p| p.by_branch)
                 .and_then(|p| found.get(&p.of))
                 .map(|p| p.head_sha.clone());
-            let children: Vec<String> = stack
-                .iter()
-                .filter(|c| parents.get(c).is_some_and(|p| &p.of == r))
-                .map(Ref::name)
-                .collect();
+            let children = children_of(stack, &parents, r);
             let reviewed = reviewed_at(state, pr);
             let mut pr_notes = vec![];
             let mut queueable = true;
