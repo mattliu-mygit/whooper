@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack }
 import { Button, ChevronsLeftIcon, ChevronsRightIcon, IconButton, Markdown } from "@prompting-time/ui";
 import { createFeedback, FeedbackLine } from "../feedback";
 import { readPatch, showsLine } from "../patch";
-import type { Ask, Review } from "../protocol";
+import { VETTED, type Ask, type Review } from "../protocol";
 import { askThreads, type PageStore } from "../store";
 import { TITLE } from "../text";
 import { anchorText, readSelection, withQuote, type Anchor, type Selected } from "./selection";
@@ -62,14 +62,19 @@ function codeAnchor(review: Review, from: string | null | undefined): Extract<An
 }
 
 /** Saves text as a draft: a comment on the anchor's line of the diff, or else the quote and the text
- * added to the review's message. Resolves with what it did, in words. */
-async function saveDraft(store: PageStore, anchor: Anchor | null, quote: string | null, text: string): Promise<string> {
+ * added to the review's message. Text from ask `fromAsk`'s answer, which an AI wrote, is saved as from
+ * that ask, so submit marks the comment "AI comment (vetted)"; in the message, which is one text the
+ * user edits, the page writes that line before the answer's block itself. Resolves with what it did,
+ * in words. */
+async function saveDraft(store: PageStore, anchor: Anchor | null, quote: string | null, text: string, fromAsk?: number): Promise<string> {
   if (anchor?.kind === "code") {
-    await store.changeDraft({ op: "add", path: anchor.path, side: anchor.side, line: anchor.line, text: text.trim() });
+    await store.changeDraft({ op: "add", path: anchor.path, side: anchor.side, line: anchor.line, text: text.trim(), fromAsk });
     return `Added a draft comment on ${anchorText(anchor)}. It goes out only when you submit the review.`;
   }
   const message = store.state.review!.drafts.message;
-  await store.changeDraft({ op: "message", text: quote ? withQuote(message, quote, text) : [message.trim(), text.trim()].filter(Boolean).join("\n\n") });
+  const added = quote ? withQuote("", quote, text) : text.trim();
+  const block = fromAsk === undefined ? added : `${VETTED}\n\n${added}`;
+  await store.changeDraft({ op: "message", text: [message.trim(), block].filter(Boolean).join("\n\n") });
   return "Added to the review's message. It goes out only when you submit the review.";
 }
 
@@ -223,7 +228,8 @@ export function SelectionBar(props: { ask: AskState; root: () => HTMLElement | u
 }
 
 /** One answer in a conversation, with Add as draft comment, which saves it on the conversation's line of
- * the diff, or else in the review's message under its quote. */
+ * the diff, or else in the review's message under its quote, either way marked as the answer to this
+ * ask. */
 function AnswerItem(props: { store: PageStore; ask: Ask; quote: string | null; from: string | null }) {
   const feedback = createFeedback();
   const anchor = () => codeAnchor(props.store.state.review!, props.from);
@@ -237,7 +243,7 @@ function AnswerItem(props: { store: PageStore; ask: Ask; quote: string | null; f
         <div class="w-thread-actions">
           <Button
             disabled={feedback.pending()}
-            onClick={() => void feedback.run("Adding the answer as a draft…", async () => ({ text: await saveDraft(props.store, anchor(), props.quote, props.ask.answer) }))}
+            onClick={() => void feedback.run("Adding the answer as a draft…", async () => ({ text: await saveDraft(props.store, anchor(), props.quote, props.ask.answer, props.ask.id) }))}
           >
             {anchor() ? `Add as draft comment on ${anchor()!.path.split("/").at(-1)}:${anchor()!.line}` : "Add to the review's message"}
           </Button>

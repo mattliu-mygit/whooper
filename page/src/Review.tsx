@@ -242,6 +242,13 @@ function SubmitBar(props: { store: PageStore }) {
       </Button>
       <SubmitRefusal store={store} decision={decision} class="w-submit-line" />
       <Show when={store.state.submitted}>{(text) => <p class="w-hint w-submit-line">Submitted. Whooper says: {text()}</p>}</Show>
+      <Show when={store.state.discarded}>
+        {(text) => (
+          <p class="w-hint w-submit-line" role="status">
+            {text()}
+          </p>
+        )}
+      </Show>
       <Show when={error()}>
         <p class="w-error w-submit-line" role="alert">
           {error()}

@@ -3,6 +3,7 @@ import {
   CallError,
   PROTOCOL_VERSION,
   readHostMessage,
+  type AddedComment,
   type Ask,
   type BatchResults,
   type Drafts,
@@ -94,8 +95,9 @@ export interface PageState {
   answers: Record<string, { question: string; answer: string }[]>;
   /** The Ask panel's answers this session, which whooper-show lists too once it reads the review again. */
   asked: Ask[];
-  /** Findings the user discarded: left out of the review and folded to one line. */
-  discarded: Record<string, boolean>;
+  /** What the last Discard did, "Discarded. …", which the Submit bar and the decision bar show once
+   * the card is gone; null before one. */
+  discarded: string | null;
   /** What whooper-submit printed after it posted the review on screen. */
   submitted: string | null;
 }
@@ -131,9 +133,23 @@ function reviewOf(shown: Shown): Review | null {
  * diff, as findings of kind comment, which DraftThread and the walkthrough show the same way. */
 export function draftFindings(review: Review): Finding[] {
   const added = (review.drafts.comments ?? []).map(
-    (c): Finding => ({ id: c.id, path: c.path, line: c.line, side: c.side, in_diff: true, title: "Your comment", draft: c.text, kind: "comment" }),
+    (c): Finding => ({
+      id: c.id,
+      path: c.path,
+      line: c.line,
+      side: c.side,
+      in_diff: true,
+      title: c.origin === "ask" ? "From Ask" : "Your comment",
+      draft: c.text,
+      kind: "comment",
+    }),
   );
   return [...review.findings.findings, ...added];
+}
+
+/** The comment added as `id`, the user's or an Ask answer's, or undefined for Whooper's finding. */
+export function addedComment(review: Review, id: string): AddedComment | undefined {
+  return (review.drafts.comments ?? []).find((c) => c.id === id);
 }
 
 /** The review's asks in conversations, each oldest first, the conversations in the order they started:
@@ -168,7 +184,7 @@ export function createPageStore(link: HostLink) {
     loadError: null,
     answers: {},
     asked: [],
-    discarded: {},
+    discarded: null,
     submitted: null,
   });
   const waiting = new Map<number, { resolve: (json: unknown) => void; reject: (error: Error) => void }>();
@@ -340,7 +356,7 @@ export function createPageStore(link: HostLink) {
       s.loadError = null;
       s.answers = {};
       s.asked = [];
-      s.discarded = {};
+      s.discarded = null;
       s.submitted = null;
     });
     const id = openRun();
@@ -478,6 +494,7 @@ export function createPageStore(link: HostLink) {
       if ("finding" in change) args.push(change.finding);
       if (change.op === "add") args.push(change.path, change.side, String(change.line));
       if ("text" in change) args.push(change.text);
+      if (change.op === "add" && change.fromAsk !== undefined) args.push("--from-ask", String(change.fromAsk));
       const drafts = (await call("draft", args)) as Drafts;
       setDrafts(id, drafts);
       return drafts;
@@ -546,18 +563,21 @@ export function createPageStore(link: HostLink) {
     sync,
     /** Whether a round runs: one the page asked for, or one whooper-status says runs. */
     polling: () => rounds() > 0 || state.status?.round.running === true,
-    /** Leaves the finding out of the review and folds its comment to one line. */
+    /** Deletes an added comment, the user's or an Ask answer's, from the drafts with whooper draft
+     * remove, so its card goes, and says so in `discarded`; resolves with those words. */
     discard: async (finding: string) => {
       const id = runId();
-      setDrafts(id, (await call("draft", [id, "leave-out", finding])) as Drafts);
+      const comment = state.review ? addedComment(state.review, finding) : undefined;
+      const drafts = (await call("draft", [id, "remove", finding])) as Drafts;
+      const what = comment?.origin === "ask" ? "The Ask answer" : "Your draft comment";
+      const said = `Discarded. ${what}${comment ? ` on ${comment.path.split("/").pop()}:${comment.line}` : ""} is out of the review.`;
       setState((s) => {
-        s.discarded[finding] = true;
+        if (s.review?.run_id !== id) return;
+        s.review.drafts = drafts;
+        s.discarded = said;
       });
+      return said;
     },
-    unfold: (finding: string) =>
-      setState((s) => {
-        s.discarded[finding] = false;
-      }),
     dispose: () => {
       stop();
       clearTimeout(release);

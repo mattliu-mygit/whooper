@@ -47,7 +47,7 @@ enum Command {
     Status,
     /// Prints one review run as JSON.
     Show { run_id: String },
-    /// Prints a review's drafts, or changes them: include, leave-out, text, add, approve, comment, message.
+    /// Prints a review's drafts, or changes them: include, leave-out, text, add, remove, approve, comment, message.
     Draft {
         #[arg(allow_hyphen_values = true, num_args = 0..)]
         args: Vec<String>,

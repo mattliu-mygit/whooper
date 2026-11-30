@@ -162,26 +162,61 @@ describe("Whooper's page with the fake host", () => {
     expect(within(screen.getByRole("region", { name: "Submit review" })).getByText("2 comments")).toBeInTheDocument();
   }, 30_000);
 
-  it("discards the user's own comment, which leaves it out and folds it to a line with Show", async () => {
+  it("discards the user's own comment with whooper draft remove: the card goes, the Submit count drops, and the bar says so", async () => {
     const host = renderWithFakeHost(OPEN);
     await thread("config_test.go:18");
     host.changeFromElsewhere(RUN, "add", "internal/cacheconfig/config_test.go", "RIGHT", "12", "Why a second bound?");
     const mine = await thread("config_test.go:12");
     const bar = screen.getByRole("region", { name: "Submit review" });
     await waitFor(() => expect(within(bar).getByText("3 comments")).toBeInTheDocument());
-    expect(mine).toHaveTextContent("Your draft comment · comment · config_test.go:12 · included");
+    expect(mine).toHaveTextContent("You · draft comment · config_test.go:12 · included");
     expect(within(mine).queryByRole("button", { name: "Ask about this" })).not.toBeInTheDocument();
     // Whooper's findings have Leave out, not Discard.
     expect(within(await thread("config_test.go:18")).queryByRole("button", { name: "Discard" })).not.toBeInTheDocument();
 
     fireEvent.click(within(mine).getByRole("button", { name: "Discard" }));
-    const folded = await screen.findByText("Your draft comment · config_test.go:12 · discarded");
-    await waitFor(() => expect(within(bar).getByText("2 comments")).toBeInTheDocument());
-    const show = within(folded.closest("section")!).getByRole("button", { name: "Show" });
-    await waitFor(() => expect(show).toHaveFocus());
-    expect(changes(host)).toEqual([[RUN, "leave-out", "you-1"]]);
-    fireEvent.click(show);
-    expect(await thread("config_test.go:12")).toHaveTextContent("· left out");
+    // The click shows at once, before the host answers.
+    expect(within(mine).getByRole("status")).toHaveTextContent("Discarding…");
+    expect(await within(bar).findByRole("status")).toHaveTextContent("Discarded. Your draft comment on config_test.go:12 is out of the review.");
+    expect(within(bar).getByText("2 comments")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Draft comment on config_test.go:12" })).not.toBeInTheDocument();
+    expect(changes(host)).toEqual([[RUN, "remove", "you-1"]]);
+  }, 30_000);
+
+  it("keeps the card and says Failed: in red when whooper draft remove refuses", async () => {
+    const host = renderWithFakeHost({
+      ...OPEN,
+      refuse: (action, args) => (action === "draft" && args[1] === "remove" ? "whooper-draft: the drafts are busy" : null),
+    });
+    await thread("config_test.go:18");
+    host.changeFromElsewhere(RUN, "add", "internal/cacheconfig/config_test.go", "RIGHT", "12", "Why a second bound?");
+    const mine = await thread("config_test.go:12");
+    fireEvent.click(within(mine).getByRole("button", { name: "Discard" }));
+    expect(await within(mine).findByRole("alert")).toHaveTextContent("Failed: whooper-draft: the drafts are busy");
+    expect(within(screen.getByRole("region", { name: "Submit review" })).getByText("3 comments")).toBeInTheDocument();
+    expect(mine).toHaveTextContent("You · draft comment · config_test.go:12 · included");
+  }, 30_000);
+
+  it("shows an Ask answer's comment as From Ask, and the confirmation marks it as a vetted AI comment, edited or not, but not the user's own", async () => {
+    const confirmSubmit = vi.fn().mockResolvedValue(true);
+    const host = renderWithFakeHost({ ...OPEN, confirmSubmit });
+    await thread("config_test.go:18");
+    host.changeFromElsewhere(RUN, "add", "internal/cacheconfig/config_test.go", "RIGHT", "12", "Why a second bound?");
+    host.changeFromElsewhere(RUN, "add", "internal/cacheconfig/config_test.go", "RIGHT", "13", "It caps retries.", "--from-ask", "1");
+    const answer = await thread("config_test.go:13");
+    expect(answer).toHaveTextContent("From Ask · draft comment · config_test.go:13 · included");
+    expect(await thread("config_test.go:12")).toHaveTextContent("You · draft comment · config_test.go:12 · included");
+    fireEvent.click(within(answer).getByRole("button", { name: "Edit" }));
+    fireEvent.input(within(answer).getByRole("textbox", { name: "Comment" }), { target: { value: "It caps retries at 3." } });
+    fireEvent.click(within(answer).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(within(answer).queryByRole("textbox", { name: "Comment" })).not.toBeInTheDocument());
+
+    const bar = screen.getByRole("region", { name: "Submit review" });
+    fireEvent.click(await enabled(() => within(bar).getByRole("button", { name: "Submit review" })));
+    expect(await within(bar).findByText(/posted the review/)).toBeInTheDocument();
+    const shown = confirmSubmit.mock.calls[0][0] as string;
+    const bodies = JSON.parse(shown.slice(shown.indexOf("{"))).comments.map((c: { body: string }) => c.body);
+    expect(bodies.slice(-2)).toEqual(["Why a second bound?", "AI comment (vetted)\n\nIt caps retries at 3."]);
   }, 30_000);
 
   it("shows whooper-draft's refusal in the thread and keeps the editor open", async () => {

@@ -18,13 +18,14 @@ pub const NOT_SAFE_EXIT: i32 = 11;
 pub const MENTIONS_EXIT: i32 = 12;
 pub const CHANGED_EXIT: i32 = 13;
 pub const OUTSIDE_DIFF_EXIT: i32 = 14;
-/// Each comment whooper-submit posts from a finding starts with this line and a blank line: an AI
-/// wrote the comment, and the user read it and chose to post it. A comment the user wrote, added with
-/// whooper draft add, posts without it.
+/// Each comment whooper-submit posts from a finding, or from an answer to an ask (added with whooper
+/// draft add --from-ask), starts with this line and a blank line: an AI wrote the comment, and the user
+/// read it and chose to post it, edited or not. A comment the user wrote, added with whooper draft add
+/// and no --from-ask, posts without it.
 const VETTED: &str = "AI comment (vetted)";
 /// The message of an approval the user left without one, when it includes comments.
 const PRE_APPROVAL: &str = "Pre-approving to unblock";
-pub const DRAFT_USAGE: &str = "usage: whooper draft <run-id> [include <id> | leave-out <id> | text <id> <text> | add <path> <LEFT|RIGHT> <line> <text> | approve | comment | message <text>]";
+pub const DRAFT_USAGE: &str = "usage: whooper draft <run-id> [include <id> | leave-out <id> | text <id> <text> | add <path> <LEFT|RIGHT> <line> <text> [--from-ask <ask-id>] | remove <id> | approve | comment | message <text>]";
 
 /// The @-mentions in text, such as @alice or the team @example-org/reviewers. A handle preceded by a
 /// word character, a dot, an @, or a slash, as in an email address or a path, is none.
@@ -156,8 +157,21 @@ pub fn draft(state: &Path, args: &[String]) -> Result<()> {
 /// Whooper's agent, and a terminal can each change one run's drafts at the same moment. After the
 /// review is submitted a change would not reach GitHub, so it refuses.
 fn change_drafts(run: &Path, change: &str, args: &[String]) -> Result<Value> {
+    // add's --from-ask <ask-id> may stand anywhere after add.
+    let mut args = args.to_vec();
+    let mut from_ask = None;
+    if change == "add"
+        && let Some(at) = args.iter().position(|a| a == "--from-ask")
+    {
+        if at + 1 >= args.len() {
+            fail!("{DRAFT_USAGE}");
+        }
+        from_ask = Some(args.remove(at + 1));
+        args.remove(at);
+    }
+    let args = &args[..];
     let takes = match change {
-        "include" | "leave-out" | "message" => 1,
+        "include" | "leave-out" | "message" | "remove" => 1,
         "text" => 2,
         "add" => 4,
         "approve" | "comment" => 0,
@@ -187,9 +201,14 @@ fn change_drafts(run: &Path, change: &str, args: &[String]) -> Result<Value> {
         .collect();
     match change {
         "add" => {
-            let id = add_comment(run, &mut drafts, &ids, args)?;
+            let origin = match &from_ask {
+                Some(ask) => Origin::Ask(ask_id(run, ask)?),
+                None => Origin::User,
+            };
+            let id = add_comment(run, &mut drafts, &ids, args, origin)?;
             ids.push(id);
         }
+        "remove" => remove_comment(&mut drafts, &findings, &args[0])?,
         "include" | "leave-out" | "text" => {
             if !ids.contains(&args[0]) {
                 let listed = if ids.is_empty() {
@@ -227,10 +246,67 @@ fn added_comments(drafts: &Value) -> impl Iterator<Item = &Value> {
     drafts["comments"].as_array().into_iter().flatten()
 }
 
+/// Who wrote an added comment: the user, or the review's agent in its answer to ask n, which the user
+/// added with whooper draft add --from-ask n.
+enum Origin {
+    User,
+    Ask(u64),
+}
+
+/// The number of the ask that given names, a saved answer in the run's asks/<n>.json; refuses any
+/// other.
+fn ask_id(run: &Path, given: &str) -> Result<u64> {
+    match given.parse::<u64>() {
+        Ok(n) if n > 0 && run.join("asks").join(format!("{n}.json")).is_file() => Ok(n),
+        _ => fail!(
+            "whooper-draft: the run has no answered ask {given}; --from-ask takes the number of a saved ask, asks/<n>.json"
+        ),
+    }
+}
+
+/// Whether an added comment came from an answer to an ask; one saved before comments had an origin
+/// is the user's.
+fn from_ask(comment: &Value) -> bool {
+    comment["origin"] == "ask"
+}
+
+/// Deletes the added comment id from drafts. Refuses one of Whooper's findings, which the user leaves
+/// out instead, and an ID no added comment has.
+fn remove_comment(drafts: &mut Value, findings: &Value, id: &str) -> Result<()> {
+    let finding = findings["findings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|f| f["id"] == id);
+    if finding {
+        fail!(
+            "whooper-draft: {id} is Whooper's finding, which stays in the review's record; leave it out with whooper draft <run-id> leave-out {id}"
+        );
+    }
+    let Some(at) = added_comments(drafts).position(|c| c["id"] == id) else {
+        fail!("whooper-draft: the run has no added comment {id}");
+    };
+    drafts["comments"]
+        .as_array_mut()
+        .expect("drafts hold added comments")
+        .remove(at);
+    if let Some(choices) = drafts["findings"].as_object_mut() {
+        choices.remove(id);
+    }
+    Ok(())
+}
+
 /// Adds a comment on line args[2] of path args[0], side args[1], with text args[3], to drafts as
-/// you-<k>, the first such ID no finding or added comment has, included, and returns its ID. Refuses
-/// a line outside the PR's diff, where GitHub takes no comment.
-fn add_comment(run: &Path, drafts: &mut Value, ids: &[String], args: &[String]) -> Result<String> {
+/// you-<k>, the first such ID no finding or added comment has, included, with its origin, "user" or
+/// "ask" and the ask's number, and returns its ID. Refuses a line outside the PR's diff, where GitHub
+/// takes no comment.
+fn add_comment(
+    run: &Path,
+    drafts: &mut Value,
+    ids: &[String],
+    args: &[String],
+    origin: Origin,
+) -> Result<String> {
     let (path, side, text) = (&args[0], args[1].as_str(), &args[3]);
     let line: i64 = match args[2].parse() {
         Ok(n) if n > 0 => n,
@@ -253,7 +329,14 @@ fn add_comment(run: &Path, drafts: &mut Value, ids: &[String], args: &[String]) 
         .map(|k| format!("you-{k}"))
         .find(|id| !ids.contains(id))
         .expect("an unused ID");
-    let comment = json!({"id": id, "path": path, "line": line, "side": side, "text": text});
+    let mut comment = json!({"id": id, "path": path, "line": line, "side": side, "text": text});
+    match origin {
+        Origin::User => comment["origin"] = json!("user"),
+        Origin::Ask(n) => {
+            comment["origin"] = json!("ask");
+            comment["ask"] = json!(n);
+        }
+    }
     match drafts["comments"].as_array_mut() {
         Some(comments) => comments.push(comment),
         None => drafts["comments"] = json!([comment]),
@@ -265,8 +348,9 @@ fn add_comment(run: &Path, drafts: &mut Value, ids: &[String], args: &[String]) 
 /// The comments whooper-submit posts, as (finding, body) pairs in findings.json's order, then the
 /// comments the user added in the order added: one for each the drafts include. A finding's body is
 /// VETTED, a blank line, and the user's text or else the finding's draft, opened with its Conventional
-/// Comments label, or its kind's when it has none; an added comment, which the user wrote, posts as
-/// written, with no marker.
+/// Comments label, or its kind's when it has none. An added comment posts as written, with VETTED and a
+/// blank line first when it came from an answer to an ask, and with no marker when the user wrote it,
+/// which is what one without an origin is.
 fn review_comments(findings: &Value, drafts: &Value) -> Vec<(Value, String)> {
     let label = Regex::new(r"^\*\*[A-Za-z]+(?: \([^)]*\))?:\*\*").unwrap();
     let mut comments = Vec::new();
@@ -303,8 +387,13 @@ fn review_comments(findings: &Value, drafts: &Value) -> Vec<(Value, String)> {
             .unwrap_or_default()
             .trim();
         let mut placed = c.clone();
-        placed["title"] = json!("your comment");
-        comments.push((placed, text.to_string()));
+        if from_ask(c) {
+            placed["title"] = json!("an answer you added");
+            comments.push((placed, format!("{VETTED}\n\n{text}")));
+        } else {
+            placed["title"] = json!("your comment");
+            comments.push((placed, text.to_string()));
+        }
     }
     comments
 }

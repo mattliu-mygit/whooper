@@ -306,15 +306,24 @@ bin/whooper draft <run-id>                                  # prints the drafts
 bin/whooper draft <run-id> include 2                        # or leave-out 2
 bin/whooper draft <run-id> text 2 '**question:** Why ...?'  # replaces finding 2's draft, label included
 bin/whooper draft <run-id> add src/api.go RIGHT 42 'Why sleep here?'  # adds your comment on a diff line
+bin/whooper draft <run-id> add src/api.go RIGHT 42 '...' --from-ask 3  # adds ask 3's answer there
+bin/whooper draft <run-id> remove you-1                     # deletes an added comment
 bin/whooper draft <run-id> approve                          # or comment
 bin/whooper draft <run-id> message 'Thanks, this reads well.'
 ```
 
-`add <path> <LEFT|RIGHT> <line> <text>` adds a comment of your own on a line of the PR's diff, as
-the page's Comment on selected code, or an answer turned into a comment, does. drafts.json keeps it
-in `comments`, with the ID `you-1`, `you-2`, and so on, included; `include`, `leave-out`, and `text`
-take that ID as they take a finding's. whooper-draft refuses a line outside the diff, where GitHub
-takes no comment.
+`add <path> <LEFT|RIGHT> <line> <text>` adds a comment on a line of the PR's diff, as the page's
+Comment on selected code does. drafts.json keeps it in `comments`, with the ID `you-1`, `you-2`, and
+so on, included, and `"origin": "user"`, since the user wrote it. With `--from-ask <n>`, as the
+page's Add as draft comment on an answer passes with the answer as the text, the comment is the
+review agent's answer in `asks/<n>.json` and keeps `"origin": "ask"` and `"ask": <n>`; whooper-draft refuses a
+number with no saved ask. A comment saved before comments had an origin counts as the user's.
+`include`, `leave-out`, and `text` take an added comment's ID as they take a finding's.
+whooper-draft refuses a line outside the diff, where GitHub takes no comment.
+
+`remove <id>` deletes an added comment, of either origin, from drafts.json, as the page's Discard
+does. It refuses one of Whooper's findings, which stay in the review's record and are left out
+instead, and, like every change, a review that was submitted or is posting.
 
 A run is safe to approve when it reviewed the PR, its verdict is `approve_once_ci_passes`, every
 finding it has is a nit, and its review did not fail. A run that skipped the PR, as the review of a
@@ -330,10 +339,14 @@ verdict, has no drafts; whooper-draft names the first part that does not fit.
 at the head the run reviewed. Each finding's comment is `AI comment (vetted)`, a blank line, and
 the text, which keeps the Conventional Comments label it opens with, such as `**nit:**`; a text
 without one gets its finding kind's. The marker stays on a finding the user edited, since Whooper
-drafted it. Added comments, from `add` above, come after the findings' and post exactly as
-written, with no marker and no label. An approval without a message says
+drafted it. Added comments, from `add` above, come after the findings', with no label added. One
+from an answer (`"origin": "ask"`) starts with the same marker, edited or not, since an AI wrote
+it; one the user wrote posts exactly as written, with no marker. An approval without a message says
 `Pre-approving to unblock` when it includes comments and nothing when it includes none; a message
-the user set, such as one the page's Comment added a quote to, posts as written, with no marker. A
+the user set, such as one the page's Comment added a quote to, posts as written, with no marker
+added. The message is one text the user can edit, so whooper-submit cannot tell who wrote which
+part: when the page adds an answer to it, it writes the line `AI comment (vetted)` before the
+answer's quoted block itself, and that line posts with the message unless the user deletes it. A
 review that includes no comment posts its message alone: an approval with the message `lgtm` posts
 an approval that says `lgtm`, and a comment review posts only what the user wrote.
 

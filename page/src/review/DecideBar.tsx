@@ -9,7 +9,7 @@ import { plural } from "../text";
  * review's message, which it saves when the box loses focus, and Submit review, which Prompting Time
  * confirms first, as the diff's submit bar does; a refusal shows why, and one that a flag lets through
  * offers that flag's button. It waits as one Decide… button in the corner until you click it or reach
- * the end of the walkthrough.
+ * the end of the walkthrough. Either way it says what the last Discard did, since that card is gone.
  */
 export function DecideBar(props: { store: PageStore; open: boolean; onOpen(): void; onEditDrafts(): void }) {
   const store = props.store;
@@ -24,6 +24,13 @@ export function DecideBar(props: { store: PageStore; open: boolean; onOpen(): vo
       when={props.open}
       fallback={
         <div class="decide-corner">
+          <Show when={store.state.discarded}>
+            {(text) => (
+              <span class="w-hint" role="status">
+                {text()}
+              </span>
+            )}
+          </Show>
           <Button
             variant="primary"
             onClick={() => {
@@ -59,6 +66,13 @@ export function DecideBar(props: { store: PageStore; open: boolean; onOpen(): vo
           onChange={() => decision.saveMessage()}
         />
         <span class="decide-spacer" />
+        <Show when={store.state.discarded}>
+          {(text) => (
+            <span class="w-hint" role="status">
+              {text()}
+            </span>
+          )}
+        </Show>
         <Show when={error()}>
           {(text) => (
             <span role="alert" class="w-error">

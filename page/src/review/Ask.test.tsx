@@ -189,11 +189,11 @@ describe("selecting text in a review", () => {
     press("Escape");
     fireEvent.click(screen.getByRole("button", { name: "Diff" }));
     fireEvent.click(await screen.findByRole("button", { name: /create\.go/ }, SLOW));
-    expect(await screen.findByText("Your draft comment · comment · create.go:11 · included", {}, SLOW)).toBeInTheDocument();
+    expect(await screen.findByText("You · draft comment · create.go:11 · included", {}, SLOW)).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Submit review" })).toHaveTextContent("2 comments");
   }, 30_000);
 
-  it("turns an answer into a draft comment on the asked line, or else adds it to the review's message", async () => {
+  it("turns an answer into a draft comment from the ask on the asked line, or else adds it to the review's message under the vetted marker", async () => {
     const host = openReview(RUN, {}, { answer: () => "It returned a slug." });
     await walkthrough();
     await selectLine("internal/projects/create.go", "change-deletion");
@@ -205,7 +205,17 @@ describe("selecting text in a review", () => {
     const add = await within(panel()!).findByRole("button", { name: "Add as draft comment on create.go:11" });
     fireEvent.click(add);
     await within(panel()!).findByText(/^Added a draft comment on internal\/projects\/create.go:11/);
-    expect(host.calls("draft").filter((args) => args[1] === "add").at(-1)).toEqual([RUN, "add", "internal/projects/create.go", "LEFT", "11", "It returned a slug."]);
+    const asked = host.calls("ask").length;
+    expect(host.calls("draft").filter((args) => args[1] === "add").at(-1)).toEqual([
+      RUN,
+      "add",
+      "internal/projects/create.go",
+      "LEFT",
+      "11",
+      "It returned a slug.",
+      "--from-ask",
+      String(asked),
+    ]);
 
     fireEvent.click(within(panel()!).getByRole("button", { name: "New question" }));
     typeQuestion("Anything else?");
@@ -213,6 +223,11 @@ describe("selecting text in a review", () => {
     await waitFor(() => expect(within(panel()!).getAllByRole("button", { name: "Add to the review's message" })).toHaveLength(1));
     fireEvent.click(within(panel()!).getByRole("button", { name: "Add to the review's message" }));
     await within(panel()!).findByText("Added to the review's message. It goes out only when you submit the review.");
-    expect(host.calls("draft").filter((args) => args[1] === "message").at(-1)).toEqual([RUN, "message", "It returned a slug."]);
+    expect(host.calls("draft").filter((args) => args[1] === "message").at(-1)).toEqual([RUN, "message", "AI comment (vetted)\n\nIt returned a slug."]);
+
+    press("Escape");
+    fireEvent.click(screen.getByRole("button", { name: "Diff" }));
+    fireEvent.click(await screen.findByRole("button", { name: /create\.go/ }, SLOW));
+    expect(await screen.findByText("From Ask · draft comment · create.go:11 · included", {}, SLOW)).toBeInTheDocument();
   }, 30_000);
 });
