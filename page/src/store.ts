@@ -1,4 +1,5 @@
 import { createSignal, createStore } from "solid-js";
+import { applyTheme } from "@prompting-time/ui";
 import {
   CallError,
   MAX_CALL_ARGS,
@@ -19,7 +20,6 @@ import {
   type WhooperStatus,
 } from "./protocol";
 import type { Line } from "./feedback";
-import { applyTheme } from "./theme";
 
 /** How the page reaches its host: in Prompting Time, the parent window; in tests, the fake host. */
 export interface HostLink {
