@@ -1,5 +1,6 @@
 import { createMemo, createSignal, For, onSettled, Show, untrack } from "solid-js";
 import { Button, Diff, parsePatchFiles, type DiffMark, type LineRange } from "@prompting-time/ui";
+import { createSameMemo } from "../same";
 import { listenToViewKeys, ViewHead, ViewLimits } from "./FullView";
 import type { Overview, TestGaps } from "../protocol";
 import { Inline, plural, Series, TITLE } from "../text";
@@ -134,6 +135,8 @@ export function PlaceGaps(props: { gaps: PlaceGapLines }) {
 export function TestGapsBlock(props: { testGaps: TestGaps; places: readonly Place[]; headingId: string; onOpen(button: HTMLButtonElement): void }) {
   const outside = (line: TestGapLine) => !props.places.some((place) => inPlace(line, place));
   const notRun = createMemo(() => props.testGaps.lines.filter((line) => line.status === NOT_RUN && outside(line)));
+  // The same groups while they read the same, so a new read of the review keeps their rows.
+  const notRunFiles = createSameMemo(() => byFile(notRun()));
   const survived = createMemo(() => byFile(changedLines(props.testGaps.lines, SURVIVED).filter(outside)).flatMap((file) => file.lines));
   const hasPlaces = () => props.places.length > 0;
   return (
@@ -158,7 +161,7 @@ export function TestGapsBlock(props: { testGaps: TestGaps; places: readonly Plac
           <div class="walk-view-group">
             <p>{hasPlaces() ? "Outside the places to look, no test ran" : "No test ran"} {plural(notRun().length, "changed line")}:</p>
             <ul>
-              <For each={byFile(notRun())}>
+              <For each={notRunFiles()}>
                 {(file) => <li><code>{file.path}</code> <span class="walk-muted">{lineList(file.lines.map((line) => line.line))}</span></li>}
               </For>
             </ul>

@@ -103,7 +103,8 @@ export function ReviewScreen(props: { store: PageStore; top?: JSX.Element; openA
           <Show when={elsewhere().length > 0}>
             <section class="w-card" aria-label="Comments on files outside the diff">
               <header class="w-card-header">Comments on files the diff does not change</header>
-              <For each={elsewhere()}>{(f) => <DraftThread store={store} findingId={f.id} />}</For>
+              {/* By ID, since a new read of the review brings new objects for the same comments, and each card keeps its editor. */}
+              <For each={elsewhere().map((f) => f.id)}>{(id) => <DraftThread store={store} findingId={id} />}</For>
             </section>
           </Show>
           <Show when={file()}>{(f) => <FileCard store={store} file={f()} findings={findingsIn(f().path)} layout={layout()} patch={review().patch} target={f().path === openAt?.path ? target : null} />}</Show>
@@ -198,7 +199,7 @@ function FileCard(props: { store: PageStore; file: PatchFile; findings: Finding[
       <Show when={offLine().length > 0}>
         <div class="w-off-line">
           <p class="w-hint">Comments on lines the diff does not show:</p>
-          <For each={offLine()}>{(f) => <DraftThread store={props.store} findingId={f.id} />}</For>
+          <For each={offLine().map((f) => f.id)}>{(id) => <DraftThread store={props.store} findingId={id} />}</For>
         </div>
       </Show>
       {/* A diff that fails to draw says why, in place of a blank card; an uncaught error in Solid 2.0 would also stop every update in the page. */}

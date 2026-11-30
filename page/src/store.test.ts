@@ -1,7 +1,7 @@
 import { createRoot, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CallError, type PageMessage } from "./protocol";
-import { createPageStore, HOLD_MS } from "./store";
+import { createPageStore, HOLD_MS, UNREAD } from "./store";
 
 /** A store wired to a host the test answers by hand. */
 function storeWithHost() {
@@ -228,5 +228,42 @@ describe("the page store", () => {
     expect(held()).toBe(true);
     vi.advanceTimersByTime(1);
     expect(held()).toBe(false);
+  });
+
+  it("leaves out the files of a run that nothing the page shows is read from", () => {
+    const run = "runs/20310727T010246Z-101";
+    const left = [
+      `${run}/stdout.log`,
+      `${run}/stderr.log`,
+      `${run}/transcript.json`,
+      `${run}/transcript.jsonl`,
+      `${run}/log.md`,
+      `${run}/setup.log`,
+      `${run}/teardown.log`,
+      `${run}/prompt.md`,
+      `${run}/tmp`,
+      `${run}/tmp/go-build1/b001/_pkg_.a`,
+      `${run}/head/internal/cache.go`,
+      `${run}/base`,
+      `${run}/asks/2.prompt.md`,
+      `${run}/asks/2.transcript.jsonl`,
+      "locks/example-org-widgets-101/work/clone/x.go",
+      "run.log",
+    ];
+    const read = [
+      `${run}/findings.json`,
+      `${run}/drafts.json`,
+      `${run}/diff.patch`,
+      `${run}/failure.json`,
+      `${run}/submit.json`,
+      `${run}/asks/2.json`,
+      `${run}/headline.json`,
+      "locks/example-org-widgets-101/pid",
+      "locks/example-org-widgets-101/run_id",
+      "rounds.jsonl",
+      "poll/github.json",
+    ];
+    expect(left.filter((file) => !UNREAD.test(file))).toEqual([]);
+    expect(read.filter((file) => UNREAD.test(file))).toEqual([]);
   });
 });

@@ -3,6 +3,7 @@ import { Button, ChevronsLeftIcon, ChevronsRightIcon, IconButton, Markdown } fro
 import { createFeedback, FeedbackLine, LineView, SLOW_MS } from "../feedback";
 import { readPatch, showsLine } from "../patch";
 import { askStatus, VETTED, type Ask, type Review } from "../protocol";
+import { createSameMemo } from "../same";
 import { askThreads, type PageStore } from "../store";
 import { TITLE } from "../text";
 import { ASK_WIDTH, askWidth, fitAskWidth, type AskWidth } from "./askWidth";
@@ -412,7 +413,9 @@ export function AskPanel(props: { ask: AskState; width?: AskWidth }) {
   });
   const shownWidth = () => fitAskWidth(width.width(), windowWidth());
   const maxWidth = () => fitAskWidth(Number.POSITIVE_INFINITY, windowWidth());
-  const threads = createMemo(() => askThreads(store.state.shown?.asks ?? [], store.state.asked));
+  // A new read of the review brings new objects for the same asks; the ones that are equal stay as
+  // they were, so an answer isn't drawn again, which would scroll the panel and lose a selection in it.
+  const threads = createSameMemo(() => askThreads(store.state.shown?.asks ?? [], store.state.asked));
   const [question, setQuestion] = createSignal("");
   // The question that runs, shown in the conversation while it does, or after it failed.
   const [asked, setAsked] = createSignal<string | null>(null);

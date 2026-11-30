@@ -1,4 +1,4 @@
-import { createSignal, createStore } from "solid-js";
+import { createSignal, createStore, snapshot } from "solid-js";
 import { applyTheme } from "@prompting-time/ui";
 import {
   askStatus,
@@ -21,6 +21,7 @@ import {
   type WhooperStatus,
 } from "./protocol";
 import type { Line } from "./feedback";
+import { keepSame } from "./same";
 
 /** How the page reaches its host: in Prompting Time, the parent window; in tests, the fake host. */
 export interface HostLink {
@@ -193,10 +194,21 @@ export const READ_TRIES = 3;
 export const READ_RETRY_MS = 1000;
 
 /** The files in Whooper's state folder that no read prints anything from: what a running review's
- * agent writes as it works (its transcript and output logs, and an ask's), the clones and temporary
- * files of a review in head/, base/, and tmp/, and Whooper's own logs. They change many times a
- * second while reviews run, so the page reads nothing again for them. */
-const UNREAD = /^runs\/[^/]+\/((head|base|tmp)(\/|$)|(.*\/)?([^/]*\.)?(transcript\.jsonl?|stdout\.log|stderr\.log)$)|^[^/]+\.log$/;
+ * agent writes as it works (its transcript, output logs, and prompt, and an ask's), the review's log
+ * and its steps' logs, the clones and temporary files of a review in head/, base/, and tmp/, a review
+ * lock's work folder, and Whooper's own logs. They change many times a second while reviews run, so
+ * the page reads nothing again for them. */
+export const UNREAD =
+  /^runs\/[^/]+\/((head|base|tmp)(\/|$)|(log\.md|setup\.log|teardown\.log|fetch\.log)$|(.*\/)?([^/]*\.)?(transcript\.jsonl?|stdout\.log|stderr\.log|prompt\.md)$)|^locks\/[^/]+\/work(\/|$)|^[^/]+\.log$/;
+
+/** The kinds of input that take typed text. */
+const TEXT_INPUTS = new Set(["text", "search", "url", "email", "tel", "password", "number"]);
+
+/** Whether `before`, a value of the store, holds the same data as `next`, a value just read. */
+const same = <T>(before: T, next: T) => {
+  const plain = snapshot(before);
+  return keepSame(plain, next) === plain;
+};
 
 /**
  * The page's state, read from Whooper through the host with page protocol 2: each read and change
@@ -319,7 +331,8 @@ export function createPageStore(link: HostLink) {
     coalesce("status", async () => {
       try {
         const status = (await retried("status", () => readCall("status"))) as WhooperStatus | null;
-        if (status)
+        // A read that finds what the page shows changes nothing, so no list draws again.
+        if (status && !same(state.status, status))
           setState((s) => {
             s.status = status;
           });
@@ -341,7 +354,7 @@ export function createPageStore(link: HostLink) {
       const since = sinceOf(asked);
       try {
         const listed = (await retried(key, () => readCall("reviews", since === null ? [] : ["--since", since]))) as ReviewList | null;
-        if (!listed || span !== asked) return;
+        if (!listed || span !== asked || same(state.listed, listed)) return;
         setState((s) => {
           s.listed = listed;
         });
@@ -360,7 +373,8 @@ export function createPageStore(link: HostLink) {
     void readReviews();
   }
 
-  /** Reads the open review again; what arrives after the user opened another route is dropped. */
+  /** Reads the open review, again once it shows, when it waits while the user types (whenNotTyping);
+   * what arrives after the user opened another route is dropped. */
   function readReview(id: string) {
     const key = `show-review ${id}`;
     return coalesce(key, async () => {
@@ -368,10 +382,14 @@ export function createPageStore(link: HostLink) {
       try {
         const shown = (await retried(key, () => readCall("show-review", [id]))) as Shown | null;
         if (!shown || openRun() !== id) return;
-        setState((s) => {
-          s.shown = shown;
-          s.review = reviewOf(shown);
-          s.loadError = null;
+        whenNotTyping(id, "review", () => {
+          // A read that finds what the page shows changes nothing, so nothing draws again.
+          if (state.loadError === null && same(state.shown, shown)) return;
+          setState((s) => {
+            s.shown = shown;
+            s.review = reviewOf(shown);
+            s.loadError = null;
+          });
         });
       } catch (e) {
         if (openRun() === id)
@@ -406,12 +424,59 @@ export function createPageStore(link: HostLink) {
       if (openRun() !== id) return;
       try {
         const drafts = (await readCall("draft", [id])) as Drafts;
-        setDrafts(id, drafts);
+        whenNotTyping(id, "drafts", () => {
+          if (state.review?.run_id === id && !same(state.review.drafts, drafts)) setDrafts(id, drafts);
+        });
       } catch {
         // whooper-show reads the drafts again on the next change.
       }
     });
   }
+
+  // A read of the review on screen that arrives while the user types in a box that holds text, or
+  // composes text with an input method, waits until the focus leaves the box: drawing it could move
+  // the box, as the diff does a line's comments when it draws their file again, which takes the
+  // focus, the caret, and the composition with it. What the user's own actions return shows at once.
+  // A review's read holds its drafts, so it replaces a waiting read of the drafts.
+  let waitingReads: { kind: "review" | "drafts"; show: () => void }[] = [];
+  let composing = false;
+  function typing() {
+    // A box keeps the focus in the page while the user works in Prompting Time's window.
+    const box = document.hasFocus() ? document.activeElement : null;
+    if (box instanceof HTMLElement && box.isContentEditable) return true;
+    const typed = box instanceof HTMLTextAreaElement || (box instanceof HTMLInputElement && TEXT_INPUTS.has(box.type));
+    return typed && (composing || box.value !== "");
+  }
+  /** Shows a read of run id's review or drafts now, unless it would replace the review on screen while the user types. */
+  function whenNotTyping(id: string, kind: "review" | "drafts", show: () => void) {
+    if (state.shown?.run_id !== id || !typing()) return show();
+    const kept = kind === "review" ? [] : waitingReads.filter((waiting) => waiting.kind === "review");
+    waitingReads = [...kept, { kind, show }];
+  }
+  function showWaitingReads() {
+    if (typing()) return;
+    const waiting = waitingReads;
+    waitingReads = [];
+    for (const read of waiting) read.show();
+  }
+  const stopWatchingTyping = (() => {
+    // The focus leaves one element before it reaches the next, so the check waits for it to land.
+    const left = () => setTimeout(showWaitingReads);
+    const composed = (event: Event) => {
+      composing = event.type === "compositionstart";
+      if (!composing) left();
+    };
+    document.addEventListener("focusout", left);
+    window.addEventListener("blur", left);
+    document.addEventListener("compositionstart", composed);
+    document.addEventListener("compositionend", composed);
+    return () => {
+      document.removeEventListener("focusout", left);
+      window.removeEventListener("blur", left);
+      document.removeEventListener("compositionstart", composed);
+      document.removeEventListener("compositionend", composed);
+    };
+  })();
 
   function setDrafts(id: string, drafts: Drafts) {
     setState((s) => {
@@ -499,6 +564,7 @@ export function createPageStore(link: HostLink) {
       return;
     }
     route = next;
+    waitingReads = [];
     setState((s) => {
       s.route = next;
       s.shown = null;
@@ -861,6 +927,7 @@ export function createPageStore(link: HostLink) {
     dispose: () => {
       disposed = true;
       stop();
+      stopWatchingTyping();
       clearTimeout(release);
       clearTimeout(gathering);
     },
