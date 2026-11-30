@@ -54,6 +54,9 @@
 //   ask <run-id> <question> (--quote <text> --from <where> | --thread <n>)? --json
 //                              bin/whooper-ask: the Ask panel's question, about selected text or a
 //                              follow-up in conversation n; prints the saved Ask
+//   ask <run-id> --retry <n> --json
+//                              bin/whooper-ask: asks ask n again in place, after it was interrupted
+//                              or failed; prints the saved Ask
 //   submit <run-id> [--approve-anyway] [--allow-mentions]
 //                              bin/whooper-submit, after Prompting Time's confirmation
 //   skip <run-id> [--undo], remove <run-id> [--undo], retry <run-id>
@@ -356,11 +359,12 @@ export interface Shown {
   places_patch?: string | null;
 }
 
-/** One of whooper-ask's saved answers, asks/<id>.json. */
 /** The line whooper-submit opens an AI-written comment with, a finding's or an Ask answer's, and the
  * page writes before an Ask answer it adds to the review's message. */
 export const VETTED = "AI comment (vetted)";
 
+/** One of whooper-ask's saved asks, asks/<id>.json, which whooper ask writes as it starts and again
+ * when its answer comes or it fails. */
 export interface Ask {
   /** Its number, n of asks/<n>.json. */
   id: number;
@@ -374,8 +378,22 @@ export interface Ask {
    * own: its conversation's first ask holds it. */
   quote?: string | null;
   from?: string | null;
-  answer: string;
+  /** asking while whooper ask runs, interrupted once its process is gone without an answer (as when
+   * Prompting Time quit), answered, or failed with `error`; an older Whooper leaves it out of what is
+   * always an answer. */
+  status?: AskStatus;
+  /** The answer, once there is one. */
+  answer?: string | null;
+  /** Why it failed. */
+  error?: string | null;
+  /** When it started, in UTC; a retry starts it again. */
+  started_at?: string;
 }
+
+export type AskStatus = "asking" | "answered" | "failed" | "interrupted";
+
+/** An ask's status, an older Whooper's saved ask counting as answered. */
+export const askStatus = (ask: Ask): AskStatus => ask.status ?? "answered";
 
 export type Verdict = "approve_once_ci_passes" | "look_first";
 

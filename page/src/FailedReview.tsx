@@ -2,7 +2,7 @@ import { createSignal, For, Show, untrack } from "solid-js";
 import { Button, Markdown, StatusDot, Textarea } from "@prompting-time/ui";
 import { newestAtCause } from "./Causes";
 import { createFeedback, FeedbackLine } from "./feedback";
-import type { Shown } from "./protocol";
+import { askStatus, type Shown } from "./protocol";
 import type { PageStore } from "./store";
 import { shortSha, waitingText } from "./text";
 
@@ -27,7 +27,8 @@ export function FailedReview(props: { store: PageStore; shown: Shown }) {
   const [question, setQuestion] = createSignal(untrack(waiting) ? "Why is this review waiting?" : "Why did this review fail?");
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
-  const answers = () => [...props.shown.asks, ...store.state.answers];
+  // An ask still being answered, or one that got none, shows once it has its answer.
+  const answers = () => [...props.shown.asks.filter((a) => askStatus(a) === "answered"), ...store.state.answers];
   const blocking = () => (props.shown.cause?.scope === "all" ? props.shown.cause : null);
   // The rerun whooper-reviews lists for this review, queued and not yet started.
   const rerun = () =>
@@ -146,7 +147,7 @@ export function FailedReview(props: { store: PageStore; shown: Shown }) {
               {(entry) => (
                 <li class="w-answer">
                   <p class="w-answer-question">{entry.question}</p>
-                  <Markdown content={entry.answer} />
+                  <Markdown content={entry.answer ?? ""} />
                 </li>
               )}
             </For>

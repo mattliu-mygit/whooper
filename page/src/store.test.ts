@@ -29,6 +29,47 @@ describe("the page store", () => {
   beforeEach(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }));
   afterEach(() => vi.useRealTimers());
 
+  it("reads the review again before a failed Ask panel question rejects, so the panel knows whether whooper ask saved it as failed", async () => {
+    const { store, send, lastCall, calls } = storeWithHost();
+    const settle = async () => {
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    };
+    const shownWith = (asks: object[]) => ({ run_id: "r1", outcome: "failed", asks });
+    send({ type: "open", route: "/reviews/r1" });
+    send({ type: "result", reply_to: lastCall("show-review"), json: shownWith([]) });
+    await settle();
+    const reads = calls("show-review").length;
+    let rejected: Error | null = null;
+    const asked = store.askInPanel("Why?", null).catch((e: Error) => (rejected = e));
+    // Prompting Time replies as the command ends, before its watch says the ask's file changed.
+    send({ type: "error", reply_to: lastCall("ask"), message: "whooper-ask: the ask run exited 1 without an answer" });
+    await settle();
+    expect(calls("show-review")).toHaveLength(reads + 1);
+    expect(rejected).toBeNull();
+    send({ type: "result", reply_to: lastCall("show-review"), json: shownWith([{ id: 1, thread: 1, question: "Why?", finding: null, status: "failed", error: "it broke" }]) });
+    await asked;
+    expect(rejected!.message).toBe("whooper-ask: the ask run exited 1 without an answer");
+    expect(store.state.shown?.asks[0].status).toBe("failed");
+  });
+
+  it("numbers its calls above those of the page it reloads, so a reply to the old page's Ask is not taken for its own call", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    vi.setSystemTime(new Date("2031-07-27T10:00:00Z"));
+    const before = storeWithHost();
+    before.send({ type: "open", route: "/reviews/r1" });
+    void before.store.askInPanel("Why?", null).catch(() => {});
+    const old = before.lastCall("ask");
+    // The reloaded page, a moment later, reads the review.
+    vi.setSystemTime(Date.now() + 1);
+    const after = storeWithHost();
+    after.send({ type: "open", route: "/reviews/r1" });
+    const read = after.lastCall("show-review");
+    expect(read).toBeGreaterThan(old);
+    after.send({ type: "result", reply_to: old, json: { id: 1, thread: 1, question: "Why?", finding: null, answer: "Because." } });
+    flush();
+    expect(after.store.state.shown).toBeNull();
+  });
+
   it("holds the action buttons while an action runs, for HOLD_MS after its reply, and HOLD_MS after an open in that time", async () => {
     const { store, send, lastCall, held } = storeWithHost();
     send({ type: "open", route: "/reviews/r1" });

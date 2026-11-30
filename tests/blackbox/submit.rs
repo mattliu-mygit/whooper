@@ -1421,11 +1421,22 @@ fn a_comment_saved_before_comments_had_an_origin_posts_as_the_users() {
 fn draft_refuses_from_ask_without_a_saved_ask() {
     let s = Submit::new();
     save_ask(&s, 1, "x");
+    // An ask that failed has no answer to add.
+    fs::write(
+        s.run.join("asks/3.json"),
+        json!({"id": 3, "thread": 3, "question": "Why?", "status": "failed", "error": "it broke"})
+            .to_string(),
+    )
+    .unwrap();
     let orders = "services/orders/internal/api/orders.go";
     for (change, why) in [
         (
             &["add", orders, "RIGHT", "40", "x", "--from-ask", "2"][..],
             "no answered ask 2",
+        ),
+        (
+            &["add", orders, "RIGHT", "40", "x", "--from-ask", "3"],
+            "no answered ask 3",
         ),
         (
             &["add", orders, "RIGHT", "40", "x", "--from-ask", "one"],
