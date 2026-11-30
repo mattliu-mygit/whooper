@@ -2,7 +2,8 @@
 //! at head h1. gh is a fake: it records each call in calls.log, reports the PR's head from the file
 //! head, saves each review it is asked to post as posted-<n>.json, and fails any other call, so no test
 //! reaches GitHub. Unless a test changes it, the run is not safe to approve: its verdict is look_first,
-//! and of its findings BUG, QUESTION, and NIT, only NIT is a nit.
+//! and of its findings BUG, QUESTION, and NIT, only NIT is a nit. All three sit on lines of the diff,
+//! so its drafts start as a comment with all three included.
 
 use std::fs;
 use std::path::PathBuf;
@@ -129,6 +130,13 @@ esac"#
         let result = json!({"status": status, "skip_reason": skip_reason,
             "approval": {"verdict": verdict, "reason": reason(verdict)}, "findings": findings});
         fs::write(self.run.join("findings.json"), result.to_string()).unwrap();
+    }
+
+    /// Saves drafts.json as a user who left every comment out and kept the comment event, which the
+    /// drafts keep whatever whooper draft would start a new run as.
+    fn leave_all_out(&self) {
+        let drafts = json!({"event": "COMMENT", "message": "", "findings": {}});
+        fs::write(self.run.join("drafts.json"), drafts.to_string()).unwrap();
     }
 
     fn draft(&self, change: &[&str]) -> Value {
@@ -266,8 +274,9 @@ fn posts_the_included_drafts_as_one_review_at_the_reviewed_head() {
 fn a_finding_left_out_stays_out() {
     let s = Submit::new();
     for change in [
-        &["include", "1"][..],
-        &["include", "2"],
+        &["leave-out", "1"][..],
+        &["leave-out", "3"],
+        &["include", "1"],
         &["leave-out", "1"],
     ] {
         s.draft(change);
@@ -435,6 +444,7 @@ fn print_writes_the_request_that_would_post_and_posts_nothing() {
 #[test]
 fn expect_posts_only_the_request_print_showed() {
     let s = Submit::new();
+    s.leave_all_out();
     let missing = s.submit(&["--expect"]);
     assert_eq!(code(&missing), Some(1));
     assert!(err(&missing).contains("usage"));
@@ -598,6 +608,12 @@ fn a_review_without_comments_posts_its_message() {
     ] {
         let s = Submit::new();
         s.write_findings(verdict, findings, "");
+        // The comment review's findings start included; the user leaves them out.
+        if event == "COMMENT" {
+            for id in ["1", "2", "3"] {
+                s.draft(&["leave-out", id]);
+            }
+        }
         s.draft(&["message", message]);
         let result = s.submit(&[]);
         assert_eq!(code(&result), Some(0), "{}", err(&result));
@@ -612,6 +628,7 @@ fn a_review_without_comments_posts_its_message() {
 fn a_comment_without_comments_or_a_message_has_nothing_to_submit() {
     for message in [None, Some(" \n")] {
         let s = Submit::new();
+        s.leave_all_out();
         if let Some(message) = message {
             s.draft(&["message", message]);
         } else {
@@ -633,6 +650,7 @@ fn a_comment_without_comments_or_a_message_has_nothing_to_submit() {
 #[test]
 fn print_shows_a_review_of_only_a_message_and_its_fingerprint() {
     let s = Submit::new();
+    s.leave_all_out();
     s.draft(&["message", "Thanks, nothing from me."]);
     let confirmed = s.shown(&[]);
     let request = json!({"commit_id": "h1", "event": "COMMENT", "body": "Thanks, nothing from me.", "comments": []});
@@ -656,7 +674,8 @@ fn a_comment_outside_the_diff_stops_the_review_before_it_reads_github() {
     let mut nit_9 = nit();
     nit_9["line"] = json!(9);
     s.write_findings("look_first", vec![bug(), question(), nit_9, outside], "");
-    for id in ["1", "3", "5"] {
+    s.draft(&["leave-out", "2"]);
+    for id in ["3", "5"] {
         s.draft(&["include", id]);
     }
     for flags in [&[][..], &["--print"]] {
@@ -760,18 +779,63 @@ fn a_safe_runs_finding_outside_the_diff_starts_left_out_and_show_names_it() {
 }
 
 #[test]
-fn any_other_run_starts_as_a_comment_with_nothing_included() {
+fn any_other_run_starts_as_a_comment_with_its_findings_on_diff_lines_included() {
     let s = Submit::new();
-    for (verdict, findings) in [
-        ("look_first", vec![nit()]),
-        ("approve_once_ci_passes", vec![nit(), question()]),
+    for (verdict, findings, included) in [
+        ("look_first", vec![nit()], json!({"3": {"included": true}})),
+        (
+            "approve_once_ci_passes",
+            vec![nit(), question()],
+            json!({"3": {"included": true}, "2": {"included": true}}),
+        ),
     ] {
         s.write_findings(verdict, findings, "");
         assert_eq!(
             s.draft(&[]),
-            json!({"event": "COMMENT", "message": "", "findings": {}})
+            json!({"event": "COMMENT", "message": "", "findings": included})
         );
     }
+    // It posts them as a comment, with no decision to approve.
+    assert_eq!(code(&s.submit(&[])), Some(0));
+    let [request] = &s.posted()[..] else { panic!() };
+    assert_eq!(request["event"], "COMMENT");
+    assert_eq!(request["comments"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn a_run_not_safe_to_approve_starts_with_its_findings_outside_the_diff_left_out() {
+    // GitHub refuses a whole review for one comment outside the diff, so the comment a run that is
+    // not safe starts as leaves that finding out, and posts the rest.
+    let s = Submit::new();
+    let mut outside = question();
+    outside["path"] = json!("services/orders/internal/api/client.go");
+    outside["line"] = json!(12);
+    s.write_findings("look_first", vec![bug(), outside, nit()], "");
+    assert_eq!(
+        s.draft(&[]),
+        json!({"event": "COMMENT", "message": "", "findings": {"1": {"included": true}, "3": {"included": true}}})
+    );
+    assert!(!s.run.join("drafts.json").exists());
+    let submitted = s.submit(&[]);
+    assert_eq!(code(&submitted), Some(0), "{}", err(&submitted));
+    let lines: Vec<Value> = s.posted()[0]["comments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["line"].clone())
+        .collect();
+    assert_eq!(lines, [json!(88), json!(3)]);
+}
+
+#[test]
+fn saved_drafts_keep_what_the_user_chose() {
+    // Drafts saved before the run's first drafts included its comments keep every comment left out.
+    let s = Submit::new();
+    s.leave_all_out();
+    assert_eq!(
+        s.draft(&[]),
+        json!({"event": "COMMENT", "message": "", "findings": {}})
+    );
 }
 
 #[test]
@@ -819,28 +883,41 @@ fn a_review_that_only_comments_needs_no_decision() {
 fn a_skipped_or_failed_review_is_not_safe_to_approve_whatever_its_verdict() {
     let skipped = "The PR changes 40 files across four services.";
     let failed = "the review run passed its 45-minute limit";
-    for (findings, skip_reason, failure, reason) in [
+    // An approval with comments and no message says it pre-approves.
+    for (findings, skip_reason, failure, reason, posted) in [
         (
             vec![],
             skipped,
             None,
             format!("the review was skipped: {skipped}"),
+            json!({"commit_id": "h1", "event": "APPROVE", "body": "", "comments": []}),
         ),
         (
             vec![nit()],
             "",
             Some(failed),
             format!("the review failed: {failed}"),
+            json!({"commit_id": "h1", "event": "APPROVE", "body": "Pre-approving to unblock", "comments": [nit_comment()]}),
         ),
     ] {
         let s = Submit::new();
+        // Each finding sits on a line of the diff, so it starts included.
+        let ids: serde_json::Map<String, Value> = findings
+            .iter()
+            .map(|f| {
+                (
+                    f["id"].as_str().unwrap().to_string(),
+                    json!({"included": true}),
+                )
+            })
+            .collect();
         s.write_findings("approve_once_ci_passes", findings, skip_reason);
         if let Some(failure) = failure {
             fs::write(s.run.join("failure.txt"), format!("{failure}\n")).unwrap();
         }
         assert_eq!(
             s.draft(&[]),
-            json!({"event": "COMMENT", "message": "", "findings": {}})
+            json!({"event": "COMMENT", "message": "", "findings": ids})
         );
         s.draft(&["approve"]);
         for flags in [&[][..], &["--print"]] {
@@ -851,10 +928,7 @@ fn a_skipped_or_failed_review_is_not_safe_to_approve_whatever_its_verdict() {
         }
         assert!(s.posted().is_empty());
         assert_eq!(code(&s.submit(&["--approve-anyway"])), Some(0));
-        assert_eq!(
-            s.posted(),
-            [json!({"commit_id": "h1", "event": "APPROVE", "body": "", "comments": []})]
-        );
+        assert_eq!(s.posted(), [posted]);
     }
     // Only an approval waits for the user's look: a failed review's comments post as they are.
     let s = Submit::new();
@@ -1034,15 +1108,17 @@ fn an_approval_without_a_message_says_pre_approving_only_when_it_comments() {
 #[test]
 fn draft_records_each_choice_and_prints_the_drafts() {
     let s = Submit::new();
-    // The run is not safe to approve, so before any change it only comments and includes nothing.
+    // The run is not safe to approve, so before any change it only comments, with each finding on a
+    // line of the diff included.
     assert_eq!(
         s.draft(&[]),
-        json!({"event": "COMMENT", "message": "", "findings": {}})
+        json!({"event": "COMMENT", "message": "", "findings": {
+            "1": {"included": true}, "2": {"included": true}, "3": {"included": true}}})
     );
     assert!(!s.run.join("drafts.json").exists());
     assert_eq!(
         s.draft(&["text", "2", "**question:** Why retry?"])["findings"],
-        json!({"2": {"included": false, "text": "**question:** Why retry?"}})
+        json!({"1": {"included": true}, "2": {"included": true, "text": "**question:** Why retry?"}, "3": {"included": true}})
     );
     let mut drafts = Value::Null;
     for change in [
@@ -1057,7 +1133,8 @@ fn draft_records_each_choice_and_prints_the_drafts() {
     assert_eq!(
         drafts,
         json!({"event": "APPROVE", "message": "Pre-approving to unblock", "findings": {
-            "2": {"included": true, "text": "**question:** Why retry?"}, "3": {"included": false}}})
+            "1": {"included": true}, "2": {"included": true, "text": "**question:** Why retry?"},
+            "3": {"included": false}}})
     );
     let mut commented = drafts.clone();
     commented["event"] = json!("COMMENT");
@@ -1075,6 +1152,7 @@ fn two_changes_to_the_drafts_at_once_both_stay() {
     // Prompting Time's page includes finding 2 while Whooper's agent sets the message.
     for _ in 0..5 {
         let s = Submit::new();
+        s.leave_all_out();
         let page =
             s.w.command(&["draft", RUN_ID, "include", "2"])
                 .spawn()
@@ -1202,6 +1280,7 @@ fn submit_refuses_a_run_json_it_cannot_read() {
 #[test]
 fn a_comment_added_on_a_diff_line_is_drafted_and_posts_as_written_without_the_vetted_marker() {
     let s = Submit::new();
+    s.leave_all_out();
     let orders = "services/orders/internal/api/orders.go";
     let drafts = s.draft(&["add", orders, "RIGHT", "42", "Why sleep here?"]);
     assert_eq!(
@@ -1276,6 +1355,7 @@ fn bodies(posted: &Value) -> Vec<String> {
 fn an_answer_added_from_an_ask_posts_with_the_vetted_marker_even_edited_and_the_users_own_without()
 {
     let s = Submit::new();
+    s.leave_all_out();
     save_ask(&s, 1, "The loop retries 3 times.");
     save_ask(&s, 2, "It sleeps to back off.");
     let orders = "services/orders/internal/api/orders.go";
@@ -1366,6 +1446,7 @@ fn draft_refuses_from_ask_without_a_saved_ask() {
 #[test]
 fn remove_deletes_an_added_comment_of_either_origin_and_nothing_else() {
     let s = Submit::new();
+    s.leave_all_out();
     save_ask(&s, 1, "It retries.");
     let orders = "services/orders/internal/api/orders.go";
     s.draft(&["include", "2"]);

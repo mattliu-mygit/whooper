@@ -912,7 +912,7 @@ fn status_and_show_call_a_review_safe_to_approve_only_once_it_is_reviewed() {
 fn show_prints_a_finished_review() {
     let r = Reviews::new();
     let run = r.run(HOUR, 12);
-    // The nit sits on line 9 of README.md, which the diff leaves alone.
+    // The nit sits on line 9 of README.md, which the diff leaves alone, so its drafts leave it out.
     let mut far = nit();
     far["line"] = json!(9);
     r.finish(&run, "look_first", vec![bug(), far.clone()], "");
@@ -922,7 +922,7 @@ fn show_prints_a_finished_review() {
         shown,
         json!({"run_id": Reviews::name(&run), "run": read_json(&run.join("run.json")), "title": TITLE, "author": "alice",
             "outcome": "reviewed", "findings": findings_json("look_first", findings, ""),
-            "safe_to_approve": false, "drafts": {"event": "COMMENT", "message": "", "findings": {}},
+            "safe_to_approve": false, "drafts": {"event": "COMMENT", "message": "", "findings": {"1": {"included": true}}},
             "diff": DIFF, "failure": null, "failure_log": null, "asks": [], "submitted": null, "cause": null, "head_sha": "h1",
             "skipped_by_user": false, "removed_by_user": false, "overview": null, "commits_since_review": null,
             "co_change": [], "connections": null, "test_gaps": null, "examples": null})
@@ -979,7 +979,7 @@ fn show_prints_a_review_that_failed_stopped_early_or_still_runs() {
             &["outcome", "findings", "drafts", "failure"]
         ),
         json!({"outcome": "failed", "findings": findings_json("look_first", vec![shown_finding(bug(), true)], ""),
-               "drafts": {"event": "COMMENT", "message": "", "findings": {}}, "failure": reason})
+               "drafts": {"event": "COMMENT", "message": "", "findings": {"1": {"included": true}}}, "failure": reason})
     );
     let stopped = r.make_run(2 * HOUR, 13, false, "");
     r.write(
