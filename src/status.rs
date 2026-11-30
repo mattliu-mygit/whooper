@@ -1453,6 +1453,14 @@ pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
                 .collect()
         })
         .collect();
+    // Each finding says whether its line is in the diff, where GitHub takes an inline comment, so the
+    // page can say why one it leaves out by default can't post.
+    let findings = review.findings.clone().map(|mut result| {
+        for f in result["findings"].as_array_mut().into_iter().flatten() {
+            f["in_diff"] = json!(diff::finding_in_diff(&files, f));
+        }
+        result
+    });
     let asks: Vec<Value> = crate::ask::ask_files(&run)
         .iter()
         .filter_map(|p| crate::ask::read_ask(p))
@@ -1472,7 +1480,7 @@ pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
         "title": title,
         "author": author,
         "outcome": review.outcome,
-        "findings": review.findings,
+        "findings": findings,
         "safe_to_approve": review.safe,
         "drafts": if review.findings.is_some() { submit::read_drafts(&run).ok() } else { None },
         "diff": patch,

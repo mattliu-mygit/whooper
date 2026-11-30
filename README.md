@@ -338,8 +338,10 @@ finding it has is a nit, and its review did not fail. A run that skipped the PR,
 PRs from untagged asks did before every ask got a full review, read too little to vouch for it, so it
 is not safe whatever its verdict says. Nor is a review that failed, which has a `failure.txt`, whatever findings it left,
 such as a Devin review that passed its time limit after writing them. Until the user changes
-anything, a safe run starts as an approval with every nit included, and any other run as a comment
-with nothing included, so the user decides. A review that did not finish, whose `findings.json` is
+anything, a safe run starts as an approval with every nit on a line of the diff included, and any
+other run as a comment with nothing included, so the user decides. A nit outside the diff starts left
+out even in a safe run, since GitHub would refuse the whole review for it. whooper-show adds
+`in_diff` to each finding, from `diff.patch`, so the page can say why. A review that did not finish, whose `findings.json` is
 missing or does not fit `schemas/findings.json`, such as an empty file or findings without a
 verdict, has no drafts; whooper-draft names the first part that does not fit.
 
@@ -751,7 +753,11 @@ to the list, which keeps the list's search and folded sections, then its header,
 `page.open_urls` lists `https://github.com`; the page's frame can open no link itself), Skip, which also stops a review
 that runs, and Undo, Remove and Restore, Rerun review, and a banner for new commits since the
 review; then the review's diff with Whooper's findings as draft comments under their lines, Include
-in review, Edit, Ask about this, Discard, and one bar that submits the review. When the diff can't
+in review, Edit, Ask about this, Discard, and one bar that submits the review. Each card says
+whether its comment is included and, when Whooper left it out, why: "left out: line isn't in the
+PR's diff", or "left out by default: the review isn't safe to approve, so you pick". The submit bar
+and the walkthrough's decision bar count both, as "1 included · 2 left out". In Ask about this's box,
+⌘↵ asks, as the Ask button does. When the diff can't
 show the saved patch, or part of it, it says `Couldn't show the diff:` and why, such as which file's
 lines it could not read, above the patch as Whooper saved it, in place of a blank diff. When whooper-submit
 refuses the submit because the run is not safe to approve (exit 11) or the review @-mentions someone
@@ -765,8 +771,9 @@ such comment as whooper-submit does. After you press an action button (Skip,
 Remove, Rerun review, Pause, Resume, Submit review, the two refusal buttons, or Ask), the page disables
 the action buttons until 600 ms after the action's reply, and 600 ms more when Prompting Time opens
 another item in that time, so a second click can't act on the item Prompting Time moved on to.
-While Ask waits for Whooper's agent, which can take a long time, only the Ask buttons are disabled;
-the 600 ms hold of every button starts at its reply. Poll now, whose round can take minutes,
+While Ask waits for Whooper's agent, which can take a long time, no button is disabled but that
+Ask's own, so another Ask can run beside it; the 600 ms hold of the action buttons starts at its
+reply. An Ask button is enabled whenever its question isn't blank. Poll now, whose round can take minutes,
 disables only the Poll now buttons, which say Polling… while whooper-status says a round runs. A
 review that runs, waits, or failed shows why instead, with whooper-review's reason, the answers to
 earlier questions, and Ask why.

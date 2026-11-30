@@ -203,18 +203,18 @@ describe("a review's walkthrough", () => {
     await release();
     expect(await within(card).findByText("Left out.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Decide…" }));
-    await waitFor(() => expect(screen.getByRole("group", { name: "Your decision" })).toHaveTextContent("1 draft comment, 0 included"));
+    await waitFor(() => expect(screen.getByRole("group", { name: "Your decision" })).toHaveTextContent("1 draft comment: 0 included · 1 left out"));
 
     fireEvent.click(screen.getByRole("button", { name: "Diff" }));
     expect(await draftCard("retry.rs:7")).toHaveTextContent("· left out");
-    expect(screen.getByRole("region", { name: "Submit review" })).toHaveTextContent("0 comments");
+    expect(screen.getByRole("region", { name: "Submit review" })).toHaveTextContent("0 included · 1 left out");
     fireEvent.click(screen.getByRole("button", { name: "Walkthrough" }));
 
     const back = await draftCard("retry.rs:7");
     fireEvent.click(within(back).getByRole("button", { name: "Include" }));
     await release();
     expect(await within(back).findByText("Included.")).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole("group", { name: "Your decision" })).toHaveTextContent("1 draft comment, 1 included"));
+    await waitFor(() => expect(screen.getByRole("group", { name: "Your decision" })).toHaveTextContent("1 draft comment: 1 included · 0 left out"));
     expect(host.calls("draft").filter((args) => args.length > 1)).toEqual([
       [RUN, "leave-out", "1"],
       [RUN, "include", "1"],
@@ -276,7 +276,7 @@ describe("a review's walkthrough", () => {
     expect(screen.queryByRole("region", { name: "Draft comment on retry.rs:3" })).not.toBeInTheDocument();
     expect(host.calls("draft").filter((args) => args.length > 1).at(-1)).toEqual([RUN, "remove", "you-1"]);
     fireEvent.click(screen.getByRole("button", { name: "Decide…" }));
-    await waitFor(() => expect(screen.getByRole("group", { name: "Your decision" })).toHaveTextContent("1 draft comment, 1 included"));
+    await waitFor(() => expect(screen.getByRole("group", { name: "Your decision" })).toHaveTextContent("1 draft comment: 1 included · 0 left out"));
 
     fireEvent.click(screen.getByRole("button", { name: "Diff" }));
     await draftCard("retry.rs:7");
@@ -326,7 +326,7 @@ describe("a review's walkthrough", () => {
     expect(screen.queryByRole("group", { name: "Your decision" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Decide…" }));
     const bar = screen.getByRole("group", { name: "Your decision" });
-    expect(bar).toHaveTextContent("1 draft comment, 1 included");
+    expect(bar).toHaveTextContent("1 draft comment: 1 included · 0 left out");
     expect(within(bar).getByRole("radio", { name: "Approve" })).toBeChecked();
     fireEvent.click(await enabled(() => within(bar).getByRole("button", { name: "Submit review" })));
     // An approval goes back to the list, which says what it did.
@@ -349,8 +349,10 @@ describe("a review's walkthrough", () => {
     await walkthrough();
     fireEvent.click(screen.getByRole("button", { name: "Decide…" }));
     const bar = screen.getByRole("group", { name: "Your decision" });
-    // A run not safe to approve starts as a comment with nothing included, so there is nothing to submit.
-    expect(bar).toHaveTextContent("1 draft comment, 0 included");
+    // A run not safe to approve starts as a comment with nothing included, so there is nothing to
+    // submit, and its card says why the comment is left out.
+    expect(bar).toHaveTextContent("1 draft comment: 0 included · 1 left out");
+    expect(await draftCard("retry.rs:7")).toHaveTextContent("Whooper's draft comment · question · retry.rs:7 · left out by default: the review isn't safe to approve, so you pick");
     expect(within(bar).getByRole("button", { name: "Submit review" })).toBeDisabled();
     fireEvent.click(within(bar).getByRole("radio", { name: "Approve" }));
     await waitFor(() => expect(host.calls("draft").filter((args) => args.length > 1)).toEqual([[RUN, "approve"]]));
@@ -370,7 +372,7 @@ describe("a review's walkthrough", () => {
     fireEvent.click(screen.getByRole("button", { name: "Decide…" }));
     const bar = screen.getByRole("group", { name: "Your decision" });
     // A safe run without findings starts as an approval with no comments, and the message box empty.
-    expect(bar).toHaveTextContent("0 draft comments, 0 included");
+    expect(bar).toHaveTextContent("0 draft comments: 0 included · 0 left out");
     expect(within(bar).getByRole("radio", { name: "Approve" })).toBeChecked();
     const message = within(bar).getByRole("textbox", { name: "Review message" });
     expect(message).toHaveValue("");
@@ -418,6 +420,10 @@ describe("a review's walkthrough", () => {
     await walkthrough();
     fireEvent.click(screen.getByRole("button", { name: "Decide…" }));
     const bar = screen.getByRole("group", { name: "Your decision" });
+    // The approval the safe run starts as leaves it out, since GitHub would refuse it; a terminal includes it.
+    expect(bar).toHaveTextContent("1 draft comment: 0 included · 1 left out");
+    host.changeFromElsewhere(RUN, "include", "1");
+    await waitFor(() => expect(bar).toHaveTextContent("1 draft comment: 1 included · 0 left out"));
     fireEvent.click(await enabled(() => within(bar).getByRole("button", { name: "Submit review" })));
     expect(await within(bar).findByText(OUTSIDE_THE_CHANGE)).toBeInTheDocument();
     expect(within(bar).getByText("finding 1: The delay overflows (src/client.rs:9)")).toBeInTheDocument();

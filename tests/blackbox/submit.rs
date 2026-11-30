@@ -725,6 +725,41 @@ fn a_safe_run_starts_as_an_approval_of_its_nits_and_posts_it() {
 }
 
 #[test]
+fn a_safe_runs_finding_outside_the_diff_starts_left_out_and_show_names_it() {
+    // GitHub refuses a whole review for one comment outside the diff, so the approval a safe run starts
+    // as leaves that finding out, and posts.
+    let s = Submit::new();
+    let mut outside = other_nit();
+    outside["path"] = json!("services/orders/internal/api/client.go");
+    outside["line"] = json!(12);
+    s.write_findings("approve_once_ci_passes", vec![nit(), outside], "");
+    assert_eq!(
+        s.draft(&[]),
+        json!({"event": "APPROVE", "message": "", "findings": {"3": {"included": true}}})
+    );
+    let shown: Value = serde_json::from_str(&s.w.ok(&["show", RUN_ID])).unwrap();
+    let in_diff: Vec<(Value, Value)> = shown["findings"]["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| (f["id"].clone(), f["in_diff"].clone()))
+        .collect();
+    assert_eq!(
+        in_diff,
+        [(json!("3"), json!(true)), (json!("4"), json!(false))]
+    );
+    assert_eq!(shown["drafts"], s.draft(&[]));
+    let submitted = s.submit(&[]);
+    assert_eq!(code(&submitted), Some(0), "{}", err(&submitted));
+    assert_eq!(
+        s.posted(),
+        [
+            json!({"commit_id": "h1", "event": "APPROVE", "body": "Pre-approving to unblock", "comments": [nit_comment()]})
+        ]
+    );
+}
+
+#[test]
 fn any_other_run_starts_as_a_comment_with_nothing_included() {
     let s = Submit::new();
     for (verdict, findings) in [

@@ -331,8 +331,9 @@ export interface Finding {
   path: string;
   line: number;
   side: "LEFT" | "RIGHT";
-  /** Whether the line is inside a hunk of the PR's diff, where GitHub takes an inline comment;
-   * whooper-submit refuses a review that includes a comment elsewhere (exit 14). */
+  /** Whether the line is inside a hunk of the PR's diff, where GitHub takes an inline comment, which
+   * whooper-show adds from diff.patch; whooper-submit refuses a review that includes a comment
+   * elsewhere (exit 14), and a safe run's first drafts leave such a comment out. */
   in_diff: boolean;
   title: string;
   draft: string;

@@ -103,6 +103,8 @@ export function createDecision(store: PageStore) {
 
   return {
     comments,
+    /** How many draft comments go out and how many don't: "2 included · 1 left out". */
+    counts: () => `${comments()} included · ${draftFindings(store.state.review!).length - comments()} left out`,
     event,
     message,
     busy,

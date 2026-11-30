@@ -46,7 +46,7 @@ export function DecideBar(props: { store: PageStore; open: boolean; onOpen(): vo
     >
       <div class="decide-bar" role="group" aria-label="Your decision" ref={(element: HTMLDivElement) => (bar = element)}>
         <span class="decide-count">
-          {plural(total(), "draft comment")}, {decision.comments()} included
+          {plural(total(), "draft comment")}: {decision.counts()}
         </span>
         <label class="decide-choice">
           <input type="radio" name={name()} checked={event() === "COMMENT"} disabled={busy()} onChange={() => decision.choose("COMMENT")} /> Comment
