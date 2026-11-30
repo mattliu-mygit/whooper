@@ -41,11 +41,22 @@ jobs:
       - name: Add the Rust targets for both Mac processors
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
 
+      # The black-box tests that run the page's Vitest return early without page/node_modules, so the
+      # page's packages install before them.
+      - name: Install the page's packages
+        run: cd page && npm ci --no-audit --no-fund
+
       - name: Check and test bin/whooper
         run: |
           cargo fmt --check
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked
+
+      - name: Check and test the page
+        working-directory: page
+        run: |
+          npx tsc --noEmit
+          npx vitest run
 
       - name: Build the archive
         run: scripts/build-release "$GITHUB_REF_NAME"

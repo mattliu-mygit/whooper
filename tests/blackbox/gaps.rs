@@ -563,9 +563,13 @@ fn the_tests_of_a_package_stop_at_the_steps_time_limit_and_the_go_lines_stay_mea
     );
     let run = w.run_dir(&base, &head);
     install_vitest(&run.join("head/web"), &modules);
+    // The limit kills Vitest before it deletes Vite's SSR folder in TMPDIR, which a review makes the
+    // run's tmp/. Here the folder goes with the test's.
+    let tmp = run.join("tmp");
+    fs::create_dir(&tmp).unwrap();
     // 15 seconds leaves time for the Go tests and Vitest's start on a busy Mac: they take about 4 with
     // the whole suite running, and 8 with every core busy besides.
-    let gaps = gaps(&w, &run, Some(15.0), &[]).unwrap();
+    let gaps = gaps(&w, &run, Some(15.0), &[("TMPDIR", tmp.to_str().unwrap())]).unwrap();
     assert_eq!(
         pick(&gaps, &["measured", "lines"]),
         json!({"measured": true, "lines": [{"path": "calc/calc.go", "line": 7, "status": "not_run"}]})
