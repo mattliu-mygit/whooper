@@ -323,7 +323,10 @@ export function nameOverview(): Overview {
       { id: "create", title: "Create checks names", intent: "The check replaces slugify.", read_hint: "read", ranges: [{ path: "internal/projects/create.go", start_line: 10, end_line: 15 }] },
     ],
     flow: null,
-    checked: ["Ran go test ./internal/projects/..."],
+    checked: [
+      "Ran go test ./internal/projects/...",
+      "Ran `go test -race ./internal/projects -run 'TestValidateName|TestCreateRejectsInvalidNames|TestCreateKeepsValidNames'`",
+    ],
     not_checked: ["Didn't create a real bucket"],
   };
 }
