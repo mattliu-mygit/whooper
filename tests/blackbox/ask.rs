@@ -607,3 +607,125 @@ fn the_prompt_names_waiting_json_for_a_review_that_waits() {
             .contains(&format!("{}: ", a.run.join("waiting.json").display()))
     );
 }
+
+#[test]
+fn a_question_about_selected_text_quotes_it_and_where_it_sits_and_json_prints_the_record() {
+    let a = Ask::new();
+    let out = a.ask(&[
+        RUN_ID,
+        QUESTION,
+        "--quote",
+        "Bad JSON now returns 500\ninstead of 422.",
+        "--from",
+        "What this PR does",
+        "--json",
+    ]);
+    let (code, stdout, stderr) = text(&out);
+    assert_eq!(code, Some(0), "{stderr}");
+    let printed: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(printed, read_json(&a.run.join("asks/1.json")));
+    assert_eq!(
+        (
+            &printed["id"],
+            &printed["thread"],
+            &printed["quote"],
+            &printed["from"],
+            &printed["answer"]
+        ),
+        (
+            &json!(1),
+            &json!(1),
+            &json!("Bad JSON now returns 500\ninstead of 422."),
+            &json!("What this PR does"),
+            &json!("They hide a change from the reader.")
+        )
+    );
+    let prompt = a.prompt(1);
+    assert!(prompt.contains(
+        "## The text the question is about\n\nThe user selected this text in the review, in What this PR does:\n\n> Bad JSON now returns 500\n> instead of 422.\n"
+    ));
+    assert!(!prompt.contains("## The conversation so far"));
+    assert!(prompt.ends_with(&format!("\n{QUESTION}\n")));
+}
+
+#[test]
+fn a_follow_up_carries_its_conversation_and_quote_and_saves_in_that_thread() {
+    let a = Ask::new();
+    let first = a.ask(&[
+        RUN_ID,
+        "Why 500?",
+        "--quote",
+        "return 500",
+        "--from",
+        "orders.go:88",
+    ]);
+    assert_eq!(first.status.code(), Some(0), "{}", text(&first).2);
+    // Another conversation in between, which the follow-up leaves out.
+    fs::write(a.w.fakes.join("answer"), "Unrelated.").unwrap();
+    assert_eq!(a.ask(&[RUN_ID, "Something else?"]).status.code(), Some(0));
+    fs::write(a.w.fakes.join("answer"), "Because the decoder panics.").unwrap();
+    let second = a.ask(&[RUN_ID, "And before this PR?", "--thread", "1"]);
+    assert_eq!(second.status.code(), Some(0), "{}", text(&second).2);
+    fs::write(a.w.fakes.join("answer"), "It returned 422.").unwrap();
+    let third = a.ask(&[RUN_ID, "Is 422 right?", "--thread", "1", "--json"]);
+    assert_eq!(third.status.code(), Some(0), "{}", text(&third).2);
+    let saved: Value = serde_json::from_str(&text(&third).1).unwrap();
+    assert_eq!(
+        (&saved["id"], &saved["thread"], &saved["quote"]),
+        (&json!(4), &json!(1), &Value::Null)
+    );
+    let prompt = a.prompt(4);
+    for want in [
+        "The user selected this text in the review, in orders.go:88:\n\n> return 500\n",
+        "### Question 1\n\nWhy 500?\n\n### Answer 1\n\nThey hide a change from the reader.\n",
+        "### Question 2\n\nAnd before this PR?\n\n### Answer 2\n\nBecause the decoder panics.\n",
+    ] {
+        assert!(prompt.contains(want), "{want}\n{prompt}");
+    }
+    assert!(!prompt.contains("Something else?"));
+    assert!(prompt.ends_with("## The question\n\nIs 422 right?\n"));
+    // whooper show lists each ask with its number and conversation, an old ask as its own.
+    fs::write(
+        a.run.join("asks/5.json"),
+        json!({"question": "Old?", "finding": null, "answer": "Yes."}).to_string(),
+    )
+    .unwrap();
+    let shown: Value = serde_json::from_str(&a.w.ok(&["show", RUN_ID])).unwrap();
+    let threads: Vec<(Value, Value)> = shown["asks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| (a["id"].clone(), a["thread"].clone()))
+        .collect();
+    assert_eq!(
+        threads,
+        [(1, 1), (2, 2), (3, 1), (4, 1), (5, 5)].map(|(i, t)| (json!(i), json!(t)))
+    );
+}
+
+#[test]
+fn ask_refuses_a_follow_up_or_quote_it_cannot_place() {
+    let a = Ask::new();
+    assert_eq!(a.ask(&[RUN_ID, "Why?"]).status.code(), Some(0));
+    assert_eq!(
+        a.ask(&[RUN_ID, "And?", "--thread", "1"]).status.code(),
+        Some(0)
+    );
+    for (args, why) in [
+        (vec![RUN_ID, "Q", "--thread", "9"], "no saved ask 9"),
+        (vec![RUN_ID, "Q", "--thread", "x"], "no saved ask x"),
+        (vec![RUN_ID, "Q", "--thread", "2"], "give --thread 1"),
+        (
+            vec![RUN_ID, "Q", "--thread", "1", "--quote", "x"],
+            "takes no --quote",
+        ),
+        (vec![RUN_ID, "Q", "--from", "Verdict"], "needs --quote"),
+        (vec![RUN_ID, "Q", "--quote", " "], "--quote text is empty"),
+        (vec![RUN_ID, "Q", "--thread"], "usage: whooper ask"),
+    ] {
+        let out = a.ask(&args);
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        assert!(text(&out).2.contains(why), "{args:?}: {}", text(&out).2);
+    }
+    assert!(!a.run.join("asks/3.json").exists());
+}

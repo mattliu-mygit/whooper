@@ -1,10 +1,12 @@
 import manifest from "../../prompting-time-plugin.json";
 import settingsSchema from "../../schemas/settings.json";
 import * as fixtures from "./fixtures";
+import { readPatch, showsLine } from "./patch";
 import {
   CallError,
   PROTOCOL_VERSION,
   readPageMessage,
+  type Ask,
   type BatchResults,
   type Drafts,
   type FindingsResult,
@@ -53,6 +55,9 @@ export interface FakeHostOptions {
   /** What a call of action with args waits for before it runs, as a slow command keeps the page
    * waiting; undefined runs it at once. */
   wait?: (action: string, args: string[]) => Promise<void> | undefined;
+  /** What whooper-ask answers to question, with the ask's arguments after it; without it, a sentence
+   * that names the question. */
+  answer?: (question: string, args: string[]) => string;
   /** Opens a URL the page may open, as Prompting Time hands it to the user's browser; without it the
    * fake host only records it in `opened`. */
   openUrl?: (url: string) => void;
@@ -190,6 +195,8 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     }),
   );
   const drafts = new Map<string, Drafts>();
+  /** The asks the page saved, by run, which show-review lists after the record's own. */
+  const asks = new Map<string, Ask[]>();
   const submitted = new Map<string, string>();
   // The reviews the status starts with marked as skipped or removed stay so until the page undoes it.
   const start = { ...fixtures.status(), ...options.status }.reviews;
@@ -334,6 +341,8 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       examples: null,
       ...structuredClone(r.extras),
       ...structuredClone(options.shown?.[runId]),
+      // The asks the page saved come after the record's, or a test's in its place.
+      ...(asks.has(runId) ? { asks: structuredClone([...(options.shown?.[runId]?.asks ?? r.asks), ...asks.get(runId)!]) } : {}),
     };
   }
 
@@ -345,11 +354,25 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     if (op === "include" || op === "leave-out" || op === "text") {
       const [finding, text] = rest;
       if (op === "text" && !text?.trim()) throw new Error("whooper-draft: the text is empty; to drop the comment, leave the finding out");
-      const ids = findingsOf(runId, "whooper-draft").findings.map((f) => f.id);
+      const ids = [...findingsOf(runId, "whooper-draft").findings.map((f) => f.id), ...(current.comments ?? []).map((c) => c.id)];
       if (!ids.includes(finding)) throw new Error(`whooper-draft: the run has no finding ${finding}; its findings are ${ids.join(", ") || "none"}`);
       const choice = (current.findings[finding] ??= { included: false });
       if (op === "text") choice.text = text;
       else choice.included = op === "include";
+    } else if (op === "add") {
+      const [path, side, line, text] = rest;
+      const file = readPatch(record(runId).patch ?? "").files.find((f) => f.path === path);
+      if (side !== "LEFT" && side !== "RIGHT") throw new Error(`whooper-draft: the side is ${side}, not LEFT (a deleted line) or RIGHT`);
+      if (!text?.trim()) throw new Error("whooper-draft: the comment's text is empty");
+      const at = { id: "", path, line: Number(line), side, in_diff: true, title: "", draft: "", kind: "comment" } as const;
+      if (!file || !showsLine(file, at))
+        throw new Error(`whooper-draft: ${path}:${line} (${side}) is outside the PR's diff, where GitHub takes no comment; make the point in the review's message`);
+      const taken = new Set([...findingsOf(runId, "whooper-draft").findings.map((f) => f.id), ...(current.comments ?? []).map((c) => c.id)]);
+      let k = 1;
+      while (taken.has(`you-${k}`)) k++;
+      const id = `you-${k}`;
+      (current.comments ??= []).push({ id, path, line: Number(line), side, text });
+      current.findings[id] = { included: true };
     } else if (op === "message") current.message = rest[0] ?? "";
     else if (op === "approve" || op === "comment") current.event = op === "approve" ? "APPROVE" : "COMMENT";
     else throw new Error(`whooper-draft: unknown change ${op}`);
@@ -378,6 +401,10 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       const body = /^\*\*[A-Za-z]+(?: \([^)]*\))?:\*\*/.test(text) ? text : `${LABELS[f.kind]} ${text}`;
       return { path: f.path, line: f.line, side: f.side, body: `${VETTED}\n\n${body}` };
     });
+    // The comments the user added come after, as written.
+    for (const c of choices.comments ?? [])
+      if (choices.findings[c.id]?.included)
+        comments.push({ path: c.path, line: c.line, side: c.side, body: `${VETTED}\n\n${(choices.findings[c.id].text ?? c.text).trim()}` });
     if (comments.length === 0 && choices.event === "COMMENT" && !choices.message.trim())
       throw new Error(
         "whooper-submit: nothing to submit: the drafts include no comment, have no message, and do not approve; change them with bin/whooper-draft",
@@ -495,10 +522,24 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         return `${printed}\n`;
       }
       case "ask": {
-        const [question, flag, finding] = rest;
-        const found = flag === "--finding" ? findingsOf(runId, "whooper-ask").findings.find((f) => f.id === finding) : undefined;
+        const [question, ...flags] = rest;
+        const flag = (name: string) => (flags.includes(name) ? flags[flags.indexOf(name) + 1] : undefined);
+        const finding = flag("--finding");
+        const found = finding ? findingsOf(runId, "whooper-ask").findings.find((f) => f.id === finding) : undefined;
         const about = found ? `finding ${found.id}, ${found.title}` : "the review";
-        return `The fake host stands in for whooper-ask here, which would run the review's agent on ${about} and answer from the review's record, about: ${question}\n`;
+        const answer =
+          options.answer?.(question, flags) ??
+          `The fake host stands in for whooper-ask here, which would run the review's agent on ${about} and answer from the review's record, about: ${question}`;
+        if (!flags.includes("--json")) return `${answer}\n`;
+        const saved = show(runId).asks;
+        const id = Math.max(0, ...saved.map((a) => a.id)) + 1;
+        const thread = flag("--thread");
+        if (thread !== undefined && !saved.some((a) => a.id === Number(thread) && a.thread === a.id))
+          throw new Error(`whooper-ask: no saved ask ${thread} in the run's asks to follow up`);
+        const ask: Ask = { id, thread: thread === undefined ? id : Number(thread), question, finding: finding ?? null, quote: flag("--quote") ?? null, from: flag("--from") ?? null, answer };
+        asks.set(runId, [...(asks.get(runId) ?? []), ask]);
+        changed([`runs/${runId}/asks/${id}.json`]);
+        return structuredClone(ask);
       }
       case "get-settings":
         return structuredClone(settings);

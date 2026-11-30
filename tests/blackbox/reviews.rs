@@ -1117,7 +1117,17 @@ fn show_lists_the_asks_in_number_order() {
     ] {
         fs::write(run.join("asks").join(name), "{}").unwrap();
     }
-    assert_eq!(r.shown(&run)["asks"], json!([ask(1), ask(2), ask(10)]));
+    // Each comes with its number and, for an ask saved before conversations, its own as its thread.
+    let listed = |n: i64| {
+        let mut a = ask(n);
+        a["id"] = json!(n);
+        a["thread"] = json!(n);
+        a
+    };
+    assert_eq!(
+        r.shown(&run)["asks"],
+        json!([listed(1), listed(2), listed(10)])
+    );
 }
 
 #[test]

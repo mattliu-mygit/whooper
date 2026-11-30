@@ -305,9 +305,16 @@ its message. Prompting Time, Whooper's agent, and a terminal all change them wit
 bin/whooper draft <run-id>                                  # prints the drafts
 bin/whooper draft <run-id> include 2                        # or leave-out 2
 bin/whooper draft <run-id> text 2 '**question:** Why ...?'  # replaces finding 2's draft, label included
+bin/whooper draft <run-id> add src/api.go RIGHT 42 'Why sleep here?'  # adds your comment on a diff line
 bin/whooper draft <run-id> approve                          # or comment
 bin/whooper draft <run-id> message 'Thanks, this reads well.'
 ```
+
+`add <path> <LEFT|RIGHT> <line> <text>` adds a comment of your own on a line of the PR's diff, as
+the page's Comment on selected code, or an answer turned into a comment, does. drafts.json keeps it
+in `comments`, with the ID `you-1`, `you-2`, and so on, included; `include`, `leave-out`, and `text`
+take that ID as they take a finding's. whooper-draft refuses a line outside the diff, where GitHub
+takes no comment.
 
 A run is safe to approve when it reviewed the PR, its verdict is `approve_once_ci_passes`, every
 finding it has is a nit, and its review did not fail. A run that skipped the PR, as the review of a
@@ -322,7 +329,8 @@ verdict, has no drafts; whooper-draft names the first part that does not fit.
 `bin/whooper submit <run-id>` posts the review with the user's own gh login, as one GitHub review
 at the head the run reviewed. Each comment is `AI comment (vetted)`, a blank line, and the text,
 which keeps the Conventional Comments label it opens with, such as `**nit:**`; a text without one
-gets its finding kind's. An approval without a message says `Pre-approving to unblock` when it
+gets its finding kind's. Added comments come after the findings' and post as written, with no label
+added. An approval without a message says `Pre-approving to unblock` when it
 includes comments and nothing when it includes none; a message the user set posts as written. A
 review that includes no comment posts its message alone: an approval with the message `lgtm` posts
 an approval that says `lgtm`, and a comment review posts only what the user wrote.
@@ -399,8 +407,8 @@ once removes each review ([Act on several reviews](#act-on-several-reviews)).
 
 ## Ask about a review
 
-`bin/whooper ask <run-id> '<question>' [--finding <finding-id>]` answers a question about a review
-run, such as "Why is it bad to have invisible characters?", or "Why did this review fail?" about one
+`bin/whooper ask <run-id> '<question>' [--finding <finding-id>] [--quote <text> [--from <where>]]
+[--thread <n>] [--json]` answers a question about a review run, such as "Why is it bad to have invisible characters?", or "Why did this review fail?" about one
 that did not finish, and prints the answer. Prompting Time's "Ask about this" runs it with the
 finding. A new run of the agent that did the review answers, with the review's skills, since Whooper
 ends each review's session. A review whooper-review stopped before it wrote `run.json`, such as
@@ -418,6 +426,12 @@ also names the review agent's `stderr.log` and `stdout.log`, which may say why, 
 since whooper-review removes the worktrees, so the run answers from the record, where `diff.patch`
 holds the PR's change. [Approvals](#approvals) says what the run may do.
 
+`--quote` is text you selected in the review and `--from` where it sits, such as `What this PR
+does` or `src/api.go:42`; the prompt quotes both. `--thread <n>` asks a follow-up in the
+conversation ask `n` started: each ask is a new run with no session to resume, so the prompt carries
+that conversation's quote and every question and answer so far. `--json` prints the saved record
+instead of the answer. The page's Ask panel runs it this way.
+
 whooper-ask refuses a review that is still running, and says so: one whose whooper-review holds the
 PR's lock with the run's ID in it. A lock whose process is gone, as after a `kill -9`, or whose
 process ID now belongs to a program other than whooper-review, does not count, so a review killed
@@ -425,7 +439,8 @@ that way can be asked about. whooper-status, whooper-submit, whooper-rerun, whoo
 whooper-skip tell a review that is still running the same way.
 
 whooper-ask saves each answer in the run directory as `asks/<n>.json`, numbered in order from 1:
-`question`, `finding` (its ID or null), `answer`, `agent`, `started_at` and `ended_at` in UTC, and
+`id`, its number, `thread`, the number of the ask that started its conversation (its own for a new
+one), `question`, `finding` (its ID or null), `quote` and `from` (or null), `answer`, `agent`, `started_at` and `ended_at` in UTC, and
 `transcript`, the transcript's path. `asks/<n>.prompt.md` is the run's prompt. A run that passes
 `[ask] timeout_minutes` (10 by default) is stopped with everything it started, or kept from starting
 when the limit passes before it starts, and, like a run that fails, saves no answer; its number is

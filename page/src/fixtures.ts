@@ -571,7 +571,7 @@ export function reviewRecords(): RunRecord[] {
       patch: "",
       failure: "the review run exited 0 without findings; see its stderr.log\n",
       cause: NO_FINDINGS,
-      asks: [{ question: "Why did this review fail?", finding: null, answer: "The agent stopped before it wrote **findings.json**." }],
+      asks: [{ id: 1, thread: 1, question: "Why did this review fail?", finding: null, answer: "The agent stopped before it wrote **findings.json**." }],
     },
     {
       run_id: "20310727T014000Z-120",

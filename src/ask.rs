@@ -36,27 +36,51 @@ fn die(message: impl Into<String>) -> Exit {
     Exit::new(1, format!("whooper-ask: {}", message.into()))
 }
 
-/// whooper ask <run-id> <question> [--finding <finding-id>]: answers a question about a review run with
-/// a new run of the agent that did the review, prints the answer, and saves it as asks/<n>.json in the
-/// run's directory. A review a live whooper review still runs gets no ask. A review stopped before it
-/// wrote run.json left failure.txt and recorded no agent, so the config's review agent answers about it.
-/// The new run may read the review's record and write nothing but its answer, has no GitHub login, and
-/// has every Slack write denied. A run that passes [ask] timeout_minutes is stopped with everything it
+/// whooper ask <run-id> <question> [--finding <finding-id>] [--quote <text> [--from <where>]]
+/// [--thread <n>] [--json]: answers a question about a review run with a new run of the agent that did
+/// the review, prints the answer, and saves it as asks/<n>.json in the run's directory. --quote is text
+/// the user selected in the review, and --from where it sits, such as a section's name or
+/// path:line; the prompt quotes both. --thread <n> asks a follow-up in the conversation ask n started:
+/// the prompt carries that conversation's quote and every question and answer so far, since each ask
+/// is a new run with no session to resume. --json prints the saved record instead of the answer. A
+/// review a live whooper review still runs gets no ask. A review stopped before it wrote run.json left
+/// failure.txt and recorded no agent, so the config's review agent answers about it. The new run may
+/// read the review's record and write nothing but its answer, has no GitHub login, and has every
+/// Slack write denied. A run that passes [ask] timeout_minutes is stopped with everything it
 /// started, and saves no answer; its number is not used again.
 pub fn ask(args: &[String]) -> Result<()> {
-    let usage = || die("usage: whooper ask <run-id> <question> [--finding <finding-id>]");
+    let usage = || {
+        die(
+            "usage: whooper ask <run-id> <question> [--finding <finding-id>] [--quote <text> [--from <where>]] [--thread <n>] [--json]",
+        )
+    };
     let (mut run_id, mut question, mut finding) = (None, None, None);
+    let (mut quote, mut from, mut thread, mut as_json) = (None, None, None, false);
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
-        if arg == "--finding" {
-            finding = Some(rest.next().ok_or_else(usage)?.clone());
-        } else if run_id.is_none() {
-            run_id = Some(arg.clone());
-        } else if question.is_none() {
-            question = Some(arg.clone());
-        } else {
-            return Err(usage());
+        match arg.as_str() {
+            "--finding" => finding = Some(rest.next().ok_or_else(usage)?.clone()),
+            "--quote" => quote = Some(rest.next().ok_or_else(usage)?.clone()),
+            "--from" => from = Some(rest.next().ok_or_else(usage)?.clone()),
+            "--thread" => thread = Some(rest.next().ok_or_else(usage)?.clone()),
+            "--json" => as_json = true,
+            _ if run_id.is_none() => run_id = Some(arg.clone()),
+            _ if question.is_none() => question = Some(arg.clone()),
+            _ => return Err(usage()),
         }
+    }
+    if from.is_some() && quote.is_none() {
+        return Err(die(
+            "--from says where the --quote text sits, so it needs --quote",
+        ));
+    }
+    if quote.is_some() && thread.is_some() {
+        return Err(die(
+            "a follow-up keeps the quote its conversation started with, so --thread takes no --quote",
+        ));
+    }
+    if quote.as_deref().is_some_and(|q| q.trim().is_empty()) {
+        return Err(die("the --quote text is empty"));
     }
     let whooper = Whooper::load()?;
     let (Some(run_id), Some(question)) = (
@@ -98,14 +122,24 @@ pub fn ask(args: &[String]) -> Result<()> {
             run.display()
         )));
     }
+    let conversation = match &thread {
+        Some(n) => thread_asks(&run, n)?,
+        None => Vec::new(),
+    };
     proc::catch_signals();
     let work = tempfile::tempdir()?;
-    let text = crate::prompt::ask(&whooper, &agent, &run, &question, finding.as_deref())?;
+    let context = crate::prompt::AskContext {
+        finding: finding.as_deref(),
+        quote: quote.as_deref(),
+        from: from.as_deref(),
+        conversation: &conversation,
+    };
+    let text = crate::prompt::ask(&whooper, &agent, &run, &question, &context)?;
     let asks = run.join("asks");
     fs::create_dir_all(&asks)?;
     // Of two asks started at once each takes its own number, and a number an earlier ask took is not
     // used again.
-    let mut n = 1;
+    let mut n: u64 = 1;
     loop {
         let path = asks.join(format!("{n}.prompt.md"));
         match fs::OpenOptions::new()
@@ -169,7 +203,11 @@ pub fn ask(args: &[String]) -> Result<()> {
         .into_iter()
         .rfind(|p| fsx::name_of(p).starts_with(&format!("{n}.transcript.")) && p.is_file());
     let saved = json!({
+        "id": n,
+        "thread": conversation.first().and_then(|a| a["id"].as_u64()).unwrap_or(n),
         "question": question,
+        "quote": quote,
+        "from": from,
         "finding": finding,
         "answer": text.trim(),
         "agent": agent,
@@ -178,6 +216,45 @@ pub fn ask(args: &[String]) -> Result<()> {
         "transcript": transcript.map(|t| t.display().to_string()),
     });
     fsx::write_file(&asks.join(format!("{n}.json")), &fsx::pretty(&saved), false)?;
-    println!("{}", text.trim());
+    if as_json {
+        println!("{}", fsx::pretty(&saved));
+    } else {
+        println!("{}", text.trim());
+    }
     Ok(())
+}
+
+/// Ask n's saved record, with its number as `id` and the conversation it belongs to as `thread`: its
+/// own number for an ask saved before conversations, or one that started its own.
+pub fn read_ask(path: &Path) -> Option<Value> {
+    let mut saved = fsx::read_json(path)?;
+    let n: u64 = fsx::name_of(path).strip_suffix(".json")?.parse().ok()?;
+    let object = saved.as_object_mut()?;
+    object.entry("id").or_insert(json!(n));
+    object.entry("thread").or_insert(json!(n));
+    Some(saved)
+}
+
+/// The saved asks of the conversation ask `n` started, oldest first, for a follow-up's prompt;
+/// refuses a number that names no saved ask, or one that follows up another's.
+fn thread_asks(run: &Path, n: &str) -> Result<Vec<Value>> {
+    let all: Vec<Value> = ask_files(run).iter().filter_map(|p| read_ask(p)).collect();
+    let Some(start) = n
+        .parse::<u64>()
+        .ok()
+        .and_then(|n| all.iter().find(|a| a["id"] == json!(n)))
+    else {
+        return Err(die(format!(
+            "no saved ask {n} in {} to follow up",
+            run.join("asks").display()
+        )));
+    };
+    if start["thread"] != start["id"] {
+        return Err(die(format!(
+            "ask {n} follows up ask {}; give --thread {} to continue that conversation",
+            start["thread"], start["thread"]
+        )));
+    }
+    let id = start["id"].clone();
+    Ok(all.into_iter().filter(|a| a["thread"] == id).collect())
 }

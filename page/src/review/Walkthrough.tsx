@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, For, onSettled, Show, snapshot,
 import { CheckIcon, ChevronsLeftIcon, ChevronsRightIcon, CloseIcon, Diff, IconButton, Markdown, parsePatchFiles, type DiffLineAnnotation, type DiffMark, type FileDiffMetadata, type LineRange } from "@prompting-time/ui";
 import type { JSX } from "@solidjs/web";
 import type { LineRange as CodeRange, Finding, Overview, Review } from "../protocol";
-import type { PageStore } from "../store";
+import { draftFindings, type PageStore } from "../store";
 import { Inline, plural, TITLE } from "../text";
 import { ConnectionsSummary } from "./Connections";
 import { DecideBar } from "./DecideBar";
@@ -69,7 +69,7 @@ function NoteCard(props: { note: Note; gapsOf(id: string): PlaceGapLines | null;
       when={props.note.kind === "place" ? props.note : null}
       fallback={
         <div class="draft-card" data-included={(props.note as Extract<Note, { kind: "draft" }>).included ? "" : undefined}>
-          <p class="draft-card-head">{TITLE}'s draft comment · {(props.note as Extract<Note, { kind: "draft" }>).included ? "included" : "left out"}</p>
+          <p class="draft-card-head">{(props.note as Extract<Note, { kind: "draft" }>).finding.kind === "comment" ? "Your" : `${TITLE}'s`} draft comment · {(props.note as Extract<Note, { kind: "draft" }>).included ? "included" : "left out"}</p>
           <Markdown content={(props.note as Extract<Note, { kind: "draft" }>).text} />
         </div>
       }
@@ -102,7 +102,7 @@ export function Walkthrough(props: Props) {
   // Plain copies, not the store's proxies: the diff's annotations carry places and findings as their
   // metadata, which Pierre reads outside any tracking scope.
   const overview = createMemo(() => snapshot(review().overview));
-  const findings = createMemo(() => snapshot(review().findings.findings));
+  const findings = createMemo(() => snapshot(draftFindings(review())));
   const patchFiles = createMemo(() => (review().patch ? parsePatchFiles(review().patch).flatMap((parsed) => parsed.files) : []));
   const places = createMemo((): PlaceEntry[] => overview().places.map((place, index) => ({ place, number: index + 1 })));
 
@@ -300,7 +300,7 @@ export function Walkthrough(props: Props) {
       return now && now.path === fileProps.file.path && fileProps.file.ranges.some((range) => now.range.start <= range.end + 3 && now.range.end >= range.start - 3) ? now : null;
     });
     return (
-      <div class="walk-file" data-target={targeted() ? "" : undefined}>
+      <div class="walk-file" data-path={fileProps.file.path} data-target={targeted() ? "" : undefined}>
         <Show when={fileProps.file.file} fallback={<p class="walk-note">{fileProps.file.path} isn't in the review's diff.</p>}>
           {(file) => (
             <Diff<Note>

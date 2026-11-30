@@ -12,6 +12,7 @@ export const fireEvent = {
   input: (element: Element, init: object) => (dom.input(element, init), flush()),
   change: (element: Element, init: object) => (dom.change(element, init), flush()),
   keyDown: (element: Element | Document | Window, init: object) => (dom.keyDown(element, init), flush()),
+  mouseUp: (element: Element) => (dom.mouseUp(element), flush()),
   mouseMove: (element: Element | Window, init: object) => (dom.mouseMove(element, init), flush()),
   scroll: (element: Element) => (dom.scroll(element), flush()),
 };

@@ -47,7 +47,7 @@ enum Command {
     Status,
     /// Prints one review run as JSON.
     Show { run_id: String },
-    /// Prints a review's drafts, or changes them: include, leave-out, text, approve, comment, message.
+    /// Prints a review's drafts, or changes them: include, leave-out, text, add, approve, comment, message.
     Draft {
         #[arg(allow_hyphen_values = true, num_args = 0..)]
         args: Vec<String>,
@@ -110,7 +110,7 @@ enum Command {
     Sync,
     /// Runs one round now: fetch, poll, select, and a review of each selected item. Posts nothing.
     Round,
-    /// Answers a question about a review: <run-id> <question> [--finding <finding-id>].
+    /// Answers a question about a review: <run-id> <question> [--finding <finding-id>] [--quote <text> [--from <where>]] [--thread <n>] [--json].
     Ask {
         #[arg(allow_hyphen_values = true, num_args = 0..)]
         args: Vec<String>,

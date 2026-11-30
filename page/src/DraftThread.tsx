@@ -1,6 +1,6 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
 import { Button, Checkbox } from "@prompting-time/ui";
-import type { PageStore } from "./store";
+import { draftFindings, type PageStore } from "./store";
 import { CommentText, kindLabel } from "./text";
 
 /**
@@ -11,7 +11,10 @@ import { CommentText, kindLabel } from "./text";
  */
 export function DraftThread(props: { store: PageStore; findingId: string }) {
   const store = props.store;
-  const finding = createMemo(() => store.state.review?.findings.findings.find((f) => f.id === props.findingId));
+  const finding = createMemo(() => {
+    const review = store.state.review;
+    return review ? draftFindings(review).find((f) => f.id === props.findingId) : undefined;
+  });
   const choice = () => store.state.review?.drafts.findings[props.findingId];
   const locked = () => store.locked();
   // While the host has not answered, Include shows the user's click.
@@ -76,7 +79,7 @@ export function DraftThread(props: { store: PageStore; findingId: string }) {
         >
           <section class="w-thread" aria-label={`Draft comment on ${place()}`} data-included={included() ? "yes" : "no"}>
             <p class="w-thread-meta">
-              Whooper · {kindLabel(f().kind)} · {place()} · {included() ? "in the review" : "left out"}
+              {f().kind === "comment" ? "You" : "Whooper"} · {kindLabel(f().kind)} · {place()} · {included() ? "in the review" : "left out"}
             </p>
             <Show
               when={editing()}
@@ -108,9 +111,11 @@ export function DraftThread(props: { store: PageStore; findingId: string }) {
                     >
                       Edit
                     </Button>
-                    <Button disabled={busy()} onClick={() => setAsking(true)}>
-                      Ask about this
-                    </Button>
+                    <Show when={f().kind !== "comment"}>
+                      <Button disabled={busy()} onClick={() => setAsking(true)}>
+                        Ask about this
+                      </Button>
+                    </Show>
                     <Button disabled={busy() || locked()} onClick={() => run(() => store.discard(props.findingId))}>
                       Discard
                     </Button>
