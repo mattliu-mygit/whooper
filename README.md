@@ -859,8 +859,11 @@ npm run check:webkit  # the built page in WebKit as Prompting Time shows it; nee
 
 `check:webkit` serves the page with Prompting Time's page policy to an iframe sandboxed to scripts
 only, and checks that its diff still draws after the page's files change on disk while it is open,
-as when Whooper is rebuilt, and that a page that loaded while they changed says so and offers to
-reload. Run it after changing the page's build or how it draws diffs.
+as when Whooper is rebuilt, that a page that loaded while they changed says so and offers to
+reload, and that in a 960-pixel window a long line scrolled sideways in the Diff stays scrolled once
+the scroll ends and after the page reads the review again, as it does each time Prompting Time says
+files changed, and the walkthrough keeps its code as drawn then too. Run it after changing the
+page's build or how it draws diffs.
 
 The fake host runs the page's calls on invented reviews and settings in `page/src/fixtures.ts` the
 way Whooper's commands would, keeping saved settings in memory, and reaches no Whooper, GitHub, or

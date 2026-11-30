@@ -1,8 +1,10 @@
 // Shows the built page in WebKit as Prompting Time shows it, in an iframe sandboxed to scripts only
 // and served with Prompting Time's page policy, with dev/host.ts's fake host. It checks that the
 // diff draws after the page's files change on disk while it is open, as when Whooper is rebuilt,
-// and that a page whose files changed before it loaded says so in place of a blank diff, then draws
-// it once reloaded. Run `npx playwright install webkit` once, then `npm run check:webkit`.
+// that a page whose files changed before it loaded says so in place of a blank diff, then draws
+// it once reloaded, and that in a narrow window a long line scrolled right stays scrolled once the
+// scroll ends and after the page reads the review again, as it does when Prompting Time says files
+// changed. Run `npx playwright install webkit` once, then `npm run check:webkit`.
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -17,6 +19,9 @@ const PAGE_CSP =
   "default-src 'none'; script-src pt-plugin:; style-src pt-plugin: 'unsafe-inline'; img-src pt-plugin: data:; font-src pt-plugin: data:; connect-src 'none'; form-action 'none'; base-uri 'none'";
 // A fake host's review of Go files with no overview, which opens on its Diff.
 const REVIEW = { run: "20310727T010246Z-101", title: "refactor(cache): separate the cache configuration", file: "internal/cacheconfig/config_test.go" };
+// A fake host's review with an overview, which opens on its walkthrough of two files' code.
+const WALKTHROUGH_RUN = "20310727T020000Z-131";
+const PROTOCOL_VERSION = Number(readFileSync(new URL("../src/protocol.ts", import.meta.url), "utf8").match(/PROTOCOL_VERSION = (\d+)/)[1]);
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2" };
 
 const scratch = mkdtempSync(join(tmpdir(), "whooper-webkit-"));
@@ -66,8 +71,8 @@ async function main() {
   const browser = await webkit.launch();
   try {
     /** A new tab, which shares no cached file with the last one, and what the checks do in it. */
-    const open = async () => {
-      const tab = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+    const open = async (viewport = { width: 1400, height: 900 }) => {
+      const tab = await browser.newPage({ viewport });
       const frame = tab.frameLocator("iframe");
       const pageFrame = () => tab.frames().find((candidate) => candidate !== tab.mainFrame());
       const until = async (what, check) => {
@@ -84,7 +89,23 @@ async function main() {
           pageFrame().evaluate(() => (document.querySelector("diffs-container")?.shadowRoot?.querySelectorAll("[data-line]").length ?? 0) > 0),
         );
       };
-      return { tab, frame, pageFrame, until, drawn };
+      /**
+       * Says files changed, as Prompting Time does, and waits until the page asked for the review
+       * again and had time to show the reply.
+       */
+      const reread = async () => {
+        const before = await tab.evaluate(() => window.reviewReads ?? 0);
+        await tab.evaluate((version) => document.querySelector("iframe").contentWindow.postMessage({ version, type: "changed", files: null }, "*"), PROTOCOL_VERSION);
+        await until("the page reads the review again", () => tab.evaluate((count) => (window.reviewReads ?? 0) > count, before));
+        await tab.waitForTimeout(1000);
+      };
+      // Counts the page's calls of show-review, which reach this window, the host's.
+      await tab.addInitScript(() =>
+        window.addEventListener("message", (event) => {
+          if (event.data?.type === "call" && event.data.action === "show-review") window.reviewReads = (window.reviewReads ?? 0) + 1;
+        }),
+      );
+      return { tab, frame, pageFrame, until, drawn, reread };
     };
 
     // Whooper is rebuilt while the page shows the Reviews list, before it drew any diff.
@@ -112,6 +133,60 @@ async function main() {
     await problem.waitFor({ state: "detached" });
     await second.drawn();
     console.log("ok: a page whose files changed before it loaded says so, and draws the diff once reloaded");
+
+    // A narrow window: the Diff's long lines scroll in their own box.
+    const narrow = await open({ width: 960, height: 600 });
+    await narrow.tab.goto(`${origin}/host/index.html?review=${REVIEW.run}`);
+    await narrow.drawn();
+    // The diff's code column whose lines run furthest past its edge.
+    const code = await narrow.pageFrame().evaluateHandle(() => {
+      const columns = [...document.querySelector("diffs-container").shadowRoot.querySelectorAll("code")].filter((column) => column.scrollWidth > column.clientWidth);
+      return columns.sort((a, b) => b.scrollWidth - b.clientWidth - (a.scrollWidth - a.clientWidth))[0] ?? null;
+    });
+    if (!(await code.evaluate((column) => column !== null))) throw new Error("No line of the diff runs past its column at 960 pixels wide.");
+    // -1 for a column the diff took out, having drawn itself anew.
+    const scrolled = () => code.evaluate((column) => (column.isConnected ? column.scrollLeft : -1));
+    const box = await code.evaluate((column) => {
+      const rect = column.getBoundingClientRect();
+      return { x: rect.x + rect.width / 2, y: rect.y + Math.min(rect.height / 2, 40) };
+    });
+    const iframe = await (await narrow.pageFrame().frameElement()).boundingBox();
+    await narrow.tab.mouse.move(iframe.x + box.x, iframe.y + box.y);
+    // A trackpad's sideways swipe, then a pause past the 300 ms in which Pierre keeps a split diff's two sides scrolled together.
+    for (let i = 0; i < 8; i++) {
+      await narrow.tab.mouse.wheel(30, 0);
+      await narrow.tab.waitForTimeout(16);
+    }
+    await narrow.tab.waitForTimeout(800);
+    const swiped = await scrolled();
+    if (!(swiped > 0)) throw new Error(`The diff's code did not stay scrolled after a sideways swipe: scrollLeft ${swiped}.`);
+    await narrow.reread();
+    if ((await scrolled()) !== swiped) throw new Error(`The diff's code went from scrollLeft ${swiped} to ${await scrolled()} when the page read the review again.`);
+    await code.evaluate((column) => (column.scrollLeft = 60));
+    await narrow.tab.waitForTimeout(800);
+    if ((await scrolled()) !== 60) throw new Error(`The diff's code went from scrollLeft 60 to ${await scrolled()} once set.`);
+    await narrow.reread();
+    if ((await scrolled()) !== 60) throw new Error(`The diff's code went from scrollLeft 60 to ${await scrolled()} when the page read the review again.`);
+    console.log("ok: in a narrow window, a long line scrolled right stays scrolled once the scroll ends and after the page reads the review again");
+
+    // The walkthrough's code: a re-read that changes nothing keeps every line as drawn, and so where it is scrolled.
+    const walk = await open({ width: 960, height: 600 });
+    await walk.tab.goto(`${origin}/host/index.html?review=${WALKTHROUGH_RUN}`);
+    await walk.frame.getByRole("navigation", { name: "Walkthrough" }).waitFor();
+    await walk.until("the walkthrough draws its files' code", () =>
+      walk.pageFrame().evaluate(() => {
+        const diffs = [...document.querySelectorAll("diffs-container")];
+        return diffs.length > 1 && diffs.every((diff) => (diff.shadowRoot?.querySelectorAll("[data-line]").length ?? 0) > 0);
+      }),
+    );
+    await walk.tab.waitForTimeout(500);
+    await walk.pageFrame().evaluate(() => {
+      window.drawnLines = [...document.querySelectorAll("diffs-container")].flatMap((diff) => [...diff.shadowRoot.querySelectorAll("[data-line]")]);
+    });
+    await walk.reread();
+    if (!(await walk.pageFrame().evaluate(() => window.drawnLines.every((line) => line.isConnected))))
+      throw new Error("The walkthrough drew its code anew when the page read the review again, which scrolls a long line back to its start.");
+    console.log("ok: the walkthrough keeps its code as drawn when the page reads the review again");
   } finally {
     await browser.close();
     server.close();

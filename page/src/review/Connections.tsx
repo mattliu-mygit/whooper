@@ -2,6 +2,7 @@ import { createMemo, createSignal, For, onSettled, Show, untrack } from "solid-j
 import { Button, ChevronDownIcon, ChevronRightIcon, CloseIcon, Diff, IconButton, parsePatchFiles, type DiffTarget, type FileDiffMetadata } from "@prompting-time/ui";
 import { listenToViewKeys, ViewHead, ViewLimits } from "./FullView";
 import type { Connections } from "../protocol";
+import { createSameMemo } from "../same";
 import { plural, series, Series } from "../text";
 import { viewName } from "./views";
 
@@ -215,7 +216,8 @@ type ViewProps = {
  */
 export function ConnectionsView(props: ViewProps) {
   const map = createMemo(() => layoutConnections(props.connections));
-  const files = createMemo(() => (props.patch ? parsePatchFiles(props.patch).flatMap((parsed) => parsed.files) : []));
+  // A live re-read keeps each unchanged file's objects, so its diff isn't drawn again and keeps its scroll.
+  const files = createSameMemo(() => (props.patch ? parsePatchFiles(props.patch).flatMap((parsed) => parsed.files) : []));
   const [selected, setSelected] = createSignal<string | null>(null);
   // Whether the panel shows the diff at the selected node's line; it stays open as the selection moves.
   const [codeOpen, setCodeOpen] = createSignal(false);
@@ -410,7 +412,8 @@ export function ConnectionsView(props: ViewProps) {
 /** The diff of a node's file, opened at its line, or why it can't be. */
 function CodeAt(props: { node: ConnectionNode; files: readonly FileDiffMetadata[] }) {
   const file = createMemo(() => props.files.find((item) => item.name === props.node.path || item.prevName === props.node.path) ?? null);
-  const target = createMemo(() => {
+  // The same line keeps the same target, which the diff would otherwise scroll to again.
+  const target = createSameMemo(() => {
     const found = file();
     return found ? openAt(found, props.node) : null;
   });

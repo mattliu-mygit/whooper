@@ -5,6 +5,7 @@ import { DraftThread } from "./DraftThread";
 import { highlighterProblem } from "./highlighter";
 import { createNarrowFold } from "./narrowFold";
 import { readPatch, showsLine, type PatchFile } from "./patch";
+import { createSameMemo } from "./same";
 import { createDecision, SubmitRefusal } from "./decision";
 import type { Finding, Review } from "./protocol";
 import { draftFindings, type PageStore } from "./store";
@@ -30,8 +31,9 @@ export function ReviewScreen(props: { store: PageStore; top?: JSX.Element; openA
   const openAt = untrack(() => props.openAt ?? null);
   const target = openAt ? { start: openAt.start, end: openAt.end } : null;
   const review = () => store.state.review as Review;
-  // A new review message, even for the same run, parses the patch again, and the diff rebuilds.
-  const read = createMemo(() => readPatch(review().patch));
+  // A live re-read parses the patch again; each file that didn't change keeps its objects, so its
+  // diff isn't drawn again, which would scroll its long lines back to their start.
+  const read = createSameMemo(() => readPatch(review().patch));
   const files = () => read().files;
   const findings = () => draftFindings(review());
   const [layout, setLayout] = createSignal<"split" | "unified">("split");
@@ -182,8 +184,9 @@ function FileList(props: {
 
 function FileCard(props: { store: PageStore; file: PatchFile; findings: Finding[]; layout: "split" | "unified"; patch: string; target: { start: number; end: number } | null }) {
   // Each annotation's metadata is the finding's ID, a string, which Pierre compares by value, so
-  // a drafts change does not rebuild a thread; the thread reads the finding from the store.
-  const annotations = createMemo((): DiffLineAnnotation<string>[] =>
+  // a drafts change does not rebuild a thread; the thread reads the finding from the store. The same
+  // lines keep the same array, so a re-read or a draft's edit doesn't draw the diff again.
+  const annotations = createSameMemo((): DiffLineAnnotation<string>[] =>
     props.findings
       .filter((f) => showsLine(props.file, f))
       .map((f) => ({ side: f.side === "LEFT" ? "deletions" : "additions", lineNumber: f.line, metadata: f.id })),
