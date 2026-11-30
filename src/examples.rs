@@ -20,7 +20,7 @@ use crate::config;
 use crate::connections::{committed, definitions, edited_files, which};
 use crate::diff::{diff_files, json_lines};
 use crate::fsx::{self, Result, limit_text, listed, plural, read_object};
-use crate::gaps::{Limit, TimeLimit, build_error, first_panic, normalize};
+use crate::gaps::{Limit, TimeLimit, build_error, first_panic, go_env_in, normalize};
 
 pub const SECONDS: f64 = 300.0;
 const EXAMPLE_TIMEOUT: &str = "60s";
@@ -277,12 +277,13 @@ pub fn examples_within(run: &Path, seconds: f64) -> Result<()> {
         .iter()
         .map(|s| s.to_string())
         .collect();
-        let env = [("GOPROXY", "off"), ("GOTOOLCHAIN", "local")];
-        let (code, out, err) =
-            match limit.run(go.as_deref().unwrap(), &args, &tree.join(&package), &env) {
-                Ok((c, o, e)) => (Some(c), o, e),
-                Err(TimeLimit) => (None, String::new(), String::new()),
-            };
+        let (go, folder) = (go.as_deref().unwrap(), tree.join(&package));
+        let ran =
+            go_env_in(go, &folder, &limit).and_then(|env| limit.run(go, &args, &folder, &env));
+        let (code, out, err) = match ran {
+            Ok((c, o, e)) => (Some(c), o, e),
+            Err(TimeLimit) => (None, String::new(), String::new()),
+        };
         let events = json_lines(&out);
         let printed: String = events
             .iter()
