@@ -93,8 +93,8 @@ export interface PageState {
   review: Review | null;
   /** Why the last read failed, or null. */
   loadError: string | null;
-  /** This session's answers to Ask about this, by finding ID; "" holds questions about the whole review. */
-  answers: Record<string, { question: string; answer: string }[]>;
+  /** This session's answers to Ask why on a failed or waiting review. */
+  answers: { question: string; answer: string }[];
   /** The Ask panel's answers this session, which whooper-show lists too once it reads the review again. */
   asked: Ask[];
   /** What the last Discard did, "Discarded. …", which the Submit bar and the decision bar show once
@@ -188,7 +188,7 @@ export function createPageStore(link: HostLink) {
     shown: null,
     review: null,
     loadError: null,
-    answers: {},
+    answers: [],
     asked: [],
     discarded: null,
     submitted: null,
@@ -386,7 +386,7 @@ export function createPageStore(link: HostLink) {
       s.shown = null;
       s.review = null;
       s.loadError = null;
-      s.answers = {};
+      s.answers = [];
       s.asked = [];
       s.discarded = null;
       s.submitted = null;
@@ -597,11 +597,11 @@ export function createPageStore(link: HostLink) {
         throw e;
       }
     },
-    ask: async (question: string, finding: string | null) => {
+    ask: async (question: string) => {
       const id = runId();
-      const answer = String(await holdingAsk(() => call("ask", [id, question, ...(finding ? ["--finding", finding] : [])]))).trim();
+      const answer = String(await holdingAsk(() => call("ask", [id, question]))).trim();
       setState((s) => {
-        if (openRun() === id) (s.answers[finding ?? ""] ??= []).push({ question, answer });
+        if (openRun() === id) s.answers.push({ question, answer });
       });
       return answer;
     },

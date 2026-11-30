@@ -173,7 +173,6 @@ describe("Whooper's page with the fake host", () => {
     const bar = screen.getByRole("region", { name: "Submit review" });
     await waitFor(() => expect(within(bar).getByText("3 included · 0 left out")).toBeInTheDocument());
     expect(mine).toHaveTextContent("You · draft comment · config_test.go:12 · included");
-    expect(within(mine).queryByRole("button", { name: "Ask about this" })).not.toBeInTheDocument();
     // Whooper's findings have Leave out, not Discard.
     expect(within(await thread("config_test.go:18")).queryByRole("button", { name: "Discard" })).not.toBeInTheDocument();
 
@@ -396,52 +395,6 @@ describe("Whooper's page with the fake host", () => {
     expect(within(again).getByRole("textbox", { name: "Comment" })).toBe(editor);
     expect(editor.value).toBe("**nit:** half-typed");
     expect(again.closest("[data-annotation-slot]")).not.toBe(slot);
-  }, 30_000);
-
-  it("asks the host about a finding and shows the answer under it", async () => {
-    const host = renderWithFakeHost(OPEN);
-    const nit = await thread("config_test.go:18");
-    fireEvent.click(within(nit).getByRole("button", { name: "Ask about this" }));
-    fireEvent.input(within(nit).getByRole("textbox", { name: "Question about this finding" }), {
-      target: { value: "Does TestValidate cover the same bound?" },
-    });
-    fireEvent.click(within(nit).getByRole("button", { name: "Ask" }));
-    expect(await within(nit).findByText(/stands in for whooper-ask/)).toBeInTheDocument();
-    expect(within(nit).getByText("Does TestValidate cover the same bound?")).toBeInTheDocument();
-    expect(host.calls("ask")).toEqual([[RUN, "Does TestValidate cover the same bound?", "--finding", "1"]]);
-  }, 30_000);
-
-  it("enables a card's Ask as soon as its question isn't blank, while another Ask runs, and asks on ⌘↵", async () => {
-    let release = () => {};
-    const host = renderWithFakeHost({
-      ...OPEN,
-      wait: (action, args) => (action === "ask" && args[1] === "First?" ? new Promise<void>((resolve) => (release = resolve)) : undefined),
-    });
-    const first = await thread("config_test.go:18");
-    fireEvent.click(within(first).getByRole("button", { name: "Ask about this" }));
-    fireEvent.input(within(first).getByRole("textbox", { name: "Question about this finding" }), { target: { value: "First?" } });
-    fireEvent.click(within(first).getByRole("button", { name: "Ask" }));
-    expect(within(first).getByRole("button", { name: "Asking…" })).toBeDisabled();
-
-    // The first Ask still waits for Whooper's agent; the second card's Ask does not wait for it.
-    const second = await thread("config_test.go:43");
-    fireEvent.click(within(second).getByRole("button", { name: "Ask about this" }));
-    const box = within(second).getByRole("textbox", { name: "Question about this finding" });
-    expect(within(second).getByRole("button", { name: "Ask" })).toBeDisabled();
-    fireEvent.input(box, { target: { value: "   " } });
-    expect(within(second).getByRole("button", { name: "Ask" })).toBeDisabled();
-    fireEvent.input(box, { target: { value: "Is this true?" } });
-    expect(within(second).getByRole("button", { name: "Ask" })).toBeEnabled();
-    fireEvent.keyDown(box, { key: "Enter", metaKey: true });
-    expect(await within(second).findByText("Is this true?")).toHaveClass("w-answer-question");
-    expect(within(second).queryByRole("textbox", { name: "Question about this finding" })).not.toBeInTheDocument();
-
-    release();
-    expect(await within(first).findByText("First?")).toHaveClass("w-answer-question");
-    expect(host.calls("ask")).toEqual([
-      [RUN, "First?", "--finding", "1"],
-      [RUN, "Is this true?", "--finding", "2"],
-    ]);
   }, 30_000);
 
   it("skips and removes the review from its header, and undoes either", async () => {

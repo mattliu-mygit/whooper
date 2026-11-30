@@ -45,8 +45,8 @@
 //                              bin/whooper-draft: changes the drafts and prints them; add puts a
 //                              comment on a line of the diff, the user's own or, with --from-ask, an
 //                              Ask answer's; remove deletes an added comment
-//   ask <run-id> <question> [--finding <id>]
-//                              bin/whooper-ask: prints the answer
+//   ask <run-id> <question>    bin/whooper-ask: Ask why on a failed or waiting review; prints the
+//                              answer
 //   ask <run-id> <question> (--quote <text> --from <where> | --thread <n>)? --json
 //                              bin/whooper-ask: the Ask panel's question, about selected text or a
 //                              follow-up in conversation n; prints the saved Ask

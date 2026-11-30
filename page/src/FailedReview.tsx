@@ -27,7 +27,7 @@ export function FailedReview(props: { store: PageStore; shown: Shown }) {
   const [question, setQuestion] = createSignal(untrack(waiting) ? "Why is this review waiting?" : "Why did this review fail?");
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
-  const answers = () => [...props.shown.asks, ...(store.state.answers[""] ?? [])];
+  const answers = () => [...props.shown.asks, ...store.state.answers];
   const blocking = () => (props.shown.cause?.scope === "all" ? props.shown.cause : null);
   // The rerun whooper-reviews lists for this review, queued and not yet started.
   const rerun = () =>
@@ -45,7 +45,7 @@ export function FailedReview(props: { store: PageStore; shown: Shown }) {
     setBusy(true);
     setError(null);
     try {
-      await store.ask(text, null);
+      await store.ask(text);
       setQuestion("");
       setAsking(false);
     } catch (e) {

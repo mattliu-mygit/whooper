@@ -38,6 +38,15 @@ function lineOf(node: Node): { path: string; side: "LEFT" | "RIGHT"; line: numbe
   return { path, side: "RIGHT", line: left && alt ? Number(alt) : number };
 }
 
+/** The line of the draft comment card node sits in, which the card's data-draft-* attributes name, so
+ * text selected in a comment is asked about at the comment's line. */
+function draftOf(node: Node): { card: Element; path: string; side: "LEFT" | "RIGHT"; line: number } | null {
+  const card = closest(node, (element) => element.hasAttribute("data-draft-line"));
+  if (!card) return null;
+  const side = card.getAttribute("data-draft-side") === "LEFT" ? "LEFT" : "RIGHT";
+  return { card, path: card.getAttribute("data-draft-path") ?? "", side, line: Number(card.getAttribute("data-draft-line")) };
+}
+
 /** The name of the part of the review node sits in: its nearest labelled section, such as "What this
  * PR does", "Layer 2: The handler", or "Draft comment on orders.go:88", or else "the review". */
 function partOf(node: Node): string {
@@ -92,8 +101,9 @@ function liveRange(range: AbstractRange): Range | null {
 }
 
 /** What the user selected inside root, or null for nothing, or a selection outside root, such as in
- * the Ask panel itself. A selection that ends on a line of the diff anchors there, or else where it
- * starts; any other anchors to its part's name. */
+ * the Ask panel itself. A selection within one draft comment anchors at the comment's line; one that
+ * ends on a line of the diff anchors there, or else where it starts; any other anchors to its part's
+ * name. */
 export function readSelection(root: HTMLElement): Selected | null {
   const range = selectedRange(root);
   if (!range) return null;
@@ -102,7 +112,10 @@ export function readSelection(root: HTMLElement): Selected | null {
   const live = liveRange(range);
   const text = (live?.toString() || document.getSelection()?.toString() || "").trim();
   if (!text) return null;
-  const line = lineOf(range.endContainer) ?? lineOf(range.startContainer);
+  // Text selected within one draft comment anchors at the comment's line, wherever Pierre draws the card.
+  const start = draftOf(range.startContainer);
+  const draft = start && start.card === draftOf(range.endContainer)?.card ? { path: start.path, side: start.side, line: start.line } : null;
+  const line = draft ?? lineOf(range.endContainer) ?? lineOf(range.startContainer);
   const anchor: Anchor = line ? { kind: "code", ...line } : { kind: "prose", from: partOf(range.startContainer) };
   const box = (live ?? document.getSelection()?.getRangeAt(0))?.getBoundingClientRect?.();
   const rect = box && box.width + box.height > 0 ? box : root.getBoundingClientRect();

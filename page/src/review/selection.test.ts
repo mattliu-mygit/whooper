@@ -45,6 +45,21 @@ describe("where selected text sits", () => {
     expect(readSelection(root)?.anchor).toEqual({ kind: "code", path: "src/a.go", side: "RIGHT", line: 14 });
   });
 
+  it("anchors text selected within one draft comment at the comment's line, and text across two by where it sits", () => {
+    const root = document.body.appendChild(document.createElement("div"));
+    root.innerHTML =
+      '<section aria-label="Draft comment on a.go:7" data-draft-path="src/a.go" data-draft-side="LEFT" data-draft-line="7"><p id="one">Drop the retry</p></section>' +
+      '<section aria-label="Draft comment on a.go:9" data-draft-path="src/a.go" data-draft-side="RIGHT" data-draft-line="9"><p id="two">Name it</p></section>';
+    const range = document.createRange();
+    range.selectNodeContents(root.querySelector("#one")!);
+    document.getSelection()!.addRange(range);
+    expect(readSelection(root)).toMatchObject({ text: "Drop the retry", anchor: { kind: "code", path: "src/a.go", side: "LEFT", line: 7 } });
+    range.setEnd(root.querySelector("#two")!.firstChild!, 4);
+    expect(readSelection(root)?.anchor).toEqual({ kind: "prose", from: "Draft comment on a.go:7" });
+    document.getSelection()!.removeAllRanges();
+    root.remove();
+  });
+
   it("anchors prose to its section's heading, without the heading's counts, and nothing outside root", () => {
     const root = document.body.appendChild(document.createElement("div"));
     root.innerHTML = '<section aria-labelledby="h"><h3 id="h">Places to look <span class="walk-count">2 · j and k</span></h3><p id="p">Names fail</p></section>';

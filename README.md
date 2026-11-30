@@ -435,8 +435,8 @@ once removes each review ([Act on several reviews](#act-on-several-reviews)).
 
 `bin/whooper ask <run-id> '<question>' [--finding <finding-id>] [--quote <text> [--from <where>]]
 [--thread <n>] [--json]` answers a question about a review run, such as "Why is it bad to have invisible characters?", or "Why did this review fail?" about one
-that did not finish, and prints the answer. Prompting Time's "Ask about this" runs it with the
-finding. A new run of the agent that did the review answers, with the review's skills, since Whooper
+that did not finish, and prints the answer. The page's Ask panel runs it with the text you
+selected and where it sits, such as a draft comment's file and line. A new run of the agent that did the review answers, with the review's skills, since Whooper
 ends each review's session. A review whooper-review stopped before it wrote `run.json`, such as
 when the fetch failed or the skills could not be hashed, recorded no agent, so the agent
 `[jobs] review` names answers about it; an empty or unreadable `run.json` counts as none. Its
@@ -754,11 +754,10 @@ to the list, which keeps the list's search and folded sections, then its header,
 `page.open_urls` lists `https://github.com`; the page's frame can open no link itself), Skip, which also stops a review
 that runs, and Undo, Remove and Restore, Rerun review, and a banner for new commits since the
 review; then the review's diff with Whooper's findings as draft comments under their lines, Include
-in review, Edit, Ask about this, Discard, and one bar that submits the review. Each card says
-whether its comment is included and, when Whooper left it out, why: "left out: line isn't in the
-PR's diff". The submit bar
-and the walkthrough's decision bar count both, as "1 included · 2 left out". In Ask about this's box,
-⌘↵ asks, as the Ask button does. When the diff can't
+in review, Edit, Discard, and one bar that submits the review. Each card says whether its comment is
+included and, when Whooper left it out, why: "left out: line isn't in the PR's diff". The submit bar
+and the walkthrough's decision bar count both, as "1 included · 2 left out". To ask about a comment,
+select its text: the Ask panel quotes it with the comment's file and line. When the diff can't
 show the saved patch, or part of it, it says `Couldn't show the diff:` and why, such as which file's
 lines it could not read, above the patch as Whooper saved it, in place of a blank diff. When whooper-submit
 refuses the submit because the run is not safe to approve (exit 11) or the review @-mentions someone
