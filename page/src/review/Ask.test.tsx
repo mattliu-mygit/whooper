@@ -189,7 +189,7 @@ describe("selecting text in a review", () => {
     press("Escape");
     fireEvent.click(screen.getByRole("button", { name: "Diff" }));
     fireEvent.click(await screen.findByRole("button", { name: /create\.go/ }, SLOW));
-    expect(await screen.findByText("You · comment · create.go:11 · in the review", {}, SLOW)).toBeInTheDocument();
+    expect(await screen.findByText("Your draft comment · comment · create.go:11 · included", {}, SLOW)).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Submit review" })).toHaveTextContent("2 comments");
   }, 30_000);
 

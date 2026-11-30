@@ -192,15 +192,37 @@ ul {
   white-space: normal;
 }
 
-.w-thread[data-included="no"] .w-thread-body {
+/* Left out: dimmed and folded to one line, its meta, what it says, and Include. */
+.w-thread-folded {
+  padding-block: var(--s-space-4);
+  border-inline-start-color: var(--s-border);
+  background: var(--s-surface);
   color: var(--s-text-muted);
 }
 
-.w-thread-folded {
+.w-thread-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  color: var(--s-text-muted);
+  gap: var(--s-space-8);
+  min-inline-size: 0;
+}
+
+/* The meta takes the room the buttons leave, which sit at the end of the line. */
+.w-thread-head > .w-thread-meta {
+  flex: 1;
+  margin: 0;
+}
+
+.w-thread-folded .w-thread-head > .w-thread-meta {
+  flex: none;
+}
+
+.w-thread-summary {
+  flex: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .w-thread-meta {
@@ -209,7 +231,16 @@ ul {
 }
 
 .w-thread-body {
-  white-space: pre-wrap;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.w-thread-body .pt-markdown > :first-child {
+  margin-block-start: 0;
+}
+
+.w-thread-body .pt-markdown > :last-child {
+  margin-block-end: 0;
 }
 
 .w-thread code {
@@ -225,9 +256,8 @@ ul {
   gap: var(--s-space-8);
 }
 
-/* Include in review sits first, with the buttons pushed to the right as in the mock. */
-.w-thread-actions > .pt-checkbox {
-  margin-inline-end: auto;
+.w-thread .w-notice {
+  padding: var(--s-space-4) var(--s-space-8);
 }
 
 .w-textarea {
