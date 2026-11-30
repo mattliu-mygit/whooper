@@ -1,6 +1,6 @@
 //! What whooper-status, whooper-reviews, and whooper-show print: the reviews of the last 30 days, the
-//! round history, and what blocks every review; every review since a time and each older one that
-//! waits on the user; and one review in full, read from the state folder without calling GitHub,
+//! round history, and what blocks every review; each PR's newest review since a time and each older
+//! one that waits on the user; and one review in full, read from the state folder without calling GitHub,
 //! Slack, or a model.
 
 use std::collections::{HashMap, HashSet};
@@ -16,6 +16,7 @@ use crate::fail;
 use crate::fsx::{self, Object, Result, local_time, read_object, str_of};
 use crate::lock;
 use crate::submit;
+use crate::work::MAX_FAILURES;
 
 /// whooper-status lists the review runs that started in the last 30 days.
 const REVIEW_DAYS: i64 = 30;
@@ -239,10 +240,40 @@ fn written_at(path: &Path) -> Option<f64> {
         .map(|d| d.as_secs_f64())
 }
 
-/// The head of each PR that Whooper's latest poll saw, in poll/github.json and the newest poll's
-/// items, or the recheck list holds, each dated by when its file was written, and of two for one PR
-/// the newer.
-fn polled_heads(state: &Path) -> Heads {
+/// The PRs in poll/github.json, those whose review requests name the user, with each one's head, and
+/// when the fetch wrote the file in Unix seconds (0 without it).
+struct Requested {
+    when: f64,
+    heads: HashMap<(String, i64), String>,
+}
+
+fn requested_heads(state: &Path) -> Requested {
+    let path = state.join("poll").join("github.json");
+    let heads = fsx::read_json(&path)
+        .as_ref()
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|pr| {
+            Some((
+                (
+                    pr["repository"]["nameWithOwner"].as_str()?.to_string(),
+                    pr["number"].as_i64()?,
+                ),
+                pr["headRefOid"].as_str()?.to_string(),
+            ))
+        })
+        .collect();
+    Requested {
+        when: written_at(&path).unwrap_or(0.0),
+        heads,
+    }
+}
+
+/// The head of each PR that Whooper's latest poll saw, in poll/github.json (requested) and the newest
+/// poll's items, or the recheck list holds, each dated by when its file was written, and of two for one
+/// PR the newer.
+fn polled_heads(state: &Path, requested: &Requested) -> Heads {
     let mut heads: Heads = HashMap::new();
     let mut note = |when: f64, repo: Option<&str>, pr: Option<i64>, head: Option<&str>| {
         if let (Some(repo), Some(pr), Some(head)) = (repo, pr, head) {
@@ -259,14 +290,8 @@ fn polled_heads(state: &Path) -> Heads {
         }
     };
     let poll = state.join("poll");
-    let (when, prs) = stamped(&poll.join("github.json"));
-    for pr in prs.as_ref().and_then(Value::as_array).into_iter().flatten() {
-        note(
-            when,
-            pr["repository"]["nameWithOwner"].as_str(),
-            pr["number"].as_i64(),
-            pr["headRefOid"].as_str(),
-        );
+    for ((repo, pr), head) in &requested.heads {
+        note(requested.when, Some(repo), Some(*pr), Some(head));
     }
     let mut items = Vec::new();
     if let Some(newest) = newest_poll(&poll) {
@@ -338,34 +363,59 @@ fn pr_head(state: &Path, polled: &Heads, repo: &str, pr: i64) -> Value {
         .unwrap_or(Value::Null)
 }
 
-/// A review run's folder under runs/, with the UTC start time and the PR number its ID names.
+/// A review run's folder under runs/, with the UTC start time, the PR number its ID names, and the
+/// repo of its PR (see run_folders).
 struct RunFolder {
     path: PathBuf,
     started: Timestamp,
     pr: i64,
+    repo: Option<String>,
 }
 
-/// The review run folders under runs/, newest first.
+/// The review run folders under runs/, newest first. Each run's repo is the one its run.json names. A
+/// run that stopped before it wrote run.json, as one interrupted while it fetched, takes the repo of
+/// the run of the same PR number nearest in time that names one, so it counts as one more run of that
+/// PR rather than of a PR of its own; with no such run its repo is None. Two repos with PRs of the same
+/// number, each with runs, could claim such a run for the wrong one; tell them apart by the PR's lock or
+/// record if that happens.
 fn run_folders(state: &Path) -> Vec<RunFolder> {
-    fsx::entries(&state.join("runs"))
+    let mut runs: Vec<RunFolder> = fsx::entries(&state.join("runs"))
         .into_iter()
         .rev()
         .filter_map(|path| {
             let (started, pr) = parse_run_id(&fsx::name_of(&path))?;
-            path.is_dir().then_some(RunFolder { path, started, pr })
+            let repo = read_object(&path.join("run.json"))
+                .as_ref()
+                .and_then(|i| str_of(i, "repo"))
+                .map(String::from);
+            path.is_dir().then_some(RunFolder {
+                path,
+                started,
+                pr,
+                repo,
+            })
         })
-        .collect()
+        .collect();
+    let claimed: Vec<Option<String>> = runs
+        .iter()
+        .map(|run| {
+            run.repo.clone().or_else(|| {
+                runs.iter()
+                    .filter(|r| r.pr == run.pr && r.repo.is_some())
+                    .min_by_key(|r| (r.started.as_second() - run.started.as_second()).abs())
+                    .and_then(|r| r.repo.clone())
+            })
+        })
+        .collect();
+    for (run, repo) in runs.iter_mut().zip(claimed) {
+        run.repo = repo;
+    }
+    runs
 }
 
-/// The PR a run reviews: the repo its run.json names, None without one, and the PR number of its ID.
+/// The PR a run reviews, as the lists tell PRs apart.
 fn pr_of(run: &RunFolder) -> (Option<String>, i64) {
-    let item = read_object(&run.path.join("run.json"));
-    (
-        item.as_ref()
-            .and_then(|i| str_of(i, "repo"))
-            .map(String::from),
-        run.pr,
-    )
+    (run.repo.clone(), run.pr)
 }
 
 /// What reading the reviews of run folders needs besides the folders: the findings schema, the runs a
@@ -375,6 +425,7 @@ struct Reader<'a> {
     schema: Value,
     running: HashMap<String, i64>,
     polled: Heads,
+    requested: Requested,
     /// The last sync's entry for each PR it read.
     synced: HashMap<(String, i64), Object>,
     /// The round that runs now: None while none runs, Some(None) until its select chose its work,
@@ -387,7 +438,8 @@ impl<'a> Reader<'a> {
     /// run_folders listed the runs, name every listed run whose review still runs.
     fn new(state: &'a Path) -> Result<Reader<'a>> {
         let last = crate::sync::last(state);
-        let mut polled = polled_heads(state);
+        let requested = requested_heads(state);
+        let mut polled = polled_heads(state, &requested);
         let mut synced = HashMap::new();
         let when = last
             .as_ref()
@@ -436,6 +488,7 @@ impl<'a> Reader<'a> {
             schema: findings_schema()?,
             running: running_runs(state),
             polled,
+            requested,
             synced,
             round_work,
         })
@@ -465,16 +518,48 @@ impl<'a> Reader<'a> {
             .then_some(at)
     }
 
+    /// Whether a later round reviews the PR of a run that failed on its own, without a rerun, and at
+    /// which head, as select decides: the next poll lists the PR again while a GitHub review request
+    /// names the user (poll/github.json), and the recheck list's item for the PR stays until a review
+    /// at its head is done or fails MAX_FAILURES times. A Slack ask is listed by the one poll that read
+    /// its post, so a review it asked for that failed waits for a rerun. Either gets through while the
+    /// record at its head has failed fewer than MAX_FAILURES times. The value is retry: next_round,
+    /// head_sha, the head the next review takes, or the run's own when none comes, failures, how many
+    /// reviews failed at that head, and max_failures. A record that still says running belongs to a
+    /// review that ended without writing how, which select counts as one more failure. Not modeled:
+    /// a recheck-list item at a new head waits for the next day once its PR had MAX_RECHECKS_PER_DAY
+    /// reviews of other heads today.
+    fn retry(&self, item: &Object) -> Option<Value> {
+        let key = (str_of(item, "repo")?.to_string(), item["pr"].as_i64()?);
+        let queued_head = self.requested.heads.get(&key).cloned().or_else(|| {
+            read_object(&crate::work::recheck_path(self.state, item))
+                .as_ref()
+                .and_then(|i| str_of(i, "head_sha"))
+                .map(String::from)
+        });
+        let mut at = item.clone();
+        if let Some(head) = &queued_head {
+            at.insert("head_sha".into(), json!(head));
+        }
+        let record = read_object(&crate::work::record_path(self.state, &at)).unwrap_or_default();
+        let status = str_of(&record, "status");
+        let failures = record.get("failures").and_then(Value::as_i64).unwrap_or(0)
+            + i64::from(status == Some("running"));
+        let next_round = queued_head.is_some() && status != Some("done") && failures < MAX_FAILURES;
+        Some(json!({
+            "next_round": next_round,
+            "head_sha": at["head_sha"],
+            "failures": failures,
+            "max_failures": MAX_FAILURES,
+        }))
+    }
+
     /// The review in run as whooper-status lists it; superseded says a newer run of its PR started,
     /// after which it no longer needs the user.
     fn record(&self, run: &RunFolder, superseded: bool) -> Object {
         let review = read_review(&run.path, &self.running, &self.schema);
         let (title, author) = title_and_author(&run.path);
-        let repo = review
-            .item
-            .as_ref()
-            .and_then(|i| str_of(i, "repo"))
-            .map(String::from);
+        let repo = run.repo.clone();
         let head = review
             .item
             .as_ref()
@@ -548,6 +633,7 @@ impl<'a> Reader<'a> {
             "new_commits": new_commits,
             "rerun_queued_at": rerun_at.map(|at| local_time(at as i64)),
             "rerun_runs_now": runs_now,
+            "retry": review.item.as_ref().filter(|_| review.outcome == "failed").and_then(|i| self.retry(i)),
         })
         .as_object()
         .cloned()
@@ -594,12 +680,13 @@ pub fn since_time(text: &str) -> Result<Timestamp> {
     }
 }
 
-/// What whooper-reviews prints for Whooper's page: each review run that started at or after since,
-/// every run without since, newest first, then each PR's newest review that started before since and
-/// waits on the user, so that no window leaves one out. Each has the fields whooper-status gives its
-/// reviews and item, its status format 2 item while it is its PR's newest run and the user did not
-/// remove it, else null; unlike whooper-status, it lists them all. A run before since is read in full
-/// only when it is its PR's newest. It prints the whole window at once, about 1 KB a review, so
+/// What whooper-reviews prints for Whooper's page: one review per PR, its newest run, when that run
+/// started at or after since, or always without since, or when it started before since and waits on
+/// the user, so that no window leaves one out; newest first. A PR's older runs are left out: they are
+/// earlier attempts, which the review's page reaches from whooper-status's runs of its PR, and a run
+/// that failed before a newer one succeeded no longer needs the user. Each has the fields whooper-status
+/// gives its reviews and item, its status format 2 item, or null once the user removed it; unlike
+/// whooper-status, it lists them all. It prints the whole window at once, about 1 KB a review, so
 /// Prompting Time's 8 MiB output limit holds about 8,000; page the output if a window nears that.
 pub fn list_reviews(state: &Path, since: Option<Timestamp>) -> Result<Value> {
     let runs = run_folders(state);
@@ -608,17 +695,12 @@ pub fn list_reviews(state: &Path, since: Option<Timestamp>) -> Result<Value> {
     let mut newer = HashSet::new();
     let mut listed = Vec::new();
     for run in &runs {
-        let newest = newer.insert(pr_of(run));
-        let in_window = since.is_none_or(|s| run.started >= s);
-        if !in_window && !newest {
+        if !newer.insert(pr_of(run)) {
             continue;
         }
-        let mut review = reader.record(run, !newest);
-        let item = if newest {
-            review_group(&review).map(|group| review_item(&review, group, &now))
-        } else {
-            None
-        };
+        let mut review = reader.record(run, false);
+        let item = review_group(&review).map(|group| review_item(&review, group, &now));
+        let in_window = since.is_none_or(|s| run.started >= s);
         let waits = item
             .as_ref()
             .is_some_and(|i| NEEDS_YOU.iter().any(|g| i["group"] == *g));
@@ -766,6 +848,26 @@ fn review_group(review: &Object) -> Option<&'static str> {
     Some(if blocking { "waiting" } else { "failed" })
 }
 
+/// What a failed review's row says about trying it again, from its retry (see Reader::retry): that the
+/// next round retries it, and how many of the reviews it allows at that head failed; that it failed
+/// too often at its head; or that nothing retries it. Either of the last two points to Rerun review.
+fn retry_words(review: &Object) -> Option<String> {
+    let retry = review.get("retry")?.as_object()?;
+    let failures = retry["failures"].as_i64().unwrap_or(0);
+    let max = retry["max_failures"].as_i64().unwrap_or(MAX_FAILURES);
+    Some(if retry["next_round"] == true {
+        if retry["head_sha"] == review["head_sha"] {
+            format!("retries next round ({failures} of {max})")
+        } else {
+            "retries next round at the new head".into()
+        }
+    } else if failures >= max {
+        format!("failed {failures} times at this head · rerun to try again")
+    } else {
+        "won't retry on its own · rerun to try again".into()
+    })
+}
+
 fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
     let (repo, pr, cause) = (review["repo"].as_str(), &review["pr"], &review["cause"]);
     let name = match repo {
@@ -814,10 +916,12 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
             )
         }
     } else if outcome == "failed" {
-        cause["summary"]
-            .as_str()
-            .unwrap_or("review failed")
-            .to_string()
+        // A review in Waiting failed at a cause that stops every review, which the line names alone.
+        let why = cause["summary"].as_str().unwrap_or("review failed");
+        match retry_words(review).filter(|_| group == "failed") {
+            Some(retry) => format!("{why} · {retry}"),
+            None => why.to_string(),
+        }
     } else if review["needs_you"] == false {
         "not submitted".into()
     } else if review["skipped"] == true {
@@ -848,8 +952,9 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
     let running = outcome == "running";
     let mut actions = Vec::new();
     // Rerun review's action keeps its old name, retry: Prompting Time keeps the manifest it read
-    // when it started, and drops a row action that manifest does not declare.
-    if !running && repo.is_some() {
+    // when it started, and drops a row action that manifest does not declare. whooper-rerun reads the
+    // run's run.json, which a run that stopped before writing it lacks, as its missing head shows.
+    if !running && repo.is_some() && review["head_sha"].is_string() {
         actions.push("retry");
     }
     if review["submitted"].is_null() && review["skipped_by_user"] == false {
@@ -1165,7 +1270,7 @@ pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
         .and_then(|i| str_of(i, "head_sha"))
         .map(String::from);
     let newest = repo.as_ref().and_then(|r| {
-        pr_head(state, &polled_heads(state), r, pr)
+        pr_head(state, &polled_heads(state, &requested_heads(state)), r, pr)
             .as_str()
             .map(String::from)
     });

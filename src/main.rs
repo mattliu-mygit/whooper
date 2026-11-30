@@ -64,7 +64,7 @@ enum Command {
         #[arg(long)]
         expect: Option<String>,
     },
-    /// Prints the reviews that started since a time, and each older one that still waits on you, as JSON.
+    /// Prints each PR's newest review that started since a time, and each older one that still waits on you, as JSON.
     Reviews {
         #[arg(long)]
         since: Option<String>,

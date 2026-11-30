@@ -208,9 +208,14 @@ impl Reviews {
             "findings": 0, "safe_to_approve": false, "submitted": null, "needs_you": true, "cause": null,
             "head_sha": "h1", "pr_head_sha": null, "skipped_by_user": false, "skip_reason": null,
             "removed_by_user": false, "pr_state": null, "new_commits": null,
-            "rerun_queued_at": null, "rerun_runs_now": false});
+            "rerun_queued_at": null, "rerun_runs_now": false, "retry": null});
         for (k, v) in fields.as_object().unwrap() {
             r[k] = v.clone();
+        }
+        // A failed review with a run.json says whether a later round retries it; with no record and
+        // nothing that lists the PR again, none does.
+        if r["outcome"] == "failed" && r["head_sha"].is_string() && fields.get("retry").is_none() {
+            r["retry"] = json!({"next_round": false, "head_sha": r["head_sha"], "failures": 0, "max_failures": 3});
         }
         r
     }
@@ -390,7 +395,7 @@ fn status_lists_each_prs_newest_review_as_an_item_of_status_format_2() {
     assert_eq!(items[3]["detail"], "example-repo#13 · @alice · no findings");
     assert_eq!(
         items[4]["detail"],
-        "example-repo#14 · @alice · The review ran past its time limit"
+        "example-repo#14 · @alice · The review ran past its time limit · won't retry on its own · rerun to try again"
     );
     assert_eq!(items[4]["updated_at"], local(started(&failed) + 2 * MIN));
     assert_eq!(items[5]["actions"], json!(["retry", "remove"]));
@@ -1489,10 +1494,10 @@ fn listed_groups(listed: &Value) -> Vec<Value> {
 }
 
 #[test]
-fn reviews_lists_the_runs_since_a_time_and_each_older_review_that_still_waits_on_you() {
+fn reviews_lists_each_prs_newest_review_since_a_time_and_each_older_one_that_still_waits_on_you() {
     let r = Reviews::new();
-    // In the window, the day before now: PR 3's newest review and the one it replaced, and PR 4's,
-    // which the user removed.
+    // In the window, the day before now: PR 3's newest review and the one it replaced, which is no
+    // row, and PR 4's, which the user removed.
     let removed = r.run(HOUR, 4);
     r.finish(&removed, "look_first", vec![], "");
     let newest = r.run(2 * HOUR, 3);
@@ -1520,7 +1525,6 @@ fn reviews_lists_the_runs_since_a_time_and_each_older_review_that_still_waits_on
         [
             json!([Reviews::name(&removed), null]),
             json!([Reviews::name(&newest), "look"]),
-            json!([Reviews::name(&replaced), null]),
             json!([Reviews::name(&waits), "look"]),
             json!([Reviews::name(&waits_too), "failed"]),
         ]
@@ -1544,7 +1548,7 @@ fn reviews_lists_the_runs_since_a_time_and_each_older_review_that_still_waits_on
         .find(|i| i["id"] == first["run_id"])
         .unwrap();
     assert_eq!(&first["item"], item);
-    // Without --since, every run: the skipped review is done, and replaced runs have no item.
+    // Without --since, each PR's newest review: the skipped review is done, and replaced runs stay out.
     let all = r.listed(&[]);
     assert!(all["since"].is_null());
     assert_eq!(
@@ -1552,13 +1556,12 @@ fn reviews_lists_the_runs_since_a_time_and_each_older_review_that_still_waits_on
         [
             json!([Reviews::name(&removed), null]),
             json!([Reviews::name(&newest), "look"]),
-            json!([Reviews::name(&replaced), null]),
             json!([Reviews::name(&waits), "look"]),
             json!([Reviews::name(&skipped), "done"]),
             json!([Reviews::name(&waits_too), "failed"]),
-            json!([Reviews::name(&older), null]),
         ]
     );
+    assert!(replaced.is_dir() && older.is_dir());
     // A date starts at midnight in the system's zone; a UTC time works as well as a local one.
     let zone = TimeZone::get("America/Los_Angeles").unwrap();
     let today = Timestamp::from_second(r.now)
@@ -1599,6 +1602,180 @@ fn reviews_lists_the_runs_since_a_time_and_each_older_review_that_still_waits_on
             "usage: whooper reviews [--since <time>]\n".into()
         )
     );
+}
+
+/// The status format 2 item whooper status lists for run, or None.
+fn item_of(status: &Value, run: &Path) -> Option<Value> {
+    status["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["id"] == json!(Reviews::name(run)))
+        .cloned()
+}
+
+#[test]
+fn a_pr_lists_as_one_review_its_newest_run_and_its_earlier_failed_attempts_are_no_rows() {
+    let r = Reviews::new();
+    // PR 20 failed at its setup, then was interrupted while it fetched, before it wrote run.json, and
+    // its newest review ended with a bug to look at.
+    let setup = r.stopped(3 * HOUR, 20, "agent_no_findings");
+    let interrupted = r.make_run(2 * HOUR, 20, false, "");
+    r.write(
+        &interrupted,
+        "failure.txt",
+        "the review was interrupted\n",
+        1,
+    );
+    r.write(
+        &interrupted,
+        "failure.json",
+        &cause("unknown").to_string(),
+        1,
+    );
+    let newest = r.run(HOUR, 20);
+    r.finish(&newest, "look_first", vec![bug()], "");
+    // PR 21's newest run is one interrupted before it wrote run.json, after a review that ended.
+    let reviewed = r.run(5 * HOUR, 21);
+    r.finish(&reviewed, "look_first", vec![], "");
+    let cut = r.make_run(4 * HOUR, 21, false, "");
+    r.write(&cut, "failure.txt", "the review was interrupted\n", 1);
+    r.write(&cut, "failure.json", &cause("unknown").to_string(), 1);
+
+    let listed = r.listed(&["--since", &local(r.now - 6 * HOUR)]);
+    assert_eq!(
+        listed_groups(&listed),
+        [
+            json!([Reviews::name(&newest), "look"]),
+            json!([Reviews::name(&cut), "failed"]),
+        ]
+    );
+    assert_eq!(listed_groups(&r.listed(&[])), listed_groups(&listed));
+    // whooper status lists every run, the interrupted ones as runs of their PR in its repo, which the
+    // review's versions show, and one item per PR.
+    let status = r.status();
+    let runs: Vec<Value> = status["reviews"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| json!([v["run_id"], v["repo"]]))
+        .collect();
+    let repo = "example-org/example-repo";
+    assert_eq!(
+        runs,
+        [&newest, &interrupted, &setup, &cut, &reviewed]
+            .iter()
+            .map(|run| json!([Reviews::name(run), repo]))
+            .collect::<Vec<_>>()
+    );
+    for run in [&setup, &interrupted, &reviewed] {
+        assert_eq!(item_of(&status, run), None, "{}", Reviews::name(run));
+    }
+    assert_eq!(status["items"].as_array().unwrap().len(), 2);
+    // whooper-rerun reads the run's run.json, so the run without one offers no Rerun review, and its
+    // line, without the head it reviewed, says nothing of retries.
+    let item = item_of(&status, &cut).unwrap();
+    assert_eq!(item["actions"], json!(["skip", "remove"]));
+    assert_eq!(
+        item["detail"],
+        "example-repo#21 · The review stopped unexpectedly"
+    );
+    assert_eq!(listed["reviews"][1]["retry"], Value::Null);
+}
+
+#[test]
+fn a_failed_reviews_line_says_whether_a_later_round_retries_it() {
+    let r = Reviews::new();
+    let state = &r.w.state;
+    let record = |pr: i64, head: &str, status: &str, failures: i64| {
+        let folder = state.join(format!("prs/example-org-example-repo-{pr}"));
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(
+            folder.join(format!("{head}.first_review.json")),
+            json!({"status": status, "failures": failures, "started_at": "2031-07-27T00:00:00+00:00"})
+                .to_string(),
+        )
+        .unwrap();
+    };
+    let recheck = |pr: i64, head: &str| {
+        fs::create_dir_all(state.join("rechecks")).unwrap();
+        fs::write(
+            state.join(format!("rechecks/example-org-example-repo-{pr}.json")),
+            json!({"kind": "first_review", "repo": "example-org/example-repo", "pr": pr, "head_sha": head,
+                "base_ref": "master", "source": "github_request", "slack": null, "reason": "r"})
+            .to_string(),
+        )
+        .unwrap();
+    };
+    // On the recheck list after one failure at its head: the next round retries it.
+    let once = r.stopped(HOUR, 30, "agent_no_findings");
+    record(30, "h1", "failed", 1);
+    recheck(30, "h1");
+    // Listed too, but failed 3 times at its head, so select drops it.
+    let thrice = r.stopped(2 * HOUR, 31, "agent_no_findings");
+    record(31, "h1", "failed", 3);
+    recheck(31, "h1");
+    // A Slack ask's review: the one poll that read the post listed it, and nothing lists it again.
+    let asked = r.stopped(3 * HOUR, 32, "agent_no_findings");
+    record(32, "h1", "failed", 1);
+    // A GitHub review request names the user at a new head, which the next poll lists.
+    let moved = r.stopped(4 * HOUR, 33, "agent_no_findings");
+    record(33, "h1", "failed", 3);
+    // A record still says running after its review ended without writing how, which select counts as
+    // one more failure; the review request at its head lists it again.
+    let killed = r.stopped(5 * HOUR, 34, "agent_no_findings");
+    record(34, "h1", "running", 1);
+    let requests = json!([
+        {"repository": {"nameWithOwner": "example-org/example-repo"}, "number": 33, "headRefOid": "h2"},
+        {"repository": {"nameWithOwner": "example-org/example-repo"}, "number": 34, "headRefOid": "h1"},
+    ]);
+    fs::create_dir_all(state.join("poll")).unwrap();
+    fs::write(state.join("poll/github.json"), requests.to_string()).unwrap();
+
+    let status = r.status();
+    let line = |run: &Path| {
+        let detail = item_of(&status, run).unwrap()["detail"].clone();
+        let detail = detail.as_str().unwrap().to_string();
+        detail
+            .strip_prefix(&format!(
+                "example-repo#{} · @alice · The review agent left no usable findings · ",
+                pr_of(run)
+            ))
+            .unwrap_or(&detail)
+            .to_string()
+    };
+    assert_eq!(line(&once), "retries next round (1 of 3)");
+    assert_eq!(
+        line(&thrice),
+        "failed 3 times at this head · rerun to try again"
+    );
+    assert_eq!(line(&asked), "won't retry on its own · rerun to try again");
+    assert_eq!(line(&moved), "retries next round at the new head");
+    assert_eq!(line(&killed), "retries next round (2 of 3)");
+    let retry = |run: &Path| {
+        status["reviews"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["run_id"] == json!(Reviews::name(run)))
+            .unwrap()["retry"]
+            .clone()
+    };
+    assert_eq!(
+        retry(&once),
+        json!({"next_round": true, "head_sha": "h1", "failures": 1, "max_failures": 3})
+    );
+    assert_eq!(
+        retry(&moved),
+        json!({"next_round": true, "head_sha": "h2", "failures": 0, "max_failures": 3})
+    );
+    // Each still offers Rerun review, which the user asks for whatever the count.
+    for run in [&once, &thrice, &asked, &moved, &killed] {
+        assert_eq!(
+            item_of(&status, run).unwrap()["actions"],
+            json!(["retry", "skip", "remove"])
+        );
+    }
 }
 
 #[test]

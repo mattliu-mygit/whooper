@@ -436,7 +436,7 @@ fn rerun_queues_each_item_given_and_reports_what_gh_said_for_one_it_could_not_re
     );
 }
 
-/// What whooper reviews lists for each run of PR 12, by run ID: the review, with its item.
+/// What whooper reviews lists: PR 12's newest run, with its item.
 fn listed(w: &Whooper) -> Vec<Value> {
     let printed: Value = serde_json::from_str(&w.ok(&["reviews"])).unwrap();
     printed["reviews"].as_array().unwrap().clone()
@@ -564,9 +564,13 @@ fn reviews_and_status_show_a_queued_rerun_until_its_review_starts() {
     let reviewer = r.w.holder("whooper-review");
     r.w.hold(&lock, reviewer.id());
     fs::write(lock.join("run_id"), format!("{new_id}\n")).unwrap();
+    // whooper reviews lists the PR's newest run alone; whooper status still lists the one it reruns.
     let started = listed(&r.w);
-    assert_eq!(started.len(), 2);
-    let (new, old) = (&started[0], &started[1]);
+    assert_eq!(started.len(), 1);
+    let new = &started[0];
+    let status: Value = serde_json::from_str(&r.w.ok(&["status"])).unwrap();
+    let old = &status["reviews"][1];
+    assert_eq!(old["run_id"], json!(id));
     assert_eq!(
         (
             &new["outcome"],
@@ -583,9 +587,13 @@ fn reviews_and_status_show_a_queued_rerun_until_its_review_starts() {
         "{}",
         new["item"]["detail"]
     );
-    assert_eq!(
-        (&old["rerun_queued_at"], &old["item"]),
-        (&Value::Null, &Value::Null)
+    assert_eq!(old["rerun_queued_at"], Value::Null);
+    assert!(
+        !status["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["id"] == json!(id))
     );
     drop(reviewer);
 }

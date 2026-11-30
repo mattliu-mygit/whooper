@@ -125,6 +125,11 @@ export interface WhooperStatus {
     rerun_queued_at?: string | null;
     /** Whether the round that runs now runs that queued review, rather than the next round. */
     rerun_runs_now?: boolean;
+    /** For a failed review with a known head, whether a later round reviews the PR again on its own:
+     * next_round, head_sha, the head that review takes, or this review's when none comes, and
+     * failures, how many reviews failed at that head, of the max_failures select allows. Else null.
+     * An older Whooper leaves it out. */
+    retry?: { next_round: boolean; head_sha: string; failures: number; max_failures: number } | null;
   }[];
   /** How many rounds started on each of the last 15 local days, oldest first and today last, by how
    * they ended: date is the local day, such as 2031-07-30. An older Whooper leaves it out. */
@@ -160,12 +165,13 @@ export interface StatusItem {
 /** One review in the reviews of `bin/whooper-status --json`. */
 export type StatusReview = WhooperStatus["reviews"][number];
 
-/** One review of `bin/whooper reviews`: the fields whooper-status gives it, and its status format 2
- * item while it is its PR's newest run and the user did not remove it, else null. */
+/** One review of `bin/whooper reviews`, its PR's newest run: the fields whooper-status gives it, and
+ * its status format 2 item, or null once the user removed it. */
 export type ListedReview = StatusReview & { item: StatusItem | null };
 
-/** `bin/whooper reviews [--since <time>]`: newest first, each review that started since `since`, every
- * review when it is null, then each PR's newest review that started earlier and waits on the user. */
+/** `bin/whooper reviews [--since <time>]`: one review per PR, its newest run, newest first: each that
+ * started since `since`, every one when it is null, and each that started earlier and waits on the
+ * user. A PR's older runs are in whooper-status's reviews. */
 export interface ReviewList {
   since: string | null;
   reviews: ListedReview[];

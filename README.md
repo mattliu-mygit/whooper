@@ -157,17 +157,19 @@ Command-K. The format 1 fields, which the schema allows beside format 2's, stay 
 reads format 2 alone; whooper-status's header lists each field of both.
 
 ```sh
-bin/whooper reviews --since 2031-07-30   # every review since then, and each older one that waits on you
+bin/whooper reviews --since 2031-07-30   # each PR's newest review since then, and each older one that waits on you
 ```
 
-whooper-reviews lists what [Whooper's page](#whoopers-page) shows, with none left out: each review
-run that started since `--since`, a time with its offset such as `2031-07-30T00:00:00-07:00` or a date,
-which starts at midnight here, or every run without it, newest first; then each PR's newest review
-that started earlier and still waits on you, so a short window never hides one. Each review has the
-fields whooper-status gives it and `item`, its status format 2 item while it is its PR's newest run
-and you did not remove it, else null. For example, with `--since` this morning, a review of #12 that
-ended yesterday with a finding and still waits on you is listed after today's, in group `look`, while
-yesterday's skipped review of #13 is not. It prints `since` as it read it, in local time. It reads
+whooper-reviews lists what [Whooper's page](#whoopers-page) shows, with none left out: one review per
+PR, its newest run, newest first, when that run started since `--since`, a time with its offset such as
+`2031-07-30T00:00:00-07:00` or a date, which starts at midnight here, always without it, or when it
+started earlier and still waits on you, so a short window never hides one. A PR's older runs are no
+rows: they are earlier attempts, which whooper-status lists and the review's page opens from its
+version menu. So a PR whose review failed at 3:02 PM, was interrupted at 3:20 PM, and succeeded at
+3:31 PM lists once, as the 3:31 PM review, and no longer shows in Review failed. Each review has the
+fields whooper-status gives it and `item`, its status format 2 item, or null once you removed it. For
+example, with `--since` this morning, a review of #12 that ended yesterday with a finding and still
+waits on you is listed after today's, in group `look`, while yesterday's skipped review of #13 is not. It prints `since` as it read it, in local time. It reads
 files only, as whooper-status does. Prompting Time runs it as the manifest's `reviews` action.
 
 ```sh
@@ -193,9 +195,11 @@ rule whooper-ask follows; `waiting` for a review whooper-round did not start, be
 review in its round stopped at a cause that stops every review; `reviewed` once the review left
 findings that fit `schemas/findings.json` and no `failure.txt`; and `failed` otherwise, as for a run
 directory Whooper cannot read. Only
-`run.json` names the repo, so the repo is null for a review whooper-review stopped before that file
-was whole, such as when its fetch failed, and in a review's first seconds, before it writes the
-file; the PR number and start come from the run ID. The title and author come from `github.json`,
+`run.json` names the repo, so a review whooper-review stopped before that file was whole, such as when
+its fetch failed or it was interrupted, and a review in its first seconds, before it writes the file,
+take the repo of the run of the same PR number nearest in time that names one, as one more run of that
+PR, and have a null repo when none does; the PR number and start come from the run ID. Such a review
+has a null `head_sha`, and offers no Rerun review, since whooper-rerun reads `run.json`. The title and author come from `github.json`,
 the PR conversation the review read, since `run.json` has neither, and are null when the review's
 GitHub fetch failed or the file cannot be read. A review needs you once it ends, reviewed or failed,
 until whooper-submit posts it, you skip it ([Skip a review](#skip-a-review)) or remove it
@@ -493,6 +497,19 @@ The manifest's action keeps the name `retry`, since Prompting Time goes on using
 when it started or installed Whooper, and the record keeps the word `retry`, so a record an older
 Whooper wrote still counts.
 
+Without a rerun, a later round reviews a PR whose review failed only when select lists it again: the
+next poll lists a PR while a GitHub review request names you, and the recheck list keeps an item until
+a review at its head is done or has failed 3 times there. A Slack ask is listed only by the poll that
+read its post, so a review it asked for that failed waits for you. Either way select drops the item
+once the record at its head has failed 3 times. whooper-status gives a failed review `retry`, from the
+same files: `next_round`, whether the next round reviews the PR again on its own; `head_sha`, the head
+that review takes, or the review's own when none comes; `failures`, how many reviews failed at that
+head, counting a record left saying running; and `max_failures`, 3. A review in Review failed says it
+on its line after why it failed: `retries next round (1 of 3)`, `retries next round at the new head`,
+`failed 3 times at this head · rerun to try again`, or `won't retry on its own · rerun to try again`.
+It does not model the limit of 3 re-checks a day, which can hold a recheck-list item at a new head
+until the next day.
+
 ## Sync with GitHub
 
 ```sh
@@ -590,9 +607,11 @@ least one of them, which runs on all it fits, such as `Remove 2 of 3 from the li
 time until all show, and Show all while more than 50 are left. Its tab counts every review waiting on
 you, however old, and its header says the same. Each row opens its review, and its ⋯ menu opens it,
 selects it, skips it or undoes the skip, removes it from the list, with Undo, or reruns it. Past
-reviews, at `/past`, lists the reviews of the same span in two sections: the ones you removed, which a
-row's ⋯ menu or the section's link, such as `Restore all 5 to the list`, restores, and earlier reviews
-of a pull request that a newer one replaced. Causes, at `/causes`, lists each cause
+reviews, at `/past`, lists the reviews of the same span that you removed, which a row's ⋯ menu or the
+section's link, such as `Restore all 5 to the list`, restores. Both tabs have one row per pull request,
+its newest review, so the counts, `3 of 7`, and select-all count pull requests: an earlier review of a
+pull request, such as an attempt that failed before a newer one succeeded, is no row, and opens from
+the newer review's version menu, `Review 2 · 426396c · 11:36 AM ▾`. Causes, at `/causes`, lists each cause
 that stops every review with the reviews it holds back, then Whooper's rounds per day over the last
 15 days, from whooper-status's `rounds_by_day`: a bar per day, stacked by how its rounds ended, red
 for a poll that failed, orange for a round interrupted, gray for one done, and an outline for one
@@ -605,7 +624,7 @@ several reviews at once, in one section or several, a click on the checkbox at t
 selects its review without opening it, x selects the selected row's, Shift and a click selects every row
 of its section from the last one you selected there, a row's ⋯ menu has Select, a section's checkbox
 selects all of its reviews, ⌘A selects every row shown, and Escape clears them. Only a review that some
-action fits has a checkbox, so Past reviews' earlier reviews have none. The line above the sections then
+action fits has a checkbox. The line above the sections then
 says how many are selected and in how many sections, such as `7 selected in 3 sections`, and offers each
 action that fits at least one of them, with how many it fits, such as `Rerun 5 of 7`. An action, from
 that line or a section's link or menu, runs with one call for all the reviews it fits
