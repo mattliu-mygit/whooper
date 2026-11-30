@@ -22,9 +22,20 @@ pub fn runs(pid: i64, command: &str) -> bool {
     else {
         return false;
     };
-    let line = String::from_utf8_lossy(&out.stdout);
-    let spaced = command.replacen('-', " ", 1);
-    line.contains(command) || line.contains(&spaced)
+    names(&String::from_utf8_lossy(&out.stdout), command)
+}
+
+/// Whether a command line runs command, such as whooper-review: a word whose file name is the whole
+/// command, or one whose file name is the program, whooper, followed by the subcommand as a whole word.
+/// bin/whooper reviews, which the page runs often, is not whooper-review, so a stale lock whose process
+/// ID it reuses stays stale.
+fn names(line: &str, command: &str) -> bool {
+    let (program, sub) = command.split_once('-').unwrap_or((command, ""));
+    let words: Vec<&str> = line.split_whitespace().collect();
+    words.iter().enumerate().any(|(i, word)| {
+        let name = word.rsplit('/').next().unwrap_or(word);
+        name == command || (name == program && words.get(i + 1) == Some(&sub))
+    })
 }
 
 /// The process ID in a lock's pid file, or None while it has none.
@@ -139,5 +150,32 @@ pub fn wait_exclusive(folder: &Path) -> fsx::Result<Flock> {
             }
             Err(e) => return Err(e.into()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::names;
+
+    #[test]
+    fn a_command_line_names_a_command_only_as_whole_words() {
+        for line in [
+            "/Users/x/whooper/bin/whooper review --item a.json",
+            "/Users/x/whooper/bin/whooper-review a.json",
+            "/Users/x/My Repo/bin/whooper review",
+            "whooper review",
+        ] {
+            assert!(names(line, "whooper-review"), "{line}");
+        }
+        for line in [
+            "/Users/x/whooper/bin/whooper reviews --since 2031-07-27T00:00:00Z",
+            "/Users/x/whooper/bin/whooper-reviews",
+            "/Users/x/whooper/bin/whooper round",
+            "vim /Users/x/notes/whooper-review.md",
+        ] {
+            assert!(!names(line, "whooper-review"), "{line}");
+        }
+        assert!(names("/x/bin/whooper run", "whooper-run"));
+        assert!(!names("/x/bin/whooper round", "whooper-run"));
     }
 }
