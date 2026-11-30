@@ -297,6 +297,7 @@ fn the_manifest_declares_the_groups_and_row_actions_whooper_status_uses() {
             ("ready", true),
             ("look", true),
             ("failed", true),
+            ("not-reviewed", false),
             ("reviewing", false),
             ("waiting", false),
             ("done", false)

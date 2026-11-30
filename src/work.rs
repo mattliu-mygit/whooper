@@ -94,6 +94,10 @@ fn put_on_list(state: &Path, item: &Object, head: &str, replace: bool) -> Result
             work.insert(key.into(), value.clone());
         }
     }
+    // Review anyway's full review holds for the head it was asked at, so new commits drop it.
+    if item.get("force_full") == Some(&json!(true)) && str_of(item, "head_sha") == Some(head) {
+        work.insert("force_full".into(), json!(true));
+    }
     work.insert("head_sha".into(), json!(head));
     let _lock = fsx::folder_lock(folder)?;
     if !replace && path.exists() {
@@ -147,8 +151,10 @@ fn named(run_id: &str, item: &Object) -> String {
 /// whooper-rerun: queues another review of the run's PR at the head it has now: the work item at that
 /// head goes on the recheck list, and the record at that head says retry, which select lets through
 /// whatever earlier reviews did there. Records keep the word retry from before the command became
-/// rerun, so a record an older Whooper wrote still counts. A removed run is unmarked.
-pub fn rerun(state: &Path, run_id: &str) -> Result<String> {
+/// rerun, so a record an older Whooper wrote still counts. A removed run is unmarked. With force_full,
+/// as Review anyway passes, the item says force_full, and the review's prompt tells the agent the user
+/// asked for a full review, which it may not skip; without it, a rerun asks for none.
+pub fn rerun(state: &Path, run_id: &str, force_full: bool) -> Result<String> {
     let run = run_dir(state, run_id, "whooper-rerun")?;
     let Some(item) = read_object(&run.join("run.json"))
         .filter(|i| i.contains_key("repo") && i.contains_key("pr"))
@@ -165,10 +171,19 @@ pub fn rerun(state: &Path, run_id: &str) -> Result<String> {
     let run = run_to_change(state, run_id, "whooper-rerun", "rerun")?;
     let mut at_head = item.clone();
     at_head.insert("head_sha".into(), json!(head_now));
+    at_head.remove("force_full");
+    if force_full {
+        at_head.insert("force_full".into(), json!(true));
+    }
     write_record(state, &at_head, "retry")?;
-    list_again(state, &item, &head_now)?;
+    list_again(state, &at_head, &head_now)?;
     let queued = format!(
-        "queued another review of {}#{} at {} for the next round; bin/whooper round runs that round now",
+        "queued {} of {}#{} at {} for the next round; bin/whooper round runs that round now",
+        if force_full {
+            "a full review"
+        } else {
+            "another review"
+        },
         str_of(&item, "repo").unwrap_or_default(),
         item["pr"],
         &head_now[..head_now.len().min(12)]

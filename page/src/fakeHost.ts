@@ -217,8 +217,9 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
   const removed = new Set(start.filter((review) => review.removed_by_user).map((review) => review.run_id));
   /** The reason a sync wrote in each run's skip, which Undo skip deletes with the skip. */
   const skipReasons = new Map<string, string>();
-  /** When the page reran each run, whose review the fake never starts, so the rerun stays queued. */
-  const reruns = new Map<string, string>();
+  /** When the page reran each run, whose review the fake never starts, so the rerun stays queued, and
+   * whether Review anyway queued it as a full review. */
+  const reruns = new Map<string, { at: string; forced: boolean }>();
   let lastSync: WhooperStatus["sync"] | undefined;
   let paused = false;
   /** The reviews whooper request queued, by owner/repo#n, which the fake never starts. */
@@ -348,7 +349,8 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       if (review.skipped_by_user || review.removed_by_user || review.submitted) review.needs_you = false;
       // The fake runs no round, so a rerun waits for the next one. A skip after it holds it back.
       const rerun = review.skipped_by_user ? undefined : reruns.get(review.run_id);
-      review.rerun_queued_at = rerun ?? null;
+      review.rerun_queued_at = rerun?.at ?? null;
+      review.rerun_forced = rerun?.forced ?? false;
       review.rerun_runs_now = false;
       if (rerun) review.needs_you = false;
     }
@@ -363,8 +365,9 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       item.group = "reviewing";
       item.dot = "idle";
       item.updated_at = review.rerun_queued_at;
+      item.actions = item.actions?.map((action) => (action === "review-anyway" ? "retry" : action));
       const named = (item.detail ?? "").split(" · ").filter((part, i) => i === 0 || part === `@${review.author}`);
-      item.detail = [...named, "Rerun queued · next round"].join(" · ");
+      item.detail = [...named, review.rerun_forced ? "Full review queued · next round" : "Rerun queued · next round"].join(" · ");
     }
     for (const item of base.items)
       if (skipped.has(item.id) || submitted.has(item.id)) {
@@ -544,11 +547,13 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       case "remove":
         return mark(removed, "whooper-remove", "removed", runId, ...flags);
       default: {
+        // retry, and review-anyway, which is whooper rerun --force-full.
         const r = runOf(runId, "whooper-rerun");
+        const forced = action === "review-anyway";
         removed.delete(runId);
-        reruns.set(runId, "2031-07-27T15:40:00-07:00");
+        reruns.set(runId, { at: "2031-07-27T15:40:00-07:00", forced });
         changed([`rechecks/${r.repo.replace("/", "-")}-${r.pr}.json`]);
-        return `queued another review of ${r.repo}#${r.pr} at ${r.head_sha} for the next round; bin/whooper-round runs that round now`;
+        return `queued ${forced ? "a full review" : "another review"} of ${r.repo}#${r.pr} at ${r.head_sha} for the next round; bin/whooper-round runs that round now`;
       }
     }
   }
@@ -584,7 +589,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         roundsRunning -= 1;
       }
     } else await options.wait?.(action, args);
-    if (action === "skip" || action === "remove" || action === "retry") return actOnRuns(action, args);
+    if (action === "skip" || action === "remove" || action === "retry" || action === "review-anyway") return actOnRuns(action, args);
     const refusal = options.refuse?.(action, args);
     if (refusal) throw new Error(refusal);
     const [runId, ...rest] = args;

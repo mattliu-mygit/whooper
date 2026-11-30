@@ -78,6 +78,9 @@ enum Command {
         #[arg(long = "item")]
         item: Vec<String>,
         run_id: Option<String>,
+        /// Asks for a full review, which the review agent may not skip, as Review anyway does.
+        #[arg(long)]
+        force_full: bool,
     },
     /// Marks reviews skipped, or with --undo unmarks them.
     Skip {
@@ -277,8 +280,12 @@ fn run(cli: Cli) -> Result<()> {
                     let since = since.as_deref().map(status::since_time).transpose()?;
                     println!("{}", fsx::pretty(&status::list_reviews(&state, since)?))
                 }
-                Command::Rerun { item, run_id } => each(&runs_of(item, run_id, "rerun")?, |run| {
-                    work::rerun(&state, run)
+                Command::Rerun {
+                    item,
+                    run_id,
+                    force_full,
+                } => each(&runs_of(item, run_id, "rerun")?, |run| {
+                    work::rerun(&state, run, force_full)
                 })?,
                 Command::Skip { item, run_id, undo } => {
                     each(&runs_of(item, run_id, "skip")?, |run| {
@@ -314,7 +321,7 @@ fn usage(command: &str) -> Option<&'static str> {
             "whooper-submit: usage: whooper submit <run-id> [--print] [--allow-mentions] [--approve-anyway] [--expect <fingerprint>]"
         }
         "reviews" => "usage: whooper reviews [--since <time>]",
-        "rerun" | "retry" => "usage: whooper rerun (<run-id> | --item <run-id>...)",
+        "rerun" | "retry" => "usage: whooper rerun (<run-id> | --item <run-id>...) [--force-full]",
         "skip" => "usage: whooper skip (<run-id> | --item <run-id>...) [--undo]",
         "remove" => "usage: whooper remove (<run-id> | --item <run-id>...) [--undo]",
         "settings" => "usage: whooper settings get | set <json>",

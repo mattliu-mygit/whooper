@@ -133,6 +133,12 @@ export interface WhooperStatus {
     rerun_requested?: boolean;
     /** Where that requested review's PR sits in its stack, such as "2 of 4 in stack", or null. */
     stack_words?: string | null;
+    /** Whether Review anyway queued that review, a full review the agent may not skip. An older
+     * Whooper leaves it out. */
+    rerun_forced?: boolean;
+    /** Why the review agent declined to review the PR, for a review in Not reviewed; else null. An
+     * older Whooper leaves it out. */
+    not_reviewed_reason?: string | null;
     /** For a failed review with a known head, whether a later round reviews the PR again on its own:
      * next_round, head_sha, the head that review takes, or this review's when none comes, and
      * failures, how many reviews failed at that head, of the max_failures select allows. Else null.

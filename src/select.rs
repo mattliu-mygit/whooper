@@ -76,8 +76,9 @@ pub fn select_work(
 ) -> Result<Selection> {
     let key = |i: &Object| (i.get("repo").cloned(), i.get("pr").cloned());
     let listed: Vec<_> = items.iter().map(key).collect();
-    // A poll's item replaces the recheck list's for its PR, so a request's place in its stack, and the
-    // base it reviews against, carry over to the poll's item at the same head.
+    // A poll's item replaces the recheck list's for its PR, so a request's place in its stack, the
+    // base it reviews against, and Review anyway's force_full carry over to the poll's item at the
+    // same head.
     let items: Vec<Object> = items
         .iter()
         .map(|item| {
@@ -86,7 +87,7 @@ pub fn select_work(
                 .iter()
                 .find(|r| key(r) == key(&item) && r.get("head_sha") == item.get("head_sha"))
             {
-                for field in ["stack", "base_sha"] {
+                for field in ["stack", "base_sha", "force_full"] {
                     if let Some(value) = request.get(field).filter(|v| !v.is_null()) {
                         item.insert(field.into(), value.clone());
                     }

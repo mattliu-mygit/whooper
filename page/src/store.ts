@@ -471,7 +471,7 @@ export function createPageStore(link: HostLink) {
    * several, holding the action buttons until it replies, then reads the lists once and resolves with
    * what the action printed for each run or why it refused, in order. A call that fails as a whole,
    * as one run's refusal does, fails for each run. */
-  async function actOn(action: "skip" | "remove" | "retry", ids: readonly string[], flags: string[] = []): Promise<Outcome[]> {
+  async function actOn(action: "skip" | "remove" | "retry" | "review-anyway", ids: readonly string[], flags: string[] = []): Promise<Outcome[]> {
     const args = ids.length === 1 ? [ids[0], ...flags] : [...ids.flatMap((id) => ["--item", id]), ...flags];
     const outcomes = await holding(async (): Promise<Outcome[]> => {
       try {
@@ -634,7 +634,9 @@ export function createPageStore(link: HostLink) {
     skip: (undo = false) => act("skip", [runId(), ...(undo ? ["--undo"] : [])]),
     remove: (undo = false) => act("remove", [runId(), ...(undo ? ["--undo"] : [])]),
     retry: () => act("retry", [runId()]),
-    /** Skip, Remove, or Rerun for the runs a list checked, or the one its row's ⋯ menu acts on. */
+    /** Review anyway: queues a full review of the open review's PR, which the agent declined. */
+    reviewAnyway: () => act("review-anyway", [runId()]),
+    /** Skip, Remove, Rerun, or Review anyway for the runs a list checked, or the one its row's ⋯ menu acts on. */
     actOn,
     /** Shows the lists' reviews from span on, which reads them again. */
     setSpan: (next: Span) => {
