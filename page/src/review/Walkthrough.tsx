@@ -4,7 +4,7 @@ import type { JSX } from "@solidjs/web";
 import type { LineRange as CodeRange, Overview, Review } from "../protocol";
 import { draftFindings, type PageStore } from "../store";
 import { DraftThread } from "../DraftThread";
-import { Inline, plural, TITLE } from "../text";
+import { FirstSentence, Inline, plural, TITLE } from "../text";
 import { createNarrowFold } from "../narrowFold";
 import type { DiffLines } from "../Review";
 import { createSameMemo } from "../same";
@@ -81,7 +81,7 @@ function PlaceCode(props: { id: string; entry: PlaceEntry; file: FileDiffMetadat
   );
 }
 
-/** A place's reason and evidence, under its lines in the code, and its changed lines no test ran or changes no test noticed. */
+/** A place's reason, its first sentence with the rest behind more, and evidence, under its lines in the code, and its changed lines no test ran or changes no test noticed. */
 function PlaceCard(props: { entry: PlaceEntry; gaps: PlaceGapLines | null; onClose?: () => void }) {
   return (
     <div class="place-card">
@@ -90,7 +90,7 @@ function PlaceCard(props: { entry: PlaceEntry; gaps: PlaceGapLines | null; onClo
         <span class="place-title">{props.entry.place.title}</span>
         <Show when={props.onClose}>{(close) => <IconButton label="Close" onClick={() => close()()}><CloseIcon /></IconButton>}</Show>
       </p>
-      <p class="place-reason"><Inline text={props.entry.place.reason} /></p>
+      <p class="place-reason"><FirstSentence text={props.entry.place.reason} /></p>
       <p class="place-evidence">{EVIDENCE[props.entry.place.evidence.kind]} · <Inline text={props.entry.place.evidence.detail} /></p>
       <Show when={props.gaps}>{(gaps) => <PlaceGaps gaps={gaps()} />}</Show>
     </div>
@@ -526,7 +526,7 @@ export function Walkthrough(props: Props) {
                         <span class="place-number">{entry.number}</span>
                         <div>
                           <p class="place-title">{entry.place.title}</p>
-                          <p class="place-reason"><Inline text={entry.place.reason} /></p>
+                          <p class="place-reason"><FirstSentence text={entry.place.reason} /></p>
                           <p class="place-evidence">{EVIDENCE[entry.place.evidence.kind]} · <Inline text={entry.place.evidence.detail} /></p>
                           <Show when={gapsOf(id)}>{(gaps) => <PlaceGaps gaps={gaps()} />}</Show>
                         </div>

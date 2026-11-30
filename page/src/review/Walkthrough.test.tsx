@@ -586,6 +586,31 @@ describe("a place's code in Places to look", () => {
     expect((await codeLines())[0]).toBe("10 context");
   }, 30_000);
 
+  it("shows a place's reason as its first sentence, with the rest behind more, and the title whole", async () => {
+    const { nameOverview } = await import("../fixtures");
+    const overview = nameOverview();
+    overview.places[0].title = "Empty name check in Create, before the store writes the project";
+    overview.places[0].reason = "Create returns 400 for an empty name. The store also refuses it, so the check is only a clearer error.";
+    overview.places[1].reason = "One sentence, as 7.17.0 and main.tf keep it.";
+    openReview(NAME_RUN, { overview });
+    await walkthrough();
+    expect(within(place(1)).getByText("Empty name check in Create, before the store writes the project")).toHaveClass("place-title");
+    const reason = place(1).querySelector(".place-reason")!;
+    expect(reason).toHaveTextContent(/^Create returns 400 for an empty name\. more$/);
+    const more = within(place(1)).getByRole("button", { name: "more" });
+    expect(more).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(more);
+    expect(reason).toHaveTextContent("Create returns 400 for an empty name. The store also refuses it, so the check is only a clearer error. less");
+    expect(more).toHaveAttribute("aria-expanded", "true");
+    // more opens the reason, not the place's code.
+    expect(place(1).querySelector(".place-code")).toBeNull();
+    fireEvent.click(within(place(1)).getByRole("button", { name: "less" }));
+    expect(reason).toHaveTextContent(/^Create returns 400 for an empty name\. more$/);
+    // A one-sentence reason has no more.
+    expect(place(2).querySelector(".place-reason")).toHaveTextContent(/^One sentence, as 7\.17\.0 and main\.tf keep it\.$/);
+    expect(within(place(2)).queryByRole("button", { name: "more" })).toBeNull();
+  }, 30_000);
+
   it("says so when the place's file is in neither patch", async () => {
     const { nameOverview } = await import("../fixtures");
     const overview = nameOverview();

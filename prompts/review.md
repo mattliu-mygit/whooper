@@ -98,10 +98,18 @@ breaks a rule here, and the review goes on without it.
   when callers see no change.
 - `places`: at most 5 places to read closely, most important first: findings that need the author,
   then risks that are not findings, such as changed lines no test ran, which `test_gaps.json` lists
-  when the facts name it, then callers outside the diff that the change affects. Each has
-  an `id`, a `title`, a `reason`, its lines, and `evidence`: `kind` is `ran` when a probe or test you
-  ran shows it, `read` when you read the code without running it, and `searched` when you searched
-  the repository, and `detail` says what you ran, read, or searched for.
+  when the facts name it, then callers outside the diff that the change affects. Leave out a place
+  that adds nothing to the ones above it. Each has an `id`, a `title`, a `reason`, its lines, and
+  `evidence`: `kind` is `ran` when a probe or test you ran shows it, `read` when you read the code
+  without running it, and `searched` when you searched the repository, and `detail` says what you
+  ran, read, or searched for. {{user_name}} reads them at a glance, so keep each short, in plain
+  words, without hedges such as "may" or "might": put what you could not check in `not_checked`.
+  - `title`: at most 8 words naming the thing to look at, not a sentence, such as "Empty path guard
+    in parseQuery".
+  - `reason`: one sentence of at most 20 words on what to check there and why it matters, such as
+    "An empty path now returns 200 with every row, where it returned 400." Don't repeat the
+    `summary`, the title, or the evidence.
+  - `detail`: at most 15 words, such as "Ran TestParseQuery at head and base: passes at both."
 - `layers`: the change in reading order, foundations first. Each has an `id`, a `title`, its
   `intent` in one line, a `read_hint` of `read`, `skim`, or `skip` (for generated, vendored, or lock
   files), and `ranges`, the lines it covers. Each file the diff shows lines of is in exactly one

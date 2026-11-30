@@ -29,15 +29,15 @@
         "additionalProperties": false,
         "properties": {
           "id": { "type": "string" },
-          "title": { "type": "string" },
-          "reason": { "type": "string" },
+          "title": { "type": "string", "maxLength": 120, "description": "At most 8 words naming the thing to look at. The cap only catches runaway text, as a longer title drops the whole overview." },
+          "reason": { "type": "string", "maxLength": 500, "description": "One sentence of at most 20 words on what to check and why it matters. The cap only catches runaway text." },
           "evidence": {
             "type": "object",
             "required": ["kind", "detail"],
             "additionalProperties": false,
             "properties": {
               "kind": { "enum": ["ran", "read", "searched"] },
-              "detail": { "type": "string", "description": "What was run, read, or searched for." }
+              "detail": { "type": "string", "maxLength": 500, "description": "What was run, read, or searched for, in at most 15 words. The cap only catches runaway text." }
             }
           },
           "path": { "type": "string" },
