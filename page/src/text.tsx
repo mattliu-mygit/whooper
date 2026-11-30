@@ -45,6 +45,13 @@ export function waitingText(count: number): string {
   return count === 0 ? "no reviews waiting" : `${count} ${count === 1 ? "review" : "reviews"} waiting`;
 }
 
+/** A PR's size as a list row says it, "+78 −1 · 2 files", or null when Whooper gave none. */
+export function sizeWords(pr: { additions?: number | null; deletions?: number | null; changed_files?: number | null }): string | null {
+  if (typeof pr.additions !== "number" || typeof pr.deletions !== "number") return null;
+  const lines = `+${pr.additions} −${pr.deletions}`;
+  return typeof pr.changed_files === "number" ? `${lines} · ${plural(pr.changed_files, "file")}` : lines;
+}
+
 /** "1 file" or "2 files". */
 export const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 

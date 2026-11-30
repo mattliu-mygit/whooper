@@ -153,6 +153,17 @@ pub fn diff_files(patch: &str) -> Vec<FileDiff> {
     files
 }
 
+/// How big patch is, as the review page's header counts it: the lines it adds, the lines it removes,
+/// and the files it changes, a binary file, a pure rename, or a mode change among them.
+pub fn patch_size(patch: &str) -> (usize, usize, usize) {
+    let files = diff_files(patch);
+    (
+        files.iter().map(|f| f.added.len()).sum(),
+        files.iter().map(|f| f.removed.len()).sum(),
+        files.len(),
+    )
+}
+
 /// Whether line, on side RIGHT (the head) or LEFT (the merge base) of path, is inside a hunk of patch,
 /// where GitHub takes an inline comment.
 pub fn in_diff(files: &[FileDiff], path: &str, side: &str, line: i64) -> bool {

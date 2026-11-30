@@ -32,7 +32,7 @@ const MAX_PRS: usize = 40;
 const CHILDREN: usize = 20;
 
 /// The fields every read asks of a pull request.
-const FIELDS: &str = "fragment P on PullRequest { number url title body state isDraft isCrossRepository baseRefName headRefName headRefOid author { login } repository { nameWithOwner defaultBranchRef { name } } }";
+const FIELDS: &str = "fragment P on PullRequest { number url title body state isDraft isCrossRepository baseRefName headRefName headRefOid additions deletions changedFiles author { login } repository { nameWithOwner defaultBranchRef { name } } }";
 
 fn die(message: impl Into<String>) -> Exit {
     Exit::new(1, format!("whooper-request: {}", message.into()))
@@ -105,6 +105,10 @@ struct Pr {
     head_sha: String,
     author: Option<String>,
     trunk: String,
+    /// The lines the PR adds and removes and the files it changes, each None when GitHub gave none.
+    additions: Option<i64>,
+    deletions: Option<i64>,
+    changed_files: Option<i64>,
 }
 
 impl Pr {
@@ -126,6 +130,9 @@ impl Pr {
                 .as_str()
                 .unwrap_or_default()
                 .to_string(),
+            additions: node["additions"].as_i64(),
+            deletions: node["deletions"].as_i64(),
+            changed_files: node["changedFiles"].as_i64(),
         })
     }
 
@@ -514,7 +521,8 @@ pub fn request(whooper: &Whooper, text: &str, queue: bool, picks: &[String]) -> 
                 let pr = found.get(r).unwrap();
                 json!({"repo": pr.repo, "pr": pr.number, "title": pr.title, "author": pr.author,
                        "head_ref": pr.head_ref, "base_ref": pr.base_ref, "head_sha": pr.head_sha,
-                       "state": pr.state, "parent": parents.get(r).map(|p| p.of.name())})
+                       "state": pr.state, "parent": parents.get(r).map(|p| p.of.name()),
+                       "additions": pr.additions, "deletions": pr.deletions, "changed_files": pr.changed_files})
             })
             .collect();
         for (at, r) in stack.iter().enumerate() {
@@ -632,6 +640,9 @@ pub fn request(whooper: &Whooper, text: &str, queue: bool, picks: &[String]) -> 
                 "base_ref": pr.base_ref,
                 "head_ref": pr.head_ref,
                 "head_sha": pr.head_sha,
+                "additions": pr.additions,
+                "deletions": pr.deletions,
+                "changed_files": pr.changed_files,
                 "stack": {
                     "id": index + 1,
                     "position": at + 1,

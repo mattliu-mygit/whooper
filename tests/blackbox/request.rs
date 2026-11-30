@@ -67,7 +67,8 @@ fn github(w: &Whooper, repo: &str, prs: &[Pr]) {
         let node = json!({"number": pr.number, "url": format!("https://github.com/{repo}/pull/{}", pr.number),
             "title": format!("Change {}", pr.number), "body": pr.body, "state": pr.state, "isDraft": false,
             "isCrossRepository": false, "baseRefName": pr.base, "headRefName": pr.head,
-            "headRefOid": head_of(pr.number), "author": {"login": "alice"},
+            "headRefOid": head_of(pr.number), "additions": pr.number, "deletions": 2, "changedFiles": 3,
+            "author": {"login": "alice"},
             "repository": {"nameWithOwner": repo, "defaultBranchRef": {"name": "main"}}});
         let path = dir.join("pr").join(format!("{dashed}-{}.json", pr.number));
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -378,6 +379,15 @@ fn queue_puts_each_chosen_pr_on_the_recheck_list_with_its_place_in_the_stack() {
     assert_eq!(requests[0]["author"], "alice");
     assert_eq!(requests[0]["stack_words"], "2 of 4 in stack");
     assert_eq!(requests[0]["runs_now"], false);
+    // Each with its PR's size as GitHub gave it to the request.
+    assert_eq!(
+        (
+            requests[0]["additions"].clone(),
+            requests[0]["deletions"].clone(),
+            requests[0]["changed_files"].clone()
+        ),
+        (json!(102), json!(2), json!(3))
+    );
 
     // A pick queues the reviewed one too: the user asked for it.
     let out = request(

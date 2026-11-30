@@ -922,6 +922,9 @@ export function requestStack(): RequestedPr[] {
       base_ref: i === 0 ? "main" : `andrew/ces-rows-${i}`,
       head_ref: `andrew/ces-rows-${i + 1}`,
       head_sha: `${pr}`.padEnd(40, "a"),
+      additions: 40 * (i + 1),
+      deletions: 2,
+      changed_files: i + 2,
       stack: {
         id: 1,
         position: i + 1,
