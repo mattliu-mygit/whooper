@@ -61,6 +61,12 @@ pub fn shown_command(folder: &str, command: &str) -> String {
     }
 }
 
+/// env as a person types it before a command.
+fn shown_env(env: &[(&str, &str)]) -> String {
+    let words: Vec<String> = env.iter().map(|(k, v)| format!("{k}={v}")).collect();
+    words.join(" ")
+}
+
 /// A runner of commands within what is left of a step's limit.
 pub struct Limit {
     deadline: Instant,
@@ -322,16 +328,96 @@ fn relative(path: &Path, base: &Path) -> String {
     }
 }
 
-fn go_env() -> Vec<(&'static str, &'static str)> {
-    GO_OFFLINE.to_vec()
+/// Where go runs for the Go code of a folder: the folder of the go.work that uses the folder's module,
+/// or else of the module's go.mod, with GOWORK=off when a go.work above leaves the module out, as the
+/// root go.work of a repo with nested modules can, since go would then build none of its packages.
+#[derive(PartialEq)]
+struct GoRoot {
+    folder: PathBuf,
+    workspace_off: bool,
+}
+
+impl GoRoot {
+    /// What go runs with there: nothing downloaded, the Go on this Mac, and GOWORK=off when it is needed.
+    fn env(&self) -> Vec<(&'static str, &'static str)> {
+        let mut env = GO_OFFLINE.to_vec();
+        if self.workspace_off {
+            env.push(("GOWORK", "off"));
+        }
+        env
+    }
+}
+
+/// The GoRoot of folder, or None when no go.work or go.mod is above it. When go env GOWORK names a
+/// go.work, the folder's module counts as used when go work edit -json lists its folder, or when go
+/// cannot read the go.work, so go reports the problem itself.
+fn go_root(
+    go: &Path,
+    folder: &Path,
+    limit: &Limit,
+) -> std::result::Result<Option<GoRoot>, TimeLimit> {
+    let module = folder
+        .ancestors()
+        .find(|f| f.join("go.mod").is_file())
+        .map(Path::to_path_buf);
+    let go_run = |args: &[&str]| {
+        let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+        limit.run(go, &args, folder, &GO_OFFLINE)
+    };
+    let (_, out, _) = go_run(&["env", "GOWORK"])?;
+    let work = out.trim();
+    if work.is_empty() || work == "off" {
+        return Ok(module.map(|folder| GoRoot {
+            folder,
+            workspace_off: false,
+        }));
+    }
+    let workspace = GoRoot {
+        folder: Path::new(work)
+            .parent()
+            .unwrap_or(Path::new("/"))
+            .to_path_buf(),
+        workspace_off: false,
+    };
+    let Some(module) = module else {
+        return Ok(Some(workspace));
+    };
+    let (code, out, _) = go_run(&["work", "edit", "-json", work])?;
+    let used = serde_json::from_str::<Value>(&out).unwrap_or_default();
+    let module_path = real(&module);
+    let lists = |u: &Value| {
+        u["DiskPath"]
+            .as_str()
+            .is_some_and(|p| real(&workspace.folder.join(p)) == module_path)
+    };
+    Ok(Some(
+        if code != 0 || used["Use"].as_array().into_iter().flatten().any(lists) {
+            workspace
+        } else {
+            GoRoot {
+                folder: module,
+                workspace_off: true,
+            }
+        },
+    ))
+}
+
+/// What go runs with in folder, for a step that runs it there: its GoRoot's env, or GO_OFFLINE alone when
+/// no go.work or go.mod is above it.
+pub fn go_env_in(
+    go: &Path,
+    folder: &Path,
+    limit: &Limit,
+) -> std::result::Result<Vec<(&'static str, &'static str)>, TimeLimit> {
+    Ok(go_root(go, folder, limit)?.map_or(GO_OFFLINE.to_vec(), |root| root.env()))
 }
 
 /// What the test-gaps step measures of the changed Go lines: go test runs the changed packages' own
-/// tests with coverage of all of them, from the folder of their module, or of its workspace, so a block
-/// counts as run when the tests of any of those packages ran it. A changed file the build on this Mac
-/// leaves out is not measured, and limits says so. Nothing is measured, and reason says why, without the
-/// go command, when the head does not build, when a test binary ends without recording what it ran, as
-/// when a test panics, and at the time limit; a test that fails still measures, and limits names it.
+/// tests with coverage of all of them, from their GoRoot, so a block counts as run when the tests of any
+/// of those packages ran it. A changed file the build on this Mac leaves out is not measured, and limits
+/// says so. Nothing is measured, and reason says why, without the go command, when the head does not
+/// build, when a test binary ends without recording what it ran, as when a test panics, and at the time
+/// limit; a test that fails still measures, and limits names it.
 fn go_coverage(head: &Path, changed: &Changed, limit: &Limit, seconds: f64) -> Part {
     let mut tools: Vec<String> = vec![];
     let missed = |tools: &Vec<String>, reason: String| {
@@ -341,15 +427,15 @@ fn go_coverage(head: &Path, changed: &Changed, limit: &Limit, seconds: f64) -> P
     let Some(go) = which("go") else {
         return missed(&tools, "The go command is not on PATH.".into());
     };
-    let go_run = |folder: &Path, args: &[&str]| {
+    let go_run = |root: &GoRoot, args: &[&str]| {
         let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
-        limit.run(&go, &args, folder, &go_env())
+        limit.run(&go, &args, &root.folder, &root.env())
     };
     let folders: Vec<(String, PathBuf)> = changed
         .iter()
         .map(|(p, _)| (p.clone(), head.join(dirname(p))))
         .collect();
-    let mut roots: Vec<(PathBuf, Vec<PathBuf>)> = vec![];
+    let mut roots: Vec<(GoRoot, Vec<PathBuf>)> = vec![];
     let (mut unreachable, mut left_out, mut failed) = (vec![], vec![], vec![]);
     let mut keys: HashMap<String, String> = HashMap::new();
     let mut counts: HashMap<Block, i64> = HashMap::new();
@@ -359,21 +445,7 @@ fn go_coverage(head: &Path, changed: &Changed, limit: &Limit, seconds: f64) -> P
             if !seen.insert(folder.clone()) {
                 continue;
             }
-            let (_, out, _) = go_run(folder, &["env", "GOWORK", "GOMOD"])?;
-            let mut lines = out.split('\n');
-            let (work, module) = (lines.next().unwrap_or(""), lines.next().unwrap_or(""));
-            let file = if !work.is_empty() && work != "off" {
-                Some(work)
-            } else if !module.is_empty() && module != "/dev/null" {
-                Some(module)
-            } else {
-                None
-            };
-            if let Some(file) = file {
-                let root = Path::new(file)
-                    .parent()
-                    .unwrap_or(Path::new("/"))
-                    .to_path_buf();
+            if let Some(root) = go_root(&go, folder, limit)? {
                 match roots.iter_mut().find(|(r, _)| *r == root) {
                     Some((_, members)) => members.push(folder.clone()),
                     None => roots.push((root, vec![folder.clone()])),
@@ -387,10 +459,10 @@ fn go_coverage(head: &Path, changed: &Changed, limit: &Limit, seconds: f64) -> P
         }
         for (root, members) in &roots {
             let pattern = |folder: &PathBuf| {
-                if folder == root {
+                if *folder == root.folder {
                     ".".to_string()
                 } else {
-                    format!("./{}", relative(folder, root))
+                    format!("./{}", relative(folder, &root.folder))
                 }
             };
             let mut args = vec!["list", "-e", "-json=ImportPath,Dir,GoFiles,CgoFiles"];
@@ -450,8 +522,8 @@ fn go_coverage(head: &Path, changed: &Changed, limit: &Limit, seconds: f64) -> P
             ];
             shown.extend(tested.iter().cloned());
             tools.push(shown_command(
-                &relative(root, head),
-                &format!("GOPROXY=off GOTOOLCHAIN=local {}", shell_join(&shown)),
+                &relative(&root.folder, head),
+                &format!("{} {}", shown_env(&root.env()), shell_join(&shown)),
             ));
             let scratch = tempfile::tempdir().map_err(|_| TimeLimit)?;
             let profile_path = scratch.path().join("coverage.out");
@@ -459,7 +531,7 @@ fn go_coverage(head: &Path, changed: &Changed, limit: &Limit, seconds: f64) -> P
                 vec!["test".into(), "-json".into(), "-count=1".into(), coverpkg];
             args.push(format!("-coverprofile={}", profile_path.display()));
             args.extend(tested.iter().cloned());
-            let (code, out, err) = limit.run(&go, &args, root, &go_env())?;
+            let (code, out, err) = limit.run(&go, &args, &root.folder, &root.env())?;
             let profile = fsx::read_text(&profile_path).unwrap_or_default();
             let events = json_lines(&out);
             if events.is_empty() && code != 0 {
@@ -1054,7 +1126,8 @@ pub fn mutation_within(run: &Path, seconds: f64) -> Result<()> {
             .any(|o| o != f && (o.is_empty() || f.starts_with(&format!("{o}/"))))
     });
     let (mut tools, mut problems, mut results) = (vec![], vec![], vec![]);
-    if let Some(program) = &program {
+    // find_go_tool finds gremlins only with go on PATH.
+    if let (Some(program), Some(go)) = (&program, which("go")) {
         for edited in edited_files(&head, &[".go"]).unwrap_or_default() {
             let out = Command::new("git")
                 .arg("-C")
@@ -1078,19 +1151,14 @@ pub fn mutation_within(run: &Path, seconds: f64) -> Result<()> {
             .ok()
             .and_then(|c| c.parse().ok())
             .unwrap_or(0);
-        let mut env: Vec<(String, String)> = GO_OFFLINE
-            .iter()
-            .map(|(k, v)| (k.to_string(), v.to_string()))
-            .collect();
-        env.push((
+        let mut git_env: Vec<(String, String)> = vec![(
             "GIT_CONFIG_COUNT".into(),
             (count + MUTATION_GIT.len()).to_string(),
-        ));
+        )];
         for (i, (key, value)) in MUTATION_GIT.iter().enumerate() {
-            env.push((format!("GIT_CONFIG_KEY_{}", count + i), key.to_string()));
-            env.push((format!("GIT_CONFIG_VALUE_{}", count + i), value.to_string()));
+            git_env.push((format!("GIT_CONFIG_KEY_{}", count + i), key.to_string()));
+            git_env.push((format!("GIT_CONFIG_VALUE_{}", count + i), value.to_string()));
         }
-        let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
         let options = [
             "--workers".to_string(),
             MUTATION_WORKERS.to_string(),
@@ -1108,10 +1176,18 @@ pub fn mutation_within(run: &Path, seconds: f64) -> Result<()> {
                 "gremlins ran past Whooper's {} limit, so Whooper has no survived or caught lines in {place}.",
                 limit_text(seconds)
             );
-            if limit.left().is_zero() {
-                problems.push(late);
-                continue;
-            }
+            let go_env = match go_env_in(&go, &head.join(folder), &limit) {
+                Ok(env) => env,
+                Err(TimeLimit) => {
+                    problems.push(late);
+                    continue;
+                }
+            };
+            let env: Vec<(&str, &str)> = go_env
+                .iter()
+                .copied()
+                .chain(git_env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+                .collect();
             let report = scratch.path().join(format!("{i}.json"));
             let mut shown = vec![
                 "gremlins".to_string(),
@@ -1122,7 +1198,7 @@ pub fn mutation_within(run: &Path, seconds: f64) -> Result<()> {
             shown.extend(options.iter().cloned());
             tools.push(shown_command(
                 folder,
-                &format!("GOPROXY=off GOTOOLCHAIN=local {}", shell_join(&shown)),
+                &format!("{} {}", shown_env(&go_env), shell_join(&shown)),
             ));
             let mut args = vec![
                 "unleash".to_string(),

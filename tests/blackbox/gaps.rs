@@ -581,6 +581,54 @@ fn the_tests_of_a_package_stop_at_the_steps_time_limit_and_the_go_lines_stay_mea
     assert_stopped(&pid);
 }
 
+// PR 8 of a repo with nested modules, as example-org/widgets has: the root go.work uses svc but not svc/evals,
+// a module inside svc's folder. Each module's Clamp gains a cap its test never reaches.
+const NESTED: &[(&str, &str)] = &[
+    ("go.work", "go 1.21\n\nuse ./svc\n"),
+    ("svc/go.mod", "module example.com/svc\n\ngo 1.21\n"),
+    ("svc/a/a.go", NESTED_CLAMP),
+    ("svc/a/a_test.go", NESTED_TEST),
+    (
+        "svc/evals/go.mod",
+        "module example.com/svc/evals\n\ngo 1.21\n",
+    ),
+    ("svc/evals/calc/calc.go", NESTED_CLAMP),
+    ("svc/evals/calc/calc_test.go", NESTED_TEST),
+];
+const NESTED_CLAMP: &str = "package p\n\nfunc Clamp(n int) int {\n\treturn n\n}\n";
+const NESTED_CLAMP_PR: &str =
+    "package p\n\nfunc Clamp(n int) int {\n\tif n > 100 {\n\t\tn = 100\n\t}\n\treturn n\n}\n";
+const NESTED_TEST: &str =
+    "package p\n\nimport \"testing\"\n\nfunc TestClamp(t *testing.T) {\n\tClamp(50)\n}\n";
+
+fn nested_pr() -> Vec<(&'static str, &'static str)> {
+    over(
+        NESTED,
+        &[
+            ("svc/a/a.go", NESTED_CLAMP_PR),
+            ("svc/evals/calc/calc.go", NESTED_CLAMP_PR),
+        ],
+    )
+}
+
+#[test]
+fn a_module_the_root_go_work_leaves_out_runs_from_its_own_folder_with_gowork_off() {
+    let w = Whooper::new();
+    let run = w.run_dir(NESTED, &nested_pr());
+    assert_eq!(
+        gaps(&w, &run, None, &[]).unwrap(),
+        json!({
+            "measured": true,
+            "reason": null,
+            "tool": "GOPROXY=off GOTOOLCHAIN=local go test -count=1 -coverpkg=./svc/a ./svc/a; (cd svc/evals && GOPROXY=off GOTOOLCHAIN=local GOWORK=off go test -count=1 -coverpkg=./calc ./calc)",
+            "lines": [{"path": "svc/a/a.go", "line": 5, "status": "not_run"},
+                      {"path": "svc/evals/calc/calc.go", "line": 5, "status": "not_run"}],
+            "summary": {"changed_lines": 4, "run": 2, "not_run": 2},
+            "limits": [AND_LINES, CHECKED, OWN_TESTS],
+        })
+    );
+}
+
 const NO_GREMLINS: &str = "Whooper found no gremlins on PATH or where go install puts it, go env GOBIN or GOPATH/bin, so Whooper did not change the changed Go lines on purpose to see whether a test catches the change (mutation testing).";
 
 // PR 5 of a Go module: Clamp gains a cap, and F subtracts where it added and adds 2.
@@ -800,4 +848,50 @@ fn gremlins_reads_the_lines_the_diff_adds_whatever_the_git_config_says() {
     // Without the step's settings, the user's config would change the diff.
     assert_ne!(fs::read_to_string(&config).unwrap(), plain);
     assert_eq!(fs::read_to_string(&seen).unwrap(), plain);
+}
+
+#[test]
+fn gremlins_runs_with_gowork_off_in_a_module_the_root_go_work_leaves_out() {
+    let w = Whooper::new();
+    let run = w.run_dir(NESTED, &nested_pr());
+    gaps(&w, &run, None, &[]).unwrap();
+    let seen = w.root().join("gremlins.env");
+    let env = gremlins_env(
+        &w,
+        Some(&format!(
+            "printf '%s %s\\n' \"$PWD\" \"${{GOWORK-unset}}\" >> '{}'",
+            seen.display()
+        )),
+    );
+    let gaps = mutation(&w, &run, None, &env);
+    let merge_base = read_json(&run.join("run.json"))["merge_base"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let gremlins =
+        format!("gremlins unleash --diff {merge_base} --workers 2 --timeout-coefficient 10");
+    let tools: Vec<&str> = gaps["tool"].as_str().unwrap().split("; ").collect();
+    assert_eq!(
+        tools[2..],
+        [
+            format!("(cd svc/a && GOPROXY=off GOTOOLCHAIN=local {gremlins})"),
+            format!("(cd svc/evals/calc && GOPROXY=off GOTOOLCHAIN=local GOWORK=off {gremlins})"),
+        ]
+    );
+    let head = fs::canonicalize(&run).unwrap().join("head");
+    let seen: Vec<(PathBuf, String)> = fs::read_to_string(&seen)
+        .unwrap()
+        .lines()
+        .map(|l| {
+            let (dir, gowork) = l.rsplit_once(' ').unwrap();
+            (fs::canonicalize(dir).unwrap(), gowork.to_string())
+        })
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            (head.join("svc/a"), "unset".to_string()),
+            (head.join("svc/evals/calc"), "off".to_string()),
+        ]
+    );
 }

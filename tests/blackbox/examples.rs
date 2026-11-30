@@ -269,6 +269,52 @@ fn a_function_the_merge_base_defines_in_a_file_whose_name_git_quotes_runs_there_
 }
 
 #[test]
+fn a_package_in_a_module_the_root_go_work_leaves_out_or_uses_runs_its_examples() {
+    // A repo with nested modules, as example-org/widgets has: the root go.work uses svc, and svc/shop, a module
+    // inside svc's folder, only when the go.work lists it too.
+    for work in [
+        "go 1.21\n\nuse ./svc\n",
+        "go 1.21\n\nuse (\n\t./svc\n\t./svc/shop\n)\n",
+    ] {
+        let w = Whooper::new();
+        let files = |prices| {
+            [
+                ("go.work", work),
+                ("svc/go.mod", "module example.com/svc\n\ngo 1.21\n"),
+                ("svc/shop/go.mod", GO_MOD),
+                ("svc/shop/prices/prices.go", prices),
+            ]
+        };
+        let run = w.run_dir(&files(PRICES), &files(PRICES_PR));
+        let request = json!({"package": "svc/shop/prices",
+                             "functions": [{"name": "Clamp", "path": "svc/shop/prices/prices.go", "line": 9}],
+                             "inputs": [{"function": "Clamp", "input": "Clamp(101)"}]});
+        let result = examples(
+            &w,
+            &run,
+            Some(request.to_string()),
+            Some(&examples_test(&[("Clamp", "Clamp(101)", "Clamp(101)")])),
+            None,
+            &[],
+        )
+        .unwrap();
+        assert_eq!(
+            result["rows"],
+            json!([row(
+                "Clamp",
+                "Clamp(101)",
+                Some("101"),
+                Some("100"),
+                "different",
+                "ran_base_and_head",
+                None
+            )]),
+            "{work}"
+        );
+    }
+}
+
+#[test]
 fn a_test_that_does_not_compile_at_the_head_gives_errors() {
     let w = Whooper::new();
     let run = prices_run(&w);
