@@ -132,6 +132,9 @@ export interface WhooperStatus {
     pr_state?: "open" | "merged" | "closed" | null;
     /** How many commits the PR has after this review's head, by the last sync, or null. */
     new_commits?: number | null;
+    /** rebased.json: the newer head of the PR a rebase that changed no code carried this review to, which
+     * Submit posts on, else null. An older Whooper leaves it out. */
+    rebased?: Rebased | null;
     /** When whooper-rerun queued another review of the PR, while this is the PR's newest review and
      * that review has not started; else null. An older Whooper leaves it out. */
     rerun_queued_at?: string | null;
@@ -305,6 +308,15 @@ export interface BatchResults {
 /** One day in the rounds_by_day of `bin/whooper-status --json`. */
 export type RoundsOfDay = NonNullable<WhooperStatus["rounds_by_day"]>[number];
 
+/** What a review carries to a newer head of its PR when a rebase changed none of the PR's code. */
+export interface Rebased {
+  head_sha: string;
+  reviewed_head: string | null;
+  merge_base: string;
+  at: string;
+  by: "select" | "sync";
+}
+
 /** `bin/whooper-show <run-id>`; its header describes each field. */
 export interface Shown {
   run_id: string;
@@ -327,6 +339,9 @@ export interface Shown {
   submitted: object | null;
   cause: Cause | null;
   head_sha: string | null;
+  /** rebased.json, with where each finding and added comment sits at the new head by ID, or null for
+   * one whose line has no place there; null when no rebase carried the review. */
+  rebased?: (Rebased & { lines: Record<string, { path: string; side: "LEFT" | "RIGHT"; line: number } | null> }) | null;
   skipped_by_user: boolean;
   removed_by_user: boolean;
   overview: Overview | null;

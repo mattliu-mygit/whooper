@@ -1,0 +1,260 @@
+//! No-op rebases. When a PR's head moves, as a poll, the recheck list, or a sync finds it, and the PR's
+//! own change at the new head is the change its newest review read, the review carries forward to the
+//! new head instead of a new review starting: rebased.json in the run folder names the new head, and
+//! rebased.patch holds the PR's change there, the diff whooper-review would save as diff.patch. The
+//! run keeps its findings and drafts, whose lines stay counted in diff.patch, as the page shows them,
+//! and whooper-submit posts them on the new head, each on the same line of the same hunk there
+//! (diff::remap_line). The record at the new head says done, with carried_from naming the run, so
+//! whooper-select starts no review of that head.
+//!
+//! The PR's change at a head is git diff from the merge base of that head and the base the review would
+//! diff against, the base branch, or the parent PR's head a request of a stacked PR names, to the head;
+//! two such changes are the same when diff::own_change says so. A change that differs in any line gets a
+//! review as before.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use serde_json::{Value, json};
+
+use crate::config::repo_clone;
+use crate::diff;
+use crate::fsx::{self, Object, Result, read_object, str_of};
+use crate::status::{SKIPPED_BY_USER, findings_schema, read_review, running_runs};
+use crate::work::{newest_run, record_path};
+
+/// The file in a run folder that says the run's review carries forward to a newer head of its PR.
+pub const REBASED: &str = "rebased.json";
+/// The PR's change at that head, from the merge base there, as diff.patch holds it at the reviewed head.
+pub const REBASED_PATCH: &str = "rebased.patch";
+
+/// A head move to check: the PR's newest review, in run, and the work item at the new head.
+pub struct Move {
+    pub run: PathBuf,
+    pub item: Object,
+}
+
+fn is_sha(text: &str) -> bool {
+    text.len() == 40 && text.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// The head a run's review applies to: the head rebased.json carried it to, else the head it read.
+pub fn applies_to(run: &Path, ran: &Object) -> Option<String> {
+    read_object(&run.join(REBASED))
+        .and_then(|r| str_of(&r, "head_sha").map(String::from))
+        .or_else(|| str_of(ran, "head_sha").map(String::from))
+}
+
+/// The move from item's PR's newest review to item's head, when a carry could keep that review: the
+/// review finished with findings that fit, of item's kind, at another head than item's, which it was not
+/// carried to already, has its diff.patch, and the user did not skip it. None too when the user asked
+/// for this review, with a rerun or a request, which marks the record at item's head retry, or asked
+/// for a full review.
+pub fn candidate(state: &Path, item: &Object) -> Option<Move> {
+    let head = str_of(item, "head_sha").filter(|h| is_sha(h))?;
+    if item.get("force_full") == Some(&json!(true))
+        || read_object(&record_path(state, item))
+            .is_some_and(|r| str_of(&r, "status") == Some("retry"))
+    {
+        return None;
+    }
+    let (run, ran) = newest_run(
+        state,
+        str_of(item, "repo")?,
+        item.get("pr").and_then(Value::as_i64)?,
+    )?;
+    if ran.get("kind") != item.get("kind")
+        || applies_to(&run, &ran).as_deref() == Some(head)
+        || run.join(SKIPPED_BY_USER).exists()
+        || !run.join("diff.patch").is_file()
+        || read_review(&run, &running_runs(state), &findings_schema().ok()?).outcome != "reviewed"
+    {
+        return None;
+    }
+    Some(Move {
+        run,
+        item: item.clone(),
+    })
+}
+
+/// git in clone, without an external diff tool or context lines from the environment, as
+/// whooper-review runs it; what it printed, or its error output.
+fn git(clone: &Path, args: &[&str]) -> std::result::Result<String, String> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(clone)
+        .args(args)
+        .env_remove("GIT_EXTERNAL_DIFF")
+        .env_remove("GIT_DIFF_OPTS")
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| e.to_string())?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    } else {
+        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+    }
+}
+
+/// For each move of one repo, the merge base at its new head and the PR's change there, or None when
+/// git could not diff it; or why the fetch failed.
+type Changes = std::result::Result<Vec<Option<(String, String)>>, String>;
+
+/// The merge base and the PR's change at each move's new head, all of one repo, from one fetch into
+/// the repo's clone under its flock, as whooper-review fetches; None for a move git could not diff.
+fn changes(repo: &str, moves: &[&Move]) -> Result<Changes> {
+    let clone = repo_clone(repo);
+    if !clone.join(".git").is_dir() {
+        return Ok(Err(format!("no clone of {repo} at {}", clone.display())));
+    }
+    let _held = crate::lock::wait_exclusive(&clone.join(".git"))?;
+    let refs = |i: usize, end: &str| format!("refs/whooper/rebase/{i}/{end}");
+    let mut fetch = vec![
+        "fetch".to_string(),
+        "--quiet".into(),
+        "--no-write-fetch-head".into(),
+        "origin".into(),
+    ];
+    for (i, m) in moves.iter().enumerate() {
+        // As whooper-review does: a stacked PR's request names its parent's head, which holds at the
+        // head it was asked at; any other item diffs against the base branch.
+        let base = str_of(&m.item, "base_sha")
+            .filter(|b| is_sha(b))
+            .or(str_of(&m.item, "base_ref"))
+            .unwrap_or_default();
+        fetch.push(format!(
+            "{}:{}",
+            str_of(&m.item, "head_sha").unwrap_or_default(),
+            refs(i, "head")
+        ));
+        fetch.push(format!("{base}:{}", refs(i, "base")));
+    }
+    let fetched = git(
+        &clone,
+        &fetch.iter().map(String::as_str).collect::<Vec<_>>(),
+    );
+    let mut found = Vec::new();
+    if fetched.is_ok() {
+        for (i, m) in moves.iter().enumerate() {
+            let head = str_of(&m.item, "head_sha").unwrap_or_default();
+            let change =
+                git(&clone, &["merge-base", &refs(i, "head"), &refs(i, "base")]).and_then(|base| {
+                    let base = base.trim().to_string();
+                    // The head's own .gitattributes, as whooper-review's diff in the head worktree reads them.
+                    let attributes = format!("attr.tree={head}");
+                    let mut args = vec!["-c", &attributes];
+                    args.extend(crate::review::PLAIN_DIFF);
+                    args.extend(["--abbrev=12", &base, head]);
+                    git(&clone, &args).map(|patch| (base, patch))
+                });
+            found.push(change.ok());
+        }
+    }
+    // One git call deletes every ref the fetch wrote.
+    let deletes: String = (0..moves.len())
+        .flat_map(|i| ["head", "base"].map(|end| format!("delete {}\n", refs(i, end))))
+        .collect();
+    if let Ok(mut child) = Command::new("git")
+        .arg("-C")
+        .arg(&clone)
+        .args(["update-ref", "--stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        if let Some(mut input) = child.stdin.take() {
+            let _ = std::io::Write::write_all(&mut input, deletes.as_bytes());
+        }
+        let _ = child.wait();
+    }
+    Ok(fetched.map(|_| found))
+}
+
+/// Carries move's review forward to its new head, whose merge base is base and change patch: saves
+/// rebased.patch and rebased.json in the run folder, and marks the record at the new head done, carried
+/// from the run, under the PR folder's lock.
+fn carry(state: &Path, m: &Move, base: &str, patch: &str, by: &str) -> Result<()> {
+    let ran = read_object(&m.run.join("run.json")).unwrap_or_default();
+    let head = str_of(&m.item, "head_sha").unwrap_or_default();
+    fsx::write_file(&m.run.join(REBASED_PATCH), patch, false)?;
+    let rebased = json!({"head_sha": head, "reviewed_head": ran.get("head_sha"), "merge_base": base,
+                         "at": fsx::iso(&fsx::now()), "by": by});
+    fsx::write_file(&m.run.join(REBASED), &(fsx::pretty(&rebased) + "\n"), false)?;
+    let path = record_path(state, &m.item);
+    let folder = path.parent().unwrap();
+    fs::create_dir_all(folder)?;
+    let _lock = fsx::folder_lock(folder)?;
+    let record = json!({"status": "done", "failures": 0, "started_at": fsx::iso(&fsx::now_utc()),
+                        "carried_from": fsx::name_of(&m.run)});
+    fsx::write_file(&path, &serde_json::to_string(&record)?, false)?;
+    Ok(())
+}
+
+/// Checks each move with git, one fetch for each repo's moves, and carries forward each review whose
+/// PR's change is the same at the new head; by, select or sync, says which command found the move.
+/// Returns, for each move, Some(true) when it carried the review, Some(false) when the change differs,
+/// and None when git could not tell, as when the fetch failed, which says why on the error output: the
+/// item then gets a review as before.
+pub fn carry_forward(state: &Path, moves: &[Move], by: &str) -> Result<Vec<Option<bool>>> {
+    let mut results = vec![None; moves.len()];
+    let mut repos: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (i, m) in moves.iter().enumerate() {
+        repos
+            .entry(str_of(&m.item, "repo").unwrap_or_default())
+            .or_default()
+            .push(i);
+    }
+    for (repo, at) in repos {
+        let found = match changes(repo, &at.iter().map(|&i| &moves[i]).collect::<Vec<_>>())? {
+            Ok(found) => found,
+            Err(why) => {
+                eprintln!(
+                    "whooper-{by}: could not compare the new heads of {repo}'s PRs with their reviews, so they get new reviews: {}",
+                    why.lines().next().unwrap_or_default()
+                );
+                continue;
+            }
+        };
+        for (&i, change) in at.iter().zip(found) {
+            let Some((base, patch)) = change else {
+                continue;
+            };
+            let reviewed = fsx::read_text(&moves[i].run.join("diff.patch")).unwrap_or_default();
+            let same = diff::own_change(&reviewed) == diff::own_change(&patch);
+            if same {
+                carry(state, &moves[i], &base, &patch, by)?;
+            }
+            results[i] = Some(same);
+        }
+    }
+    Ok(results)
+}
+
+/// Where each finding and added comment of a carried-forward run sits at the head it carries to, by
+/// ID: {path, side, line}, or null for one on a line outside the diff, which only a new look can place.
+/// None for a run that does not carry forward.
+pub fn lines_at_head(run: &Path, comments: &[Value]) -> Option<Object> {
+    let new = diff::diff_files(&fsx::read_text(&run.join(REBASED_PATCH))?);
+    read_object(&run.join(REBASED))?;
+    let old = diff::diff_files(&fsx::read_text(&run.join("diff.patch")).unwrap_or_default());
+    Some(
+        comments
+            .iter()
+            .map(|c| {
+                let (path, side) = (
+                    c["path"].as_str().unwrap_or_default(),
+                    c["side"].as_str().unwrap_or("RIGHT"),
+                );
+                let at = diff::remap_line(&old, &new, path, side, c["line"].as_i64().unwrap_or(0))
+                    .map_or(
+                        Value::Null,
+                        |line| json!({"path": path, "side": side, "line": line}),
+                    );
+                (c["id"].as_str().unwrap_or_default().to_string(), at)
+            })
+            .collect(),
+    )
+}

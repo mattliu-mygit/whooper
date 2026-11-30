@@ -471,6 +471,40 @@ fn review_to_submit(state: &Path, run: &Path) -> Result<ToSubmit> {
     Ok((result, drafts, comments))
 }
 
+/// comments, moved to their lines at the head a no-op rebase carried the review to, each on the same
+/// line of the same hunk there; as they are for a review that was not carried. Refuses, with
+/// OUTSIDE_DIFF_EXIT, a comment whose line it cannot find there.
+fn on_carried_head(run: &Path, comments: Vec<(Value, String)>) -> Result<Vec<(Value, String)>> {
+    let placed: Vec<Value> = comments.iter().map(|(f, _)| f.clone()).collect();
+    let Some(lines) = crate::rebase::lines_at_head(run, &placed) else {
+        return Ok(comments);
+    };
+    let mut lost = String::new();
+    let mut moved = Vec::new();
+    for (mut f, body) in comments {
+        match lines.get(f["id"].as_str().unwrap_or_default()) {
+            Some(Value::Object(at)) => f["line"] = at["line"].clone(),
+            _ => lost.push_str(&format!(
+                "  finding {}: {} ({}:{})\n",
+                f["id"].as_str().unwrap_or_default(),
+                f["title"].as_str().unwrap_or_default(),
+                f["path"].as_str().unwrap_or_default(),
+                f["line"]
+            )),
+        }
+        moved.push((f, body));
+    }
+    if !lost.is_empty() {
+        return Err(refuse(
+            OUTSIDE_DIFF_EXIT,
+            format!(
+                "whooper-submit: nothing posted: the review carries forward to the PR's rebased head, and these included comments have no line there:\n{lost}Leave them out with bin/whooper draft, or make their point in the review's message."
+            ),
+        ));
+    }
+    Ok(moved)
+}
+
 /// The flags whooper-submit takes.
 pub struct SubmitFlags {
     pub print: bool,
@@ -506,9 +540,14 @@ pub fn submit(state: &Path, run_id: &str, flags: &SubmitFlags) -> Result<()> {
     review_to_submit(state, &run)?;
     let head_now = gh::head(&repo, &pr)?;
     let (result, drafts, comments) = review_to_submit(state, &run)?;
-    let head = str_of(&item, "head_sha").unwrap_or_default();
+    let comments = on_carried_head(&run, comments)?;
+    // A review a no-op rebase carried forward posts on the head it carried to.
+    let head = crate::rebase::applies_to(&run, &item).unwrap_or_default();
+    let head = head.as_str();
     if head_now != head {
-        work::mark_new_commits(state, &item, &head_now)?;
+        let mut at_head = item.clone();
+        at_head.insert("head_sha".into(), json!(head));
+        work::mark_new_commits(state, &at_head, &head_now)?;
         return Err(refuse(
             NEW_COMMITS_EXIT,
             format!(

@@ -192,6 +192,40 @@ pub fn reviews_today(state: &Path, item: &Object, now: &Zoned) -> usize {
         .count()
 }
 
+/// Takes out of selection's work each item at a head whose PR's change is the one the PR's newest
+/// review read, as after a rebase that changed no code, and carries that review forward to the head
+/// (crate::rebase): the item is dropped, saying which review still applies, and a recheck-list item no
+/// longer waits. The other items stay work, also when git could not compare the changes.
+fn carry_rebased(state: &Path, rechecks: &[Object], selection: &mut Selection) -> Result<()> {
+    let (at, moves): (Vec<usize>, Vec<crate::rebase::Move>) = selection
+        .work
+        .iter()
+        .enumerate()
+        .filter_map(|(i, item)| crate::rebase::candidate(state, item).map(|m| (i, m)))
+        .unzip();
+    if moves.is_empty() {
+        return Ok(());
+    }
+    let carried = crate::rebase::carry_forward(state, &moves, "select")?;
+    for ((i, m), same) in at.iter().zip(&moves).zip(carried).rev() {
+        if same != Some(true) {
+            continue;
+        }
+        let item = selection.work.remove(*i);
+        if rechecks.contains(&item) {
+            selection.finished.push(item.clone());
+        }
+        selection.drops.push((
+            item,
+            format!(
+                "rebased with no code change; review {} still applies",
+                fsx::name_of(&m.run)
+            ),
+        ));
+    }
+    Ok(())
+}
+
 /// whooper select: the work items to start, one JSON object per line, from the newest poll output and
 /// the recheck list, which loses the entries that no longer wait.
 pub fn select(state: &Path, repos: &Object) -> Result<Vec<Object>> {
@@ -239,7 +273,8 @@ pub fn select(state: &Path, repos: &Object) -> Result<Vec<Object>> {
         .filter(|p| p.extension().is_some_and(|e| e == "json"))
         .filter_map(|p| read_object(p))
         .collect();
-    let selection = select_work(state, &items, &rechecks, repos, &closed, &fsx::now())?;
+    let mut selection = select_work(state, &items, &rechecks, repos, &closed, &fsx::now())?;
+    carry_rebased(state, &rechecks, &mut selection)?;
     for (item, reason) in &selection.drops {
         eprintln!(
             "whooper-select: dropped {}#{} {}: {reason}",

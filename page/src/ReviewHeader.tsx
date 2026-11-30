@@ -23,7 +23,7 @@ export function pullRequestUrl(review: Pick<StatusReview, "repo" | "pr" | "url">
  * the commit it reviewed, the PR as owner/repo#123, which a click opens on GitHub in the browser,
  * the PR's other versions (an earlier one only shows, since only the newest
  * can be submitted), Skip with Undo, which also stops a review that runs, Remove, Rerun review, and
- * banners for a removed review, an earlier version, and new commits since the review. Each button
+ * banners for a removed review, an earlier version, and new commits since the review, or a rebase that changed no code. Each button
  * runs the manifest's action for the run. Under the bar, a line says at once what the pressed button
  * does, "Queuing a rerun…", then what it did, with Poll now after a rerun, or "Failed:" and why.
  * The buttons stay disabled while one runs and briefly after (PageStore.held); a poll, which can take
@@ -93,6 +93,8 @@ export function ReviewHeader(props: {
         const canRemove = () => !earlier() && !running() && !removed();
         const newCommits = () =>
           !earlier() && !running() && review().head_sha !== null && review().pr_head_sha !== null && review().head_sha !== review().pr_head_sha;
+        // A rebase that changed none of the PR's code carried the review to the PR's newest head.
+        const rebased = () => (newCommits() && review().rebased?.head_sha === review().pr_head_sha ? review().rebased! : null);
         /** The Views menu: each view this review lists, on or off, and what it shows. */
         const viewItems = (views: ReviewViews): MenuItem[] => {
           const shown = store.state.review as Review;
@@ -215,7 +217,15 @@ export function ReviewHeader(props: {
                 <Button onClick={() => store.open(`/reviews/${newest().run_id}`)}>Open review {versions().length}</Button>
               </div>
             </Show>
-            <Show when={newCommits() && !props.modes}>
+            <Show when={rebased() && !props.modes}>
+              <div class="w-banner" role="note">
+                <span>
+                  <strong>Rebased, no code change</strong> · this review of {shortSha(review().head_sha)} still applies at{" "}
+                  {shortSha(review().pr_head_sha)}, where Submit posts it.
+                </span>
+              </div>
+            </Show>
+            <Show when={newCommits() && !rebased() && !props.modes}>
               <div class="w-banner" role="note">
                 <span>
                   <strong>New commits since this review</strong> · it reviewed {shortSha(review().head_sha)}; the pull request is at{" "}

@@ -211,6 +211,56 @@ pub fn finding_in_diff(files: &[FileDiff], f: &Value) -> bool {
     )
 }
 
+/// The PR's own change in patch, without what a rebase moves: each file's lines but its index line and
+/// each hunk's @@ line, which count lines from the top of the file and quote the code above the hunk.
+/// A file whose diff shows no hunk, such as a binary file, keeps its index line, since only that line
+/// says its content changed. Two patches with the same own change list the same files, each with the
+/// same hunks of the same lines, so a line of one maps to the same line of the other (see remap_line).
+/// Unchanged lines around each change count: code that changed beside the PR's lines is a change to read.
+pub fn own_change(patch: &str) -> Vec<&str> {
+    let mut lines = Vec::new();
+    for part in file_parts(patch) {
+        let has_hunks = part.split('\n').any(|l| l.starts_with("@@ "));
+        for line in part.split('\n') {
+            if line.starts_with("@@ ") {
+                lines.push("@@");
+            } else if !(has_hunks && line.starts_with("index ")) {
+                lines.push(line);
+            }
+        }
+    }
+    lines
+}
+
+/// Where line, on side RIGHT (the head) or LEFT (the merge base) of path in the change old shows, sits
+/// in new, the same own change at another head: the same line of the same hunk of the same file. None
+/// for a line outside every hunk, which only the files themselves could place.
+pub fn remap_line(
+    old: &[FileDiff],
+    new: &[FileDiff],
+    path: &str,
+    side: &str,
+    line: i64,
+) -> Option<i64> {
+    let left = side == "LEFT";
+    let at = old.iter().position(|f| {
+        if left {
+            f.old.as_deref() == Some(path)
+        } else {
+            f.path == path
+        }
+    })?;
+    let (from, to) = (&old[at], new.get(at)?);
+    let start = |h: &[i64; 4]| if left { (h[0], h[1]) } else { (h[2], h[3]) };
+    let hunk = from.hunks.iter().position(|h| {
+        let (s, n) = start(h);
+        n > 0 && s <= line && line < s + n
+    })?;
+    let (old_start, _) = start(&from.hunks[hunk]);
+    let (new_start, _) = start(to.hunks.get(hunk)?);
+    Some(line - old_start + new_start)
+}
+
 /// Checks the overview a review run wrote against patch: it fits schemas/overview.json; each place's
 /// lines and each layer range lie inside one hunk of a file the patch changes; and each file the patch
 /// shows lines of is in exactly one layer.
@@ -665,6 +715,41 @@ mod tests {
         assert_eq!(
             shown(patch),
             vec![file("x.py", Some("x.py"), &[(1, 3)], &[2], &[2])]
+        );
+    }
+
+    #[test]
+    fn a_rebase_that_moves_the_prs_lines_keeps_its_own_change_and_maps_each_hunk_line() {
+        // The base gained 10 lines above the PR's change: other hunk numbers, function context, and
+        // blob names, but the same files and lines.
+        let before = "diff --git a/a.go b/a.go\nindex 1111111..2222222 100644\n--- a/a.go\n+++ b/a.go\n@@ -3,4 +3,5 @@ func A()\n x\n y\n+z\n w\n-v\n+u\n";
+        let after = "diff --git a/a.go b/a.go\nindex 3333333..4444444 100644\n--- a/a.go\n+++ b/a.go\n@@ -13,4 +13,5 @@ func B()\n x\n y\n+z\n w\n-v\n+u\n";
+        assert_eq!(own_change(before), own_change(after));
+        let (old, new) = (diff_files(before), diff_files(after));
+        assert_eq!(remap_line(&old, &new, "a.go", "RIGHT", 5), Some(15));
+        assert_eq!(remap_line(&old, &new, "a.go", "LEFT", 6), Some(16));
+        // Outside every hunk, only the files could place the line.
+        assert_eq!(remap_line(&old, &new, "a.go", "RIGHT", 40), None);
+        // One changed character, a changed line around the change, or a mode is another change.
+        for other in [
+            after.replace("+u\n", "+U\n"),
+            after.replace(" w\n", " W\n"),
+            after.replace(
+                "index 3333333..4444444 100644\n",
+                "old mode 100644\nnew mode 100755\nindex 3333333..4444444\n",
+            ),
+        ] {
+            assert_ne!(own_change(before), own_change(&other), "{other}");
+        }
+        // A binary file's only sign of its content is its index line.
+        let binary = |index: &str| {
+            format!(
+                "diff --git a/l.png b/l.png\nindex {index} 100644\nBinary files a/l.png and b/l.png differ\n"
+            )
+        };
+        assert_ne!(
+            own_change(&binary("1111111..2222222")),
+            own_change(&binary("1111111..3333333"))
         );
     }
 
