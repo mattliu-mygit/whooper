@@ -51,7 +51,7 @@ async function approveFromTheList(options: FakeHostOptions) {
   dom.scroll(tabBody());
 
   click(rowOpen(UPLOAD));
-  click(await screen.findByRole("button", { name: "Decide…" }, SLOW));
+  click(await screen.findByRole("button", { name: /^Decide / }, SLOW));
   const bar = screen.getByRole("group", { name: "Your decision" });
   expect(within(bar).getByRole("radio", { name: "Approve" })).toBeChecked();
   await waitFor(() => expect(within(bar).getByRole("button", { name: "Submit review" })).toBeEnabled(), { timeout: 2_000 });

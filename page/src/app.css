@@ -268,6 +268,15 @@ ul {
   white-space: nowrap;
 }
 
+/* Leave out, Edit, and Discard stay together at the end of the line; in a narrow column the group
+   wraps below the meta, and its buttons wrap among themselves rather than past the edge. */
+.w-thread-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-space-8);
+  min-inline-size: 0;
+}
+
 .w-thread-meta {
   color: var(--s-text-muted);
   font-size: var(--s-size-xs);
