@@ -143,7 +143,7 @@ describe("the page store", () => {
     flush();
     expect(store.state.listed).toBeNull();
     send({ type: "result", reply_to: lastCall("reviews"), json: { since: null, reviews: [] } });
-    await Promise.resolve();
+    for (let i = 0; i < 5; i++) await Promise.resolve();
     flush();
     expect(store.state.listed).toEqual({ since: null, reviews: [] });
   });

@@ -32,8 +32,9 @@ import {
 // change what status, reviews, and show-review print, after which it says which files changed;
 // given --item for several reviews, they act on each and print each one's result, as Whooper does.
 // It refuses an action the manifest does not declare, as Prompting Time does, answers a call past
-// Prompting Time's limits (MAX_CALL_ARGS, MAX_CALL_ARGS_LENGTH, MAX_CALLS_IN_FLIGHT) with Prompting
-// Time's error, recording it in `limited`, and opens a URL only
+// Prompting Time's limits (MAX_CALL_ARGS, MAX_CALL_ARGS_LENGTH, MAX_CALLS_IN_FLIGHT, which Prompting
+// Time since c64fd8c queues past instead) with Prompting Time's error, recording it in `limited`, and
+// opens a URL only
 // as Prompting Time would: https, of an origin the manifest's page.open_urls lists. It reaches no
 // Whooper, GitHub, or model.
 
@@ -310,8 +311,9 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
   const received: PageMessage[] = [];
   /** Why Prompting Time's limits refused each call that passed them, in order, which a test expects none of. */
   const limited: string[] = [];
-  /** How many of the page's calls run now, of MAX_CALLS_IN_FLIGHT. */
+  /** How many of the page's calls run now, of MAX_CALLS_IN_FLIGHT, and the most that ran at once. */
   let inFlight = 0;
+  let mostInFlight = 0;
   /** Every URL the host opened for the page, in order. */
   const opened: string[] = [];
 
@@ -783,6 +785,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         return;
       }
       inFlight += 1;
+      mostInFlight = Math.max(mostInFlight, inFlight);
       run(message.action, message.args)
         .then(
           (json) => post({ type: "result", reply_to: message.id, json }),
@@ -799,6 +802,38 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     changed: (files: string[] | null) => post({ type: "changed", files }),
     /** Switches light or dark, as Prompting Time does when the user switches it. */
     theme: (mode: "light" | "dark") => post({ type: "theme", mode }),
+    /** The most of the page's calls that ran at once so far. */
+    mostInFlight: () => mostInFlight,
+    /**
+     * Says files changed as Prompting Time's watch does while reviews of runs run in parallel: every
+     * 250 ms, `events` times, the files they wrote since the last, which are each one's transcript
+     * and output logs, a few files of the clones it sets up in head/ and base/, and every 4th time
+     * its run.json; every 10th event says null, as the watch does when more files changed than one
+     * event lists, such as a clone's thousands. Runs on setTimeout, so a test with fake timers
+     * advances it; resolves after the last event.
+     */
+    burst(runs: readonly string[], events = 40): Promise<void> {
+      return new Promise((done) => {
+        let sent = 0;
+        const tick = () => {
+          sent += 1;
+          const files = runs.flatMap((run) => [
+            `runs/${run}/transcript.jsonl`,
+            `runs/${run}/stdout.log`,
+            `runs/${run}/head/src/file${sent}.go`,
+            `runs/${run}/base/src/file${sent}.go`,
+            ...(sent % 4 === 0 ? [`runs/${run}/run.json`] : []),
+          ]);
+          post({ type: "changed", files: sent % 10 === 0 ? null : files });
+          if (sent < events) setTimeout(tick, 250);
+          else done();
+        };
+        setTimeout(tick, 250);
+      });
+    },
+    /** Runs one of the manifest's actions as Whooper from a terminal would, past the page, such as a
+     * skip, which then says which files changed. */
+    fromTerminal: (action: string, args: string[]) => run(action, args),
     /** Changes the run's drafts as whooper-draft from a terminal would, and says drafts.json changed. */
     changeFromElsewhere(runId: string, op: string, ...rest: string[]) {
       draft(runId, op, ...rest);

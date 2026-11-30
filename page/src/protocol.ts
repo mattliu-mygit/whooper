@@ -662,7 +662,9 @@ export function readHostMessage(data: unknown): HostMessage | null {
  * limits a page's call; the page splits a call on many reviews into calls within them. */
 export const MAX_CALL_ARGS = 64;
 export const MAX_CALL_ARGS_LENGTH = 64 * 1024;
-/** The most of a page's calls Prompting Time runs at once; a call past it gets an error at once. */
+/** The most of a page's calls Prompting Time runs at once. Before c64fd8c a call past it got an error
+ * at once; since then it waits its turn, up to 64 more. The fake host still refuses it, so a test
+ * catches a page that piles up calls; the page runs at most READS_AT_ONCE reads at once. */
 export const MAX_CALLS_IN_FLIGHT = 16;
 
 /** Why Prompting Time runs no call with args, naming the limit they pass, or null when they fit, in
