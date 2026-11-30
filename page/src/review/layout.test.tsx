@@ -102,6 +102,58 @@ describe("a comment beside the Ask panel", () => {
   });
 });
 
+// An answer's table in the Ask panel once squeezed its columns until "Line" read one letter a line and
+// 54 split in two, and a command in its code broke at "grep -": the UI's Markdown breaks words
+// anywhere, which lets each cell shrink below its longest word. jsdom measures nothing, so this checks
+// the rules: Markdown breaks a word only when it can't fit a line by itself, a table scrolls in its own
+// box, a header stays on one line, and code breaks at its spaces first.
+describe("Markdown's tables and code", () => {
+  it("keeps a table's words and headers whole, scrolling the table sideways, and breaks inline code at its spaces first", () => {
+    const answer = document.createElement("div");
+    answer.className = "ask-answer-text";
+    answer.innerHTML = `<div class="pt-markdown"><p>Run <code>grep -n "compatibility extends through"</code>.</p>
+      <div class="pt-markdown-table"><table><thead><tr><th>Line</th><th>What it does</th></tr></thead>
+      <tbody><tr><td>54</td><td>Keeps the old slug</td></tr></tbody></table></div></div>`;
+    document.body.append(answer);
+    try {
+      const markdown = answer.querySelector(".pt-markdown")!;
+      expect(getComputedStyle(markdown).getPropertyValue("overflow-wrap")).toBe("break-word");
+      const box = getComputedStyle(answer.querySelector(".pt-markdown-table")!);
+      expect(box.overflowX).toBe("auto");
+      expect(box.getPropertyValue("max-inline-size")).toBe("100%");
+      for (const cell of answer.querySelectorAll("th, td")) {
+        const style = getComputedStyle(cell);
+        expect(style.getPropertyValue("overflow-wrap"), cell.textContent!).toBe("break-word");
+        expect(style.wordBreak, cell.textContent!).toBe("normal");
+        expect(style.getPropertyValue("min-inline-size"), cell.textContent!).toMatch(/^[1-9][\d.]*px$/);
+      }
+      expect(getComputedStyle(answer.querySelector("th")!).whiteSpace).toBe("nowrap");
+      expect(getComputedStyle(answer.querySelector("td")!).whiteSpace).not.toBe("nowrap");
+      const code = getComputedStyle(answer.querySelector("p code")!);
+      expect(code.getPropertyValue("overflow-wrap")).toBe("break-word");
+      expect(code.wordBreak).toBe("normal");
+    } finally {
+      answer.remove();
+    }
+  });
+});
+
+// The before-and-after table once broke "Before" into letters in a narrow column beside a wide Ask
+// panel, its cells breaking anywhere.
+describe("the before-and-after table", () => {
+  it("keeps its words whole and scrolls sideways in its own box", async () => {
+    openReview(NAME_RUN);
+    await walkthrough();
+    const table = document.querySelector(".walk-before-after")!;
+    const box = getComputedStyle(table.parentElement!);
+    expect(table.parentElement).toHaveClass("walk-table-box");
+    expect(box.overflowX).toBe("auto");
+    for (const cell of table.querySelectorAll("th, td")) expect(getComputedStyle(cell).getPropertyValue("overflow-wrap"), cell.textContent!).toBe("break-word");
+    for (const header of table.querySelectorAll("thead th")) expect(getComputedStyle(header).whiteSpace).toBe("nowrap");
+    for (const code of table.querySelectorAll(".walk-code")) expect(getComputedStyle(code).getPropertyValue("overflow-wrap")).toBe("break-word");
+  }, 30_000);
+});
+
 // The folded Decide button once showed only "Decide…", smaller-looking than the header's buttons and
 // read as cut off. jsdom measures nothing, so this checks the rules: the header's button class with
 // no ellipsis, "Decide" kept whole, the counts free to wrap to a second line inside the button, the corner no wider than the column, and the column's end padded by the button's height.

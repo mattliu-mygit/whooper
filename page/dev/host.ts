@@ -8,7 +8,8 @@ import { longFlow, manyReviews, RETRY_RUN, retryOverview, stackedReviews } from 
 // ?reviews=many lists 92 invented reviews instead, to see the lists full; none of them opens, since the
 // fake host has records only for its own eight; ?reviews=stacks lists the same with two stacks among them. ?slow=request,round holds each named action's calls for a
 // minute, to see what the page says while a slow call runs, such as "Finding the stack…". ?flow=long gives
-// the retry review calls with long names and labels, to see each stay in its box.
+// the retry review calls with long names and labels, to see each stay in its box. ?answer=table answers
+// every question in the Ask panel with a table and inline code, to see that neither breaks its words.
 const frame = document.createElement("iframe");
 frame.title = "Whooper";
 frame.sandbox.add("allow-scripts");
@@ -16,12 +17,24 @@ frame.src = "/index.html";
 document.body.append(frame);
 
 const query = new URLSearchParams(location.search);
+const TABLE_ANSWER = [
+  "The compatibility note covers both call sites. Run `grep -n \"compatibility extends through\" internal/projects/slug.go` to see them, or open `internal/projects/very/long/path/to/the/compatibility/shim/slug_compat_test.go`.",
+  "",
+  "| Line | File | What it does | Checked |",
+  "| ---: | --- | --- | --- |",
+  "| 54 | `internal/projects/slug.go` | Keeps the old slug for projects created before the change, so their bucket names stay the same | Yes |",
+  "| 128 | `internal/projects/slug_test.go` | Covers a name with a trailing dash | No |",
+  "| 7 | `go.mod` | Pins golang.org/x/text | Yes |",
+  "",
+  "Nothing else reads `slugify` after this PR.",
+].join("\n");
 const host = createFakeHost((message) => frame.contentWindow?.postMessage(message, "*"), {
   confirmSubmit: (text) => window.confirm(text),
   openUrl: (url) => window.open(url, "_blank", "noopener"),
   openOnReady: query.get("route") ?? (query.has("review") ? `/reviews/${query.get("review")}` : "/"),
   shown: query.get("flow") === "long" ? { [RETRY_RUN]: { overview: { ...retryOverview(), flow: longFlow() } } } : undefined,
   status: query.get("reviews") === "many" ? manyReviews() : query.get("reviews") === "stacks" ? stackedReviews() : undefined,
+  answer: query.get("answer") === "table" ? () => TABLE_ANSWER : undefined,
   wait: (action) => ((query.get("slow") ?? "").split(",").includes(action) ? new Promise((resolve) => setTimeout(resolve, 60_000)) : undefined),
 });
 window.addEventListener("message", (event) => {

@@ -487,14 +487,16 @@ export function Walkthrough(props: Props) {
               <h3 id={`what-${runId}`}>What this PR does</h3>
               <p><Inline text={overview().summary} /></p>
               <Show when={overview().before_after.length > 0}>
-                <table class="walk-before-after">
-                  <thead><tr><th scope="col"><span class="pt-visually-hidden">What</span></th><th scope="col">Before</th><th scope="col">After</th></tr></thead>
-                  <tbody>
-                    <For each={overview().before_after}>
-                      {(row) => <tr><th scope="row">{row.label}</th><td><Inline text={row.before} /></td><td><Inline text={row.after} /></td></tr>}
-                    </For>
-                  </tbody>
-                </table>
+                <div class="walk-table-box">
+                  <table class="walk-before-after">
+                    <thead><tr><th scope="col"><span class="pt-visually-hidden">What</span></th><th scope="col">Before</th><th scope="col">After</th></tr></thead>
+                    <tbody>
+                      <For each={overview().before_after}>
+                        {(row) => <tr><th scope="row">{row.label}</th><td><Inline text={row.before} /></td><td><Inline text={row.after} /></td></tr>}
+                      </For>
+                    </tbody>
+                  </table>
+                </div>
               </Show>
               <Show when={examples()}>{(found) => <ExamplesLine examples={found()} onOpen={(button) => openView("inputs", button)} />}</Show>
             </section>

@@ -287,6 +287,41 @@ ul {
   overflow-wrap: anywhere;
 }
 
+/* Markdown, such as an answer in the Ask panel or a comment, breaks a word only when it can't fit on
+   a line by itself: a long path or URL still wraps in a narrow column, but a short token such as
+   grep -n stays whole. The UI's own anywhere also let a table squeeze its columns to one letter wide,
+   since anywhere lets every cell shrink below its longest word. */
+.pt-markdown {
+  overflow-wrap: break-word;
+}
+
+/* A table keeps each column at least its longest word and scrolls sideways in its own box when the
+   columns don't fit, instead of breaking words; a header, short as headers are, stays on one line. */
+.pt-markdown-table {
+  max-inline-size: 100%;
+  overflow-x: auto;
+}
+
+.pt-markdown :is(th, td) {
+  min-inline-size: 4ch;
+  word-break: normal;
+  overflow-wrap: break-word;
+  vertical-align: top;
+}
+
+.pt-markdown th {
+  white-space: nowrap;
+}
+
+/* Code in a line of prose breaks at its spaces first, and inside a word only when that word is longer
+   than the line. */
+.pt-markdown :not(pre) > code {
+  word-break: normal;
+  overflow-wrap: break-word;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
 .w-thread-body .pt-markdown > :first-child {
   margin-block-start: 0;
 }
