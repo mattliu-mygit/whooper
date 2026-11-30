@@ -68,7 +68,9 @@ pub fn read_valid_findings(run: &Path, command: &str) -> Result<Value> {
 /// The user's choices for a review run, from drafts.json: the review's event, APPROVE or COMMENT, its
 /// message, and per finding ID whether its comment is included and its edited text. Until the user
 /// changes anything, a run that run_concerns finds nothing against starts as an approval with every
-/// finding included, and any other as a comment with nothing included.
+/// finding on a line of the diff included, and any other as a comment with nothing included, so the
+/// user decides. A finding the drafts don't name is left out by default; the page says why: its line
+/// is outside the diff, where GitHub takes no comment, or the run is not safe to approve.
 pub fn read_drafts(run: &Path) -> Result<Value> {
     if let Some(drafts) = fsx::read_json(&run.join("drafts.json")) {
         return Ok(drafts);
@@ -77,10 +79,13 @@ pub fn read_drafts(run: &Path) -> Result<Value> {
     if !run_concerns(run, &result).is_empty() {
         return Ok(json!({"event": "COMMENT", "message": "", "findings": {}}));
     }
+    let files =
+        crate::diff::diff_files(&fsx::read_text(&run.join("diff.patch")).unwrap_or_default());
     let included: Object = result["findings"]
         .as_array()
         .into_iter()
         .flatten()
+        .filter(|f| crate::diff::finding_in_diff(&files, f))
         .map(|f| {
             (
                 f["id"].as_str().unwrap_or_default().to_string(),
@@ -439,14 +444,7 @@ fn review_to_submit(state: &Path, run: &Path) -> Result<ToSubmit> {
     let outside: Vec<&Value> = comments
         .iter()
         .map(|(f, _)| f)
-        .filter(|f| {
-            !crate::diff::in_diff(
-                &files,
-                f["path"].as_str().unwrap_or_default(),
-                f["side"].as_str().unwrap_or("RIGHT"),
-                f["line"].as_i64().unwrap_or(0),
-            )
-        })
+        .filter(|f| !crate::diff::finding_in_diff(&files, f))
         .collect();
     if !outside.is_empty() {
         let listed: String = outside

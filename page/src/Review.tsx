@@ -240,14 +240,12 @@ function DiffProblem(props: { problem: string; patch: string; reload?: boolean }
 function SubmitBar(props: { store: PageStore }) {
   const store = props.store;
   const decision = createDecision(store);
-  const { comments, event, busy, error } = decision;
+  const { event, busy, error } = decision;
   const locked = () => store.locked();
 
   return (
     <section class="w-submit" aria-label="Submit review">
-      <span>
-        {comments()} {comments() === 1 ? "comment" : "comments"}
-      </span>
+      <span>{decision.counts()}</span>
       <span class="w-radios" role="radiogroup" aria-label="Review">
         <label>
           <input type="radio" name="event" checked={event() === "COMMENT"} disabled={busy() || locked()} onChange={() => decision.choose("COMMENT")} />

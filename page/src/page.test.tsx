@@ -68,7 +68,7 @@ describe("Whooper's page with the fake host", () => {
     const nit = await thread("config_test.go:43");
     const bar = screen.getByRole("region", { name: "Submit review" });
     // A safe run starts as an approval with every nit included.
-    expect(within(bar).getByText("2 comments")).toBeInTheDocument();
+    expect(within(bar).getByText("2 included · 0 left out")).toBeInTheDocument();
     expect(within(bar).getByRole("radio", { name: "Approve" })).toBeChecked();
     expect(within(bar).getByRole("textbox", { name: "Review message" })).toHaveAttribute("placeholder", "Pre-approving to unblock");
 
@@ -79,7 +79,7 @@ describe("Whooper's page with the fake host", () => {
     expect(within(nit).getByText("depguard", { selector: "code" })).toBeInTheDocument();
 
     fireEvent.click(await enabled(() => within(nit).getByRole("button", { name: "Leave out" })));
-    await waitFor(() => expect(within(bar).getByText("1 comment")).toBeInTheDocument());
+    await waitFor(() => expect(within(bar).getByText("1 included · 1 left out")).toBeInTheDocument());
     expect(within(nit).getByText(/left out/)).toBeInTheDocument();
 
     fireEvent.click(within(bar).getByRole("radio", { name: "Comment" }));
@@ -116,7 +116,7 @@ describe("Whooper's page with the fake host", () => {
     expect(within(nit).queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
     await release();
     expect(await within(nit).findByText("Left out.")).toBeInTheDocument();
-    await waitFor(() => expect(within(bar).getByText("1 comment")).toBeInTheDocument());
+    await waitFor(() => expect(within(bar).getByText("1 included · 1 left out")).toBeInTheDocument());
     // The same button, so the keyboard's focus stays on it as the card folds.
     expect(within(nit).getByRole("button", { name: "Include" })).toBe(toggle);
 
@@ -124,7 +124,7 @@ describe("Whooper's page with the fake host", () => {
     expect(within(nit).getByRole("status")).toHaveTextContent("Including…");
     await release();
     expect(await within(nit).findByText("Included.")).toBeInTheDocument();
-    await waitFor(() => expect(within(bar).getByText("2 comments")).toBeInTheDocument());
+    await waitFor(() => expect(within(bar).getByText("2 included · 0 left out")).toBeInTheDocument());
     expect(nit).not.toHaveClass("w-thread-folded");
     expect(changes(host)).toEqual([
       [RUN, "leave-out", "2"],
@@ -162,7 +162,7 @@ describe("Whooper's page with the fake host", () => {
     expect(failed).toHaveTextContent("Failed: whooper-draft: the drafts are busy");
     expect(within(failed).getByText("Failed:")).toHaveClass("w-failed");
     await waitFor(() => expect(nit).toHaveTextContent("· included"));
-    expect(within(screen.getByRole("region", { name: "Submit review" })).getByText("2 comments")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Submit review" })).getByText("2 included · 0 left out")).toBeInTheDocument();
   }, 30_000);
 
   it("discards the user's own comment with whooper draft remove: the card goes, the Submit count drops, and the bar says so", async () => {
@@ -171,7 +171,7 @@ describe("Whooper's page with the fake host", () => {
     host.changeFromElsewhere(RUN, "add", "internal/cacheconfig/config_test.go", "RIGHT", "12", "Why a second bound?");
     const mine = await thread("config_test.go:12");
     const bar = screen.getByRole("region", { name: "Submit review" });
-    await waitFor(() => expect(within(bar).getByText("3 comments")).toBeInTheDocument());
+    await waitFor(() => expect(within(bar).getByText("3 included · 0 left out")).toBeInTheDocument());
     expect(mine).toHaveTextContent("You · draft comment · config_test.go:12 · included");
     expect(within(mine).queryByRole("button", { name: "Ask about this" })).not.toBeInTheDocument();
     // Whooper's findings have Leave out, not Discard.
@@ -181,7 +181,7 @@ describe("Whooper's page with the fake host", () => {
     // The click shows at once, before the host answers.
     expect(within(mine).getByRole("status")).toHaveTextContent("Discarding…");
     expect(await within(bar).findByRole("status")).toHaveTextContent("Discarded. Your draft comment on config_test.go:12 is out of the review.");
-    expect(within(bar).getByText("2 comments")).toBeInTheDocument();
+    expect(within(bar).getByText("2 included · 0 left out")).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Draft comment on config_test.go:12" })).not.toBeInTheDocument();
     expect(changes(host)).toEqual([[RUN, "remove", "you-1"]]);
   }, 30_000);
@@ -196,7 +196,7 @@ describe("Whooper's page with the fake host", () => {
     const mine = await thread("config_test.go:12");
     fireEvent.click(within(mine).getByRole("button", { name: "Discard" }));
     expect(await within(mine).findByRole("alert")).toHaveTextContent("Failed: whooper-draft: the drafts are busy");
-    expect(within(screen.getByRole("region", { name: "Submit review" })).getByText("3 comments")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Submit review" })).getByText("3 included · 0 left out")).toBeInTheDocument();
     expect(mine).toHaveTextContent("You · draft comment · config_test.go:12 · included");
   }, 30_000);
 
@@ -317,7 +317,13 @@ describe("Whooper's page with the fake host", () => {
     const host = renderWithFakeHost({ ...OPEN, confirmSubmit, shown: { [RUN]: { findings: moved } } });
     const outside = await thread("config_test.go:30");
     const bar = screen.getByRole("region", { name: "Submit review" });
-    fireEvent.click(within(bar).getByRole("button", { name: "Submit review" }));
+    // The approval the safe run starts as leaves it out, since GitHub would refuse it, and its card says why.
+    expect(outside).toHaveTextContent("Whooper's draft comment · nit · config_test.go:30 · left out: line isn't in the PR's diff");
+    expect(within(bar).getByText("1 included · 1 left out")).toBeInTheDocument();
+    // The user includes it anyway.
+    fireEvent.click(within(outside).getByRole("button", { name: "Include" }));
+    await waitFor(() => expect(within(bar).getByText("2 included · 0 left out")).toBeInTheDocument());
+    fireEvent.click(await enabled(() => within(bar).getByRole("button", { name: "Submit review" })));
     const why = "Some included comments sit on lines outside this PR's change. Leave them out or make the point in the review's message.";
     expect(await within(bar).findByText(why)).toBeInTheDocument();
     expect(within(bar).getByText("finding 2: The import test could be a depguard rule (internal/cacheconfig/config_test.go:30)")).toBeInTheDocument();
@@ -330,7 +336,7 @@ describe("Whooper's page with the fake host", () => {
 
     // Leaving the comment out lets the review post.
     fireEvent.click(await enabled(() => within(outside).getByRole("button", { name: "Leave out" })));
-    await waitFor(() => expect(within(bar).getByText("1 comment")).toBeInTheDocument());
+    await waitFor(() => expect(within(bar).getByText("1 included · 1 left out")).toBeInTheDocument());
     fireEvent.click(await enabled(() => within(bar).getByRole("button", { name: "Submit review" })));
     expect(await approved("example-org/widgets#101")).toBeInTheDocument();
     expect(screen.queryByText(why)).not.toBeInTheDocument();
@@ -345,7 +351,7 @@ describe("Whooper's page with the fake host", () => {
     const bar = await screen.findByRole("region", { name: "Submit review" }, SLOW);
     // The run has a question, so it is not safe to approve, and its drafts start as a comment with
     // nothing included: there is nothing to submit, and a message of blanks changes nothing.
-    expect(within(bar).getByText("0 comments")).toBeInTheDocument();
+    expect(within(bar).getByText("0 included · 2 left out")).toBeInTheDocument();
     expect(within(bar).getByRole("button", { name: "Submit review" })).toBeDisabled();
     const message = within(bar).getByRole("textbox", { name: "Review message" });
     fireEvent.input(message, { target: { value: "  " } });
@@ -378,7 +384,7 @@ describe("Whooper's page with the fake host", () => {
     // A change from a terminal, which the page reads as the drafts alone, and a switch to one column.
     host.changeFromElsewhere(RUN, "leave-out", "2");
     fireEvent.click(screen.getByRole("button", { name: "Unified" }));
-    await waitFor(() => expect(within(screen.getByRole("region", { name: "Submit review" })).getByText("1 comment")).toBeInTheDocument());
+    await waitFor(() => expect(within(screen.getByRole("region", { name: "Submit review" })).getByText("1 included · 1 left out")).toBeInTheDocument());
 
     const again = await thread("config_test.go:18");
     expect(again).toBe(first);
@@ -398,6 +404,39 @@ describe("Whooper's page with the fake host", () => {
     expect(await within(nit).findByText(/stands in for whooper-ask/)).toBeInTheDocument();
     expect(within(nit).getByText("Does TestValidate cover the same bound?")).toBeInTheDocument();
     expect(host.calls("ask")).toEqual([[RUN, "Does TestValidate cover the same bound?", "--finding", "1"]]);
+  }, 30_000);
+
+  it("enables a card's Ask as soon as its question isn't blank, while another Ask runs, and asks on ⌘↵", async () => {
+    let release = () => {};
+    const host = renderWithFakeHost({
+      ...OPEN,
+      wait: (action, args) => (action === "ask" && args[1] === "First?" ? new Promise<void>((resolve) => (release = resolve)) : undefined),
+    });
+    const first = await thread("config_test.go:18");
+    fireEvent.click(within(first).getByRole("button", { name: "Ask about this" }));
+    fireEvent.input(within(first).getByRole("textbox", { name: "Question about this finding" }), { target: { value: "First?" } });
+    fireEvent.click(within(first).getByRole("button", { name: "Ask" }));
+    expect(within(first).getByRole("button", { name: "Asking…" })).toBeDisabled();
+
+    // The first Ask still waits for Whooper's agent; the second card's Ask does not wait for it.
+    const second = await thread("config_test.go:43");
+    fireEvent.click(within(second).getByRole("button", { name: "Ask about this" }));
+    const box = within(second).getByRole("textbox", { name: "Question about this finding" });
+    expect(within(second).getByRole("button", { name: "Ask" })).toBeDisabled();
+    fireEvent.input(box, { target: { value: "   " } });
+    expect(within(second).getByRole("button", { name: "Ask" })).toBeDisabled();
+    fireEvent.input(box, { target: { value: "Is this true?" } });
+    expect(within(second).getByRole("button", { name: "Ask" })).toBeEnabled();
+    fireEvent.keyDown(box, { key: "Enter", metaKey: true });
+    expect(await within(second).findByText("Is this true?")).toHaveClass("w-answer-question");
+    expect(within(second).queryByRole("textbox", { name: "Question about this finding" })).not.toBeInTheDocument();
+
+    release();
+    expect(await within(first).findByText("First?")).toHaveClass("w-answer-question");
+    expect(host.calls("ask")).toEqual([
+      [RUN, "First?", "--finding", "1"],
+      [RUN, "Is this true?", "--finding", "2"],
+    ]);
   }, 30_000);
 
   it("skips and removes the review from its header, and undoes either", async () => {

@@ -40,6 +40,12 @@ fn bug() -> Value {
     finding_of("1", "caller_visible_bug")
 }
 
+/// finding as whooper-show prints it, which adds whether its line is in the diff.
+fn shown_finding(mut finding: Value, in_diff: bool) -> Value {
+    finding["in_diff"] = json!(in_diff);
+    finding
+}
+
 fn findings_json(verdict: &str, findings: Vec<Value>, skip_reason: &str) -> Value {
     json!({"status": if skip_reason.is_empty() { "reviewed" } else { "skipped" }, "skip_reason": skip_reason,
            "approval": {"verdict": verdict, "reason": "Ran the orders tests."}, "findings": findings})
@@ -906,12 +912,16 @@ fn status_and_show_call_a_review_safe_to_approve_only_once_it_is_reviewed() {
 fn show_prints_a_finished_review() {
     let r = Reviews::new();
     let run = r.run(HOUR, 12);
-    r.finish(&run, "look_first", vec![bug(), nit()], "");
+    // The nit sits on line 9 of README.md, which the diff leaves alone.
+    let mut far = nit();
+    far["line"] = json!(9);
+    r.finish(&run, "look_first", vec![bug(), far.clone()], "");
     let shown = r.shown(&run);
+    let findings = vec![shown_finding(bug(), true), shown_finding(far, false)];
     assert_eq!(
         shown,
         json!({"run_id": Reviews::name(&run), "run": read_json(&run.join("run.json")), "title": TITLE, "author": "alice",
-            "outcome": "reviewed", "findings": findings_json("look_first", vec![bug(), nit()], ""),
+            "outcome": "reviewed", "findings": findings_json("look_first", findings, ""),
             "safe_to_approve": false, "drafts": {"event": "COMMENT", "message": "", "findings": {}},
             "diff": DIFF, "failure": null, "failure_log": null, "asks": [], "submitted": null, "cause": null, "head_sha": "h1",
             "skipped_by_user": false, "removed_by_user": false, "overview": null, "commits_since_review": null,
@@ -968,7 +978,7 @@ fn show_prints_a_review_that_failed_stopped_early_or_still_runs() {
             &r.shown(&failed),
             &["outcome", "findings", "drafts", "failure"]
         ),
-        json!({"outcome": "failed", "findings": findings_json("look_first", vec![bug()], ""),
+        json!({"outcome": "failed", "findings": findings_json("look_first", vec![shown_finding(bug(), true)], ""),
                "drafts": {"event": "COMMENT", "message": "", "findings": {}}, "failure": reason})
     );
     let stopped = r.make_run(2 * HOUR, 13, false, "");

@@ -9,7 +9,7 @@ import { kindLabel, TITLE } from "./text";
  * Ask"), wherever the review draws it: under its line in the walkthrough's code and in the Diff, or in
  * a card for a line the diff doesn't show. Its buttons are Leave out, which dims it and folds it to
  * one line with Include to bring it back; Edit, whose editor saves on ⌘↵ and cancels on Esc; Ask
- * about this, for Whooper's findings; and Discard, for added ones, which deletes it from the drafts
+ * about this, for Whooper's findings, whose box asks on ⌘↵; and Discard, for added ones, which deletes it from the drafts
  * (whooper draft remove), so the card goes and the Submit and decision bars say "Discarded.". Each
  * change goes to the host as a whooper-draft request, the card's line says "Leaving out…" or
  * "Discarding…" until the host answers and then what it did or "Failed:" and why, and the drafts the
@@ -91,20 +91,40 @@ export function DraftThread(props: { store: PageStore; findingId: string }) {
     await change("Discarding…", async () => ({ text: await store.discard(props.findingId) }));
   }
 
-  async function ask() {
+  // Another Ask, in the Ask panel or another card, does not disable this one: whooper ask gives each
+  // its own number, so they run side by side.
+  const canAsk = () => !askBusy() && question().trim() !== "";
+  // Whether this card's Ask runs, read at once, since Solid applies setAskBusy only at its next flush
+  // and a second ⌘↵ can land before that.
+  let askRunning = false;
+
+  /** Asks text, the question box's, which ⌘↵ passes as typed, since the box's last input may not have
+   * reached question() yet. */
+  async function ask(text = question()) {
+    if (askRunning || !text.trim()) return;
+    askRunning = true;
     setAskBusy(true);
     try {
-      await store.ask(question(), props.findingId);
+      await store.ask(text, props.findingId);
       setAskError("");
       setQuestion("");
       setAsking(false);
     } catch (e) {
       setAskError((e as Error).message);
     } finally {
+      askRunning = false;
       setAskBusy(false);
     }
   }
 
+  /** Whether the comment goes out, and why one is left out that the user didn't leave out: Whooper
+   * can't post it, or leaves a run's comments out until the user picks (submit::read_drafts). */
+  const inclusion = () => {
+    if (included()) return "included";
+    if (finding()?.in_diff === false) return "left out: line isn't in the PR's diff";
+    if (choice() === undefined) return "left out by default: the review isn't safe to approve, so you pick";
+    return "left out";
+  };
   const place = () => `${finding()?.path.split("/").pop()}:${finding()?.line}`;
   const describedBy = () => (locked() ? lockedId : undefined);
 
@@ -123,7 +143,7 @@ export function DraftThread(props: { store: PageStore; findingId: string }) {
           >
             <div class="w-thread-head">
               <p class="w-thread-meta">
-                {meta()} · {place()} · {included() ? "included" : "left out"}
+                {meta()} · {place()} · {inclusion()}
               </p>
               <Show when={!included() && !editing()}>
                 <span class="w-thread-summary">{own() ? text() : f().title}</span>
@@ -208,15 +228,21 @@ export function DraftThread(props: { store: PageStore; findingId: string }) {
                   rows={2}
                   value={question()}
                   onInput={(e) => setQuestion(e.currentTarget.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+                      event.preventDefault();
+                      void ask(event.currentTarget.value);
+                    }
+                  }}
                 />
                 <div class="w-thread-actions">
-                  <Button variant="primary" disabled={askBusy() || store.held() || store.asking() || !question().trim()} onClick={ask}>
+                  <Button variant="primary" disabled={!canAsk()} onClick={() => void ask()}>
                     {askBusy() ? "Asking…" : "Ask"}
                   </Button>
                   <Button disabled={askBusy()} onClick={() => setAsking(false)}>
                     Cancel
                   </Button>
-                  <span class="w-hint">Whooper's agent answers from the review's record. Nothing posts.</span>
+                  <span class="w-hint">⌘↵ asks · Whooper's agent answers from the review's record. Nothing posts.</span>
                 </div>
                 <Show when={askError()}>
                   <p class="w-error" role="alert">

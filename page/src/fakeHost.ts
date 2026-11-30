@@ -125,10 +125,11 @@ function concerns(result: FindingsResult): string[] {
   return lines;
 }
 
-/** The drafts whooper-draft prints before any change (read_drafts in lib/whooper.py). */
+/** The drafts whooper-draft prints before any change (read_drafts in src/submit.rs): a safe run's
+ * leave out only the findings outside the diff. */
 function firstDrafts(result: FindingsResult): Drafts {
   if (concerns(result).length > 0) return { event: "COMMENT", message: "", findings: {} };
-  return { event: "APPROVE", message: "", findings: Object.fromEntries(result.findings.map((f) => [f.id, { included: true }])) };
+  return { event: "APPROVE", message: "", findings: Object.fromEntries(result.findings.filter((f) => f.in_diff).map((f) => [f.id, { included: true }])) };
 }
 
 interface SchemaNode {

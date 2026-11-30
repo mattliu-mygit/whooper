@@ -190,7 +190,7 @@ describe("selecting text in a review", () => {
     fireEvent.click(screen.getByRole("button", { name: "Diff" }));
     fireEvent.click(await screen.findByRole("button", { name: /create\.go/ }, SLOW));
     expect(await screen.findByText("You · draft comment · create.go:11 · included", {}, SLOW)).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "Submit review" })).toHaveTextContent("2 comments");
+    expect(screen.getByRole("region", { name: "Submit review" })).toHaveTextContent("2 included · 0 left out");
   }, 30_000);
 
   it("turns an answer into a draft comment from the ask on the asked line, or else adds it to the review's message under the vetted marker", async () => {

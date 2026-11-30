@@ -170,6 +170,17 @@ pub fn in_diff(files: &[FileDiff], path: &str, side: &str, line: i64) -> bool {
     })
 }
 
+/// Whether finding f of findings.json, or a comment the user added, sits on a line of the diff, from
+/// its path, side (RIGHT when it has none), and line: whether GitHub takes it as an inline comment.
+pub fn finding_in_diff(files: &[FileDiff], f: &Value) -> bool {
+    in_diff(
+        files,
+        f["path"].as_str().unwrap_or_default(),
+        f["side"].as_str().unwrap_or("RIGHT"),
+        f["line"].as_i64().unwrap_or(0),
+    )
+}
+
 /// Checks the overview a review run wrote against patch: it fits schemas/overview.json; each place's
 /// lines and each layer range lie inside one hunk of a file the patch changes; and each file the patch
 /// shows lines of is in exactly one layer.
