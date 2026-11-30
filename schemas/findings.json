@@ -4,7 +4,7 @@
   "additionalProperties": false,
   "properties": {
     "status": { "enum": ["reviewed", "skipped"] },
-    "skip_reason": { "type": "string", "description": "Why an untagged team ask was skipped; empty when reviewed." },
+    "skip_reason": { "type": "string", "description": "Why the run did not review the PR; empty when reviewed." },
     "approval": {
       "type": "object",
       "required": ["verdict", "reason"],

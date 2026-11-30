@@ -752,13 +752,6 @@ impl Review {
                 run.join("test_gaps.json").display()
             );
         }
-        let untagged = if str_of(&self.item, "source") == Some("slack_ask")
-            && self.item["slack"]["tagged_user"] == false
-        {
-            "\n- The work came from an untagged team ask: decide first whether the PR is small or mechanical."
-        } else {
-            ""
-        };
         // Review anyway: the user read why an earlier run skipped the PR and asked for the review.
         let forced = if self.item.get("force_full") == Some(&json!(true)) {
             "\n- The user asked for a full review of this PR at this head: review it fully whatever its size or where the work came from, and do not return status `skipped`."
@@ -766,7 +759,7 @@ impl Review {
             ""
         };
         let text = format!(
-            "{}\n## This run\n\n- Pull request: https://github.com/{repo}/pull/{pr}, base {base_ref}. Why it is {}'s work: {}{untagged}{forced}\n- Head: {head_sha}, checked out in {}, the working directory.\n- Merge base: {merge_base}, checked out in {}.\n- Run directory: {}. Write log.md and overview.json there.\n- github.json: {github}\n- Repository setup: {setup}{gaps}{stack}\n",
+            "{}\n## This run\n\n- Pull request: https://github.com/{repo}/pull/{pr}, base {base_ref}. Why it is {}'s work: {}{forced}\n- Head: {head_sha}, checked out in {}, the working directory.\n- Merge base: {merge_base}, checked out in {}.\n- Run directory: {}. Write log.md and overview.json there.\n- github.json: {github}\n- Repository setup: {setup}{gaps}{stack}\n",
             prompt::review(&self.whooper, &repo, &agent_name)?,
             self.whooper.login,
             str_of(&self.item, "reason").unwrap_or(""),

@@ -287,8 +287,8 @@ fn work_item(pr: &Value, source: &str, reason: &Value, slack: Value) -> Value {
 /// PR the user has not reviewed yet: a request by name for a PR the user already reviewed, or an ask
 /// about one, makes no item. github_prs come from the fetch's search, slack_prs are the PRs the asks
 /// link, and now dates the window in which an untagged team ask leaves a PR to whoever else reviewed it.
-/// When sources overlap, a tagged ask wins because it carries the post, then a request by name, which
-/// lets the review run skip a large PR, then an untagged ask.
+/// When sources overlap, a tagged ask wins because it carries the post, then a request by name, then an
+/// untagged ask.
 pub fn poll_items(
     login: &str,
     github_prs: &[Value],
@@ -1114,7 +1114,6 @@ mod tests {
 
     #[test]
     fn a_request_by_name_wins_over_an_untagged_ask() {
-        // An untagged ask lets the review run skip a PR that is not small. A request by name does not.
         let items = poll_items(
             LOGIN,
             &[requested_pr()],
