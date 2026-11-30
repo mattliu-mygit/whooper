@@ -81,8 +81,13 @@ describe("a comment beside the Ask panel", () => {
       }, SLOW);
       expect(getComputedStyle(body.closest(".w-thread")!).gridTemplateColumns, view).toBe("minmax(0, 1fr)");
       expect(getComputedStyle(body).getPropertyValue("overflow-wrap"), view).toBe("anywhere");
-      // Leave out wraps below the comment's meta rather than past a narrow column's edge.
-      expect(getComputedStyle(body.closest(".w-thread")!.querySelector(".w-thread-head")!).flexWrap, view).toBe("wrap");
+      // Leave out and Edit wrap below the comment's meta, and among themselves, rather than past a narrow column's edge.
+      const head = body.closest(".w-thread")!.querySelector(".w-thread-head")!;
+      expect(getComputedStyle(head).flexWrap, view).toBe("wrap");
+      const buttons = head.querySelector(".w-thread-buttons")!;
+      expect([...buttons.querySelectorAll("button")].map((button) => button.textContent), view).toEqual(["Leave out", "Edit"]);
+      expect(getComputedStyle(buttons).flexWrap, view).toBe("wrap");
+      expect(getComputedStyle(buttons).getPropertyValue("min-inline-size"), view).toBe("0px");
     }
   }, 30_000);
 
@@ -95,6 +100,55 @@ describe("a comment beside the Ask panel", () => {
       element.remove();
     }
   });
+});
+
+// The folded Decide button once showed only "Decide…", smaller-looking than the header's buttons and
+// read as cut off. jsdom measures nothing, so this checks the rules: the header's button class with
+// no ellipsis, "Decide" kept whole, the counts free to wrap to a second line inside the button, the corner no wider than the column, and the column's end padded by the button's height.
+describe("the folded Decide button", () => {
+  const original = globalThis.ResizeObserver;
+  let observed: Array<{ callback: () => void; element: Element }> = [];
+  beforeEach(() => {
+    observed = [];
+    globalThis.ResizeObserver = class {
+      #callback: () => void;
+      constructor(callback: () => void) {
+        this.#callback = callback;
+      }
+      observe(element: Element) {
+        observed.push({ callback: this.#callback, element });
+      }
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+  });
+  afterEach(() => {
+    globalThis.ResizeObserver = original;
+  });
+
+  it("shows Decide and the counts in full, wrapping the counts rather than clipping them, and pads the column by its height", async () => {
+    openReview(RETRY_RUN);
+    await walkthrough();
+    const button = await screen.findByRole("button", { name: "Decide 1 included · 0 left out" }, SLOW);
+    expect(button).toHaveClass("pt-button");
+    expect(button).not.toHaveTextContent("…");
+    const style = getComputedStyle(button);
+    expect(style.whiteSpace).toBe("normal");
+    expect(style.flexWrap).toBe("wrap");
+    expect(style.textOverflow).not.toBe("ellipsis");
+    expect(style.overflow).not.toBe("hidden");
+    expect(style.getPropertyValue("max-inline-size")).toBe("100%");
+    expect(getComputedStyle(button.querySelector(".decide-open-label")!).whiteSpace).toBe("nowrap");
+    const corner = button.closest(".decide-corner")!;
+    expect(getComputedStyle(corner).flexWrap).toBe("wrap");
+    expect(getComputedStyle(corner).getPropertyValue("max-inline-size")).toBe("calc(100% - var(--s-space-48))");
+
+    const main = corner.parentElement as HTMLElement;
+    Object.defineProperty(corner, "offsetHeight", { configurable: true, value: 52 });
+    for (const { callback, element } of observed) if (element === corner) callback();
+    expect(main.style.getPropertyValue("--decide-corner-size")).toBe("52px");
+    expect(getComputedStyle(document.querySelector(".walk-column")!).getPropertyValue("padding-block-end")).toContain("var(--decide-corner-size, 0px)");
+  }, 30_000);
 });
 
 // With the Ask panel open in a small window, the walkthrough's navigator, or the Diff view's list of

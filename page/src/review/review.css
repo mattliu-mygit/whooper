@@ -374,6 +374,8 @@
   inline-size: min(100%, 72rem);
   margin-inline: auto;
   padding: var(--s-space-16) var(--s-space-24) 6rem;
+  /* Room at the end to scroll clear of the folded Decide button, which sets its height here. */
+  padding-block-end: max(6rem, calc(var(--decide-corner-size, 0px) + var(--s-space-32)));
 }
 
 .walk-prose {
@@ -877,8 +879,30 @@ body.review-dimming .w-review-header {
   inset-block-end: var(--s-space-16);
   inset-inline-end: var(--s-space-24);
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
   gap: var(--s-space-8);
+  max-inline-size: calc(100% - var(--s-space-48));
+}
+
+/* The header's button size and font: in a narrow column the counts wrap to a second line inside the
+   button, and in a narrower one between their words, instead of ending in "…". */
+.decide-open.pt-button {
+  flex-wrap: wrap;
+  column-gap: var(--s-space-8);
+  row-gap: 0;
+  max-inline-size: 100%;
+  white-space: normal;
+  text-align: center;
+}
+
+.decide-open-label {
+  white-space: nowrap;
+}
+
+.decide-open-counts {
+  font-weight: var(--s-weight-normal);
 }
 
 .decide-bar {

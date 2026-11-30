@@ -7,9 +7,9 @@ import { kindLabel, TITLE } from "./text";
 /**
  * One draft comment, Whooper's finding or one added, the user's own ("You") or an Ask answer ("From
  * Ask"), wherever the review draws it: under its line in the walkthrough's code and in the Diff, or in
- * a card for a line the diff doesn't show. Its buttons are Leave out, which dims it and folds it to
- * one line with Include to bring it back; Edit, whose editor saves on ⌘↵ and cancels on Esc; and
- * Discard, for added ones, which deletes it from the drafts (whooper draft remove), so the card goes and the Submit and decision bars say "Discarded.". Each
+ * a card for a line the diff doesn't show. Its buttons, in its header beside the meta, are Leave out,
+ * which dims it and folds it to one line with Include to bring it back; Edit, whose editor opens under
+ * the meta and saves on ⌘↵ and cancels on Esc; and Discard, for added ones, which deletes it from the drafts (whooper draft remove), so the card goes and the Submit and decision bars say "Discarded.". Each
  * change goes to the host as a whooper-draft request, the card's line says "Leaving out…" or
  * "Discarding…" until the host answers and then what it did or "Failed:" and why, and the drafts the
  * host answers with are what every card and the Submit count show. While the review takes no more
@@ -119,11 +119,24 @@ export function DraftThread(props: { store: PageStore; findingId: string }) {
               <Show when={!included() && !editing()}>
                 <span class="w-thread-summary">{own() ? text() : f().title}</span>
               </Show>
-              {/* One button for both, so the focus stays on it as the card folds and unfolds. */}
+              {/* Leave out, Edit, and Discard in that order; one button for Leave out and Include, so the
+                  focus stays on it as the card folds and unfolds. */}
               <Show when={!editing()}>
-                <Button disabled={changeOff()} aria-describedby={describedBy()} onClick={() => include(!included())}>
-                  {included() ? "Leave out" : "Include"}
-                </Button>
+                <div class="w-thread-buttons">
+                  <Button disabled={changeOff()} aria-describedby={describedBy()} onClick={() => include(!included())}>
+                    {included() ? "Leave out" : "Include"}
+                  </Button>
+                  <Show when={included()}>
+                    <Button ref={(element: HTMLButtonElement) => (editButton = element)} disabled={changeOff()} aria-describedby={describedBy()} onClick={edit}>
+                      Edit
+                    </Button>
+                  </Show>
+                  <Show when={own()}>
+                    <Button disabled={changeOff()} aria-describedby={describedBy()} onClick={discard}>
+                      Discard
+                    </Button>
+                  </Show>
+                </div>
               </Show>
             </div>
             <Show when={editing()}>
@@ -152,38 +165,24 @@ export function DraftThread(props: { store: PageStore; findingId: string }) {
                 <Markdown content={text()} />
               </div>
             </Show>
-            <div class="w-thread-actions">
-              <Show
-                when={editing()}
-                fallback={
-                  <>
-                    <Show when={included()}>
-                      <Button ref={(element: HTMLButtonElement) => (editButton = element)} disabled={changeOff()} aria-describedby={describedBy()} onClick={edit}>
-                        Edit
-                      </Button>
-                    </Show>
-                    <Show when={own()}>
-                      <Button disabled={changeOff()} aria-describedby={describedBy()} onClick={discard}>
-                        Discard
-                      </Button>
-                    </Show>
-                  </>
-                }
-              >
-                <Button variant="primary" disabled={busy()} onClick={save}>
-                  {busy() ? "Saving…" : "Save"}
-                </Button>
-                <Button disabled={busy()} onClick={stopEditing}>
-                  Cancel
-                </Button>
-                <span class="w-hint">⌘↵ saves · Esc cancels</span>
-              </Show>
-              <Show when={locked()}>
-                <span id={lockedId} class="w-hint">
-                  {lockedWhy()}
-                </span>
-              </Show>
-            </div>
+            <Show when={editing() || locked()}>
+              <div class="w-thread-actions">
+                <Show when={editing()}>
+                  <Button variant="primary" disabled={busy()} onClick={save}>
+                    {busy() ? "Saving…" : "Save"}
+                  </Button>
+                  <Button disabled={busy()} onClick={stopEditing}>
+                    Cancel
+                  </Button>
+                  <span class="w-hint">⌘↵ saves · Esc cancels</span>
+                </Show>
+                <Show when={locked()}>
+                  <span id={lockedId} class="w-hint">
+                    {lockedWhy()}
+                  </span>
+                </Show>
+              </div>
+            </Show>
             <FeedbackLine feedback={feedback} held />
           </section>
         );

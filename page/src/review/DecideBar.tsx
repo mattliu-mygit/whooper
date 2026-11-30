@@ -1,4 +1,4 @@
-import { createUniqueId, Show } from "solid-js";
+import { createUniqueId, onSettled, Show } from "solid-js";
 import { Button, Textarea } from "@prompting-time/ui";
 import { createDecision, SubmitRefusal } from "../decision";
 import { draftFindings, type PageStore } from "../store";
@@ -8,8 +8,9 @@ import { plural } from "../text";
  * The review's decision in the walkthrough: Comment or Approve, which whooper-draft saves at once, the
  * review's message, which it saves when the box loses focus, and Submit review, which Prompting Time
  * confirms first, as the diff's submit bar does; a refusal shows why, and one that a flag lets through
- * offers that flag's button. It waits as one Decide… button in the corner until you click it or reach
- * the end of the walkthrough. Either way it says what the last Discard did, since that card is gone.
+ * offers that flag's button. It waits as one button in the corner, "Decide" with the drafts' counts,
+ * until you click it or reach the end of the walkthrough. Either way it says what the last Discard
+ * did, since that card is gone.
  */
 export function DecideBar(props: { store: PageStore; open: boolean; onOpen(): void; onEditDrafts(): void }) {
   const store = props.store;
@@ -23,25 +24,15 @@ export function DecideBar(props: { store: PageStore; open: boolean; onOpen(): vo
     <Show
       when={props.open}
       fallback={
-        <div class="decide-corner">
-          <Show when={store.state.discarded}>
-            {(text) => (
-              <span class="w-hint" role="status">
-                {text()}
-              </span>
-            )}
-          </Show>
-          <Button
-            variant="primary"
-            onClick={() => {
-              props.onOpen();
-              // The choice takes the focus once the bar shows, so the keyboard carries on there.
-              requestAnimationFrame(() => bar?.querySelector<HTMLInputElement>("input:checked")?.focus());
-            }}
-          >
-            Decide…
-          </Button>
-        </div>
+        <DecideCorner
+          store={store}
+          counts={decision.counts()}
+          onOpen={() => {
+            props.onOpen();
+            // The choice takes the focus once the bar shows, so the keyboard carries on there.
+            requestAnimationFrame(() => bar?.querySelector<HTMLInputElement>("input:checked")?.focus());
+          }}
+        />
       }
     >
       <div class="decide-bar" role="group" aria-label="Your decision" ref={(element: HTMLDivElement) => (bar = element)}>
@@ -96,5 +87,39 @@ export function DecideBar(props: { store: PageStore; open: boolean; onOpen(): vo
         </Button>
       </div>
     </Show>
+  );
+}
+
+/**
+ * The folded decision: a button as tall as the header's, "Decide" and the counts, which wrap to a
+ * second line in a narrow column rather than end in "…". It floats over the walkthrough's corner, so it
+ * sets --decide-corner-size on the walkthrough's main part to its height, which the column adds to
+ * its bottom padding, so the column's end scrolls clear of it.
+ */
+function DecideCorner(props: { store: PageStore; counts: string; onOpen(): void }) {
+  let corner: HTMLDivElement | undefined;
+  onSettled(() => {
+    const main = corner?.parentElement;
+    if (!corner || !main) return;
+    const observer = new ResizeObserver(() => main.style.setProperty("--decide-corner-size", `${corner!.offsetHeight}px`));
+    observer.observe(corner);
+    return () => {
+      observer.disconnect();
+      main.style.removeProperty("--decide-corner-size");
+    };
+  });
+  return (
+    <div class="decide-corner" ref={(element: HTMLDivElement) => (corner = element)}>
+      <Show when={props.store.state.discarded}>
+        {(text) => (
+          <span class="w-hint" role="status">
+            {text()}
+          </span>
+        )}
+      </Show>
+      <Button variant="primary" class="decide-open" onClick={() => props.onOpen()}>
+        <span class="decide-open-label">Decide</span> <span class="decide-open-counts">{props.counts}</span>
+      </Button>
+    </div>
   );
 }

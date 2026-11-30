@@ -8,6 +8,8 @@ const RUN = RETRY_RUN;
 const placeCard = () => document.querySelector<HTMLElement>(".place-card");
 /** A draft comment's card, under its line in the walkthrough's code or the Diff. */
 const draftCard = (place: string) => screen.findByRole("region", { name: `Draft comment on ${place}` }, SLOW);
+/** The buttons in a draft comment card's header row, in order. */
+const headButtons = (card: HTMLElement) => [...card.querySelectorAll(".w-thread-head button")].map((button) => button.textContent);
 /** The retry review's findings with `kind` for its one finding, which `where` may move. */
 const findingsOf = (
   kind: Finding["kind"],
@@ -186,6 +188,9 @@ describe("a review's walkthrough", () => {
     expect(card).toHaveTextContent("Whooper's draft comment · nit · retry.rs:7 · included");
     for (const name of ["Leave out", "Edit"]) expect(within(card).getByRole("button", { name })).toBeEnabled();
     expect(within(card).queryByRole("button", { name: "Discard" })).not.toBeInTheDocument();
+    // Edit sits beside Leave out in the header, not under the comment.
+    expect(headButtons(card)).toEqual(["Leave out", "Edit"]);
+    expect(within(card).getAllByRole("button").map((button) => button.textContent)).toEqual(["Leave out", "Edit"]);
   }, 30_000);
 
   it("leaves Whooper's draft comment out from its card and includes it again, which the decision bar and the Diff show", async () => {
@@ -202,7 +207,9 @@ describe("a review's walkthrough", () => {
     expect(card).toHaveClass("w-thread-folded");
     await release();
     expect(await within(card).findByText("Left out.")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Decide…" }));
+    // Folded, the card offers Include alone: Edit returns with the comment.
+    expect(headButtons(card)).toEqual(["Include"]);
+    fireEvent.click(screen.getByRole("button", { name: /^Decide / }));
     await waitFor(() => expect(screen.getByRole("group", { name: "Your decision" })).toHaveTextContent("1 draft comment: 0 included · 1 left out"));
 
     fireEvent.click(screen.getByRole("button", { name: "Diff" }));
@@ -268,13 +275,16 @@ describe("a review's walkthrough", () => {
     host.changeFromElsewhere(RUN, "add", "src/retry.rs", "RIGHT", "3", "Why three attempts?");
     const mine = await draftCard("retry.rs:3");
     expect(mine).toHaveTextContent("You · draft comment · retry.rs:3 · included");
+    // In the header, in keyboard order: Leave out, Edit, Discard.
+    expect(headButtons(mine)).toEqual(["Leave out", "Edit", "Discard"]);
+    expect(within(mine).getAllByRole("button").map((button) => button.textContent)).toEqual(["Leave out", "Edit", "Discard"]);
     fireEvent.click(within(mine).getByRole("button", { name: "Discard" }));
     expect(within(mine).getByRole("status")).toHaveTextContent("Discarding…");
-    // The card is gone, so the corner by Decide… says what happened.
+    // The card is gone, so the corner by Decide says what happened.
     expect(await screen.findByText("Discarded. Your draft comment on retry.rs:3 is out of the review.")).toHaveAttribute("role", "status");
     expect(screen.queryByRole("region", { name: "Draft comment on retry.rs:3" })).not.toBeInTheDocument();
     expect(host.calls("draft").filter((args) => args.length > 1).at(-1)).toEqual([RUN, "remove", "you-1"]);
-    fireEvent.click(screen.getByRole("button", { name: "Decide…" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Decide / }));
     await waitFor(() => expect(screen.getByRole("group", { name: "Your decision" })).toHaveTextContent("1 draft comment: 1 included · 0 left out"));
 
     fireEvent.click(screen.getByRole("button", { name: "Diff" }));
@@ -318,12 +328,13 @@ describe("a review's walkthrough", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: /^Views · 1 off/ })).toBeInTheDocument(), SLOW);
   }, 30_000);
 
-  it("waits as Decide… until clicked, then submits through the host, which confirms first", async () => {
+  it("waits as Decide until clicked, then submits through the host, which confirms first", async () => {
     const confirmSubmit = vi.fn().mockResolvedValue(true);
     const host = renderReview({}, { confirmSubmit });
     await walkthrough();
     expect(screen.queryByRole("group", { name: "Your decision" })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Decide…" }));
+    // The folded decision says Decide with the drafts' counts, and no "…".
+    fireEvent.click(screen.getByRole("button", { name: "Decide 1 included · 0 left out" }));
     const bar = screen.getByRole("group", { name: "Your decision" });
     expect(bar).toHaveTextContent("1 draft comment: 1 included · 0 left out");
     expect(within(bar).getByRole("radio", { name: "Approve" })).toBeChecked();
@@ -336,7 +347,7 @@ describe("a review's walkthrough", () => {
     // Opened again, it offers no decision, and the card's changes are disabled, and it says why.
     host.open(`/reviews/${RUN}`);
     await walkthrough();
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Decide…" })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole("button", { name: /^Decide / })).not.toBeInTheDocument());
     await waitFor(async () => expect(within(await draftCard("retry.rs:7")).getByRole("button", { name: "Leave out" })).toBeDisabled());
     const card = await draftCard("retry.rs:7");
     expect(within(card).getByRole("button", { name: "Edit" })).toHaveAccessibleDescription("The review was submitted, so its drafts no longer change.");
@@ -346,7 +357,7 @@ describe("a review's walkthrough", () => {
     const confirmSubmit = vi.fn().mockResolvedValue(true);
     const host = renderReview({ findings: findingsOf("question") }, { confirmSubmit });
     await walkthrough();
-    fireEvent.click(screen.getByRole("button", { name: "Decide…" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Decide / }));
     const bar = screen.getByRole("group", { name: "Your decision" });
     // A run not safe to approve starts as a comment with its comment included.
     expect(bar).toHaveTextContent("1 draft comment: 1 included · 0 left out");
@@ -367,7 +378,7 @@ describe("a review's walkthrough", () => {
     const confirmSubmit = vi.fn().mockResolvedValue(true);
     const host = renderReview({ findings: { ...findingsOf("nit"), findings: [] } }, { confirmSubmit });
     await walkthrough();
-    fireEvent.click(screen.getByRole("button", { name: "Decide…" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Decide / }));
     const bar = screen.getByRole("group", { name: "Your decision" });
     // A safe run without findings starts as an approval with no comments, and the message box empty.
     expect(bar).toHaveTextContent("0 draft comments: 0 included · 0 left out");
@@ -388,7 +399,7 @@ describe("a review's walkthrough", () => {
     const confirmSubmit = vi.fn().mockResolvedValue(true);
     const host = renderReview({ findings: findingsOf("question") }, { confirmSubmit });
     await walkthrough();
-    fireEvent.click(screen.getByRole("button", { name: "Decide…" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Decide / }));
     const bar = screen.getByRole("group", { name: "Your decision" });
     // A run not safe to approve starts as a comment with its comment included; left out, there is
     // nothing to submit.
@@ -420,7 +431,7 @@ describe("a review's walkthrough", () => {
     // A nit on a line of src/client.rs the PR leaves alone, which the review run marked outside the diff.
     const host = renderReview({ findings: findingsOf("nit", "approve_once_ci_passes", { path: "src/client.rs", line: 9, in_diff: false }) }, { confirmSubmit });
     await walkthrough();
-    fireEvent.click(screen.getByRole("button", { name: "Decide…" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Decide / }));
     const bar = screen.getByRole("group", { name: "Your decision" });
     // The approval the safe run starts as leaves it out, since GitHub would refuse it; a terminal includes it.
     expect(bar).toHaveTextContent("1 draft comment: 0 included · 1 left out");
@@ -441,7 +452,7 @@ describe("a review's walkthrough", () => {
     // A question, which makes the run not safe to approve, on a line of src/client.rs the PR leaves alone.
     renderReview({ findings: findingsOf("question", "approve_once_ci_passes", { path: "src/client.rs", line: 9, in_diff: false }) });
     await walkthrough();
-    fireEvent.click(screen.getByRole("button", { name: "Decide…" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Decide / }));
     const bar = screen.getByRole("group", { name: "Your decision" });
     expect(bar).toHaveTextContent("1 draft comment: 0 included · 1 left out");
     expect(within(bar).getByRole("radio", { name: "Comment" })).toBeChecked();
