@@ -8,6 +8,8 @@
 //! - A poll's prompt holds the ask channel's posts, so the run gets no tools: Slack text it reads cannot
 //!   make it do anything.
 //! - An ask may only read files, the review's record among them, and writes nothing but its answer.
+//! - A request's resolution may only run gh pr list, gh pr view, and gh search prs, which read GitHub
+//!   with the user's login, and writes nothing but its answer.
 //!
 //! Each CLI runs in a session of its own (proc::spawn), so a time limit or a stop ends it with
 //! everything it started. Devin Desktop sets ACP_BACKEND and WINDSURF_EXT_HOST_PID in its shells; the
@@ -28,6 +30,8 @@ use crate::proc::{self, Ended};
 
 /// The Slack tools of Claude's Slack connector that write, which every run is denied.
 const CLAUDE_SLACK_WRITES: &str = "mcp__claude_ai_Slack__slack_add_reaction mcp__claude_ai_Slack__slack_create_canvas mcp__claude_ai_Slack__slack_update_canvas mcp__claude_ai_Slack__slack_schedule_message mcp__claude_ai_Slack__slack_send_message_draft";
+/// The gh commands a request's resolution may run, each of which only reads.
+const GH_READS: [&str; 3] = ["gh pr list", "gh pr view", "gh search prs"];
 /// Every tool of the two Slack servers Devin can load.
 const DEVIN_SLACK: [&str; 2] = ["mcp__slack-remote__*", "mcp__slack__*"];
 
@@ -37,6 +41,13 @@ pub enum Job<'a> {
     Review { prompt: &'a Path, run: &'a Path },
     /// A poll's judgment: the prompt file, the answer file, and the prefix of its record files.
     Poll {
+        prompt: &'a Path,
+        answer: &'a Path,
+        prefix: &'a Path,
+    },
+    /// A request's resolution: which PRs a description names, read with gh's read-only PR commands:
+    /// the prompt file, the answer file, and the prefix of its record files.
+    Resolve {
         prompt: &'a Path,
         answer: &'a Path,
         prefix: &'a Path,
@@ -245,6 +256,65 @@ pub fn run(
                 .stdout(file(&with_suffix(prefix, ".transcript.jsonl"))?)
                 .stderr(file(&with_suffix(prefix, ".stderr.log"))?);
         }
+        ("claude", Job::Resolve { prompt, prefix, .. }) => {
+            // An empty folder, no MCP servers, and only the shell, which dontAsk limits to the gh commands
+            // allowed by name, which only read.
+            let folder = work.insert(tempfile::tempdir()?).path();
+            command = Command::new("claude");
+            command
+                .current_dir(folder)
+                .env("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1")
+                .arg("-p")
+                .arg(fs::read_to_string(prompt)?)
+                .args([
+                    "--model",
+                    &whooper.agent_required("claude", "review_model")?,
+                ])
+                .args(["--strict-mcp-config", "--tools", "Bash", "--allowedTools"])
+                .args(GH_READS.map(|c| format!("Bash({c}:*)")))
+                .args([
+                    "--permission-mode",
+                    "dontAsk",
+                    "--disallowedTools",
+                    CLAUDE_SLACK_WRITES,
+                    "--no-session-persistence",
+                    "--output-format",
+                    "stream-json",
+                    "--verbose",
+                ])
+                .stdout(file(&with_suffix(prefix, ".transcript.jsonl"))?)
+                .stderr(file(&with_suffix(prefix, ".stderr.log"))?);
+        }
+        ("devin", Job::Resolve { prompt, prefix, .. }) => {
+            // None of the user's allow rules, only gh's read-only PR commands, and every Slack tool denied;
+            // anything else needs an approval nobody gives.
+            let config = with_suffix(prefix, ".devin-config.json");
+            let mut settings = devin_config(true, &DEVIN_SLACK);
+            settings["permissions"]["allow"] = json!(GH_READS.map(|c| format!("Exec({c})")));
+            fsx::write_file(&config, &fsx::pretty(&settings), false)?;
+            let text = format!(
+                "{}\nWrite your answer to answer.md in the working directory with your file-writing tool. Write no other file.\n",
+                fs::read_to_string(prompt)?
+            );
+            let folder = work.insert(tempfile::tempdir()?).path();
+            fs::write(folder.join("prompt.md"), text)?;
+            command = devin_command();
+            command
+                .current_dir(folder)
+                .args(["-p", "--prompt-file", "prompt.md", "--config"])
+                .arg(&config)
+                .args(["--model", &whooper.agent_required("devin", "review_model")?])
+                .args([
+                    "--permission-mode",
+                    "accept-edits",
+                    "--respect-workspace-trust",
+                    "false",
+                    "--export",
+                ])
+                .arg(with_suffix(prefix, ".transcript.json"))
+                .stdout(Stdio::null())
+                .stderr(file(&with_suffix(prefix, ".stderr.log"))?);
+        }
         ("devin", Job::Review { prompt, run }) => {
             // Deny rules hold in dangerous mode, which approves every other call. The config goes in the
             // run directory because the CLI rewrites the file it is given.
@@ -390,7 +460,8 @@ pub fn run(
             }
             answer_or(!outputs.is_empty())
         }
-        ("claude", Job::Ask { answer, prefix, .. }) => {
+        ("claude", Job::Ask { answer, prefix, .. })
+        | ("claude", Job::Resolve { answer, prefix, .. }) => {
             let lines = stream(&with_suffix(prefix, ".transcript.jsonl"));
             let outputs: Vec<String> = successes(&lines)
                 .filter_map(|l| l["result"].as_str().map(|r| r.to_string() + "\n"))
@@ -424,7 +495,8 @@ pub fn run(
             Ok(Ended::Exited(status))
         }
         ("devin", Job::Poll { answer, prefix, .. })
-        | ("devin", Job::Ask { answer, prefix, .. }) => {
+        | ("devin", Job::Ask { answer, prefix, .. })
+        | ("devin", Job::Resolve { answer, prefix, .. }) => {
             devin_rm(&with_suffix(prefix, ".transcript.json"));
             if status != 0 {
                 return Ok(Ended::Exited(status));

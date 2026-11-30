@@ -1,0 +1,881 @@
+//! whooper request: finds the pull requests a request names, such as PR links, `owner/repo#123`, `#123`,
+//! or a description the review agent resolves, adds the rest of each one's stack, and with --queue puts
+//! the chosen ones on the recheck list for the next round, each with its place in its stack.
+//!
+//! A stack is a chain of open pull requests in one repo where each one's base branch is the head branch
+//! of the one below it, down to a PR whose base is the trunk. A PR body that lists its stack, as ghstack
+//! writes ("Stack from ghstack" and a list of #numbers, the top first), links its PRs too when no base
+//! branch does. Whooper reads GitHub with the user's gh login, a few batched GraphQL reads, and posts
+//! nothing.
+
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+use regex::Regex;
+use serde_json::{Value, json};
+
+use crate::config::{AGENTS, Whooper, table};
+use crate::fsx::{self, Exit, Object, Result, read_object, str_of};
+use crate::proc::{self, Ended};
+use crate::status::SKIPPED_BY_USER;
+use crate::work::{list_again, newest_run, record_path, write_record};
+
+/// A gh call that takes longer is stopped, as a sync's is.
+const GH_SECONDS: u64 = 60;
+/// The most PRs one request reads, so a branch that dozens of PRs target stops the expansion rather
+/// than reading the whole repo. A stack longer than this is cut, and the output says so.
+const MAX_PRS: usize = 40;
+/// The children one read lists for a PR's head branch.
+const CHILDREN: usize = 20;
+
+/// The fields every read asks of a pull request.
+const FIELDS: &str = "fragment P on PullRequest { number url title body state isDraft isCrossRepository baseRefName headRefName headRefOid author { login } repository { nameWithOwner defaultBranchRef { name } } }";
+
+fn die(message: impl Into<String>) -> Exit {
+    Exit::new(1, format!("whooper-request: {}", message.into()))
+}
+
+/// One pull request a request names: owner/repo and number.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Ref {
+    pub repo: String,
+    pub pr: i64,
+}
+
+impl Ref {
+    fn name(&self) -> String {
+        format!("{}#{}", self.repo, self.pr)
+    }
+}
+
+/// The PRs text names, in the order it names them, once each: GitHub PR URLs, `owner/repo#123`, and
+/// `#123`, which means default's PR, or is skipped with a note when there is no default.
+pub fn parse_refs(text: &str, default: Option<&str>) -> (Vec<Ref>, Vec<String>) {
+    let re = Regex::new(
+        r"https?://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/(\d{1,9})|([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#(\d{1,9})\b|(?:^|[^A-Za-z0-9_./#-])#(\d{1,9})\b",
+    )
+    .unwrap();
+    let (mut refs, mut notes) = (Vec::<Ref>::new(), Vec::new());
+    for c in re.captures_iter(text) {
+        let found = if let (Some(repo), Some(pr)) = (c.get(1).or(c.get(3)), c.get(2).or(c.get(4))) {
+            Some((repo.as_str().to_string(), pr.as_str()))
+        } else if let Some(pr) = c.get(5) {
+            match default {
+                Some(repo) => Some((repo.to_string(), pr.as_str())),
+                None => {
+                    notes.push(format!(
+                        "#{} names no repo, and the config has no [repos] table to read it in",
+                        pr.as_str()
+                    ));
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        if let Some((repo, pr)) = found {
+            let r = Ref {
+                repo,
+                pr: pr.parse().unwrap_or(0),
+            };
+            if r.pr > 0 && !refs.contains(&r) {
+                refs.push(r);
+            }
+        }
+    }
+    (refs, notes)
+}
+
+/// A pull request as GitHub described it.
+#[derive(Clone, Debug)]
+struct Pr {
+    repo: String,
+    number: i64,
+    url: String,
+    title: String,
+    body: String,
+    state: String,
+    draft: bool,
+    fork: bool,
+    base_ref: String,
+    head_ref: String,
+    head_sha: String,
+    author: Option<String>,
+    trunk: String,
+}
+
+impl Pr {
+    fn of(node: &Value) -> Option<Pr> {
+        Some(Pr {
+            repo: node["repository"]["nameWithOwner"].as_str()?.to_string(),
+            number: node["number"].as_i64()?,
+            url: node["url"].as_str().unwrap_or_default().to_string(),
+            title: node["title"].as_str().unwrap_or_default().to_string(),
+            body: node["body"].as_str().unwrap_or_default().to_string(),
+            state: node["state"].as_str()?.to_lowercase(),
+            draft: node["isDraft"] == true,
+            fork: node["isCrossRepository"] == true,
+            base_ref: node["baseRefName"].as_str()?.to_string(),
+            head_ref: node["headRefName"].as_str()?.to_string(),
+            head_sha: node["headRefOid"].as_str()?.to_string(),
+            author: node["author"]["login"].as_str().map(String::from),
+            trunk: node["repository"]["defaultBranchRef"]["name"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
+        })
+    }
+
+    fn key(&self) -> Ref {
+        Ref {
+            repo: self.repo.clone(),
+            pr: self.number,
+        }
+    }
+
+    fn open(&self) -> bool {
+        self.state == "open"
+    }
+}
+
+/// One lookup of a read: a PR by number, the open PRs whose head is a branch, or those whose base is.
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum Lookup {
+    Number(Ref),
+    Head(String, String),
+    Base(String, String),
+}
+
+fn query(lookups: &[Lookup]) -> String {
+    let mut text = String::from("query {\n");
+    for (i, lookup) in lookups.iter().enumerate() {
+        let repo = match lookup {
+            Lookup::Number(r) => &r.repo,
+            Lookup::Head(repo, _) | Lookup::Base(repo, _) => repo,
+        };
+        let (owner, name) = repo.split_once('/').unwrap_or((repo, ""));
+        let inner = match lookup {
+            Lookup::Number(r) => format!("pullRequest(number: {}) {{ ...P }}", r.pr),
+            Lookup::Head(_, branch) => format!(
+                "pullRequests(headRefName: {}, states: OPEN, first: 5) {{ nodes {{ ...P }} }}",
+                json!(branch)
+            ),
+            Lookup::Base(_, branch) => format!(
+                "pullRequests(baseRefName: {}, states: OPEN, first: {CHILDREN}) {{ nodes {{ ...P }} }}",
+                json!(branch)
+            ),
+        };
+        text.push_str(&format!(
+            "  a{i}: repository(owner: {}, name: {}) {{ {inner} }}\n",
+            json!(owner),
+            json!(name)
+        ));
+    }
+    text.push_str("}\n");
+    text.push_str(FIELDS);
+    text
+}
+
+/// One batched read: GitHub's answer, which may hold errors for some lookups, or why the read failed.
+fn read(lookups: &[Lookup]) -> Result<Value> {
+    let captured = proc::run_captured(
+        Command::new("gh").args(["api", "graphql", "-f", &format!("query={}", query(lookups))]),
+        Some(Duration::from_secs(GH_SECONDS)),
+    )?;
+    proc::check()?;
+    // gh prints GitHub's answer even when it exits 1 for errors inside it, such as one PR not found.
+    if let Ok(answer) = serde_json::from_str::<Value>(captured.out.trim())
+        && answer.get("data").is_some_and(Value::is_object)
+    {
+        return Ok(answer);
+    }
+    let said = format!("{}{}", captured.err.trim(), captured.out.trim());
+    Err(die(match captured.code {
+        None => format!("gh api graphql took longer than {GH_SECONDS} seconds"),
+        Some(_) if said.is_empty() => "gh api graphql failed".to_string(),
+        Some(_) => format!(
+            "gh api graphql failed: {}",
+            said.lines().next().unwrap_or_default()
+        ),
+    }))
+}
+
+/// The PRs a body lists as its stack, top first as ghstack and Graphite write them: the list items
+/// that follow a line naming a stack, each a `#123` of the body's repo or a PR URL.
+fn body_stack(body: &str, repo: &str) -> Vec<Ref> {
+    let item = Regex::new(r"^\s*(?:[*-]|\d+\.)\s").unwrap();
+    let mut found = vec![];
+    let mut in_list = false;
+    for line in body.lines() {
+        if line.to_lowercase().contains("stack") && !item.is_match(line) {
+            in_list = true;
+            continue;
+        }
+        if !in_list {
+            continue;
+        }
+        if item.is_match(line) {
+            if let Some(r) = parse_refs(line, Some(repo)).0.into_iter().next() {
+                found.push(r);
+            }
+        } else if !line.trim().is_empty() {
+            if !found.is_empty() {
+                break;
+            }
+            in_list = false;
+        }
+    }
+    if found.len() < 2 { vec![] } else { found }
+}
+
+/// What the expansion found: every PR it read, by ref, in the order it read them, and the notes on what
+/// it could not read.
+struct Found {
+    prs: Vec<Pr>,
+    notes: Vec<String>,
+}
+
+impl Found {
+    fn get(&self, r: &Ref) -> Option<&Pr> {
+        self.prs.iter().find(|p| &p.key() == r)
+    }
+}
+
+/// Reads seeds, then each one's stack: for each open PR, the open PR whose head is its base branch,
+/// down to the trunk, the open PRs whose base is its head branch, up to the tip, and the PRs its body
+/// lists as its stack, a read for each step of the stack, every lookup of a step in one read.
+fn expand(seeds: &[Ref]) -> Result<Found> {
+    let mut found = Found {
+        prs: vec![],
+        notes: vec![],
+    };
+    let mut asked: HashSet<Lookup> = HashSet::new();
+    let mut next: Vec<Lookup> = seeds.iter().cloned().map(Lookup::Number).collect();
+    let mut cut = false;
+    while !next.is_empty() {
+        next.retain(|l| asked.insert(l.clone()));
+        if next.is_empty() {
+            break;
+        }
+        let answer = read(&next)?;
+        for (i, lookup) in next.iter().enumerate() {
+            let alias = format!("a{i}");
+            let data = &answer["data"][&alias];
+            let nodes: Vec<&Value> = match lookup {
+                Lookup::Number(r) => {
+                    if data["pullRequest"].is_object() {
+                        vec![&data["pullRequest"]]
+                    } else {
+                        let said: Vec<&str> = answer["errors"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter(|e| e["path"][0] == alias.as_str())
+                            .filter_map(|e| e["message"].as_str())
+                            .collect();
+                        found.notes.push(if said.is_empty() {
+                            format!("{}: GitHub has no such pull request", r.name())
+                        } else {
+                            format!("{}: {}", r.name(), said.join("; "))
+                        });
+                        vec![]
+                    }
+                }
+                Lookup::Head(..) | Lookup::Base(..) => data["pullRequests"]["nodes"]
+                    .as_array()
+                    .map(|n| n.iter().collect())
+                    .unwrap_or_default(),
+            };
+            for pr in nodes.into_iter().filter_map(Pr::of) {
+                if found.get(&pr.key()).is_some() {
+                    continue;
+                }
+                if found.prs.len() >= MAX_PRS {
+                    cut = true;
+                    break;
+                }
+                found.prs.push(pr);
+            }
+        }
+        next = vec![];
+        if cut {
+            break;
+        }
+        for pr in &found.prs {
+            for r in body_stack(&pr.body, &pr.repo) {
+                if found.get(&r).is_none() {
+                    next.push(Lookup::Number(r));
+                }
+            }
+            // A fork's branches are not the repo's, and the trunk is no PR's head.
+            if !pr.open() || pr.fork {
+                continue;
+            }
+            if pr.base_ref != pr.trunk
+                && !found
+                    .prs
+                    .iter()
+                    .any(|p| p.repo == pr.repo && p.head_ref == pr.base_ref && p.open())
+            {
+                next.push(Lookup::Head(pr.repo.clone(), pr.base_ref.clone()));
+            }
+            if pr.head_ref != pr.trunk {
+                next.push(Lookup::Base(pr.repo.clone(), pr.head_ref.clone()));
+            }
+        }
+    }
+    if cut {
+        found.notes.push(format!(
+            "read the first {MAX_PRS} pull requests and stopped; name fewer to see the rest"
+        ));
+    }
+    Ok(found)
+}
+
+/// Each PR's parent in its stack: the open PR whose head branch is its base branch, else the PR below
+/// it in a stack its own or another PR's body lists. by_branch says the base branch named it, so the
+/// parent's head is where this PR's own changes start.
+struct Parent {
+    of: Ref,
+    by_branch: bool,
+}
+
+fn parents(found: &Found) -> HashMap<Ref, Parent> {
+    let mut out = HashMap::new();
+    for pr in &found.prs {
+        if pr.fork {
+            continue;
+        }
+        if let Some(parent) = found.prs.iter().find(|p| {
+            p.repo == pr.repo
+                && p.number != pr.number
+                && !p.fork
+                && p.head_ref == pr.base_ref
+                && p.open()
+        }) {
+            out.insert(
+                pr.key(),
+                Parent {
+                    of: parent.key(),
+                    by_branch: true,
+                },
+            );
+        }
+    }
+    for pr in &found.prs {
+        // Top first, as ghstack writes it: each PR's parent is the one listed after it.
+        let listed = body_stack(&pr.body, &pr.repo);
+        for pair in listed.windows(2) {
+            let (above, below) = (&pair[0], &pair[1]);
+            if found.get(above).is_some() && found.get(below).is_some() {
+                out.entry(above.clone()).or_insert(Parent {
+                    of: below.clone(),
+                    by_branch: false,
+                });
+            }
+        }
+    }
+    out
+}
+
+/// The stacks, each bottom to top: from each PR without a parent, it and the PRs above it, depth first,
+/// children by number. Stacks come in the order the request named their first PR. A PR a loop of body
+/// links leaves out is a stack of its own.
+fn stacks(found: &Found, parents: &HashMap<Ref, Parent>, seeds: &[Ref]) -> Vec<Vec<Ref>> {
+    let mut children: HashMap<Ref, Vec<Ref>> = HashMap::new();
+    for pr in &found.prs {
+        if let Some(parent) = parents.get(&pr.key()) {
+            children
+                .entry(parent.of.clone())
+                .or_default()
+                .push(pr.key());
+        }
+    }
+    for list in children.values_mut() {
+        list.sort_by_key(|r| (r.repo.clone(), r.pr));
+    }
+    fn walk(
+        r: &Ref,
+        children: &HashMap<Ref, Vec<Ref>>,
+        seen: &mut HashSet<Ref>,
+        out: &mut Vec<Ref>,
+    ) {
+        if !seen.insert(r.clone()) {
+            return;
+        }
+        out.push(r.clone());
+        for child in children.get(r).into_iter().flatten() {
+            walk(child, children, seen, out);
+        }
+    }
+    let mut seen = HashSet::new();
+    let mut all = vec![];
+    for pr in &found.prs {
+        if !parents.contains_key(&pr.key()) {
+            let mut stack = vec![];
+            walk(&pr.key(), &children, &mut seen, &mut stack);
+            all.push(stack);
+        }
+    }
+    for pr in &found.prs {
+        if !seen.contains(&pr.key()) {
+            let mut stack = vec![];
+            walk(&pr.key(), &HashMap::new(), &mut seen, &mut stack);
+            all.push(stack);
+        }
+    }
+    let first = |stack: &Vec<Ref>| {
+        seeds
+            .iter()
+            .position(|s| stack.contains(s))
+            .unwrap_or(usize::MAX)
+    };
+    all.sort_by_key(first);
+    all
+}
+
+/// Whether a review of the PR at head is done: its record there says done.
+fn reviewed_at(state: &Path, pr: &Pr) -> bool {
+    let item = work_key(pr);
+    read_object(&record_path(state, &item)).is_some_and(|r| str_of(&r, "status") == Some("done"))
+}
+
+/// The fields record_path and recheck_path read.
+fn work_key(pr: &Pr) -> Object {
+    json!({"kind": "first_review", "repo": pr.repo, "pr": pr.number, "head_sha": pr.head_sha})
+        .as_object()
+        .unwrap()
+        .clone()
+}
+
+/// What whooper request prints, and with queue, what it queued. picks names the PRs to queue; without
+/// any, it queues each PR it selects by default.
+pub fn request(whooper: &Whooper, text: &str, queue: bool, picks: &[String]) -> Result<Value> {
+    let repos = table(&whooper.values, "repos");
+    let default = repos.keys().next().map(String::as_str);
+    let (mut seeds, mut notes) = parse_refs(text, default);
+    let resolved_by = if seeds.is_empty() {
+        if text.trim().is_empty() {
+            return Err(die(
+                "usage: whooper request <PR links, owner/repo#123, #123, or a description> [--queue] [--pick <owner/repo#123>]...",
+            ));
+        }
+        let (refs, said) = resolve(whooper, text)?;
+        if refs.is_empty() {
+            return Err(die(format!(
+                "the agent found no pull requests for “{}”{}",
+                text.trim(),
+                said.map(|s| format!(": {s}")).unwrap_or_default()
+            )));
+        }
+        seeds = refs;
+        "agent"
+    } else {
+        "refs"
+    };
+    let found = expand(&seeds)?;
+    notes.extend(found.notes.iter().cloned());
+    if found.prs.is_empty() {
+        return Err(die(format!(
+            "found no pull requests for “{}”{}",
+            text.trim(),
+            if notes.is_empty() {
+                String::new()
+            } else {
+                format!(": {}", notes.join("; "))
+            }
+        )));
+    }
+    let parents = parents(&found);
+    let stacks = stacks(&found, &parents, &seeds);
+    let picks: Vec<Ref> = picks
+        .iter()
+        .flat_map(|p| parse_refs(p, default).0)
+        .collect();
+    for pick in &picks {
+        if found.get(pick).is_none() {
+            return Err(die(format!(
+                "--pick {} is not among the pull requests the request found",
+                pick.name()
+            )));
+        }
+    }
+    let state = &whooper.state;
+    let now = fsx::now();
+    let mut listed = vec![];
+    let mut queued = 0;
+    for (index, stack) in stacks.iter().enumerate() {
+        let entries: Vec<Value> = stack
+            .iter()
+            .map(|r| {
+                let pr = found.get(r).unwrap();
+                json!({"repo": pr.repo, "pr": pr.number, "title": pr.title, "author": pr.author,
+                       "head_ref": pr.head_ref, "base_ref": pr.base_ref, "head_sha": pr.head_sha,
+                       "state": pr.state, "parent": parents.get(r).map(|p| p.of.name())})
+            })
+            .collect();
+        for (at, r) in stack.iter().enumerate() {
+            let pr = found.get(r).unwrap();
+            let parent = parents.get(r);
+            let base_sha = parent
+                .filter(|p| p.by_branch)
+                .and_then(|p| found.get(&p.of))
+                .map(|p| p.head_sha.clone());
+            let children: Vec<String> = stack
+                .iter()
+                .filter(|c| parents.get(c).is_some_and(|p| &p.of == r))
+                .map(Ref::name)
+                .collect();
+            let reviewed = reviewed_at(state, pr);
+            let mut pr_notes = vec![];
+            let mut queueable = true;
+            if !pr.open() {
+                pr_notes.push(format!("{} on GitHub, so not queued", pr.state));
+                queueable = false;
+            }
+            if !repos.contains_key(&pr.repo) {
+                pr_notes.push(format!(
+                    "the config has no [repos.\"{}\"] table, so Whooper can't review it",
+                    pr.repo
+                ));
+                queueable = false;
+            }
+            let item = work_key(pr);
+            let newest = newest_run(state, &pr.repo, pr.number);
+            if newest
+                .as_ref()
+                .is_some_and(|(run, _)| run.join(SKIPPED_BY_USER).exists())
+            {
+                pr_notes.push("you skipped its review; Undo skip to review it again".into());
+                queueable = false;
+            }
+            let record = read_object(&record_path(state, &item));
+            let status = record.as_ref().and_then(|r| str_of(r, "status"));
+            if status == Some("running") {
+                pr_notes.push("a review of this head is running now".into());
+                queueable = false;
+            }
+            let listed_now = read_object(&crate::work::recheck_path(state, &item));
+            let already = status == Some("retry")
+                && listed_now.as_ref().is_some_and(|l| {
+                    str_of(l, "source") == Some("request")
+                        && str_of(l, "head_sha") == Some(&pr.head_sha)
+                });
+            if already {
+                pr_notes.push("already queued".into());
+            }
+            if reviewed {
+                pr_notes.push("reviewed at this head".into());
+            }
+            if pr.draft {
+                pr_notes.push("draft".into());
+            }
+            let today = crate::select::reviews_today(state, &item, &now);
+            if queueable && today >= crate::select::MAX_RECHECKS_PER_DAY {
+                pr_notes.push(format!(
+                    "reviewed {today} times today; a request goes past the daily limit of {}",
+                    crate::select::MAX_RECHECKS_PER_DAY
+                ));
+            }
+            let selected = queueable && !reviewed && !already;
+            let chosen = if picks.is_empty() {
+                selected
+            } else {
+                picks.contains(r)
+            };
+            let mut queued_it = Value::Null;
+            if queue {
+                if chosen && !queueable {
+                    return Err(die(format!(
+                        "{} can't be queued: {}",
+                        r.name(),
+                        pr_notes.join("; ")
+                    )));
+                }
+                if chosen {
+                    let mut work = item.clone();
+                    work.insert("base_ref".into(), json!(pr.base_ref));
+                    work.insert("source".into(), json!("request"));
+                    work.insert("slack".into(), Value::Null);
+                    work.insert(
+                        "reason".into(),
+                        json!(format!(
+                            "{} asked Whooper to review it, with the request “{}”.",
+                            whooper.login,
+                            text.trim()
+                        )),
+                    );
+                    work.insert("base_sha".into(), json!(base_sha));
+                    work.insert(
+                        "stack".into(),
+                        json!({"position": at + 1, "size": stack.len(), "prs": entries}),
+                    );
+                    // retry, as whooper rerun writes it: the user asked for this review, so select's
+                    // limits on failures and on rechecks a day do not hold it.
+                    write_record(state, &work, "retry")?;
+                    list_again(state, &work, &pr.head_sha)?;
+                    queued += 1;
+                }
+                queued_it = json!(chosen);
+            }
+            listed.push(json!({
+                "repo": pr.repo,
+                "pr": pr.number,
+                "url": pr.url,
+                "title": pr.title,
+                "author": pr.author,
+                "state": pr.state,
+                "draft": pr.draft,
+                "base_ref": pr.base_ref,
+                "head_ref": pr.head_ref,
+                "head_sha": pr.head_sha,
+                "stack": {
+                    "id": index + 1,
+                    "position": at + 1,
+                    "size": stack.len(),
+                    "parent": parent.map(|p| p.of.name()),
+                    "children": children,
+                    "base_sha": base_sha,
+                },
+                "reviewed_at_head": reviewed,
+                "queueable": queueable,
+                "selected": selected,
+                "notes": pr_notes,
+                "queued": queued_it,
+            }));
+        }
+    }
+    let mut out = json!({
+        "format": 1,
+        "text": text.trim(),
+        "resolved_by": resolved_by,
+        "prs": listed,
+        "notes": notes,
+    });
+    if queue {
+        out["queued"] = json!(queued);
+    }
+    Ok(out)
+}
+
+/// The prompt that asks the agent which PRs text means.
+fn resolve_prompt(whooper: &Whooper, text: &str) -> String {
+    let repos: Vec<&str> = table(&whooper.values, "repos")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    format!(
+        "You find the GitHub pull requests that a request to Whooper, a review helper, names. The request is from {login}, in their words:\n\n<request>\n{text}\n</request>\n\nThe repos Whooper reviews: {repos}. Read GitHub with gh, which is signed in as {login}; this run allows only `gh pr list`, `gh pr view`, and `gh search prs`, all of which only read. For example `gh pr list --repo {first} --author <login> --state open --json number,title,author,headRefName,baseRefName` lists someone's open PRs, and `gh search prs --repo {first} <words> --state open --json number,title,author` searches titles and bodies.\n\nWhen the request names a stack, any one PR of the stack is enough: Whooper adds the rest of the stack itself.\n\nAnswer with the pull requests only, one per line, each as owner/repo#number, such as {first}#123, and no other text. When no pull request fits, answer one line: none: and why.\n",
+        login = whooper.login,
+        text = text.trim(),
+        repos = if repos.is_empty() {
+            "none configured".to_string()
+        } else {
+            repos.join(", ")
+        },
+        first = repos.first().copied().unwrap_or("owner/repo"),
+    )
+}
+
+/// Asks the review agent, with the review model, which PRs text means: a run that may read GitHub with
+/// the user's gh login through gh pr list, gh pr view, and gh search prs, and do nothing else. Its
+/// files go in <state>/requests/<time>/. Returns the PRs its answer names and, when it names none,
+/// its answer's first line.
+fn resolve(whooper: &Whooper, text: &str) -> Result<(Vec<Ref>, Option<String>)> {
+    let agent = whooper.agent("review");
+    if !AGENTS.contains(&agent.as_str()) {
+        return Err(die(format!(
+            "the config's review agent {agent} is not one Whooper runs"
+        )));
+    }
+    proc::catch_signals();
+    let folder = new_folder(&whooper.state.join("requests"))?;
+    let prompt = folder.join("prompt.md");
+    fs::write(&prompt, resolve_prompt(whooper, text))?;
+    let answer = folder.join("answer.md");
+    let prefix = folder.join("resolve");
+    let minutes = whooper.limits.ask;
+    let ended = crate::agent::run(
+        whooper,
+        &agent,
+        &crate::agent::Job::Resolve {
+            prompt: &prompt,
+            answer: &answer,
+            prefix: &prefix,
+        },
+        Duration::from_secs_f64(minutes * 60.0),
+        None,
+        &[],
+    )?;
+    let code = match ended {
+        Ended::Stopped => return Err(proc::stopped()),
+        Ended::TimedOut => {
+            return Err(die(format!(
+                "the agent passed its {}-minute limit while finding the pull requests; see {}",
+                fsx::number(minutes),
+                folder.display()
+            )));
+        }
+        Ended::Exited(code) => code,
+    };
+    let said = fsx::read_text(&answer).unwrap_or_default();
+    if code != 0 || said.trim().is_empty() {
+        return Err(die(format!(
+            "the agent exited {code} without an answer while finding the pull requests; see {}",
+            folder.display()
+        )));
+    }
+    let repos = table(&whooper.values, "repos");
+    let (refs, _) = parse_refs(&said, repos.keys().next().map(String::as_str));
+    let first = said
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .map(String::from);
+    Ok((refs, first))
+}
+
+/// A new folder under parent named by the UTC time, with -2, -3, and so on for a second in the same
+/// second.
+fn new_folder(parent: &Path) -> Result<PathBuf> {
+    fs::create_dir_all(parent)?;
+    let stamp = jiff::Timestamp::now()
+        .strftime("%Y%m%dT%H%M%SZ")
+        .to_string();
+    let mut n = 1;
+    loop {
+        let name = if n == 1 {
+            stamp.clone()
+        } else {
+            format!("{stamp}-{n}")
+        };
+        let path = parent.join(name);
+        match fs::create_dir(&path) {
+            Ok(()) => return Ok(path),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
+            Err(e) => return Err(e.into()),
+        }
+    }
+}
+
+/// The lines a review's prompt adds for a PR in a stack: where it sits, its parent and children, and
+/// which changes are its own.
+pub fn prompt_lines(item: &Object) -> String {
+    let Some(stack) = item.get("stack").and_then(Value::as_object) else {
+        return String::new();
+    };
+    let prs: Vec<&Object> = stack
+        .get("prs")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_object)
+        .collect();
+    let me = format!(
+        "{}#{}",
+        str_of(item, "repo").unwrap_or_default(),
+        item["pr"]
+    );
+    let name = |p: &Object| format!("{}#{}", str_of(p, "repo").unwrap_or_default(), p["pr"]);
+    let shown = |p: &Object| {
+        format!(
+            "{} “{}” by @{} (head {}, base {}, {})",
+            name(p),
+            str_of(p, "title").unwrap_or_default(),
+            str_of(p, "author").unwrap_or("unknown"),
+            str_of(p, "head_ref").unwrap_or_default(),
+            str_of(p, "base_ref").unwrap_or_default(),
+            str_of(p, "state").unwrap_or_default()
+        )
+    };
+    let list: Vec<String> = prs
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let mark = if name(p) == me { " ← this PR" } else { "" };
+            format!("  {}. {}{mark}", i + 1, shown(p))
+        })
+        .collect();
+    let parent = prs
+        .iter()
+        .find(|p| name(p) == me)
+        .and_then(|p| str_of(p, "parent").map(String::from));
+    let children: Vec<String> = prs
+        .iter()
+        .filter(|p| str_of(p, "parent") == Some(&me))
+        .map(|p| name(p))
+        .collect();
+    let mut text = format!(
+        "\n- Stack: this PR is {} of {} in a stack of pull requests, bottom (nearest the trunk) to top:\n{}",
+        stack.get("position").cloned().unwrap_or(Value::Null),
+        stack.get("size").cloned().unwrap_or(Value::Null),
+        list.join("\n")
+    );
+    match (&parent, str_of(item, "base_sha")) {
+        (Some(parent), Some(sha)) => text.push_str(&format!(
+            "\n- Its parent is {parent}, and the merge base above is taken from {parent}'s head, {sha}: the diff holds only this PR's own changes. Review those; the parent's changes are its own review's."
+        )),
+        (Some(parent), None) => text.push_str(&format!(
+            "\n- Its parent is {parent}. Review this PR's own changes, not the parent's."
+        )),
+        (None, _) => text.push_str("\n- It is the bottom of the stack, based on the trunk."),
+    }
+    if !children.is_empty() {
+        text.push_str(&format!(
+            "\n- Built on it: {}. A change here that they depend on matters to them too.",
+            children.join(", ")
+        ));
+    }
+    text
+}
+
+/// How the lists word a queued PR's place in its stack, such as "2 of 4 in stack", or None outside one.
+pub fn stack_words(item: &Object) -> Option<String> {
+    let stack = item.get("stack")?;
+    let (position, size) = (stack["position"].as_i64()?, stack["size"].as_i64()?);
+    (size > 1).then(|| format!("{position} of {size} in stack"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn r(repo: &str, pr: i64) -> Ref {
+        Ref {
+            repo: repo.into(),
+            pr,
+        }
+    }
+
+    #[test]
+    fn refs_are_read_from_urls_full_names_and_numbers_in_order_once() {
+        let (refs, notes) = parse_refs(
+            "review https://github.com/o/r/pull/12 and x/y#3, then #12 (#40) o/r#12",
+            Some("o/r"),
+        );
+        assert_eq!(refs, vec![r("o/r", 12), r("x/y", 3), r("o/r", 40)]);
+        assert!(notes.is_empty());
+        let (refs, notes) = parse_refs("#5", None);
+        assert!(refs.is_empty());
+        assert_eq!(notes.len(), 1);
+        assert!(
+            parse_refs("the CES rows stack by andrew", Some("o/r"))
+                .0
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_body_lists_its_stack_top_first() {
+        let body = "Fixes things.\n\nStack from [ghstack](https://github.com/ezyang/ghstack):\n* #13\n* __->__ #12\n* #11\n\nMore text.";
+        assert_eq!(
+            body_stack(body, "o/r"),
+            vec![r("o/r", 13), r("o/r", 12), r("o/r", 11)]
+        );
+        assert!(body_stack("No stack here.\n* #3", "o/r").len() < 2);
+        assert!(body_stack("Plain body #4 and #5", "o/r").is_empty());
+    }
+}

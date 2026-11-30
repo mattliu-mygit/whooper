@@ -208,7 +208,8 @@ impl Reviews {
             "findings": 0, "safe_to_approve": false, "submitted": null, "needs_you": true, "cause": null,
             "head_sha": "h1", "pr_head_sha": null, "skipped_by_user": false, "skip_reason": null,
             "removed_by_user": false, "pr_state": null, "new_commits": null,
-            "rerun_queued_at": null, "rerun_runs_now": false, "retry": null});
+            "rerun_queued_at": null, "rerun_runs_now": false, "rerun_requested": false,
+            "stack_words": null, "retry": null});
         for (k, v) in fields.as_object().unwrap() {
             r[k] = v.clone();
         }

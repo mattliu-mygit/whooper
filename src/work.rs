@@ -88,6 +88,12 @@ fn put_on_list(state: &Path, item: &Object, head: &str, replace: bool) -> Result
     ] {
         work.insert(key.into(), item.get(key).cloned().unwrap_or(Value::Null));
     }
+    // A request's place in its stack and the base it reviews against, which only requests carry.
+    for key in ["base_sha", "stack"] {
+        if let Some(value) = item.get(key).filter(|v| !v.is_null()) {
+            work.insert(key.into(), value.clone());
+        }
+    }
     work.insert("head_sha".into(), json!(head));
     let _lock = fsx::folder_lock(folder)?;
     if !replace && path.exists() {

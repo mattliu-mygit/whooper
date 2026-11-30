@@ -514,6 +514,73 @@ own · rerun to try again`.
 It does not model the limit of 3 re-checks a day, which can hold a recheck-list item at a new head
 until the next day.
 
+## Request a review
+
+`bin/whooper request <text>` finds the pull requests `<text>` names and the rest of each one's stack,
+and prints them as JSON. It reads GitHub with your gh login and posts nothing. Text can hold PR URLs,
+such as `https://github.com/wandb/core/pull/123`, `owner/repo#123`, and `#123`, which means the PR of
+the first repo the config's `[repos]` names. Text with none of those, such as `the CES rows stack by
+andrew`, goes to the review agent (`[jobs] review`, with its `review_model`, as Ask runs it), in a run
+that may use only `gh pr list`, `gh pr view`, and `gh search prs`, which read GitHub with your login,
+and that answers with `owner/repo#number` lines, or `none:` and why, which fails the command with
+those words. That run's prompt, answer, and transcript stay in `<state>/requests/<time>/`, and it
+stops at `[ask] timeout_minutes`.
+
+A stack is a chain of open pull requests in one repo where each one's base branch is the head branch
+of the one below it, down to a PR based on the trunk, the repo's default branch. From each PR it
+found, whooper-request follows that chain down, reading the open PR whose head branch is the PR's
+base branch, and up, reading the open PRs whose base branch is the PR's head branch, a GraphQL read
+for each step of the stack with every lookup of the step in one read, until no PR is new, or 40 PRs,
+which a note then says. A PR body that lists its stack, as ghstack writes it (`Stack from ghstack`
+and a list of `#123`, the top first), links the PRs it lists too, best effort, when no base branch
+does. A fork's PR is never part of a stack. Each stack prints bottom to top, a PR that two PRs build
+on first and then each of them with the PRs above it, children by number; stacks come in the order
+the text names their first PR. For example, `bin/whooper request '#103'` on the stack 101 ← 102 ←
+103 ← 104 prints 101, 102, 103, and 104, and 102 says `"position": 2, "size": 4`, its parent
+`owner/repo#101`, its children `["owner/repo#103"]`, and `base_sha`, 101's head.
+
+```json
+{"format": 1, "text": "#103", "resolved_by": "refs", "notes": [],
+ "prs": [{"repo": "wandb/core", "pr": 102, "url": "…", "title": "…", "author": "andrew",
+          "state": "open", "draft": false, "base_ref": "ces/rows-1", "head_ref": "ces/rows-2",
+          "head_sha": "…",
+          "stack": {"id": 1, "position": 2, "size": 4, "parent": "wandb/core#101",
+                    "children": ["wandb/core#103"], "base_sha": "<101's head>"},
+          "reviewed_at_head": false, "queueable": true, "selected": true, "notes": [],
+          "queued": null}]}
+```
+
+`resolved_by` says whether the text's references or the agent named the PRs. A PR is `queueable`
+unless GitHub merged or closed it, the config has no `[repos."<owner>/<repo>"]` table for it, you
+skipped its newest review ([Skip a review](#skip-a-review)), or a review of its head runs now; its
+`notes` say which, and also `reviewed at this head` (its record at the head is done), `already
+queued`, `draft`, and that a request goes past the daily limit when the PR already had 3 reviews of
+other heads today. `selected` is what `--queue` queues without `--pick`: each queueable PR not
+reviewed at its head and not already queued.
+
+`--queue` queues a review of each selected PR, or with `--pick <owner/repo#123>`, given once a PR,
+of exactly those, and says so in each PR's `queued` and the count in the top-level `queued`. It
+refuses a pick that is not queueable, or that the text did not bring in. As
+[Rerun a review](#rerun-a-review) does, it marks the head's record `retry`, so neither the limit of
+3 failures at a head nor the limit of 3 re-checks a day holds the review back, and the next round,
+or `bin/whooper round` now, reviews it. The recheck list's item has `"source": "request"`, a reason
+quoting your text, and `stack`: its position, the stack's size, and each PR of the stack with its
+title, author, branches, head, state, and parent. When the PR's base branch is its parent PR's head
+branch, the item also has `base_sha`, the parent's head, and the review fetches that commit instead
+of the base branch: the merge base is then the parent's head, so the diff holds only the PR's own
+changes, even after the parent's branch moved on or was deleted once it merged. The review's prompt
+lists the stack, bottom to top, marks the PR, names its parent and the PRs built on it, and says to
+review only its own changes. When the poll lists the PR at the same head, as while a review request
+for it stands, the poll's item takes the request's `stack` and `base_sha`, and a failed review's
+retry keeps them.
+
+Until the review starts, whooper-reviews lists a queued PR that has no review in the lists, never
+reviewed or with its newest review removed, under `requests`: `repo`, `pr`, `title`, `author`, `url`,
+`head_sha`, `queued_at`, `runs_now`, `stack` (`position` and `size`), and `stack_words`, such as `2 of 4
+in stack`. A queued PR that has a review shows on that review's row instead, as a rerun does, with
+`rerun_requested` true, and its line says `Queued · next round · 2 of 4 in stack` or `Queued · runs
+now`. Prompting Time runs it as the manifest's `request` action.
+
 ## Sync with GitHub
 
 ```sh
@@ -775,7 +842,8 @@ Slack ask brought the PR in, which a poll reads once. Unless the PR is merged or
 whooper-fetch looks up each listed PR its searches did not find, and whooper-select drops a merged or
 closed one from the list, saying so on its error output, instead of reviewing it. A listed PR waits
 for the next day once it has 3 records of its kind for other heads started today.
-`bin/whooper rerun` puts a PR on the list too, and no limit holds that review back ([Rerun a review](#rerun-a-review)). So does
+`bin/whooper rerun` puts a PR on the list too, and no limit holds that review back ([Rerun a review](#rerun-a-review)), and so
+does `bin/whooper request --queue` ([Request a review](#request-a-review)). So does
 whooper-round, for a review that waits for the next round after another review in the round stopped
 at a cause that stops every review, unless the list holds the PR already. Once you remove a PR's
 newest review, whooper-select takes the PR off the list and leaves it out of the work until a new
@@ -1038,7 +1106,7 @@ the recheck list while the commands above write to it.
   `{"status": "running" | "done" | "failed" | "stale" | "retry", "failures": <n>, "started_at": "<ISO 8601 time>"}`.
   whooper-review writes running when it starts and failed, with one more failure, when it stops
   without findings, and then puts the review on the recheck list. whooper-review writes done when
-  the review ends with findings that fit, or stale when the head moved during it, whooper-submit writes stale when the head moved, and whooper-rerun writes retry, keeping the
+  the review ends with findings that fit, or stale when the head moved during it, whooper-submit writes stale when the head moved, and whooper-rerun and whooper-request --queue write retry, keeping the
   count, at the head the PR has now. whooper-select writes failed, with one more failure, over a
   record that says running while no live whooper-review holds the PR's lock (`locks/`), as after a
   SIGKILL cut a review's cleanup short, so the head gets another review, as after any interrupted one.
@@ -1061,6 +1129,8 @@ the recheck list while the commands above write to it.
   lists the PR for a first review, which then comes with the head the PR has now, once GitHub reports the PR merged or
   closed, once the record at the listed head is done or has failed 3 times, or once it asks again for
   a review you removed.
+- `requests/<time>/`: the agent run that resolved a request's description into PRs: `prompt.md`,
+  `answer.md`, and `resolve.transcript.jsonl` (Claude) or `resolve.transcript.json` (Devin).
 - `locks/<owner>-<repo>-<pr>/`: the lock of the review that holds the PR, with its process ID in
   `pid`, its run ID in `run_id`, and in `work/` the files the review makes for itself: the list of
   changed files and the file for variables that the setup and teardown scripts get
