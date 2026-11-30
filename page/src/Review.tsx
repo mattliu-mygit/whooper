@@ -1,19 +1,25 @@
 import { createMemo, createSignal, Errored, For, Show, untrack } from "solid-js";
-import { Button, Diff, type DiffLineAnnotation } from "@prompting-time/ui";
+import { Button, ChevronsLeftIcon, ChevronsRightIcon, Diff, IconButton, type DiffLineAnnotation } from "@prompting-time/ui";
 import type { JSX } from "@solidjs/web";
 import { DraftThread } from "./DraftThread";
 import { highlighterProblem } from "./highlighter";
+import { createNarrowFold } from "./narrowFold";
 import { readPatch, showsLine, type PatchFile } from "./patch";
 import { createDecision, SubmitRefusal } from "./decision";
 import type { Finding, Review } from "./protocol";
 import { draftFindings, type PageStore } from "./store";
 import { verdictText } from "./text";
 
+/** The review's width, in rem, below which its list of files folds to a rail: the list's 16rem beside
+ * a 32rem diff, enough for a draft comment's prose under a line. */
+const NARROW_REVIEW_REM = 48;
+
 /**
  * A review run as the agreed mock draws it: the PR's diff, one file at a time, with Whooper's
  * findings as draft comments under their lines, and one bar that submits them as one GitHub review.
  * For a review with an overview, this is its Diff, with `top`, the verdict banner and the since
- * notice, in place of the line that says Whooper's reason.
+ * notice, in place of the line that says Whooper's reason. The list of files folds to a rail while the
+ * review is too narrow for it beside the diff, as with the Ask panel open in a small window.
  */
 export function ReviewScreen(props: { store: PageStore; top?: JSX.Element }) {
   const store = props.store;
@@ -35,9 +41,12 @@ export function ReviewScreen(props: { store: PageStore; top?: JSX.Element }) {
   const elsewhere = () => findings().filter((f) => !files().some((file) => file.path === f.path));
   const additions = () => files().reduce((sum, f) => sum + f.additions, 0);
   const deletions = () => files().reduce((sum, f) => sum + f.deletions, 0);
+  // Too narrow for the list beside the diff, as when the Ask panel opens in a small window, the list
+  // folds to a rail that a click unfolds.
+  const fit = createNarrowFold(NARROW_REVIEW_REM);
 
   return (
-    <div class="w-review">
+    <div class="w-review" ref={fit.observe}>
       <header class="w-header">
         <div class="w-title">
           <h1>{review().title ?? `${review().repo}#${review().pr}`}</h1>
@@ -67,8 +76,20 @@ export function ReviewScreen(props: { store: PageStore; top?: JSX.Element }) {
       >
         {props.top}
       </Show>
-      <div class="w-body">
-        <FileList files={files()} selected={file()?.path} findingsIn={findingsIn} onSelect={setChosen} />
+      <div class="w-body" data-rail={fit.folded() ? "" : undefined}>
+        <Show
+          when={!fit.folded()}
+          fallback={
+            <button type="button" class="w-file-rail" aria-expanded="false" title="Show the changed files" onClick={fit.open}>
+              <ChevronsRightIcon />
+              <span class="w-file-rail-label">
+                {files().length} files · {findings().length} comments
+              </span>
+            </button>
+          }
+        >
+          <FileList files={files()} selected={file()?.path} findingsIn={findingsIn} onSelect={setChosen} onFold={fit.narrow() ? fit.close : undefined} />
+        </Show>
         <div class="w-files-pane">
           <Show when={read().problem}>{(problem) => <DiffProblem problem={problem()} patch={review().patch} />}</Show>
           <Show when={elsewhere().length > 0}>
@@ -90,6 +111,8 @@ function FileList(props: {
   selected: string | undefined;
   findingsIn: (path: string) => Finding[];
   onSelect: (path: string) => void;
+  /** Folds the list to its rail again, while the review is too narrow for both. */
+  onFold?: () => void;
 }) {
   const comments = () => props.files.reduce((sum, f) => sum + props.findingsIn(f.path).length, 0);
   // Files under a heading for their folder, folders in the order the patch first names them.
@@ -106,6 +129,13 @@ function FileList(props: {
       <p class="w-file-list-head">
         <span>{props.files.length} files</span>
         <span>{comments()} comments</span>
+        <Show when={props.onFold}>
+          {(fold) => (
+            <IconButton class="w-file-list-fold" label="Fold the changed files" onClick={() => fold()()}>
+              <ChevronsLeftIcon />
+            </IconButton>
+          )}
+        </Show>
       </p>
       <For each={folders()}>
         {(group) => (

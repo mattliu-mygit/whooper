@@ -519,6 +519,8 @@
 /* A place's reason under its lines in the code. */
 .place-card {
   display: grid;
+  /* One track that may shrink below its widest line, as .w-thread's. */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--s-space-4);
   margin: var(--s-space-4) var(--s-space-8);
   padding: var(--s-space-8) var(--s-space-12);
@@ -1557,6 +1559,7 @@ body.review-dimming .w-review-header {
 
 .ask-answer {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--s-space-8);
 }
 
