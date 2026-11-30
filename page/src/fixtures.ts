@@ -23,7 +23,7 @@ export interface RunRecord {
   asks: Shown["asks"];
   /** What whooper-show adds for a review that wrote an overview, and its other views; each part left out
    * prints as missing (null, or [] for co_change). */
-  extras?: Partial<Pick<Shown, "overview" | "commits_since_review" | "co_change" | "connections" | "test_gaps" | "examples">>;
+  extras?: Partial<Pick<Shown, "overview" | "commits_since_review" | "co_change" | "connections" | "test_gaps" | "examples" | "places_patch">>;
 }
 
 const PATCH_101 = `diff --git a/internal/cacheconfig/config.go b/internal/cacheconfig/config.go
@@ -379,6 +379,19 @@ export const NAME_PATCH = [
   "",
 ].join("\n");
 
+/**
+ * The name review's places.patch: the files its places name with 6 unchanged lines around each change,
+ * so create.go also shows the comment above Create, which NAME_PATCH's 3 lines leave out.
+ */
+export const NAME_PLACES_PATCH = [
+  ...NAME_PATCH.split("\n").slice(0, 19),
+  "@@ -7,11 +7,9 @@",
+  " ",
+  " // Create makes a project and the bucket it stores files in.",
+  " // It refuses a name ValidateName refuses.",
+  ...NAME_PATCH.split("\n").slice(20),
+].join("\n");
+
 const NAME_FINDINGS: FindingsResult = {
   status: "reviewed",
   skip_reason: "",
@@ -541,7 +554,7 @@ export function reviewRecords(): RunRecord[] {
       findings: NAME_FINDINGS,
       patch: NAME_PATCH,
       ...NOTHING_ELSE,
-      extras: { overview: nameOverview(), commits_since_review: [], connections: nameConnections(), test_gaps: nameTestGaps(), examples: nameExamples() },
+      extras: { overview: nameOverview(), commits_since_review: [], connections: nameConnections(), test_gaps: nameTestGaps(), examples: nameExamples(), places_patch: NAME_PLACES_PATCH },
     },
     {
       run_id: "20310727T010246Z-101",

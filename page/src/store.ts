@@ -134,6 +134,7 @@ function reviewOf(shown: Shown): Review | null {
     connections: shown.connections,
     test_gaps: shown.test_gaps,
     examples: shown.examples,
+    places_patch: shown.places_patch ?? null,
   };
 }
 

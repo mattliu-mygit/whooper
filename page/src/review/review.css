@@ -462,6 +462,40 @@
   overflow-wrap: anywhere;
 }
 
+.place-links {
+  display: grid;
+  justify-items: end;
+}
+
+/* A place's lines with the 3 around them, under its card, across the card's width. */
+.place-code {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: minmax(0, 1fr);
+  border: var(--s-border-thin) var(--s-border-style) var(--s-border);
+  border-inline-start: 2px solid var(--s-warning);
+}
+
+.place-code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-space-8);
+  padding: var(--s-space-4) var(--s-space-4) var(--s-space-4) var(--s-space-12);
+  border-block-end: var(--s-border-thin) var(--s-border-style) var(--s-border);
+  background: var(--s-surface);
+}
+
+.place-code-head code {
+  min-inline-size: 0;
+  font-size: var(--s-size-xs);
+  overflow-wrap: anywhere;
+}
+
+.place-code .walk-note {
+  padding: var(--s-space-8) var(--s-space-12);
+}
+
 .place-number {
   display: inline-grid;
   flex: none;

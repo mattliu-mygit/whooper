@@ -75,6 +75,32 @@ fn unescape(text: &str) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
+/// Each file's part of patch, from its "diff --git" line to the next file's.
+fn file_parts(patch: &str) -> Vec<&str> {
+    let mut starts: Vec<usize> = Vec::new();
+    if patch.starts_with("diff --git ") {
+        starts.push(0);
+    }
+    starts.extend(patch.match_indices("\ndiff --git ").map(|(i, _)| i + 1));
+    starts
+        .iter()
+        .enumerate()
+        .map(|(n, &start)| &patch[start..starts.get(n + 1).copied().unwrap_or(patch.len())])
+        .collect()
+}
+
+/// The parts of patch for the files whose path in the head or at the merge base is in paths.
+pub fn files_named(patch: &str, paths: &HashSet<String>) -> String {
+    file_parts(patch)
+        .into_iter()
+        .filter(|part| {
+            diff_files(part).iter().any(|f| {
+                paths.contains(&f.path) || f.old.as_ref().is_some_and(|old| paths.contains(old))
+            })
+        })
+        .collect()
+}
+
 /// The files patch changes, as Whooper's page reads them. A file whose diff shows no lines, such as
 /// a binary file, a pure rename, or a mode change, has none. The ---, +++, rename, and copy lines name
 /// a file's paths; the first line names them only for a file without those, since a path with a space
@@ -84,15 +110,8 @@ pub fn diff_files(patch: &str) -> Vec<FileDiff> {
     let header =
         Regex::new(r#"^diff --git ("a/(?:[^"\\]|\\.)*"|a/.+?) ("b/(?:[^"\\]|\\.)*"|b/.+?)$"#)
             .unwrap();
-    let mut starts: Vec<usize> = Vec::new();
-    if patch.starts_with("diff --git ") {
-        starts.push(0);
-    }
-    starts.extend(patch.match_indices("\ndiff --git ").map(|(i, _)| i + 1));
     let mut files = Vec::new();
-    for (n, &start) in starts.iter().enumerate() {
-        let end = starts.get(n + 1).copied().unwrap_or(patch.len());
-        let part = &patch[start..end];
+    for part in file_parts(patch) {
         let mut lines = part.split('\n');
         let first = lines.next().unwrap_or_default();
         let (mut old, mut new) = match header.captures(first) {
@@ -629,6 +648,30 @@ mod tests {
             shown(patch),
             vec![file("x.py", Some("x.py"), &[(1, 3)], &[2], &[2])]
         );
+    }
+
+    #[test]
+    fn files_named_keeps_the_parts_of_the_files_named_by_either_path() {
+        let part = |from: &str| {
+            let start = PATCH.find(from).unwrap();
+            let end = PATCH[start + 1..]
+                .find("diff --git ")
+                .map_or(PATCH.len(), |i| start + 1 + i);
+            &PATCH[start..end]
+        };
+        let named =
+            |paths: &[&str]| files_named(PATCH, &paths.iter().map(|p| p.to_string()).collect());
+        assert_eq!(named(&["docs/a.md"]), part("diff --git a/docs/a.md"));
+        assert_eq!(named(&["docs/b.md"]), part("diff --git a/docs/a.md"));
+        assert_eq!(
+            named(&["api/old.go", "docs/café.md"]),
+            format!(
+                "{}{}",
+                part("diff --git a/api/old.go"),
+                part("diff --git \"a/docs/caf")
+            )
+        );
+        assert_eq!(named(&["api/other.go"]), "");
     }
 
     #[test]

@@ -326,6 +326,38 @@ fn check_overview(run: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Saves places.patch beside a kept overview.json: the diff of the files its places name, with 6
+/// unchanged lines around each change where diff.patch has 3, so the page can show each place's lines
+/// with 3 lines around them after the worktrees go. Every line of a hunk of diff.patch is within 3
+/// lines of a change, so each place's lines, which lie inside one such hunk, and the 3 around them
+/// are inside this diff's hunks.
+fn save_places_patch(run: &Path, merge_base: &str, head_sha: &str) -> Result<()> {
+    let Some(overview) = read_object(&run.join("overview.json")) else {
+        return Ok(());
+    };
+    let paths: std::collections::HashSet<String> = overview
+        .get("places")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|place| place["path"].as_str().map(String::from))
+        .collect();
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let patch = checked(git(&run.join("head")).args(PLAIN_DIFF).args([
+        "--unified=6",
+        "--abbrev=12",
+        merge_base,
+        head_sha,
+    ]))?;
+    fs::write(
+        run.join("places.patch"),
+        crate::diff::files_named(&patch, &paths),
+    )?;
+    Ok(())
+}
+
 /// Reads KEY=value lines a setup script appended to WHOOPER_SETUP_ENV, as a shell's source would set
 /// them: a value in single or double quotes loses its quotes.
 fn setup_env(text: &str) -> Vec<(String, String)> {
@@ -844,6 +876,16 @@ impl Review {
         // cannot fail the findings' check below.
         if let Err(e) = check_overview(&run) {
             eprintln!("whooper-review: the overview check failed: {}", e.message);
+        } else if let Err(e) = save_places_patch(&run, &merge_base, &head_sha) {
+            // git's own error output, passed on, says why it failed.
+            eprintln!(
+                "whooper-review: saved no places.patch, so the page shows each place's lines from diff.patch{}",
+                if e.message.is_empty() {
+                    String::new()
+                } else {
+                    format!(": {}", e.message)
+                }
+            );
         }
         proc::check()?;
         self.run_step("connections", "connections.json")?;
