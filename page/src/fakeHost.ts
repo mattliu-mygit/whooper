@@ -401,10 +401,10 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       const body = /^\*\*[A-Za-z]+(?: \([^)]*\))?:\*\*/.test(text) ? text : `${LABELS[f.kind]} ${text}`;
       return { path: f.path, line: f.line, side: f.side, body: `${VETTED}\n\n${body}` };
     });
-    // The comments the user added come after, as written.
+    // The comments the user added come after, as written, with no marker: the user wrote them.
     for (const c of choices.comments ?? [])
       if (choices.findings[c.id]?.included)
-        comments.push({ path: c.path, line: c.line, side: c.side, body: `${VETTED}\n\n${(choices.findings[c.id].text ?? c.text).trim()}` });
+        comments.push({ path: c.path, line: c.line, side: c.side, body: (choices.findings[c.id].text ?? c.text).trim() });
     if (comments.length === 0 && choices.event === "COMMENT" && !choices.message.trim())
       throw new Error(
         "whooper-submit: nothing to submit: the drafts include no comment, have no message, and do not approve; change them with bin/whooper-draft",

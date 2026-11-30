@@ -1165,7 +1165,7 @@ fn submit_refuses_a_run_json_it_cannot_read() {
 }
 
 #[test]
-fn a_comment_added_on_a_diff_line_is_drafted_and_posts_as_written_with_the_vetted_marker() {
+fn a_comment_added_on_a_diff_line_is_drafted_and_posts_as_written_without_the_vetted_marker() {
     let s = Submit::new();
     let orders = "services/orders/internal/api/orders.go";
     let drafts = s.draft(&["add", orders, "RIGHT", "42", "Why sleep here?"]);
@@ -1184,13 +1184,39 @@ fn a_comment_added_on_a_diff_line_is_drafted_and_posts_as_written_with_the_vette
     s.draft(&["leave-out", "you-2"]);
     s.draft(&["text", "you-1", "Why sleep 2 s here?"]);
     s.draft(&["include", "3"]);
+    s.draft(&["include", "2"]);
+    s.draft(&["text", "2", "**question:** Why retry at all?"]);
+    s.draft(&["message", "> the retry loop\n\nI wrote this part myself."]);
+    // Whooper's findings, the user's edit of one too, keep the marker; the user's own comment and
+    // message post as written. The confirmation's request is exactly what posts.
+    s.shown(&[]);
+    let shown = s.request();
     let result = s.submit(&[]);
     assert_eq!(code(&result), Some(0), "{}", err(&result));
-    // A finding's comment comes first, with its label; the added comment posts as the user wrote it.
+    let posted = &s.posted()[0];
+    assert_eq!(posted, &shown);
+    let bodies: Vec<&str> = posted["comments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["body"].as_str().unwrap())
+        .collect();
+    assert_eq!(bodies.len(), 3, "{bodies:?}");
+    assert!(
+        bodies[0].starts_with(VETTED) && bodies[1].starts_with(VETTED),
+        "{bodies:?}"
+    );
     assert_eq!(
-        s.posted()[0]["comments"],
-        json!([nit_comment(), {"path": orders, "line": 42, "side": "RIGHT",
-            "body": format!("{VETTED}Why sleep 2 s here?")}])
+        bodies[0],
+        format!("{VETTED}**question:** Why retry at all?")
+    );
+    assert_eq!(
+        posted["comments"][2],
+        json!({"path": orders, "line": 42, "side": "RIGHT", "body": "Why sleep 2 s here?"})
+    );
+    assert_eq!(
+        posted["body"],
+        "> the retry loop\n\nI wrote this part myself."
     );
 }
 

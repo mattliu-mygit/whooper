@@ -18,8 +18,9 @@ pub const NOT_SAFE_EXIT: i32 = 11;
 pub const MENTIONS_EXIT: i32 = 12;
 pub const CHANGED_EXIT: i32 = 13;
 pub const OUTSIDE_DIFF_EXIT: i32 = 14;
-/// Each comment whooper-submit posts starts with this line and a blank line: an AI wrote the comment,
-/// and the user read it and chose to post it.
+/// Each comment whooper-submit posts from a finding starts with this line and a blank line: an AI
+/// wrote the comment, and the user read it and chose to post it. A comment the user wrote, added with
+/// whooper draft add, posts without it.
 const VETTED: &str = "AI comment (vetted)";
 /// The message of an approval the user left without one, when it includes comments.
 const PRE_APPROVAL: &str = "Pre-approving to unblock";
@@ -262,10 +263,11 @@ fn add_comment(run: &Path, drafts: &mut Value, ids: &[String], args: &[String]) 
 }
 
 /// The comments whooper-submit posts, as (finding, body) pairs in findings.json's order, then the
-/// comments the user added in the order added: one for each the drafts include. A body is VETTED, a
-/// blank line, and the user's text or else the finding's draft, opened with its Conventional
-/// Comments label, or its kind's when it has none; an added comment's text posts as written.
-fn vetted_comments(findings: &Value, drafts: &Value) -> Vec<(Value, String)> {
+/// comments the user added in the order added: one for each the drafts include. A finding's body is
+/// VETTED, a blank line, and the user's text or else the finding's draft, opened with its Conventional
+/// Comments label, or its kind's when it has none; an added comment, which the user wrote, posts as
+/// written, with no marker.
+fn review_comments(findings: &Value, drafts: &Value) -> Vec<(Value, String)> {
     let label = Regex::new(r"^\*\*[A-Za-z]+(?: \([^)]*\))?:\*\*").unwrap();
     let mut comments = Vec::new();
     for f in findings.as_array().into_iter().flatten() {
@@ -302,7 +304,7 @@ fn vetted_comments(findings: &Value, drafts: &Value) -> Vec<(Value, String)> {
             .trim();
         let mut placed = c.clone();
         placed["title"] = json!("your comment");
-        comments.push((placed, format!("{VETTED}\n\n{text}")));
+        comments.push((placed, text.to_string()));
     }
     comments
 }
@@ -342,7 +344,7 @@ fn review_to_submit(state: &Path, run: &Path) -> Result<ToSubmit> {
     }
     let result = read_valid_findings(run, "submit")?;
     let drafts = read_drafts(run)?;
-    let comments = vetted_comments(&result["findings"], &drafts);
+    let comments = review_comments(&result["findings"], &drafts);
     let files =
         crate::diff::diff_files(&fsx::read_text(&run.join("diff.patch")).unwrap_or_default());
     let outside: Vec<&Value> = comments

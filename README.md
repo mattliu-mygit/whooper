@@ -327,11 +327,13 @@ missing or does not fit `schemas/findings.json`, such as an empty file or findin
 verdict, has no drafts; whooper-draft names the first part that does not fit.
 
 `bin/whooper submit <run-id>` posts the review with the user's own gh login, as one GitHub review
-at the head the run reviewed. Each comment is `AI comment (vetted)`, a blank line, and the text,
-which keeps the Conventional Comments label it opens with, such as `**nit:**`; a text without one
-gets its finding kind's. Added comments come after the findings' and post as written, with no label
-added. An approval without a message says `Pre-approving to unblock` when it
-includes comments and nothing when it includes none; a message the user set posts as written. A
+at the head the run reviewed. Each finding's comment is `AI comment (vetted)`, a blank line, and
+the text, which keeps the Conventional Comments label it opens with, such as `**nit:**`; a text
+without one gets its finding kind's. The marker stays on a finding the user edited, since Whooper
+drafted it. Added comments, from `add` above, come after the findings' and post exactly as
+written, with no marker and no label. An approval without a message says
+`Pre-approving to unblock` when it includes comments and nothing when it includes none; a message
+the user set, such as one the page's Comment added a quote to, posts as written, with no marker. A
 review that includes no comment posts its message alone: an approval with the message `lgtm` posts
 an approval that says `lgtm`, and a comment review posts only what the user wrote.
 
