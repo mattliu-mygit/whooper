@@ -127,7 +127,7 @@ describe("the page store", () => {
   it("holds no button while an ask runs, so other actions stay usable, and every button for HOLD_MS after its reply", async () => {
     const { store, send, lastCall, held } = storeWithHost();
     send({ type: "open", route: "/reviews/r1" });
-    const asked = store.ask("Why?", "1");
+    const asked = store.ask("Why?");
     expect(held()).toBe(false);
 
     // Skip runs and ends while the ask still runs, and holds the buttons HOLD_MS after its reply.
@@ -141,7 +141,7 @@ describe("the page store", () => {
     send({ type: "result", reply_to: lastCall("ask"), json: "It timed out.\n" });
     expect(await asked).toBe("It timed out.");
     expect(held()).toBe(true);
-    expect(store.state.answers["1"]).toEqual([{ question: "Why?", answer: "It timed out." }]);
+    expect(store.state.answers).toEqual([{ question: "Why?", answer: "It timed out." }]);
     vi.advanceTimersByTime(HOLD_MS - 1);
     expect(held()).toBe(true);
     vi.advanceTimersByTime(1);
@@ -151,7 +151,7 @@ describe("the page store", () => {
   it("leaves the hold to an action that still runs when an ask's reply arrives", async () => {
     const { store, send, lastCall, held } = storeWithHost();
     send({ type: "open", route: "/reviews/r1" });
-    const asked = store.ask("Why?", null);
+    const asked = store.ask("Why?");
     const submitted = store.submit();
     send({ type: "error", reply_to: lastCall("ask"), message: "whooper-ask: the review is still running" });
     await expect(asked).rejects.toThrow("still running");

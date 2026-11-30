@@ -184,7 +184,7 @@ describe("a review's walkthrough", () => {
     await walkthrough();
     const card = await draftCard("retry.rs:7");
     expect(card).toHaveTextContent("Whooper's draft comment · nit · retry.rs:7 · included");
-    for (const name of ["Leave out", "Edit", "Ask about this"]) expect(within(card).getByRole("button", { name })).toBeEnabled();
+    for (const name of ["Leave out", "Edit"]) expect(within(card).getByRole("button", { name })).toBeEnabled();
     expect(within(card).queryByRole("button", { name: "Discard" })).not.toBeInTheDocument();
   }, 30_000);
 
@@ -268,7 +268,6 @@ describe("a review's walkthrough", () => {
     host.changeFromElsewhere(RUN, "add", "src/retry.rs", "RIGHT", "3", "Why three attempts?");
     const mine = await draftCard("retry.rs:3");
     expect(mine).toHaveTextContent("You · draft comment · retry.rs:3 · included");
-    expect(within(mine).queryByRole("button", { name: "Ask about this" })).not.toBeInTheDocument();
     fireEvent.click(within(mine).getByRole("button", { name: "Discard" }));
     expect(within(mine).getByRole("status")).toHaveTextContent("Discarding…");
     // The card is gone, so the corner by Decide… says what happened.

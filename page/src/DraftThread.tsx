@@ -1,4 +1,4 @@
-import { createMemo, createSignal, createUniqueId, For, Show } from "solid-js";
+import { createMemo, createSignal, createUniqueId, Show } from "solid-js";
 import { Button, Markdown } from "@prompting-time/ui";
 import { createFeedback, FeedbackLine, type Said } from "./feedback";
 import { addedComment, draftFindings, type PageStore } from "./store";
@@ -8,14 +8,14 @@ import { kindLabel, TITLE } from "./text";
  * One draft comment, Whooper's finding or one added, the user's own ("You") or an Ask answer ("From
  * Ask"), wherever the review draws it: under its line in the walkthrough's code and in the Diff, or in
  * a card for a line the diff doesn't show. Its buttons are Leave out, which dims it and folds it to
- * one line with Include to bring it back; Edit, whose editor saves on ⌘↵ and cancels on Esc; Ask
- * about this, for Whooper's findings, whose box asks on ⌘↵; and Discard, for added ones, which deletes it from the drafts
- * (whooper draft remove), so the card goes and the Submit and decision bars say "Discarded.". Each
+ * one line with Include to bring it back; Edit, whose editor saves on ⌘↵ and cancels on Esc; and
+ * Discard, for added ones, which deletes it from the drafts (whooper draft remove), so the card goes and the Submit and decision bars say "Discarded.". Each
  * change goes to the host as a whooper-draft request, the card's line says "Leaving out…" or
  * "Discarding…" until the host answers and then what it did or "Failed:" and why, and the drafts the
  * host answers with are what every card and the Submit count show. While the review takes no more
- * changes, the buttons that change it are disabled and the card says why. The editor and question
- * box keep their text for as long as the card lives, which the diff keeps across its rebuilds.
+ * changes, the buttons that change it are disabled and the card says why. The editor keeps its text
+ * for as long as the card lives, which the diff keeps across its rebuilds. To ask about the comment,
+ * the user selects its text, which the Ask panel quotes with the comment's line (selection.ts).
  */
 export function DraftThread(props: { store: PageStore; findingId: string }) {
   const store = props.store;
@@ -35,11 +35,6 @@ export function DraftThread(props: { store: PageStore; findingId: string }) {
   const text = () => choice()?.text ?? finding()?.draft ?? "";
   const [editing, setEditing] = createSignal(false);
   const [edited, setEdited] = createSignal("");
-  const [asking, setAsking] = createSignal(false);
-  const [question, setQuestion] = createSignal("");
-  // Ask runs apart from the other changes, which stay usable while Whooper's agent answers.
-  const [askBusy, setAskBusy] = createSignal(false);
-  const [askError, setAskError] = createSignal("");
   const busy = () => feedback.pending();
   const changeOff = () => busy() || locked();
   let editButton: HTMLButtonElement | undefined;
@@ -91,32 +86,6 @@ export function DraftThread(props: { store: PageStore; findingId: string }) {
     await change("Discarding…", async () => ({ text: await store.discard(props.findingId) }));
   }
 
-  // Another Ask, in the Ask panel or another card, does not disable this one: whooper ask gives each
-  // its own number, so they run side by side.
-  const canAsk = () => !askBusy() && question().trim() !== "";
-  // Whether this card's Ask runs, read at once, since Solid applies setAskBusy only at its next flush
-  // and a second ⌘↵ can land before that.
-  let askRunning = false;
-
-  /** Asks text, the question box's, which ⌘↵ passes as typed, since the box's last input may not have
-   * reached question() yet. */
-  async function ask(text = question()) {
-    if (askRunning || !text.trim()) return;
-    askRunning = true;
-    setAskBusy(true);
-    try {
-      await store.ask(text, props.findingId);
-      setAskError("");
-      setQuestion("");
-      setAsking(false);
-    } catch (e) {
-      setAskError((e as Error).message);
-    } finally {
-      askRunning = false;
-      setAskBusy(false);
-    }
-  }
-
   /** Whether the comment goes out, and why one is left out that the user didn't leave out: GitHub
    * takes no comment on its line, so Whooper starts it left out (submit::read_drafts). */
   const inclusion = () => {
@@ -139,6 +108,9 @@ export function DraftThread(props: { store: PageStore; findingId: string }) {
             class={!included() && !editing() ? "w-thread w-thread-folded" : "w-thread"}
             aria-label={`Draft comment on ${place()}`}
             data-included={included() ? "yes" : "no"}
+            data-draft-path={f().path}
+            data-draft-side={f().side}
+            data-draft-line={f().line}
           >
             <div class="w-thread-head">
               <p class="w-thread-meta">
@@ -189,11 +161,6 @@ export function DraftThread(props: { store: PageStore; findingId: string }) {
                       <Button ref={(element: HTMLButtonElement) => (editButton = element)} disabled={changeOff()} aria-describedby={describedBy()} onClick={edit}>
                         Edit
                       </Button>
-                      <Show when={!own()}>
-                        <Button disabled={askBusy()} onClick={() => setAsking(true)}>
-                          Ask about this
-                        </Button>
-                      </Show>
                     </Show>
                     <Show when={own()}>
                       <Button disabled={changeOff()} aria-describedby={describedBy()} onClick={discard}>
@@ -218,46 +185,6 @@ export function DraftThread(props: { store: PageStore; findingId: string }) {
               </Show>
             </div>
             <FeedbackLine feedback={feedback} held />
-            <Show when={asking()}>
-              <div class="w-ask">
-                <textarea
-                  class="w-textarea"
-                  aria-label="Question about this finding"
-                  placeholder="Ask Whooper about this finding"
-                  rows={2}
-                  value={question()}
-                  onInput={(e) => setQuestion(e.currentTarget.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-                      event.preventDefault();
-                      void ask(event.currentTarget.value);
-                    }
-                  }}
-                />
-                <div class="w-thread-actions">
-                  <Button variant="primary" disabled={!canAsk()} onClick={() => void ask()}>
-                    {askBusy() ? "Asking…" : "Ask"}
-                  </Button>
-                  <Button disabled={askBusy()} onClick={() => setAsking(false)}>
-                    Cancel
-                  </Button>
-                  <span class="w-hint">⌘↵ asks · Whooper's agent answers from the review's record. Nothing posts.</span>
-                </div>
-                <Show when={askError()}>
-                  <p class="w-error" role="alert">
-                    {askError()}
-                  </p>
-                </Show>
-              </div>
-            </Show>
-            <For each={store.state.answers[props.findingId] ?? []}>
-              {(entry) => (
-                <div class="w-answer">
-                  <p class="w-answer-question">{entry.question}</p>
-                  <p class="w-answer-text">{entry.answer}</p>
-                </div>
-              )}
-            </For>
           </section>
         );
       }}

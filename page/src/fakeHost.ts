@@ -638,19 +638,16 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       case "ask": {
         const [question, ...flags] = rest;
         const flag = (name: string) => (flags.includes(name) ? flags[flags.indexOf(name) + 1] : undefined);
-        const finding = flag("--finding");
-        const found = finding ? findingsOf(runId, "whooper-ask").findings.find((f) => f.id === finding) : undefined;
-        const about = found ? `finding ${found.id}, ${found.title}` : "the review";
         const answer =
           options.answer?.(question, flags) ??
-          `The fake host stands in for whooper-ask here, which would run the review's agent on ${about} and answer from the review's record, about: ${question}`;
+          `The fake host stands in for whooper-ask here, which would run the review's agent and answer from the review's record, about: ${question}`;
         if (!flags.includes("--json")) return `${answer}\n`;
         const saved = show(runId).asks;
         const id = Math.max(0, ...saved.map((a) => a.id)) + 1;
         const thread = flag("--thread");
         if (thread !== undefined && !saved.some((a) => a.id === Number(thread) && a.thread === a.id))
           throw new Error(`whooper-ask: no saved ask ${thread} in the run's asks to follow up`);
-        const ask: Ask = { id, thread: thread === undefined ? id : Number(thread), question, finding: finding ?? null, quote: flag("--quote") ?? null, from: flag("--from") ?? null, answer };
+        const ask: Ask = { id, thread: thread === undefined ? id : Number(thread), question, finding: null, quote: flag("--quote") ?? null, from: flag("--from") ?? null, answer };
         asks.set(runId, [...(asks.get(runId) ?? []), ask]);
         changed([`runs/${runId}/asks/${id}.json`]);
         return structuredClone(ask);

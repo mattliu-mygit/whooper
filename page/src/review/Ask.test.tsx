@@ -193,6 +193,31 @@ describe("selecting text in a review", () => {
     expect(screen.getByRole("region", { name: "Submit review" })).toHaveTextContent("2 included · 0 left out");
   }, 30_000);
 
+  it("asks about text selected in a draft comment, quoting it with the comment's file and line", async () => {
+    const host = openReview(RUN, {}, { answer: () => "It allows a--b." });
+    await walkthrough();
+    fireEvent.click(screen.getByRole("button", { name: "Diff" }));
+    fireEvent.click(await screen.findByRole("button", { name: /name\.go/ }, SLOW));
+    const card = await screen.findByRole("region", { name: "Draft comment on name.go:6" }, SLOW);
+    // The card has no Ask of its own: selecting its text is the way to ask about it.
+    expect(within(card).queryByRole("button", { name: /^Ask/ })).toBeNull();
+    // Pierre may move the card once it highlights the lines, which drops a selection made before, so
+    // the test selects again until the bar shows.
+    await waitFor(async () => {
+      const words = within(card).getByText(/lets/, { selector: ".w-thread-body p" });
+      const text = [...words.childNodes].find((node) => node.nodeType === Node.TEXT_NODE && node.textContent!.includes("lets"))!;
+      await select(text, 1, 5);
+      expect(bar()).toBeInTheDocument();
+    }, SLOW);
+    press("a");
+    expect(panel()).toHaveTextContent("Selected in internal/projects/name.go:6");
+    expect(panel()).toHaveTextContent("lets");
+    typeQuestion("Is a--b wrong?");
+    sendQuestion();
+    await within(panel()!).findByText("It allows a--b.");
+    expect(host.calls("ask").at(-1)).toEqual([RUN, "Is a--b wrong?", "--quote", "lets", "--from", "internal/projects/name.go:6", "--json"]);
+  }, 30_000);
+
   it("turns an answer into a draft comment from the ask on the asked line, or else adds it to the review's message under the vetted marker", async () => {
     const host = openReview(RUN, {}, { answer: () => "It returned a slug." });
     await walkthrough();
