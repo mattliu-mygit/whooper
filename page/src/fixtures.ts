@@ -489,6 +489,8 @@ const NOTHING_ELSE = { failure: null, cause: null, asks: [] };
 
 export function reviewRecords(): RunRecord[] {
   return [
+    // Listed only when a test adds them to the status.
+    ...notReviewed().records,
     {
       run_id: RETRY_RUN,
       repo: "example-org/widgets",
@@ -604,6 +606,47 @@ export function reviewRecords(): RunRecord[] {
 
 /** A review the user neither skipped nor removed. */
 const UNMARKED = { skipped_by_user: false, removed_by_user: false };
+
+/** Why the review agent declined each Not reviewed review, by PR, as an older review prompt let it
+ * decline an untagged team ask that was not small. */
+const DECLINED: Record<number, string> = {
+  140: "This untagged team ask is not small or mechanical: it rewrites the invoice exporter (about 420 added and 110 deleted lines) to stream rows in batches.",
+  141: "This untagged team ask is not small or mechanical: it moves every report query to the new reader across 18 files.",
+};
+
+/** The reviews the review agent declined, which no status lists unless a test adds them: their
+ * records, which whooper-show reads, and what whooper-status says of them, in Not reviewed. */
+export function notReviewed(): { records: RunRecord[]; reviews: StatusReview[]; items: StatusItem[] } {
+  const prs = [
+    { pr: 140, title: "feat(billing): stream the invoice export", author: "quinn", head: "e0c41a9b7d22", started: "2031-07-26T17:40:00-07:00", ended: "2031-07-26T17:43:10-07:00" },
+    { pr: 141, title: "refactor(reports): read reports through the new reader", author: "taylor", head: "a71f3c0e9b55", started: "2031-07-26T17:30:00-07:00", ended: "2031-07-26T17:32:05-07:00" },
+  ];
+  const runId = (pr: number) => `20310727T00${pr === 140 ? "40" : "30"}00Z-${pr}`;
+  return {
+    records: prs.map((p) => ({
+      run_id: runId(p.pr),
+      repo: "example-org/billing",
+      pr: p.pr,
+      title: p.title,
+      author: p.author,
+      head_sha: p.head,
+      outcome: "reviewed" as const,
+      findings: { status: "skipped" as const, skip_reason: DECLINED[p.pr], approval: { verdict: "look_first" as const, reason: "Skipped before review." }, findings: [] },
+      patch: PATCH_101,
+      ...NOTHING_ELSE,
+    })),
+    reviews: prs.map((p) => ({
+      run_id: runId(p.pr), repo: "example-org/billing", pr: p.pr, title: p.title, author: p.author,
+      url: `https://github.com/example-org/billing/pull/${p.pr}`, started_at: p.started, ended_at: p.ended, outcome: "reviewed" as const,
+      verdict: "look_first" as const, skipped: true, findings: 0, safe_to_approve: false, submitted: null, needs_you: false, cause: null,
+      head_sha: p.head, pr_head_sha: p.head, ...UNMARKED, not_reviewed_reason: DECLINED[p.pr],
+    })),
+    items: prs.map((p) => ({
+      id: runId(p.pr), group: "not-reviewed", title: p.title, detail: `billing#${p.pr} · @${p.author} · ${DECLINED[p.pr]}`, dot: "idle" as const,
+      project: null, updated_at: p.ended, route: `/reviews/${runId(p.pr)}`, actions: ["review-anyway", "skip", "remove"],
+    })),
+  };
+}
 
 /** One day of whooper-status's rounds_by_day: how many of its rounds ended with each result. */
 const day = (date: string, done: number, poll_failed = 0, interrupted = 0, skipped = 0) => ({ date, done, poll_failed, interrupted, skipped });

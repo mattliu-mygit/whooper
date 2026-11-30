@@ -1,6 +1,6 @@
 import { createEffect, createSignal, Match, Show, Switch, untrack } from "solid-js";
 import { CausesTab } from "./Causes";
-import { FailedReview, RunningReview } from "./FailedReview";
+import { FailedReview, NotReviewed, RunningReview } from "./FailedReview";
 import { ReviewScreen } from "./Review";
 import { ReviewHeader } from "./ReviewHeader";
 import { createListFilters, PastTab, ReviewsTab, waitingCount } from "./Reviews";
@@ -101,9 +101,11 @@ export function App(props: { store: PageStore }) {
                     if (entry && untrack(look) === undefined) setLook(memory.rememberLook(entry));
                   },
                 );
-                const withOverview = () => store.state.review?.run_id === runId && store.state.review.overview !== null;
+                // A review the agent declined shows why and Review anyway, not a walkthrough or a diff.
+                const declined = () => store.state.shown?.run_id === runId && store.state.shown.findings?.status === "skipped";
+                const withOverview = () => store.state.review?.run_id === runId && store.state.review.overview !== null && !declined();
                 // A finished review's Ask panel and selection bar, which the review's content holds.
-                const reviewed = () => store.state.review?.run_id === runId;
+                const reviewed = () => store.state.review?.run_id === runId && !declined();
                 const ask = createAsk(store);
                 let content: HTMLDivElement | undefined;
                 return (
@@ -129,6 +131,9 @@ export function App(props: { store: PageStore }) {
                       >
                         {(shown) => (
                           <Switch>
+                            <Match when={declined()}>
+                              <NotReviewed store={store} shown={shown()} />
+                            </Match>
                             <Match when={withOverview()}>
                               <OverviewReview store={store} memory={memory} views={views} look={look() ?? null} mode={mode()} onMode={setMode} />
                             </Match>

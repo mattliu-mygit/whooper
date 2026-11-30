@@ -663,14 +663,13 @@ impl<'a> Reader<'a> {
             .filter(|_| !superseded)
             .and_then(|r| self.rerun_queued(run, r, review.outcome));
         let runs_now = rerun_at.is_some() && repo.as_ref().is_some_and(|r| self.runs_now(r, pr));
-        // A rerun that whooper request queued: the recheck list's item says so, and where the PR sits
-        // in its stack.
+        // The recheck list's item of a queued rerun: whether whooper request queued it, and where the PR
+        // sits in its stack, and whether Review anyway asked for a full review.
         let request = repo.as_ref().filter(|_| rerun_at.is_some()).and_then(|r| {
             let mut key = Object::new();
             key.insert("repo".into(), json!(r));
             key.insert("pr".into(), json!(pr));
             read_object(&crate::work::recheck_path(self.state, &key))
-                .filter(|l| str_of(l, "source") == Some("request"))
         });
         let pr_state = synced
             .and_then(|e| e.get("state"))
@@ -682,12 +681,18 @@ impl<'a> Reader<'a> {
             || repo
                 .as_ref()
                 .is_some_and(|r| closed_on_github(self.state, r, pr));
+        // Why the review agent declined to review the PR, which then waits on no one: the user reads
+        // it in Not reviewed and may ask for the review anyway.
+        let not_reviewed = f
+            .filter(|f| f["status"] == "skipped")
+            .map(|f| f["skip_reason"].clone());
         let needs_you = !superseded
             && rerun_at.is_none()
             && !matches!(review.outcome, "running" | "waiting")
             && review.posted.is_none()
             && !review.skipped
-            && !review.removed;
+            && !review.removed
+            && not_reviewed.is_none();
         json!({
             "run_id": fsx::name_of(&run.path),
             "repo": repo,
@@ -699,7 +704,8 @@ impl<'a> Reader<'a> {
             "ended_at": ended,
             "outcome": review.outcome,
             "verdict": f.map(|f| f["approval"]["verdict"].clone()),
-            "skipped": f.is_some_and(|f| f["status"] == "skipped"),
+            "skipped": not_reviewed.is_some(),
+            "not_reviewed_reason": not_reviewed.unwrap_or(Value::Null),
             "findings": f.map(|f| f["findings"].as_array().map_or(0, Vec::len)).unwrap_or(0),
             "safe_to_approve": review.safe,
             "submitted": review.posted.as_ref().map(|s| json!({"event": s["request"]["event"], "at": fsx::modified(&run.path.join("submit.json"))})),
@@ -714,8 +720,12 @@ impl<'a> Reader<'a> {
             "new_commits": new_commits,
             "rerun_queued_at": rerun_at.map(|at| local_time(at as i64)),
             "rerun_runs_now": runs_now,
-            "rerun_requested": request.is_some(),
-            "stack_words": request.as_ref().and_then(crate::request::stack_words),
+            "rerun_requested": request.as_ref().is_some_and(|l| str_of(l, "source") == Some("request")),
+            "rerun_forced": request.as_ref().is_some_and(|l| l.get("force_full") == Some(&json!(true))),
+            "stack_words": request
+                .as_ref()
+                .filter(|l| str_of(l, "source") == Some("request"))
+                .and_then(crate::request::stack_words),
             "retry": review.item.as_ref().filter(|_| review.outcome == "failed").and_then(|i| self.retry(i, held)),
         })
         .as_object()
@@ -897,7 +907,8 @@ fn rerun_queued(review: &Object) -> bool {
 
 /// The status group of a PR's newest review: None once the user removed it; done once the user
 /// skipped it; reviewing while a rerun the user queued waits for its round, since the next review is
-/// on its way as for one that waits, and the run it reruns no longer needs the user; ready or look
+/// on its way as for one that waits, and the run it reruns no longer needs the user; not-reviewed
+/// when the review agent declined to review the PR, until the user skips or submits it; ready or look
 /// while it waits on the user's decision; done once the user is finished with it; reviewing while it
 /// runs or waits without a cause that stops every review; waiting while it waits or failed at such a
 /// cause; and failed when it failed at a cause of its own PR's.
@@ -909,6 +920,13 @@ fn review_group(review: &Object) -> Option<&'static str> {
         return Some("reviewing");
     }
     let reviewed = review["outcome"] == "reviewed";
+    if reviewed
+        && review["skipped"] == true
+        && review["submitted"].is_null()
+        && review["skipped_by_user"] != true
+    {
+        return Some("not-reviewed");
+    }
     let finished = !review["submitted"].is_null()
         || review["skipped_by_user"] == true
         || reviewed && review["needs_you"] == false;
@@ -980,6 +998,8 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
         // A review whooper request queued says Queued, and where it sits in its stack.
         let (word, stack) = if review.get("rerun_requested") == Some(&json!(true)) {
             ("Queued", review.get("stack_words").and_then(Value::as_str))
+        } else if review.get("rerun_forced") == Some(&json!(true)) {
+            ("Full review queued", None)
         } else {
             ("Rerun queued", None)
         };
@@ -1025,10 +1045,16 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
             Some(retry) => format!("{why} · {retry}"),
             None => why.to_string(),
         }
+    } else if group == "not-reviewed" {
+        // One line: Whooper's reason, which the row cuts to fit.
+        review
+            .get("not_reviewed_reason")
+            .and_then(Value::as_str)
+            .map(|r| r.split_whitespace().collect::<Vec<_>>().join(" "))
+            .filter(|r| !r.is_empty())
+            .unwrap_or_else(|| "skipped by the review agent".into())
     } else if review["needs_you"] == false {
         "not submitted".into()
-    } else if review["skipped"] == true {
-        "skipped, look first".into()
     } else {
         match review["findings"].as_i64().unwrap_or(0) {
             0 => "no findings".into(),
@@ -1057,8 +1083,13 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
     // Rerun review's action keeps its old name, retry: Prompting Time keeps the manifest it read
     // when it started, and drops a row action that manifest does not declare. whooper-rerun reads the
     // run's run.json, which a run that stopped before writing it lacks, as its missing head shows.
+    // Review anyway queues the full review a Not reviewed row lacks, in place of a plain rerun.
     if !running && repo.is_some() && review["head_sha"].is_string() {
-        actions.push("retry");
+        actions.push(if group == "not-reviewed" {
+            "review-anyway"
+        } else {
+            "retry"
+        });
     }
     if review["submitted"].is_null() && review["skipped_by_user"] == false {
         actions.push("skip");
@@ -1720,6 +1751,17 @@ mod tests {
                 "idle",
             ),
             (running.clone(), "reviewing", "running"),
+            // A review the agent declined waits on no one, until the user skips or submits it.
+            (
+                json!({"skipped": true, "needs_you": false}),
+                "not-reviewed",
+                "idle",
+            ),
+            (
+                json!({"skipped": true, "needs_you": false, "skipped_by_user": true}),
+                "done",
+                "idle",
+            ),
             // skip stopped the review.
             (
                 with_fields(running.clone(), json!({"skipped_by_user": true})),
@@ -1744,6 +1786,11 @@ mod tests {
         for (fields, actions) in [
             (running.clone(), json!(["skip"])),
             (json!({}), json!(["retry", "skip", "remove"])),
+            // Review anyway takes Rerun's place for a review the agent declined.
+            (
+                json!({"skipped": true, "needs_you": false}),
+                json!(["review-anyway", "skip", "remove"]),
+            ),
             (
                 json!({"skipped_by_user": true, "needs_you": false}),
                 json!(["retry", "remove"]),

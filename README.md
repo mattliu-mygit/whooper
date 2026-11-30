@@ -145,8 +145,12 @@ next poll 3:45 PM`; `blockers`, each cause that stops every review; and `items`,
 each PR you did not remove, at most 50, with `truncated` saying whether any were left out. Each item
 names its group among those `prompting-time-plugin.json` declares, the ones Prompting Time showed
 Whooper's reviews in before: Ready to approve, Needs a look, and Review failed, which wait on you,
-then Reviewing, which also holds the reviews whose rerun waits for its round, Waiting, which holds
-the reviews a cause that stops every review stopped, and Done.
+then Not reviewed, which holds the reviews the review agent declined (`findings.json` says `status`
+`skipped`), whose line gives the agent's `skip_reason` on one line and which wait on no one, Reviewing,
+which also holds the reviews whose rerun waits for its round, Waiting, which holds the reviews a cause
+that stops every review stopped, and Done. A Not reviewed review's row action is review-anyway
+([Rerun a review](#rerun-a-review)) in place of retry, and whooper-status gives the review
+`not_reviewed_reason`, the agent's reason, and `needs_you` false.
 For example, a review that ended with an `approve_once_ci_passes` verdict and one nit is in group
 `ready` with a green dot, the line `example-repo#12 · @alice · 1 finding`, the route
 `/reviews/<run-id>`, where Whooper's page shows it, and the row actions retry (Rerun review), skip,
@@ -492,6 +496,13 @@ the manifest's `retry` action, titled Rerun review, adding the run ID; a review'
 `--item` before it. `--item` given more than once queues each review
 ([Act on several reviews](#act-on-several-reviews)).
 
+`bin/whooper rerun --force-full <run-id>` is Review anyway, for a review the review agent declined: the
+recheck list's item also says `force_full`, and the review's prompt says you asked for a full review of
+the PR at that head, which the agent may not skip. It holds at that head only: a poll's item at that
+head keeps it, a poll's item at a new head or a later plain rerun drops it. Until the review starts, its
+line says `Full review queued · next round`, and whooper-status gives it `rerun_forced` true. Prompting
+Time runs it as the manifest's `review-anyway` action, a row action of Not reviewed reviews.
+
 Before Whooper's buttons said Rerun, the command was `bin/whooper retry`, and that name still works.
 The manifest's action keeps the name `retry`, since Prompting Time goes on using the manifest it read
 when it started or installed Whooper, and the record keeps the word `retry`, so a record an older
@@ -662,7 +673,7 @@ and agent row, such as `Paused` or `Running · next poll 3:45 PM`, then four tab
 Reviews, at `/`, which Prompting Time opens when you click Whooper's name, lists the newest review of
 each pull request that started today, from whooper-reviews ([See reviews](#see-reviews)), in one section
 per group status format 2 puts them in, in this order: Ready to approve, Needs a look, and Review failed,
-which wait on you, then Reviewing, Waiting, and Done, each newest first, under a line that counts them
+which wait on you, then Not reviewed, Reviewing, Waiting, and Done, each newest first, under a line that counts them
 all, such as `73 reviews from today`, with a search by title, repo, PR number, or author. A group with
 no review has no section. A menu beside the search widens both lists to the last 7 days, the last 30
 days, or all time. Older reviews that still wait on you fold to one line that counts them, such as `3
@@ -671,13 +682,16 @@ each with the day it ran. A section's header has the group's dot, name, and coun
 · 12`, which a click folds to that line and another unfolds; a checkbox that selects all of its reviews,
 those past the rows shown too; a link with the section's most useful action, which runs on all of its
 reviews it fits and asks first, with how many, such as `Rerun 4 reviews?`, when that is more than one:
-`Rerun all 4` on Review failed, `Skip all 3` on Reviewing and on Waiting, `Remove all 64 from the list`
+`Rerun all 4` on Review failed, `Review anyway all 2` on Not reviewed, `Skip all 3` on Reviewing and on Waiting, `Remove all 64 from the list`
 on Done, and none on Ready to approve and Needs a look; and a ⋯ menu with each other action that fits at
 least one of them, which runs on all it fits, such as `Remove 2 of 3 from the list`. Each section shows
 10 rows, then Show 50 more, which shows the next 50, or as many as are left, such as `Show 4 more`, each
 time until all show, and Show all while more than 50 are left. Its tab counts every review waiting on
 you, however old, and its header says the same. Each row opens its review, and its ⋯ menu opens it,
-selects it, skips it or undoes the skip, removes it from the list, with Undo, or reruns it. Under the
+selects it, skips it or undoes the skip, removes it from the list, with Undo, or reruns it, or for a Not
+reviewed review, whose line is the agent's reason, reviews it anyway, which queues a full review and says
+`Queued a full review of “…”` or `Queued 2 full reviews for the next round`. Opening a Not reviewed
+review shows why the agent skipped it and a Review anyway button, not an empty walkthrough. Under the
 search, Request a review opens, on a click, a box where you type PR links, `owner/repo#123`, `#123`, or
 a description, such as `the CES rows stack by andrew`; Enter or Find runs whooper request
 ([Request a review](#request-a-review)), and the box says `Finding the stack…` at once, then lists what

@@ -139,7 +139,7 @@ interface Section {
   rows: Row[];
 }
 
-type RowAction = "skip" | "unskip" | "remove" | "restore" | "retry";
+type RowAction = "skip" | "unskip" | "remove" | "restore" | "retry" | "anyway";
 
 /** What each row action calls, and how its notice words what it did: `what` is the review's quoted
  * title, or "3 reviews". Skip and Remove offer Undo, which is Undo skip and Restore. `counted` puts how
@@ -153,7 +153,7 @@ const ACTIONS: Record<
     counted(count: string): string;
     verb: string;
     asks: string;
-    command: "skip" | "remove" | "retry";
+    command: "skip" | "remove" | "retry" | "review-anyway";
     flags: string[];
     done(what: string, outcomes: Outcome[]): string;
     /** What the list's line says the moment the action is pressed, for `what` of `count` reviews. */
@@ -222,12 +222,24 @@ const ACTIONS: Record<
     pending: (what, count) => (count === 1 ? `Queuing a rerun of ${what}…` : `Queuing ${plural(count, "rerun")}…`),
     row: "queuing rerun…",
   },
+  // Review anyway, for a review the agent declined: a full review that the agent may not skip.
+  anyway: {
+    label: "Review anyway",
+    counted: (count) => `Review anyway ${count}`,
+    verb: "Review anyway",
+    asks: "The next round reviews each of their pull requests in full, at the head it has now, though the review agent skipped them before, and each new review replaces the one it skipped. It has no Undo.",
+    command: "review-anyway",
+    flags: [],
+    done: (what, outcomes) => (outcomes.length === 1 ? `Queued a full review of ${what}.` : `Queued ${plural(outcomes.length, "full review")} for the next round.`),
+    pending: (what, count) => (count === 1 ? `Queuing a full review of ${what}…` : `Queuing ${plural(count, "full review")}…`),
+    row: "queuing full review…",
+  },
 };
 const ORDER = Object.keys(ACTIONS) as RowAction[];
 
 /** The action a section's header shows as a link, with how many reviews it runs on, "Rerun all 4",
  * beside its ⋯ menu, which holds the rest. Ready to approve and Needs a look have none. */
-const LINKED: Record<string, RowAction> = { failed: "retry", reviewing: "skip", waiting: "skip", done: "remove", removed: "restore" };
+const LINKED: Record<string, RowAction> = { failed: "retry", "not-reviewed": "anyway", reviewing: "skip", waiting: "skip", done: "remove", removed: "restore" };
 
 /** An action's label for the `fit` of `total` reviews it runs on: its plain label for one review,
  * "Rerun all 7" when it fits each of them, else "Rerun 5 of 7". */
@@ -317,6 +329,7 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters }) {
     else if (review.skipped_by_user) menu.push("unskip");
     if (actions.includes("remove")) menu.push("remove");
     if (actions.includes("retry")) menu.push("retry");
+    if (actions.includes("review-anyway")) menu.push("anyway");
     return {
       id: item.id,
       route: item.route,
@@ -786,12 +799,13 @@ function RowList(props: { store: PageStore; sections: Section[]; view: ListView;
   }
 
   /** Runs action on the rows it fits, the checked rows', a section's, or a row's. When it fits more than
-   * one, it asks first for a removal, and for any action with `ask`, as a section's link passes. */
+   * one, it asks first for a removal and for Review anyway, which starts full reviews, and for any
+   * action with `ask`, as a section's link passes. */
   async function run(action: RowAction, rows: Row[], ask = false) {
     if (store.heldNow() || feedback.busy()) return;
     const fit = fitting(rows, action);
     const left = rows.filter((row) => !row.menu.includes(action));
-    if (fit.length > 1 && (ask || action === "remove")) setConfirming({ action, rows: fit, left });
+    if (fit.length > 1 && (ask || action === "remove" || action === "anyway")) setConfirming({ action, rows: fit, left });
     else await apply(fit, action, left);
   }
 

@@ -208,8 +208,8 @@ impl Reviews {
             "findings": 0, "safe_to_approve": false, "submitted": null, "needs_you": true, "cause": null,
             "head_sha": "h1", "pr_head_sha": null, "skipped_by_user": false, "skip_reason": null,
             "removed_by_user": false, "pr_state": null, "new_commits": null,
-            "rerun_queued_at": null, "rerun_runs_now": false, "rerun_requested": false,
-            "stack_words": null, "retry": null});
+            "rerun_queued_at": null, "rerun_runs_now": false, "rerun_requested": false, "rerun_forced": false,
+            "stack_words": null, "retry": null, "not_reviewed_reason": null});
         for (k, v) in fields.as_object().unwrap() {
             r[k] = v.clone();
         }
@@ -323,7 +323,7 @@ fn status_lists_the_reviews_of_the_last_30_days_newest_first() {
             r.review(&submitted, json!({"verdict": "approve_once_ci_passes", "findings": 1, "safe_to_approve": true,
                 "needs_you": false, "submitted": {"event": "APPROVE", "at": local(started(&submitted) + 30 * MIN)}})),
             r.review(&posting, json!({"verdict": "approve_once_ci_passes", "findings": 1, "safe_to_approve": true})),
-            r.review(&skipped, json!({"skipped": true})),
+            r.review(&skipped, json!({"skipped": true, "needs_you": false, "not_reviewed_reason": "Not small or mechanical."})),
             r.review(&failed, json!({"outcome": "failed", "verdict": null, "cause": cause("agent_no_findings"),
                 "ended_at": local(started(&failed) + 21 * MIN)})),
             r.review(&timed_out, json!({"outcome": "failed", "findings": 1, "cause": cause("time_limit"),

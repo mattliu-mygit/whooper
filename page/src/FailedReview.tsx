@@ -1,6 +1,7 @@
 import { createSignal, For, Show, untrack } from "solid-js";
 import { Button, Markdown, StatusDot, Textarea } from "@prompting-time/ui";
 import { newestAtCause } from "./Causes";
+import { createFeedback, FeedbackLine } from "./feedback";
 import type { Shown } from "./protocol";
 import type { PageStore } from "./store";
 import { shortSha, waitingText } from "./text";
@@ -152,6 +153,73 @@ export function FailedReview(props: { store: PageStore; shown: Shown }) {
           </ol>
         </section>
       </Show>
+    </section>
+  );
+}
+
+/**
+ * A review the review agent declined, whose findings.json says skipped: the PR, why the agent skipped
+ * it, and Review anyway, which queues a full review the agent may not skip, in place of a walkthrough
+ * with nothing in it. Its line says at once that it queues, then what whooper-rerun printed, with Poll
+ * now, or "Failed:" and why. Once the review is queued, the card says when it runs.
+ */
+export function NotReviewed(props: { store: PageStore; shown: Shown }) {
+  const store = props.store;
+  const feedback = createFeedback();
+  const polling = createFeedback();
+  const reason = () => props.shown.findings?.skip_reason?.trim() || "The review agent didn't say why.";
+  // The review whooper-reviews lists for this run, with the rerun it queued, not yet started.
+  const queued = () =>
+    (store.state.listed?.reviews ?? store.state.status?.reviews ?? []).find((review) => review.run_id === props.shown.run_id && review.rerun_queued_at);
+  const busy = () => store.held() || feedback.pending();
+  const poll = () => {
+    feedback.clear();
+    void polling.run("Polling GitHub and Slack…", async () => (await store.round(), { text: "Polled GitHub and Slack." }));
+  };
+  const reviewAnyway = () => {
+    if (store.heldNow()) return;
+    void feedback.run("Queuing a full review…", async () => {
+      const printed = await store.reviewAnyway();
+      return { text: printed || "Queued a full review.", follow: { label: "Poll now", run: poll } };
+    });
+  };
+  return (
+    <section class="w-column" aria-labelledby="not-reviewed-title">
+      <header>
+        <h1 id="not-reviewed-title">{prTitle(props.shown)}</h1>
+        <Show when={props.shown.run}>
+          {(run) => (
+            <p class="w-meta">
+              {run().repo}#{run().pr}
+              {props.shown.author ? ` · ${props.shown.author}` : ""}
+            </p>
+          )}
+        </Show>
+      </header>
+      <section class="w-card w-failed verdict-banner" data-tone="attention" aria-labelledby="not-reviewed-heading">
+        <Show when={queued()}>
+          {(rerun) => (
+            <p class="w-rerun">
+              <StatusDot status={rerun().rerun_runs_now ? "running" : "idle"} />
+              {rerun().rerun_forced ? "Full review queued" : "Rerun queued"} · {rerun().rerun_runs_now ? "runs now" : "next round"}
+            </p>
+          )}
+        </Show>
+        <h2 id="not-reviewed-heading">
+          <StatusDot status="idle" />
+          Not reviewed
+        </h2>
+        <p>Whooper's review agent skipped this pull request:</p>
+        <blockquote class="w-not-reviewed-reason">{reason()}</blockquote>
+        <div class="w-thread-actions">
+          <Button variant="primary" disabled={busy() || queued() !== undefined} onClick={reviewAnyway}>
+            Review anyway
+          </Button>
+          <span class="w-hint">Queues a full review for the next round. Nothing posts.</span>
+        </div>
+        <FeedbackLine feedback={feedback} held={busy() || polling.pending()} />
+        <FeedbackLine feedback={polling} held={false} />
+      </section>
     </section>
   );
 }

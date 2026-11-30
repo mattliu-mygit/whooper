@@ -483,6 +483,14 @@ ul {
   font-weight: var(--s-weight-medium);
 }
 
+/* Why the review agent skipped a review, as it wrote it. */
+.w-not-reviewed-reason {
+  margin: 0;
+  padding-inline-start: var(--s-space-8);
+  border-inline-start: var(--s-border-medium) solid var(--s-border-strong);
+  white-space: pre-wrap;
+}
+
 .w-log {
   overflow: auto;
   max-block-size: 16rem;
