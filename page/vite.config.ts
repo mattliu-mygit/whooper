@@ -1,5 +1,49 @@
 import solid from "@solidjs/vite-plugin";
+import type { Plugin, Rollup } from "vite";
 import { defineConfig } from "vitest/config";
+
+/**
+ * The chunks of the diff's highlighter that index.html preloads, by the name each has in
+ * @prompting-time/ui: Shiki, which brings its core, the list of its grammars, and the JavaScript
+ * regex engine, which Pierre uses because Prompting Time's page policy blocks WebAssembly. Each
+ * build renames them, so a page open across a rebuild or update could no longer load them later
+ * and would draw empty diffs (see src/highlighter.ts). The build fails if one is missing, as when a
+ * new @prompting-time/ui renames them.
+ */
+export const HIGHLIGHTER_CHUNKS = ["shiki", "langs", "engine-javascript"];
+
+/** The files of the highlighter's chunks and the chunks they import, except the page's entry. */
+function highlighterFiles(bundle: Rollup.OutputBundle): string[] {
+  const chunks = Object.values(bundle).filter((output): output is Rollup.OutputChunk => output.type === "chunk");
+  const byFile = new Map(chunks.map((chunk) => [chunk.fileName, chunk]));
+  const files = new Set<string>();
+  const add = (chunk: Rollup.OutputChunk) => {
+    if (chunk.isEntry || files.has(chunk.fileName)) return;
+    files.add(chunk.fileName);
+    for (const imported of chunk.imports) add(byFile.get(imported)!);
+  };
+  for (const name of HIGHLIGHTER_CHUNKS) {
+    // Rolldown names a chunk for its module, here UI's chunk file, such as shiki-DqUGQml5.js.
+    const chunk = chunks.find((candidate) => new RegExp(`^${name}-[\\w-]{8}$`).test(candidate.name));
+    if (!chunk) throw new Error(`The build has no ${name} chunk of the diff's highlighter to preload; see HIGHLIGHTER_CHUNKS in vite.config.ts.`);
+    add(chunk);
+  }
+  return [...files].sort();
+}
+
+const preloadHighlighter: Plugin = {
+  name: "whooper-preload-highlighter",
+  apply: "build",
+  transformIndexHtml: {
+    order: "post",
+    handler: (_html, { bundle }) =>
+      highlighterFiles(bundle!).map((file) => ({
+        tag: "link",
+        attrs: { rel: "modulepreload", crossorigin: true, href: `./${file}`, "data-highlighter": true },
+        injectTo: "head" as const,
+      })),
+  },
+};
 
 // Prompting Time shows the page in an iframe sandboxed to scripts only, which gives it the opaque
 // origin "null", so even its own module scripts load as cross-origin requests. The dev server and
@@ -7,7 +51,7 @@ import { defineConfig } from "vitest/config";
 const sandboxed = { origin: "null" };
 
 export default defineConfig({
-  plugins: [solid()],
+  plugins: [solid(), preloadHighlighter],
   // Relative asset paths, so the built page works wherever Prompting Time serves page/dist from.
   base: "./",
   server: { host: "localhost", port: 5175, strictPort: true, cors: sandboxed },
