@@ -40,10 +40,14 @@
 //   reviews [--since <time>]   bin/whooper reviews: every review since the start of the span the
 //                              lists show, and each older one that still waits on you, for the tabs
 //   show-review <run-id>       bin/whooper-show --json <run-id>: the review the page shows
-//   draft <run-id> [<op> [<finding>] [<text>]]
-//                              bin/whooper-draft: changes the drafts and prints them
+//   draft <run-id> [<op> [<finding>] [<text>]], draft <run-id> add <path> <side> <line> <text>
+//                              bin/whooper-draft: changes the drafts and prints them; add puts the
+//                              user's own comment on a line of the diff
 //   ask <run-id> <question> [--finding <id>]
 //                              bin/whooper-ask: prints the answer
+//   ask <run-id> <question> (--quote <text> --from <where> | --thread <n>)? --json
+//                              bin/whooper-ask: the Ask panel's question, about selected text or a
+//                              follow-up in conversation n; prints the saved Ask
 //   submit <run-id> [--approve-anyway] [--allow-mentions]
 //                              bin/whooper-submit, after Prompting Time's confirmation
 //   skip <run-id> [--undo], remove <run-id> [--undo], retry <run-id>
@@ -208,7 +212,7 @@ export interface Shown {
    * repo's setup script printed, whose last lines end failure; null when it has none. */
   failure_log: string | null;
   /** whooper-ask's answers, oldest first. */
-  asks: { question: string; finding: string | null; answer: string }[];
+  asks: Ask[];
   submitted: object | null;
   cause: Cause | null;
   head_sha: string | null;
@@ -220,6 +224,23 @@ export interface Shown {
   connections: Connections | null;
   test_gaps: TestGaps | null;
   examples: Examples | null;
+}
+
+/** One of whooper-ask's saved answers, asks/<id>.json. */
+export interface Ask {
+  /** Its number, n of asks/<n>.json. */
+  id: number;
+  /** The number of the ask that started its conversation: its own for a new question, an earlier one's
+   * for a follow-up. */
+  thread: number;
+  question: string;
+  finding: string | null;
+  /** Text the user selected in the review, and where it sits, such as "What this PR does" or
+   * "src/api.go:42"; absent or null for a question about nothing selected. A follow-up has none of its
+   * own: its conversation's first ask holds it. */
+  quote?: string | null;
+  from?: string | null;
+  answer: string;
 }
 
 export type Verdict = "approve_once_ci_passes" | "look_first";
@@ -235,7 +256,8 @@ export interface Finding {
   in_diff: boolean;
   title: string;
   draft: string;
-  kind: "caller_visible_bug" | "ci_failure" | "nit" | "question" | "other";
+  /** comment for a comment the user added (Drafts' comments), which findings.json never holds. */
+  kind: "caller_visible_bug" | "ci_failure" | "nit" | "question" | "other" | "comment";
 }
 
 /** findings.json, which fits schemas/findings.json. */
@@ -251,7 +273,20 @@ export interface FindingsResult {
 export interface Drafts {
   event: "APPROVE" | "COMMENT";
   message: string;
+  /** Per finding or added comment ID. */
   findings: Record<string, { included: boolean; text?: string }>;
+  /** The comments the user added on lines of the diff, `whooper draft add`, as you-1, you-2, and so
+   * on, in the order added; absent before the first. */
+  comments?: AddedComment[];
+}
+
+/** A comment the user added on a line of the diff, from a selection or an answer. */
+export interface AddedComment {
+  id: string;
+  path: string;
+  line: number;
+  side: "LEFT" | "RIGHT";
+  text: string;
 }
 
 /** Lines inside one hunk of a file of diff.patch, counted in the head, or for a deleted file at the
@@ -407,6 +442,7 @@ export interface Review {
 export type DraftChange =
   | { op: "include" | "leave-out"; finding: string }
   | { op: "text"; finding: string; text: string }
+  | { op: "add"; path: string; side: "LEFT" | "RIGHT"; line: number; text: string }
   | { op: "approve" | "comment" }
   | { op: "message"; text: string };
 

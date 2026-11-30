@@ -3,9 +3,11 @@ import {
   CallError,
   PROTOCOL_VERSION,
   readHostMessage,
+  type Ask,
   type BatchResults,
   type Drafts,
   type DraftChange,
+  type Finding,
   type Review,
   type ReviewList,
   type Shown,
@@ -90,6 +92,8 @@ export interface PageState {
   loadError: string | null;
   /** This session's answers to Ask about this, by finding ID; "" holds questions about the whole review. */
   answers: Record<string, { question: string; answer: string }[]>;
+  /** The Ask panel's answers this session, which whooper-show lists too once it reads the review again. */
+  asked: Ask[];
   /** Findings the user discarded: left out of the review and folded to one line. */
   discarded: Record<string, boolean>;
   /** What whooper-submit printed after it posted the review on screen. */
@@ -123,6 +127,24 @@ function reviewOf(shown: Shown): Review | null {
   };
 }
 
+/** The review's draft comments: Whooper's findings, then the comments the user added on lines of the
+ * diff, as findings of kind comment, which DraftThread and the walkthrough show the same way. */
+export function draftFindings(review: Review): Finding[] {
+  const added = (review.drafts.comments ?? []).map(
+    (c): Finding => ({ id: c.id, path: c.path, line: c.line, side: c.side, in_diff: true, title: "Your comment", draft: c.text, kind: "comment" }),
+  );
+  return [...review.findings.findings, ...added];
+}
+
+/** The review's asks in conversations, each oldest first, the conversations in the order they started:
+ * whooper-show's, then this session's that it does not list yet. */
+export function askThreads(shown: readonly Ask[], asked: readonly Ask[]): Ask[][] {
+  const all = [...shown, ...asked.filter((a) => !shown.some((s) => s.id === a.id))].sort((a, b) => a.id - b.id);
+  const threads = new Map<number, Ask[]>();
+  for (const ask of all) threads.set(ask.thread, [...(threads.get(ask.thread) ?? []), ask]);
+  return [...threads.values()];
+}
+
 /** How long the action buttons stay disabled after an action's reply, or after an open that arrives
  * in that time: long enough for Prompting Time to open the next item the action moved past. */
 export const HOLD_MS = 600;
@@ -145,6 +167,7 @@ export function createPageStore(link: HostLink) {
     review: null,
     loadError: null,
     answers: {},
+    asked: [],
     discarded: {},
     submitted: null,
   });
@@ -316,6 +339,7 @@ export function createPageStore(link: HostLink) {
       s.review = null;
       s.loadError = null;
       s.answers = {};
+      s.asked = [];
       s.discarded = {};
       s.submitted = null;
     });
@@ -452,6 +476,7 @@ export function createPageStore(link: HostLink) {
       const id = runId();
       const args = [id, change.op];
       if ("finding" in change) args.push(change.finding);
+      if (change.op === "add") args.push(change.path, change.side, String(change.line));
       if ("text" in change) args.push(change.text);
       const drafts = (await call("draft", args)) as Drafts;
       setDrafts(id, drafts);
@@ -474,6 +499,19 @@ export function createPageStore(link: HostLink) {
         if (openRun() === id) (s.answers[finding ?? ""] ??= []).push({ question, answer });
       });
       return answer;
+    },
+    /** The Ask panel's question: about text the user selected, with where it sits, a follow-up in
+     * conversation `thread`, or else about the whole review. Resolves with the saved ask. */
+    askInPanel: async (question: string, about: { quote: string; from: string } | { thread: number } | null) => {
+      const id = runId();
+      const args = [id, question];
+      if (about && "quote" in about) args.push("--quote", about.quote, "--from", about.from);
+      if (about && "thread" in about) args.push("--thread", String(about.thread));
+      const saved = (await holdingAsk(() => call("ask", [...args, "--json"]))) as Ask;
+      setState((s) => {
+        if (openRun() === id) s.asked.push(saved);
+      });
+      return saved;
     },
     /** Asks Prompting Time to open url in the user's browser, which it does only for an origin the
      * manifest's page.open_urls lists; rejects with its refusal. */

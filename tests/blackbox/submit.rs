@@ -1163,3 +1163,62 @@ fn submit_refuses_a_run_json_it_cannot_read() {
     }
     assert!(s.posted().is_empty());
 }
+
+#[test]
+fn a_comment_added_on_a_diff_line_is_drafted_and_posts_as_written_with_the_vetted_marker() {
+    let s = Submit::new();
+    let orders = "services/orders/internal/api/orders.go";
+    let drafts = s.draft(&["add", orders, "RIGHT", "42", "Why sleep here?"]);
+    assert_eq!(
+        drafts["comments"],
+        json!([{"id": "you-1", "path": orders, "line": 42, "side": "RIGHT", "text": "Why sleep here?"}])
+    );
+    assert_eq!(drafts["findings"], json!({"you-1": {"included": true}}));
+    s.draft(&[
+        "add",
+        "services/orders/README.md",
+        "LEFT",
+        "2",
+        "Keep this line?",
+    ]);
+    s.draft(&["leave-out", "you-2"]);
+    s.draft(&["text", "you-1", "Why sleep 2 s here?"]);
+    s.draft(&["include", "3"]);
+    let result = s.submit(&[]);
+    assert_eq!(code(&result), Some(0), "{}", err(&result));
+    // A finding's comment comes first, with its label; the added comment posts as the user wrote it.
+    assert_eq!(
+        s.posted()[0]["comments"],
+        json!([nit_comment(), {"path": orders, "line": 42, "side": "RIGHT",
+            "body": format!("{VETTED}Why sleep 2 s here?")}])
+    );
+}
+
+#[test]
+fn draft_refuses_a_comment_it_cannot_place() {
+    let s = Submit::new();
+    let orders = "services/orders/internal/api/orders.go";
+    for (change, why) in [
+        (
+            &["add", orders, "RIGHT", "200", "x"][..],
+            "outside the PR's diff",
+        ),
+        (
+            &["add", "other.go", "RIGHT", "40", "x"],
+            "outside the PR's diff",
+        ),
+        (&["add", orders, "MIDDLE", "40", "x"], "not LEFT"),
+        (&["add", orders, "RIGHT", "0", "x"], "not a line number"),
+        (&["add", orders, "RIGHT", "forty", "x"], "not a line number"),
+        (&["add", orders, "RIGHT", "40", " "], "text is empty"),
+        (&["add", orders, "RIGHT", "40"], "usage"),
+        (&["include", "you-1"], "no finding you-1"),
+    ] {
+        let mut args = vec!["draft", RUN_ID];
+        args.extend(change);
+        let out = s.w.run(&args);
+        assert_eq!(code(&out), Some(1), "{change:?}");
+        assert!(err(&out).contains(why), "{change:?}: {}", err(&out));
+    }
+    assert!(!s.run.join("drafts.json").exists());
+}

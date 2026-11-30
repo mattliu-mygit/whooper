@@ -1,0 +1,218 @@
+import { screen, waitFor, within } from "@testing-library/dom";
+import { flush } from "solid-js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { SLOW_MS } from "../feedback";
+import { NAME_RUN } from "../fixtures";
+import type { Ask } from "../protocol";
+import { fireEvent, openReview, press, SLOW, walkthrough } from "../test/review";
+
+const RUN = NAME_RUN;
+const WHAT = "What this PR does";
+
+function gate() {
+  let open!: () => void;
+  const promise = new Promise<void>((resolve) => (open = resolve));
+  return { promise, open };
+}
+
+/** Selects the text of `node` from `start` to `end`, as a drag does, and lets the mouse go over it. */
+async function select(node: Node, start: number, end: number) {
+  const range = document.createRange();
+  range.setStart(node, start);
+  range.setEnd(node, end);
+  const selection = document.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+  fireEvent.mouseUp(node.parentElement!);
+  // The bar reads the selection once it settles, after the mouse lets go.
+  await new Promise((resolve) => setTimeout(resolve));
+  flush();
+}
+
+/** The first text node of "What this PR does", "Projects check their names before they get a bucket, instead of ". */
+const summaryText = () => document.createTreeWalker(screen.getByRole("region", { name: WHAT }).querySelector("p")!, NodeFilter.SHOW_TEXT).nextNode()!;
+
+/** Selects the text of a line of the diff inside Pierre's shadow DOM. jsdom keeps no selection there,
+ * so getComposedRanges, which WebKit and recent Chromium have, stands in with a range over it. */
+async function selectLine(path: string, type: string) {
+  // Pierre may draw the lines again once it highlights them, so the range is over the line drawn now.
+  const row = () => document.querySelector(`[data-path="${path}"] diffs-container`)?.shadowRoot?.querySelector(`[data-line-type="${type}"][data-line]`);
+  await waitFor(() => expect(row()).toBeTruthy(), { timeout: 15_000 });
+  const selection = document.getSelection() as Selection & { getComposedRanges?: unknown };
+  selection.getComposedRanges = () => {
+    const range = document.createRange();
+    range.selectNodeContents(row()!);
+    return [range];
+  };
+  fireEvent.mouseUp(document.querySelector(`[data-path="${path}"]`)!);
+  await new Promise((resolve) => setTimeout(resolve));
+  flush();
+}
+
+const bar = () => screen.queryByRole("toolbar", { name: "Selected text" });
+const panel = () => screen.queryByRole("complementary", { name: "Ask about this PR" });
+const askBox = () => within(panel()!).getByRole("textbox", { name: "Question" });
+const typeQuestion = (text: string) => fireEvent.input(askBox(), { target: { value: text } });
+const sendQuestion = () => fireEvent.click(within(panel()!).getByRole("button", { name: /^(Ask|Asking…)/ }));
+
+afterEach(() => {
+  vi.useRealTimers();
+  document.getSelection()?.removeAllRanges();
+  const selection = document.getSelection();
+  if (selection) Reflect.deleteProperty(selection, "getComposedRanges");
+});
+
+describe("selecting text in a review", () => {
+  it("shows Ask and Comment at the selection, which Esc closes along with the selection", async () => {
+    openReview(RUN);
+    await walkthrough();
+    expect(bar()).toBeNull();
+    await select(summaryText(), 0, 23);
+    expect(bar()).toBeInTheDocument();
+    expect(within(bar()!).getByRole("button", { name: "Ask A" })).toBeInTheDocument();
+    expect(within(bar()!).getByRole("button", { name: "Comment C" })).toBeInTheDocument();
+    press("Escape");
+    expect(bar()).toBeNull();
+    expect(document.getSelection()!.toString()).toBe("");
+    // A selection outside the review, such as in its header, shows no bar.
+    await select(document.createTreeWalker(screen.getByRole("button", { name: "Back to the list" }), NodeFilter.SHOW_TEXT).nextNode()!, 0, 4);
+    expect(bar()).toBeNull();
+  }, 30_000);
+
+  it("asks about the selection in the Ask panel, which says it asks, then shows the answer, or Failed and why", async () => {
+    const asked = gate();
+    let refuse = true;
+    const host = openReview(RUN, {}, {
+      wait: (action) => (action === "ask" ? asked.promise : undefined),
+      refuse: (action) => (action === "ask" && refuse ? "whooper-ask: the ask run exited 1 without an answer" : null),
+      answer: (question) => `Answer to ${question}`,
+    });
+    await walkthrough();
+    expect(screen.getByRole("button", { name: "Ask about this PR · A" })).toHaveAttribute("aria-expanded", "false");
+    await select(summaryText(), 0, 23);
+    press("a");
+    expect(bar()).toBeNull();
+    expect(panel()).toHaveTextContent(`Selected in ${WHAT}`);
+    expect(panel()).toHaveTextContent("Projects check their na");
+    expect(askBox()).toHaveAttribute("placeholder", "Ask about the selected text");
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    typeQuestion("Why not keep slugify?");
+    sendQuestion();
+    expect(within(panel()!).getByRole("status")).toHaveTextContent(/^Asking…$/);
+    expect(panel()).toHaveTextContent("Why not keep slugify?");
+    vi.advanceTimersByTime(SLOW_MS);
+    flush();
+    expect(within(panel()!).getByRole("status")).toHaveTextContent("Asking… still working");
+    vi.useRealTimers();
+    asked.open();
+    const failed = await within(panel()!).findByRole("alert");
+    expect(failed).toHaveTextContent("Failed: whooper-ask: the ask run exited 1 without an answer");
+    expect(failed.querySelector(".w-failed")).toHaveTextContent("Failed:");
+    // The question goes back in the box, to send again.
+    expect(askBox()).toHaveValue("Why not keep slugify?");
+
+    refuse = false;
+    sendQuestion();
+    await within(panel()!).findByText("Answer to Why not keep slugify?");
+    expect(within(panel()!).queryByRole("alert")).toBeNull();
+    expect(host.calls("ask").at(-1)).toEqual([RUN, "Why not keep slugify?", "--quote", "Projects check their na", "--from", WHAT, "--json"]);
+    expect(askBox()).toHaveAttribute("placeholder", "Ask a follow-up");
+  }, 30_000);
+
+  it("asks a follow-up in the same conversation, and the conversations come back with the review", async () => {
+    const earlier: Ask = { id: 1, thread: 1, question: "Is the pattern right?", finding: null, quote: null, from: null, answer: "It allows a--b." };
+    const host = openReview(RUN, { asks: [earlier] }, { answer: (question) => `Answer to ${question}` });
+    await walkthrough();
+    // A click on the rail opens the panel without a selection, on a new question about the whole PR.
+    fireEvent.click(screen.getByRole("button", { name: "Ask about this PR · A" }));
+    expect(askBox()).toHaveAttribute("placeholder", "Ask about this PR");
+    expect(panel()).toHaveTextContent("Other conversations · 1");
+    typeQuestion("Who calls ValidateName?");
+    sendQuestion();
+    await within(panel()!).findByText("Answer to Who calls ValidateName?");
+    typeQuestion("And from the API?");
+    sendQuestion();
+    await within(panel()!).findByText("Answer to And from the API?");
+    expect(host.calls("ask").map((args) => args.slice(1))).toEqual([
+      ["Who calls ValidateName?", "--json"],
+      ["And from the API?", "--thread", "2", "--json"],
+    ]);
+    expect(panel()).toHaveTextContent("Who calls ValidateName?");
+
+    // The earlier conversation opens from the list, and a follow-up there continues it.
+    fireEvent.click(within(panel()!).getByRole("button", { name: /Is the pattern right\?/ }));
+    expect(panel()).toHaveTextContent("It allows a--b.");
+    expect(panel()).not.toHaveTextContent("And from the API?");
+
+    // Esc folds the panel; A opens it again.
+    fireEvent.keyDown(askBox(), { key: "Escape" });
+    expect(panel()).toBeNull();
+    press("a");
+    expect(panel()).toBeInTheDocument();
+
+    // Opened again, the review lists every conversation whooper-show reads from its asks.
+    host.open("/");
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Ask about this PR · A" })).toBeNull());
+    host.open(`/reviews/${RUN}`);
+    await walkthrough();
+    fireEvent.click(await screen.findByRole("button", { name: "Ask about this PR · A" }, SLOW));
+    expect(panel()).toHaveTextContent("Other conversations · 2");
+  }, 30_000);
+
+  it("comments on selected prose in the review's message, quoting it", async () => {
+    const host = openReview(RUN);
+    await walkthrough();
+    await select(summaryText(), 0, 23);
+    press("c");
+    const box = screen.getByRole("dialog", { name: "Add to the review's message" });
+    expect(box).toHaveTextContent(`quoting ${WHAT}`);
+    fireEvent.input(within(box).getByRole("textbox", { name: "Comment" }), { target: { value: "Love this." } });
+    fireEvent.click(within(box).getByRole("button", { name: /^Save draft/ }));
+    await within(box).findByText("Added to the review's message. It goes out only when you submit the review.");
+    expect(host.calls("draft").filter((args) => args[1] === "message").at(-1)).toEqual([RUN, "message", "> Projects check their na\n\nLove this."]);
+    press("Escape");
+    expect(screen.queryByRole("dialog", { name: "Add to the review's message" })).toBeNull();
+  }, 30_000);
+
+  it("comments on selected code as a draft comment on its line, which the draft list and Submit count", async () => {
+    const host = openReview(RUN);
+    await walkthrough();
+    await selectLine("internal/projects/create.go", "change-deletion");
+    expect(bar()).toBeInTheDocument();
+    press("c");
+    const box = screen.getByRole("dialog", { name: "Comment on internal/projects/create.go:11 (a removed line)" });
+    fireEvent.input(within(box).getByRole("textbox", { name: "Comment" }), { target: { value: "Why drop slugify?" } });
+    fireEvent.keyDown(within(box).getByRole("textbox", { name: "Comment" }), { key: "Enter", metaKey: true });
+    await within(box).findByText(/^Added a draft comment on internal\/projects\/create.go:11/);
+    expect(host.calls("draft").filter((args) => args[1] === "add").at(-1)).toEqual([RUN, "add", "internal/projects/create.go", "LEFT", "11", "Why drop slugify?"]);
+    press("Escape");
+    fireEvent.click(screen.getByRole("button", { name: "Diff" }));
+    fireEvent.click(await screen.findByRole("button", { name: /create\.go/ }, SLOW));
+    expect(await screen.findByText("You · comment · create.go:11 · in the review", {}, SLOW)).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Submit review" })).toHaveTextContent("2 comments");
+  }, 30_000);
+
+  it("turns an answer into a draft comment on the asked line, or else adds it to the review's message", async () => {
+    const host = openReview(RUN, {}, { answer: () => "It returned a slug." });
+    await walkthrough();
+    await selectLine("internal/projects/create.go", "change-deletion");
+    expect(bar()).toBeInTheDocument();
+    press("a");
+    expect(panel()).toHaveTextContent("Selected in internal/projects/create.go:11 (a removed line)");
+    typeQuestion("What did it return?");
+    sendQuestion();
+    const add = await within(panel()!).findByRole("button", { name: "Add as draft comment on create.go:11" });
+    fireEvent.click(add);
+    await within(panel()!).findByText(/^Added a draft comment on internal\/projects\/create.go:11/);
+    expect(host.calls("draft").filter((args) => args[1] === "add").at(-1)).toEqual([RUN, "add", "internal/projects/create.go", "LEFT", "11", "It returned a slug."]);
+
+    fireEvent.click(within(panel()!).getByRole("button", { name: "New question" }));
+    typeQuestion("Anything else?");
+    sendQuestion();
+    await waitFor(() => expect(within(panel()!).getAllByRole("button", { name: "Add to the review's message" })).toHaveLength(1));
+    fireEvent.click(within(panel()!).getByRole("button", { name: "Add to the review's message" }));
+    await within(panel()!).findByText("Added to the review's message. It goes out only when you submit the review.");
+    expect(host.calls("draft").filter((args) => args[1] === "message").at(-1)).toEqual([RUN, "message", "It returned a slug."]);
+  }, 30_000);
+});

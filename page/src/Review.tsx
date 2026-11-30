@@ -5,7 +5,7 @@ import { DraftThread } from "./DraftThread";
 import { readPatch, showsLine, type PatchFile } from "./patch";
 import { createDecision, SubmitRefusal } from "./decision";
 import type { Finding, Review } from "./protocol";
-import type { PageStore } from "./store";
+import { draftFindings, type PageStore } from "./store";
 import { verdictText } from "./text";
 
 /**
@@ -20,7 +20,7 @@ export function ReviewScreen(props: { store: PageStore; top?: JSX.Element }) {
   // A new review message, even for the same run, parses the patch again, and the diff rebuilds.
   const read = createMemo(() => readPatch(review().patch));
   const files = () => read().files;
-  const findings = () => review().findings.findings;
+  const findings = () => draftFindings(review());
   const [layout, setLayout] = createSignal<"split" | "unified">("split");
   const [chosen, setChosen] = createSignal<string | null>(null);
   // The file chosen in the list, or else the first with a finding, or else the first.
@@ -154,7 +154,7 @@ function FileCard(props: { store: PageStore; file: PatchFile; findings: Finding[
   const offLine = () => props.findings.filter((f) => !showsLine(props.file, f));
   return (
     // Pierre's own header names the file and counts its lines.
-    <article class="w-card" aria-label={props.file.path}>
+    <article class="w-card" aria-label={props.file.path} data-path={props.file.path}>
       <Show when={offLine().length > 0}>
         <div class="w-off-line">
           <p class="w-hint">Comments on lines the diff does not show:</p>

@@ -4,6 +4,7 @@ import { FailedReview, RunningReview } from "./FailedReview";
 import { ReviewScreen } from "./Review";
 import { ReviewHeader } from "./ReviewHeader";
 import { createListFilters, PastTab, ReviewsTab, waitingCount } from "./Reviews";
+import { AskPanel, createAsk, SelectionBar } from "./review/Ask";
 import { createReviewMemory, type LastLook } from "./review/memory";
 import { OverviewReview, type ReviewMode } from "./review/OverviewReview";
 import { createReviewViews } from "./review/views";
@@ -114,6 +115,10 @@ export function App(props: { store: PageStore }) {
                   },
                 );
                 const withOverview = () => store.state.review?.run_id === runId && store.state.review.overview !== null;
+                // A finished review's Ask panel and selection bar, which the review's content holds.
+                const reviewed = () => store.state.review?.run_id === runId;
+                const ask = createAsk(store);
+                let content: HTMLDivElement | undefined;
                 return (
                 <div class="w-page">
                   <ReviewHeader
@@ -121,35 +126,41 @@ export function App(props: { store: PageStore }) {
                     back={() => store.open(listOf(runId) === "past" ? "/past" : "/")}
                     modes={withOverview() ? { mode: mode(), onMode: setMode, views } : undefined}
                   />
-                  <div class="w-page-body">
-                    <Show
-                      when={store.state.shown?.run_id === runId ? store.state.shown : null}
-                      fallback={
-                        <Show when={store.state.loadError} fallback={<p class="w-hint w-column" role="status">Reading the review…</p>}>
-                          {(error) => (
-                            <p class="w-error w-column" role="alert">
-                              {error()}
-                            </p>
-                          )}
-                        </Show>
-                      }
-                    >
-                      {(shown) => (
-                        <Switch>
-                          <Match when={withOverview()}>
-                            <OverviewReview store={store} memory={memory} views={views} look={look() ?? null} mode={mode()} onMode={setMode} />
-                          </Match>
-                          <Match when={store.state.review?.run_id === runId}>
-                            <ReviewScreen store={store} />
-                          </Match>
-                          <Match when={shown().outcome === "running"}>
-                            <RunningReview shown={shown()} />
-                          </Match>
-                          <Match when={true}>
-                            <FailedReview store={store} shown={shown()} />
-                          </Match>
-                        </Switch>
-                      )}
+                  <div class="w-page-body" data-ask={reviewed() ? "" : undefined}>
+                    <div class="w-page-content" ref={(element: HTMLDivElement) => (content = element)}>
+                      <Show
+                        when={store.state.shown?.run_id === runId ? store.state.shown : null}
+                        fallback={
+                          <Show when={store.state.loadError} fallback={<p class="w-hint w-column" role="status">Reading the review…</p>}>
+                            {(error) => (
+                              <p class="w-error w-column" role="alert">
+                                {error()}
+                              </p>
+                            )}
+                          </Show>
+                        }
+                      >
+                        {(shown) => (
+                          <Switch>
+                            <Match when={withOverview()}>
+                              <OverviewReview store={store} memory={memory} views={views} look={look() ?? null} mode={mode()} onMode={setMode} />
+                            </Match>
+                            <Match when={store.state.review?.run_id === runId}>
+                              <ReviewScreen store={store} />
+                            </Match>
+                            <Match when={shown().outcome === "running"}>
+                              <RunningReview shown={shown()} />
+                            </Match>
+                            <Match when={true}>
+                              <FailedReview store={store} shown={shown()} />
+                            </Match>
+                          </Switch>
+                        )}
+                      </Show>
+                    </div>
+                    <Show when={reviewed()}>
+                      <AskPanel ask={ask} />
+                      <SelectionBar ask={ask} root={() => content} />
                     </Show>
                   </div>
                 </div>

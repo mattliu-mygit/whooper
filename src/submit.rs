@@ -23,7 +23,7 @@ pub const OUTSIDE_DIFF_EXIT: i32 = 14;
 const VETTED: &str = "AI comment (vetted)";
 /// The message of an approval the user left without one, when it includes comments.
 const PRE_APPROVAL: &str = "Pre-approving to unblock";
-pub const DRAFT_USAGE: &str = "usage: whooper draft <run-id> [include <finding-id> | leave-out <finding-id> | text <finding-id> <text> | approve | comment | message <text>]";
+pub const DRAFT_USAGE: &str = "usage: whooper draft <run-id> [include <id> | leave-out <id> | text <id> <text> | add <path> <LEFT|RIGHT> <line> <text> | approve | comment | message <text>]";
 
 /// The @-mentions in text, such as @alice or the team @example-org/reviewers. A handle preceded by a
 /// word character, a dot, an @, or a slash, as in an email address or a path, is none.
@@ -158,6 +158,7 @@ fn change_drafts(run: &Path, change: &str, args: &[String]) -> Result<Value> {
     let takes = match change {
         "include" | "leave-out" | "message" => 1,
         "text" => 2,
+        "add" => 4,
         "approve" | "comment" => 0,
         _ => usize::MAX,
     };
@@ -175,16 +176,21 @@ fn change_drafts(run: &Path, change: &str, args: &[String]) -> Result<Value> {
     }
     let _lock = fsx::folder_lock(run)?;
     let mut drafts = read_drafts(run)?;
+    let findings: Value = serde_json::from_slice(&fs::read(run.join("findings.json"))?)?;
+    let mut ids: Vec<String> = findings["findings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .chain(added_comments(&drafts))
+        .filter_map(|f| f["id"].as_str().map(String::from))
+        .collect();
     match change {
+        "add" => {
+            let id = add_comment(run, &mut drafts, &ids, args)?;
+            ids.push(id);
+        }
         "include" | "leave-out" | "text" => {
-            let findings: Value = serde_json::from_slice(&fs::read(run.join("findings.json"))?)?;
-            let ids: Vec<&str> = findings["findings"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|f| f["id"].as_str())
-                .collect();
-            if !ids.contains(&args[0].as_str()) {
+            if !ids.contains(&args[0]) {
                 let listed = if ids.is_empty() {
                     "none".to_string()
                 } else {
@@ -214,9 +220,51 @@ fn change_drafts(run: &Path, change: &str, args: &[String]) -> Result<Value> {
     Ok(drafts)
 }
 
-/// The comments whooper-submit posts, as (finding, body) pairs in findings.json's order: one for each
-/// finding the drafts include. A body is VETTED, a blank line, and the user's text or else the
-/// finding's draft, opened with its Conventional Comments label, or its kind's when it has none.
+/// The comments the user added on lines of the diff, from a selection in the review or an answer to an
+/// ask, each with its ID, path, line, side, and text, in the order added.
+fn added_comments(drafts: &Value) -> impl Iterator<Item = &Value> {
+    drafts["comments"].as_array().into_iter().flatten()
+}
+
+/// Adds a comment on line args[2] of path args[0], side args[1], with text args[3], to drafts as
+/// you-<k>, the first such ID no finding or added comment has, included, and returns its ID. Refuses
+/// a line outside the PR's diff, where GitHub takes no comment.
+fn add_comment(run: &Path, drafts: &mut Value, ids: &[String], args: &[String]) -> Result<String> {
+    let (path, side, text) = (&args[0], args[1].as_str(), &args[3]);
+    let line: i64 = match args[2].parse() {
+        Ok(n) if n > 0 => n,
+        _ => fail!("whooper-draft: the line is {}, not a line number", args[2]),
+    };
+    if side != "LEFT" && side != "RIGHT" {
+        fail!("whooper-draft: the side is {side}, not LEFT (a deleted line) or RIGHT");
+    }
+    if text.trim().is_empty() {
+        fail!("whooper-draft: the comment's text is empty");
+    }
+    let files =
+        crate::diff::diff_files(&fsx::read_text(&run.join("diff.patch")).unwrap_or_default());
+    if !crate::diff::in_diff(&files, path, side, line) {
+        fail!(
+            "whooper-draft: {path}:{line} ({side}) is outside the PR's diff, where GitHub takes no comment; make the point in the review's message"
+        );
+    }
+    let id = (1..)
+        .map(|k| format!("you-{k}"))
+        .find(|id| !ids.contains(id))
+        .expect("an unused ID");
+    let comment = json!({"id": id, "path": path, "line": line, "side": side, "text": text});
+    match drafts["comments"].as_array_mut() {
+        Some(comments) => comments.push(comment),
+        None => drafts["comments"] = json!([comment]),
+    }
+    drafts["findings"][&id] = json!({"included": true});
+    Ok(id)
+}
+
+/// The comments whooper-submit posts, as (finding, body) pairs in findings.json's order, then the
+/// comments the user added in the order added: one for each the drafts include. A body is VETTED, a
+/// blank line, and the user's text or else the finding's draft, opened with its Conventional
+/// Comments label, or its kind's when it has none; an added comment's text posts as written.
 fn vetted_comments(findings: &Value, drafts: &Value) -> Vec<(Value, String)> {
     let label = Regex::new(r"^\*\*[A-Za-z]+(?: \([^)]*\))?:\*\*").unwrap();
     let mut comments = Vec::new();
@@ -241,6 +289,20 @@ fn vetted_comments(findings: &Value, drafts: &Value) -> Vec<(Value, String)> {
             text = format!("{kind} {text}");
         }
         comments.push((f.clone(), format!("{VETTED}\n\n{text}")));
+    }
+    for c in added_comments(drafts) {
+        let choice = &drafts["findings"][c["id"].as_str().unwrap_or_default()];
+        if choice["included"] != true {
+            continue;
+        }
+        let text = choice["text"]
+            .as_str()
+            .or(c["text"].as_str())
+            .unwrap_or_default()
+            .trim();
+        let mut placed = c.clone();
+        placed["title"] = json!("your comment");
+        comments.push((placed, format!("{VETTED}\n\n{text}")));
     }
     comments
 }

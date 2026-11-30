@@ -1,7 +1,7 @@
 import { createSignal, For, Show } from "solid-js";
 import { Button } from "@prompting-time/ui";
 import { CallError } from "./protocol";
-import type { PageStore } from "./store";
+import { draftFindings, type PageStore } from "./store";
 
 /** What lets a submit through that whooper-submit refused with exit 11 (the review approves a run that
  * is not safe to approve) or exit 12 (the review @-mentions someone). */
@@ -52,7 +52,7 @@ export type Decision = ReturnType<typeof createDecision>;
  */
 export function createDecision(store: PageStore) {
   const drafts = () => store.state.review!.drafts;
-  const comments = () => store.state.review!.findings.findings.filter((f) => drafts().findings[f.id]?.included).length;
+  const comments = () => draftFindings(store.state.review!).filter((f) => drafts().findings[f.id]?.included).length;
   const [pendingEvent, setPendingEvent] = createSignal<"APPROVE" | "COMMENT" | null>(null);
   const event = () => pendingEvent() ?? drafts().event;
   // What the user typed in the message box since the drafts last held it, or null; otherwise the box

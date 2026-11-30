@@ -1216,7 +1216,7 @@ pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
         .collect();
     let asks: Vec<Value> = crate::ask::ask_files(&run)
         .iter()
-        .filter_map(|p| fsx::read_json(p))
+        .filter_map(|p| crate::ask::read_ask(p))
         .collect();
     let after = |name: &str| {
         if ended {

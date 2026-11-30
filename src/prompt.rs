@@ -153,11 +153,21 @@ pub fn ask(
     agent: &str,
     run: &Path,
     question: &str,
-    finding: Option<&str>,
+    context: &AskContext,
 ) -> Result<String> {
     let mut values = common(whooper)?;
     values.insert("skill_tool", wording(agent)["skill_tool"].clone());
-    Ok(fill(&template("ask")?, &values)? + &ask_facts(run, question, finding)?)
+    Ok(fill(&template("ask")?, &values)? + &ask_facts(run, question, context)?)
+}
+
+/// What an ask's question is about besides the review: a finding's ID, text the user selected in the
+/// review with where it sits, and for a follow-up, the conversation's saved asks so far, oldest first,
+/// whose first holds the quote.
+pub struct AskContext<'a> {
+    pub finding: Option<&'a str>,
+    pub quote: Option<&'a str>,
+    pub from: Option<&'a str>,
+    pub conversation: &'a [Value],
 }
 
 /// The files of a review's record an ask may read, each with what it holds, in the order the prompt
@@ -277,7 +287,8 @@ fn shown_id(id: &Value) -> String {
 /// The end of an ask's prompt: the review's record files the run may read, earlier asks among them,
 /// and for a review that did not finish its agent's output and the findings that did not fit too; the
 /// finding the question is about; and the question, not filled in, so braces stay as written.
-pub fn ask_facts(run: &Path, question: &str, finding: Option<&str>) -> Result<String> {
+pub fn ask_facts(run: &Path, question: &str, context: &AskContext) -> Result<String> {
+    let finding = context.finding;
     let result = read_findings(run);
     let finished = result.is_some();
     let mut record: Vec<(&str, &str)> = ASK_RECORD.to_vec();
@@ -362,6 +373,59 @@ pub fn ask_facts(run: &Path, question: &str, finding: Option<&str>) -> Result<St
             String::new(),
             format!("The question is about {name}, in findings.json."),
         ]);
+    }
+    let first = context.conversation.first();
+    let quote = context
+        .quote
+        .or_else(|| first.and_then(|a| a["quote"].as_str()));
+    if let Some(quote) = quote {
+        let from = context
+            .from
+            .or_else(|| first.and_then(|a| a["from"].as_str()));
+        lines.extend([
+            String::new(),
+            "## The text the question is about".into(),
+            String::new(),
+            match from {
+                Some(from) => format!("The user selected this text in the review, in {from}:"),
+                None => "The user selected this text in the review:".into(),
+            },
+            String::new(),
+        ]);
+        lines.extend(
+            quote
+                .trim()
+                .lines()
+                .map(|l| format!("> {l}").trim_end().to_string()),
+        );
+    }
+    if !context.conversation.is_empty() {
+        lines.extend([
+            String::new(),
+            "## The conversation so far".into(),
+            String::new(),
+            "The question below follows up these earlier questions about the review and their answers, oldest first; read it in their light.".into(),
+        ]);
+        for (i, asked) in context.conversation.iter().enumerate() {
+            lines.extend([
+                String::new(),
+                format!("### Question {}", i + 1),
+                String::new(),
+                asked["question"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string(),
+                String::new(),
+                format!("### Answer {}", i + 1),
+                String::new(),
+                asked["answer"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string(),
+            ]);
+        }
     }
     lines.extend([
         String::new(),
