@@ -40,7 +40,13 @@ describe("the page's messages, page protocol 2", () => {
     const call = { version: 2, type: "call", id: 1, action: "draft", args: ["r", "include", "2"] };
     expect(readPageMessage(call)).toEqual(call);
     expect(readPageMessage({ version: 2, type: "ready" })).toEqual({ version: 2, type: "ready" });
+    const openUrl = { version: 2, type: "open_url", id: 2, url: "https://github.com/example-org/widgets/pull/133" };
+    expect(readPageMessage(openUrl)).toEqual(openUrl);
     for (const bad of [
+      { ...openUrl, id: "2" },
+      { ...openUrl, url: 7 },
+      { ...openUrl, args: [] },
+      { version: 2, type: "open_url", id: 2 },
       { ...call, version: 1 },
       { ...call, id: undefined },
       { ...call, id: 1.5 },

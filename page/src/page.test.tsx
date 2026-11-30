@@ -1,7 +1,7 @@
 import { fireEvent as dom, screen, waitFor, within } from "@testing-library/dom";
 import { flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
-import { reviewRecords } from "./fixtures";
+import { reviewRecords, status } from "./fixtures";
 import { renderWithFakeHost } from "./test/connect";
 
 const RUN = "20310727T010246Z-101";
@@ -310,6 +310,39 @@ describe("Whooper's page with the fake host", () => {
     expect(host.calls("skip")).toEqual([[running]]);
     // Remove still waits for the review to end.
     expect(screen.queryByRole("button", { name: "Remove" })).not.toBeInTheDocument();
+  });
+
+  it("opens the pull request on GitHub through the host when its owner/repo#number in the header is clicked", async () => {
+    const host = renderWithFakeHost(OPEN);
+    const link = await screen.findByRole("link", { name: "example-org/widgets#101" });
+    expect(link).toHaveAttribute("href", "https://github.com/example-org/widgets/pull/101");
+    // A link with an href takes keyboard focus, and Enter on it clicks it.
+    link.focus();
+    expect(link).toHaveFocus();
+    expect(dom.click(link)).toBe(false);
+    flush();
+    await waitFor(() => expect(host.opened).toEqual(["https://github.com/example-org/widgets/pull/101"]));
+    expect(host.received.filter((m) => m.type === "open_url")).toEqual([
+      { version: 2, type: "open_url", id: expect.any(Number), url: "https://github.com/example-org/widgets/pull/101" },
+    ]);
+    await waitFor(() => expect(screen.queryByText("Opening the pull request on GitHub…")).not.toBeInTheDocument());
+    expect(screen.queryByText("Failed:")).not.toBeInTheDocument();
+  });
+
+  it("links a review without a url to GitHub's address for its PR, and says why when the host refuses to open one", async () => {
+    const reviews = status().reviews.map((review) =>
+      review.run_id === RUN ? { ...review, url: null } : review.run_id === "20310727T005510Z-109" ? { ...review, url: "https://gist.github.com/x" } : review,
+    );
+    const host = renderWithFakeHost({ ...OPEN, status: { reviews } });
+    const link = await screen.findByRole("link", { name: "example-org/widgets#101" });
+    expect(link).toHaveAttribute("href", "https://github.com/example-org/widgets/pull/101");
+
+    host.open("/reviews/20310727T005510Z-109");
+    fireEvent.click(await screen.findByRole("link", { name: "sample-org/gadgets#109" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Failed: Whooper's manifest does not list https://gist.github.com in page.open_urls, so Prompting Time did not open it.",
+    );
+    expect(host.opened).toEqual([]);
   });
 
   it("shows a failed review: why it failed, earlier answers, Ask why, and Rerun review", async () => {

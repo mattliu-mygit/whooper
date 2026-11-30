@@ -12,9 +12,16 @@ export function versionLabel(review: StatusReview, number: number): string {
   return [`Review ${number}`, shortSha(review.head_sha), shortDate(review.ended_at ?? review.started_at)].filter(Boolean).join(" · ");
 }
 
+/** The pull request's page on GitHub: whooper-status's url, or for a review that has none, the
+ * address GitHub gives the PR; null when the review names no repo. */
+export function pullRequestUrl(review: Pick<StatusReview, "repo" | "pr" | "url">): string | null {
+  return review.url ?? (review.repo ? `https://github.com/${review.repo}/pull/${review.pr}` : null);
+}
+
 /**
  * The open review's header, which Prompting Time drew itself before page protocol 2: its version and
- * the commit it reviewed, the PR's other versions (an earlier one only shows, since only the newest
+ * the commit it reviewed, the PR as owner/repo#123, which a click opens on GitHub in the browser,
+ * the PR's other versions (an earlier one only shows, since only the newest
  * can be submitted), Skip with Undo, which also stops a review that runs, Remove, Rerun review, and
  * banners for a removed review, an earlier version, and new commits since the review. Each button
  * runs the manifest's action for the run. Under the bar, a line says at once what the pressed button
@@ -34,6 +41,13 @@ export function ReviewHeader(props: {
   const store = props.store;
   const feedback = createFeedback();
   const polling = createFeedback();
+  // Its own line, so opening the PR neither waits for nor holds the review's buttons.
+  const opening = createFeedback();
+  /** Asks Prompting Time to open the PR in the browser; the sandboxed page cannot follow a link itself. */
+  const openPullRequest = (event: MouseEvent, url: string) => {
+    event.preventDefault();
+    void opening.run("Opening the pull request on GitHub…", async () => (await store.openUrl(url), {}));
+  };
   const busy = () => store.held() || feedback.pending();
 
   /** Says pending at once, runs task, then says what `said` makes of what it printed, or why it failed. */
@@ -109,6 +123,13 @@ export function ReviewHeader(props: {
                     )}
                   </For>
                 </select>
+              </Show>
+              <Show when={review().repo && pullRequestUrl(review())}>
+                {(url) => (
+                  <a class="w-link w-pr-link" href={url()} title="Open the pull request on GitHub" onClick={(event) => openPullRequest(event, url())}>
+                    {review().repo}#{review().pr}
+                  </a>
+                )}
               </Show>
               <span class="w-spacer" />
               <Show when={running() && !earlier()}>
@@ -202,6 +223,7 @@ export function ReviewHeader(props: {
             </Show>
             <FeedbackLine feedback={feedback} held={busy() || polling.pending()} />
             <FeedbackLine feedback={polling} held={false} />
+            <FeedbackLine feedback={opening} held={false} />
           </header>
         );
       }}
