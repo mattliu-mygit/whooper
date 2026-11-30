@@ -349,15 +349,20 @@ describe("the sections, one per status", () => {
     expect(remove).toHaveTextContent("They move to Past reviews, where Restore puts them back");
     click(within(remove).getByRole("button", { name: "Remove 120 reviews" }));
     await said(/^Removed 120 reviews from the list\.Undo$/);
-    expect(host.calls("remove")[1]).toHaveLength(240);
+    // Prompting Time passes at most 64 arguments to one call, so the 120 go in calls of 32, 32, 32, and 24.
+    expect(host.calls("remove").slice(1).map((args) => args.length)).toEqual([64, 64, 64, 48]);
+    expect(new Set(host.calls("remove").slice(1).flat()).size).toBe(121);
     await waitFor(() => expect(headings()).not.toContain("Done · 120"));
     // The review selected before stays selected through every section's action.
     expect(bar()).toHaveTextContent("1 selected in Needs a look");
 
     click(await enabled(() => within(screen.getByRole("status")).getByRole("button", { name: "Undo" })));
     await waitFor(() => expect(headings()).toContain("Done · 120"));
-    expect(host.calls("remove")[2].at(-1)).toBe("--undo");
-    expect(host.calls("remove")[2]).toHaveLength(241);
+    // With --undo after each call's runs, 31 fit in a call.
+    const undos = host.calls("remove").slice(5);
+    expect(undos.map((args) => args.length)).toEqual([63, 63, 63, 55]);
+    expect(undos.every((args) => args.at(-1) === "--undo")).toBe(true);
+    expect(host.limited).toEqual([]);
   });
 
   it("says in a link's question which reviews it leaves alone, keeps Undo for a skip from a link, and runs a link on one review at once", async () => {

@@ -26,6 +26,32 @@ const said = (text: string | RegExp) => waitFor(() => expect(screen.getByRole("s
 describe("instant feedback on actions", () => {
   afterEach(() => vi.useRealTimers());
 
+  it("replaces the pending words with how far a call got, keeping still working, and does nothing once it ended", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let feedback!: Feedback;
+    render(() => {
+      feedback = createFeedback();
+      return <FeedbackLine feedback={feedback} held={false} />;
+    });
+    let finish!: () => void;
+    const ran = feedback.run("Removing 82 reviews…", () => new Promise((resolve) => (finish = () => resolve({ text: "Removed 82 reviews." }))));
+    flush();
+    feedback.progress("Removing 82 reviews… 32 of 82 done");
+    flush();
+    expect(screen.getByRole("status")).toHaveTextContent(/^Removing 82 reviews… 32 of 82 done$/);
+    vi.advanceTimersByTime(SLOW_MS);
+    flush();
+    expect(screen.getByRole("status")).toHaveTextContent(/^Removing 82 reviews… 32 of 82 done still working$/);
+    feedback.progress("Removing 82 reviews… 64 of 82 done");
+    flush();
+    expect(screen.getByRole("status")).toHaveTextContent(/^Removing 82 reviews… 64 of 82 done still working$/);
+    finish();
+    await ran;
+    feedback.progress("Removing 82 reviews… 82 of 82 done");
+    flush();
+    expect(screen.getByRole("status")).toHaveTextContent(/^Removed 82 reviews\.$/);
+  });
+
   it("says at once that a row's rerun is being queued, marks the row, holds the actions, and then says what it did", async () => {
     const held = gate();
     const host = renderWithFakeHost({ openOnReady: "/", wait: (action) => (action === "retry" ? held.promise : undefined) });

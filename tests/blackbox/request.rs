@@ -227,6 +227,27 @@ fn a_merged_pr_is_listed_but_not_queued() {
     let picked = w.run(&["request", "#99", "--queue", "--pick", "#99"]);
     assert!(!picked.status.success());
     assert!(String::from_utf8_lossy(&picked.stderr).contains("can't be queued: merged on GitHub"));
+    assert!(!w.state.join("rechecks").exists());
+
+    // Beside a pick it queues, the pick it can't queue says why, and the command succeeds.
+    let both = request(
+        &w,
+        &["#99 #102", "--queue", "--pick", "#99", "--pick", "#102"],
+    );
+    assert_eq!(both["queued"], 1);
+    assert_eq!(pr_of(&both, 99)["queued"], false);
+    assert_eq!(pr_of(&both, 102)["queued"], true);
+    assert_eq!(
+        both["notes"],
+        json!([format!(
+            "{REPO}#99 can't be queued: merged on GitHub, so not queued"
+        )])
+    );
+    assert!(
+        w.state
+            .join("rechecks/example-org-example-repo-102.json")
+            .exists()
+    );
 }
 
 #[test]
@@ -280,6 +301,10 @@ fn a_description_goes_to_the_review_agent_which_may_only_read_prs_with_gh() {
     // Its files stay in the state folder.
     let folders = fs::read_dir(w.state.join("requests")).unwrap().count();
     assert_eq!(folders, 1);
+    // Text that starts with "-" follows "--", as the page sends it.
+    let dashed = request(&w, &["--", "-the ledger rows stack"]);
+    assert_eq!(dashed["text"], "-the ledger rows stack");
+    assert_eq!(numbers(&dashed), [101, 102, 103, 104]);
 
     // An answer that names no PR fails with what the agent said.
     w.fake(
@@ -291,6 +316,17 @@ fn a_description_goes_to_the_review_agent_which_may_only_read_prs_with_gh() {
     assert_eq!(
         String::from_utf8_lossy(&out.stderr).trim(),
         "whooper-request: the agent found no pull requests for “bob's stack”: none: no open PR by bob"
+    );
+    // A PR that a none answer names, to say why none fits, is not found.
+    w.fake(
+        "claude",
+        "echo '{\"type\": \"result\", \"subtype\": \"success\", \"result\": \"none: the only ledger rows PR, #101, is merged\"}'",
+    );
+    let out = w.run(&["request", "the", "ledger", "rows", "stack"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr).trim(),
+        "whooper-request: the agent found no pull requests for “the ledger rows stack”: none: the only ledger rows PR, #101, is merged"
     );
 }
 

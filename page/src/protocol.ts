@@ -629,8 +629,28 @@ export function readHostMessage(data: unknown): HostMessage | null {
   }
 }
 
+/** The most arguments one call passes, and the most characters they hold together, as Prompting Time
+ * limits a page's call; the page splits a call on many reviews into calls within them. */
+export const MAX_CALL_ARGS = 64;
+export const MAX_CALL_ARGS_LENGTH = 64 * 1024;
+/** The most of a page's calls Prompting Time runs at once; a call past it gets an error at once. */
+export const MAX_CALLS_IN_FLIGHT = 16;
+
+/** Why Prompting Time runs no call with args, naming the limit they pass, or null when they fit, in
+ * Prompting Time's words; the fake host answers such a call with it. Prompting Time before 8162643
+ * dropped such a call with no reply, so the page never sends one. */
+export function callArgsRefusal(args: readonly string[]): string | null {
+  if (args.length > MAX_CALL_ARGS)
+    return `Prompting Time passes at most ${MAX_CALL_ARGS} arguments to one call, and this call has ${args.length}; nothing ran. Split it into calls of ${MAX_CALL_ARGS} or fewer.`;
+  const length = args.reduce((total, arg) => total + arg.length, 0);
+  if (length > MAX_CALL_ARGS_LENGTH)
+    return `Prompting Time passes at most ${MAX_CALL_ARGS_LENGTH} characters of arguments to one call, and this call's arguments hold ${length}; nothing ran.`;
+  return null;
+}
+
 /** The page message in data, or null when data is not one: the check Prompting Time runs on what the
- * page sends before it runs anything, which the fake host runs too. */
+ * page sends before it runs anything, which the fake host runs too. A call past the argument limits
+ * fits; Prompting Time then refuses it with callArgsRefusal's words. */
 export function readPageMessage(data: unknown): PageMessage | null {
   if (!isRecord(data) || data.version !== PROTOCOL_VERSION) return null;
   if (data.type === "ready") return hasKeys(data, ["version", "type"]) ? (data as PageMessage) : null;

@@ -899,7 +899,8 @@ function RowList(props: { store: PageStore; sections: Section[]; view: ListView;
   // The action that waits for the user to confirm it: the rows it runs on, and the rows it leaves alone.
   const [confirming, setConfirming] = createSignal<{ action: RowAction; rows: Row[]; left: Row[] } | null>(null);
 
-  /** Runs action on rows with one call: says at once that it runs, then what it did, with Undo for a
+  /** Runs action on rows, in as few calls as Prompting Time's limits allow: says at once that it runs,
+   * and how far it got while more calls follow, then what it did, with Undo for a
    * skip or a removal, which rows of `left` it did not run on and why, and which calls failed and why;
    * the rows it worked on leave the selection. Runs nothing while another action runs or is held. */
   async function apply(rows: Row[], action: RowAction, left: Row[] = []) {
@@ -911,10 +912,13 @@ function RowList(props: { store: PageStore; sections: Section[]; view: ListView;
     // The selection when the action was pressed: a row checked while the call and the lists' read
     // after it run stays checked.
     const before = checked();
-    await feedback.run(pending(whatOf(rows), rows.length), async () => {
+    const words = pending(whatOf(rows), rows.length);
+    await feedback.run(words, async () => {
       let outcomes: Outcome[];
+      // A section's action on more reviews than one call takes says how far it got, such as "32 of 82 done".
+      const progress = (done: number, total: number) => feedback.progress(`${words} ${done} of ${total} done`);
       try {
-        outcomes = rows.length > 0 ? await store.actOn(command, rows.map((r) => r.id), flags) : [];
+        outcomes = rows.length > 0 ? await store.actOn(command, rows.map((r) => r.id), flags, progress) : [];
       } finally {
         // Once the call returns, or throws, no row says it runs: each says what Whooper now lists,
         // such as "Rerun queued · next round".

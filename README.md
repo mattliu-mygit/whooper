@@ -575,7 +575,10 @@ reviewed at its head and not already queued.
 
 `--queue` queues a review of each selected PR, or with `--pick <owner/repo#123>`, given once a PR,
 of exactly those, and says so in each PR's `queued` and the count in the top-level `queued`. It
-refuses a pick that is not queueable, or that the text did not bring in. As
+refuses a pick that the text did not bring in. A pick that is not queueable, such as one whose review
+a round started after you looked, gets `queued: false` and a top-level note, such as
+`owner/repo#2 can't be queued: a review of this head is running now`, while the other picks queue;
+when no pick could be queued, it queues nothing and exits 1 with those notes. As
 [Rerun a review](#rerun-a-review) does, it marks the head's record `retry`, so neither the limit of
 3 failures at a head nor the limit of 3 re-checks a day holds the review back, and the next round,
 or `bin/whooper round` now, reviews it. The recheck list's item has `"source": "request"`, a reason
