@@ -1120,11 +1120,24 @@ pub fn mutation_within(run: &Path, seconds: f64) -> Result<()> {
         .collect();
     folders.sort();
     folders.dedup();
-    let all = folders.clone();
-    folders.retain(|f| {
-        !all.iter()
-            .any(|o| o != f && (o.is_empty() || f.starts_with(&format!("{o}/"))))
-    });
+    // gremlins in a folder changes the lines of the folders below it too, but runs only the tests of
+    // its own module, so a folder below in another module, one with a go.mod of its own, runs on its own.
+    let module_of = |f: &str| {
+        head.join(f)
+            .ancestors()
+            .find(|a| a.join("go.mod").is_file())
+            .map(Path::to_path_buf)
+    };
+    let all: Vec<(String, Option<PathBuf>)> =
+        folders.iter().map(|f| (f.clone(), module_of(f))).collect();
+    folders = all
+        .iter()
+        .filter(|(f, m)| {
+            !all.iter()
+                .any(|(o, n)| o != f && (o.is_empty() || f.starts_with(&format!("{o}/"))) && n == m)
+        })
+        .map(|(f, _)| f.clone())
+        .collect();
     let (mut tools, mut problems, mut results) = (vec![], vec![], vec![]);
     // find_go_tool finds gremlins only with go on PATH.
     if let (Some(program), Some(go)) = (&program, which("go")) {
