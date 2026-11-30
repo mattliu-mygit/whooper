@@ -102,6 +102,30 @@ describe("the page store", () => {
     expect(await one).toEqual([{ id: "r3", error: "whooper-skip: no run r3 in the state folder's runs" }]);
   });
 
+  it("runs an action on more runs than one call's 64 arguments hold in calls one after another, saying how far it got, and fails only a failed call's runs", async () => {
+    const { store, send, lastCall, held, calls } = storeWithHost();
+    const ids = Array.from({ length: 33 }, (_, i) => `r${i + 1}`);
+    const progress = vi.fn();
+    const all = store.actOn("remove", ids, [], progress);
+    // The first call holds 32 runs, 64 arguments; the next waits for its reply.
+    expect(calls("remove")).toEqual([ids.slice(0, 32).flatMap((id) => ["--item", id])]);
+    send({ type: "error", reply_to: lastCall("remove"), message: "whooper-remove: the state folder is locked" });
+    for (let i = 0; i < 20 && calls("remove").length < 2; i++) await Promise.resolve();
+    expect(progress).toHaveBeenCalledWith(32, 33);
+    // The last run goes by its ID alone, which prints its line.
+    expect(calls("remove")[1]).toEqual(["r33"]);
+    expect(held()).toBe(true);
+    send({ type: "result", reply_to: lastCall("remove"), json: "marked r33 as removed\n" });
+    for (let i = 0; i < 20 && calls("reviews").length < 1; i++) await Promise.resolve();
+    send({ type: "result", reply_to: lastCall("status"), json: {} });
+    send({ type: "result", reply_to: lastCall("reviews"), json: { since: null, reviews: [] } });
+    const outcomes = await all;
+    expect(outcomes).toHaveLength(33);
+    expect(outcomes[0]).toEqual({ id: "r1", error: "whooper-remove: the state folder is locked" });
+    expect(outcomes[32]).toEqual({ id: "r33", printed: "marked r33 as removed" });
+    expect(progress).toHaveBeenCalledTimes(1);
+  });
+
   it("reads the lists from midnight of the span's first day, and drops a reply for a span the user left", async () => {
     const { store, send, lastCall, calls } = storeWithHost();
     send({ type: "open", route: "/" });

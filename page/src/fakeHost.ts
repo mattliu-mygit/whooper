@@ -4,6 +4,8 @@ import * as fixtures from "./fixtures";
 import { readPatch, showsLine } from "./patch";
 import {
   CallError,
+  callArgsRefusal,
+  MAX_CALLS_IN_FLIGHT,
   PROTOCOL_VERSION,
   readPageMessage,
   type Ask,
@@ -29,7 +31,9 @@ import {
 // save by whooper-settings set's checks and refusals, and skip, remove, retry, pause, and resume
 // change what status, reviews, and show-review print, after which it says which files changed;
 // given --item for several reviews, they act on each and print each one's result, as Whooper does.
-// It refuses an action the manifest does not declare, as Prompting Time does, and opens a URL only
+// It refuses an action the manifest does not declare, as Prompting Time does, answers a call past
+// Prompting Time's limits (MAX_CALL_ARGS, MAX_CALL_ARGS_LENGTH, MAX_CALLS_IN_FLIGHT) with Prompting
+// Time's error, recording it in `limited`, and opens a URL only
 // as Prompting Time would: https, of an origin the manifest's page.open_urls lists. It reaches no
 // Whooper, GitHub, or model.
 
@@ -230,7 +234,8 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
 
   /** What whooper request prints for text, and with --queue queues each --pick, or each selected PR. */
   function request(args: string[]): RequestResult {
-    const text = args[0] ?? "";
+    // The text may follow "--", as the page's Find sends it.
+    const text = (args[0] === "--" ? args[1] : args[0]) ?? "";
     const queue = args.includes("--queue");
     const picks = args.flatMap((arg, i) => (args[i - 1] === "--pick" ? [arg] : []));
     const refs = [...text.matchAll(/#(\d+)/g)].map((m) => Number(m[1]));
@@ -247,6 +252,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     const prs = options.request?.(text) ?? own();
     const ref = (pr: RequestedPr) => `${pr.repo}#${pr.pr}`;
     let queued = 0;
+    const refused: string[] = [];
     for (const pr of prs) {
       if (requested.has(ref(pr))) {
         pr.notes = [...pr.notes, "already queued"];
@@ -254,9 +260,10 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       }
       if (!queue) continue;
       const chosen = picks.length > 0 ? picks.includes(ref(pr)) : pr.selected;
-      if (chosen && !pr.queueable) throw new Error(`whooper-request: ${ref(pr)} can't be queued: ${pr.notes.join("; ")}`);
-      pr.queued = chosen;
-      if (!chosen) continue;
+      // A pick it can't queue says why, and the others queue, as Whooper's do.
+      if (chosen && !pr.queueable) refused.push(`${ref(pr)} can't be queued: ${pr.notes.join("; ")}`);
+      pr.queued = chosen && pr.queueable;
+      if (!pr.queued) continue;
       queued += 1;
       requested.set(ref(pr), {
         repo: pr.repo,
@@ -289,15 +296,20 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         };
       });
     }
+    if (queue && queued === 0 && refused.length > 0) throw new Error(`whooper-request: ${refused.join("; ")}`);
     if (queue) changed(prs.filter((pr) => pr.queued).map((pr) => `rechecks/${pr.repo.replace("/", "-")}-${pr.pr}.json`));
     const resolved = refs.length > 0 ? "refs" : "agent";
-    return { format: 1, text: text.trim(), resolved_by: resolved, prs, notes: [], ...(queue ? { queued } : {}) };
+    return { format: 1, text: text.trim(), resolved_by: resolved, prs, notes: refused, ...(queue ? { queued } : {}) };
   }
   let settings = options.settings ?? fixtures.settings();
   /** The exit code of each submit whooper-submit --print refused, in order. */
   const refusals: number[] = [];
   /** Every message the page sent that fits the protocol, in order. */
   const received: PageMessage[] = [];
+  /** Why Prompting Time's limits refused each call that passed them, in order, which a test expects none of. */
+  const limited: string[] = [];
+  /** How many of the page's calls run now, of MAX_CALLS_IN_FLIGHT. */
+  let inFlight = 0;
   /** Every URL the host opened for the page, in order. */
   const opened: string[] = [];
 
@@ -551,9 +563,20 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     return `marked ${name} as ${word}`;
   }
 
+  /** The files a command changed that the page has not heard of yet, null for more than one event
+   * lists, or undefined when none wait. */
+  let unsaid: string[] | null | undefined;
   function changed(files: string[] | null) {
-    // As Prompting Time's watch does, it tells the page after the command that wrote the files ends.
-    queueMicrotask(() => post({ type: "changed", files }));
+    // As Prompting Time's watch does, it tells the page after the command that wrote the files ends,
+    // in one event for what the command wrote, as the watch's 250 ms debounce gathers a command's writes.
+    const first = unsaid === undefined;
+    unsaid = unsaid === null || files === null ? null : [...(unsaid ?? []), ...files];
+    if (!first) return;
+    queueMicrotask(() => {
+      const files = unsaid ?? null;
+      unsaid = undefined;
+      post({ type: "changed", files });
+    });
   }
 
   /** skip, remove, or retry on one run, as a call that names it alone. */
@@ -718,6 +741,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
   return {
     received,
     refusals,
+    limited,
     opened,
     /** The calls of action the page made, each with its arguments. */
     calls: (action: string) => received.flatMap((m) => (m.type === "call" && m.action === action ? [m.args] : [])),
@@ -741,11 +765,29 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         }
         return;
       }
-      run(message.action, message.args).then(
-        (json) => post({ type: "result", reply_to: message.id, json }),
-        (error: Error) =>
-          post({ type: "error", reply_to: message.id, message: error.message, ...(error instanceof CallError ? error.failure : {}) }),
-      );
+      // Prompting Time's limits on a call, in its words: so many arguments, so long, or so many calls at once.
+      const refusal = callArgsRefusal(message.args);
+      if (refusal) {
+        limited.push(refusal);
+        post({ type: "error", reply_to: message.id, message: refusal });
+        return;
+      }
+      if (inFlight >= MAX_CALLS_IN_FLIGHT) {
+        const busy = `Prompting Time runs at most ${MAX_CALLS_IN_FLIGHT} of a page's calls at once; call again when one ends.`;
+        limited.push(busy);
+        post({ type: "error", reply_to: message.id, message: busy });
+        return;
+      }
+      inFlight += 1;
+      run(message.action, message.args)
+        .then(
+          (json) => post({ type: "result", reply_to: message.id, json }),
+          (error: Error) =>
+            post({ type: "error", reply_to: message.id, message: error.message, ...(error instanceof CallError ? error.failure : {}) }),
+        )
+        .finally(() => {
+          inFlight -= 1;
+        });
     },
     /** Opens a route, as when the user opens a row or Command-J in Prompting Time. */
     open: (route: string) => post({ type: "open", route }),

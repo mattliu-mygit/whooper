@@ -589,6 +589,7 @@ pub fn request(whooper: &Whooper, text: &str, queue: bool, picks: &[String]) -> 
     let now = fsx::now();
     let mut listed = vec![];
     let mut queued = 0;
+    let mut refused: Vec<String> = vec![];
     for (index, stack) in stacks.iter().enumerate() {
         let entries: Vec<Value> = stack
             .iter()
@@ -667,13 +668,16 @@ pub fn request(whooper: &Whooper, text: &str, queue: bool, picks: &[String]) -> 
             };
             let mut queued_it = Value::Null;
             if queue {
+                // A pick it can't queue says why, and the other picks still queue, since the page picks
+                // from an earlier read, after which a round may have started one PR's review.
                 if chosen && !queueable {
-                    return Err(die(format!(
+                    refused.push(format!(
                         "{} can't be queued: {}",
                         r.name(),
                         pr_notes.join("; ")
-                    )));
+                    ));
                 }
+                let chosen = chosen && queueable;
                 if chosen {
                     let mut work = item.clone();
                     work.insert("base_ref".into(), json!(pr.base_ref));
@@ -730,6 +734,12 @@ pub fn request(whooper: &Whooper, text: &str, queue: bool, picks: &[String]) -> 
             }));
         }
     }
+    // Nothing queued and a pick refused fails with why; a pick refused beside others queued is in the
+    // notes, and its PR says queued false.
+    if queued == 0 && !refused.is_empty() {
+        return Err(die(refused.join("; ")));
+    }
+    notes.extend(refused);
     let mut out = json!({
         "format": 1,
         "text": text.trim(),
@@ -810,13 +820,20 @@ fn resolve(whooper: &Whooper, text: &str) -> Result<(Vec<Ref>, Option<String>)> 
             folder.display()
         )));
     }
-    let repos = table(&whooper.values, "repos");
-    let (refs, _) = parse_refs(&said, repos.keys().next().map(String::as_str));
     let first = said
         .lines()
         .map(str::trim)
         .find(|l| !l.is_empty())
         .map(String::from);
+    // "none: the only CES rows PR, #1, is merged" names a PR only to say why none fits.
+    if first
+        .as_deref()
+        .is_some_and(|l| l.to_lowercase().starts_with("none:"))
+    {
+        return Ok((vec![], first));
+    }
+    let repos = table(&whooper.values, "repos");
+    let (refs, _) = parse_refs(&said, repos.keys().next().map(String::as_str));
     Ok((refs, first))
 }
 

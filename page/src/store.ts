@@ -1,6 +1,7 @@
 import { createSignal, createStore } from "solid-js";
 import {
   CallError,
+  MAX_CALL_ARGS,
   PROTOCOL_VERSION,
   readHostMessage,
   type AddedComment,
@@ -462,25 +463,44 @@ export function createPageStore(link: HostLink) {
     return printedText(printed);
   }
 
-  /** Runs action on every run in ids with one call, the run ID alone for one and --item for each of
-   * several, holding the action buttons until it replies, then reads the lists once and resolves with
-   * what the action printed for each run or why it refused, in order. A call that fails as a whole,
-   * as one run's refusal does, fails for each run. */
-  async function actOn(action: "skip" | "remove" | "retry" | "review-anyway", ids: readonly string[], flags: string[] = []): Promise<Outcome[]> {
-    const args = ids.length === 1 ? [ids[0], ...flags] : [...ids.flatMap((id) => ["--item", id]), ...flags];
+  /** Runs action on runs with one call, the run ID alone for one and --item for each of several, and
+   * resolves with what the action printed for each run or why it refused, in order. A call that fails
+   * as a whole, as one run's refusal does, fails for each run. */
+  async function actOnCall(action: string, runs: readonly string[], flags: string[]): Promise<Outcome[]> {
+    const args = runs.length === 1 ? [runs[0], ...flags] : [...runs.flatMap((id) => ["--item", id]), ...flags];
+    try {
+      const printed = await call(action, args);
+      if (runs.length === 1) return [{ id: runs[0], printed: printedText(printed) }];
+      const results = (printed as BatchResults).results;
+      return runs.map((id) => {
+        const result = results.find((r) => r.item === id);
+        if (result && "result" in result) return { id, printed: result.result };
+        return { id, error: result?.error ?? `${action} printed nothing for ${id}` };
+      });
+    } catch (e) {
+      return runs.map((id) => ({ id, error: message(e) }));
+    }
+  }
+
+  /** Runs action on every run in ids, holding the action buttons until it ends, then reads the lists
+   * once and resolves with what the action printed for each run or why it refused, in order. Prompting
+   * Time passes at most MAX_CALL_ARGS arguments to one call, so the runs go in calls of as many as fit,
+   * one after another, such as 32, 32, and 18 for "Remove all 82"; after each call but the last,
+   * progress hears how many runs it has acted on of how many. */
+  async function actOn(
+    action: "skip" | "remove" | "retry" | "review-anyway",
+    ids: readonly string[],
+    flags: string[] = [],
+    progress?: (done: number, total: number) => void,
+  ): Promise<Outcome[]> {
+    const size = Math.floor((MAX_CALL_ARGS - flags.length) / 2);
     const outcomes = await holding(async (): Promise<Outcome[]> => {
-      try {
-        const printed = await call(action, args);
-        if (ids.length === 1) return [{ id: ids[0], printed: printedText(printed) }];
-        const results = (printed as BatchResults).results;
-        return ids.map((id) => {
-          const result = results.find((r) => r.item === id);
-          if (result && "result" in result) return { id, printed: result.result };
-          return { id, error: result?.error ?? `${action} printed nothing for ${id}` };
-        });
-      } catch (e) {
-        return ids.map((id) => ({ id, error: message(e) }));
+      const all: Outcome[] = [];
+      for (let start = 0; start < ids.length; start += size) {
+        all.push(...(await actOnCall(action, ids.slice(start, start + size), flags)));
+        if (all.length < ids.length) progress?.(all.length, ids.length);
       }
+      return all;
     });
     // The call returns with the lists read again, so a row goes from what the action is doing straight
     // to what Whooper now lists, such as "Rerun queued · next round", never back to what it said before.
@@ -648,14 +668,32 @@ export function createPageStore(link: HostLink) {
     pause: () => act("pause", []),
     resume: () => act("resume", []),
     /** Finds the PRs text names and the rest of their stacks with whooper request, which may run the
-     * review agent for a description, so it holds no button. */
-    findRequest: async (text: string) => (await call("request", [text])) as RequestResult,
-    /** Queues reviews of picks, each owner/repo#n, of the PRs text names, then reads the lists, which
-     * then show them as queued; resolves with what whooper request printed. */
-    queueRequest: async (text: string, picks: readonly string[]) => {
-      const printed = (await call("request", [text, "--queue", ...picks.flatMap((pick) => ["--pick", pick])])) as RequestResult;
+     * review agent for a description, so it holds no button. The text follows "--", so text that
+     * starts with "-" is still the request. */
+    findRequest: async (text: string) => (await call("request", ["--", text])) as RequestResult,
+    /** Queues reviews of picks, each owner/repo#n, of the PRs text names, in calls of as many picks as
+     * Prompting Time's MAX_CALL_ARGS lets through, one after another, then reads the lists, which then
+     * show them as queued. Resolves with how many it queued and a line for each pick it could not
+     * queue: the PR and whooper request's notes on it, or the call's error. */
+    queueRequest: async (text: string, picks: readonly string[]): Promise<{ queued: number; refused: string[] }> => {
+      const size = Math.floor((MAX_CALL_ARGS - 2) / 2);
+      let queued = 0;
+      const refused: string[] = [];
+      for (let start = 0; start < picks.length; start += size) {
+        const part = picks.slice(start, start + size);
+        try {
+          const printed = (await call("request", [text, "--queue", ...part.flatMap((pick) => ["--pick", pick])])) as RequestResult;
+          queued += printed.queued ?? part.length;
+          for (const pr of printed.prs) {
+            if (pr.queued === false && part.includes(`${pr.repo}#${pr.pr}`)) refused.push(`${pr.repo}#${pr.pr}: ${pr.notes.join("; ")}`);
+          }
+        } catch (e) {
+          // A call on every pick fails in its own words; one of several says which picks it held.
+          refused.push(part.length === picks.length ? message(e) : `${part.join(", ")}: ${message(e)}`);
+        }
+      }
       await Promise.all([readStatus(), readReviews()]);
-      return printed;
+      return { queued, refused };
     },
     /** Runs a round now, which reviews the PRs on the recheck list, such as those that wait. */
     round,

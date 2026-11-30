@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readHostMessage, readPageMessage } from "./protocol";
+import { callArgsRefusal, MAX_CALL_ARGS, MAX_CALL_ARGS_LENGTH, readHostMessage, readPageMessage } from "./protocol";
 
 describe("the page's messages, page protocol 2", () => {
   it("reads a host message only at version 2 with exactly its type's fields", () => {
@@ -58,5 +58,16 @@ describe("the page's messages, page protocol 2", () => {
     ]) {
       expect(readPageMessage(bad)).toBeNull();
     }
+  });
+
+  it("refuses a call past Prompting Time's argument limits in its words, which a call at them passes", () => {
+    expect(callArgsRefusal(Array.from({ length: MAX_CALL_ARGS }, () => "x"))).toBeNull();
+    expect(callArgsRefusal(["x".repeat(MAX_CALL_ARGS_LENGTH)])).toBeNull();
+    expect(callArgsRefusal(Array.from({ length: 66 }, () => "x"))).toBe(
+      "Prompting Time passes at most 64 arguments to one call, and this call has 66; nothing ran. Split it into calls of 64 or fewer.",
+    );
+    expect(callArgsRefusal(["x".repeat(MAX_CALL_ARGS_LENGTH), "y"])).toBe(
+      "Prompting Time passes at most 65536 characters of arguments to one call, and this call's arguments hold 65537; nothing ran.",
+    );
   });
 });

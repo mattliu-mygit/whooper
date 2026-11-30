@@ -1,6 +1,8 @@
 import { fireEvent as dom, screen, waitFor, within } from "@testing-library/dom";
 import { flush } from "solid-js";
 import { describe, expect, it } from "vitest";
+import { requestStack } from "./fixtures";
+import type { RequestedPr } from "./protocol";
 import { renderWithFakeHost } from "./test/connect";
 
 // The Reviews tab's Request a review, against the fake host, which finds an invented stack of four in
@@ -61,7 +63,8 @@ describe("Request a review", () => {
       ["4 of 4", "Show CES rows in the runs table", "widgets#304 · @andrew · open", true],
     ]);
     expect(within(box).getByRole("button", { name: "Queue 3 reviews" })).toBeEnabled();
-    expect(host.calls("request")).toEqual([["the CES rows stack by andrew"]]);
+    // The text follows "--", so a request that starts with "-" is still text.
+    expect(host.calls("request")).toEqual([["--", "the CES rows stack by andrew"]]);
   });
 
   it("queues the checked PRs, which then show in Reviewing as queued, in one stack block", async () => {
@@ -94,6 +97,34 @@ describe("Request a review", () => {
     // The row opens the PR on GitHub, since it has no review yet.
     click(row.querySelector(".w-row-open")!);
     await waitFor(() => expect(host.opened).toEqual(["https://github.com/example-org/widgets/pull/302"]));
+  });
+
+  it("queues 40 picks in calls of at most 64 arguments, and says which picks could not be queued", async () => {
+    /** 40 open PRs of example-org/widgets, #1 to #40, none reviewed, with #40 running when queued. */
+    const forty = (text: string): RequestedPr[] =>
+      Array.from({ length: 40 }, (_, i) => {
+        const running = text.includes("#1 ") && i === 39;
+        return {
+          ...requestStack()[1],
+          pr: i + 1,
+          url: `https://github.com/example-org/widgets/pull/${i + 1}`,
+          title: `Change ${i + 1}`,
+          stack: { id: i + 1, position: 1, size: 1, parent: null, children: [], base_sha: null },
+          queueable: !running,
+          notes: running ? ["a review of this head is running now"] : [],
+        };
+      });
+    const host = renderWithFakeHost({ openOnReady: "/", request: forty });
+    const box = await openBox();
+    ask(box, "the forty");
+    await within(box).findByRole("list", { name: "Pull requests found" });
+    click(within(box).getByRole("button", { name: "Queue 40 reviews" }));
+    await waitFor(() => expect(screen.getByText("Queued 39 reviews for the next round.")).toBeInTheDocument());
+    expect(screen.getByRole("alert")).toHaveTextContent("Failed: example-org/widgets#40: a review of this head is running now");
+    // The references, --queue, and 31 picks make 64 arguments; the other 9 picks go in a second call.
+    expect(host.calls("request").slice(1).map((args) => args.length)).toEqual([64, 20]);
+    expect(host.calls("request")[2].slice(1, 4)).toEqual(["--queue", "--pick", "example-org/widgets#32"]);
+    expect(host.limited).toEqual([]);
   });
 
   it("queues and runs a round now, while which the queued rows say runs now", async () => {

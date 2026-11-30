@@ -26,6 +26,7 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
 export function createFeedback() {
   const [line, setLine] = createSignal<Line | null>(null);
   let running = false;
+  let words = "";
   let slow: ReturnType<typeof setTimeout> | undefined;
   onCleanup(() => clearTimeout(slow));
   return {
@@ -38,13 +39,22 @@ export function createFeedback() {
     /** Whether a call runs, read at once, for a click handler. */
     busy: () => running,
     clear: () => setLine(null),
+    /** Replaces the pending words of the call that runs, such as with how far it got, keeping its
+     * "still working"; does nothing when no call runs. */
+    progress(pending: string) {
+      if (!running) return;
+      words = pending;
+      const now = line();
+      setLine({ pending, slow: now !== null && "pending" in now && now.slow });
+    },
     /** Shows pending, runs work, and shows what it says or why it threw; false, running nothing, while
      * another call runs. */
     async run(pending: string, work: () => Promise<Said>): Promise<boolean> {
       if (running) return false;
       running = true;
+      words = pending;
       setLine({ pending, slow: false });
-      slow = setTimeout(() => setLine({ pending, slow: true }), SLOW_MS);
+      slow = setTimeout(() => setLine({ pending: words, slow: true }), SLOW_MS);
       let said: Said;
       try {
         said = await work();

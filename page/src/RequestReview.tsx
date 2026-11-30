@@ -79,14 +79,16 @@ export function RequestReview(props: { store: PageStore }) {
     // The PRs found, by reference, so whooper request reads the same stacks again without the agent.
     const refs = result.prs.map(refOf).join(" ");
     await feedback.run(`Queuing ${plural(picks.length, "review")}…`, async () => {
-      const printed = await store.queueRequest(refs, picks);
-      const count = printed.queued ?? picks.length;
+      const { queued: count, refused } = await store.queueRequest(refs, picks);
+      // Nothing queued keeps the box open, with why under it.
+      if (count === 0) throw new Error(refused.join("\n"));
       close();
-      if (!runNow) return { text: `Queued ${plural(count, "review")} for the next round.` };
+      const failed = refused.length > 0 ? refused.join("\n") : undefined;
+      if (!runNow) return { text: `Queued ${plural(count, "review")} for the next round.`, failed };
       // A round can take minutes; the rows say "runs now" while it runs, and the header's Poll now
       // says it polls.
       void store.round().catch(() => undefined);
-      return { text: `Queued ${plural(count, "review")} and started a round to run ${count === 1 ? "it" : "them"} now.` };
+      return { text: `Queued ${plural(count, "review")} and started a round to run ${count === 1 ? "it" : "them"} now.`, failed };
     });
   }
 
