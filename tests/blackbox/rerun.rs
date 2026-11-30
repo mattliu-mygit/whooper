@@ -261,6 +261,28 @@ fn a_rerun_reviews_the_head_the_pr_has_now_whatever_brought_it_in() {
 }
 
 #[test]
+fn a_rerun_of_a_requested_stack_pr_keeps_the_parents_head_as_its_base_only_at_the_same_head() {
+    let r = Rerun::new();
+    let mut work = r.work.clone();
+    work["source"] = json!("request");
+    work["base_sha"] = json!("p1");
+    work["stack"] = json!({"position": 2, "size": 2, "prs": []});
+    r.write_run(&work);
+    r.poll(vec![]);
+    // At the head it was requested at, the rerun reviews against the parent's head, p1.
+    assert_eq!(r.rerun(&[RUN_ID]).status.code(), Some(0));
+    assert_eq!(r.select(), [work.clone()]);
+    // After a restack the PR's new head may not descend from p1, so the review diffs against
+    // base_ref, keeping its place in the stack.
+    fs::write(r.w.fakes.join("head"), "h2\n").unwrap();
+    assert_eq!(r.rerun(&[RUN_ID]).status.code(), Some(0));
+    let mut moved = work.clone();
+    moved["head_sha"] = json!("h2");
+    moved.as_object_mut().unwrap().remove("base_sha");
+    assert_eq!(r.select(), [moved]);
+}
+
+#[test]
 fn rerun_refuses_an_unknown_run_a_review_still_running_and_a_run_without_run_json() {
     let r = Rerun::new();
     let runs = r.w.state.join("runs");
