@@ -35,7 +35,8 @@
 //                              lists. The page reads again with call.
 //   theme {mode}               Whether Prompting Time shows light or dark ("light" or "dark"), once
 //                              the page is ready and whenever it switches. The page shows the same
-//                              (theme.ts); before the first one, it follows the system's setting.
+//                              with @prompting-time/ui's applyTheme; before the first one, it
+//                              follows the system's setting.
 //
 // The actions the page calls, each with the arguments it adds:
 //   status                     bin/whooper-status --json: Whooper's row, the causes, and the reviews

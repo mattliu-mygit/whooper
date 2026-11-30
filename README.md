@@ -863,12 +863,12 @@ model; `/dev/` opens the Reviews tab, `/dev/?review=<run id>` a review, and `/de
 any route, such as `/past`, `/settings`, or `/causes/docker_unavailable`. `/dev/?reviews=many` lists 92
 invented reviews instead of its own eight, today's in every section and 64 of them done, to see the
 lists full; none of them opens.
-The page installs `@prompting-time/ui` 0.1.0 from npm, and `package-lock.json` pins its sha512, so
+The page installs `@prompting-time/ui` 0.2.0 from npm, and `package-lock.json` pins its sha512, so
 `npm ci` refuses a different build. The package bundles everything but Solid, which the page
 supplies; the page also installs `@pierre/diffs`, at the package's version, only for the types of
 `Diff`'s props. Versions are exact and resolved as of `.npmrc`'s `before` date, and no install
 script runs. The date normally sits at least a week before a version is pinned; it was moved to
-just after `@prompting-time/ui` 0.1.0 was published on 2026-11-28, so that one package is newer.
+just after `@prompting-time/ui` 0.2.0 was published on 2026-11-30, so that one package is newer.
 
 ### Releases
 
