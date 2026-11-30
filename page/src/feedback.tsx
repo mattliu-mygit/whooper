@@ -11,7 +11,8 @@ export interface Said {
   failed?: string;
 }
 
-type Line = { pending: string; slow: boolean } | Said;
+/** What an action's line says: its pending words while the call runs, then what it did. */
+export type Line = { pending: string; slow: boolean } | Said;
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -63,12 +64,18 @@ export type Feedback = ReturnType<typeof createFeedback>;
 /** A feedback's line: the pending words, or what the call did with its follow-up, and under it
  * "Failed:" in red and why, one review per line after a call on several. `held` disables the follow-up. */
 export function FeedbackLine(props: { feedback: Feedback; held: boolean }) {
+  return <LineView line={props.feedback.line()} held={props.held} />;
+}
+
+/** A line as FeedbackLine shows it, for a line that something other than a feedback keeps, such as
+ * the store's word on an approval, which outlives the review it came from. */
+export function LineView(props: { line: Line | null; held: boolean }) {
   const pending = () => {
-    const now = props.feedback.line();
+    const now = props.line;
     return now && "pending" in now ? now : null;
   };
   const said = () => {
-    const now = props.feedback.line();
+    const now = props.line;
     return now && !("pending" in now) ? now : null;
   };
   return (

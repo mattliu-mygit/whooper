@@ -51,25 +51,12 @@ export function App(props: { store: PageStore }) {
     const waiting = waitingCount(store);
     return waiting > 0 ? `${TITLE} · ${waiting} waiting on you` : TITLE;
   };
-  /** The list a review belongs to: Reviews while it is its PR's newest and the user did not remove it,
-   * as whooper-reviews or the 30 days whooper-status lists say, else Past reviews; Reviews for a review
-   * neither lists. */
-  const listOf = (runId: string): Tab => {
-    const listed = store.state.listed?.reviews.find((review) => review.run_id === runId);
-    if (listed) return listed.item ? "reviews" : "past";
-    const reviews = store.state.status?.reviews ?? [];
-    const at = reviews.findIndex((review) => review.run_id === runId);
-    if (at < 0) return "reviews";
-    const review = reviews[at];
-    const replaced = reviews.slice(0, at).some((newer) => newer.repo === review.repo && newer.pr === review.pr);
-    return review.removed_by_user || replaced ? "past" : "reviews";
-  };
   const tab = (): Tab => {
     const place = store.place();
     if (place?.kind === "past") return "past";
     if (place?.kind === "causes" || place?.kind === "cause") return "causes";
     if (place?.kind === "settings") return "settings";
-    if (place?.kind === "review") return listOf(place.runId);
+    if (place?.kind === "review") return store.listOf(place.runId);
     return "reviews";
   };
   return (
@@ -123,7 +110,7 @@ export function App(props: { store: PageStore }) {
                 <div class="w-page">
                   <ReviewHeader
                     store={store}
-                    back={() => store.open(listOf(runId) === "past" ? "/past" : "/")}
+                    back={() => store.open(store.listRoute(runId))}
                     modes={withOverview() ? { mode: mode(), onMode: setMode, views } : undefined}
                   />
                   <div class="w-page-body" data-ask={reviewed() ? "" : undefined}>

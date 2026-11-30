@@ -31,6 +31,9 @@ const enabled = (find: () => HTMLElement) =>
     { timeout: 2_000 },
   );
 
+// An approval goes back to the list, whose line says what it did.
+const approved = (name: string) => screen.findByText(`Approved ${name}.`, {}, SLOW);
+
 const thread = (place: string) => screen.findByRole("region", { name: `Draft comment on ${place}` }, SLOW);
 // The changes the page asked whooper-draft for; a call with the run ID alone only reads the drafts.
 const changes = (host: ReturnType<typeof renderWithFakeHost>) => host.calls("draft").filter((args) => args.length > 1);
@@ -213,7 +216,7 @@ describe("Whooper's page with the fake host", () => {
 
     const bar = screen.getByRole("region", { name: "Submit review" });
     fireEvent.click(await enabled(() => within(bar).getByRole("button", { name: "Submit review" })));
-    expect(await within(bar).findByText(/posted the review/)).toBeInTheDocument();
+    expect(await approved("example-org/widgets#101")).toBeInTheDocument();
     const shown = confirmSubmit.mock.calls[0][0] as string;
     const bodies = JSON.parse(shown.slice(shown.indexOf("{"))).comments.map((c: { body: string }) => c.body);
     expect(bodies.slice(-2)).toEqual(["Why a second bound?", "AI comment (vetted)\n\nIt caps retries at 3."]);
@@ -240,7 +243,7 @@ describe("Whooper's page with the fake host", () => {
     expect(await within(bar).findByRole("alert")).toHaveTextContent("Nothing ran: the confirmation was cancelled.");
 
     fireEvent.click(await enabled(() => within(bar).getByRole("button", { name: "Submit review" })));
-    expect(await within(bar).findByText(/posted the review: https:\/\/github.com\/example-org\/widgets\/pull\/101/)).toBeInTheDocument();
+    expect(await approved("example-org/widgets#101")).toBeInTheDocument();
     // The page passes the run ID alone; Prompting Time adds --print and --expect for its confirmation.
     expect(host.calls("submit")).toEqual([[RUN], [RUN]]);
     // The confirmation showed whooper-submit's request: both nits, as one approval.
@@ -250,7 +253,10 @@ describe("Whooper's page with the fake host", () => {
     expect(request.body).toBe("Pre-approving to unblock");
     expect(request.comments.map((c: { line: number }) => c.line)).toEqual([18, 43]);
     expect(request.comments[0].body).toMatch(/^AI comment \(vetted\)\n\n\*\*nit:\*\* /);
-    expect(await within(bar).findByRole("button", { name: "Submit review" })).toBeDisabled();
+    // Opened again, the review takes no more changes.
+    host.open(`/reviews/${RUN}`);
+    const again = await screen.findByRole("region", { name: "Submit review" }, SLOW);
+    await waitFor(() => expect(within(again).getByRole("button", { name: "Submit review" })).toBeDisabled());
     const locked = await thread("config_test.go:18");
     expect(within(locked).getByRole("button", { name: "Leave out" })).toBeDisabled();
     expect(within(locked).getByRole("button", { name: "Edit" })).toBeDisabled();
@@ -275,7 +281,7 @@ describe("Whooper's page with the fake host", () => {
     expect(within(bar).queryByRole("alert")).not.toBeInTheDocument();
     expect(within(bar).queryByRole("button", { name: "Approve anyway" })).not.toBeInTheDocument();
     fireEvent.click(await enabled(() => within(bar).getByRole("button", { name: "Send with the mentions" })));
-    expect(await within(bar).findByText(/posted the review/)).toBeInTheDocument();
+    expect(await approved("example-org/widgets#101")).toBeInTheDocument();
     expect(host.refusals).toEqual([12]);
     expect(host.calls("submit")).toEqual([[RUN], [RUN, "--allow-mentions"]]);
     expect(confirmSubmit).toHaveBeenCalledTimes(1);
@@ -298,7 +304,7 @@ describe("Whooper's page with the fake host", () => {
     expect(await within(bar).findByText(/the run is not safe to approve/)).toBeInTheDocument();
     fireEvent.click(await enabled(() => within(bar).getByRole("button", { name: "Approve anyway" })));
     fireEvent.click(await enabled(() => within(bar).getByRole("button", { name: "Send with the mentions" })));
-    expect(await within(bar).findByText(/posted the review/)).toBeInTheDocument();
+    expect(await approved("example-org/widgets#107")).toBeInTheDocument();
     expect(host.refusals).toEqual([11, 12]);
     expect(host.calls("submit")).toEqual([[newest], [newest, "--approve-anyway"], [newest, "--approve-anyway", "--allow-mentions"]]);
   }, 30_000);
@@ -326,8 +332,8 @@ describe("Whooper's page with the fake host", () => {
     fireEvent.click(await enabled(() => within(outside).getByRole("button", { name: "Leave out" })));
     await waitFor(() => expect(within(bar).getByText("1 comment")).toBeInTheDocument());
     fireEvent.click(await enabled(() => within(bar).getByRole("button", { name: "Submit review" })));
-    expect(await within(bar).findByText(/posted the review/)).toBeInTheDocument();
-    expect(within(bar).queryByText(why)).not.toBeInTheDocument();
+    expect(await approved("example-org/widgets#101")).toBeInTheDocument();
+    expect(screen.queryByText(why)).not.toBeInTheDocument();
     const shown = confirmSubmit.mock.calls[0][0] as string;
     expect(JSON.parse(shown.slice(shown.indexOf("{"))).comments.map((c: { line: number }) => c.line)).toEqual([18]);
   }, 30_000);
