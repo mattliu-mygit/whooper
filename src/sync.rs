@@ -64,20 +64,37 @@ struct Target {
 /// leaving out a PR whose newest run the user removed, as the lists do; and beside them each PR
 /// that has a run, by <owner>/<repo>#<pr>, those the user removed too.
 fn targets(state: &Path) -> (Vec<Target>, std::collections::HashSet<String>) {
+    targets_of(
+        fsx::entries(&state.join("runs"))
+            .into_iter()
+            .rev()
+            .map(|run| {
+                let item = read_object(&run.join("run.json"));
+                let removed = run.join(REMOVED_BY_USER).exists();
+                (run, item, removed)
+            }),
+    )
+}
+
+/// targets from the run folders, newest first, each with its run.json and whether the user removed
+/// it, as whooper status already read them.
+fn targets_of(
+    runs: impl Iterator<Item = (PathBuf, Option<Object>, bool)>,
+) -> (Vec<Target>, std::collections::HashSet<String>) {
     let mut seen = std::collections::HashSet::new();
     let mut found = vec![];
-    for run in fsx::entries(&state.join("runs")).into_iter().rev() {
+    for (run, item, removed) in runs {
         let run_id = fsx::name_of(&run);
         let Some((_, pr)) = parse_run_id(&run_id) else {
             continue;
         };
-        let Some(item) = read_object(&run.join("run.json")) else {
+        let Some(item) = item else {
             continue;
         };
         let Some(repo) = str_of(&item, "repo").map(String::from) else {
             continue;
         };
-        if !seen.insert(key(&repo, pr)) || run.join(REMOVED_BY_USER).exists() {
+        if !seen.insert(key(&repo, pr)) || removed {
             continue;
         }
         found.push(Target {
@@ -123,10 +140,11 @@ fn known_merged(entry: Option<&Object>, target: &Target) -> bool {
     })
 }
 
-/// How many PRs a sync would ask GitHub about now, for the page's "Syncing 6 PRs…".
-pub fn to_ask(state: &Path) -> usize {
+/// How many PRs a sync would ask GitHub about now, for the page's "Syncing 6 PRs…", from the run
+/// folders as targets_of takes them.
+pub fn to_ask(state: &Path, runs: impl Iterator<Item = (PathBuf, Option<Object>, bool)>) -> usize {
     let previous = previous(state);
-    targets(state)
+    targets_of(runs)
         .0
         .iter()
         .filter(|t| !known_merged(previous.get(&key(&t.repo, t.pr)), t))

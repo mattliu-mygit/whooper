@@ -5,6 +5,7 @@
 //! while they make a lock or take one over, so no command reads a lock another is still making. Slots
 //! (wait_slot) let a few commands at a time do a step, such as reviews running language servers.
 
+use std::collections::HashMap;
 use std::fs;
 use std::os::fd::AsRawFd;
 use std::path::Path;
@@ -13,17 +14,59 @@ use std::time::{Duration, Instant};
 
 use crate::fsx;
 
-/// Whether process pid runs the Whooper command named, such as whooper-round, by its command line as
-/// ps prints it: bin/whooper-round, or bin/whooper round. Both spellings count, so a lock taken by a
-/// copy of Whooper from before its commands became subcommands still counts while that copy runs.
+/// The command lines of live processes, as ps prints them, read with one ps call for every process ID
+/// a command checks, so whooper status starts ps twice rather than once a lock.
+pub struct Processes(HashMap<i64, String>);
+
+impl Processes {
+    /// The processes pids names that are live. A process ID no process can have, such as 0, a negative
+    /// one, or one above macOS's PID_MAX from a damaged pid file, names none and is left out, since ps
+    /// fails the whole call for a process ID it refuses.
+    pub fn of(pids: impl IntoIterator<Item = i64>) -> Processes {
+        const PID_MAX: i64 = if cfg!(target_os = "macos") {
+            99_999
+        } else {
+            i32::MAX as i64
+        };
+        let mut list: Vec<i64> = pids
+            .into_iter()
+            .filter(|&p| p > 0 && p <= PID_MAX)
+            .collect();
+        list.sort_unstable();
+        list.dedup();
+        if list.is_empty() {
+            return Processes(HashMap::new());
+        }
+        let joined: Vec<String> = list.iter().map(i64::to_string).collect();
+        // ps exits 1 when one of the processes is gone, and still prints the others.
+        let Ok(out) = Command::new("/bin/ps")
+            .args(["-o", "pid=,command=", "-p", &joined.join(",")])
+            .output()
+        else {
+            return Processes(HashMap::new());
+        };
+        Processes(
+            String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .filter_map(|line| {
+                    let (pid, command) = line.trim_start().split_once(' ')?;
+                    Some((pid.parse().ok()?, command.trim_start().to_string()))
+                })
+                .collect(),
+        )
+    }
+
+    /// Whether process pid runs the Whooper command named, such as whooper-round, by its command
+    /// line: bin/whooper-round, or bin/whooper round. Both spellings count, so a lock taken by a copy
+    /// of Whooper from before its commands became subcommands still counts while that copy runs.
+    pub fn runs(&self, pid: i64, command: &str) -> bool {
+        self.0.get(&pid).is_some_and(|line| names(line, command))
+    }
+}
+
+/// Whether process pid runs the Whooper command named (see Processes::runs).
 pub fn runs(pid: i64, command: &str) -> bool {
-    let Ok(out) = Command::new("/bin/ps")
-        .args(["-o", "command=", "-p", &pid.to_string()])
-        .output()
-    else {
-        return false;
-    };
-    names(&String::from_utf8_lossy(&out.stdout), command)
+    Processes::of([pid]).runs(pid, command)
 }
 
 /// Whether a command line runs command, such as whooper-review: a word whose file name is the whole

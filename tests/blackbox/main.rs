@@ -4,6 +4,7 @@
 //! for the slowest test of the file before.
 
 mod ask;
+mod caches;
 mod commands;
 mod common;
 mod config;
