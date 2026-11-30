@@ -266,7 +266,8 @@ describe("the page's tabs", () => {
     expect(document.activeElement).toBe(document.body);
     press("Enter");
     expect(await screen.findByRole("button", { name: "Back to the list" })).toBeInTheDocument();
-    expect(host.calls("show-review")).toEqual([[RUN], [RUN]]);
+    // The second open reads the review again once the first open's read ends.
+    await waitFor(() => expect(host.calls("show-review")).toEqual([[RUN], [RUN]]));
   });
 
   it("moves through Past reviews with j and k, and leaves the list alone while a row's menu is open, which Escape closes from anywhere", async () => {

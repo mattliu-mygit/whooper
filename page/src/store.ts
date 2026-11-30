@@ -176,6 +176,25 @@ export const HOLD_MS = 600;
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
+/** The most of the page's reads (status, reviews, show-review, and draft's read of the drafts) that run
+ * at once; another waits for one to end. Prompting Time runs at most MAX_CALLS_IN_FLIGHT of a page's
+ * calls at once, and the user's actions go at once beside the reads. */
+export const READS_AT_ONCE = 6;
+/** How long the page gathers changed files after the first one it hears of before it reads again.
+ * While reviews run, Prompting Time says files changed every 250 ms or so, and a read of the status
+ * can take seconds. */
+export const GATHER_MS = 300;
+/** How many times a read runs before the page says why it failed, and how long it waits between
+ * them, since a read may fail for a moment, as when Whooper's status meets a review rewriting a file. */
+export const READ_TRIES = 3;
+export const READ_RETRY_MS = 1000;
+
+/** The files in Whooper's state folder that no read prints anything from: what a running review's
+ * agent writes as it works (its transcript and output logs, and an ask's), the clones and temporary
+ * files of a review in head/, base/, and tmp/, and Whooper's own logs. They change many times a
+ * second while reviews run, so the page reads nothing again for them. */
+const UNREAD = /^runs\/[^/]+\/((head|base|tmp)(\/|$)|(.*\/)?([^/]*\.)?(transcript\.jsonl?|stdout\.log|stderr\.log)$)|^[^/]+\.log$/;
+
 /**
  * The page's state, read from Whooper through the host with page protocol 2: each read and change
  * calls one of the manifest's actions and returns a promise that settles with what it printed, or
@@ -213,6 +232,63 @@ export function createPageStore(link: HostLink) {
     return request({ type: "call", action, args });
   }
 
+  let disposed = false;
+  let reading = 0;
+  const readTurns: (() => void)[] = [];
+  /** Calls a read action once fewer than READS_AT_ONCE reads run, first come, first served. */
+  async function readCall(action: string, args: string[] = []): Promise<unknown> {
+    if (reading < READS_AT_ONCE) reading++;
+    // A read that ends hands its turn to the next, so `reading` counts it all along.
+    else await new Promise<void>((go) => readTurns.push(go));
+    try {
+      return await call(action, args);
+    } finally {
+      const next = readTurns.shift();
+      if (next) next();
+      else reading--;
+    }
+  }
+
+  /** The reads that run now, by what they read, such as status or show-review <run-id>, each with
+   * the requests that wait for the one read more after it, or null when none do. */
+  const runningReads = new Map<string, { again: (() => void)[] | null }>();
+  /**
+   * Runs read, which reads what key names, unless a read of key runs already: then the request waits
+   * for one more read, which starts when the running one ends and which every request meanwhile
+   * shares, since the running one may have started before what changed. So at most one read of each
+   * key runs, and the last to end started after the last request. Resolves once a read that started
+   * after the request ended; read never rejects.
+   */
+  function coalesce(key: string, read: () => Promise<void>): Promise<void> {
+    const running = runningReads.get(key);
+    if (running) return new Promise((resolve) => (running.again ??= []).push(resolve));
+    const entry: { again: (() => void)[] | null } = { again: null };
+    runningReads.set(key, entry);
+    return read().finally(() => {
+      runningReads.delete(key);
+      const waiting = entry.again;
+      if (waiting) void coalesce(key, read).then(() => waiting.forEach((resolve) => resolve()));
+    });
+  }
+
+  /**
+   * What attempt resolves with, run again READ_RETRY_MS after a failure, READ_TRIES times at most,
+   * after which it rejects with the last failure. It resolves with null once the page is gone, or
+   * after a failure while another read of key waits, since that one reads anew.
+   */
+  async function retried<T>(key: string, attempt: () => Promise<T>): Promise<T | null> {
+    for (let tries = 1; ; tries++) {
+      try {
+        return await attempt();
+      } catch (e) {
+        if (disposed || runningReads.get(key)?.again) return null;
+        if (tries >= READ_TRIES) throw e;
+        await new Promise((wake) => setTimeout(wake, READ_RETRY_MS));
+        if (disposed) return null;
+      }
+    }
+  }
+
   // The open route, kept beside the store, which applies a change only at its next flush, so the
   // reads and calls that follow a change see the new route.
   let route: string | null = null;
@@ -232,37 +308,43 @@ export function createPageStore(link: HostLink) {
     return id;
   };
 
-  async function readStatus() {
-    try {
-      const status = (await call("status")) as WhooperStatus;
-      setState((s) => {
-        s.status = status;
-      });
-    } catch (e) {
-      setState((s) => {
-        s.loadError = message(e);
-      });
-    }
-  }
+  const readStatus = () =>
+    coalesce("status", async () => {
+      try {
+        const status = (await retried("status", () => readCall("status"))) as WhooperStatus | null;
+        if (status)
+          setState((s) => {
+            s.status = status;
+          });
+      } catch (e) {
+        setState((s) => {
+          s.loadError = message(e);
+        });
+      }
+    });
 
   // The span the lists show, kept beside the store as the route is, so a reply for a span the user
   // left is dropped.
   let span: Span = "today";
-  async function readReviews() {
+  function readReviews() {
     const asked = span;
-    const since = sinceOf(asked);
-    try {
-      const listed = (await call("reviews", since === null ? [] : ["--since", since])) as ReviewList;
+    const key = `reviews ${asked}`;
+    return coalesce(key, async () => {
       if (span !== asked) return;
-      setState((s) => {
-        s.listed = listed;
-      });
-    } catch (e) {
-      if (span === asked)
+      const since = sinceOf(asked);
+      try {
+        const listed = (await retried(key, () => readCall("reviews", since === null ? [] : ["--since", since]))) as ReviewList | null;
+        if (!listed || span !== asked) return;
         setState((s) => {
-          s.loadError = message(e);
+          s.listed = listed;
         });
-    }
+      } catch (e) {
+        if (span === asked)
+          setState((s) => {
+            s.loadError = message(e);
+          });
+      }
+    });
   }
 
   /** Reads Whooper's status and the lists' reviews again, as after anything that may change them. */
@@ -272,30 +354,37 @@ export function createPageStore(link: HostLink) {
   }
 
   /** Reads the open review again; what arrives after the user opened another route is dropped. */
-  async function readReview(id: string) {
-    try {
-      const shown = (await call("show-review", [id])) as Shown;
+  function readReview(id: string) {
+    const key = `show-review ${id}`;
+    return coalesce(key, async () => {
       if (openRun() !== id) return;
-      setState((s) => {
-        s.shown = shown;
-        s.review = reviewOf(shown);
-        s.loadError = null;
-      });
-    } catch (e) {
-      if (openRun() === id)
+      try {
+        const shown = (await retried(key, () => readCall("show-review", [id]))) as Shown | null;
+        if (!shown || openRun() !== id) return;
         setState((s) => {
-          s.loadError = message(e);
+          s.shown = shown;
+          s.review = reviewOf(shown);
+          s.loadError = null;
         });
-    }
+      } catch (e) {
+        if (openRun() === id)
+          setState((s) => {
+            s.loadError = message(e);
+          });
+      }
+    });
   }
 
-  async function readDrafts(id: string) {
-    try {
-      const drafts = (await call("draft", [id])) as Drafts;
-      setDrafts(id, drafts);
-    } catch {
-      // whooper-show reads the drafts again on the next change.
-    }
+  function readDrafts(id: string) {
+    return coalesce(`draft ${id}`, async () => {
+      if (openRun() !== id) return;
+      try {
+        const drafts = (await readCall("draft", [id])) as Drafts;
+        setDrafts(id, drafts);
+      } catch {
+        // whooper-show reads the drafts again on the next change.
+      }
+    });
   }
 
   function setDrafts(id: string, drafts: Drafts) {
@@ -380,7 +469,7 @@ export function createPageStore(link: HostLink) {
   function open(next: string) {
     if (release !== undefined) holdFor(HOLD_MS);
     if (next === route) {
-      filesChanged(null);
+      readAgain(null);
       return;
     }
     route = next;
@@ -402,21 +491,41 @@ export function createPageStore(link: HostLink) {
     if (id) void readReview(id);
   }
 
-  /** Reads again what the changed files bear on: the status always, and the open review when one of
-   * its run's files changed, only its drafts when they alone did, which keeps the diff as it is. */
+  /** Reads again what the files bear on: the lists always, and the open review when one of its run's
+   * files changed, only its drafts when they alone did, which keeps the diff as it is; null stands
+   * for any file. */
+  function readAgain(files: Iterable<string> | null) {
+    readLists();
+    const id = openRun();
+    if (!id) return;
+    const mine = files === null ? null : [...files].filter((file) => file.startsWith(`runs/${id}/`));
+    if (mine !== null && mine.length === 0) return;
+    if (mine !== null && mine.every((file) => file === `runs/${id}/drafts.json`)) void readDrafts(id);
+    else void readReview(id);
+  }
+
+  // The changed files the page heard of since the first of a burst, null when any may have changed,
+  // or undefined when none wait; it reads again for them GATHER_MS after the first.
+  let gathered: Set<string> | null | undefined;
+  let gathering: ReturnType<typeof setTimeout> | undefined;
+  /** Reads again what changed files bear on, once for all those that change in GATHER_MS, skipping
+   * those no read prints anything from. */
   function filesChanged(files: string[] | null) {
     // whooper-submit claims submit.json, saying posting, once the user confirmed and before it posts:
     // that approval goes back to the list now, which reads everything again as it opens.
     const claimed = files === null ? [] : [...accepting].filter(([id]) => files.includes(`runs/${id}/submit.json`));
     for (const [, leave] of claimed) leave();
     if (claimed.length > 0) return;
-    readLists();
-    const id = openRun();
-    if (!id) return;
-    const mine = files === null ? null : files.filter((file) => file.startsWith(`runs/${id}/`));
-    if (mine !== null && mine.length === 0) return;
-    if (mine !== null && mine.every((file) => file === `runs/${id}/drafts.json`)) void readDrafts(id);
-    else void readReview(id);
+    const read = files === null ? null : files.filter((file) => !UNREAD.test(file));
+    if (read?.length === 0) return;
+    if (gathered === undefined)
+      gathering = setTimeout(() => {
+        const files = gathered!;
+        gathered = undefined;
+        readAgain(files);
+      }, GATHER_MS);
+    if (read === null) gathered = null;
+    else if (gathered !== null) gathered = new Set([...(gathered ?? []), ...read]);
   }
 
   const stop = link.listen((data) => {
@@ -722,8 +831,10 @@ export function createPageStore(link: HostLink) {
       return said;
     },
     dispose: () => {
+      disposed = true;
       stop();
       clearTimeout(release);
+      clearTimeout(gathering);
     },
   };
 }
