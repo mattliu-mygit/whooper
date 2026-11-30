@@ -887,6 +887,31 @@ export function manyReviews(now = new Date()): Pick<WhooperStatus, "reviews" | "
   return { reviews: pairs.map(([review]) => review), items: pairs.map(([, item]) => item) };
 }
 
+/** manyReviews with two invented stacks among them, each listed bottom first by PR number: four
+ * widgets PRs, failed, needs a look, ready, and queued, and three billing PRs, two that need a look and
+ * one under review. */
+export function stackedReviews(now = new Date()): Pick<WhooperStatus, "reviews" | "items"> {
+  const all = manyReviews(now);
+  const stacks: [string, string, number[]][] = [
+    ["example-org/widgets", "main", [215, 206, 203, 221]],
+    ["example-org/billing", "release/2031-07", [210, 213, 219]],
+  ];
+  for (const [repo, base, prs] of stacks) {
+    prs.forEach((pr, i) => {
+      const review = all.reviews.find((r) => r.pr === pr)!;
+      review.stack = {
+        id: `${repo}#${prs[0]}`,
+        position: i + 1,
+        size: prs.length,
+        parent: i === 0 ? null : `${repo}#${prs[i - 1]}`,
+        children: i === prs.length - 1 ? [] : [`${repo}#${prs[i + 1]}`],
+        bottom_base_ref: base,
+      };
+    });
+  }
+  return all;
+}
+
 /** What bin/whooper-settings get prints for a config that sets its agents and models and leaves the
  * rest to Whooper's defaults. */
 export function settings(): Record<string, unknown> {

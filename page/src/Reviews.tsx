@@ -12,7 +12,7 @@ import {
   type MenuItem,
 } from "@prompting-time/ui";
 import manifest from "../../prompting-time-plugin.json";
-import type { Dot, ListedReview, QueuedRequest, StatusItem, StatusReview } from "./protocol";
+import type { Dot, ListedReview, ListStack, QueuedRequest, StatusItem, StatusReview } from "./protocol";
 import type { Outcome, PageStore, Span } from "./store";
 import { createFeedback, FeedbackLine, LineView } from "./feedback";
 import { RequestReview } from "./RequestReview";
@@ -116,6 +116,10 @@ export type ListFilters = ReturnType<typeof createListFilters>;
 /** One row of a list: a review, and the actions its ⋯ menu offers. Its section says its status. */
 interface Row {
   id: string;
+  /** Its status's name, which its row says inside a stack, whose PRs may differ in status. */
+  status: string;
+  /** Where its PR sits in a stack of the list's PRs, when it is in one. */
+  stack?: ListStack | null;
   route: string;
   title: string;
   detail: string;
@@ -138,7 +142,78 @@ interface Section {
   id: string;
   title: string;
   dot: Dot;
+  /** Every review of its status, which its header counts and acts on, those in a stack shown under
+   * another section among them. */
   rows: Row[];
+}
+
+/** Two or more of a list's reviews whose PRs are one stack, which the list shows as one block: id,
+ * the bottom PR's owner/repo#123; base, the branch the bottom PR merges into; rows, bottom first. */
+interface StackBlock {
+  id: string;
+  base: string;
+  rows: Row[];
+}
+
+/** What a section shows, in order: a row, or a stack's block. */
+type Entry = { row: Row; stack?: undefined } | { stack: StackBlock; row?: undefined };
+
+/** A section as a list shows it: entries, its rows outside any stack of two or more and the stacks
+ * placed in it, and elsewhere, how many of its rows show in a stack placed in another section, by that
+ * section's title. */
+interface ShownSection extends Section {
+  entries: Entry[];
+  elsewhere: { title: string; count: number }[];
+}
+
+/** How many of rows are in each status, in the sections' order: "2 needs a look, 1 review failed". */
+function statusCounts(rows: Row[]): string {
+  const order = (status: string) => {
+    const at = GROUPS.findIndex((group) => group.title === status);
+    return at < 0 ? GROUPS.length : at;
+  };
+  const counts = new Map<string, number>();
+  for (const row of [...rows].sort((a, b) => order(a.status) - order(b.status))) counts.set(row.status, (counts.get(row.status) ?? 0) + 1);
+  return [...counts].map(([status, count]) => `${count} ${status.toLowerCase()}`).join(", ");
+}
+
+/**
+ * Places each stack of two or more of the sections' rows as one block in the first section that holds
+ * one of its rows: the section of its most urgent PR, since the sections come most urgent first. The
+ * block takes the place of that section's first row of the stack, its newest there, and lists the
+ * stack's rows bottom first; each row stays in its own section's rows, which count and act on it.
+ * Rows of a stack whose other PRs the list leaves out, by the search or the span, show as plain rows.
+ */
+function placeStacks(sections: Section[]): ShownSection[] {
+  const members = new Map<string, Row[]>();
+  for (const section of sections) {
+    for (const row of section.rows) if (row.stack) members.set(row.stack.id, [...(members.get(row.stack.id) ?? []), row]);
+  }
+  const stacked = (row: Row) => (row.stack ? (members.get(row.stack.id)?.length ?? 0) > 1 : false);
+  const home = new Map<string, Section>();
+  for (const section of sections) {
+    for (const row of section.rows) if (stacked(row) && !home.has(row.stack!.id)) home.set(row.stack!.id, section);
+  }
+  return sections.map((section) => {
+    const entries: Entry[] = [];
+    const placed = new Set<string>();
+    const away = new Map<string, number>();
+    for (const row of section.rows) {
+      if (!stacked(row)) {
+        entries.push({ row });
+        continue;
+      }
+      const id = row.stack!.id;
+      const at = home.get(id)!;
+      if (at !== section) away.set(at.title, (away.get(at.title) ?? 0) + 1);
+      else if (!placed.has(id)) {
+        placed.add(id);
+        const rows = [...members.get(id)!].sort((a, b) => a.stack!.position - b.stack!.position);
+        entries.push({ stack: { id, base: row.stack!.bottom_base_ref, rows } });
+      }
+    }
+    return { ...section, entries, elsewhere: [...away].map(([title, count]) => ({ title, count })) };
+  });
 }
 
 type RowAction = "skip" | "unskip" | "remove" | "restore" | "retry" | "anyway";
@@ -334,6 +409,8 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters }) {
     if (actions.includes("review-anyway")) menu.push("anyway");
     return {
       id: item.id,
+      status: GROUPS.find((group) => group.id === item.group)?.title ?? item.group,
+      stack: review.stack,
       route: item.route,
       title: item.title,
       detail: item.detail ?? "",
@@ -358,20 +435,36 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters }) {
   const recent = derive(() => found(current().filter((review) => inSpan(store, review))));
   const older = derive(() => found(current().filter((review) => !inSpan(store, review))));
   // The reviews whooper request queued for PRs with no review yet, in Reviewing: "Queued · next
-  // round · 2 of 4 in stack", each opening its PR on GitHub.
+  // round · 2 of 4 in stack", each opening its PR on GitHub; two or more of one stack show as its
+  // block.
   const requestRow = (request: QueuedRequest): { at: number; row: Row } => {
     const title = request.title ?? `${request.repo}#${request.pr}`;
     const detail = [
       `${request.repo.split("/").pop()}#${request.pr}`,
       request.author ? `@${request.author}` : null,
       request.runs_now ? "Queued · runs now" : "Queued · next round",
-      request.stack_words,
+      // Its place in the stack the request read, unless the list shows it in a stack, which says its
+      // place there.
+      request.stack ? null : request.stack_words,
     ]
       .filter(Boolean)
       .join(" · ");
     return {
       at: request.queued_at ? Date.parse(request.queued_at) : 0,
-      row: { id: `request:${request.repo}#${request.pr}`, route: "", url: request.url, title, detail, size: sizeWords(request), day: null, text: `${title} ${detail}`, menu: [], running: false },
+      row: {
+        id: `request:${request.repo}#${request.pr}`,
+        status: "Reviewing",
+        stack: request.stack,
+        route: "",
+        url: request.url,
+        title,
+        detail,
+        size: sizeWords(request),
+        day: null,
+        text: `${title} ${detail}`,
+        menu: [],
+        running: false,
+      },
     };
   };
   const sections = derive(() => {
@@ -463,6 +556,8 @@ export function PastTab(props: { store: PageStore; filters: ListFilters }) {
       .join(" · ");
     return {
       id: review.run_id,
+      status: "Removed",
+      stack: review.stack,
       route: `/reviews/${review.run_id}`,
       title,
       detail,
@@ -601,6 +696,15 @@ function leftWords(action: RowAction, left: Row[]): string {
  * action control waits, then what it did, with Undo for a skip or a removal, and why any of it failed. The line and those stay in view while the list
  * scrolls, so they show wherever in the list the action ran.
  *
+ * The reviews of one stack of pull requests, two or more of them, show as one block in the section
+ * of the most urgent of them, in the place of that section's newest one (see placeStacks): a header
+ * that says "Stack · 4 PRs · main", which a click folds to that line and how many are in each status,
+ * a checkbox that selects all of them an action fits, and a ⋯ menu with each action that fits at least
+ * one, "Rerun 3 of 4"; then their rows, bottom first, each saying its place and status, "2 of 4 ·
+ * Needs a look". Each section still counts and acts on every review of its status, and says how many
+ * of them show in a stack under another section. j and k stop at a stack's header, then at each of
+ * its rows while it is open; x on the header selects the stack and Enter folds or opens it.
+ *
  * The line also says what the last approval is doing and did, which the store keeps across the
  * review it came from, until the list's own next action. The list opens scrolled where it was; after
  * an approval's return the focus is on the row after the approved one, or before it for the last.
@@ -626,11 +730,30 @@ function RowList(props: { store: PageStore; sections: Section[]; view: ListView;
   const store = props.store;
   const view = props.view;
   let body: HTMLDivElement | undefined;
-  const buttonOf = (id: string) => body?.querySelector<HTMLButtonElement>(`[data-row="${CSS.escape(id)}"] .w-row-open`) ?? null;
-  const sections = createMemo(() => props.sections.filter((section) => section.rows.length > 0));
-  /** The rows section shows: none while folded, else its first limit. */
-  const shownIn = (section: Section) => (view.folded(section.id) ? [] : section.rows.slice(0, view.limit(section.id)));
+  /** The button j and k focus for a stop: a row's, or a stack's header's, whose stop is stack:<id>. */
+  const buttonOf = (id: string) =>
+    body?.querySelector<HTMLButtonElement>(
+      id.startsWith("stack:") ? `[data-stack="${CSS.escape(id.slice(6))}"] .w-stack-fold` : `[data-row="${CSS.escape(id)}"] .w-row-open`,
+    ) ?? null;
+  const sections = createMemo(() => placeStacks(props.sections.filter((section) => section.rows.length > 0)));
+  /** A stack's key in the view's folds and as a stop of j and k. */
+  const stackKey = (stack: StackBlock) => `stack:${stack.id}`;
+  const stackOpen = (stack: StackBlock) => !view.folded(stackKey(stack));
+  /** The entries section shows: none while folded, else its first limit, a stack counting as one. */
+  const entriesIn = (section: ShownSection) => (view.folded(section.id) ? [] : section.entries.slice(0, view.limit(section.id)));
+  /** The rows section shows, in order, an open stack's among them. */
+  const shownIn = (section: ShownSection) => entriesIn(section).flatMap((entry) => (entry.row ? [entry.row] : stackOpen(entry.stack) ? entry.stack.rows : []));
   const shown = createMemo(() => sections().flatMap(shownIn));
+  /** What j and k step through, in order: each row shown, and each stack's header before its rows. */
+  const stops = createMemo(() =>
+    sections().flatMap((section) =>
+      entriesIn(section).flatMap((entry): { id: string; row?: Row; stack?: StackBlock }[] =>
+        entry.row
+          ? [{ id: entry.row.id, row: entry.row }]
+          : [{ id: stackKey(entry.stack), stack: entry.stack }, ...(stackOpen(entry.stack) ? entry.stack.rows.map((row) => ({ id: row.id, row })) : [])],
+      ),
+    ),
+  );
   const selectable = (row: Row) => row.menu.length > 0;
   /** Opens a row: its review, or for a queued request without one, its PR on GitHub. */
   const openRow = (row: Row) => (row.url ? void store.openUrl(row.url).catch(() => undefined) : store.open(row.route));
@@ -643,11 +766,11 @@ function RowList(props: { store: PageStore; sections: Section[]; view: ListView;
   const fitting = (rows: Row[], action: RowAction) => rows.filter((row) => row.menu.includes(action));
   /** The actions that fit at least one of rows, in the order the menus list them. */
   const actionsFor = (rows: Row[]) => ORDER.filter((action) => rows.some((row) => row.menu.includes(action)));
-  const everyIn = (section: Section) => {
-    const rows = section.rows.filter(selectable);
+  const everyOf = (all: Row[]) => {
+    const rows = all.filter(selectable);
     return rows.length > 0 && rows.every((row) => checked().has(row.id));
   };
-  const someIn = (section: Section) => section.rows.some((row) => checked().has(row.id));
+  const someOf = (rows: Row[]) => rows.some((row) => checked().has(row.id));
 
   function setMany(ids: readonly string[], on: boolean) {
     const next = new Set(checked());
@@ -661,7 +784,7 @@ function RowList(props: { store: PageStore; sections: Section[]; view: ListView;
   /** Checks or unchecks row, or with range every row of its section shown from the anchor to it, and
    * selects it. */
   function check(row: Row, on: boolean, range: boolean) {
-    const section = sections().find((s) => s.rows.some((r) => r.id === row.id));
+    const section = sections().find((s) => shownIn(s).some((r) => r.id === row.id));
     const rows = section ? shownIn(section).filter(selectable) : [];
     const to = rows.findIndex((r) => r.id === row.id);
     const from = range && anchor !== null ? rows.findIndex((r) => r.id === anchor) : -1;
@@ -673,8 +796,16 @@ function RowList(props: { store: PageStore; sections: Section[]; view: ListView;
   /** Checks every review of section an action fits, those not shown among them, or unchecks them all
    * once each is checked. */
   function checkSection(section: Section) {
-    setMany(section.rows.filter(selectable).map((row) => row.id), !everyIn(section));
+    setMany(section.rows.filter(selectable).map((row) => row.id), !everyOf(section.rows));
     anchor = null;
+  }
+
+  /** Checks every review of stack an action fits, or unchecks them all once each is checked, and
+   * selects its header. */
+  function checkStack(stack: StackBlock) {
+    setMany(stack.rows.filter(selectable).map((row) => row.id), !everyOf(stack.rows));
+    anchor = null;
+    view.setSelected(stackKey(stack));
   }
 
   function clear() {
@@ -712,11 +843,12 @@ function RowList(props: { store: PageStore; sections: Section[]; view: ListView;
       if (!all && (event.metaKey || event.ctrlKey)) return;
       if (!all && !["j", "k", "Enter", "x", "Escape"].includes(event.key)) return;
       if (covered()) return;
-      const rows = untrack(shown);
-      const now = rows.findIndex((row) => row.id === untrack(view.selected));
+      const rows = untrack(stops);
+      const now = rows.findIndex((stop) => stop.id === untrack(view.selected));
+      const at = rows[now];
       if (all) {
         event.preventDefault();
-        setMany(rows.filter(selectable).map((row) => row.id), true);
+        setMany(untrack(shown).filter(selectable).map((row) => row.id), true);
         anchor = null;
         return;
       }
@@ -727,16 +859,23 @@ function RowList(props: { store: PageStore; sections: Section[]; view: ListView;
         return;
       }
       if (event.key === "x") {
-        if (now < 0 || !selectable(rows[now])) return;
+        if (at?.stack) {
+          event.preventDefault();
+          checkStack(at.stack);
+          return;
+        }
+        if (!at?.row || !selectable(at.row)) return;
         event.preventDefault();
-        check(rows[now], !untrack(checked).has(rows[now].id), false);
+        check(at.row, !untrack(checked).has(at.row.id), false);
         return;
       }
       if (event.key === "Enter") {
-        // A focused button, a selected row's or a section's header among them, takes Enter itself.
-        if (now < 0 || (document.activeElement && document.activeElement !== document.body)) return;
+        // A focused button, a selected row's, a stack's, or a section's header among them, takes
+        // Enter itself.
+        if (!at || (document.activeElement && document.activeElement !== document.body)) return;
         event.preventDefault();
-        openRow(rows[now]);
+        if (at.row) openRow(at.row);
+        else if (at.stack) view.setFolded(stackKey(at.stack), stackOpen(at.stack));
         return;
       }
       if (rows.length === 0) return;
@@ -847,6 +986,87 @@ function RowList(props: { store: PageStore; sections: Section[]; view: ListView;
     else void run(value as RowAction, [row]);
   };
 
+  /** One review's row: its checkbox, its title and detail line, which open it, and its ⋯ menu. In a
+   * stack, the line starts with its place, "2 of 4", and its status, since the stack's PRs may differ. */
+  const RowItem = (p: { row: Row; place?: string }) => (
+    <li class="w-row" data-row={p.row.id} data-selected={view.selected() === p.row.id ? "" : undefined}>
+      <input
+        type="checkbox"
+        class="w-row-check"
+        aria-label={`Select ${p.row.title}`}
+        disabled={!selectable(p.row)}
+        checked={checked().has(p.row.id)}
+        onFocus={() => view.setSelected(p.row.id)}
+        onClick={(e) => check(p.row, e.currentTarget.checked, e.shiftKey)}
+      />
+      <button type="button" class="w-row-open" onFocus={() => view.setSelected(p.row.id)} onClick={() => openRow(p.row)}>
+        <span class="w-row-title">{p.row.title}</span>
+        <span class="w-row-detail">{[p.place, p.place ? p.row.status : null, detailOf(p.row)].filter(Boolean).join(" · ")}</span>
+      </button>
+      <Menu label={`Actions for ${p.row.title}`} icon={<EllipsisIcon />} items={menuItems(p.row)} onSelect={(value) => onMenu(p.row, value)} />
+    </li>
+  );
+
+  /** A stack's block: a header with a checkbox that selects each of its reviews an action fits, its
+   * size and the branch its bottom PR merges into, which a click folds, saying then how many of its
+   * reviews are in each status, and a ⋯ menu with each action that fits at least one of them; then
+   * its rows, bottom first. */
+  const StackItem = (p: { stack: StackBlock }) => {
+    const size = () => p.stack.rows.length;
+    const items = (): MenuItem[] =>
+      actionsFor(p.stack.rows).map((action) => ({
+        value: action,
+        label: countedLabel(action, fitting(p.stack.rows, action).length, size()),
+        disabled: busy(),
+      }));
+    return (
+      <li class="w-stack" data-stack={p.stack.id}>
+        <div class="w-stack-head" data-selected={view.selected() === stackKey(p.stack) ? "" : undefined}>
+          <input
+            type="checkbox"
+            class="w-row-check"
+            aria-label={`Select the stack of ${size()}`}
+            disabled={!p.stack.rows.some(selectable)}
+            checked={everyOf(p.stack.rows)}
+            prop:indeterminate={someOf(p.stack.rows) && !everyOf(p.stack.rows)}
+            onFocus={() => view.setSelected(stackKey(p.stack))}
+            onClick={() => checkStack(p.stack)}
+          />
+          <button
+            type="button"
+            class="w-stack-fold"
+            aria-expanded={stackOpen(p.stack) ? "true" : "false"}
+            onFocus={() => view.setSelected(stackKey(p.stack))}
+            onClick={() => view.setFolded(stackKey(p.stack), stackOpen(p.stack))}
+          >
+            {stackOpen(p.stack) ? <ChevronDownIcon /> : <ChevronRightIcon />}
+            <span class="w-stack-title">
+              Stack · {size()} PRs · {p.stack.base}
+            </span>
+            <Show when={!stackOpen(p.stack)}>
+              <span class="w-stack-counts">· {statusCounts(p.stack.rows)}</span>
+            </Show>
+          </button>
+          <Show when={items().length > 0}>
+            <Menu
+              label={`Actions for the stack of ${size()}`}
+              icon={<EllipsisIcon />}
+              items={items()}
+              onSelect={(value) => void run(value as RowAction, p.stack.rows)}
+            />
+          </Show>
+        </div>
+        <Show when={stackOpen(p.stack)}>
+          <ul class="w-rows w-stack-rows" aria-label={`Stack of ${size()} PRs onto ${p.stack.base}`}>
+            <For each={p.stack.rows} keyed={(row) => row.id}>
+              {(row) => <RowItem row={row()} place={`${p.stack.rows.indexOf(row()) + 1} of ${size()}`} />}
+            </For>
+          </ul>
+        </Show>
+      </li>
+    );
+  };
+
   return (
     <>
       <div class="w-list-top" ref={(element: HTMLDivElement) => (top = element)}>
@@ -884,8 +1104,8 @@ function RowList(props: { store: PageStore; sections: Section[]; view: ListView;
                     class="w-check-all"
                     aria-label={selectAllWords(section())}
                     disabled={!section().rows.some(selectable)}
-                    checked={everyIn(section())}
-                    prop:indeterminate={someIn(section()) && !everyIn(section())}
+                    checked={everyOf(section().rows)}
+                    prop:indeterminate={someOf(section().rows) && !everyOf(section().rows)}
                     onClick={() => checkSection(section())}
                   />
                   <h2 class="w-section-title">
@@ -920,34 +1140,28 @@ function RowList(props: { store: PageStore; sections: Section[]; view: ListView;
                 </div>
                 <Show when={!view.folded(section().id)}>
                   <ul class="w-rows" aria-label={section().title}>
-                    <For each={shownIn(section())} keyed={(row) => row.id}>
-                      {(row) => (
-                        <li class="w-row" data-row={row().id} data-selected={view.selected() === row().id ? "" : undefined}>
-                          <input
-                            type="checkbox"
-                            class="w-row-check"
-                            aria-label={`Select ${row().title}`}
-                            disabled={!selectable(row())}
-                            checked={checked().has(row().id)}
-                            onFocus={() => view.setSelected(row().id)}
-                            onClick={(e) => check(row(), e.currentTarget.checked, e.shiftKey)}
-                          />
-                          <button type="button" class="w-row-open" onFocus={() => view.setSelected(row().id)} onClick={() => openRow(row())}>
-                            <span class="w-row-title">{row().title}</span>
-                            <span class="w-row-detail">{detailOf(row())}</span>
-                          </button>
-                          <Menu label={`Actions for ${row().title}`} icon={<EllipsisIcon />} items={menuItems(row())} onSelect={(value) => onMenu(row(), value)} />
-                        </li>
+                    <For each={entriesIn(section())} keyed={(entry) => (entry.row ? entry.row.id : stackKey(entry.stack))}>
+                      {(entry) => (
+                        <Show when={entry().stack} fallback={<RowItem row={entry().row!} />}>
+                          {(stack) => <StackItem stack={stack()} />}
+                        </Show>
                       )}
                     </For>
                   </ul>
-                  <Show when={section().rows.length > shownIn(section()).length}>
+                  <For each={section().elsewhere}>
+                    {(away) => (
+                      <p class="w-elsewhere">
+                        {away.count === 1 ? "1 shows in a stack" : `${away.count} show in stacks`} under {away.title}
+                      </p>
+                    )}
+                  </For>
+                  <Show when={section().entries.length > entriesIn(section()).length}>
                     <div class="w-more">
                       <Button onClick={() => view.setLimit(section().id, view.limit(section().id) + MORE_ROWS)}>
-                        Show {Math.min(MORE_ROWS, section().rows.length - shownIn(section()).length)} more
+                        Show {Math.min(MORE_ROWS, section().entries.length - entriesIn(section()).length)} more
                       </Button>
-                      <Show when={section().rows.length - shownIn(section()).length > MORE_ROWS}>
-                        <Button onClick={() => view.setLimit(section().id, Infinity)}>Show all {section().rows.length}</Button>
+                      <Show when={section().entries.length - entriesIn(section()).length > MORE_ROWS}>
+                        <Button onClick={() => view.setLimit(section().id, Infinity)}>Show all {section().entries.length}</Button>
                       </Show>
                     </div>
                   </Show>

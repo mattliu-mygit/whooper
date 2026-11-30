@@ -149,6 +149,9 @@ export interface WhooperStatus {
      * failures, how many reviews failed at that head, of the max_failures select allows. Else null.
      * An older Whooper leaves it out. */
     retry?: { next_round: boolean; head_sha: string; failures: number; max_failures: number } | null;
+    /** Where the PR sits in a stack of two or more of the PRs its list shows, for a PR's newest
+     * review; else null. An older Whooper leaves it out. */
+    stack?: ListStack | null;
   }[];
   /** How many rounds started on each of the last 15 local days, oldest first and today last, by how
    * they ended: date is the local day, such as 2031-07-30. An older Whooper leaves it out. */
@@ -166,6 +169,18 @@ export interface WhooperStatus {
 
 /** A dot of status format 2: error red, attention orange, success green, running uncolored, idle none. */
 export type Dot = "error" | "attention" | "success" | "running" | "idle";
+
+/** A PR's place in a stack among the PRs of one list, Reviews' or Past reviews': id, the bottom PR's
+ * owner/repo#123, the same for each of the stack's PRs; position and size, bottom first; parent and
+ * children as owner/repo#123; and bottom_base_ref, the branch the bottom PR merges into, such as main. */
+export interface ListStack {
+  id: string;
+  position: number;
+  size: number;
+  parent: string | null;
+  children: string[];
+  bottom_base_ref: string;
+}
 
 /** One review in status format 2, in one of the groups prompting-time-plugin.json declares. */
 export interface StatusItem {
@@ -216,8 +231,9 @@ export interface QueuedRequest {
   queued_at: string | null;
   /** Whether the round that runs now runs it, rather than the next round. */
   runs_now: boolean;
-  stack: { position: number; size: number } | null;
-  /** Such as "2 of 4 in stack", or null outside a stack. */
+  /** Where the PR sits in a stack among the PRs the Reviews list shows, or null. */
+  stack: ListStack | null;
+  /** Its place in the stack the request read, such as "2 of 4 in stack", or null outside a stack. */
   stack_words: string | null;
 }
 
