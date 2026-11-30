@@ -76,6 +76,26 @@ pub fn select_work(
 ) -> Result<Selection> {
     let key = |i: &Object| (i.get("repo").cloned(), i.get("pr").cloned());
     let listed: Vec<_> = items.iter().map(key).collect();
+    // A poll's item replaces the recheck list's for its PR, so a request's place in its stack, and the
+    // base it reviews against, carry over to the poll's item at the same head.
+    let items: Vec<Object> = items
+        .iter()
+        .map(|item| {
+            let mut item = item.clone();
+            if let Some(request) = rechecks
+                .iter()
+                .find(|r| key(r) == key(&item) && r.get("head_sha") == item.get("head_sha"))
+            {
+                for field in ["stack", "base_sha"] {
+                    if let Some(value) = request.get(field).filter(|v| !v.is_null()) {
+                        item.insert(field.into(), value.clone());
+                    }
+                }
+            }
+            item
+        })
+        .collect();
+    let items = items.as_slice();
     let (mut finished, waiting): (Vec<Object>, Vec<Object>) = rechecks
         .iter()
         .cloned()
@@ -138,15 +158,7 @@ pub fn select_work(
         {
             reason = Some("skipped by the user".into());
         } else if from_list {
-            let kind = str_of(item, "kind").unwrap_or("");
-            let today = now.date();
-            let started = fsx::entries(pr_dir)
-                .iter()
-                .filter(|p| *p != &path && fsx::name_of(p).ends_with(&format!(".{kind}.json")))
-                .filter_map(|p| read_object(p))
-                .filter_map(|r| str_of(&r, "started_at").and_then(fsx::parse_time))
-                .filter(|t| t.to_zoned(now.time_zone().clone()).date() == today)
-                .count();
+            let started = reviews_today(state, item, now);
             if started >= MAX_RECHECKS_PER_DAY {
                 reason = Some(format!(
                     "{MAX_RECHECKS_PER_DAY} reviews of other heads already today"
@@ -163,6 +175,20 @@ pub fn select_work(
         drops,
         finished,
     })
+}
+
+/// How many reviews of item's PR and kind at other heads than item's started on now's local day.
+pub fn reviews_today(state: &Path, item: &Object, now: &Zoned) -> usize {
+    let path = record_path(state, item);
+    let kind = str_of(item, "kind").unwrap_or("");
+    let today = now.date();
+    fsx::entries(path.parent().unwrap())
+        .iter()
+        .filter(|p| *p != &path && fsx::name_of(p).ends_with(&format!(".{kind}.json")))
+        .filter_map(|p| read_object(p))
+        .filter_map(|r| str_of(&r, "started_at").and_then(fsx::parse_time))
+        .filter(|t| t.to_zoned(now.time_zone().clone()).date() == today)
+        .count()
 }
 
 /// whooper select: the work items to start, one JSON object per line, from the newest poll output and

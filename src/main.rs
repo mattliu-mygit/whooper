@@ -15,6 +15,7 @@ mod lock;
 mod poll;
 mod proc;
 mod prompt;
+mod request;
 mod review;
 mod round;
 mod schema;
@@ -93,6 +94,16 @@ enum Command {
         run_id: Option<String>,
         #[arg(long)]
         undo: bool,
+    },
+    /// Finds the pull requests a request names and the rest of their stacks, as JSON; with --queue,
+    /// queues reviews of them for the next round. Reads GitHub; posts nothing.
+    Request {
+        #[arg(num_args = 0.., allow_hyphen_values = false)]
+        text: Vec<String>,
+        #[arg(long)]
+        queue: bool,
+        #[arg(long = "pick")]
+        pick: Vec<String>,
     },
     /// Pauses whooper-run's scheduled rounds.
     Pause,
@@ -220,6 +231,12 @@ fn run(cli: Cli) -> Result<()> {
             proc::catch_signals();
             return poll::poll(&config::Whooper::load()?);
         }
+        Command::Request { text, queue, pick } => {
+            let whooper = config::Whooper::load()?;
+            let printed = request::request(&whooper, &text.join(" "), queue, &pick)?;
+            println!("{}", fsx::pretty(&printed));
+            return Ok(());
+        }
         Command::Sync => {
             proc::catch_signals();
             return sync::command(&config::Whooper::load()?);
@@ -302,6 +319,9 @@ fn usage(command: &str) -> Option<&'static str> {
         "remove" => "usage: whooper remove (<run-id> | --item <run-id>...) [--undo]",
         "settings" => "usage: whooper settings get | set <json>",
         "sync" => "usage: whooper sync",
+        "request" => {
+            "usage: whooper request <PR links, owner/repo#123, #123, or a description> [--queue] [--pick <owner/repo#123>]..."
+        }
         "review" => "whooper-review: usage: whooper review <work-item.json> [--as-of <time>]",
         _ => return None,
     })

@@ -518,6 +518,72 @@ impl<'a> Reader<'a> {
             .then_some(at)
     }
 
+    /// Whether the round that runs now reviews repo's PR pr: its select has yet to read the recheck
+    /// list, or chose the PR when it did.
+    fn runs_now(&self, repo: &str, pr: i64) -> bool {
+        match &self.round_work {
+            Some(None) => true,
+            Some(Some(chosen)) => chosen.contains(&(repo.to_string(), pr)),
+            None => false,
+        }
+    }
+
+    /// The reviews whooper request queued whose PR's lists show no review to carry them: a PR Whooper
+    /// never reviewed, or whose newest review the user removed. Each is the recheck list's item while
+    /// its record still says retry, which a review's start replaces, as
+    /// {repo, pr, title, author, url, head_sha, queued_at, runs_now, stack, stack_words}.
+    fn requests(&self) -> Vec<Value> {
+        let mut out = vec![];
+        for path in fsx::entries(&self.state.join("rechecks"))
+            .into_iter()
+            .filter(|p| p.extension().is_some_and(|e| e == "json"))
+        {
+            let Some(item) = read_object(&path).filter(|i| str_of(i, "source") == Some("request"))
+            else {
+                continue;
+            };
+            let (Some(repo), Some(pr)) = (str_of(&item, "repo"), item["pr"].as_i64()) else {
+                continue;
+            };
+            let record = read_object(&crate::work::record_path(self.state, &item));
+            if record.as_ref().and_then(|r| str_of(r, "status")) != Some("retry") {
+                continue;
+            }
+            if crate::work::newest_run(self.state, repo, pr)
+                .is_some_and(|(run, _)| !run.join(REMOVED_BY_USER).exists())
+            {
+                continue;
+            }
+            let me = item["stack"]["prs"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|p| p["repo"] == repo && p["pr"] == pr)
+                .cloned()
+                .unwrap_or(Value::Null);
+            out.push(json!({
+                "repo": repo,
+                "pr": pr,
+                "title": me["title"],
+                "author": me["author"],
+                "url": format!("https://github.com/{repo}/pull/{pr}"),
+                "head_sha": item["head_sha"],
+                "queued_at": written_at(&path).map(|at| local_time(at as i64)),
+                "runs_now": self.runs_now(repo, pr),
+                "stack": if item["stack"].is_object() {
+                    json!({"position": item["stack"]["position"], "size": item["stack"]["size"]})
+                } else {
+                    Value::Null
+                },
+                "stack_words": crate::request::stack_words(&item),
+            }));
+        }
+        out.sort_by(|a, b| {
+            (a["repo"].as_str(), a["pr"].as_i64()).cmp(&(b["repo"].as_str(), b["pr"].as_i64()))
+        });
+        out
+    }
+
     /// Whether a later round reviews the PR of a run that failed on its own, without a rerun, and at
     /// which head, as select decides: the next poll lists the PR again while a GitHub review request
     /// names the user (poll/github.json), and a review that fails puts its work item on the recheck list
@@ -596,14 +662,16 @@ impl<'a> Reader<'a> {
             .as_ref()
             .filter(|_| !superseded)
             .and_then(|r| self.rerun_queued(run, r, review.outcome));
-        // The round that runs now reviews the PR when its select has yet to read the recheck list, or
-        // chose the PR when it did.
-        let runs_now = rerun_at.is_some()
-            && match (&self.round_work, &repo) {
-                (Some(None), _) => true,
-                (Some(Some(chosen)), Some(r)) => chosen.contains(&(r.clone(), pr)),
-                _ => false,
-            };
+        let runs_now = rerun_at.is_some() && repo.as_ref().is_some_and(|r| self.runs_now(r, pr));
+        // A rerun that whooper request queued: the recheck list's item says so, and where the PR sits
+        // in its stack.
+        let request = repo.as_ref().filter(|_| rerun_at.is_some()).and_then(|r| {
+            let mut key = Object::new();
+            key.insert("repo".into(), json!(r));
+            key.insert("pr".into(), json!(pr));
+            read_object(&crate::work::recheck_path(self.state, &key))
+                .filter(|l| str_of(l, "source") == Some("request"))
+        });
         let pr_state = synced
             .and_then(|e| e.get("state"))
             .cloned()
@@ -646,6 +714,8 @@ impl<'a> Reader<'a> {
             "new_commits": new_commits,
             "rerun_queued_at": rerun_at.map(|at| local_time(at as i64)),
             "rerun_runs_now": runs_now,
+            "rerun_requested": request.is_some(),
+            "stack_words": request.as_ref().and_then(crate::request::stack_words),
             "retry": review.item.as_ref().filter(|_| review.outcome == "failed").and_then(|i| self.retry(i, held)),
         })
         .as_object()
@@ -725,6 +795,7 @@ pub fn list_reviews(state: &Path, since: Option<Timestamp>) -> Result<Value> {
     Ok(json!({
         "since": since.map(|s| local_time(s.as_second())),
         "reviews": listed,
+        "requests": reader.requests(),
     }))
 }
 
@@ -906,10 +977,16 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
     let rerun = group == "reviewing" && rerun_queued(review);
     let runs_now = review.get("rerun_runs_now") == Some(&json!(true));
     let standing = if rerun {
-        if runs_now {
-            "Rerun queued · runs now".into()
+        // A review whooper request queued says Queued, and where it sits in its stack.
+        let (word, stack) = if review.get("rerun_requested") == Some(&json!(true)) {
+            ("Queued", review.get("stack_words").and_then(Value::as_str))
         } else {
-            "Rerun queued · next round".into()
+            ("Rerun queued", None)
+        };
+        let when = if runs_now { "runs now" } else { "next round" };
+        match stack {
+            Some(stack) => format!("{word} · {when} · {stack}"),
+            None => format!("{word} · {when}"),
         }
     } else if let Some(submitted) = review["submitted"].as_object() {
         let verb = if submitted["event"] == "APPROVE" {

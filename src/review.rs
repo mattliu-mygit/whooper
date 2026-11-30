@@ -552,6 +552,13 @@ impl Review {
         let pr = self.item["pr"].clone();
         let head_sha = str_of(&self.item, "head_sha").unwrap_or("").to_string();
         let base_ref = str_of(&self.item, "base_ref").unwrap_or("").to_string();
+        // A PR in a stack, which whooper request queued, is reviewed against its parent PR's head when
+        // its base branch is that parent's head branch, so the diff holds only its own changes even after
+        // the parent branch moved on.
+        let base_sha = str_of(&self.item, "base_sha")
+            .filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+            .map(String::from);
+        let base_source = base_sha.clone().unwrap_or_else(|| base_ref.clone());
         if !core.join(".git").is_dir() {
             return Err(die(format!(
                 "no clone of {repo} at {}; see README.md",
@@ -566,7 +573,7 @@ impl Review {
         let fetched = git(&core)
             .args(["fetch", "--quiet", "--no-write-fetch-head", "origin"])
             .arg(format!("{head_sha}:refs/whooper/{}/head", self.run_id))
-            .arg(format!("{base_ref}:refs/whooper/{}/base", self.run_id))
+            .arg(format!("{base_source}:refs/whooper/{}/base", self.run_id))
             .stdin(Stdio::null())
             .stderr(fs::File::create(&log)?)
             .status()?;
@@ -753,13 +760,14 @@ impl Review {
             ""
         };
         let text = format!(
-            "{}\n## This run\n\n- Pull request: https://github.com/{repo}/pull/{pr}, base {base_ref}. Why it is {}'s work: {}{untagged}\n- Head: {head_sha}, checked out in {}, the working directory.\n- Merge base: {merge_base}, checked out in {}.\n- Run directory: {}. Write log.md and overview.json there.\n- github.json: {github}\n- Repository setup: {setup}{gaps}\n",
+            "{}\n## This run\n\n- Pull request: https://github.com/{repo}/pull/{pr}, base {base_ref}. Why it is {}'s work: {}{untagged}\n- Head: {head_sha}, checked out in {}, the working directory.\n- Merge base: {merge_base}, checked out in {}.\n- Run directory: {}. Write log.md and overview.json there.\n- github.json: {github}\n- Repository setup: {setup}{gaps}{stack}\n",
             prompt::review(&self.whooper, &repo, &agent_name)?,
             self.whooper.login,
             str_of(&self.item, "reason").unwrap_or(""),
             run.join("head").display(),
             run.join("base").display(),
             run.display(),
+            stack = crate::request::prompt_lines(&self.item),
         );
         fs::write(run.join("prompt.md"), text)?;
 
