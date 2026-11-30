@@ -12,9 +12,10 @@ import {
   type MenuItem,
 } from "@prompting-time/ui";
 import manifest from "../../prompting-time-plugin.json";
-import type { Dot, ListedReview, StatusItem, StatusReview } from "./protocol";
+import type { Dot, ListedReview, QueuedRequest, StatusItem, StatusReview } from "./protocol";
 import type { Outcome, PageStore, Span } from "./store";
 import { createFeedback, FeedbackLine, LineView } from "./feedback";
+import { RequestReview } from "./RequestReview";
 import { TabHeader } from "./TabHeader";
 import { plural, shortDate } from "./text";
 
@@ -125,6 +126,9 @@ interface Row {
   menu: RowAction[];
   /** Whether its review still runs, which keeps Remove and Rerun from it. */
   running: boolean;
+  /** The PR on GitHub, which the row opens instead of a route: a review whooper request queued that
+   * has no review of its own yet. */
+  url?: string;
 }
 
 /** The reviews of one status, as a list shows them under one header: its dot, name, and rows. */
@@ -337,17 +341,37 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters }) {
   // The reviews of the span, and the older ones that wait on the user, that the search finds.
   const recent = derive(() => found(current().filter((review) => inSpan(store, review))));
   const older = derive(() => found(current().filter((review) => !inSpan(store, review))));
+  // The reviews whooper request queued for PRs with no review yet, in Reviewing: "Queued · next
+  // round · 2 of 4 in stack", each opening its PR on GitHub.
+  const requestRow = (request: QueuedRequest): { at: number; row: Row } => {
+    const title = request.title ?? `${request.repo}#${request.pr}`;
+    const detail = [
+      `${request.repo.split("/").pop()}#${request.pr}`,
+      request.author ? `@${request.author}` : null,
+      request.runs_now ? "Queued · runs now" : "Queued · next round",
+      request.stack_words,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    return {
+      at: request.queued_at ? Date.parse(request.queued_at) : 0,
+      row: { id: `request:${request.repo}#${request.pr}`, route: "", url: request.url, title, detail, day: null, text: `${title} ${detail}`, menu: [], running: false },
+    };
+  };
   const sections = derive(() => {
     const listed = [...recent(), ...(f.older() ? older() : [])];
+    const requests = (store.state.listed?.requests ?? []).map(requestRow).filter(({ row }) => matches(f.query(), row.text));
     return GROUPS.map(
       (group): Section => ({
         id: group.id,
         title: group.title,
         dot: GROUP_DOTS[group.id] ?? "idle",
-        rows: listed
-          .filter((review) => review.item.group === group.id)
-          .sort((a, b) => Date.parse(b.item.updated_at) - Date.parse(a.item.updated_at))
-          .map(rowOf),
+        rows: [
+          ...listed.filter((review) => review.item.group === group.id).map((review) => ({ at: Date.parse(review.item.updated_at), row: rowOf(review) })),
+          ...(group.id === "reviewing" ? requests : []),
+        ]
+          .sort((a, b) => b.at - a.at)
+          .map(({ row }) => row),
       }),
     );
   });
@@ -371,6 +395,7 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters }) {
             <SearchBox label="Search reviews" value={f.query()} onInput={f.setQuery} />
             <SpanMenu store={store} filters={f} />
           </div>
+          <RequestReview store={store} />
           <RowList
             store={store}
             sections={sections()}
@@ -590,6 +615,8 @@ function RowList(props: { store: PageStore; sections: Section[]; view: ListView;
   const shownIn = (section: Section) => (view.folded(section.id) ? [] : section.rows.slice(0, view.limit(section.id)));
   const shown = createMemo(() => sections().flatMap(shownIn));
   const selectable = (row: Row) => row.menu.length > 0;
+  /** Opens a row: its review, or for a queued request without one, its PR on GitHub. */
+  const openRow = (row: Row) => (row.url ? void store.openUrl(row.url).catch(() => undefined) : store.open(row.route));
 
   const { checked, setChecked } = view;
   // The row last checked or unchecked, where a Shift-click's range starts.
@@ -692,7 +719,7 @@ function RowList(props: { store: PageStore; sections: Section[]; view: ListView;
         // A focused button, a selected row's or a section's header among them, takes Enter itself.
         if (now < 0 || (document.activeElement && document.activeElement !== document.body)) return;
         event.preventDefault();
-        store.open(rows[now].route);
+        openRow(rows[now]);
         return;
       }
       if (rows.length === 0) return;
@@ -796,7 +823,7 @@ function RowList(props: { store: PageStore; sections: Section[]; view: ListView;
     ...row.menu.map((action) => ({ value: action, label: ACTIONS[action].label, disabled: busy() })),
   ];
   const onMenu = (row: Row, value: string) => {
-    if (value === "open") store.open(row.route);
+    if (value === "open") openRow(row);
     else if (value === "select") check(row, true, false);
     else void run(value as RowAction, [row]);
   };
@@ -886,7 +913,7 @@ function RowList(props: { store: PageStore; sections: Section[]; view: ListView;
                             onFocus={() => view.setSelected(row().id)}
                             onClick={(e) => check(row(), e.currentTarget.checked, e.shiftKey)}
                           />
-                          <button type="button" class="w-row-open" onFocus={() => view.setSelected(row().id)} onClick={() => store.open(row().route)}>
+                          <button type="button" class="w-row-open" onFocus={() => view.setSelected(row().id)} onClick={() => openRow(row())}>
                             <span class="w-row-title">{row().title}</span>
                             <span class="w-row-detail">{detailOf(row())}</span>
                           </button>

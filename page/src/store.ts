@@ -10,6 +10,7 @@ import {
   type DraftChange,
   type Finding,
   type Review,
+  type RequestResult,
   type ReviewList,
   type Shown,
   type StatusReview,
@@ -651,6 +652,16 @@ export function createPageStore(link: HostLink) {
     saveSettings: (changes: Record<string, unknown>) => call("save-settings", [JSON.stringify(changes)]),
     pause: () => act("pause", []),
     resume: () => act("resume", []),
+    /** Finds the PRs text names and the rest of their stacks with whooper request, which may run the
+     * review agent for a description, so it holds no button. */
+    findRequest: async (text: string) => (await call("request", [text])) as RequestResult,
+    /** Queues reviews of picks, each owner/repo#n, of the PRs text names, then reads the lists, which
+     * then show them as queued; resolves with what whooper request printed. */
+    queueRequest: async (text: string, picks: readonly string[]) => {
+      const printed = (await call("request", [text, "--queue", ...picks.flatMap((pick) => ["--pick", pick])])) as RequestResult;
+      await Promise.all([readStatus(), readReviews()]);
+      return printed;
+    },
     /** Runs a round now, which reviews the PRs on the recheck list, such as those that wait. */
     round,
     /** Runs a sync now: reads each listed review's PR on GitHub and skips merged PRs' reviews. */

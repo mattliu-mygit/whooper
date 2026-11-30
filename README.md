@@ -677,7 +677,18 @@ least one of them, which runs on all it fits, such as `Remove 2 of 3 from the li
 10 rows, then Show 50 more, which shows the next 50, or as many as are left, such as `Show 4 more`, each
 time until all show, and Show all while more than 50 are left. Its tab counts every review waiting on
 you, however old, and its header says the same. Each row opens its review, and its ⋯ menu opens it,
-selects it, skips it or undoes the skip, removes it from the list, with Undo, or reruns it. Past
+selects it, skips it or undoes the skip, removes it from the list, with Undo, or reruns it. Under the
+search, Request a review opens, on a click, a box where you type PR links, `owner/repo#123`, `#123`, or
+a description, such as `the CES rows stack by andrew`; Enter or Find runs whooper request
+([Request a review](#request-a-review)), and the box says `Finding the stack…` at once, then lists what
+it found in stack order, bottom first, each with a checkbox, its place, such as `2 of 4`, its title,
+and its repo and number, author, state, and notes, such as `reviewed at this head`, its box checked as
+whooper request selects and disabled, with why, for one it can't queue, such as a merged PR. `Queue 3
+reviews` queues the checked ones and `Queue and run now` also runs a round, as Poll now does; the box
+closes and its line says what it queued, and each queued PR shows in Reviewing, as `Queued · next
+round · 2 of 4 in stack`, or `Queued · runs now` while a round runs it, a row that opens the PR on
+GitHub until its review starts. Escape or Cancel closes the box, and why anything failed shows as
+`Failed:` in red. Past
 reviews, at `/past`, lists the reviews of the same span that you removed, which a row's ⋯ menu or the
 section's link, such as `Restore all 5 to the list`, restores. Both tabs have one row per pull request,
 its newest review, so the counts, `3 of 7`, and select-all count pull requests: an earlier review of a

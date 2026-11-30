@@ -1,0 +1,145 @@
+import { fireEvent as dom, screen, waitFor, within } from "@testing-library/dom";
+import { flush } from "solid-js";
+import { describe, expect, it } from "vitest";
+import { renderWithFakeHost } from "./test/connect";
+
+// The Reviews tab's Request a review, against the fake host, which finds an invented stack of four in
+// example-org/widgets (fixtures.requestStack), the first already reviewed at its head.
+
+const click = (element: Element) => (dom.click(element), flush());
+
+/** A call the fake host holds until `open`. */
+function gate() {
+  let open!: () => void;
+  const promise = new Promise<void>((resolve) => (open = resolve));
+  return { promise, open };
+}
+
+async function openBox() {
+  click(await screen.findByRole("button", { name: "Request a review" }));
+  return screen.getByRole("region", { name: "Request a review" });
+}
+
+function ask(box: HTMLElement, text: string) {
+  const field = within(box).getByRole("textbox", { name: "Pull requests to review" });
+  dom.input(field, { target: { value: text } });
+  flush();
+  click(within(box).getByRole("button", { name: "Find" }));
+}
+
+const rowsOf = (list: HTMLElement) =>
+  [...list.querySelectorAll<HTMLElement>(".w-request-row")].map((row) => [
+    row.querySelector(".w-request-place")!.textContent,
+    row.querySelector(".w-row-title")!.textContent,
+    row.querySelector(".w-row-detail")!.textContent,
+    row.querySelector<HTMLInputElement>("input")!.checked,
+  ]);
+
+describe("Request a review", () => {
+  it("opens on a click with the field focused, and Escape closes it", async () => {
+    renderWithFakeHost({ openOnReady: "/" });
+    const box = await openBox();
+    const field = within(box).getByRole("textbox", { name: "Pull requests to review" });
+    await waitFor(() => expect(document.activeElement).toBe(field));
+    dom.keyDown(field, { key: "Escape" });
+    flush();
+    expect(screen.queryByRole("region", { name: "Request a review" })).toBeNull();
+  });
+
+  it("says it is finding the stack at once, then lists the stack bottom first with the reviewed PR unchecked", async () => {
+    const held = gate();
+    const host = renderWithFakeHost({ openOnReady: "/", wait: (action) => (action === "request" ? held.promise : undefined) });
+    const box = await openBox();
+    ask(box, "the CES rows stack by andrew");
+    expect(within(box.parentElement!).getByRole("status")).toHaveTextContent("Finding the stack…");
+    held.open();
+    const list = await within(box).findByRole("list", { name: "Pull requests found" });
+    expect(rowsOf(list)).toEqual([
+      ["1 of 4", "Add the CES rows table", "widgets#301 · @andrew · open · reviewed at this head", false],
+      ["2 of 4", "Write CES rows from the ingest worker", "widgets#302 · @andrew · open", true],
+      ["3 of 4", "Read CES rows in the rows query", "widgets#303 · @andrew · open", true],
+      ["4 of 4", "Show CES rows in the runs table", "widgets#304 · @andrew · open", true],
+    ]);
+    expect(within(box).getByRole("button", { name: "Queue 3 reviews" })).toBeEnabled();
+    expect(host.calls("request")).toEqual([["the CES rows stack by andrew"]]);
+  });
+
+  it("queues the checked PRs, which then show in Reviewing as queued with their place in the stack", async () => {
+    const host = renderWithFakeHost({ openOnReady: "/" });
+    const box = await openBox();
+    ask(box, "#302");
+    const list = await within(box).findByRole("list", { name: "Pull requests found" });
+    // Uncheck the top one: two reviews.
+    click(within(list).getByRole("checkbox", { name: "Queue Show CES rows in the runs table" }));
+    click(within(box).getByRole("button", { name: "Queue 2 reviews" }));
+    await waitFor(() => expect(screen.getByText("Queued 2 reviews for the next round.")).toBeInTheDocument());
+    expect(screen.queryByRole("region", { name: "Request a review" })).toBeNull();
+    // whooper request reads the same stack again by its references, and queues the two picks.
+    expect(host.calls("request")[1]).toEqual([
+      "example-org/widgets#301 example-org/widgets#302 example-org/widgets#303 example-org/widgets#304",
+      "--queue",
+      "--pick",
+      "example-org/widgets#302",
+      "--pick",
+      "example-org/widgets#303",
+    ]);
+    const reviewing = await screen.findByRole("list", { name: "Reviewing" });
+    const row = reviewing.querySelector<HTMLElement>('[data-row="request:example-org/widgets#302"]')!;
+    expect(row.querySelector(".w-row-title")).toHaveTextContent("Write CES rows from the ingest worker");
+    expect(row.querySelector(".w-row-detail")).toHaveTextContent(/^widgets#302 · @andrew · Queued · next round · 2 of 4 in stack$/);
+    expect(reviewing.querySelector('[data-row="request:example-org/widgets#304"]')).toBeNull();
+    expect(host.calls("round")).toEqual([]);
+    // The row opens the PR on GitHub, since it has no review yet.
+    click(row.querySelector(".w-row-open")!);
+    await waitFor(() => expect(host.opened).toEqual(["https://github.com/example-org/widgets/pull/302"]));
+  });
+
+  it("queues and runs a round now, while which the queued rows say runs now", async () => {
+    const round = gate();
+    const host = renderWithFakeHost({ openOnReady: "/", wait: (action) => (action === "round" ? round.promise : undefined) });
+    const box = await openBox();
+    ask(box, "#301");
+    await within(box).findByRole("list", { name: "Pull requests found" });
+    click(within(box).getByRole("button", { name: "Queue and run now" }));
+    await waitFor(() => expect(screen.getByText("Queued 3 reviews and started a round to run them now.")).toBeInTheDocument());
+    await waitFor(() => expect(host.calls("round")).toEqual([[]]));
+    const reviewing = await screen.findByRole("list", { name: "Reviewing" });
+    await waitFor(() =>
+      expect(reviewing.querySelector('[data-row="request:example-org/widgets#303"] .w-row-detail')).toHaveTextContent(
+        /Queued · runs now · 3 of 4 in stack$/,
+      ),
+    );
+    round.open();
+    await waitFor(() =>
+      expect(reviewing.querySelector('[data-row="request:example-org/widgets#303"] .w-row-detail')).toHaveTextContent(
+        /Queued · next round · 3 of 4 in stack$/,
+      ),
+    );
+  });
+
+  it("shows a merged PR with its box disabled, and why finding or queuing failed in red", async () => {
+    renderWithFakeHost({
+      openOnReady: "/",
+      refuse: (action, args) => (action === "request" && args.includes("--queue") ? "whooper-request: gh api graphql failed: HTTP 401" : null),
+    });
+    const box = await openBox();
+    ask(box, "#290");
+    const list = await within(box).findByRole("list", { name: "Pull requests found" });
+    expect(rowsOf(list)).toEqual([["", "Drop the old rows cache", "widgets#290 · @jordan · merged on GitHub, so not queued", false]]);
+    expect(within(list).getByRole("checkbox")).toBeDisabled();
+    expect(within(box).getByRole("button", { name: "Queue 0 reviews" })).toBeDisabled();
+    expect(screen.getByText("None of these can be queued.")).toBeInTheDocument();
+
+    ask(box, "the frobnicator work");
+    const failed = await screen.findByRole("alert");
+    expect(failed).toHaveTextContent("Failed: whooper-request: the agent found no pull requests for “the frobnicator work”: none: no open pull request fits");
+    expect(failed.querySelector("strong.w-failed")).toHaveTextContent("Failed:");
+
+    ask(box, "#302");
+    await within(box).findByRole("list", { name: "Pull requests found" });
+    click(within(box).getByRole("button", { name: "Queue 3 reviews" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Failed: whooper-request: gh api graphql failed: HTTP 401");
+    // The box stays open with what it found, to try again.
+    expect(within(box).getByRole("list", { name: "Pull requests found" })).toBeInTheDocument();
+  });
+});

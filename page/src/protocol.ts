@@ -57,6 +57,9 @@
 //                              Rerun's action, under its name from before the rename); for several
 //                              reviews, --item <run-id> for each instead of the run ID, which prints
 //                              a BatchResults
+//   request <text> [--queue [--pick <owner/repo#n>]...]
+//                              bin/whooper request: the PRs the text names and the rest of their
+//                              stacks, a RequestResult; with --queue, queues reviews of the picked ones
 //   round                      bin/whooper-round: reviews the waiting PRs again now
 //   sync                       bin/whooper sync: reads each listed review's PR on GitHub and skips the
 //                              reviews of merged ones; prints a SyncResult
@@ -125,6 +128,11 @@ export interface WhooperStatus {
     rerun_queued_at?: string | null;
     /** Whether the round that runs now runs that queued review, rather than the next round. */
     rerun_runs_now?: boolean;
+    /** Whether whooper request queued that review, which its item's line says with its place in the
+     * stack. An older Whooper leaves it out. */
+    rerun_requested?: boolean;
+    /** Where that requested review's PR sits in its stack, such as "2 of 4 in stack", or null. */
+    stack_words?: string | null;
     /** For a failed review with a known head, whether a later round reviews the PR again on its own:
      * next_round, head_sha, the head that review takes, or this review's when none comes, and
      * failures, how many reviews failed at that head, of the max_failures select allows. Else null.
@@ -175,6 +183,60 @@ export type ListedReview = StatusReview & { item: StatusItem | null };
 export interface ReviewList {
   since: string | null;
   reviews: ListedReview[];
+  /** The reviews whooper request queued for PRs with no review in the lists yet, until each starts.
+   * An older Whooper leaves it out. */
+  requests?: QueuedRequest[];
+}
+
+/** One review whooper request queued for a PR with no review in the lists: never reviewed, or its
+ * newest review removed. */
+export interface QueuedRequest {
+  repo: string;
+  pr: number;
+  title: string | null;
+  author: string | null;
+  url: string;
+  head_sha: string;
+  queued_at: string | null;
+  /** Whether the round that runs now runs it, rather than the next round. */
+  runs_now: boolean;
+  stack: { position: number; size: number } | null;
+  /** Such as "2 of 4 in stack", or null outside a stack. */
+  stack_words: string | null;
+}
+
+/** One PR of `bin/whooper request`: what GitHub says of it, its place in its stack, bottom first, and
+ * whether --queue can queue it, with why not in notes. */
+export interface RequestedPr {
+  repo: string;
+  pr: number;
+  url: string;
+  title: string;
+  author: string | null;
+  state: "open" | "merged" | "closed";
+  draft: boolean;
+  base_ref: string;
+  head_ref: string;
+  head_sha: string;
+  stack: { id: number; position: number; size: number; parent: string | null; children: string[]; base_sha: string | null };
+  reviewed_at_head: boolean;
+  queueable: boolean;
+  /** What --queue queues without --pick: queueable, not reviewed at its head, not already queued. */
+  selected: boolean;
+  notes: string[];
+  /** With --queue, whether it queued this PR; else null. */
+  queued: boolean | null;
+}
+
+/** What `bin/whooper request` prints: the PRs in stack order, whether the text's references or the
+ * agent named them, notes on what it could not read, and with --queue how many it queued. */
+export interface RequestResult {
+  format: 1;
+  text: string;
+  resolved_by: "refs" | "agent";
+  prs: RequestedPr[];
+  notes: string[];
+  queued?: number;
 }
 
 /** What `bin/whooper sync` prints and saves in sync/last.json; its README section describes each field. */

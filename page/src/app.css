@@ -1200,3 +1200,71 @@ ul {
   max-block-size: 32rem;
   white-space: pre;
 }
+
+/* Request a review, under the Reviews toolbar: its button, and once open, the box with the field the
+   user types PRs or a description in, then what whooper request found in stack order, each with its
+   checkbox, its place in the stack, its title, and its detail line, and the buttons that queue them. */
+.w-request {
+  display: grid;
+  gap: var(--s-space-8);
+}
+
+.w-request-bar {
+  display: flex;
+}
+
+.w-request-box {
+  display: grid;
+  gap: var(--s-space-12);
+  padding: var(--s-space-12);
+  border: var(--s-border-thin) var(--s-border-style) var(--s-border);
+  border-radius: var(--s-radius-sm);
+}
+
+.w-request-form {
+  display: flex;
+  gap: var(--s-space-8);
+}
+
+.w-request-input {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.w-request-list {
+  display: grid;
+  gap: var(--s-space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.w-request-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s-space-12);
+  padding-block: var(--s-space-4);
+}
+
+/* A disabled box stays in view here: it says the PR is found but can't be queued. */
+.w-request-row .w-row-check:disabled {
+  visibility: visible;
+}
+
+.w-request-place {
+  flex: none;
+  inline-size: 3.5rem;
+  color: var(--s-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.w-request-text {
+  display: grid;
+  min-inline-size: 0;
+  row-gap: var(--s-space-4);
+}
+
+.w-request-actions {
+  display: flex;
+  gap: var(--s-space-8);
+}
