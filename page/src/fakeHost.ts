@@ -445,6 +445,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       connections: null,
       test_gaps: null,
       examples: null,
+      places_patch: null,
       ...structuredClone(r.extras),
       ...structuredClone(options.shown?.[runId]),
       // The asks the page saved come after the record's, or a test's in its place.

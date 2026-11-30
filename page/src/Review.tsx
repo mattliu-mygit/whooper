@@ -10,6 +10,9 @@ import type { Finding, Review } from "./protocol";
 import { draftFindings, type PageStore } from "./store";
 import { verdictText } from "./text";
 
+/** Lines of a file the Diff opens at, scrolled into view and highlighted, such as a place to look's. */
+export type DiffLines = { path: string; start: number; end: number };
+
 /** The review's width, in rem, below which its list of files folds to a rail: the list's 16rem beside
  * a 32rem diff, enough for a draft comment's prose under a line. */
 const NARROW_REVIEW_REM = 48;
@@ -21,15 +24,18 @@ const NARROW_REVIEW_REM = 48;
  * notice, in place of the line that says Whooper's reason. The list of files folds to a rail while the
  * review is too narrow for it beside the diff, as with the Ask panel open in a small window.
  */
-export function ReviewScreen(props: { store: PageStore; top?: JSX.Element }) {
+export function ReviewScreen(props: { store: PageStore; top?: JSX.Element; openAt?: DiffLines | null }) {
   const store = props.store;
+  // Read once, as the Diff opens: its file is the one chosen, and its lines scroll into view.
+  const openAt = untrack(() => props.openAt ?? null);
+  const target = openAt ? { start: openAt.start, end: openAt.end } : null;
   const review = () => store.state.review as Review;
   // A new review message, even for the same run, parses the patch again, and the diff rebuilds.
   const read = createMemo(() => readPatch(review().patch));
   const files = () => read().files;
   const findings = () => draftFindings(review());
   const [layout, setLayout] = createSignal<"split" | "unified">("split");
-  const [chosen, setChosen] = createSignal<string | null>(null);
+  const [chosen, setChosen] = createSignal<string | null>(openAt?.path ?? null);
   // The file chosen in the list, or else the first with a finding, or else the first.
   const file = createMemo(() => {
     const all = files();
@@ -98,7 +104,7 @@ export function ReviewScreen(props: { store: PageStore; top?: JSX.Element }) {
               <For each={elsewhere()}>{(f) => <DraftThread store={store} findingId={f.id} />}</For>
             </section>
           </Show>
-          <Show when={file()}>{(f) => <FileCard store={store} file={f()} findings={findingsIn(f().path)} layout={layout()} patch={review().patch} />}</Show>
+          <Show when={file()}>{(f) => <FileCard store={store} file={f()} findings={findingsIn(f().path)} layout={layout()} patch={review().patch} target={f().path === openAt?.path ? target : null} />}</Show>
         </div>
       </div>
       <SubmitBar store={store} />
@@ -174,7 +180,7 @@ function FileList(props: {
   );
 }
 
-function FileCard(props: { store: PageStore; file: PatchFile; findings: Finding[]; layout: "split" | "unified"; patch: string }) {
+function FileCard(props: { store: PageStore; file: PatchFile; findings: Finding[]; layout: "split" | "unified"; patch: string; target: { start: number; end: number } | null }) {
   // Each annotation's metadata is the finding's ID, a string, which Pierre compares by value, so
   // a drafts change does not rebuild a thread; the thread reads the finding from the store.
   const annotations = createMemo((): DiffLineAnnotation<string>[] =>
@@ -202,6 +208,7 @@ function FileCard(props: { store: PageStore; file: PatchFile; findings: Finding[
             annotations={annotations()}
             annotationKey={(annotation) => annotation.metadata}
             renderAnnotation={(annotation) => <DraftThread store={props.store} findingId={untrack(annotation).metadata} />}
+            target={props.target}
           />
         </Errored>
       }>

@@ -82,6 +82,59 @@ fn a_review_keeps_its_diff_findings_and_connections_and_cleans_up() {
 }
 
 #[test]
+fn a_review_saves_the_files_its_places_name_with_6_lines_around_each_change_as_places_patch() {
+    let w = Whooper::new();
+    let lines = |changed: usize, to: &str| {
+        (1..=30)
+            .map(|n| {
+                if n == changed {
+                    format!("{to}\n")
+                } else {
+                    format!("line {n}\n")
+                }
+            })
+            .collect::<String>()
+    };
+    let (item, _) = w.pull_request(
+        &[("a.txt", &lines(0, "")), ("b.txt", "1\n")],
+        &[("a.txt", &lines(15, "fifteen")), ("b.txt", "2\n")],
+    );
+    let place = |id: &str, path: &str, start: i64, end: i64| {
+        json!({"id": id, "title": id, "reason": "r", "evidence": {"kind": "read", "detail": "d"},
+            "path": path, "start_line": start, "end_line": end})
+    };
+    let range = |path: &str, start: i64, end: i64| json!({"path": path, "start_line": start, "end_line": end});
+    let overview = json!({"summary": "s", "verdict_reason": "v", "before_after": [], "flow": null,
+        "checked": [], "not_checked": [],
+        "places": [place("p1", "a.txt", 12, 15)],
+        "layers": [{"id": "l1", "title": "All", "intent": "i", "read_hint": "read",
+                    "ranges": [range("a.txt", 12, 18), range("b.txt", 1, 1)]}]});
+    fs::write(w.fakes.join("overview.json"), overview.to_string()).unwrap();
+    w.fake_claude("cp \"${0%/*}/overview.json\" \"$WHOOPER_RUN/overview.json\";");
+    let (out, run) = review(&w, &item);
+    assert!(out.status.success(), "{}", err(&out));
+    assert!(run.join("overview.json").exists(), "{}", err(&out));
+    let patch = fs::read_to_string(run.join("places.patch")).unwrap();
+    // a.txt's change at line 15 shows lines 9 to 21, where diff.patch shows 12 to 18; b.txt, which no
+    // place names, is left out.
+    assert!(patch.starts_with("diff --git a/a.txt b/a.txt\n"), "{patch}");
+    assert!(
+        patch.contains("@@ -9,13 +9,13 @@ line 8\n line 9\n"),
+        "{patch}"
+    );
+    assert!(
+        patch.ends_with(
+            "-line 15\n+fifteen\n line 16\n line 17\n line 18\n line 19\n line 20\n line 21\n"
+        ),
+        "{patch}"
+    );
+    assert!(!patch.contains("b.txt"), "{patch}");
+    let shown: Value =
+        serde_json::from_str(&w.ok(&["show", run.file_name().unwrap().to_str().unwrap()])).unwrap();
+    assert_eq!(shown["places_patch"], json!(patch));
+}
+
+#[test]
 fn a_setup_script_that_cannot_reach_docker_stops_the_review_names_the_cause_and_the_teardown_runs()
 {
     let w = Whooper::new();

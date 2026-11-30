@@ -973,7 +973,7 @@ fn show_prints_a_finished_review() {
             "safe_to_approve": false, "drafts": {"event": "COMMENT", "message": "", "findings": {"1": {"included": true}}},
             "diff": DIFF, "failure": null, "failure_log": null, "asks": [], "submitted": null, "cause": null, "head_sha": "h1",
             "skipped_by_user": false, "removed_by_user": false, "overview": null, "commits_since_review": null,
-            "co_change": [], "connections": null, "test_gaps": null, "examples": null})
+            "co_change": [], "connections": null, "test_gaps": null, "examples": null, "places_patch": null})
     );
     let drafts: Value =
         serde_json::from_slice(&r.command(&["draft", &Reviews::name(&run)]).stdout).unwrap();
@@ -985,7 +985,7 @@ fn show_prints_a_review_that_failed_stopped_early_or_still_runs() {
     let r = Reviews::new();
     let nothing = json!({"findings": null, "safe_to_approve": false, "drafts": null, "failure_log": null, "asks": [], "submitted": null,
         "overview": null, "commits_since_review": null, "co_change": [], "connections": null, "test_gaps": null,
-        "examples": null});
+        "examples": null, "places_patch": null});
     let with = |extra: Value| {
         let mut v = nothing.clone();
         for (k, x) in extra.as_object().unwrap() {
@@ -1065,7 +1065,7 @@ fn show_prints_a_review_that_failed_stopped_early_or_still_runs() {
 }
 
 #[test]
-fn show_gives_the_overview_connections_test_gaps_and_examples_once_the_review_ended() {
+fn show_gives_the_overview_connections_test_gaps_examples_and_places_patch_once_the_review_ended() {
     let r = Reviews::new();
     let kept = json!({"summary": "Renames the --fast flag to --quick in the README.", "verdict_reason": "Only a word changes.",
         "before_after": [], "places": [], "flow": null, "checked": ["Read the diff."], "not_checked": [],
@@ -1080,12 +1080,19 @@ fn show_gives_the_overview_connections_test_gaps_and_examples_once_the_review_en
     r.write(&run, "connections.json", &graph.to_string(), 19);
     r.write(&run, "test_gaps.json", &gaps.to_string(), 1);
     r.write(&run, "examples.json", &examples.to_string(), 19);
+    r.write(&run, "places.patch", DIFF, 19);
     assert_eq!(
         keys(
             &r.shown(&run),
-            &["overview", "connections", "test_gaps", "examples"]
+            &[
+                "overview",
+                "connections",
+                "test_gaps",
+                "examples",
+                "places_patch"
+            ]
         ),
-        json!({"overview": kept, "connections": graph, "test_gaps": gaps, "examples": examples})
+        json!({"overview": kept, "connections": graph, "test_gaps": gaps, "examples": examples, "places_patch": DIFF})
     );
     // A connections.json that is not JSON shows none.
     r.write(&run, "connections.json", r#"{"nodes": ["#, 19);
@@ -1114,6 +1121,7 @@ fn show_gives_the_overview_connections_test_gaps_and_examples_once_the_review_en
         "connections.json",
         "test_gaps.json",
         "examples.json",
+        "places.patch",
     ] {
         r.write(&running, name, &kept.to_string(), 4);
     }
@@ -1126,10 +1134,12 @@ fn show_gives_the_overview_connections_test_gaps_and_examples_once_the_review_en
                 "overview",
                 "connections",
                 "test_gaps",
-                "examples"
+                "examples",
+                "places_patch"
             ]
         ),
-        json!({"outcome": "running", "overview": null, "connections": null, "test_gaps": null, "examples": null})
+        json!({"outcome": "running", "overview": null, "connections": null, "test_gaps": null, "examples": null,
+            "places_patch": null})
     );
 }
 

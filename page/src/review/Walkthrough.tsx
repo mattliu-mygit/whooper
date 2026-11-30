@@ -6,6 +6,7 @@ import { draftFindings, type PageStore } from "../store";
 import { DraftThread } from "../DraftThread";
 import { Inline, plural, TITLE } from "../text";
 import { createNarrowFold } from "../narrowFold";
+import type { DiffLines } from "../Review";
 import { ConnectionsSummary } from "./Connections";
 import { DecideBar } from "./DecideBar";
 import { ExamplesLine } from "./Examples";
@@ -36,6 +37,8 @@ type Props = {
   /** Whether the user may decide here: the newest version, not yet submitted. */
   canDecide: boolean;
   onShowDiff(): void;
+  /** Shows the Diff at a place's lines, from its code in Places to look. */
+  onOpenInDiff(lines: DiffLines): void;
   /** Shows view `id` in full in the walkthrough's place. */
   onOpenView(id: FullViewId): void;
 };
@@ -52,6 +55,30 @@ const HINT: Record<Layer["read_hint"], string> = { read: "read closely", skim: "
 const EVIDENCE: Record<Place["evidence"]["kind"], string> = { ran: "Ran it", read: "Read, not run", searched: "Searched the repo" };
 const rangeText = (range: CodeRange) => `${range.path.split("/").at(-1)}:${range.start_line}${range.end_line > range.start_line ? `–${range.end_line}` : ""}`;
 const overlaps = (range: CodeRange, other: CodeRange) => range.path === other.path && range.start_line <= other.end_line && range.end_line >= other.start_line;
+/** The file of a parsed patch at path, in the head or at the merge base. */
+const fileAt = (files: readonly FileDiffMetadata[], path: string) => files.find((file) => file.name === path || file.prevName === path) ?? null;
+
+/**
+ * A place's lines with up to 3 lines around them, as the Diff marks them, under its card in Places to
+ * look: from places.patch, which has the 3 lines around a place even where diff.patch's hunk ends, or
+ * from diff.patch for a review from before Whooper saved it.
+ */
+function PlaceCode(props: { id: string; entry: PlaceEntry; file: FileDiffMetadata | null; onOpenInDiff(): void }) {
+  const place = () => props.entry.place;
+  const lines = () => [{ start: place().start_line, end: place().end_line }];
+  const marks = (): DiffMark[] => [{ id: place().id, label: String(props.entry.number), start: place().start_line, end: place().end_line }];
+  return (
+    <div class="place-code" id={props.id} data-path={place().path}>
+      <p class="place-code-head">
+        <code>{place().path}:{place().start_line}{place().end_line > place().start_line ? `–${place().end_line}` : ""}</code>
+        <button type="button" class="walk-link" onClick={() => props.onOpenInDiff()}>Open in Diff</button>
+      </p>
+      <Show when={props.file} fallback={<p class="walk-note">{place().path} isn't in the review's diff.</p>}>
+        {(file) => <Diff file={file()} layout="unified" excerpt={lines()} marks={marks()} />}
+      </Show>
+    </div>
+  );
+}
 
 /** A place's reason and evidence, under its lines in the code, and its changed lines no test ran or changes no test noticed. */
 function PlaceCard(props: { entry: PlaceEntry; gaps: PlaceGapLines | null; onClose?: () => void }) {
@@ -102,7 +129,8 @@ function NoteCard(props: { store: PageStore; note: Note; gapsOf(id: string): Pla
 /**
  * A review's walkthrough, Whooper's overview of the change read top to bottom: what the pull
  * request does, before and after; the places to look, each a numbered mark in the code below whose
- * reason and evidence open on a click or with j and k; the calls before and after; what Whooper
+ * reason and evidence open on a click or with j and k, and whose own lines open under it on Show
+ * code or Enter; the calls before and after; what Whooper
  * checked and didn't; then the change layer by layer, each with its line excerpts and a read check
  * that folds it. A navigator on the left lists the parts, layers, and places, and folds to a rail,
  * on its own while the walkthrough is too narrow for it beside the column, as with the Ask panel open.
@@ -134,6 +162,10 @@ export function Walkthrough(props: Props) {
   const overview = createMemo(() => snapshot(review().overview));
   const findings = createMemo(() => snapshot(draftFindings(review())));
   const patchFiles = createMemo(() => (review().patch ? parsePatchFiles(review().patch).flatMap((parsed) => parsed.files) : []));
+  const placesPatchFiles = createMemo(() => {
+    const text = review().places_patch;
+    return text ? parsePatchFiles(text).flatMap((parsed) => parsed.files) : [];
+  });
   const places = createMemo((): PlaceEntry[] => overview().places.map((place, index) => ({ place, number: index + 1 })));
 
   /** The layers with their files, and a last "Other places to look" for places outside every layer's lines. */
@@ -151,7 +183,7 @@ export function Walkthrough(props: Props) {
         const ranges = layer.ranges.filter((range) => range.path === path);
         return {
           path,
-          file: patchFiles().find((file) => file.name === path || file.prevName === path) ?? null,
+          file: fileAt(patchFiles(), path),
           ranges: ranges.map((range) => ({ start: range.start_line, end: range.end_line })),
           places: places().filter((entry) => ranges.some((range) => overlaps(range, entry.place))),
         };
@@ -165,6 +197,10 @@ export function Walkthrough(props: Props) {
   const [reopened, setReopened] = createSignal<ReadonlySet<string>>(new Set());
   const [current, setCurrent] = createSignal(-1);
   const [openPlace, setOpenPlace] = createSignal<string | null>(null);
+  /** The places whose code shows under their cards in Places to look, in the order they opened. */
+  const [codeOpen, setCodeOpen] = createSignal<readonly string[]>([]);
+  const showsCode = (id: string) => codeOpen().includes(id);
+  const toggleCode = (id: string) => setCodeOpen((now) => (now.includes(id) ? now.filter((item) => item !== id) : [...now, id]));
   const [target, setTarget] = createSignal<{ path: string; range: LineRange } | null>(null);
   const [dimmed, setDimmed] = createSignal(false);
   const [decideOpen, setDecideOpen] = createSignal(decided.has(runId));
@@ -259,6 +295,11 @@ export function Walkthrough(props: Props) {
       if (event.key === "Escape" && (untrack(dimmed) || untrack(openPlace))) {
         setDimmed(false);
         setOpenPlace(null);
+        return;
+      }
+      // With nothing else open, Esc closes the place code that opened last.
+      if (event.key === "Escape" && untrack(codeOpen).length > 0) {
+        setCodeOpen((now) => now.slice(0, -1));
         return;
       }
       if (typing(event) || event.metaKey || event.ctrlKey || event.altKey || (event.key !== "j" && event.key !== "k")) return;
@@ -455,21 +496,54 @@ export function Walkthrough(props: Props) {
               <Show when={examples()}>{(found) => <ExamplesLine examples={found()} onOpen={(button) => openView("inputs", button)} />}</Show>
             </section>
             <section class="walk-section walk-prose" data-part="places" aria-labelledby={`places-${runId}`}>
-              <h3 id={`places-${runId}`}>Places to look <span class="walk-count">{places().length} · each is a numbered mark in the code below · j and k step through them</span></h3>
+              <h3 id={`places-${runId}`}>Places to look <span class="walk-count">{places().length} · each is a numbered mark in the code below · j and k step through them · Enter on a place shows its code</span></h3>
               <ol class="walk-places">
                 <For each={places()}>
-                  {(entry) => (
-                    <li data-current={current() === entry.number - 1 ? "" : undefined}>
-                      <span class="place-number">{entry.number}</span>
-                      <div>
-                        <p class="place-title">{entry.place.title}</p>
-                        <p class="place-reason"><Inline text={entry.place.reason} /></p>
-                        <p class="place-evidence">{EVIDENCE[entry.place.evidence.kind]} · <Inline text={entry.place.evidence.detail} /></p>
-                        <Show when={gapsOf(entry.place.id)}>{(gaps) => <PlaceGaps gaps={gaps()} />}</Show>
-                      </div>
-                      <button type="button" class="walk-link" aria-label={`Show place ${entry.number} in the code, ${rangeText(entry.place)}`} onClick={() => look(entry.number - 1)}>{rangeText(entry.place)}</button>
-                    </li>
-                  )}
+                  {(entry) => {
+                    const id = entry.place.id;
+                    const codeId = `place-code-${runId}-${entry.number}`;
+                    return (
+                      <li
+                        tabindex="0"
+                        aria-label={`Place ${entry.number}: ${entry.place.title}`}
+                        data-current={current() === entry.number - 1 ? "" : undefined}
+                        onKeyDown={(event: KeyboardEvent & { currentTarget: HTMLLIElement }) => {
+                          // Esc inside a place with its code open closes that code, ahead of the walkthrough's Esc.
+                          if (event.key === "Escape" && showsCode(id)) {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            toggleCode(id);
+                            event.currentTarget.focus();
+                          } else if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
+                            event.preventDefault();
+                            toggleCode(id);
+                          }
+                        }}
+                      >
+                        <span class="place-number">{entry.number}</span>
+                        <div>
+                          <p class="place-title">{entry.place.title}</p>
+                          <p class="place-reason"><Inline text={entry.place.reason} /></p>
+                          <p class="place-evidence">{EVIDENCE[entry.place.evidence.kind]} · <Inline text={entry.place.evidence.detail} /></p>
+                          <Show when={gapsOf(id)}>{(gaps) => <PlaceGaps gaps={gaps()} />}</Show>
+                        </div>
+                        <span class="place-links">
+                          <button type="button" class="walk-link" aria-expanded={showsCode(id) ? "true" : "false"} aria-controls={showsCode(id) ? codeId : undefined} onClick={() => toggleCode(id)}>
+                            {showsCode(id) ? "Hide code" : "Show code"}
+                          </button>
+                          <button type="button" class="walk-link" aria-label={`Show place ${entry.number} in the code, ${rangeText(entry.place)}`} onClick={() => look(entry.number - 1)}>{rangeText(entry.place)}</button>
+                        </span>
+                        <Show when={showsCode(id)}>
+                          <PlaceCode
+                            id={codeId}
+                            entry={entry}
+                            file={fileAt(placesPatchFiles(), entry.place.path) ?? fileAt(patchFiles(), entry.place.path)}
+                            onOpenInDiff={() => props.onOpenInDiff({ path: entry.place.path, start: entry.place.start_line, end: entry.place.end_line })}
+                          />
+                        </Show>
+                      </li>
+                    );
+                  }}
                 </For>
               </ol>
               <Show when={testGaps()}>

@@ -1,6 +1,6 @@
 import { createEffect, Match, Show, snapshot, Switch, untrack } from "solid-js";
 import type { Overview, Review } from "../protocol";
-import { ReviewScreen } from "../Review";
+import { ReviewScreen, type DiffLines } from "../Review";
 import type { PageStore } from "../store";
 import { ConnectionsView } from "./Connections";
 import { ExamplesView } from "./Examples";
@@ -44,8 +44,16 @@ export function OverviewReview(props: {
   const removed = () => !store.earlier() && store.entry()?.removed_by_user === true;
   const top = () => <ReviewTop store={store} memory={props.memory} views={props.views} look={props.look} />;
   const back = () => props.onMode("walkthrough");
+  // The lines Open in Diff asked for, which the Diff takes as it opens, so the Diff opened later from
+  // the header opens where it would anyway.
+  let openAt: DiffLines | null = null;
+  const takeOpenAt = () => {
+    const lines = openAt;
+    openAt = null;
+    return lines;
+  };
   return (
-    <Show when={props.mode !== "diff"} fallback={<ReviewScreen store={store} top={top()} />}>
+    <Show when={props.mode !== "diff"} fallback={<ReviewScreen store={store} top={top()} openAt={takeOpenAt()} />}>
       <div class="review-screen">
         <Walkthrough
           store={store}
@@ -55,6 +63,10 @@ export function OverviewReview(props: {
           active={full() === null}
           canDecide={!store.locked() && !removed()}
           onShowDiff={() => props.onMode("diff")}
+          onOpenInDiff={(lines) => {
+            openAt = lines;
+            props.onMode("diff");
+          }}
           onOpenView={(id) => props.onMode(id)}
         />
         <Switch>

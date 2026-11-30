@@ -1645,6 +1645,7 @@ pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
         "connections": after("connections.json"),
         "test_gaps": after("test_gaps.json"),
         "examples": after("examples.json"),
+        "places_patch": if ended { text("places.patch") } else { None },
     }))
 }
 

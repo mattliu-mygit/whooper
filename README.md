@@ -270,6 +270,10 @@ table can miss. For the same PR, the input `Clamp(101)` reads before `101`, afte
 `ran_base_and_head`. Only what the test printed fills a row, never what the run expected. Each is null
 while the review runs and when its file is missing or cannot be read; `test_gaps` is also null for a PR
 that changes no Go, JavaScript, or TypeScript code, and `examples` for a run that chose no examples.
+`places_patch` is the `places.patch` whooper-review saved with the overview: the diff of the files
+the overview's places name, with 6 unchanged lines around each change where `diff.patch` has 3, from
+which the review screen shows each place's lines with the 3 around them. It is null while the review
+runs and for a review from before whooper-review saved it, whose places the screen shows from `diff`.
 
 `safe_to_approve` is true exactly when whooper-submit would approve a review without
 `--approve-anyway` ([Submit a review](#submit-a-review)): its outcome is `reviewed`, its verdict is
@@ -810,7 +814,8 @@ is safe to approve, orange when it needs a look, red on a failed or waiting revi
 "Changes since you last looked", one folded line with the commits since the review, which × hides
 for that version of the pull request, with Undo. The walkthrough then reads top to bottom: what the
 PR does, before and after; the places to look, each a numbered mark in the code that j and k step
-through; the calls before and after; what Whooper checked and didn't, and the files that usually
+through, whose Show code, or Enter or Space on the focused place, opens its lines with the 3 around
+them under it, with Open in Diff to show the Diff there, and Esc closes; the calls before and after; what Whooper checked and didn't, and the files that usually
 change with these; then the change layer by layer, each folded once you mark it read. The decision
 waits as Decide… in the corner until you click it or reach the end, and offers Comment or Approve,
 the review's message, and Submit review, with the same refusals as the diff's bar. In both bars the
@@ -996,7 +1001,11 @@ moves to `overview.invalid.json`, with why there and on whooper-review's error o
 writes its overview inside `findings.json` instead, where `schemas/findings.json` has no room for
 it, would fail the review, so whooper-review first moves that overview from `findings.json` to
 `overview.json`, which it then checks, or discards it when the run wrote `overview.json` too, and
-says which on its error output. The overview
+says which on its error output. Beside an overview it keeps, whooper-review saves `places.patch`:
+git's diff between the merge base and the head, with `diff.patch`'s arguments but 6 unchanged lines
+around each change, of only the files whose path in the head or at the merge base a place names. Every
+line of a hunk of `diff.patch` is within 3 lines of a change, so a place's lines and the 3 lines around
+them lie inside this diff's hunks, and the review screen can show them after the worktrees go. The overview
 never changes how a review ends: without one, or with one whooper-review drops, the review goes on
 as it would anyway.
 

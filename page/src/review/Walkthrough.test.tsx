@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/dom";
 import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
-import { RETRY_RUN } from "../fixtures";
+import { NAME_RUN, RETRY_RUN } from "../fixtures";
 import type { Finding, FindingsResult } from "../protocol";
 import { enabled, fireEvent, openReview, press, SLOW, viewsButton, walkthrough } from "../test/review";
 
@@ -484,6 +484,116 @@ describe("a review's walkthrough", () => {
     const heading = await screen.findByRole("heading", { name: "Review failed" }, SLOW);
     expect(heading.closest("section")).toHaveAttribute("data-tone", "error");
     expect(heading.closest("section")).toHaveClass("verdict-banner");
+  }, 30_000);
+});
+
+describe("a place's code in Places to look", () => {
+  /** The place's card in Places to look, by its number. */
+  const place = (number: number) => screen.getByRole("listitem", { name: new RegExp(`^Place ${number}: `) });
+  /** The lines the open place code draws, as "<number> <type>". */
+  const codeLines = async () => {
+    let lines: string[] = [];
+    await waitFor(() => {
+      const root = document.querySelector(".place-code diffs-container")?.shadowRoot;
+      lines = [...(root?.querySelectorAll("[data-line][data-line-type]") ?? [])].map((row) => `${row.getAttribute("data-line")} ${row.getAttribute("data-line-type")}`);
+      expect(lines.length).toBeGreaterThan(0);
+    }, SLOW);
+    return lines;
+  };
+
+  it("opens on Show code under its card with the 3 lines around it from places.patch, marked as the Diff marks them, and closes on Hide code", async () => {
+    openReview(NAME_RUN);
+    await walkthrough();
+    expect(document.querySelector(".place-code")).toBeNull();
+    const toggle = within(place(1)).getByRole("button", { name: "Show code" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(toggle).toHaveTextContent("Hide code");
+    const code = document.getElementById(toggle.getAttribute("aria-controls")!)!;
+    expect(place(1)).toContainElement(code);
+    expect(code).toHaveTextContent("internal/projects/create.go:11–13");
+    expect(within(code).getByRole("button", { name: "Open in Diff" })).toBeInTheDocument();
+    // Lines 8 and 9, the comment above Create, are in places.patch but not in diff.patch's hunk.
+    expect(await codeLines()).toEqual([
+      "8 context", "9 context", "10 context",
+      "11 change-deletion", "12 change-deletion",
+      "11 change-addition", "12 change-addition", "13 change-addition", "14 change-addition",
+      "15 context",
+      "14 change-deletion", "15 change-deletion", "16 change-deletion", "17 change-deletion",
+    ]);
+    // The second place stays closed.
+    expect(within(place(2)).getByRole("button", { name: "Show code" })).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(toggle);
+    expect(toggle).toHaveTextContent("Show code");
+    expect(document.querySelector(".place-code")).toBeNull();
+  }, 30_000);
+
+  it("opens with Enter or Space on the focused card, and Esc closes it, on the card or anywhere in the walkthrough", async () => {
+    openReview(NAME_RUN);
+    await walkthrough();
+    expect(screen.getByRole("heading", { name: /^Places to look/ })).toHaveTextContent("Enter on a place shows its code");
+    const card = place(2);
+    card.focus();
+    fireEvent.keyDown(card, { key: "Enter" });
+    expect(card.querySelector(".place-code")).toHaveTextContent("internal/projects/name.go:6");
+    fireEvent.keyDown(card, { key: "Escape" });
+    expect(card.querySelector(".place-code")).toBeNull();
+    expect(card).toHaveFocus();
+    fireEvent.keyDown(card, { key: " " });
+    expect(card.querySelector(".place-code")).not.toBeNull();
+    // Enter on a button in the card is that button's, not the card's.
+    fireEvent.keyDown(within(card).getByRole("button", { name: "Hide code" }), { key: "Enter" });
+    expect(card.querySelector(".place-code")).not.toBeNull();
+    // Esc with the focus elsewhere closes the code that opened last.
+    fireEvent.click(within(place(1)).getByRole("button", { name: "Show code" }));
+    (document.activeElement as HTMLElement | null)?.blur();
+    press("Escape");
+    expect(place(1).querySelector(".place-code")).toBeNull();
+    expect(card.querySelector(".place-code")).not.toBeNull();
+    press("Escape");
+    expect(card.querySelector(".place-code")).toBeNull();
+  }, 30_000);
+
+  it("Open in Diff shows the Diff at the place's file with its lines scrolled into view", async () => {
+    const scrolled = vi.fn();
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled(this.getAttribute("data-column-number"));
+    };
+    try {
+      openReview(NAME_RUN);
+      await walkthrough();
+      fireEvent.click(within(place(1)).getByRole("button", { name: "Show code" }));
+      fireEvent.click(screen.getByRole("button", { name: "Open in Diff" }));
+      expect(screen.getByRole("button", { name: "Diff" })).toHaveAttribute("aria-pressed", "true");
+      expect(screen.getByRole("button", { name: /create\.go/ })).toHaveAttribute("aria-current", "true");
+      await waitFor(() => expect(scrolled).toHaveBeenCalledWith("11"), SLOW);
+      // Back to the walkthrough and to the Diff from the header, the Diff opens on its first file with a comment.
+      fireEvent.click(screen.getByRole("button", { name: "Walkthrough" }));
+      await walkthrough();
+      fireEvent.click(screen.getByRole("button", { name: "Diff" }));
+      expect(screen.getByRole("button", { name: /name\.go/ })).toHaveAttribute("aria-current", "true");
+    } finally {
+      // @ts-expect-error jsdom has no scrollIntoView; the test put one in for itself.
+      delete Element.prototype.scrollIntoView;
+    }
+  }, 30_000);
+
+  it("shows a review's place from diff.patch when the review saved no places.patch, as an older Whooper's", async () => {
+    openReview(NAME_RUN, { places_patch: null });
+    await walkthrough();
+    fireEvent.click(within(place(1)).getByRole("button", { name: "Show code" }));
+    expect((await codeLines())[0]).toBe("10 context");
+  }, 30_000);
+
+  it("says so when the place's file is in neither patch", async () => {
+    const { nameOverview } = await import("../fixtures");
+    const overview = nameOverview();
+    overview.places[1].path = "internal/projects/gone.go";
+    openReview(NAME_RUN, { overview });
+    await walkthrough();
+    fireEvent.click(within(place(2)).getByRole("button", { name: "Show code" }));
+    expect(place(2).querySelector(".place-code")).toHaveTextContent("internal/projects/gone.go isn't in the review's diff.");
   }, 30_000);
 });
 

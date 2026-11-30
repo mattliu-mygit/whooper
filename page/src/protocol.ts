@@ -335,6 +335,10 @@ export interface Shown {
   connections: Connections | null;
   test_gaps: TestGaps | null;
   examples: Examples | null;
+  /** places.patch: the diff of the files the overview's places name, with 6 unchanged lines around
+   * each change where diff.patch has 3; null while the review runs and for a review from before
+   * whooper-review saved it, and left out by an older Whooper. */
+  places_patch?: string | null;
 }
 
 /** One of whooper-ask's saved answers, asks/<id>.json. */
@@ -556,6 +560,9 @@ export interface Review {
   test_gaps: TestGaps | null;
   /** null when the review run chose no examples. */
   examples: Examples | null;
+  /** places.patch, which shows each place's lines with 3 lines around them; null for a review from
+   * before whooper-review saved it, whose places show from `patch`. */
+  places_patch: string | null;
 }
 
 /** One whooper-draft change: include <id>, leave-out <id>, text <id> <text>, add <path> <side> <line>
