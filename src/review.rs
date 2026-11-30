@@ -20,7 +20,9 @@
 //! While it runs, the review holds the PR's lock, <state>/locks/<owner>-<repo>-<pr>/, with its process
 //! ID in pid, the run ID in run_id, and in work/ the files it makes for itself, such as the list of
 //! changed files the setup and teardown scripts get. On exit, a run that did not finish first counts as
-//! a failure in its record and leaves why as failure.txt, with the cause in failure.json; then the
+//! a failure in its record and leaves why as failure.txt, with the cause in failure.json, and its work
+//! item goes on the recheck list unless the list holds the PR or the user skipped the review, so later
+//! rounds retry it until a review at its head is done or has failed 3 times there; then the
 //! repo's teardown script runs (the run directory keeps what the setup and teardown scripts print as
 //! setup.log and teardown.log), and the worktrees and the lock, with work/, go away. A review killed
 //! before then, as when its round stops and the review has not ended 4 seconds later, leaves its lock,
@@ -38,8 +40,8 @@ use serde_json::{Value, json};
 use crate::config::{self, Whooper};
 use crate::fsx::{self, Exit, Object, Result, read_object, str_of};
 use crate::proc::{self, Ended};
-use crate::status::failure_cause;
-use crate::work::{mark_new_commits, write_record};
+use crate::status::{SKIPPED_BY_USER, failure_cause};
+use crate::work::{list_failed, mark_new_commits, write_record};
 use crate::{agent, lock, prompt};
 
 /// How many of a failed setup script's last lines of output failure.txt and failure.json keep.
@@ -869,9 +871,9 @@ impl Review {
         Ok(())
     }
 
-    /// Cleans up however the review ended: a review that did not finish saves why and counts as a
-    /// failure first, so that holds even when the cleanup is cut short; then the teardown script runs,
-    /// and the worktrees go, and the lock with the work folder.
+    /// Cleans up however the review ended: a review that did not finish saves why, counts as a
+    /// failure, and goes on the recheck list first, so that holds even when the cleanup is cut short;
+    /// then the teardown script runs, and the worktrees go, and the lock with the work folder.
     fn cleanup(self, result: Result<()>) -> Result<()> {
         let result = match result {
             Err(e) if proc::stopping() && e.code != 130 => Err(proc::stopped()),
@@ -897,6 +899,10 @@ impl Review {
                 this.save_failure(&reason);
             }
             let _ = write_record(&this.whooper.state, &this.item, "failed");
+            // A review the user skipped is not retried; any other goes on the recheck list.
+            if !this.run.join(SKIPPED_BY_USER).exists() {
+                let _ = list_failed(&this.whooper.state, &this.item);
+            }
             this.finish();
             return Err(Exit::new(e.code, ""));
         }

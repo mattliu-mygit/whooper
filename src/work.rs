@@ -63,6 +63,22 @@ pub fn recheck_path(state: &Path, item: &Object) -> PathBuf {
 /// Puts a run's work item on the recheck list at head, replacing the list's item for the PR, under the
 /// list folder's lock, which select holds from its read of the list to its deletes.
 pub fn list_again(state: &Path, item: &Object, head: &str) -> Result<()> {
+    put_on_list(state, item, head, true).map(|_| ())
+}
+
+/// Puts a failed review's work item on the recheck list at its own head unless the list holds its PR
+/// already, so later rounds retry it until a review at that head is done or has failed MAX_FAILURES
+/// times, whatever brought the PR in. Returns whether it listed the item.
+pub fn list_failed(state: &Path, item: &Object) -> Result<bool> {
+    put_on_list(
+        state,
+        item,
+        str_of(item, "head_sha").unwrap_or_default(),
+        false,
+    )
+}
+
+fn put_on_list(state: &Path, item: &Object, head: &str, replace: bool) -> Result<bool> {
     let path = recheck_path(state, item);
     let folder = path.parent().unwrap();
     fs::create_dir_all(folder)?;
@@ -74,8 +90,11 @@ pub fn list_again(state: &Path, item: &Object, head: &str) -> Result<()> {
     }
     work.insert("head_sha".into(), json!(head));
     let _lock = fsx::folder_lock(folder)?;
+    if !replace && path.exists() {
+        return Ok(false);
+    }
     fsx::write_file(&path, &serde_json::to_string(&work)?, false)?;
-    Ok(())
+    Ok(true)
 }
 
 /// Records that a run's PR has new commits since the run: the reviewed head's record says stale, and

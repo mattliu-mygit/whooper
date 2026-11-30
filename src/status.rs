@@ -520,16 +520,18 @@ impl<'a> Reader<'a> {
 
     /// Whether a later round reviews the PR of a run that failed on its own, without a rerun, and at
     /// which head, as select decides: the next poll lists the PR again while a GitHub review request
-    /// names the user (poll/github.json), and the recheck list's item for the PR stays until a review
-    /// at its head is done or fails MAX_FAILURES times. A Slack ask is listed by the one poll that read
-    /// its post, so a review it asked for that failed waits for a rerun. Either gets through while the
-    /// record at its head has failed fewer than MAX_FAILURES times. The value is retry: next_round,
-    /// head_sha, the head the next review takes, or the run's own when none comes, failures, how many
-    /// reviews failed at that head, and max_failures. A record that still says running belongs to a
-    /// review that ended without writing how, which select counts as one more failure. Not modeled:
-    /// a recheck-list item at a new head waits for the next day once its PR had MAX_RECHECKS_PER_DAY
-    /// reviews of other heads today.
-    fn retry(&self, item: &Object) -> Option<Value> {
+    /// names the user (poll/github.json), and a review that fails puts its work item on the recheck list
+    /// unless the list holds the PR, where it stays until a review at its head is done or fails
+    /// MAX_FAILURES times, whatever brought the PR in, a Slack ask too. Either gets through while the
+    /// record at its head has failed fewer than MAX_FAILURES times. held says select drops the PR's
+    /// items anyway: the user skipped or removed the review, or GitHub merged or closed the PR, by the
+    /// last sync or the fetch's look at the recheck list. The value is retry: next_round, head_sha, the
+    /// head the next review takes, or the run's own when none comes, failures, how many reviews failed
+    /// at that head, and max_failures. A record that still says running belongs to a review that ended
+    /// without writing how, which select counts as one more failure. Not modeled: a recheck-list item at
+    /// a new head waits for the next day once its PR had MAX_RECHECKS_PER_DAY reviews of other heads
+    /// today.
+    fn retry(&self, item: &Object, held: bool) -> Option<Value> {
         let key = (str_of(item, "repo")?.to_string(), item["pr"].as_i64()?);
         let queued_head = self.requested.heads.get(&key).cloned().or_else(|| {
             read_object(&crate::work::recheck_path(self.state, item))
@@ -545,7 +547,8 @@ impl<'a> Reader<'a> {
         let status = str_of(&record, "status");
         let failures = record.get("failures").and_then(Value::as_i64).unwrap_or(0)
             + i64::from(status == Some("running"));
-        let next_round = queued_head.is_some() && status != Some("done") && failures < MAX_FAILURES;
+        let next_round =
+            !held && queued_head.is_some() && status != Some("done") && failures < MAX_FAILURES;
         Some(json!({
             "next_round": next_round,
             "head_sha": at["head_sha"],
@@ -601,6 +604,16 @@ impl<'a> Reader<'a> {
                 (Some(Some(chosen)), Some(r)) => chosen.contains(&(r.clone(), pr)),
                 _ => false,
             };
+        let pr_state = synced
+            .and_then(|e| e.get("state"))
+            .cloned()
+            .unwrap_or(Value::Null);
+        let held = review.skipped
+            || review.removed
+            || matches!(pr_state.as_str(), Some("merged" | "closed"))
+            || repo
+                .as_ref()
+                .is_some_and(|r| closed_on_github(self.state, r, pr));
         let needs_you = !superseded
             && rerun_at.is_none()
             && !matches!(review.outcome, "running" | "waiting")
@@ -629,11 +642,11 @@ impl<'a> Reader<'a> {
             "skipped_by_user": review.skipped,
             "skip_reason": skip_reason,
             "removed_by_user": review.removed,
-            "pr_state": synced.and_then(|e| e.get("state")).cloned().unwrap_or(Value::Null),
+            "pr_state": pr_state,
             "new_commits": new_commits,
             "rerun_queued_at": rerun_at.map(|at| local_time(at as i64)),
             "rerun_runs_now": runs_now,
-            "retry": review.item.as_ref().filter(|_| review.outcome == "failed").and_then(|i| self.retry(i)),
+            "retry": review.item.as_ref().filter(|_| review.outcome == "failed").and_then(|i| self.retry(i, held)),
         })
         .as_object()
         .cloned()
@@ -846,6 +859,19 @@ fn review_group(review: &Object) -> Option<&'static str> {
         return Some(if blocking { "waiting" } else { "reviewing" });
     }
     Some(if blocking { "waiting" } else { "failed" })
+}
+
+/// Whether whooper-fetch's look at the recheck list (poll/recheck-prs.json) found repo's PR pr merged
+/// or closed, which select drops from the list.
+fn closed_on_github(state: &Path, repo: &str, pr: i64) -> bool {
+    let url = format!("https://github.com/{repo}/pull/{pr}");
+    fsx::read_json(&state.join("poll").join("recheck-prs.json"))
+        .as_ref()
+        .and_then(Value::as_array)
+        .is_some_and(|prs| {
+            prs.iter()
+                .any(|p| p["url"] == url.as_str() && p["state"] != "OPEN")
+        })
 }
 
 /// What a failed review's row says about trying it again, from its retry (see Reader::retry): that the

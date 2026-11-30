@@ -14,6 +14,7 @@ mod fetch;
 mod gaps;
 mod locks;
 mod rerun;
+mod retries;
 mod reviews;
 mod runs;
 mod steps;

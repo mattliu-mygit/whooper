@@ -497,16 +497,20 @@ The manifest's action keeps the name `retry`, since Prompting Time goes on using
 when it started or installed Whooper, and the record keeps the word `retry`, so a record an older
 Whooper wrote still counts.
 
-Without a rerun, a later round reviews a PR whose review failed only when select lists it again: the
-next poll lists a PR while a GitHub review request names you, and the recheck list keeps an item until
-a review at its head is done or has failed 3 times there. A Slack ask is listed only by the poll that
-read its post, so a review it asked for that failed waits for you. Either way select drops the item
-once the record at its head has failed 3 times. whooper-status gives a failed review `retry`, from the
-same files: `next_round`, whether the next round reviews the PR again on its own; `head_sha`, the head
-that review takes, or the review's own when none comes; `failures`, how many reviews failed at that
-head, counting a record left saying running; and `max_failures`, 3. A review in Review failed says it
-on its line after why it failed: `retries next round (1 of 3)`, `retries next round at the new head`,
-`failed 3 times at this head · rerun to try again`, or `won't retry on its own · rerun to try again`.
+Without a rerun, a review that fails is retried on its own, whatever brought its PR in, a Slack ask
+too: whooper-review puts its work item on the recheck list unless the list holds the PR already, and
+the list keeps it until a review at its head is done or has failed 3 times there, so each later round
+reviews it again until then. While a GitHub review request names you, the next poll lists the PR as
+well, at the head it has now. A review you skip, even while it runs, or remove is not retried, and
+select drops the item of a PR GitHub merged or closed. A review that fails at a cause that stops
+every review leaves the round's other reviews waiting for the next round, as before. whooper-status
+gives a failed review `retry`, from the same files: `next_round`, whether the next round reviews the
+PR again on its own; `head_sha`, the head that review takes, or the review's own when none comes;
+`failures`, how many reviews failed at that head, counting a record left saying running; and
+`max_failures`, 3. A review in Review failed says it on its line after why it failed: `retries next
+round (1 of 3)`, `retries next round at the new head`, `failed 3 times at this head · rerun to try
+again`, or, for a review you skipped or removed or a PR GitHub merged or closed, `won't retry on its
+own · rerun to try again`.
 It does not model the limit of 3 re-checks a day, which can hold a recheck-list item at a new head
 until the next day.
 
@@ -1033,8 +1037,8 @@ the recheck list while the commands above write to it.
 - `prs/<owner>-<repo>-<pr>/<head>.<kind>.json`: a record of work on one head:
   `{"status": "running" | "done" | "failed" | "stale" | "retry", "failures": <n>, "started_at": "<ISO 8601 time>"}`.
   whooper-review writes running when it starts and failed, with one more failure, when it stops
-  without findings. whooper-review writes done when the review ends with findings that fit, or stale when
-  the head moved during it, whooper-submit writes stale when the head moved, and whooper-rerun writes retry, keeping the
+  without findings, and then puts the review on the recheck list. whooper-review writes done when
+  the review ends with findings that fit, or stale when the head moved during it, whooper-submit writes stale when the head moved, and whooper-rerun writes retry, keeping the
   count, at the head the PR has now. whooper-select writes failed, with one more failure, over a
   record that says running while no live whooper-review holds the PR's lock (`locks/`), as after a
   SIGKILL cut a review's cleanup short, so the head gets another review, as after any interrupted one.
@@ -1051,9 +1055,10 @@ the recheck list while the commands above write to it.
 - `rechecks/<owner>-<repo>-<pr>.json`: the recheck list: a PR whose head whooper-review or
   whooper-submit found moved since its review, as the work item for the new head, or whose review
   you asked for again with whooper-rerun, as the run's work item at the head the PR has now, or whose
-  review waits for the next round, as its work item, with the kind, source, and Slack ask it had. A
-  later mark of the PR replaces it. whooper-select deletes it once the newest poll lists the PR for a
-  first review, which then comes with the head the PR has now, once GitHub reports the PR merged or
+  review waits for the next round or failed, unless you skipped it, as its work item, with the kind,
+  source, and Slack ask it had. A later mark of the PR replaces it, except that of a failed review,
+  which leaves an item already listed for the PR. whooper-select deletes it once the newest poll
+  lists the PR for a first review, which then comes with the head the PR has now, once GitHub reports the PR merged or
   closed, once the record at the listed head is done or has failed 3 times, or once it asks again for
   a review you removed.
 - `locks/<owner>-<repo>-<pr>/`: the lock of the review that holds the PR, with its process ID in
