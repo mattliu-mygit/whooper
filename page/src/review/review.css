@@ -143,6 +143,11 @@
   align-items: baseline;
 }
 
+/* A commit's title wraps in its own track, even at a long word, instead of running under the meta. */
+.since-commit-title {
+  overflow-wrap: anywhere;
+}
+
 .since-commit-meta {
   color: var(--s-text-muted);
   font-size: var(--s-size-xs);
@@ -400,9 +405,11 @@
   margin: 0;
 }
 
+/* Code in prose, such as a command, breaks anywhere when it is longer than its column's line. */
 .walk-code {
   font-family: var(--s-code-font-family);
   font-size: var(--s-code-font-size);
+  overflow-wrap: anywhere;
 }
 
 .walk-before-after {
@@ -414,6 +421,7 @@
 .walk-before-after th,
 .walk-before-after td {
   padding: var(--s-space-8);
+  overflow-wrap: anywhere;
   border-block-start: var(--s-border-thin) var(--s-border-style) var(--s-border-muted);
   text-align: start;
   vertical-align: top;
@@ -446,6 +454,10 @@
   grid-template-columns: auto minmax(0, 1fr) auto;
   gap: var(--s-space-12);
   align-items: start;
+}
+
+.walk-places li > div {
+  overflow-wrap: anywhere;
 }
 
 .place-number {
@@ -536,6 +548,8 @@
 
 .place-card-head .place-title {
   flex: 1;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
 }
 
 .draft-card-head {
@@ -669,15 +683,29 @@
   border-color: var(--s-error);
 }
 
+/* Checked and Didn't check side by side, or one over the other when the column is narrower than two
+   16rem tracks. Each track, list, and item may shrink below its text's longest word, and the text
+   breaks anywhere, so a long command wraps in its own track instead of running into the other. */
 .walk-checks {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr));
   gap: var(--s-space-16);
+}
+
+.walk-checks > div,
+.walk-checks li > span:last-child {
+  min-inline-size: 0;
+}
+
+.walk-checks li > span:last-child,
+.walk-view-summary li {
+  overflow-wrap: anywhere;
 }
 
 .walk-checks ul,
 .walk-view-summary ul {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--s-space-4);
   margin: 0;
   padding: 0;
@@ -1130,6 +1158,7 @@ body.review-dimming .w-review-header {
 /* The selected node: its name, what changed, where it is (which opens the diff there), and its links. */
 .map-panel {
   display: flex;
+  overflow-wrap: anywhere;
   flex-direction: column;
   gap: var(--s-space-12);
   min-block-size: 0;
@@ -1294,7 +1323,8 @@ body.review-dimming .w-review-header {
 
 .walk-view-line p {
   flex: 1;
-  min-inline-size: 16rem;
+  min-inline-size: min(16rem, 100%);
+  overflow-wrap: anywhere;
 }
 
 /* A view in full that reads top to bottom, such as the changed lines no test ran by file: one

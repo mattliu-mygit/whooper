@@ -1,5 +1,5 @@
 import { screen, waitFor, within } from "@testing-library/dom";
-import { afterEach, beforeEach, describe, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { NAME_RUN, RETRY_RUN } from "../fixtures";
 import { expectCodeFits, usePageCss } from "../test/layout";
 import { fireEvent, openReview, SLOW, walkthrough } from "../test/review";
@@ -39,5 +39,26 @@ describe("the page's layout around code", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Diff" }, SLOW));
     await diffs();
     expectCodeFits(document);
+  }, 30_000);
+});
+
+// A long command in Checked once ran on past its column and over the words in Didn't check. jsdom
+// measures nothing, so this checks the rules that keep it in its column: the columns stack once
+// both don't fit at 16rem, each column and item may shrink below its longest word, and the words
+// and the code break anywhere.
+describe("what Whooper checked and didn't", () => {
+  it("wraps a long command in its own column", async () => {
+    openReview(NAME_RUN);
+    await walkthrough();
+    const section = screen.getByRole("region", { name: "What Whooper checked and didn't" });
+    const command = within(section).getByText(/^go test -race \.\/internal\/projects -run/);
+    const columns = section.querySelector(".walk-checks")!;
+    expect(getComputedStyle(columns).gridTemplateColumns).toBe("repeat(auto-fit, minmax(min(16rem, 100%), 1fr))");
+    const text = command.parentElement!;
+    for (const element of [command.closest(".walk-checks > div")!, text])
+      expect(getComputedStyle(element).getPropertyValue("min-inline-size")).toBe("0px");
+    expect(getComputedStyle(text).getPropertyValue("overflow-wrap")).toBe("anywhere");
+    expect(getComputedStyle(command).getPropertyValue("overflow-wrap")).toBe("anywhere");
+    expect(getComputedStyle(command.closest("ul")!).gridTemplateColumns).toBe("minmax(0, 1fr)");
   }, 30_000);
 });
