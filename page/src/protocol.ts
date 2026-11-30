@@ -33,6 +33,9 @@
 //   changed {files}            Files changed in Whooper's state folder, relative to it, such as
 //                              runs/<run-id>/drafts.json, or null when more changed than one event
 //                              lists. The page reads again with call.
+//   theme {mode}               Whether Prompting Time shows light or dark ("light" or "dark"), once
+//                              the page is ready and whenever it switches. The page shows the same
+//                              (theme.ts); before the first one, it follows the system's setting.
 //
 // The actions the page calls, each with the arguments it adds:
 //   status                     bin/whooper-status --json: Whooper's row, the causes, and the reviews
@@ -586,7 +589,8 @@ export type HostUpdate =
   | { type: "result"; reply_to: number; json: unknown }
   | ({ type: "error"; reply_to?: number; message: string } & ActionFailure)
   | { type: "open"; route: string }
-  | { type: "changed"; files: string[] | null };
+  | { type: "changed"; files: string[] | null }
+  | { type: "theme"; mode: "light" | "dark" };
 
 export type HostMessage = HostUpdate & { version: typeof PROTOCOL_VERSION };
 
@@ -624,6 +628,8 @@ export function readHostMessage(data: unknown): HostMessage | null {
         (data.files === null || (Array.isArray(data.files) && data.files.every((file) => typeof file === "string")))
         ? (data as HostMessage)
         : null;
+    case "theme":
+      return hasKeys(data, ["version", "type", "mode"]) && (data.mode === "light" || data.mode === "dark") ? (data as HostMessage) : null;
     default:
       return null;
   }

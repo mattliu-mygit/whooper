@@ -48,6 +48,8 @@ export interface FakeHostOptions {
   post?: (runId: string) => Promise<void> | void;
   /** The route the host opens once the page is ready, as when the user opened a row in Prompting Time. */
   openOnReady?: string;
+  /** Whether Prompting Time shows light or dark, which the host says once the page is ready, before the route. */
+  theme?: "light" | "dark";
   /** Top-level fields of what show-review prints, by run ID, that replace the fixture's, as a test's
    * variation of a review, such as one without connections. */
   shown?: Record<string, Partial<Shown>>;
@@ -751,6 +753,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       if (!message) return;
       received.push(message);
       if (message.type === "ready") {
+        if (options.theme) post({ type: "theme", mode: options.theme });
         if (options.openOnReady) post({ type: "open", route: options.openOnReady });
         return;
       }
@@ -793,6 +796,8 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     open: (route: string) => post({ type: "open", route }),
     /** Says files changed, as Prompting Time's watch does, such as after a whooper-show's files changed. */
     changed: (files: string[] | null) => post({ type: "changed", files }),
+    /** Switches light or dark, as Prompting Time does when the user switches it. */
+    theme: (mode: "light" | "dark") => post({ type: "theme", mode }),
     /** Changes the run's drafts as whooper-draft from a terminal would, and says drafts.json changed. */
     changeFromElsewhere(runId: string, op: string, ...rest: string[]) {
       draft(runId, op, ...rest);

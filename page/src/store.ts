@@ -19,6 +19,7 @@ import {
   type WhooperStatus,
 } from "./protocol";
 import type { Line } from "./feedback";
+import { applyTheme } from "./theme";
 
 /** How the page reaches its host: in Prompting Time, the parent window; in tests, the fake host. */
 export interface HostLink {
@@ -426,6 +427,9 @@ export function createPageStore(link: HostLink) {
         break;
       case "changed":
         filesChanged(host.files);
+        break;
+      case "theme":
+        applyTheme(host.mode);
         break;
       case "result":
       case "error": {
