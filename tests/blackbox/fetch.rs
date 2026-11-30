@@ -7,20 +7,21 @@ use crate::common::*;
 use serde_json::{Value, json};
 
 /// A fake gh whose search for the user's review requests in example-org prints the URLs in the file
-/// requested, at most --limit of them, and whose graphql lookup of a URL prints the PR saved for it, or
-/// fails when there is none.
+/// requested, at most --limit of them, and whose graphql lookup of a URL gives the PR saved for it, or
+/// fails when there is none (GH_PULL_REQUESTS).
 fn fake_gh(w: &Whooper) {
     w.fake(
         "gh",
-        r#"case "$*" in
+        &format!(
+            r#"case "$*" in
   "search prs user-review-requested:sam-example --owner example-org "*)
     limit=30 previous=""
     for arg; do [ "$previous" = --limit ] && limit="$arg"; previous="$arg"; done
-    head -n "$limit" "${0%/*}/requested" ;;
+    head -n "$limit" "${{0%/*}}/requested" ;;
   "search prs "*) ;;
-  "api graphql "*) for arg; do case "$arg" in url=https://github.com/*) cat "${0%/*}/$(echo "${arg#url=https://github.com/}" | tr / -).json"; exit ;; esac; done; exit 1 ;;
-  *) exit 1 ;;
-esac"#,
+{GH_PULL_REQUESTS}  *) exit 1 ;;
+esac"#
+        ),
     );
 }
 
@@ -187,7 +188,7 @@ case "$*" in
     for arg; do [ "$previous" = --limit ] && limit="$arg"; previous="$arg"; done
     head -n "$limit" "${0%/*}/requested" ;;
   "search prs "*) ;;
-  "api graphql "*) for arg; do case "$arg" in url=*) echo "${arg#url=}" >> "${0%/*}/read" ;; esac; done ;;
+  "api graphql "*) for arg; do case "$arg" in u[0-9]*=*) echo "${arg#*=}" >> "${0%/*}/read" ;; esac; done; echo '{"data":{}}' ;;
   *) exit 1 ;;
 esac
 "#,
@@ -241,4 +242,59 @@ esac
         (Some(0), "whooper-fetch: the search for PRs that request sam-example's review in example-org found 1,000 PRs, the most GitHub returns for one search, so it may have left some out\n".to_string())
     );
     assert_eq!(read_urls(), sorted(1000));
+}
+#[test]
+fn the_fetch_looks_up_its_prs_25_to_a_gh_call() {
+    let w = Whooper::new();
+    w.fake(
+        "gh",
+        &format!("case \"$*\" in\n  \"search prs user-review-requested:sam-example --owner example-org \"*) cat \"${{0%/*}}/requested\" ;;\n  \"search prs \"*) ;;\n{GH_PULL_REQUESTS}  *) exit 1 ;;\nesac"),
+    );
+    // The searches find 3 PRs, and the recheck list holds 30 more; GitHub refuses the lookup of one.
+    let mut requested = String::new();
+    for n in 1..=33 {
+        let p = pr(n, &[LOGIN], vec![]);
+        if n != 33 {
+            fs::write(
+                w.fakes
+                    .join(format!("example-org-example-repo-pull-{n}.json")),
+                p.to_string(),
+            )
+            .unwrap();
+        }
+        if n <= 3 {
+            requested.push_str(&format!("{}\n", p["url"].as_str().unwrap()));
+        } else {
+            let rechecks = w.state.join("rechecks");
+            fs::create_dir_all(&rechecks).unwrap();
+            fs::write(
+                rechecks.join(format!("example-org-example-repo-{n}.json")),
+                work_item("example-org/example-repo", n, &format!("{n:0>40}")).to_string(),
+            )
+            .unwrap();
+        }
+    }
+    fs::write(w.fakes.join("requested"), requested).unwrap();
+    let out = w.run(&["fetch"]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{err}");
+    assert_eq!(
+        err,
+        "whooper-fetch: could not look up https://github.com/example-org/example-repo/pull/33 on the recheck list, so it stays listed\n"
+    );
+    // One call for the 3 PRs the searches found, and two for the 30 on the list, where there were 33.
+    let calls = fs::read_to_string(w.fakes.join("pr-queries")).unwrap();
+    assert_eq!(calls.lines().count(), 3);
+    let numbers = |name: &str| -> Vec<i64> {
+        read_json(&w.state.join("poll").join(name))
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["number"].as_i64().unwrap())
+            .collect()
+    };
+    assert_eq!(numbers("github.json"), [1, 2, 3]);
+    let mut looked_up = numbers("recheck-prs.json");
+    looked_up.sort();
+    assert_eq!(looked_up, (4..=32).collect::<Vec<_>>());
 }

@@ -460,7 +460,7 @@ fn fake_github_and_slack(w: &Whooper, prs: &[Value], posts: Value, answer: Value
         .map(|p| p["url"].as_str().unwrap())
         .collect();
     fs::write(w.fakes.join("requested"), requested.join("\n") + "\n").unwrap();
-    w.fake("gh", "case \"$*\" in\n  \"search prs user-review-requested:sam-example --owner example-org\"*) cat \"${0%/*}/requested\" ;;\n  \"search prs \"*) ;;\n  \"api graphql \"*) for arg; do case \"$arg\" in url=https://github.com/*) cat \"${0%/*}/$(echo \"${arg#url=https://github.com/}\" | tr / -).json\"; exit ;; esac; done; exit 1 ;;\n  *) exit 1 ;;\nesac");
+    w.fake("gh", &format!("case \"$*\" in\n  \"search prs user-review-requested:sam-example --owner example-org\"*) cat \"${{0%/*}}/requested\" ;;\n  \"search prs \"*) ;;\n{GH_PULL_REQUESTS}  *) exit 1 ;;\nesac"));
     fs::write(
         w.fakes.join("dump.json"),
         json!({"messages": posts}).to_string(),
@@ -569,7 +569,7 @@ fn a_round_reviews_each_selected_item_waits_after_a_cause_that_stops_every_revie
         fs::write(w.fakes.join(format!("{name}.json")), p.to_string()).unwrap();
     }
     fs::write(w.fakes.join("requested"), "").unwrap();
-    w.fake("gh", "case \"$*\" in\n  \"search prs user-review-requested:sam-example --owner sample-org\"*) printf 'https://github.com/sample-org/plain-repo/pull/12\\nhttps://github.com/sample-org/plain-repo/pull/13\\n' ;;\n  \"search prs \"*) ;;\n  \"api graphql \"*) for arg; do case \"$arg\" in url=https://github.com/*) cat \"${0%/*}/$(echo \"${arg#url=https://github.com/}\" | tr / -).json\"; exit ;; esac; done; exit 1 ;;\n  *) exit 1 ;;\nesac");
+    w.fake("gh", &format!("case \"$*\" in\n  \"search prs user-review-requested:sam-example --owner sample-org\"*) printf 'https://github.com/sample-org/plain-repo/pull/12\\nhttps://github.com/sample-org/plain-repo/pull/13\\n' ;;\n  \"search prs \"*) ;;\n{GH_PULL_REQUESTS}  *) exit 1 ;;\nesac"));
     let out = w.run(&["round"]);
     assert!(out.status.success(), "{}", err(&out));
     let last = read_json(&w.state.join("last-round.json"));

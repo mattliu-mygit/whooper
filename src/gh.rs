@@ -5,7 +5,6 @@ use std::process::{Command, Stdio};
 
 use serde_json::Value;
 
-use crate::fail;
 use crate::fsx::Result;
 
 /// The head commit of repo's pull request pr now.
@@ -58,31 +57,78 @@ pub fn post_review(repo: &str, pr: &str, request: &Value) -> std::result::Result
     serde_json::from_str(&stdout).map_err(|_| format!("{stderr}{stdout}"))
 }
 
-/// The pull request at url as queries/pr.graphql reads it, or None when GitHub has no such PR.
-pub fn pull_request(url: &str) -> Result<Option<Value>> {
-    let query = format!(
-        "query=@{}",
-        crate::config::root()
-            .join("queries")
-            .join("pr.graphql")
-            .display()
-    );
-    let out = Command::new("gh")
-        .args([
-            "api",
-            "graphql",
-            "-F",
-            &query,
-            "-f",
-            &format!("url={url}"),
-            "--jq",
-            ".data.resource | select(.url != null)",
-        ])
-        .stderr(Stdio::inherit())
-        .output()?;
-    if !out.status.success() {
-        fail!("");
+/// How many URLs one query of pull_requests asks about. GitHub refuses a query that could return more
+/// than 500,000 nodes, and queries/pr.graphql's lists of 100 reviews and 100 threads of 100 comments
+/// come to about 10,400 a pull request, so 25 come to about 260,000.
+const PRS_A_QUERY: usize = 25;
+
+/// What GitHub said about one URL pull_requests asked about: the pull request, with the fields
+/// queries/pr.graphql reads; None when the URL names no pull request; or why the lookup failed.
+pub type Lookup = std::result::Result<Option<Value>, String>;
+
+/// Each URL's pull request (Lookup), in the order of urls, read PRS_A_QUERY URLs to a gh call, each
+/// URL as one aliased resource of the query, so a round's fetch of 20 PRs starts gh once rather than
+/// 20 times. A lookup that failed in a query that answered fails alone, as gh's answer says it did;
+/// a query gh could not run, or that GitHub refused whole, fails each of its URLs with gh's words.
+pub fn pull_requests(urls: &[&str]) -> Result<Vec<Lookup>> {
+    let fields = std::fs::read_to_string(crate::config::root().join("queries").join("pr.graphql"))?;
+    let mut found = Vec::with_capacity(urls.len());
+    for chunk in urls.chunks(PRS_A_QUERY) {
+        let mut query = String::from("query(");
+        query.push_str(
+            &(0..chunk.len())
+                .map(|i| format!("$u{i}: URI!"))
+                .collect::<Vec<_>>()
+                .join(", "),
+        );
+        query.push_str(") {\n");
+        for i in 0..chunk.len() {
+            query.push_str(&format!(
+                "  p{i}: resource(url: $u{i}) {{ ...PullRequestFields }}\n"
+            ));
+        }
+        query.push_str("}\n");
+        query.push_str(&fields);
+        let mut command = Command::new("gh");
+        command.args(["api", "graphql", "-f", &format!("query={query}")]);
+        for (i, url) in chunk.iter().enumerate() {
+            command.args(["-f", &format!("u{i}={url}")]);
+        }
+        let out = command.stdin(Stdio::null()).output()?;
+        crate::proc::check()?;
+        // gh prints GitHub's answer even when it exits 1 for an error inside it, such as one lookup.
+        let answer: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+        let Some(data) = answer.get("data").and_then(Value::as_object) else {
+            let said = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            let why = if said.is_empty() {
+                format!(
+                    "gh api graphql failed with exit {}",
+                    out.status.code().unwrap_or(1)
+                )
+            } else {
+                said
+            };
+            found.extend(chunk.iter().map(|_| Err(why.clone())));
+            continue;
+        };
+        for i in 0..chunk.len() {
+            let alias = format!("p{i}");
+            let error = answer["errors"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|e| e["path"][0] == alias.as_str());
+            found.push(match error {
+                Some(e) => Err(e["message"]
+                    .as_str()
+                    .unwrap_or("GitHub failed the lookup")
+                    .to_string()),
+                None => Ok(data
+                    .get(&alias)
+                    .filter(|pr| pr.get("url").is_some_and(|u| !u.is_null()))
+                    .cloned()),
+            });
+        }
     }
-    let text = String::from_utf8_lossy(&out.stdout);
-    Ok(serde_json::from_str(text.trim()).ok())
+    Ok(found)
 }

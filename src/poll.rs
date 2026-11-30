@@ -362,12 +362,14 @@ pub fn poll_items(
 }
 
 /// The pull requests at urls as queries/pr.graphql returns them; a URL that names no PR is left out.
-/// Fails when gh does.
+/// Fails when a lookup does, with gh's words.
 pub fn pull_requests<'a>(urls: impl IntoIterator<Item = &'a str>) -> Result<Vec<Value>> {
+    let urls: Vec<&str> = urls.into_iter().collect();
     let mut prs = vec![];
-    for url in urls {
-        if let Some(pr) = crate::gh::pull_request(url)? {
-            prs.push(pr);
+    for found in crate::gh::pull_requests(&urls)? {
+        match found {
+            Ok(pr) => prs.extend(pr),
+            Err(why) => return Err(Exit::new(1, why)),
         }
     }
     Ok(prs)
@@ -429,16 +431,18 @@ pub fn fetch(whooper: &Whooper) -> Result<()> {
             )
         })
         .collect();
+    let missed: Vec<&str> = listed
+        .iter()
+        .map(String::as_str)
+        .filter(|u| !found.contains(u))
+        .collect();
     let mut looked_up = vec![];
-    for url in listed.iter().filter(|u| !found.contains(u.as_str())) {
-        match crate::gh::pull_request(url) {
+    for (url, pr) in missed.iter().zip(crate::gh::pull_requests(&missed)?) {
+        match pr {
             Ok(pr) => looked_up.extend(pr),
-            Err(_) => {
-                proc::check()?;
-                eprintln!(
-                    "whooper-fetch: could not look up {url} on the recheck list, so it stays listed"
-                )
-            }
+            Err(_) => eprintln!(
+                "whooper-fetch: could not look up {url} on the recheck list, so it stays listed"
+            ),
         }
     }
     fsx::write_file(
