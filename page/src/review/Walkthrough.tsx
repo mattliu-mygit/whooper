@@ -5,6 +5,7 @@ import type { LineRange as CodeRange, Overview, Review } from "../protocol";
 import { draftFindings, type PageStore } from "../store";
 import { DraftThread } from "../DraftThread";
 import { Inline, plural, TITLE } from "../text";
+import { createNarrowFold } from "../narrowFold";
 import { ConnectionsSummary } from "./Connections";
 import { DecideBar } from "./DecideBar";
 import { ExamplesLine } from "./Examples";
@@ -12,6 +13,10 @@ import { FlowDiagram } from "./FlowDiagram";
 import type { ReviewMemory } from "./memory";
 import { gapsAt, PlaceGaps, TestGapsBlock, type PlaceGapLines } from "./TestGaps";
 import { viewHasData, viewName, type FullViewId, type ReviewViews } from "./views";
+
+/** The walkthrough's width, in rem, below which its navigator folds to its rail: the navigator's 16rem
+ * beside a 36rem column, about the 70 characters of prose the column holds. */
+const NARROW_WALKTHROUGH_REM = 52;
 
 type Place = Overview["places"][number];
 type Layer = Overview["layers"][number];
@@ -84,7 +89,8 @@ function NoteCard(props: { store: PageStore; note: Note; gapsOf(id: string): Pla
  * request does, before and after; the places to look, each a numbered mark in the code below whose
  * reason and evidence open on a click or with j and k; the calls before and after; what Whooper
  * checked and didn't; then the change layer by layer, each with its line excerpts and a read check
- * that folds it. A navigator on the left lists the parts, layers, and places, and folds to a rail.
+ * that folds it. A navigator on the left lists the parts, layers, and places, and folds to a rail,
+ * on its own while the walkthrough is too narrow for it beside the column, as with the Ask panel open.
  * Each view's summary sits where its question comes up, when the view is on and has data: the
  * inputs whose result changed under What this PR does; each place's changed lines no test ran and
  * changes no test noticed under it, and the rest after the places; how the changed code connects
@@ -96,6 +102,18 @@ export function Walkthrough(props: Props) {
   const runId = untrack(() => review().run_id);
   const memory = props.memory;
   const { readLayers, decided, navCollapsed, setNavCollapsed } = memory;
+  // Too narrow for the navigator beside a readable column, as when the Ask panel opens in a small
+  // window, the navigator folds to its rail; the fold the user chose stays as it was.
+  const fit = createNarrowFold(NARROW_WALKTHROUGH_REM);
+  const railed = () => navCollapsed() || fit.folded();
+  const unfoldNav = () => {
+    setNavCollapsed(false);
+    fit.open();
+  };
+  const foldNav = () => {
+    setNavCollapsed(true);
+    fit.close();
+  };
   // Plain copies, not the store's proxies: the diff's annotations carry places and findings as their
   // metadata, which Pierre reads outside any tracking scope.
   const overview = createMemo(() => snapshot(review().overview));
@@ -315,12 +333,12 @@ export function Walkthrough(props: Props) {
   }
 
   return (
-    <div class="walkthrough" hidden={!props.active} data-rail={navCollapsed() ? "" : undefined} data-dim={dimmed() ? "" : undefined}>
+    <div class="walkthrough" ref={fit.observe} hidden={!props.active} data-rail={railed() ? "" : undefined} data-dim={dimmed() ? "" : undefined}>
       <nav class="walk-nav" aria-label="Walkthrough">
         <Show
-          when={!navCollapsed()}
+          when={!railed()}
           fallback={
-            <button type="button" class="walk-rail" aria-expanded="false" title="Open the walkthrough's navigator" onClick={() => setNavCollapsed(false)}>
+            <button type="button" class="walk-rail" aria-expanded="false" title="Open the walkthrough's navigator" onClick={unfoldNav}>
               <ChevronsRightIcon />
               <span class="walk-rail-label">Walkthrough</span>
               <span class="walk-ticks" aria-hidden="true">
@@ -333,7 +351,7 @@ export function Walkthrough(props: Props) {
         >
           <p class="walk-nav-heading">
             Walkthrough
-            <IconButton class="walk-nav-collapse" label="Collapse the navigator" onClick={() => setNavCollapsed(true)}><ChevronsLeftIcon /></IconButton>
+            <IconButton class="walk-nav-collapse" label="Collapse the navigator" onClick={foldNav}><ChevronsLeftIcon /></IconButton>
           </p>
           <ul class="walk-nav-parts">
             <For each={parts()}>

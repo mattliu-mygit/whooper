@@ -85,6 +85,41 @@ ul {
   min-block-size: 0;
 }
 
+/* Too narrow for the list beside the diff, the list folds to a rail: an arrow and its count turned 90 degrees. */
+.w-body[data-rail] {
+  grid-template-columns: 2.25rem minmax(0, 1fr);
+}
+
+.w-file-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--s-space-8);
+  padding: var(--s-space-12) 0;
+  border: var(--s-card-border);
+  border-radius: var(--s-card-radius);
+  background: var(--s-surface);
+  color: var(--s-text-muted);
+  font: inherit;
+  font-size: var(--s-size-xs);
+  cursor: pointer;
+}
+
+.w-file-rail:hover {
+  color: var(--s-text);
+}
+
+.w-file-rail > svg {
+  flex: none;
+  inline-size: 0.875rem;
+  block-size: 0.875rem;
+}
+
+.w-file-rail-label {
+  white-space: nowrap;
+  writing-mode: vertical-rl;
+}
+
 .w-file-list,
 .w-card,
 .w-submit {
@@ -100,6 +135,8 @@ ul {
 
 .w-file-list-head {
   display: flex;
+  align-items: center;
+  gap: var(--s-space-8);
   justify-content: space-between;
   margin-block-end: var(--s-space-8);
   color: var(--s-text-muted);
@@ -179,6 +216,10 @@ ul {
 /* A draft comment, under its line in the diff or in a card. */
 .w-thread {
   display: grid;
+  /* One track that can shrink below its content's widest line, so a long line in a code block scrolls
+     in its own box and the comment's prose wraps to the visible width, instead of the track growing
+     to that line and pushing the prose and the code block's Copy past the diff's edge. */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--s-space-8);
   margin: var(--s-space-8) var(--s-space-12);
   padding: var(--s-space-8) var(--s-space-12);
@@ -202,14 +243,16 @@ ul {
 
 .w-thread-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--s-space-8);
   min-inline-size: 0;
 }
 
 /* The meta takes the room the buttons leave, which sit at the end of the line. */
+/* In a narrow column, such as beside the Ask panel, the button wraps below the meta rather than past the edge. */
 .w-thread-head > .w-thread-meta {
-  flex: 1;
+  flex: 1 1 8rem;
   margin: 0;
 }
 
@@ -218,7 +261,7 @@ ul {
 }
 
 .w-thread-summary {
-  flex: 1;
+  flex: 1 1 4rem;
   min-inline-size: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -272,6 +315,7 @@ ul {
 .w-ask,
 .w-answer {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--s-space-8);
 }
 
