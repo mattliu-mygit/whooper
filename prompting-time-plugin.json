@@ -2,7 +2,7 @@
   "manifest_version": 1,
   "name": "whooper",
   "title": "Whooper",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Finds the pull requests waiting on your review, reviews each with a coding-agent run, and submits the review you choose as one GitHub review.",
   "start": ["bin/whooper", "run"],
   "prerequisites": [

@@ -14,7 +14,7 @@ config's `[jobs]` names logged in (`devin auth login`; `claude`), `git`, and `do
 program, `bin/whooper`, with a subcommand for each command, such as `bin/whooper status`; a release
 archive ships it built for both Mac processors. In a checkout, build it with
 `cargo build --release && install target/release/whooper bin/.whooper.new && mv bin/.whooper.new bin/whooper`
-(Rust 1.85 or later); the `mv` swaps it in whole, safe while Prompting Time runs the folder.
+(Rust 1.88 or later); the `mv` swaps it in whole, safe while Prompting Time runs the folder.
 [gopls](https://go.dev/gopls/) is optional: with it, a review links changed Go code to its callers with
 Go's own tools rather than by name search ([How a review run works](#how-a-review-run-works)). So is
 [gremlins](https://github.com/go-gremlins/gremlins) (`go install
