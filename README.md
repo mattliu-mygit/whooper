@@ -134,9 +134,10 @@ already going keeps the old settings. Prompting Time's settings form and the Set
 ## See reviews
 
 `bin/whooper status` lists, as `reviews`, the review runs in `<state>/runs` that started in
-the last 30 days, newest first: each one's PR, the PR's title and author, and times, how it went, its
-verdict and number of findings, whether it is safe to approve, what whooper-submit posted, and
-whether it needs you.
+the last 30 days, newest first: each one's PR, the PR's title and author, its size (`additions`,
+`deletions`, and `changed_files`, counted in the run's `diff.patch` as the review's header counts
+them, null before the run fetched it), and times, how it went, its verdict and number of findings,
+whether it is safe to approve, what whooper-submit posted, and whether it needs you.
 
 Beside those fields, whooper-status prints the same status in Prompting Time's status format 2,
 which `schemas/prompting-time-status.json` describes, a copy of Prompting Time's
@@ -557,7 +558,7 @@ the text names their first PR. For example, `bin/whooper request '#103'` on the 
 {"format": 1, "text": "#103", "resolved_by": "refs", "notes": [],
  "prs": [{"repo": "example-org/widgets", "pr": 102, "url": "…", "title": "…", "author": "jamie",
           "state": "open", "draft": false, "base_ref": "ledger/rows-1", "head_ref": "ledger/rows-2",
-          "head_sha": "…",
+          "head_sha": "…", "additions": 78, "deletions": 1, "changed_files": 2,
           "stack": {"id": 1, "position": 2, "size": 4, "parent": "example-org/widgets#101",
                     "children": ["example-org/widgets#103"], "base_sha": "<101's head>"},
           "reviewed_at_head": false, "queueable": true, "selected": true, "notes": [],
@@ -589,8 +590,9 @@ for it stands, the poll's item takes the request's `stack` and `base_sha`, and a
 retry keeps them.
 
 Until the review starts, whooper-reviews lists a queued PR that has no review in the lists, never
-reviewed or with its newest review removed, under `requests`: `repo`, `pr`, `title`, `author`, `url`,
-`head_sha`, `queued_at`, `runs_now`, `stack` (`position` and `size`), and `stack_words`, such as `2 of 4
+reviewed or with its newest review removed, under `requests`: `repo`, `pr`, `title`, `author`, `additions`,
+`deletions`, and `changed_files` (the PR's size as GitHub gave it to the request, null for a request
+queued by an older Whooper), `url`, `head_sha`, `queued_at`, `runs_now`, `stack` (`position` and `size`), and `stack_words`, such as `2 of 4
 in stack`. A queued PR that has a review shows on that review's row instead, as a rerun does, with
 `rerun_requested` true, and its line says `Queued · next round · 2 of 4 in stack` or `Queued · runs
 now`. Prompting Time runs it as the manifest's `request` action.

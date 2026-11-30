@@ -86,7 +86,7 @@ describe("Request a review", () => {
     const reviewing = await screen.findByRole("list", { name: "Reviewing" });
     const row = reviewing.querySelector<HTMLElement>('[data-row="request:example-org/widgets#302"]')!;
     expect(row.querySelector(".w-row-title")).toHaveTextContent("Write ledger rows from the ingest worker");
-    expect(row.querySelector(".w-row-detail")).toHaveTextContent(/^widgets#302 · @jamie · Queued · next round · 2 of 4 in stack$/);
+    expect(row.querySelector(".w-row-detail")).toHaveTextContent(/^widgets#302 · @jamie · Queued · next round · 2 of 4 in stack · \+80 −2 · 3 files$/);
     expect(reviewing.querySelector('[data-row="request:example-org/widgets#304"]')).toBeNull();
     expect(host.calls("round")).toEqual([]);
     // The row opens the PR on GitHub, since it has no review yet.
@@ -106,13 +106,13 @@ describe("Request a review", () => {
     const reviewing = await screen.findByRole("list", { name: "Reviewing" });
     await waitFor(() =>
       expect(reviewing.querySelector('[data-row="request:example-org/widgets#303"] .w-row-detail')).toHaveTextContent(
-        /Queued · runs now · 3 of 4 in stack$/,
+        /Queued · runs now · 3 of 4 in stack · \+120 −2 · 4 files$/,
       ),
     );
     round.open();
     await waitFor(() =>
       expect(reviewing.querySelector('[data-row="request:example-org/widgets#303"] .w-row-detail')).toHaveTextContent(
-        /Queued · next round · 3 of 4 in stack$/,
+        /Queued · next round · 3 of 4 in stack · \+120 −2 · 4 files$/,
       ),
     );
   });

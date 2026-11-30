@@ -505,3 +505,31 @@ describe("the sections, one per status", () => {
     }
   });
 });
+
+describe("each row's pull request size", () => {
+  beforeEach(() => vi.useFakeTimers({ now: NOW, toFake: ["Date"] }));
+  afterEach(() => vi.useRealTimers());
+
+  it("says the lines a review's PR adds and removes and the files it changes after the row's line, and nothing when Whooper gave no size", async () => {
+    const sized = review(1, morning(1), { additions: 78, deletions: 1, changed_files: 2 });
+    const one = review(2, morning(2), { additions: 3, deletions: 0, changed_files: 1 });
+    const older = review(3, at(24, 10), { additions: 5, deletions: 4, changed_files: 3 });
+    const unsized = review(4, morning(4));
+    const removed = review(5, morning(5), { additions: 12, deletions: 7, changed_files: 4, removed_by_user: true, needs_you: false });
+    renderWithFakeHost({ openOnReady: "/", status: statusOf(sized, one, older, unsized, [removed[0], null]) });
+    await list("Needs a look");
+    click(within(line() as HTMLElement).getByRole("button", { name: "Show them" }));
+    const detail = (pr: number) => document.querySelector(`[data-row$="Z-${pr}"] .w-row-detail`)!.textContent;
+    expect(detail(1)).toBe("widgets#1 · @alex · 1 finding · +78 −1 · 2 files");
+    expect(detail(2)).toBe("widgets#2 · @alex · 1 finding · +3 −0 · 1 file");
+    // The day an older review started comes after its size.
+    expect(detail(3)).toBe("widgets#3 · @alex · 1 finding · +5 −4 · 3 files · Jul 24");
+    expect(detail(4)).toBe("widgets#4 · @alex · 1 finding");
+    // The size is plain text in the row's line, in its color: no element of its own.
+    expect(document.querySelector('[data-row$="Z-1"] .w-row-detail')!.children).toHaveLength(0);
+
+    click(tab("Past reviews"));
+    await list("Removed");
+    expect(detail(5)).toMatch(/^example-org\/widgets#5 · @alex · [^·]+ · \+12 −7 · 4 files$/);
+  });
+});

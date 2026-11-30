@@ -102,6 +102,11 @@ export interface WhooperStatus {
     pr: number;
     title: string | null;
     author: string | null;
+    /** The lines the run's diff.patch adds and removes and the files it changes, null before the run
+     * fetched it. An older Whooper leaves them out. */
+    additions?: number | null;
+    deletions?: number | null;
+    changed_files?: number | null;
     url: string | null;
     started_at: string;
     ended_at: string | null;
@@ -201,6 +206,11 @@ export interface QueuedRequest {
   pr: number;
   title: string | null;
   author: string | null;
+  /** The PR's size as GitHub gave it when whooper request read it, null for a request an older
+   * Whooper queued, and left out by an older Whooper. */
+  additions?: number | null;
+  deletions?: number | null;
+  changed_files?: number | null;
   url: string;
   head_sha: string;
   queued_at: string | null;
@@ -224,6 +234,11 @@ export interface RequestedPr {
   base_ref: string;
   head_ref: string;
   head_sha: string;
+  /** The lines the PR adds and removes and the files it changes, as GitHub gave them, or null. An
+   * older Whooper leaves them out. */
+  additions?: number | null;
+  deletions?: number | null;
+  changed_files?: number | null;
   stack: { id: number; position: number; size: number; parent: string | null; children: string[]; base_sha: string | null };
   reviewed_at_head: boolean;
   queueable: boolean;

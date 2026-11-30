@@ -208,7 +208,7 @@ impl Reviews {
     fn review(&self, run: &Path, fields: Value) -> Value {
         let (start, pr) = (started(run), pr_of(run));
         let mut r = json!({"run_id": run.file_name().unwrap().to_string_lossy(), "repo": "example-org/example-repo",
-            "pr": pr, "title": TITLE, "author": "alice",
+            "pr": pr, "title": TITLE, "author": "alice", "additions": 1, "deletions": 1, "changed_files": 1,
             "url": format!("https://github.com/example-org/example-repo/pull/{pr}"), "started_at": local(start),
             "ended_at": local(start + 20 * MIN), "outcome": "reviewed", "verdict": "look_first", "skipped": false,
             "findings": 0, "safe_to_approve": false, "submitted": null, "needs_you": true, "cause": null,
@@ -451,7 +451,16 @@ fn a_review_runs_while_a_live_review_holds_its_prs_lock_for_it() {
     let running =
         json!({"outcome": "running", "ended_at": null, "verdict": null, "needs_you": false});
     let mut fetching_fields = running.clone();
-    for k in ["repo", "url", "title", "author", "head_sha"] {
+    for k in [
+        "repo",
+        "url",
+        "title",
+        "author",
+        "head_sha",
+        "additions",
+        "deletions",
+        "changed_files",
+    ] {
         fetching_fields[k] = Value::Null;
     }
     assert_eq!(
@@ -578,7 +587,8 @@ fn a_run_directory_whooper_cannot_read_lists_as_a_failed_review() {
         .iter()
         .map(|run| {
             r.review(run, json!({"outcome": "failed", "verdict": null, "repo": null, "url": null, "title": null,
-                "author": null, "cause": cause("unknown"), "head_sha": null, "ended_at": local(started(run) + MIN)}))
+                "author": null, "cause": cause("unknown"), "head_sha": null, "ended_at": local(started(run) + MIN),
+                "additions": null, "deletions": null, "changed_files": null}))
         })
         .collect();
     want.push(r.review(
@@ -625,7 +635,7 @@ fn status_and_show_take_the_title_and_author_from_github_json() {
     want.extend(
         unread
             .iter()
-            .map(|o| r.review(o, json!({"title": null, "author": null}))),
+            .map(|o| r.review(o, json!({"title": null, "author": null, "additions": null, "deletions": null, "changed_files": null}))),
     );
     assert_eq!(r.reviews(), Value::Array(want));
     let shown = r.shown(&run);
@@ -640,6 +650,43 @@ fn status_and_show_take_the_title_and_author_from_github_json() {
             (Value::Null, Value::Null)
         );
     }
+}
+
+#[test]
+fn status_and_reviews_give_each_reviews_size_as_its_diff_patch_counts_it() {
+    let r = Reviews::new();
+    // Two files with lines, one in two hunks, a "no newline" marker, and a binary file.
+    let patch = "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,3 +1,4 @@\n keep\n-old\n+new\n+more\n keep\n@@ -10 +11 @@\n-x\n+y\n\\ No newline at end of file\n\
+        diff --git a/b.md b/b.md\nnew file mode 100644\n--- /dev/null\n+++ b/b.md\n@@ -0,0 +1,2 @@\n+one\n++two\n\
+        diff --git a/logo.png b/logo.png\nBinary files a/logo.png and b/logo.png differ\n";
+    let sized = r.run(HOUR, 12);
+    r.finish(&sized, "look_first", vec![], "");
+    r.write(&sized, "diff.patch", patch, 1);
+    // A run that stopped before it fetched has no size.
+    let unfetched = r.run(2 * HOUR, 13);
+    r.write(&unfetched, "failure.txt", "fetch failed\n", 1);
+    let size = |v: &Value| {
+        (
+            v["additions"].clone(),
+            v["deletions"].clone(),
+            v["changed_files"].clone(),
+        )
+    };
+    let status = r.reviews();
+    assert_eq!(size(&status[0]), (json!(5), json!(2), json!(3)));
+    assert_eq!(size(&status[1]), (Value::Null, Value::Null, Value::Null));
+    let listed: Value = serde_json::from_slice(&r.command(&["reviews"]).stdout).unwrap();
+    let of = |pr: i64| {
+        listed["reviews"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["pr"] == pr)
+            .cloned()
+            .unwrap()
+    };
+    assert_eq!(size(&of(12)), (json!(5), json!(2), json!(3)));
+    assert_eq!(size(&of(13)), (Value::Null, Value::Null, Value::Null));
 }
 
 #[test]

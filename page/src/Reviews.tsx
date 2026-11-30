@@ -17,7 +17,7 @@ import type { Outcome, PageStore, Span } from "./store";
 import { createFeedback, FeedbackLine, LineView } from "./feedback";
 import { RequestReview } from "./RequestReview";
 import { TabHeader } from "./TabHeader";
-import { plural, shortDate } from "./text";
+import { plural, shortDate, sizeWords } from "./text";
 
 /** The groups prompting-time-plugin.json declares for status format 2, the ones that wait on the user
  * first, then by their order: the Reviews tab's sections, in that order. */
@@ -119,6 +119,8 @@ interface Row {
   route: string;
   title: string;
   detail: string;
+  /** The PR's size, "+78 −1 · 2 files", which the detail line gives after detail; null when unknown. */
+  size: string | null;
   /** The day its review started, for a review from before today. */
   day: string | null;
   /** What the search looks in: the title, the repo, the PR number, and the author. */
@@ -335,6 +337,7 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters }) {
       route: item.route,
       title: item.title,
       detail: item.detail ?? "",
+      size: sizeWords(review),
       day: earlierDay(review.started_at),
       text: searchText(item.title, item.detail ?? "", review),
       menu,
@@ -368,7 +371,7 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters }) {
       .join(" · ");
     return {
       at: request.queued_at ? Date.parse(request.queued_at) : 0,
-      row: { id: `request:${request.repo}#${request.pr}`, route: "", url: request.url, title, detail, day: null, text: `${title} ${detail}`, menu: [], running: false },
+      row: { id: `request:${request.repo}#${request.pr}`, route: "", url: request.url, title, detail, size: sizeWords(request), day: null, text: `${title} ${detail}`, menu: [], running: false },
     };
   };
   const sections = derive(() => {
@@ -463,6 +466,7 @@ export function PastTab(props: { store: PageStore; filters: ListFilters }) {
       route: `/reviews/${review.run_id}`,
       title,
       detail,
+      size: sizeWords(review),
       day: null,
       text: searchText(title, detail, review),
       menu: ["restore"],
@@ -809,10 +813,11 @@ function RowList(props: { store: PageStore; sections: Section[]; view: ListView;
     else await apply(fit, action, left);
   }
 
-  /** A row's detail line, with the day it started before today, and what an action does to it now. */
+  /** A row's detail line, with its PR's size, the day it started before today, and what an action does
+   * to it now. */
   const detailOf = (row: Row) => {
     const now = acting();
-    return [row.detail, row.day, now?.ids.has(row.id) ? now.words : null].filter(Boolean).join(" · ");
+    return [row.detail, row.size, row.day, now?.ids.has(row.id) ? now.words : null].filter(Boolean).join(" · ");
   };
 
   const selectedWords = () => {

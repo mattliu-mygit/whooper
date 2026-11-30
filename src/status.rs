@@ -229,6 +229,18 @@ fn title_and_author(run: &Path) -> (Value, Value) {
     (text("title"), text("author"))
 }
 
+/// The lines the run's diff.patch adds and removes and the files it changes, as the review page's
+/// header counts them: {additions, deletions, changed_files}, each None before the run wrote the patch.
+fn patch_size(run: &Path) -> (Value, Value, Value) {
+    match fsx::read_text(&run.join("diff.patch")) {
+        Some(patch) => {
+            let (added, removed, files) = diff::patch_size(&patch);
+            (json!(added), json!(removed), json!(files))
+        }
+        None => (Value::Null, Value::Null, Value::Null),
+    }
+}
+
 type Heads = HashMap<(String, i64), (f64, String)>;
 
 /// When path was last written, in Unix seconds with the fraction, or None when it cannot be read.
@@ -530,8 +542,9 @@ impl<'a> Reader<'a> {
 
     /// The reviews whooper request queued whose PR's lists show no review to carry them: a PR Whooper
     /// never reviewed, or whose newest review the user removed. Each is the recheck list's item while
-    /// its record still says retry, which a review's start replaces, as
-    /// {repo, pr, title, author, url, head_sha, queued_at, runs_now, stack, stack_words}.
+    /// its record still says retry, which a review's start replaces, as {repo, pr, title, author,
+    /// additions, deletions, changed_files, url, head_sha, queued_at, runs_now, stack, stack_words}, the
+    /// PR's size as GitHub gave it when whooper request read it, None for a request queued before.
     fn requests(&self) -> Vec<Value> {
         let mut out = vec![];
         for path in fsx::entries(&self.state.join("rechecks"))
@@ -566,6 +579,9 @@ impl<'a> Reader<'a> {
                 "pr": pr,
                 "title": me["title"],
                 "author": me["author"],
+                "additions": me["additions"],
+                "deletions": me["deletions"],
+                "changed_files": me["changed_files"],
                 "url": format!("https://github.com/{repo}/pull/{pr}"),
                 "head_sha": item["head_sha"],
                 "queued_at": written_at(&path).map(|at| local_time(at as i64)),
@@ -628,6 +644,7 @@ impl<'a> Reader<'a> {
     fn record(&self, run: &RunFolder, superseded: bool) -> Object {
         let review = read_review(&run.path, &self.running, &self.schema);
         let (title, author) = title_and_author(&run.path);
+        let (additions, deletions, changed_files) = patch_size(&run.path);
         let repo = run.repo.clone();
         let head = review
             .item
@@ -699,6 +716,9 @@ impl<'a> Reader<'a> {
             "pr": pr,
             "title": title,
             "author": author,
+            "additions": additions,
+            "deletions": deletions,
+            "changed_files": changed_files,
             "url": repo.as_ref().map(|r| format!("https://github.com/{r}/pull/{pr}")),
             "started_at": local_time(run.started.as_second()),
             "ended_at": ended,
