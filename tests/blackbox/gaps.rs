@@ -851,9 +851,20 @@ fn gremlins_reads_the_lines_the_diff_adds_whatever_the_git_config_says() {
 }
 
 #[test]
-fn gremlins_runs_with_gowork_off_in_a_module_the_root_go_work_leaves_out() {
+fn gremlins_runs_once_a_module_and_with_gowork_off_in_a_module_the_root_go_work_leaves_out() {
     let w = Whooper::new();
-    let run = w.run_dir(NESTED, &nested_pr());
+    // The PR also changes svc's own folder: gremlins there changes svc/a's lines too, but it runs only
+    // svc's tests, so svc/evals/calc, in another module, still needs a run of its own.
+    let svc = (
+        "svc/svc.go",
+        "package svc\n\nfunc One() int {\n\treturn 1\n}\n",
+    );
+    let svc_pr = (
+        "svc/svc.go",
+        "package svc\n\nfunc One() int {\n\treturn 1 + 0\n}\n",
+    );
+    let base = over(NESTED, &[svc]);
+    let run = w.run_dir(&base, &over(&nested_pr(), &[svc_pr]));
     gaps(&w, &run, None, &[]).unwrap();
     let seen = w.root().join("gremlins.env");
     let env = gremlins_env(
@@ -874,7 +885,7 @@ fn gremlins_runs_with_gowork_off_in_a_module_the_root_go_work_leaves_out() {
     assert_eq!(
         tools[2..],
         [
-            format!("(cd svc/a && GOPROXY=off GOTOOLCHAIN=local {gremlins})"),
+            format!("(cd svc && GOPROXY=off GOTOOLCHAIN=local {gremlins})"),
             format!("(cd svc/evals/calc && GOPROXY=off GOTOOLCHAIN=local GOWORK=off {gremlins})"),
         ]
     );
@@ -890,7 +901,7 @@ fn gremlins_runs_with_gowork_off_in_a_module_the_root_go_work_leaves_out() {
     assert_eq!(
         seen,
         [
-            (head.join("svc/a"), "unset".to_string()),
+            (head.join("svc"), "unset".to_string()),
             (head.join("svc/evals/calc"), "off".to_string()),
         ]
     );
