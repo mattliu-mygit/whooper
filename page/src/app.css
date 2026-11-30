@@ -1114,3 +1114,15 @@ ul {
   color: var(--s-error);
   font-weight: inherit;
 }
+
+/* The diff's message when it can't show the patch, with the patch as Whooper saved it. */
+.w-diff-problem {
+  display: grid;
+  gap: var(--s-space-8);
+  padding: var(--s-space-12);
+}
+
+.w-diff-problem .w-raw-patch {
+  max-block-size: 32rem;
+  white-space: pre;
+}

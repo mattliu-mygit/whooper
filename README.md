@@ -606,7 +606,9 @@ to the list, which keeps the list's search and folded sections, then its header,
 `page.open_urls` lists `https://github.com`; the page's frame can open no link itself), Skip, which also stops a review
 that runs, and Undo, Remove and Restore, Rerun review, and a banner for new commits since the
 review; then the review's diff with Whooper's findings as draft comments under their lines, Include
-in review, Edit, Ask about this, Discard, and one bar that submits the review. When whooper-submit
+in review, Edit, Ask about this, Discard, and one bar that submits the review. When the diff can't
+show the saved patch, or part of it, it says `Couldn't show the diff:` and why, such as which file's
+lines it could not read, above the patch as Whooper saved it, in place of a blank diff. When whooper-submit
 refuses the submit because the run is not safe to approve (exit 11) or the review @-mentions someone
 (exit 12), the bar offers Approve anyway or Send with the mentions, which submit again with
 `--approve-anyway` or `--allow-mentions`, and Prompting Time confirms that submit too. The page

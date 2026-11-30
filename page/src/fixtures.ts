@@ -264,6 +264,65 @@ export function retryOverview(): Overview {
   };
 }
 
+/**
+ * An invented patch in the shape git writes for a review's diff.patch: four changed Go files in one
+ * folder, each with git's 12-digit index line and one hunk whose header names the function, as in a
+ * review whose Diff once showed nothing.
+ */
+export const ORDERS_PATCH = [
+  "diff --git a/services/shop/internal/orders/sort.go b/services/shop/internal/orders/sort.go",
+  "index 0a1b2c3d4e5f..5f4e3d2c1b0a 100644",
+  "--- a/services/shop/internal/orders/sort.go",
+  "+++ b/services/shop/internal/orders/sort.go",
+  "@@ -10,7 +10,6 @@ func (in SortInput) parse() (query, error) {",
+  " \tfor _, order := range in.OrderBy {",
+  " \t\tpath := order.Path",
+  "-\t\tif path[0] != sortRoot {",
+  "-\t\t\treturn query{}, errNoVersion",
+  "+\t\tif len(path) == 0 || path[0] != sortRoot {",
+  " \t\t}",
+  " \t}",
+  " \treturn q, nil",
+  "diff --git a/services/shop/internal/orders/sort_test.go b/services/shop/internal/orders/sort_test.go",
+  "index 1b2c3d4e5f6a..6a5f4e3d2c1b 100644",
+  "--- a/services/shop/internal/orders/sort_test.go",
+  "+++ b/services/shop/internal/orders/sort_test.go",
+  "@@ -40,3 +40,6 @@ func TestSortRejects(t *testing.T) {",
+  " \t_, err := svc.Sort(ctx, bad)",
+  " \trequire.Error(t, err)",
+  "+\t_, err = svc.Sort(ctx, SortInput{OrderBy: []Ordering{{}}})",
+  "+\trequire.ErrorIs(t, err, ErrInvalid)",
+  "+\trequire.ErrorContains(t, err, \"say which version\")",
+  " }",
+  "diff --git a/services/shop/internal/orders/field.go b/services/shop/internal/orders/field.go",
+  "index 2c3d4e5f6a7b..7b6a5f4e3d2c 100644",
+  "--- a/services/shop/internal/orders/field.go",
+  "+++ b/services/shop/internal/orders/field.go",
+  "@@ -20,6 +20,9 @@ const (",
+  " )",
+  " ",
+  " func (r Root) Field(name string, path Path) (Field, error) {",
+  "+\tif len(path) == 0 {",
+  "+\t\treturn Field{}, keyError(name, \"name a field\")",
+  "+\t}",
+  " \troot := path[0]",
+  " \tvar field Field",
+  " \tvar member Root",
+  "diff --git a/services/shop/internal/orders/field_test.go b/services/shop/internal/orders/field_test.go",
+  "index 3d4e5f6a7b8c..8c7b6a5f4e3d 100644",
+  "--- a/services/shop/internal/orders/field_test.go",
+  "+++ b/services/shop/internal/orders/field_test.go",
+  "@@ -60,3 +60,7 @@ func TestRoots(t *testing.T) {",
+  " \t}",
+  " }",
+  "+",
+  "+func TestFieldNeedsAPath(t *testing.T) {",
+  "+\t_, err := Roots.Field(\"filter\", nil)",
+  "+\trequire.ErrorIs(t, err, ErrInvalid)",
+  "+}",
+  "",
+].join("\n");
+
 /** An invented Go patch: a new name rule in internal/projects/name.go, and Create, which checks it instead of slugify, removed. */
 export const NAME_PATCH = [
   "diff --git a/internal/projects/name.go b/internal/projects/name.go",
