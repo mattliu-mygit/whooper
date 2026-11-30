@@ -276,7 +276,7 @@ fn a_description_goes_to_the_review_agent_which_may_only_read_prs_with_gh() {
     let said = fs::read_to_string(&args).unwrap();
     assert!(said.contains("the CES rows stack by alice"));
     assert!(said.contains("--model\nreview-model\n"));
-    assert!(said.contains("--tools\nBash\n--allowedTools\nBash(gh pr list:*)\nBash(gh pr view:*)\nBash(gh search prs:*)\n--permission-mode\ndontAsk\n"));
+    assert!(said.contains("--setting-sources\nproject\n--strict-mcp-config\n--tools\nBash\n--allowedTools\nBash(gh pr list:*)\nBash(gh pr view:*)\nBash(gh search prs:*)\n--permission-mode\ndontAsk\n"));
     // Its files stay in the state folder.
     let folders = fs::read_dir(w.state.join("requests")).unwrap().count();
     assert_eq!(folders, 1);

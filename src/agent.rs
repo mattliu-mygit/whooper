@@ -258,7 +258,9 @@ pub fn run(
         }
         ("claude", Job::Resolve { prompt, prefix, .. }) => {
             // An empty folder, no MCP servers, and only the shell, which dontAsk limits to the gh commands
-            // allowed by name, which only read.
+            // allowed by name, which only read. Project settings alone load, of which the empty folder
+            // has none, so no allow rule of the user's settings approves another command, as the Devin
+            // branch below clears the user's allow.
             let folder = work.insert(tempfile::tempdir()?).path();
             command = Command::new("claude");
             command
@@ -270,7 +272,14 @@ pub fn run(
                     "--model",
                     &whooper.agent_required("claude", "review_model")?,
                 ])
-                .args(["--strict-mcp-config", "--tools", "Bash", "--allowedTools"])
+                .args([
+                    "--setting-sources",
+                    "project",
+                    "--strict-mcp-config",
+                    "--tools",
+                    "Bash",
+                    "--allowedTools",
+                ])
                 .args(GH_READS.map(|c| format!("Bash({c}:*)")))
                 .args([
                     "--permission-mode",
