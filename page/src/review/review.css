@@ -389,11 +389,21 @@
   gap: var(--s-space-12);
 }
 
+/* A section's title, and an open layer's, one step above the prose. */
 .walk-section h3,
 .walk-layer-head h3 {
   margin: 0;
-  font-size: var(--s-size-base);
+  font-size: var(--s-size-lg);
   font-weight: var(--s-weight-semibold);
+}
+
+/* One divider, the theme's, above every section but the first and above every open layer but one
+   right under "The change, layer by layer", whose own line starts the layers; the same space above
+   and below each line. */
+.walk-section ~ .walk-section,
+.walk-layer:not([data-folded], .walk-divider + *) > .walk-layer-head {
+  padding-block-start: var(--s-space-24);
+  border-block-start: var(--s-divider-width) var(--s-divider-style) var(--s-divider-color);
 }
 
 .walk-section h4 {
@@ -832,9 +842,9 @@
   display: flex;
   justify-content: space-between;
   gap: var(--s-space-12);
-  margin: var(--s-space-8) 0 0;
-  padding-block-start: var(--s-space-12);
-  border-block-start: var(--s-border-thin) var(--s-border-style) var(--s-border-strong);
+  margin: 0;
+  padding-block-start: var(--s-space-24);
+  border-block-start: var(--s-divider-width) var(--s-divider-style) var(--s-divider-color);
   font-weight: var(--s-weight-medium);
 }
 
@@ -873,13 +883,17 @@
   min-block-size: var(--s-control-height-sm);
   padding: var(--s-space-4) 0;
   border: 0;
-  border-block-start: var(--s-border-thin) var(--s-border-style) var(--s-border-muted);
+  border-block-start: var(--s-divider-width) var(--s-divider-style) var(--s-divider-color);
   background: none;
   color: var(--s-text-muted);
   font: inherit;
   font-size: var(--s-size-sm);
   text-align: start;
   cursor: pointer;
+}
+
+.walk-divider + .walk-layer .walk-folded {
+  border-block-start: 0;
 }
 
 .walk-folded-title {

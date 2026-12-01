@@ -275,3 +275,41 @@ describe("the outline beside a narrow review", () => {
     expect(screen.queryByRole("button", { name: "Fold the changed files" })).toBeNull();
   }, 30_000);
 });
+
+// Section titles once matched the prose's size with nothing between sections, so they ran together.
+// jsdom resolves no theme variables, so these check the rules: each title is the theme's next size up
+// and semibold, and the theme's divider sits above every section but the first.
+describe("the walkthrough's sections", () => {
+  const divider = "var(--s-divider-width) var(--s-divider-style) var(--s-divider-color)";
+  const borderTop = (element: Element) => getComputedStyle(element).getPropertyValue("border-block-start");
+
+  it("titles each section one size above the prose, with the theme's divider above all but the first", async () => {
+    openReview(RETRY_RUN);
+    await walkthrough();
+    const sections = [...document.querySelectorAll(".walk-column > .walk-section")];
+    expect(sections.map((section) => section.querySelector("h3")!.textContent)).toEqual([
+      "What this PR does",
+      expect.stringMatching(/^Places to look/),
+      expect.stringMatching(/^Calls before and after/),
+      "What Whooper checked and didn't",
+    ]);
+    for (const section of sections) {
+      const title = getComputedStyle(section.querySelector("h3")!);
+      expect(title.fontSize, section.textContent!).toBe("var(--s-size-lg)");
+      expect(title.fontWeight, section.textContent!).toBe("var(--s-weight-semibold)");
+    }
+    expect(borderTop(sections[0])).toBe("");
+    for (const section of sections.slice(1)) {
+      expect(borderTop(section), section.querySelector("h3")!.textContent!).toBe(divider);
+      expect(getComputedStyle(section).getPropertyValue("padding-block-start")).toBe("var(--s-space-24)");
+    }
+    // The layers start under "The change, layer by layer"'s line, the same divider; each open layer
+    // after the first has its own.
+    expect(borderTop(document.querySelector(".walk-divider")!)).toBe(divider);
+    const heads = [...document.querySelectorAll(".walk-layer-head")];
+    expect(heads).toHaveLength(2);
+    expect(getComputedStyle(heads[0].querySelector("h3")!).fontSize).toBe("var(--s-size-lg)");
+    expect(borderTop(heads[0])).toBe("");
+    expect(borderTop(heads[1])).toBe(divider);
+  }, 30_000);
+});

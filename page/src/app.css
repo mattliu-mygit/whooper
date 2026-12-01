@@ -777,8 +777,14 @@ ul {
 .w-section-title {
   flex: 1;
   min-inline-size: 0;
-  font-size: var(--s-size-sm);
+  font-size: var(--s-size-lg);
   font-weight: var(--s-weight-semibold);
+}
+
+/* The theme's divider above every section but the first, as in the walkthrough. */
+.w-section + .w-section {
+  padding-block-start: var(--s-space-16);
+  border-block-start: var(--s-divider-width) var(--s-divider-style) var(--s-divider-color);
 }
 
 .w-section-fold {
