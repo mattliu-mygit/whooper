@@ -198,9 +198,14 @@ pub fn wait_exclusive(folder: &Path) -> fsx::Result<Flock> {
 }
 
 /// Waits for one of count slots named name, each an exclusive flock on the file <state>/locks/<name>.<n>,
-/// looking again every 50 ms, so a stop ends the wait; the slot goes when the value or the process
-/// does, so a review killed while it holds one leaves none taken.
-pub fn wait_slot(state: &Path, name: &str, count: usize) -> fsx::Result<Flock> {
+/// looking again every 50 ms, so a stop, or cancel once set, ends the wait; the slot goes when the value
+/// or the process does, so a review killed while it holds one leaves none taken.
+pub fn wait_slot(
+    state: &Path,
+    name: &str,
+    count: usize,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> fsx::Result<Flock> {
     let locks = state.join("locks");
     fs::create_dir_all(&locks)?;
     loop {
@@ -212,6 +217,9 @@ pub fn wait_slot(state: &Path, name: &str, count: usize) -> fsx::Result<Flock> {
             }
         }
         crate::proc::check()?;
+        if cancel.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(crate::proc::stopped());
+        }
         std::thread::sleep(Duration::from_millis(50));
     }
 }
@@ -245,12 +253,18 @@ mod tests {
     #[test]
     fn a_slot_waits_while_every_one_is_taken() {
         let state = tempfile::tempdir().unwrap();
-        let first = wait_slot(state.path(), "steps", 2).unwrap();
-        let _second = wait_slot(state.path(), "steps", 2).unwrap();
+        let go_on = std::sync::atomic::AtomicBool::new(false);
+        let first = wait_slot(state.path(), "steps", 2, &go_on).unwrap();
+        let _second = wait_slot(state.path(), "steps", 2, &go_on).unwrap();
         let (sender, taken) = std::sync::mpsc::channel();
         let folder = state.path().to_path_buf();
         std::thread::spawn(move || {
-            let slot = wait_slot(&folder, "steps", 2);
+            let slot = wait_slot(
+                &folder,
+                "steps",
+                2,
+                &std::sync::atomic::AtomicBool::new(false),
+            );
             let _ = sender.send(slot.is_ok());
         });
         assert!(taken.recv_timeout(Duration::from_millis(300)).is_err());

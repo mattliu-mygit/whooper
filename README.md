@@ -54,7 +54,7 @@ from `~/.claude/skills`, so copy them there or point the config at your own.
 ## Run it
 
 `bin/whooper run` runs Whooper until you stop it. Each round is `bin/whooper round`, which runs the
-steps below: a sync ([Sync with GitHub](#sync-with-github)), fetch, poll, and select, then for each selected item a dry-run review, and it prints what each step prints. The round runs `[review] parallel` reviews at once (3 by default, at most 8), starting them in the order select chose them, and prints each review's error output once the review ends, each line marked with its PR. The config's
+steps below: a sync ([Sync with GitHub](#sync-with-github)), fetch, poll, and select, then for each selected item a dry-run review, and it prints what each step prints. The round runs `[review] parallel` reviews at once (3 by default, at most 8), starting them in the order select chose them, but starts the next only while fewer than 2 run when that next review is one you asked for (a request, Rerun, or Review anyway), so it shares the Mac with fewer reviews and ends sooner, or when the Mac's 1-minute load average is above `[review] busy_load_per_cpu` (1.5 by default; set it in the config file, as the settings form does not show it) times its CPU cores, and says so, and prints each review's error output once the review ends, each line marked with its PR. The config's
 `[schedule]` sets when: a round starts `interval_minutes` after the last one ended, the first at
 once, but only between `start` and `end` on the listed `days`, and otherwise whooper-run waits for
 the next start. The defaults are 15 minutes, 10:00 to 18:00, Monday to Friday. When a review
@@ -1112,7 +1112,9 @@ them lie inside this diff's hunks, and the review screen can show them after the
 never changes how a review ends: without one, or with one whooper-review drops, the review goes on
 as it would anyway.
 
-Then, while the worktrees still exist, whooper-review saves `connections.json` in the run directory, how
+whooper-review also saves `connections.json` in the run directory, from a step it starts right after the
+setup script, which runs beside the test-gaps step and the run and which the review waits for once the run
+ends, before the mutation step changes the head's worktree. It shows how
 the code the diff changes connects, for the review screen: the declarations the diff adds, changes, or
 removes, such as functions, methods, types, variables, and constants, each found in the head, or a
 removed one at the merge base, and the code that calls or uses each of them, one level up, found on the
@@ -1135,7 +1137,9 @@ class. Each link names which of the three found it, and `limits` says in plain w
 miss, such as calls through an interface, which gopls leaves out, or code that only shares a name, which
 name search links. All three read the reviewed commits, not the edits or probes the run left in the
 worktrees, and gopls downloads nothing (`GOPROXY=off`), nor does TypeScript. The graph keeps at most 40 nodes, the changed code
-first, and the step stops looking after 2 minutes, and says so in `limits`. Like the overview, it never changes how a review ends: when it fails, the review has no
+first, and the step stops looking after 5 minutes, and says so in `limits`; it runs while the run does, so
+the limit rarely holds a review up, and at the 2 minutes it had before, 6 of 14 reviews run 3 at once on
+2026-11-30 stopped there. Like the overview, it never changes how a review ends: when it fails, the review has no
 `connections.json`.
 
 After the examples step below, while the worktrees still exist, a mutation step adds to `test_gaps.json`

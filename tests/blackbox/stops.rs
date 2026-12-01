@@ -764,3 +764,107 @@ fn a_stop_after_a_restart_in_place_still_stops_the_round_and_its_review_before_t
     );
     assert!(!w.state.join("run.lock").exists());
 }
+
+// A Go module whose PR changes Clamp, so the connections step starts gopls.
+const GO_BASE: &[(&str, &str)] = &[
+    ("go.mod", "module example.com/c\n\ngo 1.21\n"),
+    (
+        "calc/calc.go",
+        "package calc\n\nfunc Clamp(n int) int {\n\treturn n\n}\n",
+    ),
+];
+const GO_HEAD: &[(&str, &str)] = &[
+    ("go.mod", "module example.com/c\n\ngo 1.21\n"),
+    (
+        "calc/calc.go",
+        "package calc\n\nfunc Clamp(n int) int {\n\tif n > 9 {\n\t\treturn 9\n\t}\n\treturn n\n}\n",
+    ),
+];
+
+/// A fake gopls that notes its start in events and its process ID in gopls.pid, and answers nothing,
+/// so the connections step falls back to name search once it exits: when the file release exists.
+fn fake_gopls(w: &Whooper, events: &Path, release: &Path) {
+    w.fake(
+        "gopls",
+        &format!(
+            "echo \"gopls start\" >> '{e}'\necho $$ > '{p}'\nwhile [ ! -e '{r}' ]; do sleep 0.1; done\nsleep 0.5\necho \"gopls end\" >> '{e}'",
+            e = events.display(),
+            p = w.root().join("gopls.pid").display(),
+            r = release.display()
+        ),
+    );
+}
+
+#[test]
+fn the_connections_step_runs_beside_the_agent_and_the_review_waits_for_it_before_teardown() {
+    let w = Whooper::new();
+    let (item, _) = w.pull_request(GO_BASE, GO_HEAD);
+    let (events, done) = (w.root().join("events"), w.root().join("agent-done"));
+    fake_gopls(&w, &events, &done);
+    // The agent waits up to 20 seconds for gopls to start, which it does only beside the agent, then
+    // ends and lets gopls end.
+    w.fake_claude(&format!(
+        "for i in $(seq 200); do grep -q 'gopls start' '{e}' 2>/dev/null && break; sleep 0.1; done; echo \"agent start\" >> '{e}'; echo \"agent end\" >> '{e}'; touch '{d}';",
+        e = events.display(),
+        d = done.display()
+    ));
+    set_script(
+        &w,
+        "teardown",
+        &format!("echo teardown >> '{}'", events.display()),
+    );
+    let out = w.run(&["review", item.to_str().unwrap()]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    // gopls starts once a side, the head's first; each gopls ends before the teardown script runs.
+    let text = fs::read_to_string(&events).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(
+        lines[..4],
+        ["gopls start", "agent start", "agent end", "gopls end"],
+        "{text}"
+    );
+    assert_eq!(lines.last(), Some(&"teardown"), "{text}");
+    assert_eq!(
+        text.matches("gopls start").count(),
+        text.matches("gopls end").count(),
+        "{text}"
+    );
+    let run = only_run(&w);
+    assert!(run.join("connections.json").is_file());
+}
+
+#[test]
+fn a_review_stopped_while_its_connections_step_runs_stops_the_step() {
+    let w = Whooper::new();
+    let (item, _) = w.pull_request(GO_BASE, GO_HEAD);
+    let events = w.root().join("events");
+    // gopls waits for a file that never comes; the agent waits too.
+    fake_gopls(&w, &events, &w.root().join("never"));
+    let agent = w.root().join("agent.pid");
+    w.fake_claude(&format!("echo $$ > '{}'; exec sleep 60;", agent.display()));
+    let mut review = start(
+        &w,
+        &["review", item.to_str().unwrap()],
+        &w.root().join("log"),
+        &[],
+    );
+    let gopls = w.root().join("gopls.pid");
+    wait_for("gopls and the agent to start", || {
+        (gopls.exists() && agent.exists()) || review.try_wait().unwrap().is_some()
+    });
+    unsafe { libc::kill(review.id() as i32, libc::SIGTERM) };
+    let exited = ends(&mut review, 15);
+    let gopls = pid_in(&gopls);
+    let stopped = ends_within(gopls, 5);
+    kill_groups(&[gopls, pid_in(&agent)]);
+    assert_eq!(
+        (exited, stopped),
+        (Some(130), true),
+        "{}",
+        fs::read_to_string(w.root().join("log")).unwrap()
+    );
+}

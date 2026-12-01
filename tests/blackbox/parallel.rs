@@ -57,13 +57,14 @@ fn ends(child: &mut Child, seconds: u64) -> Option<i32> {
 /// list them as review requests in that order, slackdump an ask channel with no posts, and claude
 /// run review, lines of sh, in each review run, which starts in its head worktree and has
 /// WHOOPER_RUN_ID, then answer with findings; a poll run finds no asks. Returns the head. The round
-/// runs parallel reviews at once.
+/// runs parallel reviews at once, whatever the Mac's load.
 fn fake_prs(w: &Whooper, prs: &[i64], parallel: usize, review: &str) -> String {
     let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
     let head = read_json(&item)["head_sha"].as_str().unwrap().to_string();
     w.set_config(
         "timeout_minutes = 45\n",
-        &format!("timeout_minutes = 45\nparallel = {parallel}\n"),
+        // The Mac's own load never holds the round below parallel here: busy_load_per_cpu is far above it.
+        &format!("timeout_minutes = 45\nparallel = {parallel}\nbusy_load_per_cpu = 1000\n"),
     );
     let mut urls = String::new();
     for &number in prs {
@@ -439,4 +440,90 @@ fn reviews_running_at_once_take_turns_at_the_clones_fetches_and_checkouts() {
     assert_eq!(lines(&calls.join("overlaps")), Vec::<String>::new());
     // A fetch, two checkouts, and two removals a review.
     assert_eq!(lines(&calls.join("calls")).len(), 15, "{text}");
+}
+
+/// The counts counted saved, one a review run as it started.
+fn counts(folder: &Path) -> Vec<usize> {
+    lines(&folder.join("counts"))
+        .iter()
+        .map(|c| c.parse().unwrap())
+        .collect()
+}
+
+#[test]
+fn a_round_runs_at_most_2_reviews_at_once_while_the_users_own_request_is_next() {
+    let w = Whooper::new();
+    let agents = w.root().join("agents");
+    let head = fake_prs(&w, &[12, 13, 14, 15], 3, &counted(&agents, 1.5));
+    // GitHub requests only #15; #12, #13, and #14 are the user's own requests on the recheck list.
+    fs::write(
+        w.fakes.join("requested"),
+        "https://github.com/sample-org/plain-repo/pull/15\n",
+    )
+    .unwrap();
+    fs::create_dir_all(w.state.join("rechecks")).unwrap();
+    for n in [12, 13, 14] {
+        let mut item = work_item("sample-org/plain-repo", n, &head);
+        item["source"] = json!("request");
+        fs::write(
+            w.state
+                .join(format!("rechecks/sample-org-plain-repo-{n}.json")),
+            item.to_string(),
+        )
+        .unwrap();
+    }
+    let out = w.run(&["round"]);
+    let text =
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{text}");
+    assert_eq!(
+        started_reviews(&text),
+        [12, 13, 14, 15].map(|n| format!("sample-org/plain-repo#{n}")),
+        "{text}"
+    );
+    // #14 waited for one of the first two to end; the GitHub request then ran beside them.
+    let counts = counts(&agents);
+    assert_eq!(counts.len(), 4, "{text}");
+    assert!(counts[..3].iter().all(|&c| c <= 2), "{counts:?} {text}");
+    assert!(
+        text.contains(
+            "--- sample-org/plain-repo#14 waits until fewer than 2 reviews run: you asked for this review"
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("#15 waits"), "{text}");
+    assert_eq!(
+        outcomes(&w).iter().filter(|(_, o)| o == "reviewed").count(),
+        4,
+        "{text}"
+    );
+}
+
+#[test]
+fn a_round_runs_at_most_2_reviews_at_once_while_the_load_average_is_above_busy_load_per_cpu() {
+    let w = Whooper::new();
+    let agents = w.root().join("agents");
+    fake_prs(&w, &[12, 13, 14], 3, &counted(&agents, 1.0));
+    // A limit of 0 a core: any load holds the round to 2.
+    w.set_config("busy_load_per_cpu = 1000\n", "busy_load_per_cpu = 0\n");
+    let out = w.run(&["round"]);
+    let text =
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{text}");
+    let counts = counts(&agents);
+    assert_eq!(counts.len(), 3, "{text}");
+    assert!(counts.iter().all(|&c| c <= 2), "{counts:?} {text}");
+    assert!(
+        text.contains("--- sample-org/plain-repo#14 waits until fewer than 2 reviews run: the 1-minute load average is "),
+        "{text}"
+    );
+    // A limit that is not a number, 0 or more, is refused.
+    w.set_config("busy_load_per_cpu = 0\n", "busy_load_per_cpu = -1\n");
+    let refused = w.run(&["round"]);
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&refused.stderr)
+            .contains("[review] busy_load_per_cpu takes a number, 0 or more"),
+        "{refused:?}"
+    );
 }
