@@ -17,7 +17,7 @@ use std::time::Duration;
 use regex::Regex;
 use serde_json::{Value, json};
 
-use crate::config::{AGENTS, Whooper, table};
+use crate::config::{Whooper, table};
 use crate::fsx::{self, Exit, Object, Result, read_object, str_of};
 use crate::proc::{self, Ended};
 use crate::status::SKIPPED_BY_USER;
@@ -912,7 +912,7 @@ pub(crate) fn resolve_prompt(whooper: &Whooper, text: &str) -> Result<String> {
 /// its answer's first line.
 fn resolve(whooper: &Whooper, text: &str) -> Result<(Vec<Ref>, Option<String>)> {
     let agent = whooper.agent("review");
-    if !AGENTS.contains(&agent.as_str()) {
+    if crate::agent::Agent::from_name(&agent).is_none() {
         return Err(die(format!(
             "the config's review agent {agent} is not one Whooper runs"
         )));

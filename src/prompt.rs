@@ -8,6 +8,7 @@ use std::path::Path;
 use regex::Regex;
 use serde_json::Value;
 
+use crate::agent::wording;
 use crate::config::{self, Whooper, table};
 use crate::fail;
 use crate::fsx::{self, Result, read_json, read_text};
@@ -55,30 +56,6 @@ pub fn bot_list(bots: &Value, key: &str) -> String {
     } else {
         names.join(", ")
     }
-}
-
-/// How prompts/review.md names an agent's tools, limits, and way of returning the findings, by key.
-/// prompts/ask.md uses skill_tool too.
-pub fn wording(agent: &str) -> BTreeMap<&'static str, String> {
-    let findings = config::root().join("schemas").join("findings.json");
-    let pairs: [(&str, String); 5] = if agent == "devin" {
-        [
-            ("shell", "exec".into()),
-            ("skill_tool", "the skill tool".into()),
-            ("output_limit", "exec shows only the start and end of a long output and saves the rest to a file".into()),
-            ("probe_rule", " Pass `timeout: 280000`, exec's longest, on every probe's exec call, so the probe finishes inside that call: a call that exec moves to the background does not count.".into()),
-            ("answer", format!("Then write the findings to `findings.json` in the run directory, as JSON that fits the JSON Schema in `{}`. A file that does not fit fails the run.", findings.display())),
-        ]
-    } else {
-        [
-            ("shell", "Bash".into()),
-            ("skill_tool", "the Skill tool".into()),
-            ("output_limit", "the transcript keeps only a 2 KB preview of an output over 30,000 characters".into()),
-            ("probe_rule", String::new()),
-            ("answer", "Return the findings as your structured output, in the JSON format this run requires.".into()),
-        ]
-    };
-    pairs.into_iter().collect()
 }
 
 /// The values every prompt takes from the config, with prompts/writing.md filled in from the rest as
@@ -250,18 +227,9 @@ pub fn review_stack(
         )
     };
     let mut values = names(whooper)?;
-    values.insert("shell", wording(agent)["shell"].clone());
-    // A review's Claude has Read but not Grep or Glob, which Claude Code 2.1.314 leaves out unless
-    // --tools names them, so it searches a checkout with grep in its shell.
-    values.insert(
-        "file_tools",
-        if agent == "devin" {
-            "your file-reading and search tools"
-        } else {
-            "Read, and `grep -rn` in Bash"
-        }
-        .into(),
-    );
+    let words = wording(agent);
+    values.insert("shell", words["shell"].clone());
+    values.insert("file_tools", words["file_tools"].clone());
     values.insert("position", (at + 1).to_string());
     values.insert("size", prs.len().to_string());
     values.insert("stack_list", list.join("\n"));
@@ -459,16 +427,9 @@ pub fn ask(
     context: &AskContext,
 ) -> Result<String> {
     let mut values = common(whooper)?;
-    values.insert("skill_tool", wording(agent)["skill_tool"].clone());
-    values.insert(
-        "web_tools",
-        if agent == "devin" {
-            "your web fetch tool"
-        } else {
-            "WebSearch and WebFetch"
-        }
-        .into(),
-    );
+    let words = wording(agent);
+    values.insert("skill_tool", words["skill_tool"].clone());
+    values.insert("web_tools", words["web_tools"].clone());
     Ok(fill(&template("ask")?, &values)? + &ask_facts(run, question, context)?)
 }
 
@@ -1369,7 +1330,7 @@ notes = "notes.md"
     fn the_review_prompt_names_each_agents_tools() {
         let dir = tempfile::tempdir().unwrap();
         let w = whooper(dir.path());
-        for agent in config::AGENTS {
+        for agent in crate::agent::Agent::ALL.map(crate::agent::Agent::name) {
             let text = review(&w, "example-org/example-repo", agent).unwrap();
             assert!(!text.contains("{{"), "{agent}");
             assert!(
@@ -1379,5 +1340,6 @@ notes = "notes.md"
         }
         assert_eq!(wording("devin")["shell"], "exec");
         assert_eq!(wording("claude")["shell"], "Bash");
+        assert_eq!(wording("codex")["shell"], "shell");
     }
 }

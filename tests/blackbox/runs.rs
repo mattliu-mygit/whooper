@@ -553,6 +553,36 @@ fn fetch_and_poll_list_review_requests_and_slack_asks() {
 }
 
 #[test]
+fn a_codex_poll_reads_only_its_prompt_in_the_read_only_sandbox_and_answers_with_its_last_message() {
+    let w = Whooper::new();
+    w.set_config("poll = \"claude\"", "poll = \"codex\"");
+    let ts = format!("{}.000100", jiff::Timestamp::now().as_second());
+    let posts = json!([{"ts": ts, "user": "U1", "text": "<@U0000000000> please look at https://github.com/example-org/example-repo/pull/7"}]);
+    let answer = json!({"asks": [{"ts": ts, "pr_urls": ["https://github.com/example-org/example-repo/pull/7"], "reason": "asked"}], "not_asks": []});
+    fake_github_and_slack(&w, &[pr(7, &[], vec![])], posts, answer.clone());
+    fs::write(w.fakes.join("last-message"), answer.to_string()).unwrap();
+    // The answer is the run's last message, which -o writes to a file.
+    w.fake(
+        "codex",
+        r#"f="${0%/*}"
+printf '%s\n' "$@" > "$f/codex-args"
+prev=
+for arg in "$@"; do [ "$prev" = -o ] && cp "$f/last-message" "$arg"; prev="$arg"; done
+echo '{"type":"thread.started","thread_id":"t"}'"#,
+    );
+    w.ok(&["fetch"]);
+    let path = w.ok(&["poll"]);
+    let items = read_json(std::path::Path::new(path.trim()));
+    assert_eq!(items["items"][0]["pr"], 7);
+    let args = fs::read_to_string(w.fakes.join("codex-args")).unwrap();
+    assert!(
+        args.starts_with("exec\n--json\n--ephemeral\n--skip-git-repo-check\n--sandbox\nread-only\n--ignore-user-config\n--ignore-rules\n-c\napproval_policy=\"never\"\n-c\nweb_search=\"disabled\"\n-o\n"),
+        "{args}"
+    );
+    assert!(args.contains("Reply with only the JSON"), "{args}");
+}
+
+#[test]
 fn a_poll_answer_that_leaves_out_a_post_asking_the_user_fails() {
     let w = Whooper::new();
     let ts = format!("{}.000100", jiff::Timestamp::now().as_second());

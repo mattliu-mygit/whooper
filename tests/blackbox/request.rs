@@ -246,6 +246,33 @@ fn a_description_goes_to_the_review_agent_which_may_only_read_prs_with_gh() {
 }
 
 #[test]
+fn a_description_goes_to_codex_in_its_own_folder_with_the_network_and_none_of_the_users_config() {
+    let w = Whooper::new();
+    four(&w);
+    w.set_config("review = \"claude\"", "review = \"codex\"");
+    let args = w.root().join("codex-args");
+    w.fake(
+        "codex",
+        &format!(
+            "printf '%s\\n' \"$@\" > '{}'\nprev=\nfor arg in \"$@\"; do [ \"$prev\" = -o ] && echo example-org/example-repo#102 > \"$arg\"; prev=\"$arg\"; done",
+            args.display()
+        ),
+    );
+    let out = request(&w, &["the", "CES", "rows", "stack", "by", "alice"]);
+    assert_eq!(out["resolved_by"], "agent");
+    assert_eq!(numbers(&out), [101, 102, 103, 104]);
+    let said = fs::read_to_string(&args).unwrap();
+    assert!(
+        said.starts_with("exec\n--json\n--ephemeral\n--skip-git-repo-check\n--sandbox\nworkspace-write\n--ignore-user-config\n--ignore-rules\n-c\napproval_policy=\"never\"\n-c\nsandbox_workspace_write.network_access=true\n"),
+        "{said}"
+    );
+    assert!(
+        said.contains("Run only gh pr list, gh pr view, and gh search prs"),
+        "{said}"
+    );
+}
+
+#[test]
 fn queue_puts_each_chosen_pr_on_the_recheck_list_with_its_place_in_the_stack() {
     let w = Whooper::new();
     four(&w);

@@ -24,8 +24,9 @@ export function appliesWhen(changes: Settings, nextRound: string | null): string
     parts.push(nextRound ? `The round already set for ${roundTime(nextRound)} still starts then; the new schedule times the rounds after it.` : "The new schedule times the next round whooper-run sets.");
   const review = (changes.review ?? {}) as Record<string, unknown>;
   const { parallel, ...reviewRest } = review;
-  if (changes.poll || changes.jobs || changes.agents || Object.keys(reviewRest).length > 0)
+  if (changes.poll || changes.agents || Object.keys(reviewRest).length > 0)
     parts.push("Each poll and review that starts from now on uses the new settings; one already running keeps the old ones.");
+  if (changes.ai) parts.push("Each review, question, poll, and rewrite that starts from now on runs on the AI you chose; one already running keeps its AI.");
   if (parallel !== undefined) parts.push(`The next round runs up to ${parallel} reviews at once; a round already running keeps its number.`);
   if (changes.ask) parts.push("The next question you ask uses the new time limit.");
   return ["Saved.", ...parts].join(" ");
@@ -34,7 +35,8 @@ export function appliesWhen(changes: Settings, nextRound: string | null): string
 /**
  * The Settings tab at /settings: the settings schemas/settings.json describes, read with the manifest's
  * get-settings action and saved with save-settings, the two Prompting Time's settings form calls, so
- * both edit the same config.toml lines and Prompting Time's check for each agent's CLI follows [jobs].
+ * both edit the same config.toml lines and Prompting Time's check for each AI's CLI follows the AI
+ * settings.
  * Each field shows why its value would be refused as it changes, and Save sends only the changed
  * settings once none is refused. whooper-settings set checks them again and refuses with its reason.
  * After a save, the tab says when the change applies.

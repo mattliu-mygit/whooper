@@ -1,7 +1,7 @@
 //! whooper ask-read: the reads an ask's agent may make beyond the review's record, each of which writes
 //! nothing on GitHub and nothing in the repo's clone but a fetched PR head. An ask's agent may run this
 //! and gh's PR read commands, and no other command, and a review's agent reads the other PRs of its
-//! stack with it (src/agent.rs).
+//! stack with it (src/agent/).
 //!
 //! - `github <endpoint> [flags]` reads any GitHub REST endpoint with the user's gh login, always as a
 //!   GET, so it cannot post, edit, or delete.

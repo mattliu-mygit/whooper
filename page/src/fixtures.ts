@@ -1190,7 +1190,7 @@ export function settings(): Record<string, unknown> {
   return {
     schedule: { interval_minutes: 15, start: "10:00", end: "18:00", days: ["mon", "tue", "wed", "thu", "fri"] },
     poll: { timeout_minutes: 10 },
-    jobs: { review: "claude", poll: "claude" },
+    ai: { use: "Claude Code", advanced: { review: "Same as above", ask: "Same as above", poll: "Same as above", rewrite_places: "Same as above" } },
     agents: {
       claude: { review_model: "opus", poll_model: "sonnet" },
       devin: { review_model: "claude-opus-4-high", poll_model: "claude-sonnet-4" },
@@ -1198,6 +1198,7 @@ export function settings(): Record<string, unknown> {
     review: { timeout_minutes: 60, parallel: 3, skills: ["code-review"] },
     ask: { timeout_minutes: 10 },
     sync: { interval_minutes: 15, skip_closed: true },
+    runs_on: { review: "claude", ask: "claude", poll: "claude", rewrite_places: "claude" },
   };
 }
 

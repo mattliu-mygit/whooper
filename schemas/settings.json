@@ -4,6 +4,27 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
+    "ai": {
+      "title": "AI",
+      "description": "The AI command-line tool Whooper runs for every job. Claude Code needs the claude command, signed in. Devin needs the devin command, signed in. Codex CLI needs OpenAI's codex command, signed in with codex login.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "use": { "title": "AI", "enum": ["Claude Code", "Devin", "Codex CLI"] },
+        "advanced": {
+          "title": "Advanced",
+          "description": "Use a different AI for:",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "review": { "title": "Reviews", "enum": ["Same as above", "Claude Code", "Devin", "Codex CLI"] },
+            "ask": { "title": "Ask", "enum": ["Same as above", "Claude Code", "Devin", "Codex CLI"] },
+            "poll": { "title": "Slack poll", "description": "Reads the ask channel's posts and picks the review asks.", "enum": ["Same as above", "Claude Code", "Devin", "Codex CLI"] },
+            "rewrite_places": { "title": "Rewriting places", "enum": ["Same as above", "Claude Code", "Devin", "Codex CLI"] }
+          }
+        }
+      }
+    },
     "schedule": {
       "title": "Polling",
       "description": "When bin/whooper run polls: a round starts the interval after the last one ended, at or after the start and before the end, on the chosen days.",
@@ -70,25 +91,14 @@
         }
       }
     },
-    "jobs": {
-      "title": "Agents",
-      "description": "The agent each job runs on: claude (Claude Code) or devin (Devin). bin/whooper starts each one itself.",
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "review": { "title": "Review agent", "enum": ["claude", "devin"] },
-        "poll": { "title": "Poll agent", "description": "Reads the ask channel's posts and picks the review asks.", "enum": ["claude", "devin"] },
-        "ask": { "title": "Ask agent", "description": "Answers your questions about a review, with its review model. Left out, the agent that did the review answers. Claude streams its answer as it writes; Devin does not.", "enum": ["claude", "devin"] }
-      }
-    },
     "agents": {
       "title": "Models",
-      "description": "Each agent's models. Model names are the agent's own: Devin's names add the effort level.",
+      "description": "Each AI's models. Model names are the AI's own: Devin's names add the effort level.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "claude": {
-          "title": "Claude",
+          "title": "Claude Code",
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -104,6 +114,16 @@
           "properties": {
             "review_model": { "title": "Review model", "type": "string" },
             "poll_model": { "title": "Poll model", "type": "string" }
+          }
+        },
+        "codex": {
+          "title": "Codex CLI",
+          "description": "Leave out to use the model of Codex's own config, ~/.codex/config.toml. Polls, request lookups, and rewriting places load none of that config, so they use Codex's default model.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "review_model": { "title": "Review model", "description": "Also answers Ask, looks up requests, and rewrites places.", "type": "string" },
+            "poll_model": { "title": "Poll model", "description": "Left out, polls use the review model.", "type": "string" }
           }
         }
       }

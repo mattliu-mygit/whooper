@@ -3,8 +3,8 @@ import schema from "../../schemas/settings.json";
 
 // The Settings tab's fields, drawn from schemas/settings.json, the schema Prompting Time's settings
 // form and whooper-settings read too, by the same settings-form logic Prompting Time's form uses, so
-// the tab, that form, and the prerequisites Prompting Time checks against the settings' [jobs] all
-// read and write the same values. Like Prompting Time's form, the tab sends only the settings it
+// the tab, that form, and the prerequisites Prompting Time checks against the CLI each job runs on
+// (the settings' runs_on) all read and write the same values. Like Prompting Time's form, the tab sends only the settings it
 // changed, nested as the settings nest, and whooper-settings set checks them again and rewrites only
 // those lines of config.toml. What stays here is what Whooper checks beyond the schema.
 

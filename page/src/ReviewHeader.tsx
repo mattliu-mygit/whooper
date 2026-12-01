@@ -6,7 +6,7 @@ import type { Review, StatusReview } from "./protocol";
 import type { ReviewMode } from "./review/OverviewReview";
 import { REVIEW_VIEWS, viewHasData, viewListed, type ReviewViews } from "./review/views";
 import type { PageStore } from "./store";
-import { shortDate, shortSha, sizeWords, startedText, startOf } from "./text";
+import { aiLabel, shortDate, shortSha, sizeWords, startedText, startOf } from "./text";
 
 /** "Review 2 · dc0c0bf · 3:12 PM": the version, the commit it reviewed, and when it ended or started. */
 export function versionLabel(review: StatusReview, number: number): string {
@@ -191,6 +191,10 @@ export function ReviewHeader(props: {
                     {stack().words}
                   </button>
                 )}
+              </Show>
+              {/* The AI that ran the review, from its run.json, once whooper show printed this review. */}
+              <Show when={aiLabel(store.state.review?.run_id === review().run_id ? store.state.review.agent : null)}>
+                {(label) => <span class="w-hint w-review-ai">{label()}</span>}
               </Show>
               <span class="w-spacer" />
               <Show when={running() && !earlier()}>

@@ -28,7 +28,8 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::config::{AGENTS, Whooper};
+use crate::agent::{Agent, Event};
+use crate::config::Whooper;
 use crate::fsx::{Exit, Result};
 use crate::proc::{self, Ended};
 
@@ -44,8 +45,7 @@ const ASKING_AT_MOST: i64 = 24 * 60 * 60;
 
 /// whooper ask <run-id> <question> [--finding <finding-id>] [--quote <text> [--from <where>]]
 /// [--thread <n>] [--json], or whooper ask <run-id> --retry <n> [--json]: answers a question about
-/// a review run with a new run of the agent the config's [jobs] ask names, or else of the agent
-/// that did the review, prints the answer, and saves the conversation's turn as asks/<n>.json in
+/// a review run with a new run of the ask's AI (Whooper::agent_on_review), prints the answer, and saves the conversation's turn as asks/<n>.json in
 /// the run's directory. It writes that record before the agent starts, with status asking and its
 /// own process ID, and rewrites it with status answered and the answer, or failed and why, when the
 /// run ends, so an ask the user leaves still saves its answer. An ask stopped by a signal, or
@@ -59,12 +59,12 @@ const ASKING_AT_MOST: i64 = 24 * 60 * 60;
 /// else a new session's prompt carries that conversation's quote and every question and answer so
 /// far (run_ask). --json prints the saved record instead of the answer. whooper ask <run-id> --stop
 /// <n> [--json] stops ask n while its agent answers (stop_ask). A review a live whooper review still runs gets no ask. A review stopped before it
-/// wrote run.json left failure.txt and recorded no agent, so without [jobs] ask the config's review
-/// agent answers about it. The new run works as a review's does, in a writable checkout of the review's
+/// wrote run.json left failure.txt and recorded no agent, so in a config from before `ai` without
+/// [jobs] ask, the reviews' AI answers about it. The new run works as a review's does, in a writable checkout of the review's
 /// head and merge base that its conversation keeps for its follow-ups (src/ask_workspace.rs), where it
 /// may build, run tests and scripts, and edit; it reads any PR's code with whooper ask-read. It runs
 /// with full access, like the user's own session, so it can also post to GitHub, push, and write to
-/// Slack; only the prompt tells it not to unless the user asks (src/agent.rs). The prompt ends with
+/// Slack; only the prompt tells it not to unless the user asks (src/agent/). The prompt ends with
 /// the checkout's folders and the PR's stack as GitHub has it when the ask starts. A stopped ask runs the repo's teardown script when the agent
 /// ran the setup script with ask-setup.
 /// A run that passes [ask] timeout_minutes is stopped with everything it started, and its record
@@ -168,10 +168,11 @@ pub fn ask(args: &[String]) -> Result<()> {
             )));
         }
     };
-    // [jobs] ask answers every ask, a follow-up or retry too, even in a conversation another agent
-    // started, where it starts a session of its own whose prompt carries the conversation so far.
-    let agent = whooper.ask_agent().unwrap_or(reviewed_by);
-    if !AGENTS.contains(&agent.as_str()) {
+    // The ask's AI (Whooper::agent_on_review) answers every ask, a follow-up or retry too, even in a
+    // conversation another agent started, where it starts a session of its own whose prompt carries
+    // the conversation so far.
+    let agent = whooper.agent_on_review("ask", &reviewed_by);
+    if Agent::from_name(&agent).is_none() {
         return Err(die(format!(
             "{} ran on {agent}, which Whooper cannot run",
             run.display()
@@ -697,7 +698,7 @@ fn run_ask(
     }
     let scratch = scratch(asks, n);
     fs::create_dir_all(&scratch)?;
-    // The agent has full access (src/agent.rs) and uses the user's gh login and git credentials.
+    // The agent has full access (src/agent/) and uses the user's gh login and git credentials.
     // Programs it starts keep their temporary files in the ask's scratch folder, and Go builds in the
     // reviews' Go build cache, which rounds trim.
     let mut env = vec![
@@ -721,9 +722,11 @@ fn run_ask(
         if !first.is_empty() {
             let _ = fsx::write_file(&steps, &first.join("\n"), false);
         }
-        // Claude's transcript streams the answer as it is written; Devin's has it only at the end.
-        let streaming = (agent == "claude").then(|| {
+        // Claude's and Codex's transcripts say what the run does as it goes; Devin's has it only at
+        // the end.
+        let streaming = crate::agent::streams(agent).then(|| {
             Streaming::start(
+                agent,
                 PathBuf::from(format!("{}.transcript.jsonl", prefix.display())),
                 asks.join(format!("{n}.partial.md")),
                 steps.clone(),
@@ -905,13 +908,14 @@ const PARTIAL_EVERY: Duration = Duration::from_millis(200);
 /// How often the ask looks for new lines in the agent's transcript.
 const PARTIAL_LOOK: Duration = Duration::from_millis(50);
 
-/// The answer so far of a Claude run that prints stream-json with partial messages: the text of
-/// the newest assistant message of the run itself, not of a subagent it started. A message that
-/// calls a tool is followed by another, so the text starts again at each new message; the last
-/// message's text is the run's result. The API sends a reply that follows a tool's result all at
-/// once when it ends, rather than as it is written (seen with Claude Code 2.1.314 on 2026-12-01), so
-/// the answer of an ask that reads files shows only at its end; `steps`, one line per tool the run
-/// called, says what it does meanwhile.
+/// The answer so far of a run whose transcript says what it does as it goes (agent::events): the
+/// text of the newest message of the run itself, not of a subagent it started. A message that calls a
+/// tool is followed by another, so the text starts again at each new message; the last message's text
+/// is the run's answer. Claude Code writes a message's text as it comes, but the API sends a reply
+/// that follows a tool's result all at once when it ends, rather than as it is written (seen with
+/// Claude Code 2.1.314 on 2026-12-01), and Codex prints each message only whole, so the answer of an
+/// ask that reads files shows only at its end; `steps`, one line per tool the run called, says what
+/// it does meanwhile.
 #[derive(Default)]
 struct AnswerSoFar {
     text: String,
@@ -921,9 +925,9 @@ struct AnswerSoFar {
 }
 
 impl AnswerSoFar {
-    /// Takes in bytes the transcript gained, and says whether the text changed. roots are the review's
-    /// record and the ask's workspace, which the steps name files in by their paths there.
-    fn take(&mut self, bytes: &[u8], roots: &[PathBuf]) -> bool {
+    /// Takes in bytes agent's transcript gained, and says whether the text changed. roots are the
+    /// review's record and the ask's workspace, which the steps name files in by their paths there.
+    fn take(&mut self, agent: &str, bytes: &[u8], roots: &[PathBuf]) -> bool {
         self.rest.extend_from_slice(bytes);
         let Some(end) = self.rest.iter().rposition(|&b| b == b'\n') else {
             return false;
@@ -935,37 +939,15 @@ impl AnswerSoFar {
             let Ok(line) = serde_json::from_str::<Value>(line) else {
                 continue;
             };
-            if !line["parent_tool_use_id"].is_null() {
-                continue;
-            }
-            // With partial messages, Claude Code prints each content block of a message as its own
-            // assistant line once the block ends, and a tool call's input only there in full.
-            if line["type"] == "assistant" {
-                for call in line["message"]["content"].as_array().into_iter().flatten() {
-                    if call["type"] == "tool_use" {
-                        self.steps.push(step(
-                            call["name"].as_str().unwrap_or_default(),
-                            &call["input"],
-                            roots,
-                        ));
+            for event in crate::agent::events(agent, &line) {
+                match event {
+                    Event::Message => {
+                        self.text.clear();
+                        started = true;
                     }
+                    Event::Text(text) => self.text.push_str(&text),
+                    Event::Tool { name, input } => self.steps.push(step(&name, &input, roots)),
                 }
-                continue;
-            }
-            if line["type"] != "stream_event" {
-                continue;
-            }
-            let event = &line["event"];
-            match event["type"].as_str() {
-                Some("message_start") => {
-                    self.text.clear();
-                    started = true;
-                }
-                Some("content_block_delta") if event["delta"]["type"] == "text_delta" => {
-                    self.text
-                        .push_str(event["delta"]["text"].as_str().unwrap_or_default());
-                }
-                _ => {}
             }
         }
         started || self.text.len() != before
@@ -1031,6 +1013,7 @@ impl Streaming {
     /// the steps name files in by their paths there (AnswerSoFar::take); first are steps Whooper took
     /// before the agent's, which the list starts with.
     pub(crate) fn start(
+        agent: &str,
         transcript: PathBuf,
         partial: PathBuf,
         steps: PathBuf,
@@ -1040,6 +1023,7 @@ impl Streaming {
         use std::io::{Read, Seek, SeekFrom};
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stopping = stop.clone();
+        let agent = agent.to_string();
         let thread = std::thread::spawn(move || {
             let mut answer = AnswerSoFar {
                 steps: first,
@@ -1057,7 +1041,7 @@ impl Streaming {
                         && file.read_to_end(&mut bytes).is_ok()
                     {
                         read += bytes.len() as u64;
-                        answer.take(&bytes, &roots);
+                        answer.take(&agent, &bytes, &roots);
                     }
                 }
                 let due = last_look || last.elapsed() >= PARTIAL_EVERY;
@@ -1133,9 +1117,9 @@ mod tests {
         let first = start() + &delta("Let me read ") + &delta("the diff.");
         // Half a line waits for the rest of it.
         let (a, b) = first.split_at(first.len() - 7);
-        assert!(answer.take(a.as_bytes(), run()));
+        assert!(answer.take("claude", a.as_bytes(), run()));
         assert_eq!(answer.text, "Let me read ");
-        assert!(answer.take(b.as_bytes(), run()));
+        assert!(answer.take("claude", b.as_bytes(), run()));
         assert_eq!(answer.text, "Let me read the diff.");
         // A subagent's text, a tool's input, and other lines change nothing.
         let other = json!({"type": "stream_event", "parent_tool_use_id": "t1",
@@ -1148,14 +1132,46 @@ mod tests {
                          "delta": {"type": "input_json_delta", "partial_json": "{"}}})
             .to_string()
             + "\n{\"type\": \"assistant\"}\nnot json\n";
-        assert!(!answer.take(other.as_bytes(), run()));
+        assert!(!answer.take("claude", other.as_bytes(), run()));
         assert_eq!(answer.text, "Let me read the diff.");
         // A new message starts the text again.
         assert!(answer.take(
+            "claude",
             (start() + &delta("It hides **a** change.")).as_bytes(),
             run()
         ));
         assert_eq!(answer.text, "It hides **a** change.");
+    }
+
+    #[test]
+    fn a_codex_runs_answer_so_far_is_its_newest_message_and_its_steps_its_commands_searches_and_edits()
+     {
+        let mut answer = AnswerSoFar::default();
+        let events = include_str!("../tests/fixtures/codex-events.jsonl");
+        let roots = [PathBuf::from(
+            "/home/sam/.local/state/whooper/runs/20310727T010246Z-12",
+        )];
+        assert!(answer.take("codex", events.as_bytes(), &roots));
+        assert!(
+            answer
+                .text
+                .starts_with("No. In PR `example-org/example-repo#12`")
+        );
+        let steps: Vec<String> = answer
+            .steps
+            .iter()
+            .map(|s| s.chars().take(40).collect())
+            .collect();
+        assert_eq!(
+            steps,
+            [
+                "Running ls -la /home/sam/.local/state/wh",
+                "Running find /home/sam/.local/state/whoo",
+                "Running find /home/sam/.claude/skills -m",
+                "Searching the web for latest Python rele",
+                "Writing /home/sam/work/notes.txt",
+            ]
+        );
     }
 
     #[test]
@@ -1181,7 +1197,7 @@ mod tests {
             + &call(Value::Null, "Write", json!({"file_path": "/state/runs/r1/asks/1.tmp/x.go"}))
             + &call(Value::Null, "Bash", json!({"command": "x".repeat(STEP_CHARS + 5)}));
         // The steps don't change the answer so far.
-        assert!(!answer.take(lines.as_bytes(), run()));
+        assert!(!answer.take("claude", lines.as_bytes(), run()));
         assert_eq!(
             answer.steps,
             [

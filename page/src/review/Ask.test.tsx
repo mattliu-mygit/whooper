@@ -2,7 +2,7 @@ import { fireEvent as dom, screen, waitFor, within } from "@testing-library/dom"
 import { flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SLOW_MS } from "../feedback";
-import { NAME_RUN } from "../fixtures";
+import { NAME_RUN, reviewRecords } from "../fixtures";
 import type { Ask } from "../protocol";
 import { ASK_WIDTH, askWidth } from "./askWidth";
 import { enabled, fireEvent, follows, openReview, press, SLOW, walkthrough } from "../test/review";
@@ -161,6 +161,17 @@ describe("selecting text in a review", () => {
     await walkthrough();
     fireEvent.click(await screen.findByRole("button", { name: "Ask · PR · A" }, SLOW));
     expect(panel()).toHaveTextContent("Other conversations · 2");
+  }, 30_000);
+
+  it("labels the review and each ask with the AI that ran it", async () => {
+    const record = reviewRecords().find((r) => r.run_id === RUN)!;
+    const earlier: Ask = { id: 1, thread: 1, question: "Is the pattern right?", finding: null, quote: null, from: null, answer: "It allows a--b.", agent: "devin" };
+    openReview(RUN, { run: { repo: record.repo, pr: record.pr, head_sha: record.head_sha ?? undefined, agent: "codex" }, asks: [earlier] });
+    await walkthrough();
+    expect(await screen.findByText("AI: Codex CLI", {}, SLOW)).toHaveClass("w-review-ai");
+    fireEvent.click(screen.getByRole("button", { name: "Ask · PR · A" }));
+    fireEvent.click(within(panel()!).getByRole("button", { name: /Is the pattern right\?/ }));
+    expect(within(panel()!).getByText("AI: Devin")).toBeInTheDocument();
   }, 30_000);
 
   it("comments on selected prose in the review's message, quoting it", async () => {

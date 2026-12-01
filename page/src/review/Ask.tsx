@@ -5,7 +5,7 @@ import { readPatch, showsLine } from "../patch";
 import { askStatus, VETTED, type Ask, type Review } from "../protocol";
 import { createSameMemo } from "../same";
 import { askThreads, type PageStore } from "../store";
-import { answerMarkdown, TITLE } from "../text";
+import { aiLabel, answerMarkdown, TITLE } from "../text";
 import { ASK_WIDTH, askWidth, fitAskWidth, type AskWidth } from "./askWidth";
 import { EDIT_DRAFT } from "../DraftThread";
 import { placeCommentBox } from "./commentBox";
@@ -468,6 +468,7 @@ function AskItem(props: { store: PageStore; ask: Ask; quote: string | null; from
   return (
     <div class="ask-answer">
       <p class="ask-question">{props.ask.question}</p>
+      <Show when={aiLabel(props.ask.agent)}>{(label) => <p class="w-hint ask-ai">{label()}</p>}</Show>
       <Switch>
         {/* Until the retried ask's record says it asks again, which then shows its steps and Stop. */}
         <Match when={retry.pending() && (status() !== "asking" || props.ask.started_at === retried)}>

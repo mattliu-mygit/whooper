@@ -1,7 +1,7 @@
 # Whooper
 
 Whooper finds the pull requests one GitHub user is expected to review or re-check, and reviews
-them with coding-agent runs; the config picks the agent, Claude Code or Devin. It reads the user's review requests on GitHub and review asks in one
+them with coding-agent runs; one setting picks the AI, Claude Code, Devin, or Codex CLI. It reads the user's review requests on GitHub and review asks in one
 Slack channel, reviews each PR in a sandboxed run, and keeps the findings and a draft review for the user. It posts nothing to
 GitHub on its own: `bin/whooper submit` posts one review built from the findings the user picked, and
 an ask's agent, which has full access, posts or pushes only when the user asks it to in the conversation.
@@ -10,8 +10,8 @@ an ask's agent, which has full access, posts or pushes only when the user asks i
 ## Set it up
 
 Whooper needs `gh` logged in, [slackdump](https://github.com/rusq/slackdump) logged in to the
-Slack workspace (`slackdump workspace new <name>`, through a browser), the CLI of each agent the
-config's `[jobs]` names logged in (`devin auth login`; `claude`), `git`, and `docker`. Whooper is one
+Slack workspace (`slackdump workspace new <name>`, through a browser), the CLI of each AI the
+config uses signed in ([Choosing the AI](#choosing-the-ai)), `git`, and `docker`. Whooper is one
 program, `bin/whooper`, with a subcommand for each command, such as `bin/whooper status`; a release
 archive ships it built for both Mac processors. In a checkout, build it with
 `cargo build --release && install target/release/whooper bin/.whooper.new && mv bin/.whooper.new bin/whooper`
@@ -29,11 +29,9 @@ name search. A package's TypeScript 7, which has no JavaScript API, gets name se
 
 1. Copy `examples/config.example.toml` to `~/.config/whooper/config.toml` and fill it in. Everything
    that identifies you, your company, or your repos lives there: your GitHub login and name, the
-   GitHub orgs, the Slack workspace and channels, the bots on both sides, the agent each job runs
-   on and each agent's models, the skills a review loads, and one table per repo. `[jobs]` must name
-   an agent for each of `review` and `poll`: without one, Whooper's commands refuse to
-   run and name the job. `[jobs] ask` is optional and names the agent that answers every question
-   asked about a review ([Ask about a review](#ask-about-a-review)).
+   GitHub orgs, the Slack workspace and channels, the bots on both sides, the AI the jobs run
+   on and each AI's models, the skills a review loads, and one table per repo
+   ([Choosing the AI](#choosing-the-ai)).
 2. For each repo, optionally copy `examples/setup.example.sh`, `teardown.example.sh`, and
    `repo-notes.example.md` next to the config and name them in the repo's table. Setup prepares
    what a review needs beyond the two checkouts, such as dependencies or a database; teardown
@@ -52,6 +50,34 @@ save time ([Caches](#caches)). The checkout holds no private data.
 
 `skills/` holds public versions of the two review skills a review run loads. A run loads skills
 from `~/.claude/skills`, so copy them there or point the config at your own.
+
+## Choosing the AI
+
+`ai` at the top of the config picks the AI every job runs on: `"claude"` (Claude Code), `"devin"`
+(Devin), or `"codex"` (Codex CLI, OpenAI's `codex`). Left out, every job runs on Claude Code. In
+Prompting Time it is the **AI** setting. Each needs its command installed and signed in:
+
+- Claude Code: `claude`, signed in once with `claude` and `/login`.
+- Devin: `devin`, signed in with `devin auth login`.
+- Codex CLI: `codex`, signed in with `codex login`. It needs no model setting: it uses the model in
+  `~/.codex/config.toml`, unless `[agents.codex] review_model` names one.
+
+To run one job on another AI, name it in `[jobs]`: `review`, `ask` (answers your questions about a
+review), `poll` (reads the Slack ask channel), or `rewrite_places`. The settings form shows these
+under **Advanced**, each "Same as above" until you pick one. A config from before `ai` keeps
+working as it did: its `[jobs] review` is the AI above, asks run on the review's AI unless
+`[jobs] ask` names one, and rewriting places runs on the ask's AI.
+
+What differs between them:
+
+- Claude Code and Codex CLI show what an ask does as it goes; Devin shows its answer once done.
+  Claude Code shows an answer word by word, Codex message by message.
+- Codex has no rules that allow or block one command by name, so its sandbox limits each job
+  instead. A review may write in its checkouts, the run folder, and Whooper's clone, and use the
+  network, with no GitHub login; git commands that write in the PR's checkout, such as `git add`,
+  fail there. Polls and rewriting places can only read files: rewriting places can't run `gh` or
+  `whooper ask-read`, only read the review's record and search the web. Asks have full access, as on
+  the other AIs.
 
 ## Run it
 
@@ -174,7 +200,7 @@ tests run side by side instead of one file after another; a new file there needs
 
 `bin/whooper settings get` prints the settings `schemas/settings.json` describes as JSON, with
 Whooper's defaults for what the config leaves out. They are the ones a settings form may edit:
-`[schedule]`, `[poll] timeout_minutes`, `[jobs]`, each agent's models, `[review]`
+the AI each job runs on, `[schedule]`, `[poll] timeout_minutes`, each AI's models, `[review]`
 `timeout_minutes`, `parallel`, and `skills`, `[ask] timeout_minutes`, `[sync]`, and `[github]`
 `team_requests` and `teams` ([What counts as work](#what-counts-as-work)).
 `bin/whooper settings set '{"schedule": {"interval_minutes": 30}}'` saves part of them. It checks
@@ -564,15 +590,15 @@ once removes each review ([Act on several reviews](#act-on-several-reviews)).
 `bin/whooper ask <run-id> '<question>' [--finding <finding-id>] [--quote <text> [--from <where>]]
 [--thread <n>] [--json]` answers a question about a review run, such as "Why is it bad to have invisible characters?", or "Why did this review fail?" about one
 that did not finish, and prints the answer. The page's Ask panel runs it with the text you
-selected and where it sits, such as a draft comment's file and line. A new run of the agent
-`[jobs] ask` names answers, with the review's skills, since Whooper ends each review's session.
-Without `[jobs] ask`, the agent that did the review answers. A review whooper-review stopped before
-it wrote `run.json`, such as when the fetch failed or the skills could not be hashed, recorded no
-agent, so without `[jobs] ask` the agent `[jobs] review` names answers about it; an empty or
-unreadable `run.json` counts as none. `[jobs] ask` answers follow-ups and retries too, even in a
-conversation another agent started, where it starts a session of its own whose prompt carries the
-conversation; each ask's record names the agent that answered it. Set `ask = "claude"` to have
-answers stream while reviews run on Devin. Its
+selected and where it sits, such as a draft comment's file and line. A new run of the ask's AI
+answers ([Choosing the AI](#choosing-the-ai)), with the review's skills, since Whooper ends each
+review's session. In a config from before `ai` without `[jobs] ask`, the AI that did the review
+answers, and a review whooper-review stopped before it wrote `run.json`, such as when the fetch
+failed or the skills could not be hashed, recorded no AI, so the reviews' AI answers about it; an
+empty or unreadable `run.json` counts as none. The ask's AI answers follow-ups and retries too, even
+in a conversation another AI started, where it starts a session of its own whose prompt carries the
+conversation; each ask's record names the AI that answered it, which the Ask panel shows as
+"AI: Devin". Its
 prompt, `prompts/ask.md` filled in, names the question, the finding, and the path of each file of
 the review's record the run directory has: first `failure.txt`, the reason whooper-review gave when
 it stopped the review, then `log.md`, `findings.json`, `overview.json`, `overview.invalid.json`,
@@ -583,7 +609,7 @@ whose `findings.json` is missing or holds no findings Whooper can read, such as 
 also names the review agent's `stderr.log` and `stdout.log`, which may say why, and
 `findings.invalid.json`, the findings that did not fit the schema.
 
-The run works as in a normal Claude Code or Devin session at the PR's head, with full access
+The run works as in a normal Claude Code, Devin, or Codex session at the PR's head, with full access
 ([Approvals](#approvals)): it may build, run the tests, write a test, break a line to see whether a
 test fails, and run scripts, and its answer says each command it ran and the result. Before it starts, whooper ask gives the conversation a workspace:
 the PR's head and merge base as git worktrees of the repo's clone in
@@ -624,9 +650,9 @@ conversation ask `n` started. `--json` prints the saved record instead of the an
 panel runs it this way.
 
 A conversation's asks run in one agent session. The first ask starts it with the whole prompt, and
-the workspace's `ask.json` saves its ID, read from Claude's `init` line or Devin's exported
-transcript. A follow-up, or a retry, resumes it, `claude -p --resume <id>` or `devin -p --resume
-<id>`, in the same workspace, with a short prompt: the question, the finding when `--finding` names
+the workspace's `ask.json` saves its ID, read from Claude's `init` line, Devin's exported
+transcript, or Codex's `thread.started` event. A follow-up, or a retry, resumes it, `claude -p
+--resume <id>`, `devin -p --resume <id>`, or `codex exec resume <id>`, in the same workspace, with a short prompt: the question, the finding when `--finding` names
 one, and the review's record files that changed since the session's last ask started, such as
 `drafts.json` after you edited a draft. The agent keeps the files it read and the skills it loaded,
 so it answers without reading them again. A file named as changed is not enough for drafts: a
@@ -688,7 +714,9 @@ while the ask runs, and the page shows them above the answer so far, the same wa
 the file when the ask ends, except when the user stopped it, which keeps the steps with the answer so
 far until a retry. A Devin ask writes its answer to a file at the end, so it shows "Asking…" until
 the answer comes, as before; Devin's CLI prints no stream it could read in print mode once the run
-calls a tool. `[jobs] ask = "claude"` streams the answers about Devin's reviews too.
+calls a tool. A Codex ask shows its steps as it goes, and its answer so far message by message,
+since Codex prints each message only once it is whole. `[jobs] ask = "claude"` streams the answers
+about Devin's reviews too.
 
 `bin/whooper ask <run-id> --retry <n> [--json]` asks an interrupted, stopped, or failed ask again in place: it
 rewrites `asks/<n>.json` as `asking`, with the same number, thread, question, quote, and finding,
@@ -723,7 +751,7 @@ drift once either adds a field such as tags.", which a reader new to the code ca
 `bin/whooper rewrite-places <run-id>` rewrites such a review's places as today's reviews write them,
 without running the review again: a title that says what's at stake, then what the code is for, what
 the PR changes, what could go wrong with one example, and what to check (`prompts/places.md`, which
-`prompts/review.md` includes too). The agent `[jobs] ask` names, or else the review's, runs with an
+`prompts/review.md` includes too). The AI for rewriting places ([Choosing the AI](#choosing-the-ai)) runs with an
 ask's read-only tools and permissions on `prompts/rewrite-places.md`, the review's places, and its
 record (`places.patch`, `diff.patch`, `findings.json`, `log.md`, `overview.json`, `github.json`,
 `test_gaps.json`), and answers with each place's new words as JSON. It took about 40 seconds for a
@@ -743,9 +771,9 @@ The rewrite's record is `places-rewrite.json` in the run's folder: `queued`, `re
 `pid`, then `rewritten` with how many places it rewrote, each it did not as `problems`, and its `line`;
 `failed` with `error`; or `stopped`. Each has `agent`, `started_at`, and `ended_at`. whooper show
 prints it as `places_rewrite`, `interrupted` once the process a queued or rewriting record names is
-gone, and while a Claude agent works, `steps`, from `places-rewrite.steps.txt`, one line per tool call
+gone, and while a Claude or Codex agent works, `steps`, from `places-rewrite.steps.txt`, one line per tool call
 as for an ask. The prompt, transcript, and error output are `places-rewrite.prompt.md`,
-`.transcript.jsonl` (Claude) or `.transcript.json` (Devin), and `.stderr.log`.
+`.transcript.jsonl` (Claude, Codex) or `.transcript.json` (Devin), and `.stderr.log`.
 
 `bin/whooper rewrite-places --item <run-id> ...` rewrites several, each in a whooper rewrite-places of
 its own, as many at once as `[review] parallel` lets reviews run, the rest queued, and prints one
@@ -829,7 +857,7 @@ until the next day.
 and prints them as JSON. It reads GitHub with your gh login and posts nothing. Text can hold PR URLs,
 such as `https://github.com/wandb/core/pull/123`, `owner/repo#123`, and `#123`, which means the PR of
 the first repo the config's `[repos]` names. Text with none of those, such as `the CES rows stack by
-andrew`, goes to the review agent (`[jobs] review`, with its `review_model`, as Ask runs it), in a run
+andrew`, goes to the reviews' AI (with its `review_model`, as Ask runs it), in a run
 that may use only `gh pr list`, `gh pr view`, and `gh search prs`, which read GitHub with your login,
 and that answers with `owner/repo#number` lines, or `none:` and why, which fails the command with
 those words. That run's prompt, answer, and transcript stay in `<state>/requests/<time>/`, and it
@@ -1072,7 +1100,7 @@ Whooper's page acts on the reviews you select this way, with one call for all of
 
 Prompting Time reads `prompting-time-plugin.json`, which fits `schemas/prompting-time-plugin.json`:
 Whooper's name and version, the command it starts (`bin/whooper run`), the programs it checks for
-first (`gh`, slackdump, and the CLI of each agent the settings' `[jobs]` name), the page,
+first (`gh`, slackdump, and the CLI of each AI a job runs on, which `settings get` prints as `runs_on`), the page,
 the settings schema (`schemas/settings.json`), the groups whooper-status's status format 2 puts
 its items in and the actions their rows offer ([See reviews](#see-reviews)), and the commands it runs
 as actions. An action with `confirm: true` waits for the user's yes in Prompting Time; only `submit`
@@ -1156,7 +1184,7 @@ again, and Back to the list, like any list, shows them; each review opens with t
 describes, drawn with the settings-form logic `@prompting-time/ui` exports for Prompting Time's own
 form, read with the `get-settings` action and saved with `save-settings`, the same two Prompting
 Time's settings form runs, so both edit the same lines of `config.toml` and Prompting
-Time's check for each agent's CLI follows the saved `[jobs]`. Each field says why its value would be
+Time's check for each AI's CLI follows the saved AI settings. Each field says why its value would be
 refused as you type: what the schema says, start and end as 24-hour times with the end after the
 start, at least one day, and a value for a setting the config has, since whooper-settings can't take
 one out. Save sends only the changed settings, shows whooper-settings' reason when it refuses them,
@@ -1605,8 +1633,8 @@ line it starts on. Test files (`.test.` or `.spec.` names, `__tests__` and `__mo
 declaration files do not count. Without a `package.json`, a runner, its installed dependencies, or `node`,
 when the runner writes no report, or at the time limit, that package's files are not measured, and
 `limits` says why; `measured` is false only when nothing was. The facts at the end of the prompt name the file. The run may change it, so
-the copy from before the run replaces it once the run ends. Then the agent that `[jobs] review` names runs from the head worktree
-through its launcher, `src/agent.rs`. The run follows `prompts/review.md`, filled in from
+the copy from before the run replaces it once the run ends. Then the reviews' AI runs from the head worktree
+through its adapter in `src/agent/` (`claude.rs`, `devin.rs`, or `codex.rs`). The run follows `prompts/review.md`, filled in from
 the config with that agent's tool names and saved as `prompt.md` in the run directory. Like the
 Slack poll's, an ask's, and a request's prompts, it includes `prompts/writing.md`, the rules for
 the text a person reads: lead with the point, name who does what, and explain each term where it
@@ -1734,18 +1762,26 @@ whooper-show prints that log's path as `failure_log`, and the review screen show
 repo the config lists but the cache has no clone of fails the review once its run directory exists,
 so the failure shows in whooper-status.
 
-Whooper's claude review run (`src/agent.rs`) runs `claude -p`, which returns the findings as structured output and writes
+Whooper's claude review run (`src/agent/claude.rs`) runs `claude -p`, which returns the findings as structured output and writes
 `log.md` and `overview.json` in the run directory, which `--add-dir` opens to its file edits, as it
 opens the merge base's worktree (the run starts in the head's), and
 reports the run's cost in dollars, capped by `[agents.claude] budget_usd` when the config sets one.
-Whooper's devin review run (`src/agent.rs`) runs `devin -p` in `dangerous` permission mode, so no tool call waits for an
+Whooper's devin review run (`src/agent/devin.rs`) runs `devin -p` in `dangerous` permission mode, so no tool call waits for an
 approval; the run writes `findings.json` and `overview.json` itself, and the cost line is in ACUs,
 Devin's billing unit. Its config for the run, saved as `devin-config.json`, is your
 `~/.config/devin/config.json` plus Whooper's hook and deny rules for every Slack tool, which hold in
 that mode. When the run ends, the launcher deletes its Devin session with `devin rm`, so runs don't
 fill Devin Desktop's session list; `transcript.json` keeps the conversation. An ask's session stays
-until its conversation ends ([Ask about a review](#ask-about-a-review)). Whooper's devin poll run (`src/agent.rs`)
+until its conversation ends ([Ask about a review](#ask-about-a-review)). Whooper's devin poll run (`src/agent/devin.rs`)
 does the same for each poll.
+Whooper's codex review run (`src/agent/codex.rs`) runs `codex exec --json` in Codex's
+`workspace-write` sandbox with the network on and no approvals asked for: shell commands may write
+in the head worktree, the run directory, the merge base's worktree, the asks' read-only checkouts,
+the Go build cache, and the clone's `.git`, where `ask-read pr` fetches, and read anything. The
+sandbox keeps the head worktree's git folder read-only, so `git add` or `git stash` there fails. The
+run writes `findings.json` and `overview.json` itself; `transcript.jsonl` holds Codex's events, and
+the cost line counts tokens. MCP servers of `~/.codex/config.toml` whose names hold "slack" are
+turned off for the run, and the run is not saved as a Codex session (`--ephemeral`).
 
 The run gets `GH_TOKEN=disabled`, so `gh` and git's `gh` credential helper fail. The one exception
 is `ask-read`, a script first on the run's PATH that runs `whooper ask-read` without that value, so
@@ -1954,7 +1990,7 @@ the recheck list while the commands above write to it.
   find, as `queries/pr.graphql` returns it, which says whether GitHub has merged or closed it. A PR
   whose lookup failed is left out, with a line on whooper-fetch's error output, and stays listed.
 - `poll/<time>.json`: a poll's work items. `poll/<time>.prompt.md`, `.answer.json`, and
-  `.transcript.jsonl` (Claude) or `.transcript.json` (Devin) are its run.
+  `.transcript.jsonl` (Claude, Codex) or `.transcript.json` (Devin) are its run.
 - `poll/cursor`: the Unix time the next poll reads Slack from, which is the last successful poll's
   start time. Without it a poll reads the last 24 hours.
 - `prs/<owner>-<repo>-<pr>/<head>.<kind>.json`: a record of work on one head:

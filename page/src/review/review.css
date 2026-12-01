@@ -2118,6 +2118,10 @@ body.ask-resizing {
   white-space: pre-wrap;
 }
 
+.ask-ai {
+  margin: 0;
+}
+
 .ask-answer {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

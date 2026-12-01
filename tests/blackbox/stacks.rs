@@ -463,8 +463,7 @@ fn read_the_stack(agent: &str, head_13: &str) -> String {
 }
 
 #[test]
-fn a_review_in_a_stack_reads_its_other_prs_with_ask_read_on_either_agent_and_its_prompt_lists_them()
-{
+fn a_review_in_a_stack_reads_its_other_prs_with_ask_read_on_any_ai_and_its_prompt_lists_them() {
     let w = Whooper::new();
     let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
     let origin = w.root().join("origin");
@@ -602,4 +601,76 @@ echo '{{"session_id": "s", "steps": []}}' > "$export""#,
         "{prompt}"
     );
     assert!(prompt.contains("Run each as its own exec call"), "{prompt}");
+
+    // Codex: the same script on its PATH, in the workspace-write sandbox with the network on, which
+    // may write in the run directory, the merge base's worktree, the checkouts, the Go build cache, and
+    // the clone's .git, where ask-read fetches; GH_TOKEN stays in its shell's environment.
+    w.set_config("review = \"devin\"", "review = \"codex\"");
+    w.fake(
+        "codex",
+        &format!(
+            r#"f="${{0%/*}}"
+printf '%s\n' "$@" > "$f/codex-args"
+{}
+cp "$f/findings.json" "$WHOOPER_RUN/findings.json"
+echo '{{"type":"thread.started","thread_id":"t"}}'
+echo '{{"type":"turn.completed","usage":{{"input_tokens":10,"output_tokens":2}}}}'"#,
+            read_the_stack("codex", &head_13)
+        ),
+    );
+    let out = w.run(&["review", item.to_str().unwrap()]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("whooper-review: 10 input and 2 output tokens in 0 minutes, 0 commands"),
+        "{stderr}"
+    );
+    checked_out("codex");
+    let run = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+    let args: Vec<String> = fs::read_to_string(w.fakes.join("codex-args"))
+        .unwrap()
+        .lines()
+        .map(String::from)
+        .collect();
+    let added: Vec<&str> = args
+        .windows(2)
+        .filter(|pair| pair[0] == "--add-dir")
+        .map(|pair| pair[1].as_str())
+        .collect();
+    let cache = w.root().join("cache/whooper");
+    assert_eq!(added.len(), 5, "{args:?}");
+    assert_eq!(added[0], run.to_str().unwrap());
+    assert!(added[1].ends_with("/base"), "{args:?}");
+    assert_eq!(added[2], trees.to_str().unwrap());
+    assert_eq!(added[3], cache.join("go-build").to_str().unwrap());
+    assert_eq!(
+        fs::canonicalize(added[4]).unwrap(),
+        fs::canonicalize(cache.join("repos/sample-org-plain-repo/.git")).unwrap()
+    );
+    for (i, arg) in [
+        "exec",
+        "--json",
+        "--ephemeral",
+        "--sandbox",
+        "workspace-write",
+        "-c",
+        "approval_policy=\"never\"",
+        "-c",
+        "sandbox_workspace_write.network_access=true",
+        "-c",
+        "shell_environment_policy.ignore_default_excludes=true",
+    ]
+    .iter()
+    .enumerate()
+    {
+        assert_eq!(args[i], *arg, "{args:?}");
+    }
+    let prompt = fs::read_to_string(run.join("prompt.md")).unwrap();
+    let text = fs::read_to_string(w.fakes.join("codex-args")).unwrap();
+    assert!(text.ends_with(&format!("\n--\n{prompt}\n")), "{text}");
+    assert!(
+        prompt.contains("Run each as its own shell call"),
+        "{prompt}"
+    );
+    assert!(prompt.contains("Then write the findings to `findings.json` in the run directory"));
 }

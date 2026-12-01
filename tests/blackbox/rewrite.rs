@@ -211,6 +211,39 @@ fn a_rewrite_saves_each_places_new_words_on_its_old_lines_and_keeps_the_old_plac
 }
 
 #[test]
+fn a_codex_rewrite_reads_in_the_read_only_sandbox_and_answers_with_its_last_message() {
+    let r = Rewrite::new();
+    r.w.set_config("[jobs]\n", "[jobs]\nrewrite_places = \"codex\"\n");
+    r.w.set_config(
+        "[agents.devin]",
+        "[agents.codex]\nreview_model = \"review-model-codex\"\n\n[agents.devin]",
+    );
+    fs::write(
+        r.w.fakes.join("last-message"),
+        json!({"places": [words("p1"), words("p2"), words("p3")]}).to_string(),
+    )
+    .unwrap();
+    r.w.fake(
+        "codex",
+        r#"f="${0%/*}"
+printf '%s\n' "$@" > "$f/codex-args"
+prev=
+for arg in "$@"; do [ "$prev" = -o ] && cp "$f/last-message" "$arg"; prev="$arg"; done
+echo '{"type":"thread.started","thread_id":"t"}'"#,
+    );
+    let printed = r.w.ok(&["rewrite-places", RUN_ID]);
+    assert_eq!(printed.trim(), "Rewrote 3 places in plain words.");
+    assert_eq!(r.places()[0]["title"], "p1 breaks for users");
+    assert_eq!(r.record()["agent"], "codex");
+    let args = fs::read_to_string(r.w.fakes.join("codex-args")).unwrap();
+    assert!(
+        args.starts_with("exec\n--json\n-m\nreview-model-codex\n--ephemeral\n--skip-git-repo-check\n--sandbox\nread-only\n--ignore-user-config\n--ignore-rules\n-c\napproval_policy=\"never\"\n-c\nweb_search=\"live\"\n-o\n"),
+        "{args}"
+    );
+    assert!(args.contains("gh and ask-read can't run in it"), "{args}");
+}
+
+#[test]
 fn a_place_whose_new_words_break_a_rule_keeps_its_old_words_and_says_why() {
     let r = Rewrite::new();
     let mut no_check = words("p1");

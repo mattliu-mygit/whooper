@@ -9,16 +9,15 @@ use jiff::civil::{Date, DateTime, Time};
 use serde_json::{Map, Value, json};
 use toml_edit::{DocumentMut, Item};
 
+use crate::agent::Agent;
 use crate::fail;
-use crate::fsx::{self, Object, Result, joined};
+use crate::fsx::{self, Object, Result};
 
-/// The jobs Whooper runs, each on the agent the config's [jobs] names for it.
-pub const JOBS: [&str; 2] = ["review", "poll"];
-/// The jobs [jobs] may name an agent for, and runs on another agent without: whooper ask answers on
-/// the agent that did the review unless [jobs] ask names one.
-pub const OPTIONAL_JOBS: [&str; 1] = ["ask"];
-/// The agents with a launcher for every job, in src/agent.rs.
-pub const AGENTS: [&str; 2] = ["claude", "devin"];
+/// The jobs the config's [jobs] may run on an AI of their own, instead of the one `ai` names for every
+/// job (Whooper::agent). A request's resolution runs on the reviews' AI.
+pub const JOBS: [&str; 4] = ["review", "ask", "poll", "rewrite_places"];
+/// What the settings form shows for a job that [jobs] leaves to `ai`.
+const SAME_AI: &str = "Same as above";
 pub const DAYS: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 /// whooper-poll's time limit when the config's [poll] leaves out timeout_minutes.
 pub const POLL_TIMEOUT_MINUTES: i64 = 10;
@@ -220,8 +219,16 @@ fn whole(value: Option<&Value>) -> Option<i64> {
     value.filter(|v| v.is_i64()).and_then(Value::as_i64)
 }
 
-/// Fails unless config's [jobs] names an agent with a launcher for each of JOBS, and for each of
-/// OPTIONAL_JOBS it names, and each of [poll],
+/// The text a config value shows as in a message: a string in quotes, anything else as JSON.
+fn shown(value: &Value) -> String {
+    match value {
+        Value::String(s) => format!("'{s}'"),
+        other => other.to_string(),
+    }
+}
+
+/// Fails unless the config's `ai`, when it has one, and each AI its [jobs] names for one of JOBS, is
+/// one Whooper runs, and each of [poll],
 /// [review], and [ask] timeout_minutes is a time limit its command can use, [review] parallel a
 /// whole number from 1 to MAX_REVIEW_PARALLEL, [review] busy_load_per_cpu a number, 0 or more,
 /// [review] go_cache a folder's path, [review] go_cache_gb a number above 0, and [sync] and
@@ -229,32 +236,24 @@ fn whole(value: Option<&Value>) -> Option<i64> {
 /// as the summary job Whooper no longer runs, are ignored. A whole-number setting typed as a float,
 /// such as 45.0, is refused: the page sends whole numbers, so only a hand edit writes one.
 pub fn check(values: &Object) -> Result<Limits> {
-    let jobs = table(values, "jobs");
-    let missing: Vec<&str> = JOBS
-        .iter()
-        .copied()
-        .filter(|job| !jobs.contains_key(*job))
-        .collect();
-    if !missing.is_empty() {
+    let runs = |value: &Value| value.as_str().and_then(Agent::from_name).is_some();
+    if let Some(ai) = values.get("ai").filter(|ai| !runs(ai)) {
         fail!(
-            "whooper: [jobs] names no agent for {}; each of review and poll names the agent it runs on; see {}",
-            joined(&missing, "or"),
+            "whooper: ai names {}, which Whooper cannot run; it takes {}; see {}",
+            shown(ai),
+            crate::agent::names(),
             config_path().display()
         );
     }
-    for job in JOBS
-        .into_iter()
-        .chain(OPTIONAL_JOBS)
-        .filter(|job| jobs.contains_key(*job))
-    {
-        let agent = &jobs[job];
-        if !agent.as_str().is_some_and(|a| AGENTS.contains(&a)) {
-            let shown = match agent {
-                Value::String(s) => format!("'{s}'"),
-                other => other.to_string(),
-            };
-            let name = agent.as_str().unwrap_or("?");
-            fail!("whooper: [jobs] {job} names {shown}, which has no agents/{name}/{job}");
+    let jobs = table(values, "jobs");
+    for job in JOBS {
+        if let Some(agent) = jobs.get(job).filter(|agent| !runs(agent)) {
+            fail!(
+                "whooper: [jobs] {job} names {}, which Whooper cannot run; it takes {}; see {}",
+                shown(agent),
+                crate::agent::names(),
+                config_path().display()
+            );
         }
     }
     let poll = match table(values, "poll").get("timeout_minutes") {
@@ -518,6 +517,137 @@ pub fn next_round(schedule: &Schedule, earliest: DateTime) -> DateTime {
     unreachable!("a schedule names at least one day")
 }
 
+/// The AI every job runs on unless [jobs] names another for it: the config's `ai`, else, for a config
+/// from before `ai`, the one [jobs] review names, else Claude Code.
+fn ai(values: &Object) -> String {
+    values
+        .get("ai")
+        .and_then(Value::as_str)
+        .or_else(|| table(values, "jobs").get("review").and_then(Value::as_str))
+        .unwrap_or("claude")
+        .to_string()
+}
+
+/// The AI job runs on (Whooper::agent and Whooper::agent_on_review), where reviewed_by is the AI of the
+/// review an ask or a rewrite of places is of.
+fn job_agent(values: &Object, job: &str, reviewed_by: Option<&str>) -> String {
+    let jobs = table(values, "jobs");
+    let named = |job: &str| jobs.get(job).and_then(Value::as_str);
+    if let Some(agent) = named(job) {
+        return agent.to_string();
+    }
+    let before_ai = match job {
+        _ if values.contains_key("ai") => None,
+        "ask" => reviewed_by,
+        "rewrite_places" => named("ask").or(reviewed_by),
+        _ => None,
+    };
+    before_ai.map_or_else(|| ai(values), str::to_string)
+}
+
+/// The settings form's AI choices for values: `use`, the AI every job runs on, and under advanced each
+/// of JOBS's own AI, or "Same as above". A job [jobs] leaves out that a config from before `ai` runs
+/// on another AI, as a rewrite of places runs on [jobs] ask's, shows that AI.
+fn ai_settings(values: &Object) -> Value {
+    let label = |name: &str| Agent::from_name(name).map_or(name.to_string(), |a| a.label().into());
+    let every = ai(values);
+    let advanced: Map<String, Value> = JOBS
+        .iter()
+        .map(|&job| {
+            let agent = job_agent(values, job, None);
+            let named = table(values, "jobs").contains_key(job);
+            let shown = if named || agent != every {
+                label(&agent)
+            } else {
+                SAME_AI.into()
+            };
+            (job.to_string(), json!(shown))
+        })
+        .collect();
+    json!({"use": label(&every), "advanced": advanced})
+}
+
+/// Saves the settings form's AI choices, change, in config.toml's own words: `use` as `ai`, and each
+/// job's choice under advanced as [jobs] <job>, or no [jobs] <job> for "Same as above". A choice the
+/// form already showed for the config as it was, before (ai_settings), changes nothing, so saving
+/// back what settings get printed rewrites no line. The first save of `ai` in a config from before it
+/// also writes each job the form showed on an AI of its own, so each job keeps the AI the form showed.
+fn save_ai(document: &mut DocumentMut, before: &Object, change: &Object) {
+    let shown = ai_settings(before);
+    let name = |label: &Value| {
+        label
+            .as_str()
+            .and_then(Agent::from_label)
+            .map(|a| json!(a.name()))
+    };
+    let advanced: Map<String, Value> = change
+        .get("advanced")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter(|(job, label)| shown["advanced"][job.as_str()] != **label)
+        .map(|(job, label)| (job.clone(), label.clone()))
+        .collect();
+    let mut jobs = Map::new();
+    if let Some(every) = change
+        .get("use")
+        .filter(|label| **label != shown["use"])
+        .and_then(name)
+    {
+        if !before.contains_key("ai") {
+            for job in JOBS {
+                let label = &shown["advanced"][job];
+                if !advanced.contains_key(job)
+                    && !table(before, "jobs").contains_key(job)
+                    && label != SAME_AI
+                {
+                    jobs.extend(name(label).map(|n| (job.to_string(), n)));
+                }
+            }
+        }
+        let new = !document.contains_key("ai");
+        merge(
+            document.as_table_mut(),
+            json!({"ai": every}).as_object().unwrap(),
+        );
+        // A new ai line goes first, above the comments of the file's first table, with a blank line
+        // between.
+        let first = document
+            .iter_mut()
+            .filter_map(|(_, item)| item.as_table_mut())
+            .filter_map(|table| Some((table.position()?, table)))
+            .min_by_key(|(at, _)| *at)
+            .map(|(_, table)| table);
+        if let Some(table) = first.filter(|_| new) {
+            let prefix = table
+                .decor()
+                .prefix()
+                .and_then(|p| p.as_str())
+                .unwrap_or("");
+            let prefix = format!("\n{prefix}");
+            table.decor_mut().set_prefix(prefix);
+        }
+    }
+    for (job, label) in &advanced {
+        match name(label) {
+            Some(agent) => {
+                jobs.insert(job.clone(), agent);
+            }
+            None => {
+                if let Some(table) = document.get_mut("jobs").and_then(Item::as_table_mut) {
+                    table.remove(job);
+                }
+            }
+        }
+    }
+    if !jobs.is_empty() {
+        merge(
+            document.as_table_mut(),
+            json!({ "jobs": jobs }).as_object().unwrap(),
+        );
+    }
+}
+
 /// The settings a settings form may edit, as a JSON Schema.
 pub fn settings_schema() -> Result<Value> {
     let path = root().join("schemas").join("settings.json");
@@ -525,7 +655,8 @@ pub fn settings_schema() -> Result<Value> {
 }
 
 /// The config's values for the settings in the schema, with Whooper's defaults for what it leaves
-/// out. A setting with neither is left out.
+/// out, and the AI choices as the form shows them (ai_settings). A setting with neither is left out.
+/// runs_on, which is no setting, gives the CLI each of JOBS runs on.
 pub fn read_settings(values: &Object) -> Result<Value> {
     let mut all = values.clone();
     let mut with = |key: &str, defaults: Object| {
@@ -583,7 +714,16 @@ pub fn read_settings(values: &Object) -> Result<Value> {
         }
         Value::Object(out)
     }
-    Ok(pick(&Value::Object(all), &settings_schema()?))
+    let mut settings = pick(&Value::Object(all), &settings_schema()?);
+    settings["ai"] = ai_settings(values);
+    // Not a setting: the CLI each job runs on, which decides which CLIs Prompting Time checks are
+    // installed (the manifest's prerequisites' only_when).
+    settings["runs_on"] = JOBS
+        .iter()
+        .map(|&job| (job.to_string(), json!(job_agent(values, job, None))))
+        .collect::<Map<String, Value>>()
+        .into();
+    Ok(settings)
 }
 
 /// Saves values, part of the settings in the schema such as {"schedule": {"interval_minutes": 30}},
@@ -592,8 +732,15 @@ pub fn read_settings(values: &Object) -> Result<Value> {
 /// and the config as it would be saved passes the checks Whooper runs when it starts. Prompting
 /// Time's settings form and a terminal can each save at the same moment, so each save reads and
 /// rewrites the file under its folder's lock. A config that links into a dotfiles folder stays a link.
+/// The AI choices are saved in config.toml's own words (save_ai).
 pub fn write_settings(values: &Value) -> Result<()> {
     let schema = settings_schema()?;
+    // runs_on is no setting (read_settings), so a save of what settings get printed passes over it.
+    let mut values = values.clone();
+    if let Some(all) = values.as_object_mut() {
+        all.remove("runs_on");
+    }
+    let values = &values;
     if let Err(e) = crate::schema::check(values, &schema, "settings") {
         fail!("whooper-settings: {e}");
     }
@@ -602,16 +749,22 @@ pub fn write_settings(values: &Value) -> Result<()> {
         fail!("whooper-settings: no config at {}", path.display());
     }
     let _lock = fsx::folder_lock(path.parent().unwrap_or(Path::new(".")))?;
-    let mut document: DocumentMut = fs::read_to_string(&path)?.parse().map_err(|e| {
+    let before = fs::read_to_string(&path)?;
+    let mut document: DocumentMut = before.parse().map_err(|e| {
         fsx::Exit::new(
             1,
             format!("whooper-settings: {} is not TOML: {e}", path.display()),
         )
     })?;
-    merge(
-        document.as_table_mut(),
-        values.as_object().expect("the schema takes an object"),
-    );
+    let mut values = values
+        .as_object()
+        .expect("the schema takes an object")
+        .clone();
+    let ai = values.remove("ai");
+    merge(document.as_table_mut(), &values);
+    if let Some(Value::Object(ai)) = ai {
+        save_ai(&mut document, &parse(&before, &path)?, &ai);
+    }
     let text = document.to_string();
     let merged = parse(&text, &path)?;
     read_schedule(&merged)?;
@@ -731,22 +884,17 @@ impl Whooper {
         required(&self.values, section, key).map(str::to_string)
     }
 
-    /// The agent the config's [jobs] ask names, which answers every ask, or None when the agent that
-    /// did the review answers.
-    pub fn ask_agent(&self) -> Option<String> {
-        table(&self.values, "jobs")
-            .get("ask")
-            .and_then(Value::as_str)
-            .map(str::to_string)
+    /// The AI job runs on, review or poll: the one [jobs] names for it, else `ai`'s (ai).
+    pub fn agent(&self, job: &str) -> String {
+        job_agent(&self.values, job, None)
     }
 
-    /// The agent the config's [jobs] names for job, review or poll; check made sure it has one.
-    pub fn agent(&self, job: &str) -> String {
-        table(&self.values, "jobs")
-            .get(job)
-            .and_then(Value::as_str)
-            .unwrap_or("claude")
-            .to_string()
+    /// The AI an ask or a rewrite of places (job, ask or rewrite_places) of a review reviewed_by did
+    /// runs on: the one [jobs] names for it, else the config's `ai`. A config from before `ai` keeps
+    /// what Whooper did then: an ask runs on the review's AI, and a rewrite of places on the one [jobs]
+    /// ask names, else the review's.
+    pub fn agent_on_review(&self, job: &str, reviewed_by: &str) -> String {
+        job_agent(&self.values, job, Some(reviewed_by))
     }
 
     /// One of an agent's settings, such as [agents.claude] review_model, as text, or None.
@@ -932,14 +1080,102 @@ mod tests {
     }
 
     #[test]
-    fn each_job_offers_the_agents_whooper_can_run_it_on() {
-        let jobs = &settings_schema().unwrap()["properties"]["jobs"]["properties"];
-        for job in JOBS.into_iter().chain(OPTIONAL_JOBS) {
-            assert_eq!(jobs[job]["enum"], json!(AGENTS), "{job}");
+    fn the_form_offers_every_ai_for_all_jobs_and_for_each_job_same_as_above_too() {
+        let ai = &settings_schema().unwrap()["properties"]["ai"]["properties"];
+        let labels: Vec<&str> = Agent::ALL.map(Agent::label).to_vec();
+        assert_eq!(ai["use"]["enum"], json!(labels));
+        let advanced = ai["advanced"]["properties"].as_object().unwrap();
+        assert_eq!(advanced.keys().collect::<Vec<_>>(), JOBS);
+        for job in JOBS {
+            let mut offered = vec![SAME_AI];
+            offered.extend(&labels);
+            assert_eq!(advanced[job]["enum"], json!(offered), "{job}");
         }
+    }
+
+    /// The AI each of JOBS runs on for config, for a review Devin did.
+    fn runs_on(config: Value) -> Vec<String> {
+        let config = values(config);
+        JOBS.map(|job| job_agent(&config, job, Some("devin")))
+            .to_vec()
+    }
+
+    #[test]
+    fn each_job_runs_on_its_own_ai_else_on_ai_else_where_a_config_from_before_ai_ran_it() {
+        // review, ask, poll, rewrite_places
+        for (config, want) in [
+            (json!({}), ["claude", "devin", "claude", "devin"]),
+            (json!({"ai": "codex"}), ["codex", "codex", "codex", "codex"]),
+            (
+                json!({"ai": "codex", "jobs": {"ask": "claude", "poll": "devin"}}),
+                ["codex", "claude", "devin", "codex"],
+            ),
+            (
+                json!({"ai": "claude", "jobs": {"rewrite_places": "codex"}}),
+                ["claude", "claude", "claude", "codex"],
+            ),
+            // A config from before ai: an ask runs on the review's AI, unless [jobs] ask names one, and
+            // a rewrite of places on [jobs] ask's, else the review's, as they did.
+            (
+                json!({"jobs": {"review": "devin", "poll": "devin", "ask": "claude", "summary": "devin"}}),
+                ["devin", "claude", "devin", "claude"],
+            ),
+            (
+                json!({"jobs": {"review": "claude", "poll": "claude"}}),
+                ["claude", "devin", "claude", "devin"],
+            ),
+        ] {
+            assert_eq!(runs_on(config.clone()), want, "{config}");
+        }
+        // With no review to go by, as for settings get, an ask runs on the reviews' AI.
+        let before_ai = values(json!({"jobs": {"review": "devin", "poll": "claude"}}));
+        assert_eq!(job_agent(&before_ai, "ask", None), "devin");
+        assert_eq!(job_agent(&before_ai, "rewrite_places", None), "devin");
+    }
+
+    #[test]
+    fn the_form_shows_the_ai_each_job_runs_on_and_same_as_above_for_a_job_that_follows_ai() {
         assert_eq!(
-            jobs.as_object().unwrap().len(),
-            JOBS.len() + OPTIONAL_JOBS.len()
+            ai_settings(&values(json!({}))),
+            json!({"use": "Claude Code", "advanced": {"review": SAME_AI, "ask": SAME_AI, "poll": SAME_AI, "rewrite_places": SAME_AI}})
+        );
+        assert_eq!(
+            ai_settings(&values(json!({"ai": "codex", "jobs": {"ask": "codex"}}))),
+            json!({"use": "Codex CLI", "advanced": {"review": SAME_AI, "ask": "Codex CLI", "poll": SAME_AI, "rewrite_places": SAME_AI}})
+        );
+        // A config from before ai: the reviews' AI is the one above, and a rewrite of places shows the
+        // AI [jobs] ask names, which it runs on.
+        assert_eq!(
+            ai_settings(&values(
+                json!({"jobs": {"review": "devin", "poll": "devin", "ask": "claude"}})
+            )),
+            json!({"use": "Devin", "advanced": {"review": "Devin", "ask": "Claude Code", "poll": "Devin", "rewrite_places": "Claude Code"}})
+        );
+    }
+
+    #[test]
+    fn ai_and_each_jobs_ai_must_be_one_whooper_runs() {
+        let base = || json!({"review": {"timeout_minutes": 45}});
+        assert!(check(&values(base())).is_ok());
+        let with = |key: &str, value: Value| {
+            let mut v = values(base());
+            v.insert(key.into(), value);
+            check(&v).map(|_| ()).map_err(|e| e.message)
+        };
+        assert!(with("ai", json!("codex")).is_ok());
+        assert!(with("jobs", json!({"rewrite_places": "codex", "summary": "gpt"})).is_ok());
+        let see = format!("; see {}", config_path().display());
+        assert_eq!(
+            with("ai", json!("gpt")).unwrap_err(),
+            format!(
+                "whooper: ai names 'gpt', which Whooper cannot run; it takes claude, devin, or codex{see}"
+            )
+        );
+        assert_eq!(
+            with("jobs", json!({"rewrite_places": 3})).unwrap_err(),
+            format!(
+                "whooper: [jobs] rewrite_places names 3, which Whooper cannot run; it takes claude, devin, or codex{see}"
+            )
         );
     }
 

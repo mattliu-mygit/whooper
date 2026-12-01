@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::config::{AGENTS, Whooper};
+use crate::config::Whooper;
 use crate::fsx::{self, Exit, Result};
 use crate::proc::{self, Ended};
 
@@ -322,8 +322,8 @@ fn check_ready(whooper: &Whooper, run: &Path, run_id: &str) -> Result<(String, V
         )));
     }
     let reviewed_by = fsx::str_of(&ran, "agent").unwrap_or("null").to_string();
-    let agent = whooper.ask_agent().unwrap_or(reviewed_by);
-    if !AGENTS.contains(&agent.as_str()) {
+    let agent = whooper.agent_on_review("rewrite_places", &reviewed_by);
+    if crate::agent::Agent::from_name(&agent).is_none() {
         return Err(die(format!(
             "{} ran on {agent}, which Whooper cannot run",
             run.display()
@@ -375,10 +375,11 @@ fn rewrite(
     )?;
     let work = tempfile::tempdir()?;
     let answer = work.path().join("answer.md");
-    // Claude's transcript names each tool the agent calls as it calls it; Devin's has them only at
-    // the end.
-    let streaming = (agent == "claude").then(|| {
+    // Claude's and Codex's transcripts name each tool the agent calls as it calls it; Devin's has
+    // them only at the end.
+    let streaming = crate::agent::streams(agent).then(|| {
         crate::ask::Streaming::start(
+            agent,
             PathBuf::from(format!("{}.transcript.jsonl", prefix.display())),
             work.path().join("partial.md"),
             run.join(format!("{PREFIX}.steps.txt")),
