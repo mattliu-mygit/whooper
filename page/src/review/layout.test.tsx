@@ -311,7 +311,7 @@ describe("the walkthrough's sections", () => {
       "What this PR does",
       expect.stringMatching(/^Places to look/),
       expect.stringMatching(/^Calls before and after/),
-      "What Whooper checked and didn't",
+      expect.stringMatching(/^What Whooper checked and didn't/),
     ]);
     for (const section of sections) {
       const title = getComputedStyle(section.querySelector("h3")!);

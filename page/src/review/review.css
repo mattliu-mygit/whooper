@@ -407,6 +407,31 @@
   border-block-start: var(--s-divider-width) var(--s-divider-style) var(--s-divider-color);
 }
 
+/* A section folded behind its title, such as What Whooper checked and didn't: the title is the button,
+   with an arrow before it and what the section holds after it. Folding doesn't animate. */
+.walk-fold {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--s-space-8);
+  inline-size: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--s-text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.walk-fold svg {
+  flex: none;
+  align-self: center;
+  inline-size: var(--s-space-12);
+  block-size: var(--s-space-12);
+  color: var(--s-text-secondary);
+}
+
 .walk-section h4 {
   margin: 0 0 var(--s-space-4);
   font-size: var(--s-size-sm);
@@ -863,6 +888,10 @@
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr));
   gap: var(--s-space-16);
+}
+
+.walk-checks[hidden] {
+  display: none;
 }
 
 .walk-checks > div,

@@ -177,13 +177,53 @@ describe("a review's walkthrough", () => {
     expect(within(layer).getByRole("button", { expanded: false })).toHaveTextContent("1 file · skip");
   }, 30_000);
 
-  it("lists what Whooper checked and didn't, then the files that usually change with these", async () => {
+  it("folds what Whooper checked and didn't behind its title, which says how many, and shows the files that usually change with these", async () => {
     renderReview();
     await walkthrough();
-    expect(screen.getByRole("heading", { name: "What Whooper checked and didn't" })).toBeInTheDocument();
-    expect(screen.getByText("Ran the client tests at head and base")).toBeInTheDocument();
-    expect(screen.getByText("Didn't run the upload integration suite")).toBeInTheDocument();
+    const section = screen.getByRole("region", { name: "What Whooper checked and didn't" });
+    const fold = within(section).getByRole("button", { name: "What Whooper checked and didn't Checked 1 thing · 1 not checked" });
+    expect(screen.getByRole("heading", { name: "What Whooper checked and didn't Checked 1 thing · 1 not checked" })).toContainElement(fold);
+    expect(fold).toHaveAttribute("aria-expanded", "false");
+    const list = document.getElementById(fold.getAttribute("aria-controls")!)!;
+    expect(list).toContainElement(screen.getByText("Ran the client tests at head and base"));
+    // jsdom hides a hidden element even under a display rule; npm run check:webkit checks the folded list takes no room.
+    expect(list).not.toBeVisible();
+    // The files that usually change with these stay out of the fold: that view's summary shows where its question comes up.
     expect(screen.getByLabelText("Files that usually change with these")).toHaveTextContent("src/server.rs changed with client.rs in 80% of 10 commits");
+    expect(screen.getByLabelText("Files that usually change with these")).toBeVisible();
+
+    fireEvent.click(fold);
+    expect(fold).toHaveAttribute("aria-expanded", "true");
+    expect(list).toBeVisible();
+    expect(screen.getByText("Ran the client tests at head and base")).toBeVisible();
+    expect(screen.getByText("Didn't run the upload integration suite")).toBeVisible();
+    fireEvent.click(fold);
+    expect(fold).toHaveAttribute("aria-expanded", "false");
+    expect(list).not.toBeVisible();
+
+    // A native button, so Enter and Space open and fold it; npm run check:webkit presses them in WebKit.
+    expect(fold.tagName).toBe("BUTTON");
+    expect(fold).toHaveAttribute("type", "button");
+    fold.focus();
+    expect(fold).toHaveFocus();
+  }, 30_000);
+
+  it("keeps what Whooper checked and didn't open or folded for every review while the page stays loaded", async () => {
+    const host = renderReview();
+    await walkthrough();
+    const fold = () => screen.getByRole("button", { name: /^What Whooper checked and didn't/ });
+    fireEvent.click(fold());
+    expect(fold()).toHaveAttribute("aria-expanded", "true");
+    host.open(`/reviews/${NAME_RUN}`);
+    await waitFor(() => expect(fold()).toHaveTextContent(/Checked \d+ things? · \d+ not checked$/), SLOW);
+    await waitFor(() => expect(screen.getByRole("region", { name: "Verdict" })).not.toHaveTextContent("Review 1 · 2252c0f"), SLOW);
+    expect(fold()).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText(/^go test -race \.\/internal\/projects -run/)).toBeVisible();
+    fireEvent.click(fold());
+    host.open(`/reviews/${RUN}`);
+    await waitFor(() => expect(screen.getByRole("region", { name: "Verdict" })).toHaveTextContent("Review 1 · 2252c0f"), SLOW);
+    expect(fold()).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByText("Ran the client tests at head and base")).not.toBeVisible();
   }, 30_000);
 
   it("shows Whooper's draft comment under its line with its actions, saying whether it is included", async () => {

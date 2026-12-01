@@ -56,7 +56,7 @@ describe("changes no test would catch", () => {
 
     const found = block()!;
     expect(follows(place(), found)).toBe(true);
-    expect(follows(found, screen.getByRole("heading", { name: "What Whooper checked and didn't" }))).toBe(true);
+    expect(follows(found, screen.getByRole("heading", { name: /^What Whooper checked and didn't/ }))).toBe(true);
     expect(found).toHaveTextContent("Tests ran 2 of 15 changed lines, and no test ran 4. The run counted the other 9 as neither, such as comments.");
     expect(found).toHaveTextContent("Outside the places to look, no test ran 2 changed lines:");
     expect(within(found).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["internal/projects/create.go 14", "internal/projects/name.go 10"]);

@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show, snapshot, untrack } from "solid-js";
-import { Button, CheckIcon, ChevronsLeftIcon, ChevronsRightIcon, CloseIcon, Diff, IconButton, parsePatchFiles, type DiffLineAnnotation, type DiffMark, type FileDiffMetadata, type LineRange } from "@prompting-time/ui";
+import { Button, CheckIcon, ChevronDownIcon, ChevronRightIcon, ChevronsLeftIcon, ChevronsRightIcon, CloseIcon, Diff, IconButton, parsePatchFiles, type DiffLineAnnotation, type DiffMark, type FileDiffMetadata, type LineRange } from "@prompting-time/ui";
 import type { JSX } from "@solidjs/web";
 import type { LineRange as CodeRange, Finding, Overview, Review } from "../protocol";
 import { draftFindings, type PageStore } from "../store";
@@ -229,7 +229,7 @@ export function Walkthrough(props: Props) {
   const review = () => props.store.state.review as Review & { overview: Overview };
   const runId = untrack(() => review().run_id);
   const memory = props.memory;
-  const { readLayers, decided, navCollapsed, setNavCollapsed } = memory;
+  const { readLayers, decided, navCollapsed, setNavCollapsed, checksOpen, setChecksOpen } = memory;
   // Too narrow for the navigator beside a readable column, as when the Ask panel opens in a small
   // window, the navigator folds to its rail; the fold the user chose stays as it was.
   const fit = createNarrowFold(NARROW_WALKTHROUGH_REM);
@@ -669,8 +669,23 @@ export function Walkthrough(props: Props) {
               )}
             </Show>
             <section class="walk-section walk-prose" data-part="checked" aria-labelledby={`checked-${runId}`}>
-              <h3 id={`checked-${runId}`}>What {TITLE} checked and didn't</h3>
-              <div class="walk-checks">
+              {/* Folded until the user opens it; open or folded, it stays so for every review until the page reloads. */}
+              <h3>
+                <button
+                  type="button"
+                  class="walk-fold"
+                  aria-expanded={checksOpen() ? "true" : "false"}
+                  aria-controls={`checked-list-${runId}`}
+                  onClick={() => setChecksOpen(!checksOpen())}
+                >
+                  {checksOpen() ? <ChevronDownIcon /> : <ChevronRightIcon />}
+                  <span id={`checked-${runId}`}>What {TITLE} checked and didn't</span>{" "}
+                  <span class="walk-count">
+                    Checked {plural(overview().checked.length, "thing")} · {overview().not_checked.length} not checked
+                  </span>
+                </button>
+              </h3>
+              <div class="walk-checks" id={`checked-list-${runId}`} hidden={!checksOpen()}>
                 <div>
                   <h4>Checked</h4>
                   <ul><For each={overview().checked}>{(item) => <li><CheckIcon /><span><Inline text={item} /></span></li>}</For></ul>
