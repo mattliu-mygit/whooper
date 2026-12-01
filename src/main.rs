@@ -121,6 +121,9 @@ enum Command {
     },
     /// Runs rounds on the config's [schedule] until stopped.
     Run,
+    /// Restarts whooper run in place with bin/whooper as it is now, as after an update; the round it
+    /// runs and the round's reviews go on.
+    Restart,
     /// Reads whether each listed review's PR is open, merged, or closed, and whether it has new
     /// commits, and skips the reviews of merged PRs. Reads GitHub; posts nothing.
     Sync,
@@ -310,6 +313,7 @@ fn run(cli: Cli) -> Result<()> {
                 Command::Resume => {
                     let _ = std::fs::remove_file(state.join("paused"));
                 }
+                Command::Restart => round::restart(&state)?,
                 _ => unreachable!(),
             }
         }

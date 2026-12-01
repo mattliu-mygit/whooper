@@ -71,18 +71,41 @@ it. To run it in the background with a log:
 bin/whooper run >> ~/.local/state/whooper/run.log 2>&1 &
 ```
 
-Four commands work from a terminal and from Prompting Time, which runs them and watches the state
+Five commands work from a terminal and from Prompting Time, which runs them and watches the state
 directory for changes:
 
 ```sh
 bin/whooper round          # runs a round now, even while paused
 bin/whooper pause          # whooper-run skips each round it comes to, and logs that it did
 bin/whooper resume         # ends the pause
+bin/whooper restart        # restarts whooper-run in place with bin/whooper as it is now; running reviews go on
 bin/whooper status  # what runs, whether Whooper is paused, the next and last rounds, each of the last 15 days' rounds by result, and the reviews
 ```
 
 A pause lasts until whooper-resume ends it or whooper-run starts again: whooper-run deletes the
 pause when it starts, so when Prompting Time opens and starts whooper-run, Whooper runs.
+
+### Update Whooper without stopping reviews
+
+A stop of whooper-run, including Prompting Time's Stop and the stop when Prompting Time quits or
+installs a new copy, ends the round and its reviews ([Stop it](#stop-it)). Prompting Time sends each of
+these whooper-run the same TERM, so whooper-run cannot tell a restart from a Stop. To update without
+losing the reviews running now:
+
+1. Swap the program in whole, as [Set it up](#set-it-up) builds it: `cargo build --release && install
+   target/release/whooper bin/.whooper.new && mv bin/.whooper.new bin/whooper`. Each round and review
+   starts `bin/whooper` anew, so new reviews already run the new program; the running ones keep the
+   program they started with.
+2. Run `bin/whooper restart`, or Restart in Prompting Time. whooper-run replaces its own program with
+   the new `bin/whooper run` and keeps its process ID, so Prompting Time sees no stop, and a pause stays.
+   The round it runs is its child in a session of its own, so the round and its reviews go on, and the
+   restarted whooper-run waits for that round as it waits for one it starts: Stop still stops them, and
+   the round records each review's outcome. `restart` fails when no whooper-run runs, and when
+   whooper-run does not take the request within 5 seconds, as a whooper-run from before `restart`
+   existed does not; stop and start that one in Prompting Time once while no review runs (`bin/whooper
+   status` lists what runs).
+
+A change to `page/` alone needs neither step: `npm run build` in `page/` rebuilds `page/dist`, which Prompting Time serves and whooper-run never reads.
 
 Only one round runs at a time: whooper-round holds the lock `<state>/round.lock`, and another
 whooper-round prints "a round is already running" and exits 1. whooper-status makes no network
@@ -1211,7 +1234,8 @@ passed `--approve-anyway`.
 ## Stop it
 
 Stop whooper-run with Ctrl-C, or with `kill $(cat ~/.local/state/whooper/run.lock/pid)` when a
-shell started it in the background; either way the round it is running stops too, with every
+shell started it in the background (to update it without stopping reviews, see [Update Whooper
+without stopping reviews](#update-whooper-without-stopping-reviews)); either way the round it is running stops too, with every
 review the round runs, all at once, and a round or review that the stop catches starting never starts. Each command stops what
 it started with a TERM, and sends SIGKILL to whatever of it is left 4 seconds later, such as a run
 that ignores TERM or a cleanup that hangs, with everything that started, so a stop of whooper-run

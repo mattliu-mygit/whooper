@@ -16,7 +16,10 @@
 //! exists it skips each round it comes to and adds it to the history as skipped; a pause does not
 //! survive a restart. Every [sync] interval_minutes it also syncs, during waits and rounds alike,
 //! whatever the hours and a pause. Only one copy runs at a time, holding <state>/run.lock. A stop ends the round it
-//! runs, with the round's reviews, and waits for it to end.
+//! runs, with the round's reviews, and waits for it to end. whooper restart asks it to restart in place
+//! with bin/whooper as it is now, as after an update: it replaces its program (exec) and keeps its
+//! process ID, so Prompting Time sees no stop, and the round it runs goes on with its reviews while the
+//! new program waits for it, as it waits for a round it starts, a stop included.
 //!
 //! Fetch, poll, each review, and each round run as processes of their own, in sessions of their own, so
 //! a stop of a round or a review stops all it started.
@@ -404,21 +407,93 @@ impl Syncs {
     }
 }
 
+/// The file whooper restart writes in the state folder to ask whooper run to restart in place.
+const RESTART: &str = "restart";
+
+/// Restarts whooper run in place when whooper restart asked for it: it deletes the request and replaces
+/// its program with bin/whooper run as the file is now (exec), keeping its process ID, its process group,
+/// and its output, so Prompting Time, which watches that process, sees no stop. A round it runs is its
+/// child in a session of its own, so the round and its reviews go on, and the new program waits for the
+/// round (run). A stop that comes during the exec waits for the new program's handler. When the exec
+/// fails, whooper run goes on as it was and says why.
+fn restart_if_asked(state: &Path) {
+    if fs::remove_file(state.join(RESTART)).is_err() {
+        return;
+    }
+    let Ok(me) = crate::fsx::me() else { return };
+    println!(
+        "=== {} restarting in place with {}",
+        local_clock(),
+        me.display()
+    );
+    use std::io::Write;
+    let _ = std::io::stdout().flush();
+    let _ = std::io::stderr().flush();
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(me.as_os_str().as_bytes()).unwrap_or_default();
+    let run = c"run";
+    let argv = [path.as_ptr(), run.as_ptr(), std::ptr::null()];
+    proc::block_signals();
+    unsafe { libc::execv(path.as_ptr(), argv.as_ptr()) };
+    let error = std::io::Error::last_os_error();
+    proc::catch_signals();
+    println!("=== {} could not restart: {error}", local_clock());
+}
+
+/// whooper restart: asks the whooper run that holds run.lock to restart in place with bin/whooper as it
+/// is now (restart_if_asked), and waits up to 5 seconds for it to take the request.
+pub fn restart(state: &Path) -> Result<()> {
+    let lock_dir = state.join("run.lock");
+    let Some(pid) = lock::holder(&lock_dir, "whooper-run") else {
+        crate::fail!(
+            "whooper-restart: whooper run is not running, so nothing restarts; Start in Prompting Time, or bin/whooper run, starts it with bin/whooper as it is now"
+        )
+    };
+    let request = state.join(RESTART);
+    fsx::write_file(
+        &request,
+        &format!("{}\n", jiff::Timestamp::now().as_second()),
+        false,
+    )?;
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while request.exists() {
+        if std::time::Instant::now() > deadline {
+            let _ = fs::remove_file(&request);
+            crate::fail!(
+                "whooper-restart: whooper run, process {pid}, did not restart within 5 seconds, as a whooper run from before whooper restart existed does not look for it; stop and start Whooper in Prompting Time once no review runs"
+            );
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    println!(
+        "whooper run, process {pid}, restarted with {}; the round it runs and the round's reviews go on",
+        crate::fsx::me()?.display()
+    );
+    Ok(())
+}
+
 /// whooper run.
 pub fn run() -> Result<()> {
     let whooper = Whooper::load()?;
     let state = whooper.state.clone();
     proc::catch_signals();
     let lock_dir = state.join("run.lock");
-    match lock::take(&state, &lock_dir, "whooper-run", |_| Ok(()))? {
-        lock::Taken::Mine => {}
+    let restarted = match lock::take(&state, &lock_dir, "whooper-run", |_| Ok(()))? {
+        lock::Taken::Mine => false,
+        // The lock this process took before it restarted in place, since no other live process can
+        // have this process ID.
+        lock::Taken::HeldBy(pid) if pid == std::process::id() as i64 => true,
         lock::Taken::HeldBy(pid) => crate::fail!(
             "whooper-run: process {pid} is already running Whooper; see {}/pid",
             lock_dir.display()
         ),
+    };
+    let _ = fs::remove_file(state.join(RESTART));
+    // A pause does not survive a restart: Prompting Time starts whooper run each time it opens. A
+    // restart in place, as after an update, keeps it.
+    if !restarted {
+        let _ = fs::remove_file(state.join("paused"));
     }
-    // A pause does not survive a restart: Prompting Time starts whooper run each time it opens.
-    let _ = fs::remove_file(state.join("paused"));
     let mut syncs = Syncs {
         state: state.clone(),
         round_started: 0,
@@ -426,6 +501,36 @@ pub fn run() -> Result<()> {
     };
     let outcome = (|| -> Result<()> {
         let mut ended: Option<i64> = None;
+        if restarted {
+            println!("=== {} restarted in place", local_clock());
+            // The round this process started before the exec, still its child, goes on with its reviews:
+            // this waits for it as it waits for a round it starts, and the round records its reviews and
+            // itself. A stop stops it.
+            let round = lock::holder(&state.join("round.lock"), "whooper-round")
+                .map(|pid| pid as i32)
+                .filter(|&pid| proc::is_child(pid));
+            match round {
+                Some(pid) => {
+                    println!(
+                        "=== {} waiting for the round in process {pid}",
+                        local_clock()
+                    );
+                    syncs.round_started = jiff::Timestamp::now().as_second();
+                    let how = proc::wait_pid_ticking(pid, &mut || {
+                        syncs.tick();
+                        restart_if_asked(&state);
+                    });
+                    if how == Ended::Stopped {
+                        return Err(proc::stopped());
+                    }
+                    ended = Some(jiff::Timestamp::now().as_second());
+                }
+                // A round that ended as the exec came is a child to reap.
+                None => {
+                    while unsafe { libc::waitpid(-1, std::ptr::null_mut(), libc::WNOHANG) } > 0 {}
+                }
+            }
+        }
         loop {
             // The schedule is read each time, so a change applies from the next round.
             let schedule = config::read_schedule(&config::load()?.values)?;
@@ -453,6 +558,7 @@ pub fn run() -> Result<()> {
             while jiff::Timestamp::now().as_second() < next {
                 proc::check()?;
                 syncs.tick();
+                restart_if_asked(&state);
                 std::thread::sleep(Duration::from_millis(200));
             }
             let _ = fs::remove_file(state.join("next-round"));
@@ -472,9 +578,11 @@ pub fn run() -> Result<()> {
                 let mut command = Command::new(crate::fsx::me()?);
                 command.arg("round").stdin(Stdio::null());
                 let mut round = proc::spawn(&mut command)?;
-                if proc::wait_ticking(&mut round, None, false, &mut || syncs.tick())
-                    == Ended::Stopped
-                {
+                let mut tick = || {
+                    syncs.tick();
+                    restart_if_asked(&state);
+                };
+                if proc::wait_ticking(&mut round, None, false, &mut tick) == Ended::Stopped {
                     return Err(proc::stopped());
                 }
             }
