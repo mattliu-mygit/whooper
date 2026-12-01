@@ -8,11 +8,12 @@
 //!   writes findings.json itself.
 //! - A poll's prompt holds the ask channel's posts, so the run gets no tools: Slack text it reads cannot
 //!   make it do anything.
-//! - An ask runs as a review does, in a writable checkout of the PR's head and merge base that its
-//!   conversation keeps (src/ask_workspace.rs), where it may build, test, and edit, but reads GitHub
-//!   with the user's login, so every GitHub write, git push, and git remote change is denied by name
-//!   (ASK_DENIED), git push also fails by its environment (ASK_GIT_PUSH), and the Slack writes are
-//!   denied. It reads any PR's head from read-only checkouts with whooper ask-read (src/ask_trees.rs).
+//! - An ask runs with full access, like the user's own session: in a writable checkout of the PR's
+//!   head and merge base that its conversation keeps (src/ask_workspace.rs), with every permission
+//!   check bypassed, the user's own settings and MCP servers, and the user's gh login, so it can also
+//!   post to GitHub, push, and write to Slack. Only the prompt tells it not to unless the user asks in
+//!   the conversation. It reads any PR's head from read-only checkouts with whooper ask-read
+//!   (src/ask_trees.rs).
 //! - A run that only reads a review's record, as whooper rewrite-places's, may read the record,
 //!   read-only checkouts of any PR's head, any PR with gh's PR read commands and whooper ask-read, and
 //!   the web, and writes nothing but its answer.
@@ -40,103 +41,9 @@ use crate::proc::{self, Ended};
 const CLAUDE_SLACK_WRITES: &str = "mcp__claude_ai_Slack__slack_add_reaction mcp__claude_ai_Slack__slack_create_canvas mcp__claude_ai_Slack__slack_update_canvas mcp__claude_ai_Slack__slack_schedule_message mcp__claude_ai_Slack__slack_send_message_draft";
 /// The gh commands a request's resolution may run, each of which only reads.
 const GH_READS: [&str; 3] = ["gh pr list", "gh pr view", "gh search prs"];
-/// The commands an ask's agent is denied, each by how it starts: gh's that write to GitHub, which it
-/// reads with the user's login, gh api and gh auth, since whooper ask-read github makes the GET reads
-/// and gh auth token prints the login, gh pr checkout, which fetches into the clone without its flock,
-/// and git's that push or change a remote. The rules match the command's text, so a command that
-/// reaches gh some other way, such as through sh -c, passes them; the run's environment makes git push
-/// fail too (ASK_GIT_PUSH), and auto mode's classifier and the prompt are the other guards. A
-/// denylist, as of gh 2.83: a gh command that writes and is not here needs adding.
-pub const ASK_DENIED: [&str; 58] = [
-    "gh pr comment",
-    "gh pr review",
-    "gh pr merge",
-    "gh pr edit",
-    "gh pr create",
-    "gh pr close",
-    "gh pr reopen",
-    "gh pr ready",
-    "gh pr lock",
-    "gh pr unlock",
-    "gh pr update-branch",
-    "gh pr revert",
-    "gh pr checkout",
-    "gh issue create",
-    "gh issue comment",
-    "gh issue edit",
-    "gh issue close",
-    "gh issue reopen",
-    "gh issue delete",
-    "gh issue lock",
-    "gh issue unlock",
-    "gh issue pin",
-    "gh issue unpin",
-    "gh issue transfer",
-    "gh issue develop",
-    "gh release create",
-    "gh release edit",
-    "gh release delete",
-    "gh release upload",
-    "gh repo create",
-    "gh repo edit",
-    "gh repo delete",
-    "gh repo fork",
-    "gh repo rename",
-    "gh repo archive",
-    "gh repo unarchive",
-    "gh repo sync",
-    "gh repo deploy-key",
-    "gh run rerun",
-    "gh run cancel",
-    "gh run delete",
-    "gh workflow run",
-    "gh workflow enable",
-    "gh workflow disable",
-    "gh api",
-    "gh auth",
-    "gh gist",
-    "gh label",
-    "gh secret",
-    "gh variable",
-    "gh cache",
-    "gh project",
-    "gh ruleset",
-    "gh codespace",
-    "gh ssh-key",
-    "gh gpg-key",
-    "git push",
-    "git remote",
-];
-
 /// The commands an ask's agent runs by their short names (tools_path): whooper ask-read and whooper
 /// ask-setup.
 const ASK_TOOLS: [&str; 2] = ["ask-read", "ask-setup"];
-
-/// The kinds of the files of a review's record and of its saved asks, by their names' endings, whose
-/// edits an ask's Claude run is denied.
-const RECORD_KINDS: [&str; 6] = ["json", "md", "patch", "jsonl", "log", "txt"];
-
-/// Git settings an ask's agent runs with, as GIT_CONFIG_COUNT and its pairs, which come after every
-/// config file: each push URL that starts with https://, ssh://, or git@ becomes one git has no
-/// helper for, so git push fails however the command is written, and fetches are unchanged.
-const ASK_GIT_PUSH: [(&str, &str); 3] = [
-    ("url.whooper-asks-do-not-push://.pushInsteadOf", "https://"),
-    ("url.whooper-asks-do-not-push://.pushInsteadOf", "ssh://"),
-    ("url.whooper-asks-do-not-push://.pushInsteadOf", "git@"),
-];
-
-/// The environment an ask's agent adds to its own: ASK_GIT_PUSH.
-pub fn ask_git_env() -> Vec<(String, String)> {
-    let mut env = vec![(
-        "GIT_CONFIG_COUNT".to_string(),
-        ASK_GIT_PUSH.len().to_string(),
-    )];
-    for (i, (key, value)) in ASK_GIT_PUSH.iter().enumerate() {
-        env.push((format!("GIT_CONFIG_KEY_{i}"), key.to_string()));
-        env.push((format!("GIT_CONFIG_VALUE_{i}"), value.to_string()));
-    }
-    env
-}
 
 /// The gh commands a Read run may run, each of which only reads a PR; whooper ask-read makes its other
 /// reads (src/ask_read.rs).
@@ -414,33 +321,17 @@ pub fn run(
                 ..
             },
         ) => {
-            // Like a review: auto mode, with no permission prompts, approves what Claude Code's
-            // classifier finds safe, including every tool, so the run can build, test, and edit in its
-            // workspace, the folder an ask holds (src/ask_workspace.rs), where it starts. The deny rules
-            // win over any allow rule: GitHub writes, which gh would make with the user's login, git
-            // push and remote changes, edits of the review's record, and the Slack writes. Only project
-            // settings load, the PR's own at its head, so no allow rule or hook of the user's settings,
-            // such as a PermissionRequest hook, can approve what auto mode would not, and no MCP server
-            // loads. The tools folder (tools_path) has .claude/skills, a link to the user's skills, which
-            // load from it as an added folder's.
+            // Full access, like the user's own session: bypassPermissions approves every call, and the
+            // user's settings, hooks, skills, and MCP servers load as in their own session, so the run
+            // can also post to GitHub, push, and write to Slack; only the prompt tells it not to unless
+            // the user asks. It starts in its workspace, the folder an ask holds
+            // (src/ask_workspace.rs), and the run directory, the tools folder (tools_path), and the
+            // asks' read-only checkouts are added folders so it knows of them. Auto memory stays off, as
+            // for every run, so an ask writes no notes for its checkout's path.
             let folder = work.insert(tempfile::tempdir()?).path();
-            let skills = home().join(".claude/skills");
-            fs::create_dir(folder.join(".claude"))?;
-            std::os::unix::fs::symlink(&skills, folder.join(".claude/skills"))?;
             path = Some(tools_path(folder, env, &ASK_TOOLS)?);
             let trees = crate::ask_trees::dir();
             fs::create_dir_all(&trees)?;
-            let record = fs::canonicalize(run)?.display().to_string();
-            let mut denied: Vec<String> = ASK_DENIED.map(|c| format!("Bash({c}*)")).to_vec();
-            // The files of the review's record and of the saved asks, directly in the run directory
-            // and in asks/, by their kinds. A rule for every file there, run/*, would match the folder
-            // asks/ too, and Claude Code denies everything under a folder a rule matches, which would
-            // deny the ask's scratch folder, asks/<n>.tmp/ (seen with Claude Code 2.1.314). Claude
-            // Code writes an absolute path with two slashes before it.
-            for folder in [record.clone(), format!("{record}/asks")] {
-                denied.extend(RECORD_KINDS.map(|kind| format!("Edit(/{folder}/*.{kind})")));
-            }
-            denied.push(CLAUDE_SLACK_WRITES.into());
             command = Command::new("claude");
             command
                 .current_dir(workspace.map_or(folder.to_path_buf(), |w| w.join("head")))
@@ -451,21 +342,9 @@ pub fn run(
                     "--model",
                     &whooper.agent_required("claude", "review_model")?,
                 ])
-                .args([
-                    "--setting-sources",
-                    "project",
-                    "--strict-mcp-config",
-                    "--permission-mode",
-                    "auto",
-                    "--permission-prompts",
-                    "none",
-                    "--disallowedTools",
-                ])
-                .args(&denied)
-                .arg("--add-dir")
+                .args(["--permission-mode", "bypassPermissions", "--add-dir"])
                 .arg(run)
                 .arg(folder)
-                .arg(&skills)
                 .arg(&trees);
             if let Some(workspace) = workspace {
                 command.arg(workspace);
@@ -691,18 +570,12 @@ pub fn run(
                 ..
             },
         ) => {
-            // Like a review: dangerous mode approves every call but those the deny rules name, which hold
-            // in it: GitHub writes, which gh would make with the user's login, git push and remote
-            // changes, and every Slack tool. It starts in its workspace (src/ask_workspace.rs) and writes
-            // its answer in its own folder, outside the PR's code.
+            // Full access, like the user's own session: dangerous mode approves every call, with the
+            // user's config as it is. It starts in its workspace (src/ask_workspace.rs) and writes its
+            // answer in its own folder, outside the PR's code. The config goes beside the ask's record
+            // because the CLI rewrites the file it is given.
             let config = with_suffix(prefix, ".devin-config.json");
-            let deny: Vec<String> = ASK_DENIED
-                .map(|c| format!("Exec({c})"))
-                .into_iter()
-                .chain(DEVIN_SLACK.map(String::from))
-                .collect();
-            let deny: Vec<&str> = deny.iter().map(String::as_str).collect();
-            fsx::write_file(&config, &fsx::pretty(&devin_config(false, &deny)), false)?;
+            fsx::write_file(&config, &fsx::pretty(&devin_config(false, &[])), false)?;
             let folder = work.insert(tempfile::tempdir()?).path();
             let text = format!(
                 "{}\nWrite your answer to {} with your file-writing tool.\n",

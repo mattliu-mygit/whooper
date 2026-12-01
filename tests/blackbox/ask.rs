@@ -37,7 +37,6 @@ impl Ask {
 printf '%s\n' "$@" > "$fakes/args"
 pwd > "$fakes/cwd"
 ls -A > "$fakes/files"
-readlink .claude/skills > "$fakes/skills"
 env > "$fakes/env"
 command -v ask-read > "$fakes/ask-read-path"
 ask-read > "$fakes/ask-read-out" 2>&1
@@ -94,56 +93,22 @@ printf '{"type": "result", "subtype": "success", "result": "%s"}\n' "$answer""#,
     }
 }
 
-/// Checks a Claude ask run's arguments: auto mode with no permission prompts, as a review runs, and
-/// every tool; GitHub writes, gh api, git push, git remote, edits of the review's record, and the Slack
-/// writes denied; and no settings but the project's, so no allow rule or hook of the user's approves
-/// what auto mode would not.
-fn assert_claude_ask_args(args: &[String], run: &std::path::Path) {
+/// Checks a Claude ask run's arguments: full access, like the user's own session. bypassPermissions
+/// mode, the user's settings and MCP servers, as no --setting-sources or --strict-mcp-config leaves
+/// them, and no tool lists.
+fn assert_claude_ask_args(args: &[String]) {
     let after = |flag: &str| args[args.iter().position(|a| a == flag).unwrap() + 1].clone();
-    let between = |from: &str, to: &str| {
-        let start = args.iter().position(|a| a == from).unwrap() + 1;
-        let end = args.iter().position(|a| a == to).unwrap();
-        args[start..end].to_vec()
-    };
-    assert_eq!(after("--permission-mode"), "auto");
-    assert_eq!(after("--permission-prompts"), "none");
-    assert_eq!(after("--setting-sources"), "project");
-    assert!(args.contains(&"--strict-mcp-config".to_string()));
-    for gone in ["--tools", "--allowedTools", "dontAsk"] {
-        assert!(!args.contains(&gone.to_string()), "{gone}");
-    }
-    // No rule names a folder of the run directory, which would deny the ask's scratch folder in asks/.
-    assert!(!args.iter().any(|a| a.ends_with("/*)")), "{args:?}");
-    let denied = between("--disallowedTools", "--add-dir");
-    let record = fs::canonicalize(run).unwrap();
-    for want in [
-        "Bash(gh pr comment*)".to_string(),
-        "Bash(gh pr review*)".into(),
-        "Bash(gh pr merge*)".into(),
-        "Bash(gh pr edit*)".into(),
-        "Bash(gh pr create*)".into(),
-        "Bash(gh pr close*)".into(),
-        "Bash(gh issue comment*)".into(),
-        "Bash(gh release create*)".into(),
-        "Bash(gh api*)".into(),
-        "Bash(gh auth*)".into(),
-        "Bash(git push*)".into(),
-        "Bash(git remote*)".into(),
-        format!("Edit(/{}/*.json)", record.display()),
-        format!("Edit(/{}/*.patch)", record.display()),
-        format!("Edit(/{}/asks/*.json)", record.display()),
-        format!("Edit(/{}/asks/*.md)", record.display()),
+    assert_eq!(after("--permission-mode"), "bypassPermissions");
+    for gone in [
+        "--setting-sources",
+        "--strict-mcp-config",
+        "--permission-prompts",
+        "--tools",
+        "--allowedTools",
+        "--disallowedTools",
     ] {
-        assert!(denied.contains(&want), "{want} not in {denied:?}");
+        assert!(!args.contains(&gone.to_string()), "{gone} in {args:?}");
     }
-    assert!(
-        denied
-            .last()
-            .unwrap()
-            .contains("mcp__claude_ai_Slack__slack_send_message_draft")
-    );
-    // gh's reads stay allowed.
-    assert!(!denied.iter().any(|d| d.starts_with("Bash(gh pr view")));
 }
 
 fn text(o: &Output) -> (Option<i32>, String, String) {
@@ -222,7 +187,7 @@ fn the_prompt_names_the_question_the_finding_and_each_record_file() {
 }
 
 #[test]
-fn the_claude_ask_run_runs_like_a_review_with_github_writes_denied() {
+fn the_claude_ask_run_runs_with_full_access() {
     let a = Ask::new();
     let out = a.ask(&[RUN_ID, QUESTION]);
     assert_eq!(
@@ -234,29 +199,24 @@ fn the_claude_ask_run_runs_like_a_review_with_github_writes_denied() {
         )
     );
     let args = a.recorded("args");
-    assert_claude_ask_args(&args, &a.run);
+    assert_claude_ask_args(&args);
     let add = args.iter().position(|a| a == "--add-dir").unwrap();
     assert_eq!(
         fs::canonicalize(&args[add + 1]).unwrap(),
         fs::canonicalize(&a.run).unwrap()
     );
-    // The tools folder, whose .claude/skills links to the user's skills, then the skills, then the asks'
-    // read-only checkouts; with no workspace, as for a review whose repo Whooper has no clone of, no
-    // more.
+    // The tools folder, then the asks' read-only checkouts; with no workspace, as for a review whose
+    // repo Whooper has no clone of, no more.
     let cwd = a.recorded("cwd")[0].clone();
     let folder = cwd.rsplit('/').next().unwrap();
     assert!(args[add + 2].ends_with(&format!("/{folder}")), "{args:?}");
-    assert_eq!(
-        args[add + 3],
-        a.w.home.join(".claude/skills").display().to_string()
-    );
     let trees = a.w.root().join("cache/whooper/ask-trees");
-    assert_eq!(args[add + 4], trees.display().to_string());
-    assert_eq!(args[add + 5], "--no-session-persistence");
+    assert_eq!(args[add + 3], trees.display().to_string());
+    assert_eq!(args[add + 4], "--no-session-persistence");
     assert!(trees.is_dir());
     // Without a workspace it starts in the tools folder, which holds ask-read and ask-setup, first on
     // the shell's PATH.
-    assert_eq!(a.recorded("files"), [".claude", "bin"]);
+    assert_eq!(a.recorded("files"), ["bin"]);
     let found = a.recorded("ask-read-path")[0].clone();
     assert!(
         found.ends_with(&format!("/{folder}/bin/ask-read")),
@@ -268,23 +228,14 @@ fn the_claude_ask_run_runs_like_a_review_with_github_writes_denied() {
         "{:?}",
         a.recorded("ask-read-out")
     );
-    assert_eq!(
-        a.recorded("skills"),
-        [a.w.home.join(".claude/skills").display().to_string()]
-    );
     let env = a.recorded("env");
-    // gh reads GitHub with the user's login; git push fails whatever the command's text; and temporary
-    // files go to the ask's scratch folder, gone once it ends.
-    assert!(!env.iter().any(|l| l.starts_with("GH_TOKEN=")));
-    for want in [
-        "GIT_CONFIG_COUNT=3",
-        "GIT_CONFIG_KEY_0=url.whooper-asks-do-not-push://.pushInsteadOf",
-        "GIT_CONFIG_VALUE_0=https://",
-        "GIT_CONFIG_VALUE_1=ssh://",
-        "GIT_CONFIG_VALUE_2=git@",
-        "GIT_SSH_COMMAND=false",
-    ] {
-        assert!(env.contains(&want.to_string()), "{want}");
+    // gh and git use the user's login and credentials as in their own session, with nothing that
+    // turns push or ssh off; and temporary files go to the ask's scratch folder, gone once it ends.
+    for gone in ["GH_TOKEN=", "GIT_CONFIG_COUNT=", "GIT_SSH_COMMAND="] {
+        assert!(
+            !env.iter().any(|l| l.starts_with(gone)),
+            "{gone} in {env:?}"
+        );
     }
     let tmp = a.run.join("asks/1.tmp");
     assert!(
@@ -478,7 +429,7 @@ fn a_review_has_no_spending_limit_unless_the_config_sets_one() {
 }
 
 #[test]
-fn the_devin_ask_run_runs_in_dangerous_mode_like_a_review_with_github_writes_denied() {
+fn the_devin_ask_run_runs_in_dangerous_mode_with_the_users_config_as_it_is() {
     let a = Ask::new();
     let mut ran = read_json(&a.run.join("run.json"));
     ran["agent"] = json!("devin");
@@ -540,36 +491,12 @@ echo '{"session_id": "session-7", "steps": []}' > "$export""#,
                 .join(format!("1{suffix}"))
         );
     }
-    // The user's config, as a review gets it, with deny rules for GitHub's writes, git push and remote
-    // changes, and Slack, which hold in dangerous mode.
+    // The user's config as it is: their allow and deny rules, and no deny rule of Whooper's.
     let used = read_json(&a.w.fakes.join("config.json"));
     assert_eq!(used["agent"], json!({"model": "user-model"}));
     assert_eq!(
-        used["permissions"]["allow"],
-        json!(["Exec(git)", "Write(/**)"])
-    );
-    let denied: Vec<&str> = used["permissions"]["deny"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|d| d.as_str().unwrap())
-        .collect();
-    assert_eq!(
-        denied[..3],
-        ["Exec(rm)", "Exec(gh pr comment)", "Exec(gh pr review)"]
-    );
-    for want in [
-        "Exec(gh pr merge)",
-        "Exec(gh api)",
-        "Exec(gh auth)",
-        "Exec(git push)",
-        "Exec(git remote)",
-    ] {
-        assert!(denied.contains(&want), "{want}");
-    }
-    assert!(
-        denied.iter().any(|d| d.starts_with("mcp__slack")),
-        "{denied:?}"
+        used["permissions"],
+        json!({"allow": ["Exec(git)", "Write(/**)"], "deny": ["Exec(rm)"]})
     );
     let env: Vec<String> = a
         .recorded("env")
@@ -1360,7 +1287,7 @@ echo '{"session_id": "s", "steps": []}' > "$export""#,
     assert!(seen.len() >= 3, "{seen:?}");
     let args = a.recorded("args");
     let after = |flag: &str| args[args.iter().position(|a| a == flag).unwrap() + 1].clone();
-    assert_claude_ask_args(&args, &a.run);
+    assert_claude_ask_args(&args);
     assert_eq!(after("--model"), "review-model");
     assert!(args.contains(&"--include-partial-messages".to_string()));
     fs::write(a.w.fakes.join("go"), "").unwrap();
@@ -1470,8 +1397,10 @@ fn the_prompt_lists_the_prs_stack_before_the_question_and_says_what_else_the_age
         "with WebSearch and WebFetch",
         "break a line\n   (a mutation) to see whether a test fails",
         "say the command and its result",
-        "denies gh's commands that write, `gh api`, `git push`, and `git remote`",
-        "When a call is denied, say which one in your answer and go on another way",
+        "You have full access, like a normal session of",
+        "unless Sam asks for it in\n  this conversation",
+        "say in your answer exactly what you posted or pushed",
+        "When a call fails, say which one in your answer and go on another way",
         "Say which PR and\n   commit each fact comes from",
     ] {
         assert!(prompt.contains(want), "{want}");
@@ -1762,8 +1691,8 @@ impl Ask {
     }
 }
 
-/// A claude that records what its working directory holds, edits a.txt there, adds new.txt, tries a
-/// git push, and answers.
+/// A claude that records what its working directory holds, edits a.txt there, adds new.txt, and
+/// answers.
 fn editing_claude(a: &Ask) {
     a.w.fake(
         "claude",
@@ -1775,7 +1704,6 @@ cat ../base/a.txt > "$fakes/base"
 env > "$fakes/env"
 echo changed >> a.txt
 echo scratch > new.txt
-git push https://example.invalid/repo HEAD:refs/heads/x > "$fakes/push" 2>&1
 printf '{"type": "result", "subtype": "success", "result": "%s"}\n' "Checked.""#,
     );
 }
@@ -1812,9 +1740,6 @@ fn an_ask_works_in_a_checkout_its_conversation_keeps_and_a_new_conversation_gets
         env.contains(&format!("WHOOPER_ASK_WORKSPACE={}", first.display())),
         "{env:?}"
     );
-    // git push fails by the run's environment, before it reaches the network.
-    let push = fs::read_to_string(a.w.fakes.join("push")).unwrap();
-    assert!(push.contains("whooper-asks-do-not-push"), "{push}");
     assert_eq!(
         read_json(&first.join("ask.json"))["conversation"],
         format!("{RUN_ID}/1")

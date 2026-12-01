@@ -195,6 +195,12 @@ fn a_rewrite_saves_each_places_new_words_on_its_old_lines_and_keeps_the_old_plac
         args.contains("dontAsk") && args.contains("Bash(git *)"),
         "{args}"
     );
+    // None of an ask's full access: only the project's settings, no MCP server, and no bypass.
+    assert!(
+        args.contains("--setting-sources\nproject\n--strict-mcp-config\n")
+            && !args.contains("bypassPermissions"),
+        "{args}"
+    );
     // Its places are plain now, so the list no longer offers the rewrite.
     assert!(
         !r.actions()
