@@ -32,6 +32,9 @@ pub const BUSY_LOAD_PER_CPU: f64 = 1.5;
 /// How often whooper run syncs the reviews' PRs with GitHub when the config's [sync] leaves out
 /// interval_minutes.
 pub const SYNC_INTERVAL_MINUTES: i64 = 15;
+/// The size in GB (1024^3 bytes) above which each round trims the reviews' Go build cache, when the
+/// config's [review] leaves out go_cache_gb (src/clean.rs).
+pub const GO_CACHE_GB: f64 = 20.0;
 
 /// Whooper's folder: the program's own folder's parent, which holds schemas/, prompts/, queries/,
 /// skills/, examples/, and lib/.
@@ -90,12 +93,14 @@ pub fn state_dir() -> PathBuf {
     xdg_dir("XDG_STATE_HOME", ".local/state")
 }
 
-/// The partial clone of repo that reviews check out from: whooper/repos/<owner>-<name> under
-/// $XDG_CACHE_HOME (default ~/.cache).
+/// The folder of the repos' clones, whooper/repos under $XDG_CACHE_HOME (default ~/.cache).
+pub fn repos_dir() -> PathBuf {
+    xdg_dir("XDG_CACHE_HOME", ".cache").join("repos")
+}
+
+/// The partial clone of repo that reviews check out from: <owner>-<name> in repos_dir.
 pub fn repo_clone(repo: &str) -> PathBuf {
-    xdg_dir("XDG_CACHE_HOME", ".cache")
-        .join("repos")
-        .join(repo.replace('/', "-"))
+    repos_dir().join(repo.replace('/', "-"))
 }
 
 /// The config, read as JSON values, with the folder it is in.
@@ -204,6 +209,7 @@ pub struct Limits {
     pub ask: f64,
     pub parallel: usize,
     pub busy_load_per_cpu: f64,
+    pub go_cache_gb: f64,
 }
 
 /// An integer, not a float or a bool, as the whole-number settings take.
@@ -213,7 +219,8 @@ fn whole(value: Option<&Value>) -> Option<i64> {
 
 /// Fails unless config's [jobs] names an agent with a launcher for each of JOBS, and each of [poll],
 /// [review], and [ask] timeout_minutes is a time limit its command can use, [review] parallel a
-/// whole number from 1 to MAX_REVIEW_PARALLEL, and [review] busy_load_per_cpu a number, 0 or more. Other keys in [jobs], such
+/// whole number from 1 to MAX_REVIEW_PARALLEL, [review] busy_load_per_cpu a number, 0 or more,
+/// [review] go_cache a folder's path, and [review] go_cache_gb a number above 0. Other keys in [jobs], such
 /// as the summary job Whooper no longer runs, are ignored. A whole-number setting typed as a float,
 /// such as 45.0, is refused: the page sends whole numbers, so only a hand edit writes one.
 pub fn check(values: &Object) -> Result<Limits> {
@@ -290,6 +297,26 @@ pub fn check(values: &Object) -> Result<Limits> {
             config_path().display()
         )
     };
+    if table(values, "review")
+        .get("go_cache")
+        .is_some_and(|v| !v.as_str().is_some_and(|s| !s.is_empty()))
+    {
+        fail!(
+            "whooper: [review] go_cache takes the path of a folder for the reviews' Go build cache; see {}",
+            config_path().display()
+        )
+    }
+    let go_cache = match table(values, "review").get("go_cache_gb") {
+        None => Some(GO_CACHE_GB),
+        Some(v) if v.is_number() => v.as_f64(),
+        Some(_) => None,
+    };
+    let Some(go_cache_gb) = go_cache.filter(|&n| n > 0.0) else {
+        fail!(
+            "whooper: [review] go_cache_gb takes a number of GB above 0; see {}",
+            config_path().display()
+        )
+    };
     read_sync(values)?;
     Ok(Limits {
         poll,
@@ -297,6 +324,7 @@ pub fn check(values: &Object) -> Result<Limits> {
         ask,
         parallel: parallel as usize,
         busy_load_per_cpu,
+        go_cache_gb,
     })
 }
 
@@ -675,6 +703,22 @@ impl Whooper {
             .map(|n| self.dir.join(n))
     }
 
+    /// The reviews' Go build cache, which every program a review runs gets as GOCACHE: [review]
+    /// go_cache, with ~/ for the home folder and a relative path in the config's folder, else
+    /// whooper/go-build under $XDG_CACHE_HOME (default ~/.cache).
+    pub fn go_cache(&self) -> PathBuf {
+        match table(&self.values, "review")
+            .get("go_cache")
+            .and_then(Value::as_str)
+        {
+            Some(path) => match path.strip_prefix("~/") {
+                Some(rest) => PathBuf::from(env::var_os("HOME").unwrap_or_default()).join(rest),
+                None => self.dir.join(path),
+            },
+            None => xdg_dir("XDG_CACHE_HOME", ".cache").join("go-build"),
+        }
+    }
+
     /// The repo's table, or the config's message for a repo without one.
     pub fn repo(&self, repo: &str) -> Result<Repo> {
         let Some(settings) = table(&self.values, "repos")
@@ -922,5 +966,35 @@ mod tests {
             read_settings(&values(json!({"review": {"timeout_minutes": 45}}))).unwrap()["review"]["parallel"],
             json!(REVIEW_PARALLEL)
         );
+    }
+
+    #[test]
+    fn the_reviews_go_cache_is_capped_at_20_gb_unless_review_go_cache_gb_says_more_than_0() {
+        let with = |review: Value| {
+            let mut all = json!({"timeout_minutes": 45});
+            all.as_object_mut()
+                .unwrap()
+                .extend(review.as_object().unwrap().clone());
+            check(&values(
+                json!({"jobs": {"review": "claude", "poll": "claude"}, "review": all}),
+            ))
+        };
+        assert_eq!(with(json!({})).unwrap().go_cache_gb, GO_CACHE_GB);
+        assert_eq!(with(json!({"go_cache_gb": 0.5})).unwrap().go_cache_gb, 0.5);
+        for bad in [json!(0), json!(-1), json!("20"), json!(true)] {
+            let e = with(json!({"go_cache_gb": bad})).err().expect("refused");
+            assert!(
+                e.message
+                    .contains("[review] go_cache_gb takes a number of GB above 0")
+            );
+        }
+        for bad in [json!(""), json!(3), json!(["a"])] {
+            let e = with(json!({"go_cache": bad})).err().expect("refused");
+            assert!(
+                e.message
+                    .contains("[review] go_cache takes the path of a folder")
+            );
+        }
+        assert!(with(json!({"go_cache": "~/go-build"})).is_ok());
     }
 }

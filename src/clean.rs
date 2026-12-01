@@ -1,0 +1,433 @@
+//! What reviews leave on disk: the checkouts of reviews that no longer run, and the reviews' Go build
+//! cache.
+//!
+//! A review removes its worktrees head/ and base/, its tmp/, and its refs/whooper/<run-id>/ refs in
+//! the repo's clone when it ends (src/review.rs). A review killed before then, as by the SIGKILL of a
+//! stop, leaves them all: two checkouts of the repo, each as big as the repo's files (about 840 MB
+//! for example-org/widgets), and the clone's entries for them under .git/worktrees. sweep removes them for each
+//! run whose review no longer runs, and runs git worktree prune on each clone in the cache. whooper run
+//! sweeps when it starts, a restart in place included, and each round sweeps before its sync. A run's
+//! review runs while one of the PR locks under <state>/locks names the run in run_id and its pid is a
+//! live whooper review, so a sweep never touches the files of a review that runs, whoever started it.
+//!
+//! Reviews build Go with GOCACHE set to [review] go_cache (Whooper::go_cache), apart from the user's
+//! own cache. Each review builds in a run folder of its own, and go keys what it caches by the source
+//! files' paths, so each review adds entries no later review uses, and go deletes an entry only once
+//! it went unused for 5 days. After each round, trim_go_cache deletes the cache's least recently used
+//! files once it holds more than [review] go_cache_gb, until it holds 3/4 of that, so the next rounds
+//! do not trim again at once. go marks an entry used by setting its file's modification time, at most
+//! once an hour, and treats a missing file as an entry it never cached, so deleting the oldest files
+//! keeps what recent reviews use, which `go clean -cache` would delete with the rest.
+//!
+//! whooper clean prints what a sweep would remove, with sizes, and the sizes of the caches and the run
+//! folders; whooper clean --yes removes it, and trims the Go build cache when it holds more than the
+//! cap. It deletes no run folder: those are the review history.
+
+use std::collections::HashSet;
+use std::fs;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::SystemTime;
+
+use crate::config::{self, Whooper};
+use crate::fsx::{self, Result};
+use crate::{lock, proc};
+
+/// A run's folders that only its review uses, which go when the review ends.
+const REVIEW_FOLDERS: [&str; 3] = ["head", "base", "tmp"];
+
+/// How many days old a run folder is, at least, to count as old in whooper clean's report.
+const OLD_DAYS: u64 = 30;
+
+/// The run IDs whose reviews run now, by the PR locks under <state>/locks, and whether that is all of
+/// them: false while a review that runs has not yet written its run_id, as for the moments between
+/// making its run folder and writing it.
+struct Live {
+    runs: HashSet<String>,
+    complete: bool,
+}
+
+fn live_runs(state: &Path) -> Live {
+    // Under the shared flock, so no lock read here is one a command is still making.
+    let _reading = lock::reading(state);
+    let locks: Vec<(i64, Option<String>)> = fsx::entries(&state.join("locks"))
+        .into_iter()
+        .filter(|l| l.is_dir())
+        .filter_map(|l| {
+            let run = fsx::read_text(&l.join("run_id")).map(|t| t.trim().to_string());
+            Some((lock::pid_in(&l)?, run.filter(|r| !r.is_empty())))
+        })
+        .collect();
+    let processes = lock::Processes::of(locks.iter().map(|(pid, _)| *pid));
+    let mut live = Live {
+        runs: HashSet::new(),
+        complete: true,
+    };
+    for (pid, run) in locks {
+        if processes.runs(pid, "whooper-review") {
+            match run {
+                Some(run) => {
+                    live.runs.insert(run);
+                }
+                None => live.complete = false,
+            }
+        }
+    }
+    live
+}
+
+/// The bytes path takes on disk, with everything under it, as du counts them; links are not followed.
+pub fn disk_usage(path: &Path) -> u64 {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return 0;
+    };
+    let mut total = meta.blocks() * 512;
+    if meta.is_dir() {
+        for entry in fsx::entries(path) {
+            total += disk_usage(&entry);
+        }
+    }
+    total
+}
+
+/// bytes as du -h prints them, in powers of 1024: 840 MB, 1.2 GB.
+pub fn size(bytes: u64) -> String {
+    const MB: f64 = 1024.0 * 1024.0;
+    let b = bytes as f64;
+    if b >= 1024.0 * MB {
+        format!("{:.1} GB", b / (1024.0 * MB))
+    } else if b >= MB {
+        format!("{:.0} MB", b / MB)
+    } else {
+        format!("{:.0} KB", b / 1024.0)
+    }
+}
+
+/// What a sweep removed, or for a dry run would remove.
+#[derive(Default)]
+pub struct Swept {
+    /// Each head/, base/, and tmp/ folder of a run whose review no longer runs, with its size.
+    pub folders: Vec<(PathBuf, u64)>,
+    /// The refs/whooper/<run-id>/ refs of such runs in the clones.
+    pub refs: usize,
+    /// The clones' worktree entries whose folders are gone, which git worktree prune removes; for a dry
+    /// run, not counting the entries of the folders it lists.
+    pub entries: usize,
+    /// Whether the sweep left the run folders alone, as a review that runs had not yet written its
+    /// run_id.
+    pub runs_skipped: bool,
+}
+
+impl Swept {
+    /// What a sweep removed, as a line for whooper run's and whooper round's output, or None when it
+    /// removed nothing.
+    pub fn removed_line(&self) -> Option<String> {
+        if self.folders.is_empty() && self.refs == 0 && self.entries == 0 {
+            return None;
+        }
+        let bytes: u64 = self.folders.iter().map(|(_, b)| b).sum();
+        Some(format!(
+            "removed what reviews that no longer run left: {}, {}; {} and {} in the repos' clones",
+            fsx::plural(
+                self.folders.len(),
+                "checkout or tmp folder",
+                "checkout and tmp folders"
+            ),
+            size(bytes),
+            fsx::plural(self.refs, "ref", "refs"),
+            fsx::plural(self.entries, "worktree entry", "worktree entries"),
+        ))
+    }
+}
+
+/// The clones reviews check out from: each folder under <cache>/repos with a .git folder.
+fn clones() -> Vec<PathBuf> {
+    fsx::entries(&config::repos_dir())
+        .into_iter()
+        .filter(|c| c.join(".git").is_dir())
+        .collect()
+}
+
+fn git(clone: &Path) -> Command {
+    let mut command = Command::new("git");
+    command.arg("-C").arg(clone).stdin(Stdio::null());
+    command
+}
+
+/// Removes, or with remove false only lists, what reviews that no longer run left: the head/, base/,
+/// and tmp/ folders of their runs, and in each clone in the cache their refs under refs/whooper/ and
+/// the worktree entries whose folders are gone (git worktree prune). A stop ends a wait for a clone's
+/// flock and fails the sweep.
+pub fn sweep(state: &Path, remove: bool) -> Result<Swept> {
+    let mut swept = Swept::default();
+    // The run folders listed before the locks are read: a review takes its lock before it makes its run
+    // folder, so each folder listed here whose review runs has a lock already.
+    let runs: Vec<PathBuf> = fsx::entries(&state.join("runs"))
+        .into_iter()
+        .filter(|r| r.is_dir())
+        .collect();
+    let live = live_runs(state);
+    if live.complete {
+        for run in runs {
+            if live.runs.contains(&fsx::name_of(&run)) {
+                continue;
+            }
+            for name in REVIEW_FOLDERS {
+                let folder = run.join(name);
+                if !fs::symlink_metadata(&folder).is_ok_and(|m| m.is_dir()) {
+                    continue;
+                }
+                let bytes = disk_usage(&folder);
+                // A folder it cannot remove, as for a file without write permission, stays, and the
+                // next sweep tries again.
+                if remove && fs::remove_dir_all(&folder).is_err() {
+                    continue;
+                }
+                swept.folders.push((folder, bytes));
+            }
+        }
+    } else {
+        swept.runs_skipped = true;
+    }
+    for clone in clones() {
+        // Under the clone's flock, which a review holds from its fetch through its checkouts and while
+        // it removes them, so each ref and worktree entry seen here belongs to a review that wrote its
+        // run_id before making it.
+        let _flock = lock::wait_exclusive(&clone.join(".git"))?;
+        let live = live_runs(state);
+        let refs = git(&clone)
+            .args(["for-each-ref", "--format=%(refname)", "refs/whooper/"])
+            .stderr(Stdio::null())
+            .output()?;
+        let stale: Vec<String> = String::from_utf8_lossy(&refs.stdout)
+            .lines()
+            .filter(|r| {
+                r.split('/')
+                    .nth(2)
+                    .is_some_and(|run| !live.runs.contains(run))
+            })
+            .map(str::to_string)
+            .collect();
+        if remove && !stale.is_empty() {
+            let mut child = git(&clone)
+                .args(["update-ref", "--stdin"])
+                .stdin(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()?;
+            if let Some(mut input) = child.stdin.take() {
+                use std::io::Write;
+                for r in &stale {
+                    writeln!(input, "delete {r}")?;
+                }
+            }
+            child.wait()?;
+        }
+        swept.refs += stale.len();
+        // git worktree prune removes the entry of each worktree whose folder is gone; one whose folder
+        // exists, as a running review's, stays.
+        let mut prune = git(&clone);
+        prune.args(["worktree", "prune", "--verbose"]);
+        if !remove {
+            prune.arg("--dry-run");
+        }
+        let pruned = prune.stdout(Stdio::null()).output()?;
+        swept.entries += String::from_utf8_lossy(&pruned.stderr)
+            .lines()
+            .filter(|l| l.starts_with("Removing "))
+            .count();
+    }
+    Ok(swept)
+}
+
+/// What trim_go_cache found: the cache's size before and after, and why it did not trim when it held
+/// more than the cap.
+pub struct Trim {
+    pub before: u64,
+    pub after: u64,
+    pub held_back: Option<&'static str>,
+}
+
+/// Deletes the least recently used files under the Go build cache's subfolders, oldest modification
+/// time first, until it holds at most 3/4 of cap bytes, when it holds more than cap; or with remove
+/// false only says how much it would delete. The files at its top, such as go's trim.txt, stay. It
+/// trims nothing while a review runs, since a go build reading the cache then could fail on a file
+/// deleted as it reads it; the next round trims. A stop ends the trim where it is.
+pub fn trim_go_cache(state: &Path, cache: &Path, cap: u64, remove: bool) -> Trim {
+    let mut files: Vec<(SystemTime, u64, PathBuf)> = vec![];
+    for folder in fsx::entries(cache).into_iter().filter(|f| f.is_dir()) {
+        collect_files(&folder, &mut files);
+    }
+    let before: u64 = files.iter().map(|(_, b, _)| b).sum();
+    let mut trim = Trim {
+        before,
+        after: before,
+        held_back: None,
+    };
+    if before <= cap {
+        return trim;
+    }
+    let live = live_runs(state);
+    if !live.runs.is_empty() || !live.complete {
+        trim.held_back = Some("a review runs");
+        return trim;
+    }
+    files.sort();
+    let target = cap / 4 * 3;
+    for (_, bytes, path) in files {
+        if trim.after <= target || proc::stopping() {
+            break;
+        }
+        if !remove || fs::remove_file(&path).is_ok() {
+            trim.after -= bytes;
+        }
+    }
+    trim
+}
+
+fn collect_files(folder: &Path, files: &mut Vec<(SystemTime, u64, PathBuf)>) {
+    for entry in fsx::entries(folder) {
+        let Ok(meta) = fs::symlink_metadata(&entry) else {
+            continue;
+        };
+        if meta.is_dir() {
+            collect_files(&entry, files);
+        } else {
+            let modified = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+            files.push((modified, meta.blocks() * 512, entry));
+        }
+    }
+}
+
+/// [review] go_cache_gb in bytes.
+pub fn go_cache_cap(whooper: &Whooper) -> u64 {
+    (whooper.limits.go_cache_gb * 1024.0 * 1024.0 * 1024.0) as u64
+}
+
+/// path with the home folder shown as ~, for whooper clean's report.
+fn shown(path: &Path) -> String {
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    match path.strip_prefix(&home) {
+        Ok(rest) if !home.as_os_str().is_empty() => format!("~/{}", rest.display()),
+        _ => path.display().to_string(),
+    }
+}
+
+/// whooper clean [--yes]: prints what a sweep would remove and the sizes of the caches and the run
+/// folders; with --yes removes it and trims the Go build cache when it holds more than the cap.
+pub fn clean(yes: bool) -> Result<()> {
+    let whooper = Whooper::load()?;
+    let state = &whooper.state;
+    let swept = sweep(state, yes)?;
+    let total: u64 = swept.folders.iter().map(|(_, b)| b).sum();
+    let runs = state.join("runs");
+    if swept.folders.is_empty() {
+        println!("No checkouts or tmp folders of reviews that no longer run.");
+    } else {
+        println!(
+            "{} {} of reviews that no longer run, {}:",
+            if yes { "Removed" } else { "Would remove" },
+            fsx::plural(swept.folders.len(), "folder", "folders"),
+            size(total)
+        );
+        for (folder, bytes) in &swept.folders {
+            let name = folder.strip_prefix(&runs).unwrap_or(folder);
+            println!("  {:>8}  {}", size(*bytes), name.display());
+        }
+    }
+    if swept.runs_skipped {
+        println!(
+            "Left the run folders alone: a review was starting; run whooper clean again in a moment."
+        );
+    }
+    println!(
+        "{} {} under refs/whooper/ and {} whose folders are gone in the repos' clones{}.",
+        if yes { "Deleted" } else { "Would delete" },
+        fsx::plural(swept.refs, "ref", "refs"),
+        fsx::plural(swept.entries, "worktree entry", "worktree entries"),
+        if yes { "" } else { " (git worktree prune)" }
+    );
+
+    let cache = config::xdg_dir("XDG_CACHE_HOME", ".cache");
+    println!("\nCaches in {}:", shown(&cache));
+    let derived = crate::cache::folder();
+    println!(
+        "  {:>8}  {}, saved values; whooper cache clear deletes them",
+        size(disk_usage(&derived)),
+        shown(&derived)
+    );
+    for clone in clones() {
+        println!(
+            "  {:>8}  {}, the repo's clone",
+            size(disk_usage(&clone)),
+            shown(&clone)
+        );
+    }
+    let go_cache = whooper.go_cache();
+    let cap = go_cache_cap(&whooper);
+    let trim = trim_go_cache(state, &go_cache, cap, yes);
+    let what = match (trim.before > cap, trim.held_back) {
+        (false, _) => String::new(),
+        (true, Some(why)) => format!("; above the cap, but {why}, so it stays"),
+        (true, None) => format!(
+            "; {} {} to {}",
+            if yes { "trimmed" } else { "would trim" },
+            size(trim.before),
+            size(trim.after)
+        ),
+    };
+    println!(
+        "  {:>8}  {}, the reviews' Go build cache, which each round trims to 3/4 of [review] go_cache_gb = {} once above it{what}",
+        size(trim.before),
+        shown(&go_cache),
+        fsx::number(whooper.limits.go_cache_gb)
+    );
+
+    let now = SystemTime::now();
+    let mut folders: Vec<(u64, PathBuf, bool)> = fsx::entries(&runs)
+        .into_iter()
+        .filter(|r| r.is_dir())
+        .map(|r| {
+            let old = fs::metadata(&r)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|m| now.duration_since(m).ok())
+                .is_some_and(|age| age.as_secs() > OLD_DAYS * 86_400);
+            (disk_usage(&r), r, old)
+        })
+        .collect();
+    let all: u64 = folders.iter().map(|(b, _, _)| b).sum();
+    let old: Vec<u64> = folders
+        .iter()
+        .filter(|(_, _, o)| *o)
+        .map(|(b, _, _)| *b)
+        .collect();
+    println!(
+        "\nRun folders in {}: {}, {}; {} last changed more than {OLD_DAYS} days ago, {}. They are the review history; whooper clean deletes none.",
+        shown(&runs),
+        folders.len(),
+        size(all),
+        old.len(),
+        size(old.iter().sum())
+    );
+    folders.sort_by_key(|f| std::cmp::Reverse(f.0));
+    if !folders.is_empty() {
+        println!("Largest:");
+        for (bytes, run, _) in folders.iter().take(5) {
+            println!("  {:>8}  {}", size(*bytes), fsx::name_of(run));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sizes_read_as_du_prints_them() {
+        assert_eq!(size(512 * 1024), "512 KB");
+        assert_eq!(size(840 * 1024 * 1024), "840 MB");
+        assert_eq!(size(5 * 1024 * 1024 * 1024 + 400 * 1024 * 1024), "5.4 GB");
+    }
+}

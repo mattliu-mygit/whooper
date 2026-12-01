@@ -27,7 +27,8 @@
 //! repo's teardown script runs (the run directory keeps what the setup and teardown scripts print as
 //! setup.log and teardown.log), and the worktrees and the lock, with work/, go away. A review killed
 //! before then, as when its round stops and the review has not ended 4 seconds later, leaves its lock,
-//! which the next review of the PR takes over and deletes.
+//! which the next review of the PR takes over and deletes, and its worktrees, tmp/, and refs, which the
+//! next round, or whooper run as it starts, removes (src/clean.rs).
 //!
 //! Reviews of different PRs run side by side, as whooper round runs up to [review] parallel at once:
 //! each has its own run directory, worktrees, lock, and environment for its setup script. They take
@@ -833,6 +834,8 @@ impl Review {
         fs::write(work.join("changed.txt"), changed)?;
         fs::write(work.join("setup.env"), "")?;
         let shown = |p: PathBuf| p.display().to_string();
+        let go_cache = self.whooper.go_cache();
+        fs::create_dir_all(&go_cache)?;
         self.env = vec![
             ("WHOOPER_RUN_ID".into(), self.run_id.clone()),
             ("WHOOPER_RUN".into(), shown(run.clone())),
@@ -840,6 +843,8 @@ impl Review {
             ("WHOOPER_BASE".into(), shown(run.join("base"))),
             ("WHOOPER_CHANGED".into(), shown(work.join("changed.txt"))),
             ("WHOOPER_SETUP_ENV".into(), shown(work.join("setup.env"))),
+            // The reviews' own Go build cache, which each round trims (src/clean.rs).
+            ("GOCACHE".into(), shown(go_cache)),
         ];
         let mut setup = "none".to_string();
         if let Some(script) = self.repo.setup.clone() {

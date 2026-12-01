@@ -5,6 +5,7 @@
 mod agent;
 mod ask;
 mod cache;
+mod clean;
 mod config;
 mod connections;
 mod diff;
@@ -136,6 +137,13 @@ enum Command {
     },
     /// Deletes Whooper's caches, which only save time: cache clear.
     Cache { action: String },
+    /// Lists the checkouts that reviews which no longer run left, with sizes, and the sizes of the
+    /// caches and run folders; with --yes removes those checkouts and trims the reviews' Go build cache.
+    Clean {
+        /// Removes what it lists instead of only listing it.
+        #[arg(long)]
+        yes: bool,
+    },
     /// Writes the user's open GitHub review requests to <state>/poll/github.json.
     #[command(hide = true)]
     Fetch,
@@ -222,6 +230,10 @@ fn run(cli: Cli) -> Result<()> {
         Command::Run => return round::run(),
         Command::Cache { action } if action == "clear" => return cache::clear(),
         Command::Cache { .. } => fail!("usage: whooper cache clear"),
+        Command::Clean { yes } => {
+            proc::catch_signals();
+            return clean::clean(yes);
+        }
         Command::Round => return round::round(),
         Command::Ask { args } => return ask::ask(&args),
         Command::Review { item, as_of, .. } => {
@@ -337,6 +349,7 @@ fn usage(command: &str) -> Option<&'static str> {
         "settings" => "usage: whooper settings get | set <json>",
         "sync" => "usage: whooper sync",
         "cache" => "usage: whooper cache clear",
+        "clean" => "usage: whooper clean [--yes]",
         "request" => {
             "usage: whooper request <PR links, owner/repo#123, #123, or a description> [--queue] [--pick <owner/repo#123>]..."
         }
