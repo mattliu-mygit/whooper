@@ -1,9 +1,10 @@
 //! Black-box tests of whooper sync and of the syncs whooper round and whooper run start. gh is a fake
 //! that saves each GraphQL query as calls/<n>.graphql beside it and answers with replies/<n>.json,
-//! replies/<n>.err on its error output, and the exit code in replies/<n>.code, or by the function a
-//! test gives it.
+//! replies/<n>.err on its error output, and the exit code in replies/<n>.code, after sleeping the
+//! seconds in sleep, and for call n those in sleep-<n>, or by the function a test gives it.
 
 use std::fs;
+use std::os::unix::process::CommandExt;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
@@ -42,6 +43,7 @@ n=$(( $(ls "$dir/calls" | wc -l) + 1 ))
 printf '%s' "$query" > "$dir/calls/$n.graphql"
 echo "start $n" >> "$dir/log"
 [ -f "$dir/sleep" ] && sleep "$(cat "$dir/sleep")"
+[ -f "$dir/sleep-$n" ] && sleep "$(cat "$dir/sleep-$n")"
 echo "end $n" >> "$dir/log"
 [ -f "$dir/replies/$n.err" ] && cat "$dir/replies/$n.err" >&2
 [ -f "$dir/replies/$n.json" ] && cat "$dir/replies/$n.json"
@@ -545,6 +547,89 @@ fn whooper_run_syncs_every_interval_outside_the_schedule_hours_and_not_at_0() {
     }
     unsafe { libc_kill(run.id() as i32, 15) };
     assert_eq!(run.wait().unwrap().code(), Some(130));
+}
+
+#[test]
+fn whooper_restart_during_a_slow_sync_stops_the_sync_restarts_at_once_and_the_new_run_syncs_again()
+{
+    let s = Sync::new([12]);
+    not_today(&s);
+    s.w.set_config("[repos.", "[sync]\ninterval_minutes = 1\n\n[repos.");
+    for n in 1..=2 {
+        s.reply(n, &[open()], 4900);
+    }
+    // GitHub takes 25 seconds to answer the first read.
+    fs::write(s.w.fakes.join("sleep-1"), "25").unwrap();
+    let log = s.w.root().join("log");
+    let mut run =
+        s.w.command(&["run"])
+            .process_group(0)
+            .stdout(fs::File::create(&log).unwrap())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+    wait_for("the sync's read", || s.calls().len() == 1);
+    let asked = Instant::now();
+    let restart = s.w.run(&["restart"]);
+    let took = asked.elapsed();
+    let said = String::from_utf8_lossy(&restart.stdout);
+    let printed = fs::read_to_string(&log).unwrap();
+    assert!(
+        said.contains(&format!("whooper run, process {}, restarted", run.id())),
+        "{restart:?}\n{printed}"
+    );
+    // A whooper run that waited for its sync would take the request only once GitHub answered.
+    assert!(took < Duration::from_secs(10), "{took:?}");
+    // The new run syncs again, since the stopped sync saved nothing, and the stopped read never ended.
+    wait_for("the sync after the restart", || {
+        s.w.state.join("sync/last.json").exists()
+    });
+    assert_eq!(s.calls().len(), 2);
+    assert_eq!(
+        fs::read_to_string(s.w.fakes.join("log")).unwrap(),
+        "start 1\nstart 2\nend 2\n"
+    );
+    let printed = fs::read_to_string(&log).unwrap();
+    assert!(
+        printed.contains("sync stopped for the restart") && printed.contains("restarted in place"),
+        "{printed}"
+    );
+    assert!(run.try_wait().unwrap().is_none());
+    unsafe { libc::killpg(run.id() as i32, libc::SIGTERM) };
+    assert_eq!(run.wait().unwrap().code(), Some(130));
+}
+
+#[test]
+fn whooper_run_logs_why_its_sync_failed_once() {
+    let s = Sync::new([12]);
+    not_today(&s);
+    s.w.set_config("[repos.", "[sync]\ninterval_minutes = 1\n\n[repos.");
+    s.raw(1, "", "gh: Bad credentials (HTTP 401)\n", 1);
+    let log = s.w.root().join("log");
+    let mut run =
+        s.w.command(&["run"])
+            .process_group(0)
+            .stdout(fs::File::create(&log).unwrap())
+            .stderr(fs::File::create(s.w.root().join("err")).unwrap())
+            .spawn()
+            .unwrap();
+    wait_for("the failed sync's line", || {
+        fs::read_to_string(&log).unwrap().contains("sync failed")
+    });
+    unsafe { libc::killpg(run.id() as i32, libc::SIGTERM) };
+    assert_eq!(run.wait().unwrap().code(), Some(130));
+    let printed = fs::read_to_string(&log).unwrap();
+    assert!(
+        printed.contains("sync failed: gh: Bad credentials (HTTP 401)\n"),
+        "{printed}"
+    );
+    // The sync's warnings go to whooper run's error output, but not the line that says why it failed.
+    let err = fs::read_to_string(s.w.root().join("err")).unwrap();
+    assert!(
+        err.contains("whooper-sync: couldn't read example-org/example-repo#12")
+            && !err.contains("whooper-sync: gh: Bad credentials"),
+        "{err}"
+    );
 }
 
 #[test]

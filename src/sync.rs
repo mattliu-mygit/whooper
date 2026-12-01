@@ -64,6 +64,14 @@ pub fn lock(state: &Path) -> Result<crate::lock::Flock> {
     crate::lock::wait_exclusive(&dir)
 }
 
+/// Whether a sync runs now: some process holds the sync lock, a sync or a round's select.
+pub fn running(state: &Path) -> bool {
+    matches!(crate::lock::try_exclusive(&folder(state)), Ok(None))
+}
+
+/// The longest a sync reads GitHub: READ_SECONDS, and a gh call that started just before they passed.
+pub const LONGEST: Duration = Duration::from_secs(READ_SECONDS + GH_SECONDS);
+
 /// What the last sync saved, or None before the first.
 pub fn last(state: &Path) -> Option<Object> {
     read_object(&folder(state).join("last.json"))

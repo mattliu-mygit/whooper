@@ -127,10 +127,13 @@ losing the reviews running now:
    the new `bin/whooper run` and keeps its process ID, so Prompting Time sees no stop, and a pause stays.
    The round it runs is its child in a session of its own, so the round and its reviews go on, and the
    restarted whooper-run waits for that round as it waits for one it starts: Stop still stops them, and
-   the round records each review's outcome. `restart` fails when no whooper-run runs, and when
-   whooper-run does not take the request within 5 seconds, as a whooper-run from before `restart`
-   existed does not; stop and start that one in Prompting Time once while no review runs (`bin/whooper
-   status` lists what runs).
+   the round records each review's outcome. A sync whooper-run runs stops, and the restarted
+   whooper-run runs it again. `restart` fails when no whooper-run runs, and when whooper-run does not
+   take the request within 5 seconds. A whooper-run from before it synced in a process of its own
+   takes the request only once its sync ends, so for one that has not marked `run.lock/takes-restart`,
+   `restart` waits while a sync runs, up to 150 seconds; try again when even that runs out. A whooper-run that has not marked `run.lock/takes-restart`
+   and does not take the request while no sync runs is from before `restart` existed: stop and start
+   that one in Prompting Time once while no review runs (`bin/whooper status` lists what runs).
 
 A change to `page/` alone needs neither step: `npm run build` in `page/` rebuilds `page/dist`, which Prompting Time serves and whooper-run never reads.
 
@@ -948,8 +951,10 @@ longer asked about keep theirs. A sync stops before its next read when the rate 
 
 Every round starts with a sync, and `bin/whooper run` also syncs every `[sync] interval_minutes`
 (15 by default; 0 turns these off) after the last sync or round started, also outside the
-`[schedule]` hours and while paused, since a sync posts nothing. A sync that fails logs a line and
-the round or loop goes on. A sync holds the flock on `<state>/sync` while it runs, and whooper-select
+`[schedule]` hours and while paused, since a sync posts nothing. It runs these as `bin/whooper sync`
+processes of its own, so it takes a `restart` request at once, stopping the sync, which saved nothing,
+and the restarted whooper-run syncs again. A sync that fails logs a line and the round or loop goes
+on. A sync holds the flock on `<state>/sync` while it runs, and whooper-select
 holds it too, so two syncs never run at once, and a sync never skips a review while a round selects
 its work. whooper-status gives `sync`: `last`, what the last sync saved without its `prs` and
 `branches`, or null,

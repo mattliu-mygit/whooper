@@ -16,7 +16,8 @@
 //! Before each wait it writes the next round's Unix time to <state>/next-round. While <state>/paused
 //! exists it skips each round it comes to and adds it to the history as skipped; a pause does not
 //! survive a restart. Every [sync] interval_minutes it also syncs, during waits and rounds alike,
-//! whatever the hours and a pause. Only one copy runs at a time, holding <state>/run.lock. A stop ends the round it
+//! whatever the hours and a pause, in a whooper sync process of its own, so a restart request stops
+//! the sync instead of waiting for it. Only one copy runs at a time, holding <state>/run.lock. A stop ends the round it
 //! runs, with the round's reviews, and waits for it to end. whooper restart asks it to restart in place
 //! with bin/whooper as it is now, as after an update: it replaces its program (exec) and keeps its
 //! process ID, so Prompting Time sees no stop, and the round it runs goes on with its reviews while the
@@ -86,19 +87,21 @@ fn start_review(file: &Path, index: usize, done: mpsc::Sender<Finished>) -> Resu
     let mut child = proc::spawn(&mut command)?;
     std::thread::spawn(move || {
         let ended = proc::wait(&mut child, None);
-        let read = |mut file: fs::File| {
-            let mut bytes = vec![];
-            let _ = file.rewind().and_then(|()| file.read_to_end(&mut bytes));
-            String::from_utf8_lossy(&bytes).into_owned()
-        };
         let _ = done.send(Finished {
             index,
             ended,
-            out: read(out),
-            err: read(err),
+            out: read_back(out),
+            err: read_back(err),
         });
     });
     Ok(())
+}
+
+/// What a child wrote to file, a file with no name that it had as its output.
+fn read_back(mut file: fs::File) -> String {
+    let mut bytes = vec![];
+    let _ = file.rewind().and_then(|()| file.read_to_end(&mut bytes));
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 /// How many reviews a round runs at once while the user's own request or a busy Mac holds it lower.
@@ -709,8 +712,9 @@ struct Syncs {
 }
 
 impl Syncs {
-    /// Syncs when one is due, and logs its line. A failure logs and leaves the next try to the next
-    /// interval, since the failed sync's start counts; a stop returns at once and the caller sees it.
+    /// Syncs when one is due, in a whooper sync process of its own (sync_apart), and logs its line. A
+    /// failure logs and leaves the next try to the next interval, since the failed sync's start counts;
+    /// a stop returns at once and the caller sees it.
     fn tick(&mut self) {
         if self.looked.is_some_and(|l| l.elapsed() < SYNC_LOOK) || proc::stopping() {
             return;
@@ -729,12 +733,64 @@ impl Syncs {
         if jiff::Timestamp::now().as_second() < last + settings.interval_minutes * 60 {
             return;
         }
-        match sync::sync(&self.state, &settings) {
-            Ok(saved) => println!("=== {} {}", local_clock(), sync::log_line(&saved)),
-            Err(_) if proc::stopping() => {}
-            Err(e) => println!("=== {} sync failed: {}", local_clock(), e.message),
+        match sync_apart(&self.state) {
+            Ok(Some(line)) => println!("=== {} {line}", local_clock()),
+            Ok(None) => {}
+            Err(e) => println!("=== {} sync failed: {e}", local_clock()),
         }
     }
+}
+
+/// Runs whooper sync in a process of its own and returns the line whooper run logs for it, or None when
+/// a stop ended it. A sync can read GitHub for READ_SECONDS, and whooper run keeps looking for a restart
+/// request meanwhile: a request stops the sync, which then saved nothing, so the restarted whooper run
+/// syncs again as soon as it looks.
+fn sync_apart(state: &Path) -> std::io::Result<Option<String>> {
+    let out = tempfile::tempfile()?;
+    let err = tempfile::tempfile()?;
+    let mut command = Command::new(crate::fsx::me()?);
+    command
+        .arg("sync")
+        .stdin(Stdio::null())
+        .stdout(out.try_clone()?)
+        .stderr(err.try_clone()?);
+    let mut child = proc::spawn(&mut command)?;
+    let group = child.id() as i32;
+    let request = state.join(RESTART);
+    let mut abandoned = false;
+    let ended = proc::wait_ticking(&mut child, None, false, &mut || {
+        if !abandoned && request.exists() {
+            abandoned = true;
+            proc::stop_tree(group);
+        }
+    });
+    if ended == Ended::Stopped {
+        return Ok(None);
+    }
+    if abandoned {
+        return Ok(Some(
+            "sync stopped for the restart; the restarted whooper run syncs again".into(),
+        ));
+    }
+    let saved = serde_json::from_str::<Value>(read_back(out).trim()).ok();
+    let err = read_back(err);
+    let mut said: Vec<&str> = err.lines().collect();
+    // When whooper sync fails, its last line says why, which the logged line says instead.
+    let why = if ended == Ended::Exited(0) {
+        None
+    } else {
+        said.pop()
+    };
+    for line in said {
+        eprintln!("{line}");
+    }
+    Ok(Some(match saved {
+        Some(saved) => sync::log_line(&saved),
+        None => format!(
+            "sync failed: {}",
+            why.unwrap_or("whooper sync ended without saying why")
+        ),
+    }))
 }
 
 /// The file whooper restart writes in the state folder to ask whooper run to restart in place.
@@ -770,8 +826,18 @@ fn restart_if_asked(state: &Path) {
     println!("=== {} could not restart: {error}", local_clock());
 }
 
+/// The file whooper run writes in run.lock to say it takes restart requests whatever it does, since it
+/// syncs in a process of its own (sync_apart). A whooper run from before that syncs in its own process
+/// and takes a request only between syncs; one from before whooper restart takes none.
+const TAKES_RESTART: &str = "takes-restart";
+
+/// How long whooper restart waits for whooper run to take its request.
+const RESTART_WAIT: Duration = Duration::from_secs(5);
+
 /// whooper restart: asks the whooper run that holds run.lock to restart in place with bin/whooper as it
-/// is now (restart_if_asked), and waits up to 5 seconds for it to take the request.
+/// is now (restart_if_asked), and waits up to RESTART_WAIT for it to take the request. For a whooper run
+/// that does not say it takes requests whatever it does (TAKES_RESTART), it also waits while a sync
+/// runs, up to sync::LONGEST, and only once no sync runs does it say that run is too old to take any.
 pub fn restart(state: &Path) -> Result<()> {
     let lock_dir = state.join("run.lock");
     let Some(pid) = lock::holder(&lock_dir, "whooper-run") else {
@@ -785,12 +851,38 @@ pub fn restart(state: &Path) -> Result<()> {
         &format!("{}\n", jiff::Timestamp::now().as_second()),
         false,
     )?;
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let takes_any = lock_dir.join(TAKES_RESTART).exists();
+    let asked = std::time::Instant::now();
+    let mut deadline = asked + RESTART_WAIT;
+    let mut said = false;
     while request.exists() {
-        if std::time::Instant::now() > deadline {
+        let now = std::time::Instant::now();
+        let syncing = !takes_any && sync::running(state);
+        if syncing && now < asked + sync::LONGEST {
+            if !said && now >= asked + RESTART_WAIT {
+                eprintln!(
+                    "whooper-restart: a sync runs, and whooper run, process {pid}, may take the request only once it ends; waiting up to {} seconds",
+                    sync::LONGEST.as_secs()
+                );
+                said = true;
+            }
+            deadline = deadline.max(now + RESTART_WAIT);
+        }
+        if now > deadline {
             let _ = fs::remove_file(&request);
+            let waited = asked.elapsed().as_secs();
+            if takes_any {
+                crate::fail!(
+                    "whooper-restart: whooper run, process {pid}, did not take the request within {waited} seconds; its output says what it does, and whooper restart can try again"
+                );
+            }
+            if syncing {
+                crate::fail!(
+                    "whooper-restart: whooper run, process {pid}, still syncs after {waited} seconds, and takes the request only once its sync ends; try again in a minute"
+                );
+            }
             crate::fail!(
-                "whooper-restart: whooper run, process {pid}, did not restart within 5 seconds, as a whooper run from before whooper restart existed does not look for it; stop and start Whooper in Prompting Time once no review runs"
+                "whooper-restart: whooper run, process {pid}, did not restart within {waited} seconds while no sync ran, as a whooper run from before whooper restart existed does not look for it; stop and start Whooper in Prompting Time once no review runs"
             );
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -841,6 +933,7 @@ pub fn run() -> Result<()> {
         ),
     };
     let _ = fs::remove_file(state.join(RESTART));
+    fsx::write_file(&lock_dir.join(TAKES_RESTART), "", false)?;
     // Reviews the user queued while no whooper run ran, or with a Whooper that left them for the next
     // round, start now.
     if user_work_waits(&state) {
