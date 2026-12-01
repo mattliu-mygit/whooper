@@ -390,6 +390,40 @@ export interface Shown {
    * each change where diff.patch has 3; null while the review runs and for a review from before
    * whooper-review saved it, and left out by an older Whooper. */
   places_patch?: string | null;
+  /** The PR's description as the last read of its details found it, else as the review's github.json
+   * holds it; null when neither has one, and left out by an older Whooper. */
+  description?: string | null;
+  /** pr-details.json without the body: the PR's labels, branches, reviewers, and CI checks as Whooper
+   * last read them; null before the first read, and left out by an older Whooper. */
+  pr_details?: PrDetails | null;
+}
+
+/** One CI check on a PR's head commit: a check run, such as a GitHub Actions job, or a commit status. */
+export interface PrCheck {
+  name: string | null;
+  /** The GitHub Actions workflow a check run belongs to, such as CI; null for a commit status. */
+  workflow: string | null;
+  state: "passed" | "failed" | "pending" | "skipped";
+  url: string | null;
+  /** For a failed check, how it failed, its output's title, and its summary; else null. */
+  summary: string | null;
+}
+
+/** What whooper details, whooper sync, and whooper review read of a PR for the PR tab. */
+export interface PrDetails {
+  /** When Whooper read them, as an ISO 8601 time. */
+  fetched_at: string;
+  /** The PR's head commit the checks ran on. */
+  head_sha: string | null;
+  labels: string[];
+  base_ref: string | null;
+  head_ref: string | null;
+  /** Each reviewer's latest review, lowercase: approved, changes_requested, commented, or dismissed. */
+  reviewers: { login: string; state: string }[];
+  /** The users and teams (org/team) asked to review who have not yet. */
+  requested_reviewers: string[];
+  /** The checks GitHub's status rollup lists, the first 100 of `total`, and the rollup's state. */
+  checks: { state: string | null; total: number; items: PrCheck[] };
 }
 
 /** The line whooper-submit opens an AI-written comment with, a finding's or an Ask answer's, and the

@@ -1,11 +1,12 @@
-import { For, Show } from "solid-js";
+import { createMemo, For, Show } from "solid-js";
 import { ArrowLeftIcon, Button, Menu, type MenuItem } from "@prompting-time/ui";
 import { createFeedback, FeedbackLine, type Said } from "./feedback";
+import { readPatch } from "./patch";
 import type { Review, StatusReview } from "./protocol";
 import type { ReviewMode } from "./review/OverviewReview";
 import { REVIEW_VIEWS, viewHasData, viewListed, type ReviewViews } from "./review/views";
 import type { PageStore } from "./store";
-import { shortDate, shortSha, startedText, startOf } from "./text";
+import { shortDate, shortSha, sizeWords, startedText, startOf } from "./text";
 
 /** "Review 2 · dc0c0bf · 3:12 PM": the version, the commit it reviewed, and when it ended or started. */
 export function versionLabel(review: StatusReview, number: number): string {
@@ -19,9 +20,60 @@ export function pullRequestUrl(review: Pick<StatusReview, "repo" | "pr" | "url">
 }
 
 /**
+ * The PR's own title as the review's heading, the line that always heads it, in its walkthrough and
+ * its Diff alike, since the header sits above the part that scrolls; beside it the PR as
+ * owner/repo#123, which a click opens on GitHub in the browser, its author, and its size. It reads the
+ * review as whooper-status lists it, else as whooper-show printed it, before the status arrives; a
+ * review whose GitHub fetch failed has no title, and its PR heads it instead.
+ */
+function TitleRow(props: { store: PageStore; entry: StatusReview | null; onOpen(event: MouseEvent, url: string): void }) {
+  const shown = () => {
+    const place = props.store.place();
+    const shown = props.store.state.shown;
+    return place?.kind === "review" && shown?.run_id === place.runId ? shown : null;
+  };
+  const repo = () => props.entry?.repo ?? shown()?.run?.repo ?? null;
+  const pr = () => props.entry?.pr ?? shown()?.run?.pr ?? null;
+  const title = () => props.entry?.title ?? shown()?.title ?? null;
+  const author = () => props.entry?.author ?? shown()?.author ?? null;
+  // whooper-status's count of the run's diff.patch, or the same count of the diff whooper-show printed.
+  const size = createMemo(() => {
+    const listed = props.entry ? sizeWords(props.entry) : null;
+    const diff = shown()?.diff;
+    if (listed || !diff) return listed;
+    const files = readPatch(diff).files;
+    return sizeWords({
+      additions: files.reduce((sum, f) => sum + f.additions, 0),
+      deletions: files.reduce((sum, f) => sum + f.deletions, 0),
+      changed_files: files.length,
+    });
+  });
+  return (
+    <Show when={repo() !== null && pr() !== null}>
+      <div class="w-review-title">
+        <h1>{title() ?? `${repo()}#${pr()}`}</h1>
+        <p class="w-meta">
+          <Show when={pullRequestUrl({ repo: repo(), pr: pr()!, url: props.entry?.url ?? null })}>
+            {(url) => (
+              <a class="w-link w-pr-link" href={url()} title="Open the pull request on GitHub" onClick={(event) => props.onOpen(event, url())}>
+                {repo()}#{pr()}
+              </a>
+            )}
+          </Show>
+          {[author() ? `@${author()}` : null, size()]
+            .filter(Boolean)
+            .map((part) => ` · ${part}`)
+            .join("")}
+        </p>
+      </div>
+    </Show>
+  );
+}
+
+/**
  * The open review's header, which Prompting Time drew itself before page protocol 2: its version and
- * the commit it reviewed, the PR as owner/repo#123, which a click opens on GitHub in the browser,
- * its place in its stack, "Stack · 2 of 5", which opens the stack's panel, the PR's other versions (an earlier one only shows, since only the newest
+ * the commit it reviewed, then the PR's title (TitleRow), its place in its stack, "Stack · 2 of 5",
+ * which opens the stack's panel, the PR's other versions (an earlier one only shows, since only the newest
  * can be submitted), Skip with Undo, which also stops a review that runs, Remove, Rerun review, and
  * banners for a removed review, an earlier version, and new commits since the review, or a rebase that changed no code. Each button
  * runs the manifest's action for the run. Under the bar, a line says at once what the pressed button
@@ -70,6 +122,8 @@ export function ReviewHeader(props: {
       fallback={
         <header class="w-review-header">
           <div class="w-review-header-bar">{back()}</div>
+          <TitleRow store={store} entry={null} onOpen={openPullRequest} />
+          <FeedbackLine feedback={opening} held={false} />
         </header>
       }
     >
@@ -124,13 +178,6 @@ export function ReviewHeader(props: {
                     )}
                   </For>
                 </select>
-              </Show>
-              <Show when={review().repo && pullRequestUrl(review())}>
-                {(url) => (
-                  <a class="w-link w-pr-link" href={url()} title="Open the pull request on GitHub" onClick={(event) => openPullRequest(event, url())}>
-                    {review().repo}#{review().pr}
-                  </a>
-                )}
               </Show>
               <Show when={props.stack}>
                 {(stack) => (
@@ -206,6 +253,7 @@ export function ReviewHeader(props: {
                 }}
               </Show>
             </div>
+            <TitleRow store={store} entry={review()} onOpen={openPullRequest} />
             <Show when={removed()}>
               <div class="w-banner" role="note">
                 <span>

@@ -7,11 +7,19 @@ import { createSameMemo } from "../same";
 import { askThreads, type PageStore } from "../store";
 import { TITLE } from "../text";
 import { ASK_WIDTH, askWidth, fitAskWidth, type AskWidth } from "./askWidth";
+import { PrTab } from "./PrTab";
 import { anchorText, readSelection, withQuote, type Anchor, type Selected } from "./selection";
 
 /** What the Ask panel shows: a new question, about text the user selected or about the whole review,
  * or the conversation ask `id` started, where the next question follows up. */
 type Current = { kind: "new"; quote: { text: string; from: string } | null } | { kind: "thread"; id: number };
+
+/** The Ask panel's tabs: Ask, the conversation with the review's agent, and PR, what GitHub says of
+ * the pull request (PrTab). */
+export type PanelTab = "ask" | "pr";
+
+/** The tab every review's Ask panel opens on: the one chosen last while the page stays loaded. */
+export const [panelTab, setPanelTab] = createSignal<PanelTab>("ask");
 
 /**
  * The Ask panel and the selection bar of one open review. Selecting text in the review, in its prose,
@@ -19,7 +27,8 @@ type Current = { kind: "new"; quote: { text: string; from: string } | null } | {
  * closes it. Ask opens the panel on a new question quoting the selection and where it sits; Comment
  * opens a box at the selection that saves a draft comment on the selected line of the diff, or for
  * prose adds the quote and the comment to the review's message. The panel folds to a rail on the
- * right, which a click or A opens; Esc closes it. The handle on its left edge resizes it.
+ * right, which a click opens on the tab chosen last, and A on its Ask tab; Esc closes it. The handle
+ * on its left edge resizes it.
  */
 export function createAsk(store: PageStore, quiet: () => boolean = () => false) {
   const [open, setOpen] = createSignal(false);
@@ -51,16 +60,23 @@ export function createAsk(store: PageStore, quiet: () => boolean = () => false) 
     setCurrent,
     focusAsk,
     close: () => setOpen(false),
-    /** Opens the panel on a new question about `selected`, or about the whole review. */
+    /** Opens the panel's Ask tab on a new question about `selected`, or about the whole review. */
     ask(selected: Selected | null) {
       setCurrent({ kind: "new", quote: selected ? { text: selected.text, from: anchorText(selected.anchor) } : null });
+      setPanelTab("ask");
       setOpen(true);
       setFocusAsk((n) => n + 1);
     },
-    /** Opens the panel as it was. */
+    /** Opens the panel's Ask tab as it was. */
     show() {
+      setPanelTab("ask");
       setOpen(true);
       setFocusAsk((n) => n + 1);
+    },
+    /** Opens the panel on the tab chosen last, its question box focused on the Ask tab. */
+    unfold() {
+      setOpen(true);
+      if (panelTab() === "ask") setFocusAsk((n) => n + 1);
     },
     store,
   };
@@ -524,16 +540,16 @@ export function AskPanel(props: { ask: AskState; width?: AskWidth }) {
     <Show
       when={props.ask.open()}
       fallback={
-        <button type="button" class="ask-rail" aria-expanded="false" title="Ask about this PR (A)" onClick={() => props.ask.show()}>
+        <button type="button" class="ask-rail" aria-expanded="false" title="Open the Ask panel (A opens its Ask tab)" onClick={() => props.ask.unfold()}>
           <ChevronsLeftIcon />
-          <span class="ask-rail-label">Ask about this PR · A</span>
+          <span class="ask-rail-label">Ask · PR · A</span>
         </button>
       }
     >
       <aside
         id="ask-panel"
         class="ask-panel"
-        aria-label="Ask about this PR"
+        aria-label={panelTab() === "ask" ? "Ask about this PR" : "PR details"}
         style={{ "--ask-width": `${shownWidth()}px` }}
         onKeyDown={(event) => {
           if (event.key === "Escape" && !event.defaultPrevented) {
@@ -544,14 +560,24 @@ export function AskPanel(props: { ask: AskState; width?: AskWidth }) {
       >
         <ResizeHandle width={width} shown={shownWidth} max={maxWidth} label="Resize the Ask panel" controls="ask-panel" />
         <header class="ask-panel-head">
-          <span class="ask-panel-title">Ask about this PR</span>
-          <Show when={props.ask.current().kind === "thread" || quote()}>
+          <PanelTabs />
+          <span class="w-spacer" />
+          <Show when={panelTab() === "ask" && (props.ask.current().kind === "thread" || quote())}>
             <Button onClick={() => props.ask.ask(null)}>New question</Button>
           </Show>
           <IconButton label="Fold the Ask panel" onClick={() => props.ask.close()}>
             <ChevronsRightIcon />
           </IconButton>
         </header>
+        <Show
+          when={panelTab() === "ask"}
+          fallback={
+            <div class="ask-tab" role="tabpanel" id="ask-panel-pr" aria-labelledby="ask-tab-pr">
+              <PrTab store={store} />
+            </div>
+          }
+        >
+        <div class="ask-tab" role="tabpanel" id="ask-panel-ask" aria-labelledby="ask-tab-ask">
         <div class="ask-panel-body">
           <Show when={others().length > 0}>
             <details class="ask-others">
@@ -624,7 +650,52 @@ export function AskPanel(props: { ask: AskState; width?: AskWidth }) {
             </Button>
           </div>
         </form>
+        </div>
+        </Show>
       </aside>
     </Show>
+  );
+}
+
+const PANEL_TABS: readonly { id: PanelTab; name: string }[] = [
+  { id: "ask", name: "Ask" },
+  { id: "pr", name: "PR" },
+];
+
+/** Ask | PR at the panel's top, as tabs: a click or Enter chooses one, and the arrow keys, Home, and
+ * End move to and choose the other, as a tab list's keys do; only the chosen tab takes Tab's focus. */
+function PanelTabs() {
+  const buttons: Partial<Record<PanelTab, HTMLButtonElement>> = {};
+  const choose = (id: PanelTab) => {
+    setPanelTab(id);
+    buttons[id]?.focus();
+  };
+  return (
+    <div class="ask-tabs" role="tablist" aria-label="Ask panel">
+      <For each={PANEL_TABS}>
+        {(tab, i) => (
+          <button
+            type="button"
+            role="tab"
+            id={`ask-tab-${tab.id}`}
+            class="ask-tab-button"
+            aria-selected={panelTab() === tab.id ? "true" : "false"}
+            aria-controls={`ask-panel-${tab.id}`}
+            tabindex={panelTab() === tab.id ? 0 : -1}
+            ref={(element: HTMLButtonElement) => (buttons[tab.id] = element)}
+            onClick={() => setPanelTab(tab.id)}
+            onKeyDown={(event) => {
+              const last = PANEL_TABS.length - 1;
+              const to = { ArrowRight: i() === last ? 0 : i() + 1, ArrowLeft: i() === 0 ? last : i() - 1, Home: 0, End: last }[event.key];
+              if (to === undefined) return;
+              event.preventDefault();
+              choose(PANEL_TABS[to].id);
+            }}
+          >
+            {tab.name}
+          </button>
+        )}
+      </For>
+    </div>
   );
 }

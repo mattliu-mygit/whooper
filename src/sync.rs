@@ -4,6 +4,8 @@
 //! whooper-skip does but with the reason in the mark, so Undo skip undoes it. It starts no review and
 //! posts nothing. It saves what it found in <state>/sync/last.json, which whooper-status reads, with
 //! each PR's base and head branches, from which whooper-status finds the stacks among the lists' PRs.
+//! The same reads bring each PR's details for the review page's PR tab, its labels, reviewers, and CI
+//! checks, which it saves in the newest review's run folder (src/details.rs).
 //!
 //! A sync holds an exclusive flock on <state>/sync while it runs, and whooper-select holds it too, so
 //! no two syncs run at once and a sync never marks a review while a round selects its work.
@@ -22,7 +24,8 @@ use crate::fsx::{self, Object, Result, read_object, str_of};
 use crate::status::{REMOVED_BY_USER, SKIPPED_BY_USER, parse_run_id, running_runs};
 
 /// PRs a GraphQL read asks about at once: about 90 PRs take 2 reads. Each PR asks for its last
-/// COMMITS commits, so a read returns at most 5,000 commit nodes, far under GitHub's 500,000.
+/// COMMITS commits and at most 100 checks and 150 labels and reviewers, so a read returns about
+/// 17,500 nodes, far under GitHub's 500,000.
 const CHUNK: usize = 50;
 /// The commits a read lists for each PR, to count those after the reviewed head. A PR with more new
 /// commits than this, or whose reviewed head a force push dropped, has new commits but no count.
@@ -157,10 +160,11 @@ fn query(chunk: &[&Target]) -> String {
     for (i, target) in chunk.iter().enumerate() {
         let (owner, name) = target.repo.split_once('/').unwrap_or_default();
         text.push_str(&format!(
-            "  p{i}: repository(owner: {}, name: {}) {{ pullRequest(number: {}) {{ state headRefOid baseRefName headRefName isCrossRepository commits(last: {COMMITS}) {{ nodes {{ commit {{ oid }} }} }} }} }}\n",
+            "  p{i}: repository(owner: {}, name: {}) {{ pullRequest(number: {}) {{ state headRefOid baseRefName headRefName isCrossRepository commits(last: {COMMITS}) {{ nodes {{ commit {{ oid }} }} }} {} }} }}\n",
             json!(owner),
             json!(name),
-            target.pr
+            target.pr,
+            crate::details::FIELDS
         ));
     }
     text.push('}');
@@ -471,6 +475,14 @@ pub fn sync(state: &Path, settings: &SyncSettings) -> Result<Value> {
         for (i, target) in chunk.iter().enumerate() {
             let entry = match found(&answer, &format!("p{i}")) {
                 Ok(found) => Value::Object({
+                    let details =
+                        crate::details::details_of(&answer["data"][format!("p{i}")]["pullRequest"]);
+                    if let Err(e) = crate::details::save(&target.run, &details) {
+                        eprintln!(
+                            "whooper-sync: couldn't save {}'s PR details: {e}",
+                            key(&target.repo, target.pr)
+                        );
+                    }
                     branches.insert(
                         key(&target.repo, target.pr),
                         json!({"state": found.state, "base_ref": found.base_ref,

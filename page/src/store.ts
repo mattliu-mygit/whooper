@@ -821,6 +821,14 @@ export function createPageStore(link: HostLink) {
         s.notice = null;
       });
     },
+    /** Reads the open review's PR details from GitHub again, with whooper details, which saves them
+     * in its run folder, then reads the review again for them. Holds no other button: it changes
+     * nothing on GitHub or in the review. */
+    refreshDetails: async () => {
+      const id = runId();
+      await call("details", [id]);
+      await readReview(id);
+    },
     changeDraft: async (change: DraftChange) => {
       const id = runId();
       const args = [id, change.op];

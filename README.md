@@ -246,6 +246,9 @@ clone in the cache: `git diff` between the merge base and the head `run.json` re
 whooper-review's diff uses and the head's `.gitattributes`. git fetches nothing and writes nothing
 there, so the diff is null when the clone lacks either commit or one of their files. Prompting Time
 runs it as the manifest's `show-review` action. The headers of both commands list each field.
+`description` is the PR's description as the last read of its details found it, else as
+`github.json` holds it, or null; `pr_details` is the run's `pr-details.json` without the body
+([PR details](#pr-details)), or null before Whooper read them.
 
 A review's outcome is `running` while a live whooper-review holds the PR's lock for the run, the
 rule whooper-ask follows; `waiting` for a review whooper-round did not start, because an earlier
@@ -515,7 +518,7 @@ prompt, `prompts/ask.md` filled in, names the question, the finding, and the pat
 the review's record the run directory has: first `failure.txt`, the reason whooper-review gave when
 it stopped the review, then `log.md`, `findings.json`, `overview.json`, `overview.invalid.json`,
 `diff.patch`, `connections.json`, `test_gaps.json`, `examples.json`, the transcript, `github.json`,
-`run.json`, `prompt.md`,
+`pr-details.json`, `run.json`, `prompt.md`,
 `drafts.json`, `submit.json`, and earlier asks. For a review that did not finish,
 whose `findings.json` is missing or holds no findings Whooper can read, such as an empty file, it
 also names the review agent's `stderr.log` and `stdout.log`, which may say why, and
@@ -731,7 +734,9 @@ mostly ask about the open PRs. It then:
   gives the review as `new_commits` and its item's line as `3 new commits since review`. It starts
   no review: Rerun does, as before. When the PR's change at the new head is the one the review read,
   as after a rebase that changed no code, it carries the review forward to that head instead
-  ([No-op rebases](#no-op-rebases)), with the outcome `rebased`.
+  ([No-op rebases](#no-op-rebases)), with the outcome `rebased`;
+- saves each PR it read's labels, branches, reviewers, and CI checks in its newest review's
+  `pr-details.json`, from the same reads ([PR details](#pr-details)).
 
 It leaves alone a review that is still running or that whooper-submit posted. It reads GitHub with
 your gh login and changes nothing there. It prints what it saved in `<state>/sync/last.json`:
@@ -773,6 +778,26 @@ last sync saved, else, for a PR it has none for, those in the stack a request re
 the queued request. The stacks are of each list apart: Reviews' reviews with the queued requests, and
 Past reviews' removed ones; a PR the list leaves out, as one never reviewed, splits its stack there.
 The page shows each stack as one block, in the section of its most urgent PR.
+
+## PR details
+
+```sh
+bin/whooper details <run-id>   # reads the review's PR from GitHub now, for the PR tab; posts nothing
+```
+
+whooper-details reads, with one GraphQL read (`gh api graphql`) with your gh login, the review's
+PR's description, labels, base and head branches, reviewers (each one's latest review, leaving out
+your own pending one) and requested reviewers, and the CI checks on its head commit: each check
+run or commit status in GitHub's status rollup, at most 100, with its name, its workflow, its state
+(`passed`, `failed`, `pending` until a check run completes, or `skipped` for a skipped, neutral, or
+stale one), its link, and for a failed one how it failed when that isn't a plain failure, such as
+`timed out`, its output's title, and its summary, cut at 2,000 characters. It saves them in the run
+folder as `pr-details.json`, with when it read them, and prints them. When the read fails, it says
+why, exits 1, and keeps what it saved before. whooper-review saves the same as it fetches the PR's
+conversation, and goes on without them when the read fails; each sync saves them again for the
+newest review of each PR it reads. Prompting Time runs it as the manifest's `details` action, for
+the PR tab's Refresh. A Prompting Time that started Whooper before this action existed needs a
+restart of Prompting Time to offer it.
 
 ## Act on several reviews
 
@@ -887,15 +912,21 @@ and then says when the change applies ([Change settings](#change-settings)). Eac
 Pause or Resume, Sync, which says `Syncing 6 PRs…` while it runs and then what it did, such as
 `Synced: 82 merged and skipped, 2 closed, 1 with new commits`, or `Failed:` and why, beside when the
 last sync ran, such as `Synced 3 min ago`, and Poll now; Start and Stop stay in Prompting Time, which runs `bin/whooper run`. A review Prompting Time opens marks the tab whose list holds it. A review shows Back
-to the list, which keeps the list's search and folded sections, then its header, with its versions, the PR as
+to the list, which keeps the list's search and folded sections, then its header, with its versions, then the PR's
+title as the review's heading, which stays in view while the walkthrough or the Diff scrolls, with the PR as
 `owner/repo#123`, which a click opens on GitHub in your browser (Prompting Time opens it, since the manifest's
-`page.open_urls` lists `https://github.com`; the page's frame can open no link itself), Skip, which also stops a review
+`page.open_urls` lists `https://github.com`; the page's frame can open no link itself), its author, and its size beside it; Skip, which also stops a review
 that runs, and Undo, Remove and Restore, Rerun review, and a banner for new commits since the
 review; then the review's diff with Whooper's findings as draft comments under their lines, Include
 in review, Edit, Discard, and one bar that submits the review. Each card says whether its comment is
 included and, when Whooper left it out, why: "left out: line isn't in the PR's diff". The submit bar
 and the walkthrough's decision bar count both, as "1 included · 2 left out". To ask about a comment,
-select its text: the Ask panel quotes it with the comment's file and line. A question you leave
+select its text: the Ask panel quotes it with the comment's file and line. The Ask panel has two
+tabs, Ask and PR, and opens on the one you chose last while the page stays loaded; A opens Ask. The
+PR tab shows when Whooper read the PR, with Refresh ([PR details](#pr-details)); its branches,
+labels, and reviewers; its CI checks, failed first, each with its state in words, red for failed and
+green for passed, a link that opens it on GitHub, and under a failed one how it failed; and its
+description as Markdown, or with Show raw as the exact text. A question you leave
 keeps running, and coming back to the review shows it: the Ask panel opens on the conversation whose
 newest question has no answer, with "Asking…" (and "still working" once it has run 10 seconds) until
 the answer comes, under the answer so far as a Claude ask writes it, or "Interrupted: the answer didn't
@@ -1533,7 +1564,8 @@ the recheck list while the commands above write to it.
 - `runs/<run-id>/`: one review run, named by its UTC start time and PR number. `run.json` is the
   work item with the run ID, merge base, cutoff, agent, and a content hash of each skill in
   `~/.claude/skills`, so a finding traces to the skill text behind it. `github.json` is the PR
-  conversation the run read, missing when the fetch failed. `diff.patch` is the PR's change,
+  conversation the run read, missing when the fetch failed. `pr-details.json` is the PR's labels,
+  branches, reviewers, and CI checks as Whooper last read them ([PR details](#pr-details)). `diff.patch` is the PR's change,
   `git diff <merge base> HEAD`, as a plain patch. `prompt.md` is the prompt the run got.
   The transcript (`transcript.jsonl` for Claude, the ATIF export `transcript.json` for Devin, with
   `devin-config.json` and `stdout.log`) and `stderr.log` are the run, `findings.json` its result

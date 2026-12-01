@@ -1773,9 +1773,178 @@ body.ask-resizing {
   border-block-end: var(--s-border-thin) var(--s-border-style) var(--s-border);
 }
 
-.ask-panel-title {
-  flex: 1;
+/* Ask | PR: two tabs as words; the chosen one is the brighter, with a line under it. */
+.ask-tabs {
+  display: flex;
+  gap: var(--s-space-4);
+}
+
+.ask-tab-button {
+  padding: var(--s-space-4) var(--s-space-8);
+  border: 0;
+  border-block-end: 2px solid transparent;
+  background: none;
+  color: var(--s-text-muted);
+  font: inherit;
   font-weight: 600;
+  cursor: pointer;
+}
+
+.ask-tab-button[aria-selected="true"] {
+  border-block-end-color: var(--s-text);
+  color: var(--s-text);
+}
+
+.ask-tab-button:focus-visible {
+  outline: var(--s-focus-ring-width) solid var(--s-focus-ring-color);
+  outline-offset: -2px;
+}
+
+/* A tab's part of the panel, under its head: the Ask tab's conversation and question box, or the PR tab. */
+.ask-tab {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-block-size: 0;
+}
+
+/* The PR tab: when Whooper read the PR, with Refresh; its branches, labels, and reviewers; its checks;
+   and its description. It scrolls on its own. */
+.pr-tab {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--s-space-16);
+  min-block-size: 0;
+  padding: var(--s-space-12);
+  overflow-y: auto;
+}
+
+.pr-read {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-space-8);
+}
+
+.pr-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--s-space-4) var(--s-space-12);
+  margin: 0;
+  font-size: var(--s-size-sm);
+}
+
+.pr-facts dt {
+  color: var(--s-text-muted);
+}
+
+.pr-facts dd {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-space-4);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.pr-label {
+  padding: 0 var(--s-space-4);
+  border: var(--s-border-thin) var(--s-border-style) var(--s-border);
+  border-radius: var(--s-radius-sm);
+  font-size: var(--s-size-xs);
+}
+
+.pr-section {
+  display: grid;
+  gap: var(--s-space-8);
+}
+
+.pr-section h3 {
+  font-size: var(--s-size-sm);
+  font-weight: 600;
+}
+
+.pr-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-space-8);
+}
+
+.pr-section-head .pt-button[aria-pressed="true"] {
+  border-color: var(--s-border-strong);
+  background: var(--s-surface-elevated);
+}
+
+.pr-check-counts {
+  font-size: var(--s-size-sm);
+}
+
+/* The page's one color mapping: red beside the word failed, green beside passed; pending and skipped
+   stay neutral words. */
+.pr-check-count[data-state="failed"],
+.pr-check[data-state="failed"] .pr-check-state {
+  color: var(--s-error);
+}
+
+.pr-check-count[data-state="passed"],
+.pr-check[data-state="passed"] .pr-check-state {
+  color: var(--s-success);
+}
+
+.pr-checks {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--s-size-sm);
+}
+
+.pr-check {
+  display: grid;
+  grid-template-columns: 4.5rem minmax(0, 1fr) max-content;
+  gap: var(--s-space-4) var(--s-space-8);
+  padding: var(--s-space-4) 0;
+  border-block-end: var(--s-border-thin) var(--s-border-style) var(--s-border);
+}
+
+.pr-check-state {
+  color: var(--s-text-muted);
+}
+
+.pr-check-name,
+.pr-check-url {
+  overflow-wrap: anywhere;
+}
+
+.pr-check-url {
+  color: var(--s-text-muted);
+  font-size: var(--s-size-xs);
+}
+
+.pr-check-summary {
+  grid-column: 2 / -1;
+  color: var(--s-text-secondary);
+  font-family: var(--s-font-mono);
+  font-size: var(--s-size-xs);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.pr-description {
+  font-size: var(--s-size-sm);
+  overflow-wrap: anywhere;
+}
+
+.pr-raw {
+  margin: 0;
+  padding: var(--s-space-8);
+  border: var(--s-border-thin) var(--s-border-style) var(--s-border);
+  border-radius: var(--s-radius-sm);
+  font-family: var(--s-font-mono);
+  font-size: var(--s-size-xs);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .ask-panel-body {

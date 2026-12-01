@@ -15,6 +15,7 @@ import {
   type HostMessage,
   type HostUpdate,
   type PageMessage,
+  type PrDetails,
   type QueuedRequest,
   type RequestedPr,
   type RequestResult,
@@ -248,6 +249,8 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
   /** When the page reran each run, whose review the fake never starts, so the rerun stays queued, and
    * whether Review anyway queued it as a full review. */
   const reruns = new Map<string, { at: string; forced: boolean }>();
+  /** What the page's Refresh read of each run's PR, which replaces the fixture's pr_details. */
+  const readDetails = new Map<string, PrDetails>();
   let lastSync: WhooperStatus["sync"] | undefined;
   let paused = false;
   /** The reviews whooper request queued, by owner/repo#n, which the fake never starts. */
@@ -498,6 +501,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       ...structuredClone(r.extras),
       ...structuredClone(options.shown?.[runId]),
       ...(asks.has(runId) ? { asks: structuredClone(asks.get(runId)!) } : {}),
+      ...(readDetails.has(runId) ? { pr_details: structuredClone(readDetails.get(runId)!) } : {}),
     };
   }
 
@@ -755,6 +759,18 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         return reviewList(args);
       case "show-review":
         return rest[0] === "--asks" ? { run_id: runId, asks: show(runId).asks } : show(runId);
+      case "details": {
+        // As whooper details reads the PR now: its pending checks have passed since, and a PR read
+        // for the first time has no labels, reviewers, or checks.
+        const before = show(runId).pr_details;
+        const now: PrDetails = before
+          ? { ...before, checks: { ...before.checks, items: before.checks.items.map((c) => (c.state === "pending" ? { ...c, state: "passed" as const } : c)) } }
+          : { fetched_at: "", head_sha: record(runId).head_sha, labels: [], base_ref: "main", head_ref: null, reviewers: [], requested_reviewers: [], checks: { state: null, total: 0, items: [] } };
+        now.fetched_at = new Date().toISOString();
+        readDetails.set(runId, now);
+        changed([`runs/${runId}/pr-details.json`]);
+        return structuredClone(now);
+      }
       case "draft":
         return draft(runId, ...rest);
       case "submit": {

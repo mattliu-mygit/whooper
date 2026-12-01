@@ -983,7 +983,8 @@ fn show_prints_a_finished_review() {
             "safe_to_approve": false, "drafts": {"event": "COMMENT", "message": "", "findings": {"1": {"included": true}}},
             "diff": DIFF, "failure": null, "failure_log": null, "asks": [], "submitted": null, "cause": null, "head_sha": "h1",
             "rebased": null, "skipped_by_user": false, "removed_by_user": false, "overview": null, "commits_since_review": null,
-            "co_change": [], "connections": null, "test_gaps": null, "examples": null, "places_patch": null})
+            "co_change": [], "connections": null, "test_gaps": null, "examples": null, "places_patch": null,
+            "description": "", "pr_details": null})
     );
     let drafts: Value =
         serde_json::from_slice(&r.command(&["draft", &Reviews::name(&run)]).stdout).unwrap();
@@ -995,7 +996,7 @@ fn show_prints_a_review_that_failed_stopped_early_or_still_runs() {
     let r = Reviews::new();
     let nothing = json!({"findings": null, "safe_to_approve": false, "drafts": null, "failure_log": null, "asks": [], "submitted": null, "rebased": null,
         "overview": null, "commits_since_review": null, "co_change": [], "connections": null, "test_gaps": null,
-        "examples": null, "places_patch": null});
+        "examples": null, "places_patch": null, "description": "", "pr_details": null});
     let with = |extra: Value| {
         let mut v = nothing.clone();
         for (k, x) in extra.as_object().unwrap() {
@@ -1051,7 +1052,8 @@ fn show_prints_a_review_that_failed_stopped_early_or_still_runs() {
         with(
             json!({"run_id": Reviews::name(&stopped), "run": null, "title": null,
         "author": null, "outcome": "failed", "diff": null, "failure": "the review stopped at an unexpected error\n",
-        "cause": cause("unknown"), "head_sha": null, "skipped_by_user": false, "removed_by_user": false})
+        "cause": cause("unknown"), "head_sha": null, "skipped_by_user": false, "removed_by_user": false,
+        "description": null})
         )
     );
     // A Devin review that is still running may still change its findings.json, so it shows none yet.

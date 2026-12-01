@@ -11,6 +11,7 @@ mod commands;
 mod common;
 mod config;
 mod connections;
+mod details;
 mod diffs;
 mod examples;
 mod fetch;
