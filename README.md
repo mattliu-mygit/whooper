@@ -339,6 +339,11 @@ other review, as for one that runs, which whooper-submit refuses, waits, or fail
 findings that fit, such as a Devin review that passed its time limit after writing them.
 whooper-show gives it too.
 
+`verdict_reason` says why the verdict is what it is, as the review page's verdict banner says it: the
+overview's `verdict_reason` when Whooper keeps the overview, else `findings.json`'s approval reason. It
+is null for a review without findings, such as one that runs or stopped before writing them. Whooper's page shows it beside
+each PR of a stack's panel.
+
 A failed review's `cause` says what stopped it, as `id`, a short `summary`, and `scope`: `all` when
 the cause stops every review until you fix it, and `pr` when it stops only this PR's:
 

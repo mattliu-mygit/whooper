@@ -245,6 +245,7 @@ const SUMMARY_FILES: &[&str] = &[
     "submit.json",
     "github.json",
     "diff.patch",
+    "overview.json",
     SKIPPED_BY_USER,
     REMOVED_BY_USER,
     crate::rebase::REBASED,
@@ -277,6 +278,7 @@ fn summarize(run: &Path, schema: &Value) -> Value {
         "item": review.item,
         "outcome": review.outcome,
         "verdict": f.map(|f| f["approval"]["verdict"].clone()),
+        "verdict_reason": verdict_reason(run, f),
         "not_reviewed_reason": f.filter(|f| f["status"] == "skipped").map(|f| f["skip_reason"].clone()),
         "findings": f.map(|f| f["findings"].as_array().map_or(0, Vec::len)).unwrap_or(0),
         "safe": review.safe,
@@ -293,6 +295,24 @@ fn summarize(run: &Path, schema: &Value) -> Value {
         "ended_at": modified_unix(&run.join("failure.txt")).or_else(|| modified_unix(&run.join("findings.json"))),
         "rebased": rebased(run),
     })
+}
+
+/// Why the review's verdict is what it is, as the review page's verdict banner says it: the reason in
+/// the overview Whooper keeps (read_overview), else findings.json's approval reason; null without
+/// findings.
+fn verdict_reason(run: &Path, findings: Option<&Value>) -> Value {
+    let Some(findings) = findings else {
+        return Value::Null;
+    };
+    let patch = fsx::read_text(&run.join("diff.patch")).unwrap_or_default();
+    let kept = match diff::read_overview(run, &patch) {
+        (Some(overview), None) => overview["verdict_reason"]
+            .as_str()
+            .filter(|r| !r.is_empty())
+            .map(Value::from),
+        _ => None,
+    };
+    kept.unwrap_or_else(|| findings["approval"]["reason"].clone())
 }
 
 /// The run summaries of the state folder (summarize), saved while their files are unchanged and while
@@ -1007,6 +1027,7 @@ impl<'a> Reader<'a> {
             "ended_at": local(&ended_review("ended_at")),
             "outcome": outcome,
             "verdict": ended_review("verdict"),
+            "verdict_reason": ended_review("verdict_reason"),
             "skipped": !not_reviewed.is_null(),
             "not_reviewed_reason": not_reviewed,
             "findings": ended_review("findings").as_u64().unwrap_or(0),

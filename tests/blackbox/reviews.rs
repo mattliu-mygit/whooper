@@ -221,6 +221,15 @@ impl Reviews {
         for (k, v) in fields.as_object().unwrap() {
             r[k] = v.clone();
         }
+        // A review with findings, which give it a verdict, gives their approval reason, which
+        // findings_json writes.
+        if fields.get("verdict_reason").is_none() {
+            r["verdict_reason"] = if r["verdict"].is_null() {
+                Value::Null
+            } else {
+                json!("Ran the orders tests.")
+            };
+        }
         // A failed review with a run.json says whether a later round retries it; with no record and
         // nothing that lists the PR again, none does.
         if r["outcome"] == "failed" && r["head_sha"].is_string() && fields.get("retry").is_none() {
@@ -1142,6 +1151,32 @@ fn show_gives_the_overview_connections_test_gaps_examples_and_places_patch_once_
         json!({"outcome": "running", "overview": null, "connections": null, "test_gaps": null, "examples": null,
             "places_patch": null})
     );
+}
+
+#[test]
+fn status_gives_the_verdict_reason_the_review_page_shows() {
+    let r = Reviews::new();
+    let run = r.run(HOUR, 12);
+    r.finish(&run, "look_first", vec![], "");
+    let reason = || r.reviews()[0]["verdict_reason"].clone();
+    // Without an overview, findings.json's approval reason.
+    assert_eq!(reason(), json!("Ran the orders tests."));
+    // A kept overview's reason comes first, as the verdict banner shows it.
+    let mut kept = json!({"summary": "Renames the --fast flag to --quick in the README.", "verdict_reason": "Only a word changes.",
+        "before_after": [], "places": [], "flow": null, "checked": ["Read the diff."], "not_checked": [],
+        "layers": [{"id": "l1", "title": "README", "intent": "The flag's new name.", "read_hint": "read",
+                    "ranges": [{"path": "README.md", "start_line": 3, "end_line": 3}]}]});
+    r.write(&run, "overview.json", &kept.to_string(), 21);
+    assert_eq!(reason(), json!("Only a word changes."));
+    // An overview Whooper drops, as one with no layers, gives the approval reason again.
+    kept["layers"] = json!([]);
+    r.write(&run, "overview.json", &kept.to_string(), 22);
+    assert_eq!(reason(), json!("Ran the orders tests."));
+    // A review that runs has none yet.
+    let running = r.run(5 * MIN, 14);
+    r.fetched(&running);
+    r.hold(&running, None);
+    assert_eq!(r.reviews()[0]["verdict_reason"], Value::Null);
 }
 
 #[test]

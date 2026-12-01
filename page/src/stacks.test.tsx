@@ -75,7 +75,9 @@ const headings = () => [...document.querySelectorAll(".w-section-title")].map((h
 const section = (id: string) => document.querySelector<HTMLElement>(`[data-section="${id}"]`)!;
 /** The stack's group in section id. */
 const group = (id: string) => section(id).querySelector<HTMLElement>(`[data-stack="${REPO}#11"]`)!;
+/** The chevron that folds the stack's group in section id, and the header's words, which open the stack's panel. */
 const fold = (id: string) => group(id).querySelector<HTMLElement>(".w-stack-fold")!;
+const title = (id: string) => group(id).querySelector<HTMLElement>(".w-stack-open")!;
 const elsewhere = (id: string) => group(id).querySelector<HTMLElement>(".w-stack-elsewhere")!;
 /** What a section shows, in order: each row's title, and a stack's group as "stack". */
 const shownIn = (id: string) =>
@@ -99,11 +101,11 @@ describe("stacks in the lists", () => {
     expect(shownIn("look")).toEqual(["Change number 20", "stack"]);
     expect(shownIn("reviewing")).toEqual(["stack"]);
     // A group of one still shows as the stack's, with the review's place in it.
-    expect(fold("ready")).toHaveTextContent(/^Stack · 1 of 5 PRs · main$/);
+    expect(title("ready")).toHaveTextContent(/^Stack · 1 of 5 PRs · main$/);
     expect(details("ready")).toEqual(["1 of 5 · widgets#11 · @alex"]);
-    expect(fold("look")).toHaveTextContent(/^Stack · 2 of 5 PRs · main$/);
+    expect(title("look")).toHaveTextContent(/^Stack · 2 of 5 PRs · main$/);
     expect(details("look")).toEqual(["2 of 5 · widgets#12 · @alex · +78 −1 · 2 files", "4 of 5 · widgets#14 · @alex"]);
-    expect(fold("reviewing")).toHaveTextContent(/^Stack · 2 of 5 PRs · main$/);
+    expect(title("reviewing")).toHaveTextContent(/^Stack · 2 of 5 PRs · main$/);
     expect(details("reviewing").map((d) => d.split(" · ")[0])).toEqual(["3 of 5", "5 of 5"]);
     // Each group says where the stack's other reviews are, in the sections' order.
     expect(elsewhere("ready")).toHaveTextContent(/^2 more in Needs a look, 2 in Reviewing$/);
@@ -118,7 +120,7 @@ describe("stacks in the lists", () => {
     renderWithFakeHost({ openOnReady: "/", status: STACK() });
     await opened();
     click(within(elsewhere("ready")).getByRole("button", { name: "2 more in Needs a look" }));
-    expect(document.activeElement).toBe(fold("look"));
+    expect(document.activeElement).toBe(title("look"));
     expect(group("look").querySelector(".w-stack-head")).toHaveAttribute("data-selected");
     // A folded group in a folded section opens on the way.
     click(fold("reviewing"));
@@ -126,7 +128,7 @@ describe("stacks in the lists", () => {
     click(screen.getByRole("button", { name: "Reviewing · 2" }));
     expect(section("reviewing").querySelector(".w-rows")).toBeNull();
     click(within(elsewhere("look")).getByRole("button", { name: "2 in Reviewing" }));
-    expect(document.activeElement).toBe(fold("reviewing"));
+    expect(document.activeElement).toBe(title("reviewing"));
     expect(fold("reviewing")).toHaveAttribute("aria-expanded", "true");
     expect(details("reviewing")).toHaveLength(2);
   });
@@ -140,7 +142,7 @@ describe("stacks in the lists", () => {
     await opened();
     expect(group("look")).toBeNull();
     click(within(elsewhere("ready")).getByRole("button", { name: "1 more in Needs a look" }));
-    expect(document.activeElement).toBe(fold("look"));
+    expect(document.activeElement).toBe(title("look"));
     expect(shownIn("look")).toHaveLength(13);
   });
 
@@ -150,7 +152,7 @@ describe("stacks in the lists", () => {
       status: statusOf(review(11, "look", 1, { stack: inStack(11, 3) }), review(12, "reviewing", 2, { stack: inStack(12, 3) })),
     });
     await screen.findByRole("list", { name: "Needs a look" });
-    expect(fold("look")).toHaveTextContent(/^Stack · 1 of 3 PRs · main$/);
+    expect(title("look")).toHaveTextContent(/^Stack · 1 of 3 PRs · main$/);
     expect(elsewhere("look")).toHaveTextContent(/^1 more in Reviewing, 1 not shown$/);
     expect(within(elsewhere("look")).getAllByRole("button").map((b) => b.textContent)).toEqual(["1 more in Reviewing"]);
   });
@@ -161,7 +163,7 @@ describe("stacks in the lists", () => {
     click(fold("look"));
     expect(fold("look")).toHaveAttribute("aria-expanded", "false");
     expect(group("look").querySelectorAll("[data-row]")).toHaveLength(0);
-    expect(fold("look")).toHaveTextContent(/^Stack · 2 of 5 PRs · main$/);
+    expect(title("look")).toHaveTextContent(/^Stack · 2 of 5 PRs · main$/);
     expect(elsewhere("look")).toHaveTextContent("1 more in Ready to approve, 2 in Reviewing");
     // The other sections' groups stay open.
     expect(group("reviewing").querySelectorAll("[data-row]")).toHaveLength(2);
@@ -231,7 +233,7 @@ describe("stacks in the lists", () => {
     expect(document.activeElement).toHaveTextContent("Change number 13");
     for (let i = 0; i < 4; i++) press("k");
     expect(selected()).toBe("stack in look");
-    expect(document.activeElement).toBe(fold("look"));
+    expect(document.activeElement).toBe(title("look"));
     press("x");
     expect(bar()).toHaveTextContent("2 selected in Needs a look");
     press("Escape");
@@ -241,10 +243,11 @@ describe("stacks in the lists", () => {
     press("k");
     press("k");
     expect(selected()).toBe("stack in look");
-    // Enter on the body opens the folded group again.
+    // Enter on the body opens the stack's panel.
     (document.activeElement as HTMLElement).blur();
     press("Enter");
-    expect(fold("look")).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("complementary", { name: "Stack · 5 PRs · main" })).toBeInTheDocument();
+    expect(title("look")).toHaveAttribute("aria-expanded", "true");
   });
 
   it("shows a review as a plain row once the search leaves out the rest of its stack", async () => {
@@ -270,7 +273,7 @@ describe("stacks in the lists", () => {
     await screen.findByRole("list", { name: "Removed" });
     expect(headings()).toEqual(["Removed · 3"]);
     expect(shownIn("removed")).toEqual(["Change number 30", "stack"]);
-    expect(fold("removed")).toHaveTextContent(/^Stack · 2 PRs · main$/);
+    expect(title("removed")).toHaveTextContent(/^Stack · 2 PRs · main$/);
     expect(elsewhere("removed")).toBeEmptyDOMElement();
     expect(details("removed").map((d) => d.split(" · ").slice(0, 2).join(" · "))).toEqual(["1 of 2 · example-org/widgets#11", "2 of 2 · example-org/widgets#12"]);
     click(screen.getByRole("button", { name: `Actions for the 2 PRs of stack ${REPO}#11 in Removed` }));

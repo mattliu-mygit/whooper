@@ -451,8 +451,10 @@ ul {
   padding: var(--s-space-8) var(--s-space-12) 0;
 }
 
+/* Its controls wrap to a second line in a column too narrow for them, as beside a stack's panel. */
 .w-review-header-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--s-space-8);
 }
@@ -463,6 +465,27 @@ ul {
 
 .w-pr-link {
   font-size: var(--s-size-xs);
+  white-space: nowrap;
+}
+
+/* The open review's place in its stack, which opens the stack's panel. */
+.w-stack-chip {
+  padding: 0 var(--s-space-8);
+  border: var(--s-border-thin) var(--s-border-style) var(--s-border);
+  border-radius: var(--s-radius-sm);
+  background: none;
+  color: var(--s-text-secondary);
+  font: inherit;
+  font-size: var(--s-size-xs);
+  line-height: 1.6;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.w-stack-chip:hover,
+.w-stack-chip[aria-expanded="true"] {
+  background: var(--s-surface);
+  color: var(--s-text);
 }
 
 .w-versions {
@@ -576,9 +599,10 @@ ul {
 /* The page's frame: its own sidebar of tabs, which stands in for Prompting Time's folded one, and the
    open tab or review beside it. The sidebar shares the page's background, as Prompting Time's does,
    behind a border, and its words sit one step dimmer than the content's. */
+/* The tabs or their rail, the list or the review, and a stack's panel when one shows. */
 .w-app {
   display: grid;
-  grid-template-columns: 13.5rem minmax(0, 1fr);
+  grid-template-columns: 13.5rem minmax(0, 1fr) minmax(0, max-content);
   block-size: 100%;
 }
 
@@ -652,6 +676,8 @@ ul {
   display: flex;
   flex-direction: column;
   min-inline-size: 0;
+  /* Nothing in it draws under a stack's panel beside it. */
+  overflow-x: clip;
   min-block-size: 0;
 }
 
@@ -899,20 +925,39 @@ ul {
   box-shadow: inset 2px 0 0 var(--s-border-interactive);
 }
 
+/* The chevron that folds the group, and the header's words, which open the stack's panel. */
 .w-stack-fold {
-  display: flex;
+  display: grid;
+  flex: none;
+  place-items: center;
+  min-block-size: var(--s-control-height-sm);
+  padding: var(--s-space-8) 0 var(--s-space-8) var(--s-space-12);
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.w-stack-open {
   flex: 0 1 auto;
-  align-items: center;
-  gap: var(--s-space-8);
   min-inline-size: 0;
   min-block-size: var(--s-control-height-sm);
-  padding: var(--s-space-8) var(--s-space-12);
+  padding: var(--s-space-8) var(--s-space-8);
   border: 0;
   background: none;
   color: var(--s-text);
   font-size: var(--s-size-sm);
+  font-weight: var(--s-weight-medium);
   text-align: start;
   cursor: pointer;
+}
+
+.w-stack-open:hover {
+  text-decoration: underline;
+}
+
+.w-stack-open[aria-expanded="true"] {
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
 }
 
 .w-stack-fold svg {
@@ -920,11 +965,6 @@ ul {
   inline-size: var(--s-space-12);
   block-size: var(--s-space-12);
   color: var(--s-text-secondary);
-}
-
-.w-stack-title {
-  flex: none;
-  font-weight: var(--s-weight-medium);
 }
 
 /* Where the stack's other reviews are, "1 more in Needs a look, 1 in Review failed", each section's a
@@ -1258,7 +1298,7 @@ ul {
 /* While a review shows, the tabs fold to this rail, as Prompting Time's All work folds while a plugin
    shows: an arrow and its words turned 90 degrees. */
 .w-app[data-railed] {
-  grid-template-columns: 2rem minmax(0, 1fr);
+  grid-template-columns: 2rem minmax(0, 1fr) minmax(0, max-content);
 }
 
 .w-rail {
@@ -1398,4 +1438,128 @@ ul {
 .w-request-actions {
   display: flex;
   gap: var(--s-space-8);
+}
+
+/* A stack's panel at the window's right, as wide as the Ask panel, whose handle it shares: its title
+   and actions, then the stack's PRs, bottom first, the open review's marked. */
+.stack-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  inline-size: clamp(320px, var(--ask-width, 420px), max(320px, 70vw));
+  min-block-size: 0;
+  border-inline-start: var(--s-border-thin) var(--s-border-style) var(--s-border);
+  font-size: var(--s-size-sm);
+}
+
+.stack-panel-head {
+  display: grid;
+  gap: var(--s-space-8);
+  padding: var(--s-space-8) var(--s-space-12);
+  border-block-end: var(--s-border-thin) var(--s-border-style) var(--s-border);
+}
+
+.stack-panel-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--s-space-8);
+}
+
+.stack-panel-title {
+  flex: 1;
+  margin: 0;
+  font-size: var(--s-size-sm);
+  font-weight: 600;
+}
+
+.stack-panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-space-8);
+}
+
+.stack-panel-keys {
+  margin-inline-start: auto;
+  color: var(--s-text-muted);
+  font-size: var(--s-size-xs);
+}
+
+.stack-panel-body {
+  flex: 1;
+  min-block-size: 0;
+  padding: var(--s-space-8);
+  overflow-y: auto;
+}
+
+.stack-members {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.stack-member {
+  display: grid;
+  grid-template-columns: 3.25rem minmax(0, 1fr);
+  gap: var(--s-space-8);
+  padding: var(--s-space-8);
+  border-radius: var(--s-radius-sm);
+}
+
+.stack-member:focus-within {
+  background: var(--s-surface);
+}
+
+/* The open review's PR. */
+.stack-member[data-current] {
+  background: var(--s-surface);
+  box-shadow: inset 2px 0 0 var(--s-border-interactive);
+}
+
+.stack-member-place {
+  padding-block-start: 1px;
+  color: var(--s-text-muted);
+  font-size: var(--s-size-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.stack-member-body {
+  display: grid;
+  gap: var(--s-space-4);
+  min-inline-size: 0;
+}
+
+.stack-member-open {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--s-text);
+  font: inherit;
+  font-weight: var(--s-weight-medium);
+  text-align: start;
+  cursor: pointer;
+}
+
+.stack-member-open:hover {
+  text-decoration: underline;
+}
+
+.stack-member-meta,
+.stack-member-reason {
+  margin: 0;
+  color: var(--s-text-secondary);
+  font-size: var(--s-size-xs);
+}
+
+.stack-member-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-space-4);
+}
+
+.stack-member-reason {
+  color: var(--s-text);
 }
