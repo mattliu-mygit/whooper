@@ -274,7 +274,7 @@ describe("Whooper's page with the fake host", () => {
     expect(within(locked).getByRole("button", { name: "Leave out" })).toHaveAccessibleDescription("The review was submitted, so its drafts no longer change.");
   }, 30_000);
 
-  it("sends the @-mentions whooper-submit refused once the user presses Send with the mentions", async () => {
+  it("names each @-mention whooper-submit refused, says backticks fix a handle that isn't a person, and posts once the user presses Post anyway", async () => {
     const confirmSubmit = vi.fn().mockResolvedValue(true);
     const host = renderWithFakeHost({ ...OPEN, confirmSubmit });
     const nit = await thread("config_test.go:18");
@@ -284,19 +284,22 @@ describe("Whooper's page with the fake host", () => {
     await waitFor(() => expect(within(nit).queryByRole("textbox", { name: "Comment" })).not.toBeInTheDocument());
     const bar = screen.getByRole("region", { name: "Submit review" });
     // Nothing shows until a submit comes back refused.
-    expect(within(bar).queryByRole("button", { name: "Send with the mentions" })).not.toBeInTheDocument();
+    expect(within(bar).queryByRole("button", { name: "Post anyway" })).not.toBeInTheDocument();
 
     fireEvent.click(within(bar).getByRole("button", { name: "Submit review" }));
-    // whooper-submit's stderr is the reason, and the refusal is not repeated as an error.
-    expect(await within(bar).findByText(/the review @-mentions someone, and posting would notify them/)).toBeInTheDocument();
+    // The bar names each handle and where it is, and says how to keep one from notifying anyone.
+    expect(await within(bar).findByText(/Posting would notify these people or teams on GitHub:/)).toBeInTheDocument();
+    expect(within(bar).getByRole("listitem")).toHaveTextContent(/^@sam in the comment on internal\/cacheconfig\/config_test\.go:18$/);
+    expect(within(bar).getByText(/put it in backticks in its comment, and GitHub won't notify anyone\. Or post anyway\./)).toBeInTheDocument();
+    // The refusal is not repeated as an error.
     expect(within(bar).queryByRole("alert")).not.toBeInTheDocument();
     expect(within(bar).queryByRole("button", { name: "Approve anyway" })).not.toBeInTheDocument();
-    fireEvent.click(await enabled(() => within(bar).getByRole("button", { name: "Send with the mentions" })));
+    fireEvent.click(await enabled(() => within(bar).getByRole("button", { name: "Post anyway" })));
     expect(await approved("example-org/widgets#101")).toBeInTheDocument();
     expect(host.refusals).toEqual([12]);
     expect(host.calls("submit")).toEqual([[RUN], [RUN, "--allow-mentions"]]);
     expect(confirmSubmit).toHaveBeenCalledTimes(1);
-    expect(within(bar).queryByRole("button", { name: "Send with the mentions" })).not.toBeInTheDocument();
+    expect(within(bar).queryByRole("button", { name: "Post anyway" })).not.toBeInTheDocument();
   }, 30_000);
 
   it("asks before approving a run that is not safe to approve, then sends the mentions after their refusal", async () => {
@@ -315,7 +318,7 @@ describe("Whooper's page with the fake host", () => {
     expect(await within(bar).findByText(/Approve anyway, or post as a comment\?/)).toBeInTheDocument();
     expect(host.calls("submit")).toEqual([]);
     fireEvent.click(await enabled(() => within(bar).getByRole("button", { name: "Approve anyway" })));
-    fireEvent.click(await enabled(() => within(bar).getByRole("button", { name: "Send with the mentions" })));
+    fireEvent.click(await enabled(() => within(bar).getByRole("button", { name: "Post anyway" })));
     expect(await approved("example-org/widgets#107")).toBeInTheDocument();
     expect(host.refusals).toEqual([12]);
     expect(host.calls("submit")).toEqual([[newest, "--approve-anyway"], [newest, "--approve-anyway", "--allow-mentions"]]);
@@ -342,7 +345,7 @@ describe("Whooper's page with the fake host", () => {
     // It is not repeated as an error, and no flag lets it through.
     expect(within(bar).queryByRole("alert")).not.toBeInTheDocument();
     expect(within(bar).queryByRole("button", { name: "Approve anyway" })).not.toBeInTheDocument();
-    expect(within(bar).queryByRole("button", { name: "Send with the mentions" })).not.toBeInTheDocument();
+    expect(within(bar).queryByRole("button", { name: "Post anyway" })).not.toBeInTheDocument();
     expect(host.refusals).toEqual([14]);
     expect(confirmSubmit).not.toHaveBeenCalled();
 

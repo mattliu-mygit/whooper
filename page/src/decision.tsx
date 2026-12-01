@@ -6,8 +6,9 @@ import { concernWords, isConcern } from "./text";
 
 /** whooper-submit's exit code when the review approves a run that is not safe to approve. */
 const NOT_SAFE = 11;
-/** What lets a submit through that whooper-submit refused with exit 12 (the review @-mentions someone). */
-const MENTIONS = { code: 12, flag: "--allow-mentions", label: "Send with the mentions" };
+/** What lets a submit through that whooper-submit refused with exit 12: posting would notify a person
+ * or team that the review @-mentions. */
+const MENTIONS = { code: 12, flag: "--allow-mentions", label: "Post anyway" };
 const APPROVE_ANYWAY = { flag: "--approve-anyway", label: "Approve anyway" };
 /** whooper-submit's exit code when an included comment sits on a line outside the PR's diff, where
  * GitHub takes no comment (OUTSIDE_DIFF_EXIT in lib/whooper.py). No flag lets it through: the user
@@ -67,8 +68,26 @@ function refusalOf(e: unknown, findings: FindingsResult): Refusal | null {
   // The page asks before an approval of a run that is not safe to approve, so this refusal comes only
   // when the run's drafts changed elsewhere, such as with bin/whooper draft, after the page read them.
   if (code === NOT_SAFE) return notSafe(findings);
-  // A refusal the next button lets through shows whooper-submit's stderr as that button's reason.
-  return code === MENTIONS.code ? { why: stderr.trim() || e.message, named: [], override: MENTIONS } : null;
+  return code === MENTIONS.code ? mentionsRefusal(stderr) : null;
+}
+
+/**
+ * whooper-submit's refusal of the @-mentions that would notify someone (exit 12), which names each
+ * handle and where it is on a line of its own: "  @alice in the comment on a.go:3 (finding 1)". A
+ * handle that isn't a person or team, such as the package @example-org/components, notifies no one once
+ * it's in backticks, so the page says so and offers Post anyway for the rest.
+ */
+function mentionsRefusal(stderr: string): Refusal {
+  const named = stderr
+    .split("\n")
+    .filter((line) => line.startsWith("  @"))
+    .map((line) => line.trim());
+  return {
+    why: "Posting would notify these people or teams on GitHub:",
+    named,
+    ask: "If one isn't a person or team, such as a package name, put it in backticks in its comment, and GitHub won't notify anyone. Or post anyway.",
+    override: MENTIONS,
+  };
 }
 
 export type Decision = ReturnType<typeof createDecision>;
@@ -97,7 +116,7 @@ export function createDecision(store: PageStore) {
   let saving: Promise<unknown> = Promise.resolve();
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal("");
-  // The flags the user added by pressing Approve anyway or Send with the mentions, which the next of
+  // The flags the user added by pressing Approve anyway or Post anyway, which the next of
   // those buttons keeps, and the last submit's refusal.
   const [flags, setFlags] = createSignal<string[]>([]);
   const [refusal, setRefusal] = createSignal<Refusal | null>(null);

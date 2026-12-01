@@ -1,7 +1,9 @@
 //! The user's drafts for a review, and whooper-submit, the only command that writes to GitHub.
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
+use std::sync::LazyLock;
 
 use regex::Regex;
 use serde_json::{Value, json};
@@ -27,18 +29,147 @@ const VETTED: &str = "AI comment (vetted)";
 const PRE_APPROVAL: &str = "Pre-approving to unblock";
 pub const DRAFT_USAGE: &str = "usage: whooper draft <run-id> [include <id> | leave-out <id> | text <id> <text> | add <path> <LEFT|RIGHT> <line> <text> [--from-ask <ask-id> | --from-place <place-id>] | remove <id> | dismiss <place-id> | approve | comment | message <text>]";
 
-/// The @-mentions in text, such as @alice or the team @example-org/reviewers. A handle preceded by a
-/// word character, a dot, an @, or a slash, as in an email address or a path, is none.
+/// The @-handles in text that GitHub may turn into mentions, such as @alice or the team
+/// @example-org/reviewers. A handle preceded by a word character, a dot, an @, or a slash, as in an
+/// email address or a path, is none, and so is one in code: an inline code span, such as
+/// `@example-org/components`, or a fenced or indented code block, which GitHub never reads for mentions.
+/// Whether the user or team exists, which decides whether GitHub notifies anyone, is for
+/// handle_exists.
 pub fn mentions(text: &str) -> Vec<String> {
-    let re = Regex::new(r"(?:^|[^\w.@/])(@[A-Za-z0-9][A-Za-z0-9-]*(?:/[A-Za-z0-9_-]+)?)").unwrap();
+    static HANDLE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?:^|[^\w.@/])(@[A-Za-z0-9][A-Za-z0-9-]*(?:/[A-Za-z0-9_-]+)?)").unwrap()
+    });
+    let prose = without_code_spans(&without_code_blocks(text));
     let mut found = Vec::new();
     let mut at = 0;
-    while let Some(m) = re.captures_at(text, at) {
+    while let Some(m) = HANDLE.captures_at(&prose, at) {
         let handle = m.get(1).unwrap();
         found.push(handle.as_str().to_string());
         at = handle.end();
     }
     found
+}
+
+/// text with each line of a fenced or indented code block made empty, as CommonMark reads blocks. A
+/// line indented 4 spaces under a list item is the item's text, not code, so after a list item no
+/// indented line counts as code until an unindented line that is not an item follows a blank line.
+/// Blockquotes and HTML blocks are read as prose, so a handle in them still counts: the safe side.
+fn without_code_blocks(text: &str) -> String {
+    static LIST_ITEM: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^(?:[-+*]|\d{1,9}[.)])(?:\s|$)").unwrap());
+    let mut lines = Vec::new();
+    // The open fence's character and length, if a fence is open.
+    let mut fence: Option<(char, usize)> = None;
+    let (mut after_blank, mut in_indented, mut in_list) = (true, false, false);
+    for line in text.split('\n') {
+        let indent = line
+            .chars()
+            .take_while(|c| *c == ' ' || *c == '\t')
+            .map(|c| if c == '\t' { 4 } else { 1 })
+            .sum::<usize>();
+        let rest = line.trim_start();
+        let blank = rest.is_empty();
+        if let Some((c, n)) = fence {
+            if rest.trim_end().len() >= n && rest.trim_end().chars().all(|r| r == c) {
+                fence = None;
+            }
+            lines.push("");
+            continue;
+        }
+        if indent <= 3 || in_list {
+            let c = rest.chars().next().unwrap_or(' ');
+            let n = rest.chars().take_while(|r| *r == c).count();
+            if (c == '`' || c == '~') && n >= 3 && !(c == '`' && rest[n..].contains('`')) {
+                fence = Some((c, n));
+                (after_blank, in_indented) = (false, false);
+                lines.push("");
+                continue;
+            }
+        }
+        if !blank && indent >= 4 && !in_list && (after_blank || in_indented) {
+            in_indented = true;
+            lines.push("");
+            continue;
+        }
+        if !blank {
+            if LIST_ITEM.is_match(rest) {
+                in_list = true;
+            } else if indent == 0 && after_blank {
+                in_list = false;
+            }
+            in_indented = false;
+        }
+        after_blank = blank;
+        lines.push(line);
+    }
+    lines.join("\n")
+}
+
+/// text with each inline code span, such as `@example-org/components` or ``a ` b``, replaced by a space.
+/// A run of n backticks opens a span that the next run of exactly n backticks in its paragraph
+/// closes; without one the backticks are text, and so is an escaped backtick, \`.
+fn without_code_spans(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let run = |i: usize| bytes[i..].iter().take_while(|b| **b == b'`').count();
+    let mut prose = String::with_capacity(text.len());
+    let (mut copied, mut i) = (0, 0);
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' if bytes.get(i + 1).is_some_and(u8::is_ascii_punctuation) => i += 2,
+            b'`' => {
+                let n = run(i);
+                let mut j = i + n;
+                let mut close = None;
+                while j < bytes.len() {
+                    if bytes[j] == b'\n'
+                        && text[j + 1..].split('\n').next().unwrap().trim().is_empty()
+                    {
+                        break;
+                    }
+                    if bytes[j] == b'`' {
+                        let m = run(j);
+                        if m == n {
+                            close = Some(j + m);
+                            break;
+                        }
+                        j += m;
+                    } else {
+                        j += 1;
+                    }
+                }
+                match close {
+                    Some(end) => {
+                        prose.push_str(&text[copied..i]);
+                        prose.push(' ');
+                        (copied, i) = (end, end);
+                    }
+                    None => i += n,
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    prose.push_str(&text[copied..]);
+    prose
+}
+
+/// What gh read about a handle: whether its user or team exists, or why it could not tell.
+type Known = std::result::Result<bool, String>;
+
+/// Whether GitHub would notify anyone for handle, as gh reads it: a user for @login, a team of the
+/// org for @org/slug; Err with why when gh could not tell. known keeps each answer for the rest of
+/// the submit, so a handle written twice is read once.
+fn handle_exists(handle: &str, known: &mut HashMap<String, Known>) -> Known {
+    known
+        .entry(handle.to_string())
+        .or_insert_with(|| {
+            let name = handle.trim_start_matches('@');
+            match name.split_once('/') {
+                Some((org, team)) => gh::exists(&format!("orgs/{org}/teams/{team}")),
+                None => gh::exists(&format!("users/{name}")),
+            }
+        })
+        .clone()
 }
 
 /// The findings.json of the review in run, for whooper-<command>, draft or submit, which read its
@@ -626,28 +757,47 @@ pub fn submit(state: &Path, run_id: &str, flags: &SubmitFlags) -> Result<()> {
             ));
         }
     }
+    // Each handle with where it is, and what reading it on GitHub found when that failed. With
+    // --allow-mentions nothing is read, since the review posts either way.
     let mut found = Vec::new();
-    for (f, body) in &comments {
-        for m in mentions(body) {
-            found.push(format!(
-                "{m} in the comment on {}:{} (finding {})",
-                f["path"].as_str().unwrap_or_default(),
-                f["line"],
-                f["id"].as_str().unwrap_or_default()
-            ));
+    if !flags.allow_mentions {
+        let mut known = HashMap::new();
+        let places = comments
+            .iter()
+            .map(|(f, body)| {
+                let place = format!(
+                    "in the comment on {}:{} (finding {})",
+                    f["path"].as_str().unwrap_or_default(),
+                    f["line"],
+                    f["id"].as_str().unwrap_or_default()
+                );
+                (place, body.as_str())
+            })
+            .chain([("in the message".to_string(), message.as_str())]);
+        for (place, text) in places {
+            for handle in mentions(text) {
+                match handle_exists(&handle, &mut known) {
+                    Ok(false) => {}
+                    Ok(true) => found.push((handle, place.clone())),
+                    Err(why) => {
+                        let what = if handle.contains('/') { "team" } else { "user" };
+                        found.push((
+                            handle,
+                            format!(
+                                "{place}. Whooper couldn't check that this {what} exists: {why}"
+                            ),
+                        ))
+                    }
+                }
+            }
         }
     }
-    found.extend(
-        mentions(&message)
-            .into_iter()
-            .map(|m| format!("{m} in the message")),
-    );
-    if !found.is_empty() && !flags.allow_mentions {
-        let listed: String = found.iter().map(|m| format!("  {m}\n")).collect();
+    if let Some((first, _)) = found.first() {
+        let listed: String = found.iter().map(|(h, w)| format!("  {h} {w}\n")).collect();
         return Err(refuse(
             MENTIONS_EXIT,
             format!(
-                "whooper-submit: nothing posted: the review @-mentions someone, and posting would notify them:\n{listed}Pass --allow-mentions to post it anyway."
+                "whooper-submit: nothing posted: posting would notify these people or teams on GitHub:\n{listed}If one isn't a person or team, such as a package name or a path, write it in backticks, like `{first}`, and GitHub notifies no one. To notify them, close this and press Post anyway on the review's page in Prompting Time. From a terminal, pass --allow-mentions."
             ),
         ));
     }
@@ -705,5 +855,56 @@ pub fn submit(state: &Path, run_id: &str, flags: &SubmitFlags) -> Result<()> {
                 "whooper-submit: posting failed; unless GitHub answered with an error, check the PR before submitting again:\n{printed}"
             )
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_handle_in_prose_is_a_mention_and_an_email_or_a_path_is_none() {
+        assert_eq!(
+            mentions(
+                "cc @alice and @example-org/orders-team, not alice@example.com or src/@types/x"
+            ),
+            ["@alice", "@example-org/orders-team"]
+        );
+        // A real draft's package name, written in plain text, still counts until gh says no team has it.
+        assert_eq!(
+            mentions("The app shell and @example-org/components only ship `@font-face` rules"),
+            ["@example-org/components"]
+        );
+    }
+
+    #[test]
+    fn a_handle_in_an_inline_code_span_is_none() {
+        assert_eq!(
+            mentions("`@example-org/components` and ``a ` @bob`` ship it"),
+            Vec::<String>::new()
+        );
+        // A run of two backticks closes only at the next run of two, so a single one inside is code.
+        assert_eq!(mentions("``@a`b`` then @carol"), ["@carol"]);
+        // Backticks with no closing run, or escaped, are text.
+        assert_eq!(mentions("a ` then @dana"), ["@dana"]);
+        assert_eq!(mentions(r"\`@erin\`"), ["@erin"]);
+        // A span ends with its paragraph.
+        assert_eq!(mentions("`open\n\n@frank`"), ["@frank"]);
+        assert_eq!(mentions("`spans\na line @gus`"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_handle_in_a_fenced_or_indented_code_block_is_none() {
+        let fenced = "Run:\n```ts\nimport x from \"@example-org/components\";\n```\nthen ask @hana.";
+        assert_eq!(mentions(fenced), ["@hana"]);
+        let tildes = "~~~~\n@ivan\n~~~\nstill code @jo\n~~~~\n@kim";
+        assert_eq!(mentions(tildes), ["@kim"]);
+        // A fence nobody closes runs to the end.
+        assert_eq!(mentions("```\n@lee"), Vec::<String>::new());
+        let indented = "Like this:\n\n    @decorator\n    def f(): pass\n\nthanks @max";
+        assert_eq!(mentions(indented), ["@max"]);
+        // An indented line can't start code inside a paragraph, and is a list item's text.
+        assert_eq!(mentions("Text\n    @ned"), ["@ned"]);
+        assert_eq!(mentions("- item\n\n    @olga owns it"), ["@olga"]);
     }
 }
