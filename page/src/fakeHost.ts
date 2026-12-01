@@ -20,8 +20,10 @@ import {
   type RequestResult,
   type ReviewList,
   type Shown,
+  type UserStart,
   type WhooperStatus,
 } from "./protocol";
+import { startWords } from "./text";
 
 // A stand-in for Prompting Time, for development (dev/index.html) and the page's tests. It runs the
 // page's calls of the manifest's actions on the invented reviews in fixtures.ts the way Whooper's
@@ -83,6 +85,10 @@ export interface FakeHostOptions {
   /** Opens a URL the page may open, as Prompting Time hands it to the user's browser; without it the
    * fake host only records it in `opened`. */
   openUrl?: (url: string) => void;
+  /** How the fake whooper run starts a review the user queued, which the fake never runs: started,
+   * whose row then says it starts, or waits for a slot behind `ahead` others; unless paused, which
+   * holds every one. Without it each waits behind none. */
+  userStart?: { start: "started" | "waits"; ahead?: number };
 }
 
 /** The actions prompting-time-plugin.json declares. */
@@ -249,6 +255,20 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
   /** How many rounds the page started that still run, as a slow round keeps one running. */
   let roundsRunning = 0;
 
+  /** How the fake whooper run starts a review the user queued now (userStart), as status words it. */
+  const userStart = (): { start: UserStart; ahead: number } => {
+    if (paused) return { start: "paused", ahead: 0 };
+    const how = options.userStart ?? { start: "waits" };
+    return how.start === "started" ? { start: "starting", ahead: 0 } : { start: "waits", ahead: how.ahead ?? 0 };
+  };
+  /** What whooper rerun or whooper request prints of how a review it queued starts. */
+  const startedLine = () => {
+    const { start, ahead } = userStart();
+    if (start === "starting") return { word: "started" as const, tail: "" };
+    if (start === "paused") return { word: "paused" as const, tail: "; Whooper is paused, and whooper resume starts it" };
+    return { word: "waits" as const, tail: `; it starts when a review finishes${ahead > 0 ? ` (${ahead} ahead)` : ""}`, ahead };
+  };
+
   /** What whooper request prints for text, and with --queue queues each --pick, or each selected PR. */
   function request(args: string[]): RequestResult {
     // The text may follow "--", as the page's Find sends it.
@@ -269,6 +289,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     const prs = options.request?.(text) ?? own();
     const ref = (pr: RequestedPr) => `${pr.repo}#${pr.pr}`;
     let queued = 0;
+    let started = 0;
     const refused: string[] = [];
     for (const pr of prs) {
       if (requested.has(ref(pr))) {
@@ -282,6 +303,10 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       pr.queued = chosen && pr.queueable;
       if (!pr.queued) continue;
       queued += 1;
+      const how = startedLine();
+      pr.start = how.word;
+      pr.ahead = how.ahead ?? null;
+      if (how.word === "started") started += 1;
       requested.set(ref(pr), {
         repo: pr.repo,
         pr: pr.pr,
@@ -316,7 +341,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     if (queue && queued === 0 && refused.length > 0) throw new Error(`whooper-request: ${refused.join("; ")}`);
     if (queue) changed(prs.filter((pr) => pr.queued).map((pr) => `rechecks/${pr.repo.replace("/", "-")}-${pr.pr}.json`));
     const resolved = refs.length > 0 ? "refs" : "agent";
-    return { format: 1, text: text.trim(), resolved_by: resolved, prs, notes: refused, ...(queue ? { queued } : {}) };
+    return { format: 1, text: text.trim(), resolved_by: resolved, prs, notes: refused, ...(queue ? { queued, started } : {}) };
   }
   let settings = options.settings ?? fixtures.settings();
   /** The exit code of each submit whooper-submit --print refused, in order. */
@@ -375,7 +400,10 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     const prs = new Set<string>();
     return {
       since,
-      requests: [...requested.values()].map((r) => ({ ...r, runs_now: roundsRunning > 0 })),
+      requests: [...requested.values()].map((r) => {
+        const { start, ahead } = userStart();
+        return { ...r, runs_now: roundsRunning > 0, start, ahead, words: startWords("Review", start, ahead) };
+      }),
       reviews: all.reviews.flatMap((review) => {
         const pr = `${review.repo}#${review.pr}`;
         if (prs.has(pr)) return [];
@@ -396,11 +424,16 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       review.removed_by_user = removed.has(review.run_id);
       if (submitted.has(review.run_id)) review.submitted = { event: draftsOf(review.run_id).event, at: "2031-07-27T15:40:00-07:00" };
       if (review.skipped_by_user || review.removed_by_user || review.submitted) review.needs_you = false;
-      // The fake runs no round, so a rerun waits for the next one. A skip after it holds it back.
+      // The fake runs no review, so a rerun stays queued, starting as userStart says. A skip after it
+      // holds it back.
       const rerun = review.skipped_by_user ? undefined : reruns.get(review.run_id);
       review.rerun_queued_at = rerun?.at ?? null;
       review.rerun_forced = rerun?.forced ?? false;
       review.rerun_runs_now = false;
+      const how = rerun ? userStart() : null;
+      review.rerun_start = how?.start ?? null;
+      review.rerun_ahead = how?.ahead ?? null;
+      review.rerun_words = how ? startWords(rerun!.forced ? "Full review" : "Rerun", how.start, how.ahead) : null;
       if (rerun) review.needs_you = false;
     }
     // In status format 2, a removed review leaves the items, and a skipped or submitted one is done,
@@ -412,11 +445,11 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       const review = base.reviews.find((r) => r.run_id === item.id);
       if (!review?.rerun_queued_at) continue;
       item.group = "reviewing";
-      item.dot = "idle";
+      item.dot = review.rerun_start === "starting" ? "running" : "idle";
       item.updated_at = review.rerun_queued_at;
       item.actions = item.actions?.map((action) => (action === "review-anyway" ? "retry" : action));
       const named = (item.detail ?? "").split(" · ").filter((part, i) => i === 0 || part === `@${review.author}`);
-      item.detail = [...named, review.rerun_forced ? "Full review queued · next round" : "Rerun queued · next round"].join(" · ");
+      item.detail = [...named, review.rerun_words].join(" · ");
     }
     for (const item of base.items)
       if (skipped.has(item.id) || submitted.has(item.id)) {
@@ -613,7 +646,9 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         removed.delete(runId);
         reruns.set(runId, { at: "2031-07-27T15:40:00-07:00", forced });
         changed([`rechecks/${r.repo.replace("/", "-")}-${r.pr}.json`]);
-        return `queued ${forced ? "a full review" : "another review"} of ${r.repo}#${r.pr} at ${r.head_sha} for the next round; bin/whooper-round runs that round now`;
+        const what = `${forced ? "a full review" : "another review"} of ${r.repo}#${r.pr} at ${r.head_sha}`;
+        const how = startedLine();
+        return how.word === "started" ? `started ${what}` : `queued ${what}${how.tail}`;
       }
     }
   }

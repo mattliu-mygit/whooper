@@ -149,7 +149,8 @@ fn text(o: &Output) -> (Option<i32>, String, String) {
     )
 }
 
-const QUEUED: &str = "queued another review of example-org/example-repo#12 at h1 for the next round; bin/whooper round runs that round now\n";
+// No whooper run runs in these tests, so the rerun waits for one.
+const QUEUED: &str = "queued another review of example-org/example-repo#12 at h1; whooper run is not running, and starts it once it runs\n";
 
 #[test]
 fn a_review_that_failed_three_times_is_reviewed_again_in_the_next_round() {
@@ -531,7 +532,7 @@ fn reviews_and_status_show_a_queued_rerun_until_its_review_starts() {
             &json!("setup_failed"),
             &json!("reviewing"),
             &json!("idle"),
-            &json!("example-repo#12 · Rerun queued · next round"),
+            &json!("example-repo#12 · Rerun queued · Whooper isn't running"),
         )
     );
     // whooper status gives the review and its item the same way.
@@ -542,34 +543,42 @@ fn reviews_and_status_show_a_queued_rerun_until_its_review_starts() {
     );
     assert_eq!(status["items"][0]["detail"], queued["item"]["detail"]);
 
-    // A round runs: until its select reads the recheck list, and once it chose PR 12, it runs the
-    // rerun now; once it chose without PR 12, the rerun waits for the next round.
+    // A round runs and PR 12 waits in its queue for a free slot, behind the PRs before it; once it is
+    // not in the round's queue, a pause holds it back.
     let round = r.w.state.join("round.lock");
     let holder = r.w.holder("whooper-round");
     r.w.hold(&round, holder.id());
-    let other = json!({"repo": "example-org/example-repo", "pr": 13});
-    for (selected, chosen, words) in [
-        (Value::Null, vec![], "runs now"),
-        (json!(1), vec![r.work.clone()], "runs now"),
-        (json!(1), vec![other], "next round"),
+    for (queued, paused, words) in [
+        (
+            vec!["example-org/example-repo#12"],
+            false,
+            "starts when a review finishes",
+        ),
+        (
+            vec!["example-org/example-repo#13", "example-org/example-repo#12"],
+            false,
+            "starts when a review finishes (1 ahead)",
+        ),
+        (vec![], true, "Whooper is paused"),
     ] {
         fs::write(
             round.join("round.json"),
-            json!({"started_at": 0, "selected": selected, "reviewing": null, "reviews": []})
-                .to_string(),
+            json!({"started_at": 0, "selected": 1, "reviewing": ["example-org/example-repo#14"],
+                   "queued": queued, "reviews": []})
+            .to_string(),
         )
         .unwrap();
-        fs::create_dir_all(r.w.state.join("items")).unwrap();
-        let lines: String = chosen.iter().map(|i| format!("{i}\n")).collect();
-        fs::write(r.w.state.join("items/selected.jsonl"), lines).unwrap();
+        if paused {
+            r.w.ok(&["pause"]);
+        }
         let review = &listed(&r.w)[0];
         assert_eq!(
             review["item"]["detail"],
             json!(format!("example-repo#12 · Rerun queued · {words}")),
-            "{selected} {chosen:?}"
+            "{queued:?}"
         );
-        assert_eq!(review["rerun_runs_now"], json!(words == "runs now"));
     }
+    r.w.ok(&["resume"]);
     drop(holder);
 
     // The rerun's review starts: the record at h1 says running and a newer run of PR 12 runs, which
@@ -635,7 +644,7 @@ fn a_rerun_of_a_review_that_waits_shows_until_a_round_leaves_it_waiting_again() 
     assert_eq!(r.rerun(&[&id]).status.code(), Some(0));
     assert_eq!(
         detail(&r.w),
-        json!("example-repo#12 · Rerun queued · next round")
+        json!("example-repo#12 · Rerun queued · Whooper isn't running")
     );
     // The next round stops at the same cause before it starts the review, and leaves the run waiting.
     std::thread::sleep(std::time::Duration::from_millis(20));

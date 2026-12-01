@@ -3,7 +3,7 @@ import { Button } from "@prompting-time/ui";
 import type { RequestedPr, RequestResult } from "./protocol";
 import type { PageStore } from "./store";
 import { createFeedback, FeedbackLine } from "./feedback";
-import { plural } from "./text";
+import { plural, startedText, type Started } from "./text";
 
 /** How whooper request names a PR, and how --pick takes it. */
 const refOf = (pr: RequestedPr) => `${pr.repo}#${pr.pr}`;
@@ -27,8 +27,9 @@ const placeOf = (pr: RequestedPr) => (pr.stack.size > 1 ? `${pr.stack.position} 
  * first: a checkbox, the place in the stack, the title, and the repo's name and number, author, state,
  * and notes, such as "reviewed at this head". The boxes start as whooper request selects, and a PR it
  * can't queue, such as a merged one, has its box disabled and says why. Queue 3 reviews queues the
- * checked ones; Queue and run now then runs a round, as Poll now does. The box closes and its line says
- * what it queued, and the queued PRs show in Reviewing as "Queued · next round". Esc, Cancel, or the
+ * checked ones, and whooper request asks whooper run to start them now, so one button does it. The box
+ * closes and its line says which started and which wait, "Started 2 reviews.", and the queued PRs show
+ * in Reviewing as "Review starting…", then as reviews that run. Esc, Cancel, or the
  * button closes the box; why anything failed shows as "Failed:" in red.
  */
 export function RequestReview(props: { store: PageStore }) {
@@ -72,23 +73,21 @@ export function RequestReview(props: { store: PageStore }) {
     setPicked(next);
   };
 
-  async function queue(runNow: boolean) {
+  async function queue() {
     const result = found();
     const picks = result?.prs.filter((pr) => picked().has(refOf(pr))).map(refOf) ?? [];
     if (!result || picks.length === 0 || feedback.busy()) return;
     // The PRs found, by reference, so whooper request reads the same stacks again without the agent.
     const refs = result.prs.map(refOf).join(" ");
-    await feedback.run(`Queuing ${plural(picks.length, "review")}…`, async () => {
-      const { queued: count, refused } = await store.queueRequest(refs, picks);
+    await feedback.run(`Starting ${plural(picks.length, "review")}…`, async () => {
+      const { queued: count, started, paused, stopped, refused } = await store.queueRequest(refs, picks);
       // Nothing queued keeps the box open, with why under it.
       if (count === 0) throw new Error(refused.join("\n"));
       close();
       const failed = refused.length > 0 ? refused.join("\n") : undefined;
-      if (!runNow) return { text: `Queued ${plural(count, "review")} for the next round.`, failed };
-      // A round can take minutes; the rows say "runs now" while it runs, and the header's Poll now
-      // says it polls.
-      void store.round().catch(() => undefined);
-      return { text: `Queued ${plural(count, "review")} and started a round to run ${count === 1 ? "it" : "them"} now.`, failed };
+      const waits: Started = paused ? "paused" : stopped ? "stopped" : "queued";
+      const starts: Started[] = Array.from({ length: count }, (_, i) => (i < started ? "started" : waits));
+      return { text: startedText(starts, "review"), failed };
     });
   }
 
@@ -145,11 +144,8 @@ export function RequestReview(props: { store: PageStore }) {
                   <p class="w-row-detail">{result().notes.join(" · ")}</p>
                 </Show>
                 <div class="w-request-actions">
-                  <Button variant="primary" disabled={count() === 0 || feedback.pending()} onClick={() => void queue(false)}>
+                  <Button variant="primary" disabled={count() === 0 || feedback.pending()} onClick={() => void queue()}>
                     {`Queue ${plural(count(), "review")}`}
-                  </Button>
-                  <Button disabled={count() === 0 || feedback.pending()} onClick={() => void queue(true)}>
-                    Queue and run now
                   </Button>
                   <Button onClick={close}>Cancel</Button>
                 </div>

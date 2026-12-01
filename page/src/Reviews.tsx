@@ -17,7 +17,7 @@ import type { Outcome, PageStore, Span } from "./store";
 import { createFeedback, FeedbackLine, LineView } from "./feedback";
 import { RequestReview } from "./RequestReview";
 import { TabHeader } from "./TabHeader";
-import { plural, shortDate, sizeWords } from "./text";
+import { plural, shortDate, sizeWords, startedText, startOf, startWords } from "./text";
 
 /** The groups prompting-time-plugin.json declares for status format 2, the ones that wait on the user
  * first, then by their order: the Reviews tab's sections, in that order. */
@@ -283,30 +283,31 @@ const ACTIONS: Record<
     pending: (what) => `Restoring ${what} to the list…`,
     row: "restoring…",
   },
-  // Rerun calls the manifest's retry action, which keeps its name from before the rename. One rerun
-  // says what whooper-rerun printed: which PR at which head the next round reviews.
+  // Rerun calls the manifest's retry action, which keeps its name from before the rename. whooper
+  // rerun queues each review and asks whooper run to start it now; its lines say which started and
+  // which wait for a free slot or a resume.
   retry: {
     label: "Rerun",
     counted: (count) => `Rerun ${count}`,
     verb: "Rerun",
-    asks: "The next round reviews each of their pull requests again, at the head it has now, and each new review replaces the one it reruns. A rerun has no Undo.",
+    asks: "Whooper reviews each of their pull requests again now, at the head it has now, as many at once as it runs, and each new review replaces the one it reruns. A rerun has no Undo.",
     command: "retry",
     flags: [],
-    done: (_, outcomes) => (outcomes.length === 1 ? outcomes[0].printed! : `Queued ${plural(outcomes.length, "rerun")} for the next round.`),
-    pending: (what, count) => (count === 1 ? `Queuing a rerun of ${what}…` : `Queuing ${plural(count, "rerun")}…`),
-    row: "queuing rerun…",
+    done: (what, outcomes) => startedText(outcomes.map((outcome) => startOf(outcome.printed!)), "rerun", what),
+    pending: (what, count) => (count === 1 ? `Starting a rerun of ${what}…` : `Starting ${plural(count, "rerun")}…`),
+    row: "starting rerun…",
   },
   // Review anyway, for a review the agent declined: a full review that the agent may not skip.
   anyway: {
     label: "Review anyway",
     counted: (count) => `Review anyway ${count}`,
     verb: "Review anyway",
-    asks: "The next round reviews each of their pull requests in full, at the head it has now, though the review agent skipped them before, and each new review replaces the one it skipped. It has no Undo.",
+    asks: "Whooper reviews each of their pull requests in full now, at the head it has now, though the review agent skipped them before, and each new review replaces the one it skipped. It has no Undo.",
     command: "review-anyway",
     flags: [],
-    done: (what, outcomes) => (outcomes.length === 1 ? `Queued a full review of ${what}.` : `Queued ${plural(outcomes.length, "full review")} for the next round.`),
-    pending: (what, count) => (count === 1 ? `Queuing a full review of ${what}…` : `Queuing ${plural(count, "full review")}…`),
-    row: "queuing full review…",
+    done: (what, outcomes) => startedText(outcomes.map((outcome) => startOf(outcome.printed!)), "full review", what),
+    pending: (what, count) => (count === 1 ? `Starting a full review of ${what}…` : `Starting ${plural(count, "full review")}…`),
+    row: "starting full review…",
   },
 };
 const ORDER = Object.keys(ACTIONS) as RowAction[];
@@ -430,15 +431,15 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters }) {
   // The reviews of the span, and the older ones that wait on the user, that the search finds.
   const recent = derive(() => found(current().filter((review) => inSpan(store, review))));
   const older = derive(() => found(current().filter((review) => !inSpan(store, review))));
-  // The reviews whooper request queued for PRs with no review yet, in Reviewing: "Queued · next
-  // round · 2 of 4 in stack", each opening its PR on GitHub; two or more of one stack show as its
-  // group.
+  // The reviews whooper request queued for PRs with no review yet, in Reviewing: "Review starting… ·
+  // 2 of 4 in stack", each opening its PR on GitHub; two or more of one stack show as its group.
   const requestRow = (request: QueuedRequest): { at: number; row: Row } => {
     const title = request.title ?? `${request.repo}#${request.pr}`;
     const detail = [
       `${request.repo.split("/").pop()}#${request.pr}`,
       request.author ? `@${request.author}` : null,
-      request.runs_now ? "Queued · runs now" : "Queued · next round",
+      // An older Whooper says only whether the round that runs reviews it.
+      request.words ?? (request.runs_now ? startWords("Review", "starting") : "Queued · next round"),
       // Its place in the stack the request read, unless the list shows it in a stack, which says its
       // place there.
       request.stack ? null : request.stack_words,
@@ -941,7 +942,7 @@ function RowList(props: { store: PageStore; sections: Section[]; view: ListView;
         outcomes = rows.length > 0 ? await store.actOn(command, rows.map((r) => r.id), flags, progress) : [];
       } finally {
         // Once the call returns, or throws, no row says it runs: each says what Whooper now lists,
-        // such as "Rerun queued · next round".
+        // such as "Rerun starting…".
         setActing(null);
       }
       const worked = rows.filter((_, i) => outcomes[i].error === undefined);

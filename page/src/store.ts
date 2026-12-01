@@ -709,7 +709,7 @@ export function createPageStore(link: HostLink) {
       return all;
     });
     // The call returns with the lists read again, so a row goes from what the action is doing straight
-    // to what Whooper now lists, such as "Rerun queued · next round", never back to what it said before.
+    // to what Whooper now lists, such as "Rerun starting…", never back to what it said before.
     await Promise.all([readStatus(), readReviews()]);
     return outcomes;
   }
@@ -881,18 +881,29 @@ export function createPageStore(link: HostLink) {
     findRequest: async (text: string) => (await call("request", ["--", text])) as RequestResult,
     /** Queues reviews of picks, each owner/repo#n, of the PRs text names, in calls of as many picks as
      * Prompting Time's MAX_CALL_ARGS lets through, one after another, then reads the lists, which then
-     * show them as queued. Resolves with how many it queued and a line for each pick it could not
-     * queue: the PR and whooper request's notes on it, or the call's error. */
-    queueRequest: async (text: string, picks: readonly string[]): Promise<{ queued: number; refused: string[] }> => {
+     * show them as queued. whooper request asks whooper run to start them now. Resolves with how many
+     * it queued, how many of those started at once, whether any waits for a resume or for whooper run,
+     * and a line for each pick it could not queue: the PR and whooper request's notes on it, or the
+     * call's error. */
+    queueRequest: async (
+      text: string,
+      picks: readonly string[]
+    ): Promise<{ queued: number; started: number; paused: boolean; stopped: boolean; refused: string[] }> => {
       const size = Math.floor((MAX_CALL_ARGS - 2) / 2);
       let queued = 0;
+      let started = 0;
+      let paused = false;
+      let stopped = false;
       const refused: string[] = [];
       for (let start = 0; start < picks.length; start += size) {
         const part = picks.slice(start, start + size);
         try {
           const printed = (await call("request", [text, "--queue", ...part.flatMap((pick) => ["--pick", pick])])) as RequestResult;
           queued += printed.queued ?? part.length;
+          started += printed.started ?? 0;
           for (const pr of printed.prs) {
+            if (pr.start === "paused") paused = true;
+            if (pr.start === "stopped") stopped = true;
             if (pr.queued === false && part.includes(`${pr.repo}#${pr.pr}`)) refused.push(`${pr.repo}#${pr.pr}: ${pr.notes.join("; ")}`);
           }
         } catch (e) {
@@ -901,7 +912,7 @@ export function createPageStore(link: HostLink) {
         }
       }
       await Promise.all([readStatus(), readReviews()]);
-      return { queued, refused };
+      return { queued, started, paused, stopped, refused };
     },
     /** Runs a round now, which reviews the PRs on the recheck list, such as those that wait. */
     round,

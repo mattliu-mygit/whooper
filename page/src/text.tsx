@@ -55,6 +55,51 @@ export function sizeWords(pr: { additions?: number | null; deletions?: number | 
 /** "1 file" or "2 files". */
 export const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
+/** How a row words a review the user queued, from how it starts, as Whooper's status does
+ * (start_words): "Rerun starting…", "Rerun queued · starts when a review finishes (2 ahead)", "Rerun
+ * queued · Whooper is paused", or "Rerun queued · Whooper isn't running", with word in place of Rerun. */
+export function startWords(word: string, start: "starting" | "waits" | "paused" | "stopped", ahead = 0): string {
+  if (start === "waits") return `${word} queued · starts when a review finishes${ahead > 0 ? ` (${ahead} ahead)` : ""}`;
+  if (start === "paused") return `${word} queued · Whooper is paused`;
+  if (start === "stopped") return `${word} queued · Whooper isn't running`;
+  return `${word} starting…`;
+}
+
+/** How a review the user queued starts, as whooper rerun's line for it says: "started …", or "queued
+ * …" with why it waits: Whooper is paused, whooper run is not running, or for a free slot. */
+export type Started = "started" | "paused" | "stopped" | "queued";
+
+export function startOf(printed: string): Started {
+  if (/^(unmarked \S+ as removed, and )?started /.test(printed)) return "started";
+  if (printed.includes("Whooper is paused")) return "paused";
+  if (printed.includes("whooper run is not running")) return "stopped";
+  return "queued";
+}
+
+/** What the page says once the user queued reviews, given how each starts, with noun, "rerun", "full
+ * review", or "review", and for one review, `what`, its quoted title: "Started 2 reruns.", "Queued 2
+ * reruns; they start as slots free.", "Queued a rerun of “Title”; Whooper is paused, and Resume starts
+ * it.", or both sentences when some started and some wait. */
+export function startedText(starts: readonly Started[], noun: string, what?: string): string {
+  const counted = (count: number) => (count === 1 ? `${/^[aeiou]/.test(noun) ? "an" : "a"} ${noun}${starts.length === 1 && what ? ` of ${what}` : ""}` : plural(count, noun));
+  const started = starts.filter((start) => start === "started").length;
+  const waiting = starts.length - started;
+  const sentences: string[] = [];
+  if (started > 0) sentences.push(`Started ${counted(started)}.`);
+  if (waiting > 0) {
+    const one = waiting === 1;
+    const why = starts.includes("paused")
+      ? `Whooper is paused, and Resume starts ${one ? "it" : "them"}`
+      : starts.includes("stopped")
+        ? `Whooper isn't running, and starts ${one ? "it" : "them"} once it runs`
+        : one
+          ? "it starts as a slot frees"
+          : "they start as slots free";
+    sentences.push(`Queued ${counted(waiting)}; ${why}.`);
+  }
+  return sentences.join(" ");
+}
+
 /** "a", "a and b", "a, b, and c"; or "a or b" with "or" for `joiner`. */
 export const series = (items: readonly string[], joiner = "and") =>
   items.length > 2 ? `${items.slice(0, -1).join(", ")}, ${joiner} ${items.at(-1)}` : items.join(` ${joiner} `);

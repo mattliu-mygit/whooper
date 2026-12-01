@@ -5,7 +5,7 @@ import type { Review, StatusReview } from "./protocol";
 import type { ReviewMode } from "./review/OverviewReview";
 import { REVIEW_VIEWS, viewHasData, viewListed, type ReviewViews } from "./review/views";
 import type { PageStore } from "./store";
-import { shortDate, shortSha } from "./text";
+import { shortDate, shortSha, startedText, startOf } from "./text";
 
 /** "Review 2 · dc0c0bf · 3:12 PM": the version, the commit it reviewed, and when it ended or started. */
 export function versionLabel(review: StatusReview, number: number): string {
@@ -25,9 +25,9 @@ export function pullRequestUrl(review: Pick<StatusReview, "repo" | "pr" | "url">
  * can be submitted), Skip with Undo, which also stops a review that runs, Remove, Rerun review, and
  * banners for a removed review, an earlier version, and new commits since the review, or a rebase that changed no code. Each button
  * runs the manifest's action for the run. Under the bar, a line says at once what the pressed button
- * does, "Queuing a rerun…", then what it did, with Poll now after a rerun, or "Failed:" and why.
- * The buttons stay disabled while one runs and briefly after (PageStore.held); a poll, which can take
- * minutes, has its own line and holds only Poll now.
+ * does, "Starting a rerun…", then what it did, "Started a rerun." or "Queued a rerun; it starts as a
+ * slot frees.", since whooper rerun asks whooper run to start it now, or "Failed:" and why.
+ * The buttons stay disabled while one runs and briefly after (PageStore.held).
  * It reads the review as whooper-status lists it, so it shows nothing until the status arrives or for
  * a review older than the 30 days whooper-status lists. For a review with an overview, `modes` adds
  * Walkthrough | Diff and the Views menu, and the since notice under the verdict says what the
@@ -40,7 +40,6 @@ export function ReviewHeader(props: {
 }) {
   const store = props.store;
   const feedback = createFeedback();
-  const polling = createFeedback();
   // Its own line, so opening the PR neither waits for nor holds the review's buttons.
   const opening = createFeedback();
   /** Asks Prompting Time to open the PR in the browser; the sandboxed page cannot follow a link itself. */
@@ -55,10 +54,6 @@ export function ReviewHeader(props: {
     if (store.heldNow()) return;
     void feedback.run(pending, async () => said(await task()));
   }
-  const poll = () => {
-    feedback.clear();
-    void polling.run("Polling GitHub and Slack…", async () => (await store.round(), { text: "Polled GitHub and Slack." }));
-  };
 
   const back = () => (
     <Button class="w-back" onClick={() => props.back()}>
@@ -107,7 +102,7 @@ export function ReviewHeader(props: {
           }));
         };
         const rerun = () =>
-          run("Queuing a rerun…", store.retry, (printed) => ({ text: printed || "Queued a rerun.", follow: { label: "Poll now", run: poll } }));
+          run("Starting a rerun…", store.retry, (printed) => ({ text: startedText([startOf(printed)], "rerun") }));
         return (
           <header class="w-review-header">
             <div class="w-review-header-bar">
@@ -233,8 +228,7 @@ export function ReviewHeader(props: {
                 </span>
               </div>
             </Show>
-            <FeedbackLine feedback={feedback} held={busy() || polling.pending()} />
-            <FeedbackLine feedback={polling} held={false} />
+            <FeedbackLine feedback={feedback} held={busy()} />
             <FeedbackLine feedback={opening} held={false} />
           </header>
         );

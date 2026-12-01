@@ -205,7 +205,7 @@ describe("stacks in the lists", () => {
     const rerun = items[2];
     await waitFor(() => expect(rerun).not.toHaveAttribute("data-disabled"));
     click(rerun);
-    await said("Queued 2 reruns for the next round.");
+    await said("Queued 2 reruns; they start as slots free.");
     expect(host.calls("retry")).toEqual([["--item", expect.stringMatching(/Z-12$/), "--item", expect.stringMatching(/Z-14$/)]]);
   });
 

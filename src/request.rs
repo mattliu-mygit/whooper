@@ -589,6 +589,8 @@ pub fn request(whooper: &Whooper, text: &str, queue: bool, picks: &[String]) -> 
     let now = fsx::now();
     let mut listed = vec![];
     let mut queued = 0;
+    // Each queued review's work item, with its place in listed.
+    let mut started: Vec<(usize, Object)> = vec![];
     let mut refused: Vec<String> = vec![];
     for (index, stack) in stacks.iter().enumerate() {
         let entries: Vec<Value> = stack
@@ -701,6 +703,7 @@ pub fn request(whooper: &Whooper, text: &str, queue: bool, picks: &[String]) -> 
                     write_record(state, &work, "retry")?;
                     list_again(state, &work, &pr.head_sha)?;
                     queued += 1;
+                    started.push((listed.len(), work));
                 }
                 queued_it = json!(chosen);
             }
@@ -740,6 +743,18 @@ pub fn request(whooper: &Whooper, text: &str, queue: bool, picks: &[String]) -> 
         return Err(die(refused.join("; ")));
     }
     notes.extend(refused);
+    // whooper run starts the queued reviews now; each PR says how its review starts.
+    let items: Vec<Object> = started.iter().map(|(_, item)| item.clone()).collect();
+    let starts = if items.is_empty() {
+        vec![]
+    } else {
+        crate::round::start_now(state, &items)
+    };
+    for ((at, _), start) in started.iter().zip(&starts) {
+        let (word, ahead) = start_word(*start);
+        listed[*at]["start"] = json!(word);
+        listed[*at]["ahead"] = json!(ahead);
+    }
     let mut out = json!({
         "format": 1,
         "text": text.trim(),
@@ -749,8 +764,28 @@ pub fn request(whooper: &Whooper, text: &str, queue: bool, picks: &[String]) -> 
     });
     if queue {
         out["queued"] = json!(queued);
+        out["started"] = json!(
+            starts
+                .iter()
+                .filter(|s| **s == crate::round::Start::Started)
+                .count()
+        );
     }
     Ok(out)
+}
+
+/// How a queued review starts, as whooper request prints it: started, waits, with how many reviews
+/// come before it in the round's queue, paused, stopped while whooper run is not running, or pending
+/// while it is neither started nor in a queue yet.
+fn start_word(start: crate::round::Start) -> (&'static str, Option<usize>) {
+    use crate::round::Start;
+    match start {
+        Start::Started => ("started", None),
+        Start::Waits(ahead) => ("waits", Some(ahead)),
+        Start::Paused => ("paused", None),
+        Start::NotRunning => ("stopped", None),
+        Start::Pending => ("pending", None),
+    }
 }
 
 /// The prompt that asks the agent which PRs text means.

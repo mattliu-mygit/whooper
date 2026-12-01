@@ -196,7 +196,7 @@ describe("the page's tabs", () => {
     fireEvent.click(tab("Reviews"));
     await list("Ready to approve");
     await choose(TITLE, "Rerun");
-    await said("queued another review of example-org/widgets#101");
+    await said("Queued a rerun of “refactor(cache): separate the cache configuration”; it starts as a slot frees.");
     expect(host.calls("retry")).toEqual([[RUN]]);
 
     await choose(TITLE, "Open");
@@ -487,7 +487,7 @@ describe("selecting rows to act on several reviews at once", () => {
     const again = await sections();
     for (const id of [first, second]) fireEvent.click(again.querySelector(`[data-row="${id}"] .w-row-check`)!);
     fireEvent.click(await barButton("Rerun all 2"));
-    await said("Queued 2 reruns for the next round.");
+    await said("Queued 2 reruns; they start as slots free.");
     expect(host.calls("retry")).toEqual([["--item", first, "--item", second]]);
   }, 30_000);
 
@@ -500,8 +500,8 @@ describe("selecting rows to act on several reviews at once", () => {
     const [first, refused] = runs(reviews);
     for (const box of boxes(reviews).slice(0, 2)) fireEvent.click(box);
     fireEvent.click(await barButton("Rerun all 2"));
-    // One rerun that worked says what whooper-rerun printed.
-    await said(/^queued another review of example-org\/widgets#\d+/);
+    // The one rerun that worked says how it starts.
+    await said(/^Queued a rerun of “.+”; it starts as a slot frees\.$/);
     expect(screen.getByRole("alert")).toHaveTextContent(`“${titleOf(refused)}”: whooper-rerun: gh can't reach GitHub`);
     expect(checkedRuns(reviews)).toEqual([refused]);
     expect(bar()).toHaveTextContent("1 selected in Ready to approve");

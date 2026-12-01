@@ -2,6 +2,7 @@ import { fireEvent as dom, screen, waitFor, within } from "@testing-library/dom"
 import { flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFeedback, FeedbackLine, SLOW_MS, type Feedback } from "./feedback";
+import { HOLD_MS } from "./store";
 import { renderWithFakeHost } from "./test/connect";
 import { render } from "./test/render";
 
@@ -52,30 +53,34 @@ describe("instant feedback on actions", () => {
     expect(screen.getByRole("status")).toHaveTextContent(/^Removed 82 reviews\.$/);
   });
 
-  it("says at once that a row's rerun is being queued, marks the row, holds the actions, and then says what it did", async () => {
+  it("says at once that a row's rerun is starting, marks the row, holds the actions, and then says it started", async () => {
     const held = gate();
-    const host = renderWithFakeHost({ openOnReady: "/", wait: (action) => (action === "retry" ? held.promise : undefined) });
+    const host = renderWithFakeHost({
+      openOnReady: "/",
+      wait: (action) => (action === "retry" ? held.promise : undefined),
+      userStart: { start: "started" },
+    });
     const ready = await screen.findByRole("list", { name: "Ready to approve" });
     click(screen.getByRole("button", { name: `Actions for ${TITLE}` }));
     click(await screen.findByRole("menuitem", { name: "Rerun" }));
 
     // Before the host answers: the line, the row's detail, and the other actions held. (The menu hands
     // its choice over after it closes; the bar and header tests below check the line in the click's turn.)
-    expect(await screen.findByRole("status")).toHaveTextContent(`Queuing a rerun of “${TITLE}”…`);
-    expect(ready.querySelector(`[data-row="${RUN}"] .w-row-detail`)).toHaveTextContent(/ · queuing rerun…$/);
+    expect(await screen.findByRole("status")).toHaveTextContent(`Starting a rerun of “${TITLE}”…`);
+    expect(ready.querySelector(`[data-row="${RUN}"] .w-row-detail`)).toHaveTextContent(/ · starting rerun…$/);
     click(screen.getByRole("button", { name: `Actions for ${TITLE}` }));
     expect(await screen.findByRole("menuitem", { name: "Skip" })).toHaveAttribute("data-disabled");
 
     held.open();
-    await said(/^queued another review of example-org\/widgets#101/);
-    // The line says what it did once the lists are read again, so the row says the queued rerun, in Reviewing.
+    await said(`Started a rerun of “${TITLE}”.`);
+    // The line says what it did once the lists are read again, so the row says the rerun starts, in Reviewing.
     const reviewing = screen.getByRole("list", { name: "Reviewing" });
-    expect(reviewing.querySelector(`[data-row="${RUN}"] .w-row-detail`)).toHaveTextContent(/^widgets#101 · @alex · Rerun queued · next round · Jul 26, 2031$/);
+    expect(reviewing.querySelector(`[data-row="${RUN}"] .w-row-detail`)).toHaveTextContent(/^widgets#101 · @alex · Rerun starting… · Jul 26, 2031$/);
     expect(ready.querySelector(`[data-row="${RUN}"]`)).toBeNull();
     expect(host.calls("retry")).toEqual([[RUN]]);
   });
 
-  it("sends one call for a double click on the selection bar, says how many it queues, then how many it queued", async () => {
+  it("sends one call for a double click on the selection bar, says how many it starts, then that they wait for slots", async () => {
     const held = gate();
     const host = renderWithFakeHost({ openOnReady: "/", wait: (action) => (action === "retry" ? held.promise : undefined) });
     const sections = await waitFor(() => {
@@ -91,12 +96,12 @@ describe("instant feedback on actions", () => {
     dom.click(rerun);
     dom.click(rerun);
     flush();
-    expect(screen.getByRole("status")).toHaveTextContent("Queuing 2 reruns…");
+    expect(screen.getByRole("status")).toHaveTextContent("Starting 2 reruns…");
     expect(rerun).toBeDisabled();
-    expect(sections.querySelectorAll(".w-row-detail")[0]).toHaveTextContent("queuing rerun…");
+    expect(sections.querySelectorAll(".w-row-detail")[0]).toHaveTextContent("starting rerun…");
 
     held.open();
-    await said("Queued 2 reruns for the next round.");
+    await said("Queued 2 reruns; they start as slots free.");
     expect(host.calls("retry")).toHaveLength(1);
   });
 
@@ -109,6 +114,7 @@ describe("instant feedback on actions", () => {
     renderWithFakeHost({
       openOnReady: "/",
       wait: (action) => (action === "retry" ? held.promise : action === "reviews" && holdReads ? reads.promise : undefined),
+      userStart: { start: "waits", ahead: 2 },
     });
     const detail = (id: string) => document.querySelector(`[data-row="${id}"] .w-row-detail`);
     const sectionOf = (id: string) => document.querySelector(`[data-row="${id}"]`)?.closest("section")?.getAttribute("data-section");
@@ -120,9 +126,9 @@ describe("instant feedback on actions", () => {
     click(within(screen.getByRole("region", { name: "Selected reviews" })).getByRole("button", { name: "Rerun all 2" }));
 
     // While the call runs, the rows keep what they said and add the pending words.
-    expect(screen.getByRole("status")).toHaveTextContent("Queuing 2 reruns…");
-    expect(detail(FAILED)).toHaveTextContent(/^gadgets#109 · @riley · The review agent left no usable findings · Jul 26, 2031 · queuing rerun…$/);
-    expect(detail(WAITING)).toHaveTextContent(/ · queuing rerun…$/);
+    expect(screen.getByRole("status")).toHaveTextContent("Starting 2 reruns…");
+    expect(detail(FAILED)).toHaveTextContent(/^gadgets#109 · @riley · The review agent left no usable findings · Jul 26, 2031 · starting rerun…$/);
+    expect(detail(WAITING)).toHaveTextContent(/ · starting rerun…$/);
 
     // The rerun returns, and the lists' read after it waits: the rows still say the pending words,
     // never the old failure alone.
@@ -130,22 +136,38 @@ describe("instant feedback on actions", () => {
     held.open();
     await new Promise((resolve) => setTimeout(resolve, 20));
     flush();
-    expect(screen.getByRole("status")).toHaveTextContent("Queuing 2 reruns…");
-    expect(detail(FAILED)).toHaveTextContent(/ · queuing rerun…$/);
+    expect(screen.getByRole("status")).toHaveTextContent("Starting 2 reruns…");
+    expect(detail(FAILED)).toHaveTextContent(/ · starting rerun…$/);
     reads.open();
-    await said("Queued 2 reruns for the next round.");
-    expect(detail(FAILED)).toHaveTextContent(/^gadgets#109 · @riley · Rerun queued · next round · Jul 26, 2031$/);
-    expect(detail(WAITING)).toHaveTextContent(/^widgets#115 · Rerun queued · next round · Jul 26, 2031$/);
+    await said("Queued 2 reruns; they start as slots free.");
+    expect(detail(FAILED)).toHaveTextContent(/^gadgets#109 · @riley · Rerun queued · starts when a review finishes \(2 ahead\) · Jul 26, 2031$/);
+    expect(detail(WAITING)).toHaveTextContent(/^widgets#115 · Rerun queued · starts when a review finishes \(2 ahead\) · Jul 26, 2031$/);
     expect([sectionOf(FAILED), sectionOf(WAITING)]).toEqual(["reviewing", "reviewing"]);
-    expect(document.querySelector(".w-sections")).not.toHaveTextContent("queuing rerun…");
+    expect(document.querySelector(".w-sections")).not.toHaveTextContent("starting rerun…");
     expect(document.querySelector('[data-section="failed"]')).toBeNull();
 
     // Opened, the review shows the failure as the previous attempt, under the queued rerun.
     click(document.querySelector<HTMLButtonElement>(`[data-row="${FAILED}"] .w-row-open`)!);
     const heading = await screen.findByRole("heading", { name: /Previous attempt · Review failed/ });
     const card = heading.closest("section")!;
-    expect(card).toHaveTextContent("Rerun queued · next round");
+    expect(card).toHaveTextContent("Rerun queued · starts when a review finishes (2 ahead)");
     expect(within(card).getByLabelText("Why it failed")).toHaveTextContent("the review run exited 0 without findings");
+  });
+
+  it("says a rerun queued while Whooper is paused waits for Resume, on the line and the row", async () => {
+    renderWithFakeHost({ openOnReady: "/" });
+    const pause = await screen.findByRole("button", { name: "Pause" });
+    await waitFor(() => expect(pause).toBeEnabled());
+    click(pause);
+    expect(await screen.findByRole("button", { name: "Resume" })).toBeInTheDocument();
+    // The pause holds the actions briefly after it.
+    await new Promise((resolve) => setTimeout(resolve, HOLD_MS + 100));
+    click(screen.getByRole("button", { name: `Actions for ${TITLE}` }));
+    click(await screen.findByRole("menuitem", { name: "Rerun" }));
+    // The header's line still says it paused; the list's line says the rerun.
+    expect(await screen.findByText(`Queued a rerun of “${TITLE}”; Whooper is paused, and Resume starts it.`)).toBeInTheDocument();
+    const reviewing = screen.getByRole("list", { name: "Reviewing" });
+    expect(reviewing.querySelector(`[data-row="${RUN}"] .w-row-detail`)).toHaveTextContent(/^widgets#101 · @alex · Rerun queued · Whooper is paused · Jul 26, 2031$/);
   });
 
   it("says a header action at once, holds its button, and replaces the words with the failure, Failed: in red", async () => {

@@ -288,22 +288,12 @@ fn carry_rebased(state: &Path, rechecks: &[Object], selection: &mut Selection) -
     Ok(())
 }
 
-/// whooper select: the work items to start, one JSON object per line, from the newest poll output and
-/// the recheck list, which loses the entries that no longer wait.
-pub fn select(state: &Path, repos: &Object) -> Result<Vec<Object>> {
-    // A sync marks reviews skipped, which decides what this selects, so the two never overlap.
-    let _sync = crate::sync::lock(state)?;
-    let poll = state.join("poll");
-    // Poll outputs are named by their UTC start time, so the last name is the newest.
-    let newest = fsx::entries(&poll).into_iter().rfind(|p| {
-        let name = fsx::name_of(p);
-        name.ends_with("Z.json") && name.starts_with(|c: char| c.is_ascii_digit())
-    });
-    let Some(newest) = newest else {
-        fail!("whooper-select: no poll output in {}", poll.display())
-    };
-    let looked_up = fsx::read_json(&poll.join("recheck-prs.json")).unwrap_or(Value::Null);
-    let closed = looked_up
+/// The URLs of the PRs whooper-fetch's look at the recheck list (poll/recheck-prs.json) found merged
+/// or closed, with their state.
+fn closed_prs(state: &Path) -> std::collections::HashMap<String, String> {
+    let looked_up =
+        fsx::read_json(&state.join("poll").join("recheck-prs.json")).unwrap_or(Value::Null);
+    looked_up
         .as_array()
         .into_iter()
         .flatten()
@@ -314,28 +304,32 @@ pub fn select(state: &Path, repos: &Object) -> Result<Vec<Object>> {
                 p["state"].as_str().unwrap_or("").to_string(),
             )
         })
-        .collect();
+        .collect()
+}
+
+/// Selects from items, the poll's, and the recheck list's items that keep, as select_work does,
+/// carries rebased reviews forward, says what it dropped, and takes the finished items off the list.
+/// It holds the sync lock and the list folder's lock, which list_again writes under too, so a mark
+/// written meanwhile waits for the deletes instead of being deleted with the item it replaces.
+fn select_from(
+    state: &Path,
+    items: &[Object],
+    keep: impl Fn(&Object) -> bool,
+    repos: &Object,
+) -> Result<Vec<Object>> {
+    // A sync marks reviews skipped, which decides what this selects, so the two never overlap.
+    let _sync = crate::sync::lock(state)?;
+    let closed = closed_prs(state);
     let list = state.join("rechecks");
     fs::create_dir_all(&list)?;
-    let items: Vec<Object> = match fsx::read_object(&newest) {
-        Some(output) => output
-            .get("items")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|i| i.as_object().cloned())
-            .collect(),
-        None => fail!("whooper-select: {} holds no poll output", newest.display()),
-    };
-    // list_again writes the list under this lock too, so a mark written while this selects waits for
-    // the deletes below instead of being deleted with the item it replaces.
     let _lock = fsx::folder_lock(&list)?;
     let rechecks: Vec<Object> = fsx::entries(&list)
         .iter()
         .filter(|p| p.extension().is_some_and(|e| e == "json"))
         .filter_map(|p| read_object(p))
+        .filter(|item| keep(item))
         .collect();
-    let mut selection = select_work(state, &items, &rechecks, repos, &closed, &fsx::now())?;
+    let mut selection = select_work(state, items, &rechecks, repos, &closed, &fsx::now())?;
     carry_rebased(state, &rechecks, &mut selection)?;
     for (item, reason) in &selection.drops {
         eprintln!(
@@ -349,6 +343,43 @@ pub fn select(state: &Path, repos: &Object) -> Result<Vec<Object>> {
         let _ = fs::remove_file(recheck_path(state, item));
     }
     Ok(selection.work)
+}
+
+/// whooper select: the work items to start, one JSON object per line, from the newest poll output and
+/// the recheck list, which loses the entries that no longer wait.
+pub fn select(state: &Path, repos: &Object) -> Result<Vec<Object>> {
+    let poll = state.join("poll");
+    // Poll outputs are named by their UTC start time, so the last name is the newest.
+    let newest = fsx::entries(&poll).into_iter().rfind(|p| {
+        let name = fsx::name_of(p);
+        name.ends_with("Z.json") && name.starts_with(|c: char| c.is_ascii_digit())
+    });
+    let Some(newest) = newest else {
+        fail!("whooper-select: no poll output in {}", poll.display())
+    };
+    let items: Vec<Object> = match fsx::read_object(&newest) {
+        Some(output) => output
+            .get("items")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|i| i.as_object().cloned())
+            .collect(),
+        None => fail!("whooper-select: {} holds no poll output", newest.display()),
+    };
+    select_from(state, &items, |_| true, repos)
+}
+
+/// The recheck list's items the user queued and no review has started since: those whose record at
+/// their head says retry, as whooper rerun, Review anyway, and whooper request --queue write it, and a
+/// review's start replaces. A round started for the user (whooper round --user) reviews only these, and
+/// a round that runs adds them to its queue (crate::round). It needs no poll output.
+pub fn select_user(state: &Path, repos: &Object) -> Result<Vec<Object>> {
+    let queued = |item: &Object| {
+        read_object(&record_path(state, item))
+            .is_some_and(|r| str_of(&r, "status") == Some("retry"))
+    };
+    select_from(state, &[], queued, repos)
 }
 
 #[cfg(test)]

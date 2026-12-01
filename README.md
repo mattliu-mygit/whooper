@@ -85,6 +85,31 @@ bin/whooper status  # what runs, whether Whooper is paused, the next and last ro
 A pause lasts until whooper-resume ends it or whooper-run starts again: whooper-run deletes the
 pause when it starts, so when Prompting Time opens and starts whooper-run, Whooper runs.
 
+### Reviews you ask for start now
+
+A review you ask for, with Rerun, Review anyway, or `bin/whooper request --queue`, starts now, not
+at the next round, whatever the `[schedule]` hours: once the command queued it, it writes
+`<state>/run-now`, which whooper-run looks for every 200 ms. While no round runs, whooper-run then
+takes the file and starts `bin/whooper round --user`, a round of the reviews you queued alone: the
+recheck list's items whose record says `retry` and that no review started since. It skips the
+cleanup, the sync, the fetch, and the Slack poll, so the reviews start within a second; it uses
+`[review] parallel` and the limit of 2 at once for reviews you asked for as any round does; it leaves
+`last-round.json` to the scheduled rounds and adds itself to the history, with the reason `reviews
+you queued`, only when it reviewed something. The scheduled round keeps its time, or starts once
+this round ends when that time passed meanwhile. While a round runs, that round takes the file
+instead, each time a review ends and every 200 ms meanwhile, and adds the reviews you queued to its
+queue after the ones you asked for that wait and before the rest, so each starts in the next free
+slot; a PR it already waits to start for another reason moves up. Its `round.json` lists the PRs
+that wait to start, in order, as `queued`.
+
+The command waits up to 3 seconds for each review to start or take its place in a round's queue,
+and says which: `started another review of owner/repo#12 at 0123456789ab`, or `queued …; it starts
+when a review finishes (2 ahead)`. While Whooper is paused, the file stays and the command says
+`queued …; Whooper is paused, and whooper resume starts it`: resume starts the reviews. While no
+whooper-run runs it says so, and whooper-run starts them when it starts, as it does any review you
+queued that an older Whooper left for the next round. A restart in place keeps the file, the pause,
+and the round with its queue.
+
 ### Update Whooper without stopping reviews
 
 A stop of whooper-run, including Prompting Time's Stop and the stop when Prompting Time quits or
@@ -530,20 +555,26 @@ as "Failed:" and why, each with Retry, which runs this.
 ## Rerun a review
 
 `bin/whooper rerun <run-id>` queues another review of a run's PR, such as one whose setup script
-failed while Docker was not running, and prints what it queued. It reads the PR's head with your gh
-login, puts the run's work item at that head on the recheck list, and marks that head's record
-`retry`. The next round reviews it whatever earlier reviews at that head did: you asked for it, so
-neither the limit of 3 failures at a head nor the limit of 3 re-checks a day holds it back.
-`bin/whooper round` runs that round now. When the poll lists the PR at that head, as while its
-review request stands, the round reviews the poll's item instead, once. Once the new review starts,
+failed while Docker was not running, asks whooper-run to start it now, and prints how it starts
+([Reviews you ask for start now](#reviews-you-ask-for-start-now)). It reads the PR's head with your
+gh login, puts the run's work item at that head on the recheck list, and marks that head's record
+`retry`. Whooper reviews it whatever earlier reviews at that head did: you asked for it, so neither
+the limit of 3 failures at a head nor the limit of 3 re-checks a day holds it back. When a round's
+poll lists the PR at that head, as while its review request stands, the round reviews the poll's
+item instead, once. Once the new review starts,
 its record counts toward both limits as usual, and as the PR's newest run it supersedes the run you
 reran, which no longer needs you. It unmarks a run you removed ([Remove a review](#remove-a-review)).
 Until that review starts, whooper-status and whooper-reviews give the PR's newest review
-`rerun_queued_at`, when the rerun was queued, and `rerun_runs_now`, true when the round running now
-runs it: one whose select has yet to read the recheck list, or that chose the PR. Its item moves to
-Reviewing, since another review is on its way, as for a review that waits; it no longer needs you,
-and its line says `Rerun queued · next round` or `Rerun queued · runs now` in place of what the
-review said, such as why it failed, which the page shows as the previous attempt when you open it.
+`rerun_queued_at`, when the rerun was queued; `rerun_runs_now`, true when the round running now
+runs it: one whose select has yet to read the recheck list, or that chose the PR; and how it starts:
+`rerun_start` is `waits`, with `rerun_ahead` the PRs before it in the running round's queue,
+`paused`, `stopped` while whooper-run isn't running, or else `starting`, and `rerun_words` says so.
+Its item moves to Reviewing, since another review is on its way, as for a review that waits; it no
+longer needs you, and its line says `Rerun starting…`, `Rerun queued · starts when a review finishes
+(2 ahead)`, `Rerun queued · Whooper is paused`, or `Rerun queued · Whooper isn't running` in place
+of what the review said, such as why it failed, which the page shows as the previous attempt when
+you open it. Within a second or so of `Rerun starting…`, the review runs, and the row says
+`reviewing since 3:45 PM`.
 A recheck-list item that whooper-review, whooper-submit, or a round wrote on its own is no rerun:
 only whooper-rerun marks the head's record `retry`, and the review's start replaces that word. A
 round that stops at a cause that stops every review before it starts the rerun leaves the review
@@ -558,7 +589,8 @@ the manifest's `retry` action, titled Rerun review, adding the run ID; a review'
 recheck list's item also says `force_full`, and the review's prompt says you asked for a full review of
 the PR at that head, which the agent may not skip. It holds at that head only: a poll's item at that
 head keeps it, a poll's item at a new head or a later plain rerun drops it. Until the review starts, its
-line says `Full review queued · next round`, and whooper-status gives it `rerun_forced` true. Prompting
+line says `Full review starting…` or `Full review queued · …`, and whooper-status gives it
+`rerun_forced` true. Prompting
 Time runs it as the manifest's `review-anyway` action, a row action of Not reviewed reviews.
 
 Before Whooper's buttons said Rerun, the command was `bin/whooper retry`, and that name still works.
@@ -634,8 +666,10 @@ a round started after you looked, gets `queued: false` and a top-level note, suc
 `owner/repo#2 can't be queued: a review of this head is running now`, while the other picks queue;
 when no pick could be queued, it queues nothing and exits 1 with those notes. As
 [Rerun a review](#rerun-a-review) does, it marks the head's record `retry`, so neither the limit of
-3 failures at a head nor the limit of 3 re-checks a day holds the review back, and the next round,
-or `bin/whooper round` now, reviews it. The recheck list's item has `"source": "request"`, a reason
+3 failures at a head nor the limit of 3 re-checks a day holds the review back, and asks whooper-run
+to start the queued reviews now ([Reviews you ask for start now](#reviews-you-ask-for-start-now)):
+each queued PR's `start` says `started`, `waits` with `ahead`, `paused`, `stopped`, or `pending`, and
+the top-level `started` counts those that started. The recheck list's item has `"source": "request"`, a reason
 quoting your text, and `stack`: its position, the stack's size, and each PR of the stack with its
 title, author, branches, head, state, and parent. When the PR's base branch is its parent PR's head
 branch, the item also has `base_sha`, the parent's head, and the review fetches that commit instead
@@ -774,8 +808,11 @@ least one of them, which runs on all it fits, such as `Remove 2 of 3 from the li
 time until all show, and Show all while more than 50 are left. Its tab counts every review waiting on
 you, however old, and its header says the same. Each row opens its review, and its ⋯ menu opens it,
 selects it, skips it or undoes the skip, removes it from the list, with Undo, or reruns it, or for a Not
-reviewed review, whose line is the agent's reason, reviews it anyway, which queues a full review and says
-`Queued a full review of “…”` or `Queued 2 full reviews for the next round`. Opening a Not reviewed
+reviewed review, whose line is the agent's reason, reviews it anyway, which starts a full review and says
+`Started a full review of “…”` or `Queued 2 full reviews; they start as slots free.`. A rerun says the
+same way `Started 2 reruns.`, `Queued 2 reruns; they start as slots free.`, or, while Whooper is
+paused, `Queued a rerun of “…”; Whooper is paused, and Resume starts it.`, and the review's header
+says `Starting a rerun…` and then the same. Opening a Not reviewed
 review shows why the agent skipped it and a Review anyway button, not an empty walkthrough. Under the
 search, Request a review opens, on a click, a box where you type PR links, `owner/repo#123`, `#123`, or
 a description, such as `the CES rows stack by andrew`; Enter or Find runs whooper request
@@ -783,10 +820,11 @@ a description, such as `the CES rows stack by andrew`; Enter or Find runs whoope
 it found in stack order, bottom first, each with a checkbox, its place, such as `2 of 4`, its title,
 and its repo and number, author, state, and notes, such as `reviewed at this head`, its box checked as
 whooper request selects and disabled, with why, for one it can't queue, such as a merged PR. `Queue 3
-reviews` queues the checked ones and `Queue and run now` also runs a round, as Poll now does; the box
-closes and its line says what it queued, and each queued PR shows in Reviewing, as `Queued · next
-round · 2 of 4 in stack`, or `Queued · runs now` while a round runs it, a row that opens the PR on
-GitHub until its review starts. Escape or Cancel closes the box, and why anything failed shows as
+reviews` queues the checked ones, which whooper request asks whooper-run to start now, so it is the
+one button; the box closes and its line says `Started 3 reviews.` or `Queued 3 reviews; they start as
+slots free.`, and each queued PR shows in Reviewing, as `Review starting… · 2 of 4 in stack`, or
+`Review queued · starts when a review finishes (1 ahead)`, a row that opens the PR on GitHub until its
+review starts. Escape or Cancel closes the box, and why anything failed shows as
 `Failed:` in red. Past
 reviews, at `/past`, lists the reviews of the same span that you removed, which a row's ⋯ menu or the
 section's link, such as `Restore all 5 to the list`, restores. Both tabs have one row per pull request,
@@ -1407,8 +1445,12 @@ the recheck list while the commands above write to it.
   its rounds.
 - `round.lock/`: the running whooper-round's lock, with its process ID in `pid` and the same stale
   rule as `run.lock/`. `round.json` holds the round's start as a Unix time, how many items it
-  selected, the list of PRs it is reviewing now, each as `<owner>/<repo>#<number>`, and each finished review's PR and
-  outcome: `reviewed`, `failed`, or `waiting`.
+  selected, the list of PRs it is reviewing now, each as `<owner>/<repo>#<number>`, the PRs that
+  wait to start, in order, as `queued`, whether it is a round of the reviews you queued alone
+  (`user`), and each finished review's PR and outcome: `reviewed`, `failed`, or `waiting`.
+- `run-now`: written by whooper-rerun and whooper-request --queue to ask whooper-run to start the
+  reviews you queued now ([Reviews you ask for start now](#reviews-you-ask-for-start-now)); whooper-run
+  or the running round deletes it as it takes it, and it stays while Whooper is paused.
 - `last-round.json`: the last round that ended: its start and end as Unix times, its result
   (`done`, `poll_failed`, or `interrupted`), how many items it selected, and each review's PR and
   outcome, in the order the reviews ended, where each review the round stopped in is `interrupted`, and one it did not start after

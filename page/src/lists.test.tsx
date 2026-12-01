@@ -327,17 +327,17 @@ describe("the sections, one per status", () => {
     click(await enabled(() => link("failed")!));
     const rerun = await screen.findByRole("alertdialog", { name: "Rerun 3 reviews?" });
     expect(rerun).toHaveTextContent(
-      "The next round reviews each of their pull requests again, at the head it has now, and each new review replaces the one it reruns. A rerun has no Undo.",
+      "Whooper reviews each of their pull requests again now, at the head it has now, as many at once as it runs, and each new review replaces the one it reruns. A rerun has no Undo.",
     );
     press("Escape");
     await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
     expect(host.calls("retry")).toEqual([]);
     click(link("failed")!);
     click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Rerun 3 reviews" }));
-    await said(/^Queued 3 reruns for the next round\.$/);
+    await said(/^Queued 3 reruns; they start as slots free\.$/);
     expect(host.calls("retry")).toEqual([["--item", expect.stringMatching(/Z-12$/), "--item", expect.stringMatching(/Z-11$/), "--item", expect.stringMatching(/Z-10$/)]]);
 
-    // The reruns wait for the next round, so their reviews move to Reviewing.
+    // The reruns wait for slots, so their reviews move to Reviewing.
     await waitFor(() => expect(headings()).not.toContain("Review failed · 3"));
     expect(headings()).toContain("Reviewing · 4");
 
@@ -375,7 +375,7 @@ describe("the sections, one per status", () => {
     const rerun = await screen.findByRole("alertdialog", { name: "Rerun 2 reviews?" });
     expect(rerun).toHaveTextContent("1 other review stays, since Rerun doesn't apply to it.");
     click(within(rerun).getByRole("button", { name: "Rerun 2 reviews" }));
-    await said("Queued 2 reruns for the next round. Left “Change number 10” alone: Rerun doesn't apply.");
+    await said("Queued 2 reruns; they start as slots free. Left “Change number 10” alone: Rerun doesn't apply.");
     expect(host.calls("retry")).toEqual([["--item", expect.stringMatching(/Z-12$/), "--item", expect.stringMatching(/Z-11$/)]]);
 
     // The two reruns wait in Reviewing beside the three reviews that wait for the next round.
@@ -413,7 +413,7 @@ describe("the sections, one per status", () => {
     expect(barButtons()).toEqual(["Skip all 4", "Remove 3 of 4 from the list", "Rerun 3 of 4", "Clear"]);
 
     click(await enabled(() => within(bar()!).getByRole("button", { name: "Rerun 3 of 4" })));
-    await said("Queued 2 reruns for the next round. Left “Change number 90” alone: still running.");
+    await said("Queued 2 reruns; they start as slots free. Left “Change number 90” alone: still running.");
     expect(screen.getByRole("alert")).toHaveTextContent("“Change number 3”: whooper-rerun: gh can't reach GitHub");
     expect(host.calls("retry")).toEqual([["--item", expect.stringMatching(/Z-2$/), "--item", expect.stringMatching(/Z-4$/), "--item", expect.stringMatching(/Z-3$/)]]);
     // The one that failed and the one Rerun left alone stay selected; the others don't.

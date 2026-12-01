@@ -215,6 +215,7 @@ impl Reviews {
             "head_sha": "h1", "pr_head_sha": null, "skipped_by_user": false, "skip_reason": null,
             "removed_by_user": false, "pr_state": null, "new_commits": null, "rebased": null,
             "rerun_queued_at": null, "rerun_runs_now": false, "rerun_requested": false, "rerun_forced": false,
+            "rerun_start": null, "rerun_ahead": null, "rerun_words": null,
             "stack_words": null, "retry": null, "not_reviewed_reason": null,
             "stack": null});
         for (k, v) in fields.as_object().unwrap() {

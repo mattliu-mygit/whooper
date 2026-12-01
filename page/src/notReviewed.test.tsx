@@ -87,11 +87,11 @@ describe("Not reviewed in the Reviews tab", () => {
     click(screen.getByRole("button", { name: "Actions for Change number 3" }));
     await choose("Review anyway");
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
-    await said(/^Queued a full review of “Change number 3”\.$/);
+    await said(/^Queued a full review of “Change number 3”; it starts as a slot frees\.$/);
     expect(host.calls("review-anyway")).toEqual([[expect.stringMatching(/Z-3$/)]]);
-    // The full review waits for its round in Reviewing, and says so.
+    // The full review waits for a slot in Reviewing, and says so.
     await waitFor(() => expect(headings()).toEqual(["Needs a look · 1", "Not reviewed · 1", "Reviewing · 1"]));
-    expect(section("reviewing").querySelector(".w-row-detail")).toHaveTextContent("widgets#3 · @alex · Full review queued · next round");
+    expect(section("reviewing").querySelector(".w-row-detail")).toHaveTextContent("widgets#3 · @alex · Full review queued · starts when a review finishes");
   });
 
   it("asks before Review anyway all, then queues each with one call and reports each one's result", async () => {
@@ -103,11 +103,11 @@ describe("Not reviewed in the Reviews tab", () => {
     await screen.findByRole("list", { name: "Not reviewed" });
     click(await enabled(() => link("not-reviewed")!));
     const asked = await screen.findByRole("alertdialog", { name: "Review anyway 3 reviews?" });
-    expect(asked).toHaveTextContent("The next round reviews each of their pull requests in full");
+    expect(asked).toHaveTextContent("Whooper reviews each of their pull requests in full now");
     click(within(asked).getByRole("button", { name: "Review anyway 3 reviews" }));
     // At once, the line says what runs, and each row says it is being queued.
-    expect(screen.getByRole("status")).toHaveTextContent("Queuing 3 full reviews…");
-    await said(/^Queued 2 full reviews for the next round\.$/);
+    expect(screen.getByRole("status")).toHaveTextContent("Starting 3 full reviews…");
+    await said(/^Queued 2 full reviews; they start as slots free\.$/);
     expect(screen.getByRole("alert")).toHaveTextContent("Failed: “Change number 4”: whooper-rerun: gh: could not read the PR's head");
     expect(host.calls("review-anyway")).toEqual([
       ["--item", expect.stringMatching(/Z-5$/), "--item", expect.stringMatching(/Z-4$/), "--item", expect.stringMatching(/Z-3$/)],
@@ -121,9 +121,10 @@ describe("an opened review the agent declined", () => {
   const run = records[0].run_id;
   const base = status();
 
-  it("shows why it was skipped and Review anyway, not a walkthrough, and queues a full review", async () => {
+  it("shows why it was skipped and Review anyway, not a walkthrough, and starts a full review", async () => {
     const host = renderWithFakeHost({
       openOnReady: `/reviews/${run}`,
+      userStart: { start: "started" },
       status: { reviews: [...reviews, ...base.reviews], items: [...items, ...base.items] },
     });
     expect(await screen.findByRole("heading", { name: "Not reviewed" })).toBeInTheDocument();
@@ -132,16 +133,12 @@ describe("an opened review the agent declined", () => {
     expect(screen.queryByRole("region", { name: "Submit review" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Rerun review" })).not.toBeInTheDocument();
     click(await enabled(() => screen.getByRole("button", { name: "Review anyway" })));
-    expect(screen.getByRole("status")).toHaveTextContent("Queuing a full review…");
-    const queued = await waitFor(() => {
-      const line = screen.getAllByRole("status").find((s) => /queued a full review of example-org\/billing#140/.test(s.textContent ?? ""));
-      expect(line).toBeDefined();
-      return line!;
-    });
-    expect(within(queued).getByRole("button", { name: "Poll now" })).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Starting a full review…");
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(/^Started a full review\.$/));
+    expect(screen.queryByRole("button", { name: "Poll now" })).not.toBeInTheDocument();
     expect(host.calls("review-anyway")).toEqual([[run]]);
-    // The card says when the full review runs, and Review anyway waits for it.
-    expect(await screen.findByText("Full review queued · next round")).toBeInTheDocument();
+    // The card says the full review starts, and Review anyway waits for it.
+    expect(await screen.findByText("Full review starting…")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Review anyway" })).toBeDisabled();
   });
 });

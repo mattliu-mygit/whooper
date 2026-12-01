@@ -154,13 +154,48 @@ fn named(run_id: &str, item: &Object) -> String {
     }
 }
 
+/// A rerun whooper-rerun queued: the work item it put on the recheck list, which review it asked for,
+/// "another review of owner/repo#12 at 0123456789ab", and whether it unmarked the run as removed first.
+pub struct Rerun {
+    pub item: Object,
+    what: String,
+    unmarked: Option<String>,
+}
+
+impl Rerun {
+    /// The line whooper-rerun prints once it knows how the review starts (crate::round::start_now).
+    pub fn line(&self, start: crate::round::Start) -> String {
+        use crate::round::Start;
+        let what = &self.what;
+        let did = match start {
+            Start::Started => format!("started {what}"),
+            Start::Waits(0) => format!("queued {what}; it starts when a review finishes"),
+            Start::Waits(ahead) => {
+                format!("queued {what}; it starts when a review finishes ({ahead} ahead)")
+            }
+            Start::Paused => {
+                format!("queued {what}; Whooper is paused, and whooper resume starts it")
+            }
+            Start::NotRunning => {
+                format!("queued {what}; whooper run is not running, and starts it once it runs")
+            }
+            Start::Pending => format!("queued {what}; it starts as a slot frees"),
+        };
+        match &self.unmarked {
+            Some(run_id) => format!("unmarked {run_id} as removed, and {did}"),
+            None => did,
+        }
+    }
+}
+
 /// whooper-rerun: queues another review of the run's PR at the head it has now: the work item at that
 /// head goes on the recheck list, and the record at that head says retry, which select lets through
 /// whatever earlier reviews did there. Records keep the word retry from before the command became
 /// rerun, so a record an older Whooper wrote still counts. A removed run is unmarked. With force_full,
 /// as Review anyway passes, the item says force_full, and the review's prompt tells the agent the user
-/// asked for a full review, which it may not skip; without it, a rerun asks for none.
-pub fn rerun(state: &Path, run_id: &str, force_full: bool) -> Result<String> {
+/// asked for a full review, which it may not skip; without it, a rerun asks for none. The caller asks
+/// whooper run to start it now (crate::round::start_now).
+pub fn rerun(state: &Path, run_id: &str, force_full: bool) -> Result<Rerun> {
     let run = run_dir(state, run_id, "whooper-rerun")?;
     let Some(item) = read_object(&run.join("run.json"))
         .filter(|i| i.contains_key("repo") && i.contains_key("pr"))
@@ -187,8 +222,8 @@ pub fn rerun(state: &Path, run_id: &str, force_full: bool) -> Result<String> {
     }
     write_record(state, &at_head, "retry")?;
     list_again(state, &at_head, &head_now)?;
-    let queued = format!(
-        "queued {} of {}#{} at {} for the next round; bin/whooper round runs that round now",
+    let what = format!(
+        "{} of {}#{} at {}",
         if force_full {
             "a full review"
         } else {
@@ -199,11 +234,17 @@ pub fn rerun(state: &Path, run_id: &str, force_full: bool) -> Result<String> {
         &head_now[..head_now.len().min(12)]
     );
     let mark = run.join(REMOVED_BY_USER);
-    if !mark.exists() {
-        return Ok(queued);
-    }
-    fs::remove_file(mark)?;
-    Ok(format!("unmarked {run_id} as removed, and {queued}"))
+    let unmarked = if mark.exists() {
+        fs::remove_file(mark)?;
+        Some(run_id.to_string())
+    } else {
+        None
+    };
+    Ok(Rerun {
+        item: at_head,
+        what,
+        unmarked,
+    })
 }
 
 /// whooper-skip: marks the run skipped by the user, or with undo unmarks it. A review a live

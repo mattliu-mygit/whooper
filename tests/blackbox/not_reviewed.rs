@@ -110,7 +110,7 @@ fn review_anyway_queues_a_full_review_whose_prompt_says_the_user_asked_for_it() 
     assert_eq!(
         w.ok(&["rerun", "--force-full", "--item", &id]),
         format!(
-            "queued a full review of sample-org/plain-repo#12 at {} for the next round; bin/whooper round runs that round now\n",
+            "queued a full review of sample-org/plain-repo#12 at {}; whooper run is not running, and starts it once it runs\n",
             &head[..12]
         )
     );
@@ -125,7 +125,7 @@ fn review_anyway_queues_a_full_review_whose_prompt_says_the_user_asked_for_it() 
         (&item["group"], &item["detail"]),
         (
             &json!("reviewing"),
-            &json!("plain-repo#12 · Full review queued · next round")
+            &json!("plain-repo#12 · Full review queued · Whooper isn't running")
         )
     );
     // The round's select passes the item on with force_full, and the review's prompt honors it.
