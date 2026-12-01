@@ -2,6 +2,8 @@ import { createMemo, createSignal, Errored, For, Show, untrack } from "solid-js"
 import { Button, ChevronsLeftIcon, ChevronsRightIcon, Diff, IconButton, type DiffLineAnnotation } from "@prompting-time/ui";
 import type { JSX } from "@solidjs/web";
 import { DraftThread } from "./DraftThread";
+import { createMoreLines, MoreLinesBar } from "./MoreLines";
+import { hunkWindows } from "./lineWindows";
 import { highlighterProblem } from "./highlighter";
 import { createNarrowFold } from "./narrowFold";
 import { readPatch, showsLine, type PatchFile } from "./patch";
@@ -196,41 +198,61 @@ function FileList(props: {
   );
 }
 
+/** An annotation of the Diff: a draft comment, by its finding's ID, or the bar of the hidden lines from line `more`. */
+type Note = string | { more: number };
+
 function FileCard(props: { store: PageStore; file: PatchFile; findings: Finding[]; layout: "split" | "unified"; patch: string; target: { start: number; end: number } | null }) {
+  let card: HTMLElement | undefined;
+  const more = createMoreLines({
+    store: props.store,
+    path: () => props.file.path,
+    file: () => props.file.diff,
+    start: hunkWindows,
+    context: 3,
+    root: () => card,
+  });
   // Each annotation's metadata is the finding's ID, a string, which Pierre compares by value, so
   // a drafts change does not rebuild a thread; the thread reads the finding from the store. The same
-  // lines keep the same array, so a re-read or a draft's edit doesn't draw the diff again.
-  const annotations = createSameMemo((): DiffLineAnnotation<string>[] =>
-    props.findings
+  // lines keep the same array, so a re-read or a draft's edit doesn't draw the diff again. A bar of
+  // hidden lines between two hunks sits under the last line above it.
+  const annotations = createSameMemo((): DiffLineAnnotation<Note>[] => [
+    ...props.findings
       .filter((f) => showsLine(props.file, f))
-      .map((f) => ({ side: f.side === "LEFT" ? "deletions" : "additions", lineNumber: f.line, metadata: f.id })),
-  );
+      .map((f): DiffLineAnnotation<Note> => ({ side: f.side === "LEFT" ? "deletions" : "additions", lineNumber: f.line, metadata: f.id })),
+    ...more.between().map((gap): DiffLineAnnotation<Note> => ({ side: "additions", lineNumber: gap.from - 1, metadata: { more: gap.from } })),
+  ]);
   const offLine = () => props.findings.filter((f) => !showsLine(props.file, f));
   return (
     // Pierre's own header names the file and counts its lines.
-    <article class="w-card" aria-label={props.file.path} data-path={props.file.path}>
+    <article class="w-card" aria-label={props.file.path} data-path={props.file.path} tabindex="-1" ref={(element: HTMLElement) => { card = element; }}>
       <Show when={offLine().length > 0}>
         <div class="w-off-line">
           <p class="w-hint">Comments on lines the diff does not show:</p>
           <For each={offLine().map((f) => f.id)}>{(id) => <DraftThread store={props.store} findingId={id} />}</For>
         </div>
       </Show>
+      <Show when={more.top()}>{(gap) => <MoreLinesBar more={more} gap={gap()} />}</Show>
       {/* A diff that fails to draw says why, in place of a blank card; an uncaught error in Solid 2.0 would also stop every update in the page. */}
       {/* Pierre draws nothing, and throws nothing, when its highlighter can't load. */}
       <Show when={highlighterProblem()} fallback={
         <Errored fallback={(error) => <DiffProblem problem={`${props.file.path} could not be drawn (${errorText(error())})`} patch={props.patch} />}>
-          <Diff
-            file={props.file.diff}
+          <Diff<Note>
+            file={more.file() ?? props.file.diff}
             layout={props.layout}
             annotations={annotations()}
-            annotationKey={(annotation) => annotation.metadata}
-            renderAnnotation={(annotation) => <DraftThread store={props.store} findingId={untrack(annotation).metadata} />}
+            annotationKey={(annotation) => (typeof annotation.metadata === "string" ? annotation.metadata : `more:${annotation.metadata.more}`)}
+            renderAnnotation={(annotation) => {
+              const note = untrack(annotation).metadata;
+              if (typeof note === "string") return <DraftThread store={props.store} findingId={note} />;
+              return <Show when={more.gapAt(note.more)}>{(gap) => <MoreLinesBar more={more} gap={gap()} />}</Show>;
+            }}
             target={props.target}
           />
         </Errored>
       }>
         {(problem) => <DiffProblem problem={problem()} patch={props.patch} reload />}
       </Show>
+      <Show when={more.bottom()}>{(gap) => <MoreLinesBar more={more} gap={gap()} />}</Show>
     </article>
   );
 }

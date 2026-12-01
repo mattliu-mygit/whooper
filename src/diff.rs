@@ -385,8 +385,9 @@ pub fn read_overview(run: &Path, patch: &str) -> (Option<Value>, Option<String>)
 }
 
 /// What git <args> prints in repo's clone, or None when git fails. --no-lazy-fetch keeps git from
-/// fetching an object the partial clone lacks, so this only reads the clone.
-fn read_clone(repo: &str, args: &[&str]) -> Option<String> {
+/// fetching an object the partial clone lacks, so this only reads the clone. It takes no lock: git
+/// reads objects and refs safely while a review fetches into the clone or a gc repacks it.
+pub fn read_clone_bytes(repo: &str, args: &[&str]) -> Option<Vec<u8>> {
     let out = Command::new("git")
         .arg("--git-dir")
         .arg(repo_clone(repo).join(".git"))
@@ -396,9 +397,12 @@ fn read_clone(repo: &str, args: &[&str]) -> Option<String> {
         .env_remove("GIT_DIFF_OPTS")
         .output()
         .ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    out.status.success().then_some(out.stdout)
+}
+
+/// read_clone_bytes as text.
+fn read_clone(repo: &str, args: &[&str]) -> Option<String> {
+    read_clone_bytes(repo, args).map(|out| String::from_utf8_lossy(&out).into_owned())
 }
 
 /// The commits git log <args> lists in repo's clone, newest first, each with its sha, title, author's

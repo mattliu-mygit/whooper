@@ -51,11 +51,21 @@ struct Cli {
 enum Command {
     /// Prints Whooper's status as JSON.
     Status,
-    /// Prints one review run as JSON, or with --asks only its asks.
+    /// Prints one review run as JSON, or with --asks only its asks, or with --file lines of one of
+    /// its changed files at its head or merge base.
     Show {
         run_id: String,
-        #[arg(long)]
+        #[arg(long, conflicts_with = "file")]
         asks: bool,
+        /// A file the review's diff changes, by its path at --side.
+        #[arg(long)]
+        file: Option<String>,
+        /// head, the PR's head commit (the default), or base, the merge base.
+        #[arg(long, requires = "file", value_parser = ["head", "base"])]
+        side: Option<String>,
+        /// The lines to print, first and last inclusive, such as 40-59; every line without it.
+        #[arg(long, requires = "file")]
+        lines: Option<String>,
     },
     /// Reads the review's PR description, labels, branches, reviewers, and CI checks from GitHub
     /// now, saves them in its run folder, and prints them as JSON. Posts nothing.
@@ -303,12 +313,25 @@ fn run(cli: Cli) -> Result<()> {
                 Command::Status => println!("{}", fsx::pretty(&status::read_status(&state)?)),
                 Command::Show {
                     run_id,
-                    asks: false,
-                } => {
+                    file: Some(path),
+                    side,
+                    lines,
+                    ..
+                } => println!(
+                    "{}",
+                    fsx::pretty(&status::show_lines(
+                        &state,
+                        &run_id,
+                        &path,
+                        side.as_deref() == Some("base"),
+                        lines.as_deref(),
+                    )?)
+                ),
+                Command::Show {
+                    run_id, asks: true, ..
+                } => println!("{}", fsx::pretty(&status::show_asks(&state, &run_id)?)),
+                Command::Show { run_id, .. } => {
                     println!("{}", fsx::pretty(&status::show_review(&state, &run_id)?))
-                }
-                Command::Show { run_id, asks: true } => {
-                    println!("{}", fsx::pretty(&status::show_asks(&state, &run_id)?))
                 }
                 Command::Draft { args } => submit::draft(&state, &args)?,
                 Command::Submit {
@@ -387,7 +410,9 @@ fn run(cli: Cli) -> Result<()> {
 fn usage(command: &str) -> Option<&'static str> {
     Some(match command {
         "status" => "usage: whooper status",
-        "show" => "usage: whooper show <run-id> [--asks]",
+        "show" => {
+            "usage: whooper show <run-id> [--asks | --file <path> [--side head|base] [--lines <first>-<last>]]"
+        }
         "details" => "usage: whooper details <run-id>",
         "draft" => submit::DRAFT_USAGE,
         "submit" => {

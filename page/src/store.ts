@@ -10,6 +10,7 @@ import {
   type Ask,
   type BatchResults,
   type Drafts,
+  type FileLines,
   type DraftChange,
   type Finding,
   type Review,
@@ -829,6 +830,9 @@ export function createPageStore(link: HostLink) {
       await call("details", [id]);
       await readReview(id);
     },
+    /** Lines start to end of path, a file the open review changes, at its head commit, for Show more lines. */
+    fileLines: async (path: string, start: number, end: number) =>
+      (await readCall("show-review", [runId(), "--file", path, "--side", "head", "--lines", `${start}-${end}`])) as FileLines,
     changeDraft: async (change: DraftChange) => {
       const id = runId();
       const args = [id, change.op];

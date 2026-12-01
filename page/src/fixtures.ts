@@ -371,6 +371,46 @@ export const ORDERS_PATCH = [
   "",
 ].join("\n");
 
+/**
+ * An invented patch of one changed Go file with three hunks far apart, for Show more lines: its lines
+ * between and around the hunks come from the fake host's head file (inventedLines). Review 101's
+ * comments sit on lines 18 and 43, inside the first two hunks.
+ */
+export const HUNKS_PATCH = [
+  "diff --git a/internal/cacheconfig/config_test.go b/internal/cacheconfig/config_test.go",
+  "index 1a2b3c4d5e6f..6f5e4d3c2b1a 100644",
+  "--- a/internal/cacheconfig/config_test.go",
+  "+++ b/internal/cacheconfig/config_test.go",
+  "@@ -15,6 +15,7 @@ func TestValidate(t *testing.T) {",
+  " \tcases := []struct {",
+  " \t\tname string",
+  " \t\tcfg  Config",
+  "+\t\twant string",
+  " \t}{",
+  " \t\t{\"remote without TLS\", Config{Addr: \"cache:6379\"}},",
+  " \t\t{\"zero TTL\", Config{Addr: \"localhost\"}},",
+  "@@ -41,6 +42,6 @@ func TestValidate(t *testing.T) {",
+  " \tfor _, c := range cases {",
+  " \t\tt.Run(c.name, func(t *testing.T) {",
+  "-\t\t\tif err := c.cfg.Validate(); err == nil {",
+  "+\t\t\tif err := c.cfg.Validate(); err == nil || err.Error() != c.want {",
+  " \t\t\t\tt.Fatalf(\"Validate() = %v\", err)",
+  " \t\t\t}",
+  " \t\t})",
+  "@@ -88,6 +89,10 @@ func TestValidate(t *testing.T) {",
+  " ",
+  " func TestOpenLocal(t *testing.T) {",
+  " \tc := Config{Addr: \"localhost\", TTL: time.Minute}",
+  "+\tif err := c.Validate(); err != nil {",
+  "+\t\tt.Fatal(err)",
+  "+\t}",
+  "+",
+  " \tif _, err := Open(c); err != nil {",
+  " \t\tt.Fatal(err)",
+  " \t}",
+  "",
+].join("\n");
+
 /** An invented Go patch: a new name rule in internal/projects/name.go, and Create, which checks it instead of slugify, removed. */
 export const NAME_PATCH = [
   "diff --git a/internal/projects/name.go b/internal/projects/name.go",

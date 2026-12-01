@@ -231,6 +231,7 @@ files only, as whooper-status does. Prompting Time runs it as the manifest's `re
 ```sh
 bin/whooper show <run-id>   # one review in full, for its review screen
 bin/whooper show <run-id> --asks   # only its asks, as the page reads them while an answer streams in
+bin/whooper show <run-id> --file <path> [--side head|base] [--lines 40-59]   # lines of a changed file
 ```
 
 whooper-show prints the run's `run.json`, the PR's title and author, its outcome, `findings.json`,
@@ -249,6 +250,16 @@ runs it as the manifest's `show-review` action. The headers of both commands lis
 `description` is the PR's description as the last read of its details found it, else as
 `github.json` holds it, or null; `pr_details` is the run's `pr-details.json` without the body
 ([PR details](#pr-details)), or null before Whooper read them.
+
+With `--file`, whooper-show prints lines of one file the review's `diff.patch` changes, at the head
+commit `run.json` records or, with `--side base`, at its merge base, for the page's Show more lines
+around a change: the path, side, commit, the first and last line printed, the file's line count as
+`total`, and the lines without their endings. It reads them from the git objects of the repo's clone
+with `--no-lazy-fetch`, so they outlive the review's checkouts, and takes no lock, as git reads
+objects safely while a review fetches. It refuses a path the diff doesn't change at that side (a
+renamed file goes by its old path at the base), a binary file, a file over 4 MiB, and, saying "can't
+load more lines", a review whose `run.json` names no such commit or whose commit or file the clone
+no longer has.
 
 A review's outcome is `running` while a live whooper-review holds the PR's lock for the run, the
 rule whooper-ask follows; `waiting` for a review whooper-round did not start, because an earlier
