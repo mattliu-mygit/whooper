@@ -21,6 +21,11 @@
 //! process ID, so Prompting Time sees no stop, and the round it runs goes on with its reviews while the
 //! new program waits for it, as it waits for a round it starts, a stop included.
 //!
+//! Each round, before its sync, and whooper run, as it starts, remove what reviews that no longer run
+//! left: their checkouts, tmp/ folders, refs, and the clones' stale worktree entries (src/clean.rs).
+//! After the reviews, a round trims the reviews' Go build cache once it holds more than [review]
+//! go_cache_gb.
+//!
 //! Fetch, poll, each review, and each round run as processes of their own, in sessions of their own, so
 //! a stop of a round or a review stops all it started.
 
@@ -37,7 +42,7 @@ use serde_json::{Value, json};
 use crate::config::{self, Whooper};
 use crate::fsx::{self, Object, Result, read_object, str_of};
 use crate::proc::{self, Ended};
-use crate::{lock, status, sync, work};
+use crate::{clean, lock, status, sync, work};
 
 /// Runs whooper <args> in a session of its own with no input, and returns its exit code; a stop of
 /// this command stops it.
@@ -146,6 +151,49 @@ fn save(path: &Path, value: &Value) -> Result<()> {
     Ok(())
 }
 
+/// Removes what reviews that no longer run left (clean::sweep) and says what it removed. A failure only
+/// says so, and a stop fails.
+fn sweep(state: &Path) -> Result<()> {
+    match clean::sweep(state, true) {
+        Ok(swept) => {
+            if let Some(line) = swept.removed_line() {
+                println!("=== {} {line}", local_clock());
+            }
+            Ok(())
+        }
+        Err(_) if proc::stopping() => Err(proc::stopped()),
+        Err(e) => {
+            println!("=== {} the cleanup failed: {}", local_clock(), e.message);
+            Ok(())
+        }
+    }
+}
+
+/// Trims the reviews' Go build cache once it holds more than [review] go_cache_gb (clean::trim_go_cache)
+/// and says so.
+fn trim_go_cache(whooper: &Whooper) {
+    let cache = whooper.go_cache();
+    let trim = clean::trim_go_cache(&whooper.state, &cache, clean::go_cache_cap(whooper), true);
+    if trim.before <= clean::go_cache_cap(whooper) {
+        return;
+    }
+    match trim.held_back {
+        Some(why) => println!(
+            "=== {} the Go build cache {} holds {}, above [review] go_cache_gb, but {why}, so the next round trims it",
+            local_clock(),
+            cache.display(),
+            clean::size(trim.before)
+        ),
+        None => println!(
+            "=== {} trimmed the Go build cache {} from {} to {}",
+            local_clock(),
+            cache.display(),
+            clean::size(trim.before),
+            clean::size(trim.after)
+        ),
+    }
+}
+
 /// whooper round.
 pub fn round() -> Result<()> {
     let whooper = Whooper::load()?;
@@ -173,6 +221,7 @@ pub fn round() -> Result<()> {
     let mut result = "interrupted";
     let mut reason: Option<String> = None;
     let outcome = (|| -> Result<()> {
+        sweep(&state)?;
         // Each round starts with a sync, so select sees merged PRs' reviews skipped. A sync that fails
         // only logs: the round goes on without it.
         match config::read_sync(&whooper.values).and_then(|s| sync::sync(&state, &s)) {
@@ -378,6 +427,10 @@ pub fn round() -> Result<()> {
         }
         Ok(())
     })();
+    // Before the signals are ignored, so a stop ends the trim.
+    if !proc::stopping() {
+        trim_go_cache(&whooper);
+    }
     // However the round ends, round.json becomes last-round.json, with each review still running listed
     // as interrupted, and the history gets the round.
     proc::ignore_signals();
@@ -547,6 +600,9 @@ pub fn run() -> Result<()> {
         looked: None,
     };
     let outcome = (|| -> Result<()> {
+        // What reviews killed with an earlier whooper run left; the reviews of a round this process
+        // started before it restarted in place go on, and keep their files.
+        sweep(&state)?;
         let mut ended: Option<i64> = None;
         if restarted {
             println!("=== {} restarted in place", local_clock());

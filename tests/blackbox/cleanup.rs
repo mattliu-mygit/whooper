@@ -1,0 +1,277 @@
+//! Black-box tests of what reviews leave on disk (src/clean.rs): a killed review's checkouts, tmp/,
+//! refs, and worktree entries go at the next round while a running review keeps its own; whooper clean
+//! lists them and removes them only with --yes; and reviews build Go in Whooper's own GOCACHE, which a
+//! round trims above [review] go_cache_gb.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Stdio};
+use std::time::{Duration, SystemTime};
+
+use crate::common::*;
+
+/// Processes a test started, killed when it ends, even after a failed assertion.
+struct Kill(Vec<Child>, Vec<i32>);
+
+impl Drop for Kill {
+    fn drop(&mut self) {
+        for &pid in &self.1 {
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
+        for child in &mut self.0 {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+fn clone_of(w: &Whooper) -> PathBuf {
+    w.root().join("cache/whooper/repos/sample-org-plain-repo")
+}
+
+fn lines(path: &Path) -> Vec<String> {
+    fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_string)
+        .collect()
+}
+
+/// Starts whooper review of item, and returns it with its run folder once its agent runs.
+fn start_review(w: &Whooper, item: &Path, agents: usize) -> (Child, PathBuf) {
+    let out = w.root().join(format!("review-{agents}.out"));
+    let child = w
+        .command(&["review", item.to_str().unwrap()])
+        .stdout(fs::File::create(&out).unwrap())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    wait_for("the review's agent", || {
+        lines(&w.fakes.join("claude-pids")).len() == agents
+    });
+    let run = PathBuf::from(lines(&out)[0].clone());
+    (child, run)
+}
+
+#[test]
+fn a_round_removes_a_killed_reviews_checkouts_and_keeps_a_running_ones() {
+    let w = Whooper::new();
+    let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
+    w.fake(
+        "claude",
+        "echo $$ >> \"${0%/*}/claude-pids\"\nexec sleep 30",
+    );
+    let mut kill = Kill(vec![], vec![]);
+    // The first review is killed as a stop's SIGKILL kills it, before its cleanup.
+    let (mut killed, gone) = start_review(&w, &item, 1);
+    killed.kill().unwrap();
+    killed.wait().unwrap();
+    let agent: i32 = lines(&w.fakes.join("claude-pids"))[0].parse().unwrap();
+    unsafe { libc::kill(agent, libc::SIGKILL) };
+    for tree in ["head", "base", "tmp"] {
+        assert!(gone.join(tree).is_dir(), "{tree}");
+    }
+    // The second takes the PR's lock over and runs on.
+    let (running, kept) = start_review(&w, &item, 2);
+    kill.0.push(running);
+    kill.1
+        .push(lines(&w.fakes.join("claude-pids"))[1].parse().unwrap());
+    let clone = clone_of(&w);
+    let refs = || {
+        w.git(
+            &clone,
+            &["for-each-ref", "--format=%(refname)", "refs/whooper/"],
+        )
+    };
+    assert_eq!(refs().lines().count(), 4);
+    assert_eq!(
+        fs::read_dir(clone.join(".git/worktrees")).unwrap().count(),
+        4
+    );
+
+    let out = w.run(&["round"]);
+    let printed = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        printed
+            .contains("removed what reviews that no longer run left: 3 checkout and tmp folders"),
+        "{printed}"
+    );
+    for tree in ["head", "base", "tmp"] {
+        assert!(!gone.join(tree).exists(), "{tree}");
+        assert!(kept.join(tree).is_dir(), "{tree}");
+    }
+    assert!(gone.join("run.json").exists());
+    let kept_id = kept.file_name().unwrap().to_str().unwrap();
+    let left = refs();
+    assert_eq!(left.lines().count(), 2, "{left}");
+    assert!(
+        left.lines()
+            .all(|r| r.starts_with(&format!("refs/whooper/{kept_id}/"))),
+        "{left}"
+    );
+    // git worktree prune removed the killed review's entries; the running review's stay.
+    let worktrees = w.git(&clone, &["worktree", "list", "--porcelain"]);
+    assert!(!worktrees.contains(gone.to_str().unwrap()), "{worktrees}");
+    assert!(
+        worktrees.contains(kept.join("head").to_str().unwrap()),
+        "{worktrees}"
+    );
+    assert_eq!(
+        fs::read_dir(clone.join(".git/worktrees")).unwrap().count(),
+        2
+    );
+}
+
+/// A run folder whose review was killed: worktrees of the clone, a tmp/ file, and a ref, with no lock.
+fn leftover(w: &Whooper) -> PathBuf {
+    let (item, merge_base) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
+    let head = read_json(&item)["head_sha"].as_str().unwrap().to_string();
+    let run = w.state.join("runs/20300101T000000Z-12");
+    fs::create_dir_all(run.join("tmp")).unwrap();
+    fs::write(run.join("tmp/build.out"), vec![1u8; 64 * 1024]).unwrap();
+    fs::write(run.join("run.json"), "{}").unwrap();
+    let clone = clone_of(w);
+    for (tree, commit) in [("head", &head), ("base", &merge_base)] {
+        let path = run.join(tree);
+        w.git(
+            &clone,
+            &[
+                "worktree",
+                "add",
+                "--quiet",
+                "--detach",
+                path.to_str().unwrap(),
+                commit,
+            ],
+        );
+    }
+    w.git(
+        &clone,
+        &["update-ref", "refs/whooper/20300101T000000Z-12/head", &head],
+    );
+    run
+}
+
+#[test]
+fn clean_lists_what_killed_reviews_left_and_removes_it_only_with_yes() {
+    let w = Whooper::new();
+    let run = leftover(&w);
+    let clone = clone_of(&w);
+
+    let listed = w.ok(&["clean"]);
+    assert!(
+        listed.contains("Would remove 3 folders of reviews that no longer run"),
+        "{listed}"
+    );
+    for tree in ["head", "base", "tmp"] {
+        assert!(
+            listed.contains(&format!("20300101T000000Z-12/{tree}")),
+            "{listed}"
+        );
+        assert!(run.join(tree).is_dir(), "{tree}");
+    }
+    assert!(
+        listed.contains("Would delete 1 ref under refs/whooper/"),
+        "{listed}"
+    );
+    assert!(
+        listed.contains("cache/whooper/repos/sample-org-plain-repo, the repo's clone"),
+        "{listed}"
+    );
+    assert!(listed.contains("the reviews' Go build cache"), "{listed}");
+    assert!(listed.contains("Run folders in"), "{listed}");
+    assert!(listed.contains("whooper clean deletes none"), "{listed}");
+
+    let removed = w.ok(&["clean", "--yes"]);
+    assert!(removed.contains("Removed 3 folders"), "{removed}");
+    assert!(
+        removed.contains("Deleted 1 ref under refs/whooper/ and 2 worktree entries"),
+        "{removed}"
+    );
+    for tree in ["head", "base", "tmp"] {
+        assert!(!run.join(tree).exists(), "{tree}");
+    }
+    assert!(run.join("run.json").exists());
+    assert_eq!(w.git(&clone, &["for-each-ref", "refs/whooper/"]), "");
+    assert!(!clone.join(".git/worktrees").exists());
+
+    let again = w.ok(&["clean"]);
+    assert!(
+        again.contains("No checkouts or tmp folders of reviews that no longer run."),
+        "{again}"
+    );
+}
+
+#[test]
+fn a_review_builds_go_in_whoopers_own_cache() {
+    let w = Whooper::new();
+    let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
+    w.set_config(
+        "[repos.\"sample-org/plain-repo\"]\n",
+        "[repos.\"sample-org/plain-repo\"]\nsetup = \"setup.sh\"\n",
+    );
+    script(
+        &w.config.parent().unwrap().join("setup.sh"),
+        "go version > /dev/null; echo \"$GOCACHE\" > \"$WHOOPER_RUN/setup-gocache\"",
+    );
+    w.fake("go", "echo \"$GOCACHE\" >> \"${0%/*}/go-calls\"");
+    w.fake_claude("echo \"$GOCACHE\" > \"$WHOOPER_RUN/agent-gocache\";");
+    let out = w.run(&["review", item.to_str().unwrap()]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+    let cache = w.root().join("cache/whooper/go-build");
+    let expected = vec![cache.display().to_string()];
+    assert_eq!(lines(&run.join("setup-gocache")), expected);
+    assert_eq!(lines(&run.join("agent-gocache")), expected);
+    // The setup script's go, and any a step starts.
+    let calls = lines(&w.fakes.join("go-calls"));
+    assert!(
+        !calls.is_empty() && calls.iter().all(|c| *c == expected[0]),
+        "{calls:?}"
+    );
+    assert!(cache.is_dir());
+}
+
+#[test]
+fn a_round_trims_the_go_cache_above_its_cap_oldest_first() {
+    let w = Whooper::new();
+    // 1 MiB.
+    w.set_config("[review]\n", "[review]\ngo_cache_gb = 0.0009765625\n");
+    let cache = w.root().join("cache/whooper/go-build");
+    fs::create_dir_all(cache.join("aa")).unwrap();
+    fs::write(cache.join("README"), "go's cache").unwrap();
+    // 12 files of 128 KiB, 1.5 MiB, each used a minute after the one before.
+    let start = SystemTime::now() - Duration::from_secs(3600);
+    let files: Vec<PathBuf> = (0..12)
+        .map(|n| {
+            let path = cache.join(format!("aa/{n:02}-d"));
+            fs::write(&path, vec![7u8; 128 * 1024]).unwrap();
+            fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(start + Duration::from_secs(60 * n))
+                .unwrap();
+            path
+        })
+        .collect();
+
+    // The round's poll fails, as gh does, and the round still trims: to 3/4 of the cap, 768 KiB, the
+    // 6 newest files.
+    let out = w.run(&["round"]);
+    let printed = String::from_utf8_lossy(&out.stdout);
+    assert!(printed.contains("trimmed the Go build cache"), "{printed}");
+    for (n, file) in files.iter().enumerate() {
+        assert_eq!(file.exists(), n >= 6, "{}", file.display());
+    }
+    assert!(cache.join("README").exists());
+
+    // Below the cap, the next round trims nothing.
+    let out = w.run(&["round"]);
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("trimmed"));
+    assert_eq!(files.iter().filter(|f| f.exists()).count(), 6);
+}
