@@ -1,7 +1,7 @@
 //! Black-box tests of whooper draft and whooper submit, on a review run of example-org/example-repo#12
 //! at head h1. gh is a fake: it records each call in calls.log, reports the PR's head from the file
-//! head, saves each review it is asked to post as posted-<n>.json, and fails any other call, so no test
-//! reaches GitHub. Unless a test changes it, the run is not safe to approve: its verdict is look_first,
+//! head, saves each review it is asked to post as posted-<n>.json, finds a user or team that
+//! fakes/github/<path> names (`exists`), and fails any other call, so no test reaches GitHub. Unless a test changes it, the run is not safe to approve: its verdict is look_first,
 //! and of its findings BUG, QUESTION, and NIT, only NIT is a nit. All three sit on lines of the diff,
 //! so its drafts start as a comment with all three included.
 
@@ -97,6 +97,17 @@ case "$*" in
     n=$(ls "$fakes" | grep -c '^posted-')
     cp "$input" "$fakes/posted-$n.json"
     echo '{RESPONSE}' ;;
+  "api -i users/"*|"api -i orgs/"*)
+    # A user or team exists when the file github/<path> does; gh-fails stands for any other failure.
+    if [ -e "$fakes/gh-fails" ]; then
+      echo 'gh: Resource protected by organization SAML enforcement. (HTTP 403)' >&2
+      exit 1
+    fi
+    if [ -e "$fakes/github/$3" ]; then printf 'HTTP/2.0 200 OK\n\n{{}}'; exit 0; fi
+    scopes=$(cat "$fakes/scopes" 2>/dev/null || echo 'gist, read:org, repo, workflow')
+    printf 'HTTP/2.0 404 Not Found\nX-Oauth-Scopes: %s\n\n{{"message":"Not Found","status":"404"}}' "$scopes"
+    echo 'gh: Not Found (HTTP 404)' >&2
+    exit 1 ;;
   *) echo "fake gh: unexpected call: gh $*" >&2; exit 1 ;;
 esac"#
             ),
@@ -198,6 +209,21 @@ esac"#
         self.w.hold(&lock, holder.id());
         fs::write(lock.join("run_id"), format!("{RUN_ID}\n")).unwrap();
         (lock, holder)
+    }
+
+    /// Has the fake gh find the user or team at path, such as users/alice.
+    fn exists(&self, path: &str) {
+        let file = self.w.fakes.join("github").join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "").unwrap();
+    }
+
+    /// The lookups of users and teams gh was asked for.
+    fn lookups(&self) -> Vec<String> {
+        self.gh_calls()
+            .into_iter()
+            .filter(|c| c.starts_with("api -i "))
+            .collect()
     }
 
     fn request(&self) -> Value {
@@ -370,6 +396,8 @@ fn new_commits_bring_back_a_pr_only_a_slack_ask_brought_in() {
 #[test]
 fn an_at_mention_posts_only_with_allow_mentions() {
     let s = Submit::new();
+    s.exists("users/alice");
+    s.exists("orgs/example-org/teams/orders-team");
     s.draft(&["include", "1"]);
     s.draft(&[
         "text",
@@ -380,19 +408,36 @@ fn an_at_mention_posts_only_with_allow_mentions() {
     for flags in [&[][..], &["--print"]] {
         let refused = s.submit(flags);
         assert_eq!(code(&refused), Some(12));
+        assert_eq!(
+            listed(&refused),
+            [
+                "@alice in the comment on services/orders/internal/api/orders.go:88 (finding 1)",
+                "@example-org/orders-team in the message",
+            ]
+        );
         for text in [
-            "@alice in the comment on services/orders/internal/api/orders.go:88 (finding 1)",
-            "@example-org/orders-team in the message",
+            "posting would notify these people or teams on GitHub",
+            "write it in backticks, like `@alice`, and GitHub notifies no one",
+            "press Post anyway",
             "--allow-mentions",
         ] {
             assert!(err(&refused).contains(text), "{text}");
         }
-        // An email address mentions nobody.
-        assert!(!err(&refused).contains("@example.com"));
     }
+    // An email address mentions nobody, so gh is asked only about the two handles.
+    assert_eq!(
+        s.lookups(),
+        ["users/alice", "orgs/example-org/teams/orders-team"]
+            .repeat(2)
+            .iter()
+            .map(|p| format!("api -i {p}"))
+            .collect::<Vec<_>>()
+    );
     assert!(s.posted().is_empty());
     assert!(!s.run.join("submit-request.json").exists());
     assert_eq!(code(&s.submit(&["--allow-mentions"])), Some(0));
+    // --allow-mentions posts without reading GitHub about the handles.
+    assert_eq!(s.lookups().len(), 4);
     let [request] = &s.posted()[..] else { panic!() };
     assert_eq!(request["body"], "cc @example-org/orders-team");
     assert_eq!(
@@ -401,6 +446,55 @@ fn an_at_mention_posts_only_with_allow_mentions() {
             "{VETTED}**issue:** @alice, bad JSON now returns 500; alice@example.com has the trace."
         )
     );
+}
+
+#[test]
+fn a_handle_no_user_or_team_has_posts() {
+    let s = Submit::new();
+    s.leave_all_out();
+    // A real draft's words: @wandb/components is an npm package, and no team of the org has its name.
+    let message = "The app shell and @wandb/components only ship `@font-face` rules; @wandb/components and @nobody-here have none.";
+    s.draft(&["message", message]);
+    let posted = s.submit(&[]);
+    assert_eq!(code(&posted), Some(0), "{}", err(&posted));
+    assert_eq!(s.posted()[0]["body"], message);
+    // Each handle is read once, and the one in backticks not at all.
+    assert_eq!(
+        s.lookups(),
+        [
+            "api -i orgs/wandb/teams/components",
+            "api -i users/nobody-here"
+        ]
+    );
+}
+
+#[test]
+fn a_handle_gh_cannot_check_is_refused_and_says_why() {
+    let s = Submit::new();
+    s.leave_all_out();
+    s.draft(&["message", "Uses @wandb/components."]);
+    fs::write(s.w.fakes.join("gh-fails"), "").unwrap();
+    let refused = s.submit(&[]);
+    assert_eq!(code(&refused), Some(12));
+    assert_eq!(
+        listed(&refused),
+        [
+            "@wandb/components in the message. Whooper couldn't check that this team exists: gh: Resource protected by organization SAML enforcement. (HTTP 403)"
+        ]
+    );
+    // GitHub hides an org's teams from a token without read:org, so its 404 proves nothing.
+    fs::remove_file(s.w.fakes.join("gh-fails")).unwrap();
+    fs::write(s.w.fakes.join("scopes"), "gist, repo").unwrap();
+    let refused = s.submit(&[]);
+    assert_eq!(code(&refused), Some(12));
+    assert!(
+        err(&refused).contains(
+            "couldn't check that this team exists: the gh login's token lacks the read:org scope"
+        ),
+        "{}",
+        err(&refused)
+    );
+    assert!(s.posted().is_empty());
 }
 
 #[test]

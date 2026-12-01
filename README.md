@@ -480,7 +480,7 @@ Each refusal posts nothing and exits with its own code, so Prompting Time can te
 | --- | --- | --- |
 | 10 | The PR has new commits since the review. | The reviewed head's record says stale and the PR goes on the recheck list, as whooper-review does when the head moves during a review, so the next round reviews the new commits whatever brought the PR in; `bin/whooper round` runs that round at once. |
 | 11 | The review approves, and the run is not safe to approve. | It lists why: a review that failed and the reason in its `failure.txt`, a review the run skipped and why, the verdict and its reason, and the findings that are not nits. `--approve-anyway` approves after the user has looked. The message tells a Prompting Time user to close the confirmation and press Approve anyway or Post as comment on the review's page. |
-| 12 | An included comment or the message @-mentions someone. | It lists each mention, and `--allow-mentions` posts them. |
+| 12 | An included comment or the message @-mentions a GitHub user or team, so posting would notify them. | It lists each handle and where it is, and says a handle in backticks notifies no one. A handle in inline code or a code block is no mention. For each other handle, gh reads `users/<login>` or `orgs/<org>/teams/<slug>` once per submit. A handle GitHub answers 404 for is no mention, such as the npm package `@wandb/components` in plain text when the wandb org has no team named components. When gh can't tell, or the token lacks read:org for a team, the handle counts and the message says why. `--allow-mentions` posts without reading GitHub. |
 | 13 | The request is not the one whose fingerprint `--expect` gives, because the drafts changed since `--print` showed it. | `--print` shows the new request for another confirmation. |
 | 14 | An included comment is on a line outside the PR's diff, as the run's diff.patch shows, where GitHub takes no comment, so it would refuse the whole review. | It lists each such comment, and reads nothing from GitHub first. Leaving them out with `bin/whooper draft` lets the review post, and the review's message can make their point. |
 
@@ -977,10 +977,11 @@ past a refusal is Close: "Whooper flagged a question on this PR: <its title>. Ap
 as a comment?" Approve anyway submits with `--approve-anyway`, and Prompting Time confirms that
 submit; Post as comment makes the review a comment with whooper-draft and submits it. When
 whooper-submit still refuses an approval with exit 11, as when the drafts changed outside the page,
-the bar asks the same. When the review @-mentions someone (exit 12), the bar offers Send with the
-mentions, which submits again with `--allow-mentions`, and Prompting Time confirms that submit too.
-The page tells the refusals apart by the exit code Prompting Time passes back, and shows
-whooper-submit's stderr as the reason of exit 12. When an included comment sits on a line
+the bar asks the same. When posting would notify someone the review @-mentions (exit 12), the bar
+says "Posting would notify these people or teams on GitHub:", lists each handle with where it is,
+says that putting one that isn't a person or team in backticks keeps GitHub from notifying anyone,
+and offers Post anyway, which submits again with `--allow-mentions`; Prompting Time confirms that
+submit too. The page tells the refusals apart by the exit code Prompting Time passes back. When an included comment sits on a line
 outside the PR's diff (exit 14), no flag helps: the bar says "Some included comments sit on lines
 outside this PR's change. Leave them out or make the point in the review's message." and names each
 such comment as whooper-submit does. After you press an action button (Skip,

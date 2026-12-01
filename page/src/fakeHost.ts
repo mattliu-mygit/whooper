@@ -127,9 +127,10 @@ const STATUS_ITEMS = 50;
 /** Whooper's comment marker and the message of an approval left without one (lib/whooper.py). */
 const VETTED = "AI comment (vetted)";
 const PRE_APPROVAL = "Pre-approving to unblock";
-/** Stands in for whooper-submit's @-mention rule (MENTION in lib/whooper.py), close enough for the
- * fixtures; the page itself never looks for mentions. */
-const MENTION = /(?<![\w.@/])@[A-Za-z0-9]/;
+/** Stands in for whooper-submit's @-mention rule (mentions in src/submit.rs), close enough for the
+ * fixtures: it skips no code and takes every handle for a user or team that exists. The page itself
+ * never looks for mentions. */
+const MENTION = /(?<![\w.@/])@[A-Za-z0-9][A-Za-z0-9-]*(?:\/[A-Za-z0-9_-]+)?/g;
 const LABELS: Record<string, string> = {
   caller_visible_bug: "**issue:**",
   ci_failure: "**issue:**",
@@ -629,10 +630,12 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         refused: 11,
         stderr: `whooper-submit: nothing posted: the review approves the PR, and Whooper judges it not safe to approve:\n${unsafe.map((c) => `  ${c}\n`).join("")}On the review's page in Prompting Time, close this and press Approve anyway or Post as comment. From a terminal, pass --approve-anyway, or make the review a comment with bin/whooper draft <run-id> comment.\n`,
       };
-    if ([message, ...comments.map((c) => c.body)].some((text) => MENTION.test(text)) && !flags.includes("--allow-mentions"))
+    const places: [string, string][] = [...comments.map((c): [string, string] => [`in the comment on ${c.path}:${c.line}`, c.body]), ["in the message", message]];
+    const mentioned = places.flatMap(([where, text]) => (text.match(MENTION) ?? []).map((handle) => `  ${handle} ${where}\n`));
+    if (mentioned.length > 0 && !flags.includes("--allow-mentions"))
       return {
         refused: 12,
-        stderr: "whooper-submit: nothing posted: the review @-mentions someone, and posting would notify them.\nPass --allow-mentions to post it anyway.\n",
+        stderr: `whooper-submit: nothing posted: posting would notify these people or teams on GitHub:\n${mentioned.join("")}If one isn't a person or team, such as a package name or a path, write it in backticks, like \`${mentioned[0].trim().split(" ")[0]}\`, and GitHub notifies no one. To notify them, close this and press Post anyway on the review's page in Prompting Time. From a terminal, pass --allow-mentions.\n`,
       };
     const request = { commit_id: "0123456789abcdef0123456789abcdef01234567", event: choices.event, body: message, comments };
     return { text: [`Submit this review to ${repo}#${pr}?`, JSON.stringify(request, null, 2)].join("\n") };

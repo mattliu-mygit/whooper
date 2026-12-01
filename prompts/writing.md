@@ -10,6 +10,8 @@ they get it on one read.
   filter, where it returned every run", not "the empty-filter path behaves differently".
 - Name the concrete thing, such as the row, request, test, or endpoint, not an abstract noun such as
   state, shape, surface, side, slot, boundary, or decision.
+- Put package names, paths, and identifiers that start with @ in backticks, such as
+  `@wandb/components`. On GitHub a bare @name can notify a person or team.
 - Use the reader's words before the code's names. Explain a name where it first appears:
   "`parseQuery`, which turns the URL's query string into filters".
 - Don't use labels only this run knows, such as a finding's ID (F1), a dropped candidate (d2), a

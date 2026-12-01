@@ -716,11 +716,15 @@ fn problem_words(problem: &Value) -> String {
         Some(title) => format!("{} “{title}”", text("item")),
         None => text("item").to_string(),
     };
+    // "left out" puts its "it" before the "out": "Whooper left it out."
+    let did = match text("action") {
+        "left out" => "left it out".to_string(),
+        action => format!("{action} it"),
+    };
     format!(
-        "{} ({named}): {}. Whooper {} it.",
+        "{} ({named}): {}. Whooper {did}.",
         text("at"),
-        text("reason"),
-        text("action")
+        text("reason")
     )
 }
 
@@ -1516,6 +1520,23 @@ mod tests {
                 {"path": "e1", "partner": "lib", "ratio": 0.75, "commits": 3},
                 {"path": "c3", "partner": "app", "ratio": 0.6, "commits": 3},
             ])
+        );
+    }
+
+    #[test]
+    fn a_problem_says_what_whooper_did_to_it_in_plain_english() {
+        let problem = |action: &str| {
+            json!({"action": action, "item": "layer range", "at": "layers[1].ranges[0]", "title": "Client",
+                   "reason": "it names src/other.rs, which the diff does not change"})
+        };
+        let words = "layers[1].ranges[0] (layer range “Client”): it names src/other.rs, which the diff does not change.";
+        assert_eq!(
+            problem_words(&problem("left out")),
+            format!("{words} Whooper left it out.")
+        );
+        assert_eq!(
+            problem_words(&problem("trimmed")),
+            format!("{words} Whooper trimmed it.")
         );
     }
 }

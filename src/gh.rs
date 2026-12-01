@@ -29,6 +29,51 @@ pub fn head(repo: &str, pr: &str) -> Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
+/// Whether GitHub has the user or team that path names, `users/<login>` or
+/// `orgs/<org>/teams/<slug>`, read with one GET. GitHub answers 404 when there is none, Ok(false).
+/// Any other failure is Err with gh's words, and so is a team's 404 when the login's token lacks
+/// the read:org scope, since GitHub hides an org's teams from such a token.
+pub fn exists(path: &str) -> std::result::Result<bool, String> {
+    let out = Command::new("gh")
+        .args(["api", "-i", path])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("cannot run gh: {e}"))?;
+    if out.status.success() {
+        return Ok(true);
+    }
+    let said = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    if !said.contains("(HTTP 404)") {
+        let code = out.status.code().unwrap_or(1);
+        return Err(match said.lines().next() {
+            Some(line) => line.to_string(),
+            None => format!("gh api {path} failed with exit {code}"),
+        });
+    }
+    // -i prints the response's headers first. A classic token names its scopes there; a fine-grained
+    // token sends no such header, and GitHub's 404 then means what it says.
+    let headers = String::from_utf8_lossy(&out.stdout);
+    let scopes = headers
+        .lines()
+        .take_while(|l| !l.trim().is_empty())
+        .find_map(|l| {
+            let (name, value) = l.split_once(':')?;
+            name.eq_ignore_ascii_case("x-oauth-scopes")
+                .then(|| value.to_string())
+        });
+    if path.starts_with("orgs/")
+        && let Some(scopes) = scopes
+        && !scopes
+            .split(',')
+            .any(|s| matches!(s.trim(), "read:org" | "write:org" | "admin:org"))
+    {
+        return Err(
+            "the gh login's token lacks the read:org scope, so GitHub hides teams from it".into(),
+        );
+    }
+    Ok(false)
+}
+
 /// Posts request as a review of repo's pull request pr, and returns GitHub's response, or gh's error
 /// output and output when it fails.
 pub fn post_review(repo: &str, pr: &str, request: &Value) -> std::result::Result<Value, String> {

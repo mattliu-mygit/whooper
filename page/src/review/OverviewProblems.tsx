@@ -32,7 +32,9 @@ export function problemsLine(problems: OverviewProblem[]): string {
 /** One part Whooper left out or trimmed, with why: "Place “Existing callers”: its lines … Whooper trimmed it." */
 function problemText(p: OverviewProblem): string {
   const named = `${p.item[0].toUpperCase()}${p.item.slice(1)}${p.title ? ` “${p.title}”` : ""}`;
-  return `${named}: ${p.reason}. ${TITLE} ${p.action} it.`;
+  // "left out" puts its "it" before the "out": "Whooper left it out."
+  const did = p.action === "left out" ? "left it out" : `${p.action} it`;
+  return `${named}: ${p.reason}. ${TITLE} ${did}.`;
 }
 
 /**

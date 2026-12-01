@@ -655,6 +655,9 @@ describe("a review's walkthrough", () => {
     await walkthrough();
     expect(document.querySelector(".walk-problems summary")).toHaveTextContent("Whooper left out 2 layer ranges and trimmed 1 place.");
     expect(document.querySelectorAll(".walk-problems li")).toHaveLength(3);
+    expect(document.querySelector(".walk-problems li")).toHaveTextContent(
+      "Layer range “Client”: it names src/other.rs, which the diff does not change. Whooper left it out.",
+    );
   }, 30_000);
 
   it("says nothing of problems when Whooper kept every part of the overview", async () => {
