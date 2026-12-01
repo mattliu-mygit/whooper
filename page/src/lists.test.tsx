@@ -538,3 +538,28 @@ describe("each row's pull request size", () => {
     expect(detail(5)).toMatch(/^example-org\/widgets#5 · @alex · [^·]+ · \+12 −7 · 4 files$/);
   });
 });
+
+// Status sections once ran together; each title is now a size above the rows, with the theme's
+// divider above every section but the first. jsdom resolves no theme variables, so this checks the rules.
+describe("the list's section titles", () => {
+  beforeEach(() => vi.useFakeTimers({ now: NOW, toFake: ["Date"] }));
+  afterEach(() => vi.useRealTimers());
+
+  it("are one size above the rows and semibold, with the theme's divider above all but the first", async () => {
+    const removeCss = usePageCss();
+    try {
+      renderWithFakeHost({ openOnReady: "/", status: statusOf(...many(look, 1, 2), ...many(failed, 10, 1)) });
+      await list("Review failed");
+      for (const id of ["look", "failed"]) {
+        const title = getComputedStyle(section(id).querySelector(".w-section-title")!);
+        expect(title.fontSize, id).toBe("var(--s-size-lg)");
+        expect(title.fontWeight, id).toBe("var(--s-weight-semibold)");
+      }
+      expect(getComputedStyle(section("look")).getPropertyValue("border-block-start")).toBe("");
+      expect(getComputedStyle(section("failed")).getPropertyValue("border-block-start")).toBe("var(--s-divider-width) var(--s-divider-style) var(--s-divider-color)");
+      expect(getComputedStyle(section("failed")).getPropertyValue("padding-block-start")).toBe("var(--s-space-16)");
+    } finally {
+      removeCss();
+    }
+  });
+});
