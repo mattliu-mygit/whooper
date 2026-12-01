@@ -224,7 +224,8 @@ fn whole(value: Option<&Value>) -> Option<i64> {
 /// OPTIONAL_JOBS it names, and each of [poll],
 /// [review], and [ask] timeout_minutes is a time limit its command can use, [review] parallel a
 /// whole number from 1 to MAX_REVIEW_PARALLEL, [review] busy_load_per_cpu a number, 0 or more,
-/// [review] go_cache a folder's path, and [review] go_cache_gb a number above 0. Other keys in [jobs], such
+/// [review] go_cache a folder's path, [review] go_cache_gb a number above 0, and [sync] and
+/// [github] team_requests and teams settings their readers can use. Other keys in [jobs], such
 /// as the summary job Whooper no longer runs, are ignored. A whole-number setting typed as a float,
 /// such as 45.0, is refused: the page sends whole numbers, so only a hand edit writes one.
 pub fn check(values: &Object) -> Result<Limits> {
@@ -326,6 +327,7 @@ pub fn check(values: &Object) -> Result<Limits> {
         )
     };
     read_sync(values)?;
+    read_team_requests(values)?;
     Ok(Limits {
         poll,
         review,
@@ -333,6 +335,53 @@ pub fn check(values: &Object) -> Result<Limits> {
         parallel: parallel as usize,
         busy_load_per_cpu,
         go_cache_gb,
+    })
+}
+
+/// Which GitHub review requests the fetch counts, from the config's [github] team_requests and teams.
+#[derive(Debug, PartialEq)]
+pub enum TeamRequests {
+    /// Only requests that name the user (team_requests false or left out), as before the setting.
+    Off,
+    /// Requests that name the user or any team they are in (team_requests true, teams empty).
+    All,
+    /// Requests that name the user or one of these teams, each as org/team, such as
+    /// "example-org/evals-team" (team_requests true with teams).
+    Teams(Vec<String>),
+}
+
+/// Reads [github] team_requests and teams, and fails on a value it cannot use. A teams list with
+/// team_requests off counts for nothing, so the settings form can keep a list while the switch is off.
+pub fn read_team_requests(values: &Object) -> Result<TeamRequests> {
+    let github = table(values, "github");
+    let Some(on) = github
+        .get("team_requests")
+        .map_or(Some(false), Value::as_bool)
+    else {
+        fail!(
+            "whooper: [github] team_requests takes true or false; see {}",
+            config_path().display()
+        )
+    };
+    let team = regex::Regex::new(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$").unwrap();
+    let teams: Option<Vec<String>> = match github.get("teams") {
+        None => Some(vec![]),
+        Some(Value::Array(list)) => list
+            .iter()
+            .map(|t| t.as_str().filter(|t| team.is_match(t)).map(str::to_string))
+            .collect(),
+        Some(_) => None,
+    };
+    let Some(teams) = teams else {
+        fail!(
+            "whooper: [github] teams takes a list of teams as org/team, such as [\"example-org/evals-team\"]; see {}",
+            config_path().display()
+        )
+    };
+    Ok(match (on, teams.is_empty()) {
+        (false, _) => TeamRequests::Off,
+        (true, true) => TeamRequests::All,
+        (true, false) => TeamRequests::Teams(teams),
     })
 }
 
@@ -509,6 +558,13 @@ pub fn read_settings(values: &Object) -> Result<Value> {
             .unwrap(),
     );
     with(
+        "github",
+        json!({"team_requests": false, "teams": []})
+            .as_object()
+            .cloned()
+            .unwrap(),
+    );
+    with(
         "sync",
         json!({"interval_minutes": SYNC_INTERVAL_MINUTES, "skip_closed": true})
             .as_object()
@@ -633,6 +689,7 @@ pub struct Whooper {
     pub state: PathBuf,
     pub login: String,
     pub orgs: Vec<String>,
+    pub team_requests: TeamRequests,
 }
 
 /// A repo's table in the config: its clone in the cache and its setup and teardown scripts, which are
@@ -657,6 +714,7 @@ impl Whooper {
                     .collect()
             })
             .unwrap_or_default();
+        let team_requests = read_team_requests(&config.values)?;
         Ok(Whooper {
             values: config.values,
             dir: config.dir,
@@ -664,6 +722,7 @@ impl Whooper {
             state: state_dir(),
             login,
             orgs,
+            team_requests,
         })
     }
 

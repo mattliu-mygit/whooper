@@ -1127,6 +1127,7 @@ notes = "notes.md"
             state: dir.join("state"),
             login: "sam-example".into(),
             orgs: vec!["example-org".into()],
+            team_requests: config::TeamRequests::Off,
         }
     }
 

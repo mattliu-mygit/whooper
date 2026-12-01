@@ -2,7 +2,8 @@
 //! they make (poll_items).
 //!
 //! The fetch writes <state>/poll/github.json, every open PR in the configured orgs whose review
-//! requests name the user, as queries/pr.graphql returns it, and <state>/poll/recheck-prs.json, the
+//! requests name the user, or with [github] team_requests on a team of theirs (config::TeamRequests),
+//! as queries/pr.graphql returns it, and <state>/poll/recheck-prs.json, the
 //! recheck list's PRs that search did not find, which select drops when merged or closed.
 //!
 //! The poll reads the ask channel with slackdump through the user's Slack web login, from
@@ -21,7 +22,7 @@ use jiff::{Timestamp, tz::TimeZone};
 use regex::Regex;
 use serde_json::{Value, json};
 
-use crate::config::{self, Whooper, table};
+use crate::config::{self, TeamRequests, Whooper, table};
 use crate::fail;
 use crate::fsx::{self, Exit, Object, Result, str_of};
 use crate::proc::{self, Ended};
@@ -270,6 +271,40 @@ fn human_reviewed_since(pr: &Value, since: Timestamp) -> std::result::Result<boo
     }))
 }
 
+/// Why a GitHub review request of pr counts for the user, as the fetch counts them (TeamRequests):
+/// it names the user, or with team requests on, a team, one of teams when they list some. None
+/// when no request counts. With all teams, GitHub's search found the PR by a team the user is in,
+/// and the reason does not name it, since the PR's requests may name teams the user is not in too.
+fn requested_reason(
+    pr: &Value,
+    login: &str,
+    teams: &TeamRequests,
+) -> std::result::Result<Option<String>, String> {
+    let requests = nodes(&pr["reviewRequests"])?;
+    let slugs = || {
+        requests
+            .iter()
+            .filter_map(|r| r["requestedReviewer"]["combinedSlug"].as_str())
+    };
+    if requests
+        .iter()
+        .any(|r| r["requestedReviewer"]["login"] == login)
+    {
+        return Ok(Some(format!(
+            "A GitHub review request names {login}, who has not reviewed this PR."
+        )));
+    }
+    Ok(match teams {
+        TeamRequests::Off => None,
+        TeamRequests::All => slugs().next().map(|_| {
+            format!("A GitHub review request names a team {login} is in, and {login} has not reviewed this PR.")
+        }),
+        TeamRequests::Teams(chosen) => slugs().find(|s| chosen.iter().any(|c| c == s)).map(|team| {
+            format!("A GitHub review request names the team {team}, and {login} has not reviewed this PR.")
+        }),
+    })
+}
+
 fn work_item(pr: &Value, source: &str, reason: &Value, slack: Value) -> Value {
     json!({
         "kind": "first_review",
@@ -284,13 +319,14 @@ fn work_item(pr: &Value, source: &str, reason: &Value, slack: Value) -> Value {
 }
 
 /// The review work in GitHub's review requests and the Slack asks, one item per PR. Whooper reviews a
-/// PR the user has not reviewed yet: a request by name for a PR the user already reviewed, or an ask
-/// about one, makes no item. github_prs come from the fetch's search, slack_prs are the PRs the asks
-/// link, and now dates the window in which an untagged team ask leaves a PR to whoever else reviewed it.
-/// When sources overlap, a tagged ask wins because it carries the post, then a request by name, then an
-/// untagged ask.
+/// PR the user has not reviewed yet: a request by name, or of a team teams counts, for a PR the user
+/// already reviewed, or an ask about one, makes no item. github_prs come from the fetch's search,
+/// slack_prs are the PRs the asks link, and now dates the window in which an untagged team ask leaves
+/// a PR to whoever else reviewed it. When sources overlap, a tagged ask wins because it carries the
+/// post, then a GitHub request, then an untagged ask.
 pub fn poll_items(
     login: &str,
+    teams: &TeamRequests,
     github_prs: &[Value],
     asks: &[Value],
     slack_prs: &[Value],
@@ -298,12 +334,9 @@ pub fn poll_items(
 ) -> std::result::Result<Vec<Value>, String> {
     let mut found = vec![];
     for pr in github_prs {
-        let requested = nodes(&pr["reviewRequests"])?
-            .iter()
-            .any(|r| r["requestedReviewer"]["login"] == login);
-        if requested && user_reviews(pr, login)?.is_empty() {
-            let reason =
-                format!("A GitHub review request names {login}, who has not reviewed this PR.");
+        if let Some(reason) = requested_reason(pr, login, teams)?
+            && user_reviews(pr, login)?.is_empty()
+        {
             found.push(work_item(pr, "github_request", &json!(reason), Value::Null));
         }
     }
@@ -375,17 +408,25 @@ pub fn pull_requests<'a>(urls: impl IntoIterator<Item = &'a str>) -> Result<Vec<
     Ok(prs)
 }
 
-/// whooper fetch: writes poll/github.json and poll/recheck-prs.json.
+/// whooper fetch: writes poll/github.json and poll/recheck-prs.json. With team requests off, its
+/// search finds the PRs whose review requests name the user; with them on, also those that name a
+/// team the user is in, and with a list of teams, it keeps those that name the user or a listed team.
 pub fn fetch(whooper: &Whooper) -> Result<()> {
     let poll = whooper.state.join("poll");
     fs::create_dir_all(&poll)?;
+    // GitHub's review-requested: matches requests of the user and of each team they are in, and
+    // user-review-requested: only those that name the user.
+    let qualifier = match whooper.team_requests {
+        TeamRequests::Off => "user-review-requested",
+        TeamRequests::All | TeamRequests::Teams(_) => "review-requested",
+    };
     let mut urls = BTreeSet::new();
     for org in &whooper.orgs {
         let out = Command::new("gh")
             .args([
                 "search",
                 "prs",
-                &format!("user-review-requested:{}", whooper.login),
+                &format!("{qualifier}:{}", whooper.login),
                 "--owner",
                 org,
                 "--state",
@@ -415,7 +456,17 @@ pub fn fetch(whooper: &Whooper) -> Result<()> {
         }
         urls.extend(found.into_iter().filter(|u| !u.is_empty()));
     }
-    let github = pull_requests(urls.iter().map(String::as_str))?;
+    let mut github = pull_requests(urls.iter().map(String::as_str))?;
+    // A request of a team not in the list does not count; a PR whose requests can't be read stays, so
+    // the poll fails on it as before.
+    if matches!(whooper.team_requests, TeamRequests::Teams(_)) {
+        github.retain(|pr| {
+            !matches!(
+                requested_reason(pr, &whooper.login, &whooper.team_requests),
+                Ok(None)
+            )
+        });
+    }
     // The search lists open PRs only, so a listed PR it found is open, and only the others need a look.
     // A failed lookup fails nothing: the PR stays listed, and the next round looks again.
     let found: HashSet<&str> = github.iter().filter_map(|p| p["url"].as_str()).collect();
@@ -596,6 +647,7 @@ pub fn poll(whooper: &Whooper) -> Result<()> {
     let github = load(&poll.join("github.json"))?;
     let items = poll_items(
         &whooper.login,
+        &whooper.team_requests,
         github.as_array().map(Vec::as_slice).unwrap_or(&[]),
         &asks,
         &slack_prs,
@@ -699,6 +751,7 @@ mod tests {
         let now = "2031-01-02T00:00:00Z".parse().unwrap();
         let items = poll_items(
             "me",
+            &TeamRequests::Off,
             &[pr(&["me"], none.clone()), pr(&["me"], reviewed)],
             &[],
             &[],
@@ -709,6 +762,7 @@ mod tests {
         let ask = json!({"ts": "1.1", "permalink": "p", "tagged_user": true, "pr_urls": ["https://github.com/o/r/pull/1"], "has_eyes": true, "reason": "asked"});
         let items = poll_items(
             "me",
+            &TeamRequests::Off,
             &[pr(&["me"], none.clone())],
             &[ask],
             &[pr(&[], none)],
@@ -718,7 +772,7 @@ mod tests {
         assert_eq!(items.len(), 1);
         assert_eq!(items[0]["source"], "slack_ask");
         let cut = json!({"totalCount": 5, "nodes": []});
-        assert!(poll_items("me", &[pr(&["me"], cut)], &[], &[], now).is_err());
+        assert!(poll_items("me", &TeamRequests::Off, &[pr(&["me"], cut)], &[], &[], now).is_err());
     }
 
     // Builders after the old Python suite's: PRs as queries/pr.graphql returns them, asks as read_asks
@@ -765,8 +819,10 @@ mod tests {
                 .iter()
                 .map(|r| match r {
                     Some(login) => json!({"requestedReviewer": {"login": login}}),
-                    // A team matches no fragment in the query, so it comes back empty.
-                    None => json!({"requestedReviewer": {}}),
+                    // A team comes back with its org/team slug only.
+                    None => {
+                        json!({"requestedReviewer": {"combinedSlug": "example-org/evals-team"}})
+                    }
                 })
                 .collect();
             let reviews = self
@@ -838,7 +894,15 @@ mod tests {
 
     #[test]
     fn a_request_by_name_before_any_review_is_a_first_review() {
-        let items = poll_items(LOGIN, &[requested_pr()], &[], &[], now()).unwrap();
+        let items = poll_items(
+            LOGIN,
+            &TeamRequests::Off,
+            &[requested_pr()],
+            &[],
+            &[],
+            now(),
+        )
+        .unwrap();
         assert_eq!(kinds(&items), one(1, "github_request"));
         assert_eq!(items[0]["head_sha"], "head2");
         assert_eq!(items[0]["base_ref"], "master");
@@ -846,15 +910,65 @@ mod tests {
     }
 
     #[test]
-    fn a_team_request_is_not_work() {
+    fn a_team_request_is_work_only_with_team_requests_on_for_that_team() {
         let team = Pr {
             requested: vec![None],
             ..Pr::default()
         };
-        assert!(
-            poll_items(LOGIN, &[team.json()], &[], &[], now())
+        let reasons = |teams: TeamRequests| -> Vec<Value> {
+            poll_items(LOGIN, &teams, &[team.json()], &[], &[], now())
                 .unwrap()
-                .is_empty()
+                .iter()
+                .map(|i| i["reason"].clone())
+                .collect()
+        };
+        assert!(reasons(TeamRequests::Off).is_empty());
+        assert_eq!(
+            reasons(TeamRequests::All),
+            [json!(format!(
+                "A GitHub review request names a team {LOGIN} is in, and {LOGIN} has not reviewed this PR."
+            ))]
+        );
+        assert_eq!(
+            reasons(TeamRequests::Teams(vec!["example-org/evals-team".into()])),
+            [json!(format!(
+                "A GitHub review request names the team example-org/evals-team, and {LOGIN} has not reviewed this PR."
+            ))]
+        );
+        assert!(reasons(TeamRequests::Teams(vec!["example-org/other-team".into()])).is_empty());
+        // A request by name keeps its reason with team requests on.
+        let both = Pr {
+            requested: vec![None, Some(LOGIN)],
+            ..Pr::default()
+        };
+        let items = poll_items(LOGIN, &TeamRequests::All, &[both.json()], &[], &[], now()).unwrap();
+        assert_eq!(
+            items[0]["reason"],
+            format!("A GitHub review request names {LOGIN}, who has not reviewed this PR.")
+        );
+        // The user's own review ends a team's request as it ends one by name.
+        let reviewed = Pr {
+            requested: vec![None],
+            reviews: vec![(
+                LOGIN,
+                "APPROVED",
+                Some("2031-07-27T01:02:46Z"),
+                "head1",
+                false,
+            )],
+            ..Pr::default()
+        };
+        assert!(
+            poll_items(
+                LOGIN,
+                &TeamRequests::All,
+                &[reviewed.json()],
+                &[],
+                &[],
+                now()
+            )
+            .unwrap()
+            .is_empty()
         );
     }
 
@@ -865,7 +979,7 @@ mod tests {
             reviews: vec![(LOGIN, "PENDING", None, "head2", false)],
             ..Pr::default()
         };
-        let items = poll_items(LOGIN, &[pr.json()], &[], &[], now()).unwrap();
+        let items = poll_items(LOGIN, &TeamRequests::Off, &[pr.json()], &[], &[], now()).unwrap();
         assert_eq!(kinds(&items), one(1, "github_request"));
     }
 
@@ -883,7 +997,7 @@ mod tests {
             ..Pr::default()
         };
         assert!(
-            poll_items(LOGIN, &[pr.json()], &[], &[], now())
+            poll_items(LOGIN, &TeamRequests::Off, &[pr.json()], &[], &[], now())
                 .unwrap()
                 .is_empty()
         );
@@ -919,7 +1033,8 @@ mod tests {
                 reviews: reviews.clone(),
                 ..Pr::default()
             };
-            let items = poll_items(LOGIN, &[pr.json()], &[], &[], now()).unwrap();
+            let items =
+                poll_items(LOGIN, &TeamRequests::Off, &[pr.json()], &[], &[], now()).unwrap();
             assert_eq!(kinds(&items), want);
         }
     }
@@ -928,7 +1043,7 @@ mod tests {
     fn a_truncated_connection_fails() {
         let mut pr = requested_pr();
         pr["reviews"]["totalCount"] = json!(101);
-        assert!(poll_items(LOGIN, &[pr], &[], &[], now()).is_err());
+        assert!(poll_items(LOGIN, &TeamRequests::Off, &[pr], &[], &[], now()).is_err());
     }
 
     const HUMAN_REVIEW: R = (
@@ -943,6 +1058,7 @@ mod tests {
     fn a_tagged_ask_is_a_first_review_with_its_post() {
         let items = poll_items(
             LOGIN,
+            &TeamRequests::Off,
             &[],
             &[ask_for(true, false)],
             &[reviewed_pr(vec![])],
@@ -1017,6 +1133,7 @@ mod tests {
         for (name, eyes, reviews, taken) in cases {
             let items = poll_items(
                 LOGIN,
+                &TeamRequests::Off,
                 &[],
                 &[ask_for(false, eyes)],
                 &[reviewed_pr(reviews)],
@@ -1032,6 +1149,7 @@ mod tests {
     fn a_tagged_ask_ignores_eyes_and_other_reviews() {
         let items = poll_items(
             LOGIN,
+            &TeamRequests::Off,
             &[],
             &[ask_for(true, true)],
             &[reviewed_pr(vec![HUMAN_REVIEW])],
@@ -1052,9 +1170,16 @@ mod tests {
                 false,
             )]);
             assert!(
-                poll_items(LOGIN, &[], &[ask_for(tagged, false)], &[reviewed], now())
-                    .unwrap()
-                    .is_empty()
+                poll_items(
+                    LOGIN,
+                    &TeamRequests::Off,
+                    &[],
+                    &[ask_for(tagged, false)],
+                    &[reviewed],
+                    now()
+                )
+                .unwrap()
+                .is_empty()
             );
         }
     }
@@ -1076,9 +1201,16 @@ mod tests {
             },
         ] {
             assert!(
-                poll_items(LOGIN, &[], &[ask_for(true, false)], &[pr.json()], now())
-                    .unwrap()
-                    .is_empty()
+                poll_items(
+                    LOGIN,
+                    &TeamRequests::Off,
+                    &[],
+                    &[ask_for(true, false)],
+                    &[pr.json()],
+                    now()
+                )
+                .unwrap()
+                .is_empty()
             );
         }
     }
@@ -1092,9 +1224,16 @@ mod tests {
             &["https://github.com/example-org/example-repo/pull/2"],
         );
         assert!(
-            poll_items(LOGIN, &[], &[ask], &[reviewed_pr(vec![])], now())
-                .unwrap()
-                .is_empty()
+            poll_items(
+                LOGIN,
+                &TeamRequests::Off,
+                &[],
+                &[ask],
+                &[reviewed_pr(vec![])],
+                now()
+            )
+            .unwrap()
+            .is_empty()
         );
     }
 
@@ -1106,6 +1245,7 @@ mod tests {
         ];
         let items = poll_items(
             LOGIN,
+            &TeamRequests::Off,
             &[requested_pr()],
             &asks,
             &[reviewed_pr(vec![])],
@@ -1120,6 +1260,7 @@ mod tests {
     fn a_request_by_name_wins_over_an_untagged_ask() {
         let items = poll_items(
             LOGIN,
+            &TeamRequests::Off,
             &[requested_pr()],
             &[ask_for(false, false)],
             &[reviewed_pr(vec![])],
@@ -1149,7 +1290,7 @@ mod tests {
             }
             .json(),
         ];
-        let items = poll_items(LOGIN, &[], &[ask], &prs, now()).unwrap();
+        let items = poll_items(LOGIN, &TeamRequests::Off, &[], &[ask], &prs, now()).unwrap();
         let mut want = one(1, "slack_ask");
         want.extend(one(2, "slack_ask"));
         assert_eq!(kinds(&items), want);

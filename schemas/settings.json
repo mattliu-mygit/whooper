@@ -52,6 +52,24 @@
         }
       }
     },
+    "github": {
+      "title": "GitHub review requests",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "team_requests": {
+          "title": "Also review PRs requested from my teams",
+          "description": "Off: Whooper reviews the PRs whose review requests name you. On: also those whose review requests name a team you are in, such as a team CODEOWNERS adds.",
+          "type": "boolean"
+        },
+        "teams": {
+          "title": "Only these teams",
+          "description": "With team requests on, only requests of these teams count, each as org/team, such as example-org/evals-team, one per line. Left empty, every team you are in counts.",
+          "type": "array",
+          "items": { "type": "string", "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$" }
+        }
+      }
+    },
     "jobs": {
       "title": "Agents",
       "description": "The agent each job runs on: claude (Claude Code) or devin (Devin). bin/whooper starts each one itself.",

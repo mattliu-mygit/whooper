@@ -298,3 +298,62 @@ fn the_fetch_looks_up_its_prs_25_to_a_gh_call() {
     looked_up.sort();
     assert_eq!(looked_up, (4..=32).collect::<Vec<_>>());
 }
+
+#[test]
+fn team_requests_widen_the_search_to_the_users_teams_and_a_list_keeps_only_its_teams() {
+    let w = Whooper::new();
+    // The search by name finds PR 20, which requests the user's review; the search that also matches
+    // the user's teams finds PR 21 too, which requests evals-team's, and PR 22, which requests
+    // infra-team's.
+    w.fake(
+        "gh",
+        &format!(
+            r#"case "$*" in
+  "search prs user-review-requested:sam-example --owner example-org "*) cat "${{0%/*}}/by-name" ;;
+  "search prs review-requested:sam-example --owner example-org "*) cat "${{0%/*}}/by-team" ;;
+  "search prs "*) ;;
+{GH_PULL_REQUESTS}  *) exit 1 ;;
+esac"#
+        ),
+    );
+    let url = |n: i64| format!("https://github.com/example-org/example-repo/pull/{n}\n");
+    fs::write(w.fakes.join("by-name"), url(20)).unwrap();
+    fs::write(w.fakes.join("by-team"), url(20) + &url(21) + &url(22)).unwrap();
+    save_pr(&w, 20, "OPEN", &[LOGIN]);
+    for (n, team) in [
+        (21, "example-org/evals-team"),
+        (22, "example-org/infra-team"),
+    ] {
+        let mut p = pr(n, &[], vec![]);
+        p["reviewRequests"] =
+            json!({"totalCount": 1, "nodes": [{"requestedReviewer": {"combinedSlug": team}}]});
+        fs::write(
+            w.fakes
+                .join(format!("example-org-example-repo-pull-{n}.json")),
+            p.to_string(),
+        )
+        .unwrap();
+    }
+    let fetched = |github: &str| -> Vec<i64> {
+        fs::write(
+            &w.config,
+            CONFIG.replacen("[github]\n", &format!("[github]\n{github}\n"), 1),
+        )
+        .unwrap();
+        w.ok(&["fetch"]);
+        numbers(&w.state.join("poll/github.json"))
+            .into_iter()
+            .map(|(n, _)| n)
+            .collect()
+    };
+    assert_eq!(fetched(""), [20]);
+    assert_eq!(
+        fetched("team_requests = false\nteams = [\"example-org/evals-team\"]"),
+        [20]
+    );
+    assert_eq!(fetched("team_requests = true"), [20, 21, 22]);
+    assert_eq!(
+        fetched("team_requests = true\nteams = [\"example-org/evals-team\"]"),
+        [20, 21]
+    );
+}
