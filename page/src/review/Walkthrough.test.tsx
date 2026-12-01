@@ -1,13 +1,18 @@
 import { screen, waitFor, within } from "@testing-library/dom";
-import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
+import { describe, expect, it, vi, type Mock } from "vitest";
 import { NAME_RUN, RETRY_RUN } from "../fixtures";
 import type { Finding, FindingsResult } from "../protocol";
-import { enabled, fireEvent, openReview, press, SLOW, viewsButton, walkthrough } from "../test/review";
+import { enabled, fireEvent, follows, openReview, press, SLOW, viewsButton, walkthrough } from "../test/review";
 
 const RUN = RETRY_RUN;
 const placeCard = () => document.querySelector<HTMLElement>(".place-card");
-/** A draft comment's card, under its line in the walkthrough's code or the Diff. */
-const draftCard = (place: string) => screen.findByRole("region", { name: `Draft comment on ${place}` }, SLOW);
+/** A draft comment's card under its line in the walkthrough's code or the Diff, not the same comment's card at its place in Places to look. */
+const draftCard = (place: string) =>
+  waitFor(() => {
+    const card = screen.getAllByRole("region", { name: `Draft comment on ${place}` }).find((found) => !found.closest('[data-part="places"]'));
+    if (!card) throw new Error(`no card for ${place} in the code yet`);
+    return card;
+  }, SLOW);
 /** The buttons in a draft comment card's header row, in order. */
 const headButtons = (card: HTMLElement) => [...card.querySelectorAll(".w-thread-head button")].map((button) => button.textContent);
 /** The retry review's findings with `kind` for its one finding, which `where` may move. */
@@ -35,10 +40,6 @@ const confirmed = (confirmSubmit: Mock) => {
 const APPROVED = "Approved example-org/widgets#131.";
 const NOTHING_TO_SUBMIT = "Add a comment or a message to submit a comment review";
 const OUTSIDE_THE_CHANGE = "Some included comments sit on lines outside this PR's change. Leave them out or make the point in the review's message.";
-
-afterEach(() => {
-  document.body.classList.remove("review-dimming");
-});
 
 describe("a review's walkthrough", () => {
   it("opens on the walkthrough with its navigator, headed by the verdict, and Diff shows the diff under the same top", async () => {
@@ -109,25 +110,17 @@ describe("a review's walkthrough", () => {
     expect(screen.queryByText("Hidden until the pull request gets new commits.")).not.toBeInTheDocument();
   }, 30_000);
 
-  it("steps through the places to look with j and k, dims the rest until the mouse moves, and opens each place's reason", async () => {
+  it("opens a place from the navigator in the code below with its reason, which Esc closes", async () => {
     renderReview();
     const nav = await walkthrough();
-    press("j");
-    expect(within(nav).getByRole("button", { name: /^1The delay doubles without a cap/ })).toHaveAttribute("aria-current", "true");
-    expect(document.querySelector(".walkthrough")).toHaveAttribute("data-dim");
-    expect(document.body).toHaveClass("review-dimming");
-    await waitFor(() => expect(placeCard()).toHaveTextContent("After 20 attempts the delay is hours."), SLOW);
-    expect(placeCard()).toHaveTextContent("Read, not run · read delay");
-
-    fireEvent.mouseMove(window, { clientX: 40, clientY: 40 });
-    expect(document.querySelector(".walkthrough")).not.toHaveAttribute("data-dim");
-    press("j");
+    fireEvent.click(within(nav).getByRole("button", { name: /^2Five attempts, not three/ }));
     expect(within(nav).getByRole("button", { name: /^2Five attempts, not three/ })).toHaveAttribute("aria-current", "true");
-    press("k");
-    expect(within(nav).getByRole("button", { name: /^1The delay doubles/ })).toHaveAttribute("aria-current", "true");
+    await waitFor(() => expect(placeCard()).toHaveTextContent("Uploads now try twice more."), SLOW);
+    expect(placeCard()).toHaveTextContent("Ran it · ran the client tests");
+    // The navigator's click selects the same place in Places to look.
+    expect(screen.getByRole("tab", { name: /^2Five attempts, not three/ })).toHaveAttribute("aria-selected", "true");
     press("Escape");
-    expect(document.querySelector(".walkthrough")).not.toHaveAttribute("data-dim");
-    expect(document.body).not.toHaveClass("review-dimming");
+    expect(placeCard()).toBeNull();
   }, 30_000);
 
   it("draws the calls before and after, struck where removed, and a call opens its line in the code", async () => {
@@ -487,33 +480,44 @@ describe("a review's walkthrough", () => {
   }, 30_000);
 });
 
-describe("a place's code in Places to look", () => {
-  /** The place's card in Places to look, by its number. */
-  const place = (number: number) => screen.getByRole("listitem", { name: new RegExp(`^Place ${number}: `) });
-  /** The lines the open place code draws, as "<number> <type>". */
+describe("Places to look", () => {
+  /** Place `number`'s entry in the list of places. */
+  const tab = (number: number) => screen.getByRole("tab", { name: new RegExp(`^${number}`) });
+  /** The selected place. */
+  const panel = () => screen.getByRole("tabpanel");
+  /** The lines the selected place's code draws, as "<number> <type>". */
   const codeLines = async () => {
     let lines: string[] = [];
     await waitFor(() => {
-      const root = document.querySelector(".place-code diffs-container")?.shadowRoot;
+      const root = panel().querySelector(".place-code diffs-container")?.shadowRoot;
       lines = [...(root?.querySelectorAll("[data-line][data-line-type]") ?? [])].map((row) => `${row.getAttribute("data-line")} ${row.getAttribute("data-line-type")}`);
       expect(lines.length).toBeGreaterThan(0);
     }, SLOW);
     return lines;
   };
 
-  it("opens on Show code under its card with the 3 lines around it from places.patch, marked as the Diff marks them, and closes on Hide code", async () => {
+  it("lists each place with its lines and draft comments, and shows the first beside the list with its reason, evidence, and code from places.patch", async () => {
     openReview(NAME_RUN);
     await walkthrough();
-    expect(document.querySelector(".place-code")).toBeNull();
-    const toggle = within(place(1)).getByRole("button", { name: "Show code" });
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
-    fireEvent.click(toggle);
-    expect(toggle).toHaveAttribute("aria-expanded", "true");
-    expect(toggle).toHaveTextContent("Hide code");
-    const code = document.getElementById(toggle.getAttribute("aria-controls")!)!;
-    expect(place(1)).toContainElement(code);
+    const list = screen.getByRole("tablist", { name: "Places to look" });
+    expect(list).toHaveAttribute("aria-orientation", "vertical");
+    expect(within(list).getAllByRole("tab").map((item) => item.textContent)).toEqual([
+      "1Names with spaces now failcreate.go:11–13",
+      "2Two dashes passname.go:6 · 1 draft comment",
+    ]);
+    expect(tab(1)).toHaveAttribute("aria-selected", "true");
+    expect(tab(2)).toHaveAttribute("aria-selected", "false");
+    expect(tab(1)).toHaveAttribute("aria-controls", panel().id);
+    expect(panel()).toHaveAttribute("aria-labelledby", tab(1).id);
+    expect(panel()).toHaveTextContent("Place 1 of 2 · create.go:11–13");
+    expect(within(panel()).getByText("Names with spaces now fail")).toHaveClass("place-title");
+    expect(panel().querySelector(".place-reason")).toHaveTextContent("slugify used to fix them.");
+    expect(panel().querySelector(".place-evidence")).toHaveTextContent("Read, not run · read Create");
+    // The code is always open: no Show code.
+    expect(screen.queryByRole("button", { name: "Show code" })).not.toBeInTheDocument();
+    const code = panel().querySelector(".place-code")!;
     expect(code).toHaveTextContent("internal/projects/create.go:11–13");
-    expect(within(code).getByRole("button", { name: "Open in Diff" })).toBeInTheDocument();
+    expect(within(code as HTMLElement).getByRole("button", { name: "Open in Diff" })).toBeInTheDocument();
     // Lines 8 and 9, the comment above Create, are in places.patch but not in diff.patch's hunk.
     expect(await codeLines()).toEqual([
       "8 context", "9 context", "10 context",
@@ -522,37 +526,60 @@ describe("a place's code in Places to look", () => {
       "15 context",
       "14 change-deletion", "15 change-deletion", "16 change-deletion", "17 change-deletion",
     ]);
-    // The second place stays closed.
-    expect(within(place(2)).getByRole("button", { name: "Show code" })).toHaveAttribute("aria-expanded", "false");
-    fireEvent.click(toggle);
-    expect(toggle).toHaveTextContent("Show code");
-    expect(document.querySelector(".place-code")).toBeNull();
+    expect(within(panel()).getByRole("button", { name: "Next: 2 · Two dashes pass j" })).toBeInTheDocument();
   }, 30_000);
 
-  it("opens with Enter or Space on the focused card, and Esc closes it, on the card or anywhere in the walkthrough", async () => {
+  it("moves the selection with j and k, a click, and Next, staying in Places to look, and the focus on the list follows it", async () => {
     openReview(NAME_RUN);
+    const nav = await walkthrough();
+    press("j");
+    expect(tab(2)).toHaveAttribute("aria-selected", "true");
+    expect(tab(1)).toHaveAttribute("aria-selected", "false");
+    expect(panel()).toHaveAttribute("aria-labelledby", tab(2).id);
+    expect(panel()).toHaveTextContent("Place 2 of 2 · name.go:6");
+    expect(panel().querySelector(".place-code")).toHaveTextContent("internal/projects/name.go:6");
+    expect(within(nav).getByRole("button", { name: /^2Two dashes pass/ })).toHaveAttribute("aria-current", "true");
+    // j stays in the section: no place opens in the code below, and nothing dims.
+    expect(placeCard()).toBeNull();
+    expect(document.querySelector(".walkthrough")).not.toHaveAttribute("data-dim");
+    // It wraps at the ends.
+    press("j");
+    expect(tab(1)).toHaveAttribute("aria-selected", "true");
+    press("k");
+    expect(tab(2)).toHaveAttribute("aria-selected", "true");
+
+    fireEvent.click(tab(1));
+    expect(tab(1)).toHaveAttribute("aria-selected", "true");
+    tab(1).focus();
+    fireEvent.keyDown(tab(1), { key: "j" });
+    expect(tab(2)).toHaveAttribute("aria-selected", "true");
+    expect(tab(2)).toHaveFocus();
+
+    // Next keeps the focus, naming the place after the new one.
+    const next = within(panel()).getByRole("button", { name: /^Next: / });
+    expect(next).toHaveTextContent("Next: 1 · Names with spaces now fail");
+    next.focus();
+    fireEvent.click(next);
+    expect(tab(1)).toHaveAttribute("aria-selected", "true");
+    expect(next).toHaveFocus();
+    expect(next).toHaveTextContent("Next: 2 · Two dashes pass");
+  }, 30_000);
+
+  it("shows the whole reason, and a line on what the code does when the overview has one", async () => {
+    const { nameOverview } = await import("../fixtures");
+    const overview = nameOverview();
+    overview.places[0].reason = "Create returns 400 for an empty name. The store also refuses it, so the check is only a clearer error.";
+    overview.places[0].context = "`Create` makes the project and the bucket it stores files in.";
+    openReview(NAME_RUN, { overview });
     await walkthrough();
-    expect(screen.getByRole("heading", { name: /^Places to look/ })).toHaveTextContent("Enter on a place shows its code");
-    const card = place(2);
-    card.focus();
-    fireEvent.keyDown(card, { key: "Enter" });
-    expect(card.querySelector(".place-code")).toHaveTextContent("internal/projects/name.go:6");
-    fireEvent.keyDown(card, { key: "Escape" });
-    expect(card.querySelector(".place-code")).toBeNull();
-    expect(card).toHaveFocus();
-    fireEvent.keyDown(card, { key: " " });
-    expect(card.querySelector(".place-code")).not.toBeNull();
-    // Enter on a button in the card is that button's, not the card's.
-    fireEvent.keyDown(within(card).getByRole("button", { name: "Hide code" }), { key: "Enter" });
-    expect(card.querySelector(".place-code")).not.toBeNull();
-    // Esc with the focus elsewhere closes the code that opened last.
-    fireEvent.click(within(place(1)).getByRole("button", { name: "Show code" }));
-    (document.activeElement as HTMLElement | null)?.blur();
-    press("Escape");
-    expect(place(1).querySelector(".place-code")).toBeNull();
-    expect(card.querySelector(".place-code")).not.toBeNull();
-    press("Escape");
-    expect(card.querySelector(".place-code")).toBeNull();
+    expect(panel().querySelector(".place-context")).toHaveTextContent("Create makes the project and the bucket it stores files in.");
+    expect(panel().querySelector(".place-context code")).toHaveTextContent("Create");
+    expect(follows(panel().querySelector(".place-title")!, panel().querySelector(".place-context")!)).toBe(true);
+    expect(follows(panel().querySelector(".place-context")!, panel().querySelector(".place-reason")!)).toBe(true);
+    expect(panel().querySelector(".place-reason")).toHaveTextContent(/^Create returns 400 for an empty name\. The store also refuses it, so the check is only a clearer error\.$/);
+    // A place without one shows nothing in its place.
+    press("j");
+    expect(panel().querySelector(".place-context")).toBeNull();
   }, 30_000);
 
   it("Open in Diff shows the Diff at the place's file with its lines scrolled into view", async () => {
@@ -563,8 +590,7 @@ describe("a place's code in Places to look", () => {
     try {
       openReview(NAME_RUN);
       await walkthrough();
-      fireEvent.click(within(place(1)).getByRole("button", { name: "Show code" }));
-      fireEvent.click(screen.getByRole("button", { name: "Open in Diff" }));
+      fireEvent.click(within(panel()).getByRole("button", { name: "Open in Diff" }));
       expect(screen.getByRole("button", { name: "Diff" })).toHaveAttribute("aria-pressed", "true");
       expect(screen.getByRole("button", { name: /create\.go/ })).toHaveAttribute("aria-current", "true");
       await waitFor(() => expect(scrolled).toHaveBeenCalledWith("11"), SLOW);
@@ -582,33 +608,7 @@ describe("a place's code in Places to look", () => {
   it("shows a review's place from diff.patch when the review saved no places.patch, as an older Whooper's", async () => {
     openReview(NAME_RUN, { places_patch: null });
     await walkthrough();
-    fireEvent.click(within(place(1)).getByRole("button", { name: "Show code" }));
     expect((await codeLines())[0]).toBe("10 context");
-  }, 30_000);
-
-  it("shows a place's reason as its first sentence, with the rest behind more, and the title whole", async () => {
-    const { nameOverview } = await import("../fixtures");
-    const overview = nameOverview();
-    overview.places[0].title = "Empty name check in Create, before the store writes the project";
-    overview.places[0].reason = "Create returns 400 for an empty name. The store also refuses it, so the check is only a clearer error.";
-    overview.places[1].reason = "One sentence, as 7.17.0 and main.tf keep it.";
-    openReview(NAME_RUN, { overview });
-    await walkthrough();
-    expect(within(place(1)).getByText("Empty name check in Create, before the store writes the project")).toHaveClass("place-title");
-    const reason = place(1).querySelector(".place-reason")!;
-    expect(reason).toHaveTextContent(/^Create returns 400 for an empty name\. more$/);
-    const more = within(place(1)).getByRole("button", { name: "more" });
-    expect(more).toHaveAttribute("aria-expanded", "false");
-    fireEvent.click(more);
-    expect(reason).toHaveTextContent("Create returns 400 for an empty name. The store also refuses it, so the check is only a clearer error. less");
-    expect(more).toHaveAttribute("aria-expanded", "true");
-    // more opens the reason, not the place's code.
-    expect(place(1).querySelector(".place-code")).toBeNull();
-    fireEvent.click(within(place(1)).getByRole("button", { name: "less" }));
-    expect(reason).toHaveTextContent(/^Create returns 400 for an empty name\. more$/);
-    // A one-sentence reason has no more.
-    expect(place(2).querySelector(".place-reason")).toHaveTextContent(/^One sentence, as 7\.17\.0 and main\.tf keep it\.$/);
-    expect(within(place(2)).queryByRole("button", { name: "more" })).toBeNull();
   }, 30_000);
 
   it("says so when the place's file is in neither patch", async () => {
@@ -617,8 +617,96 @@ describe("a place's code in Places to look", () => {
     overview.places[1].path = "internal/projects/gone.go";
     openReview(NAME_RUN, { overview });
     await walkthrough();
-    fireEvent.click(within(place(2)).getByRole("button", { name: "Show code" }));
-    expect(place(2).querySelector(".place-code")).toHaveTextContent("internal/projects/gone.go isn't in the review's diff.");
+    fireEvent.click(tab(2));
+    expect(panel().querySelector(".place-code")).toHaveTextContent("internal/projects/gone.go isn't in the review's diff.");
+  }, 30_000);
+});
+
+describe("draft comments in Places to look", () => {
+  const tab = (number: number) => screen.getByRole("tab", { name: new RegExp(`^${number}`) });
+  const panel = () => screen.getByRole("tabpanel");
+  /** A draft comment's card at the selected place. */
+  const placeDraft = (place: string) => within(panel()).findByRole("region", { name: `Draft comment on ${place}` }, SLOW);
+
+  it("shows the selected place's draft comments with their actions, which change the draft everywhere", async () => {
+    const host = renderReview();
+    await walkthrough();
+    const card = await placeDraft("retry.rs:7");
+    expect(card).toHaveTextContent("Whooper's draft comment · nit · retry.rs:7 · included");
+    expect(headButtons(card)).toEqual(["Leave out", "Edit"]);
+    expect(within(panel()).queryByRole("button", { name: "Comment here" })).not.toBeInTheDocument();
+    fireEvent.click(within(card).getByRole("button", { name: "Leave out" }));
+    expect(await within(card).findByText("Left out.")).toBeInTheDocument();
+    await waitFor(async () => expect(await draftCard("retry.rs:7")).toHaveTextContent("· left out"), SLOW);
+    expect(host.calls("draft").filter((args) => args.length > 1)).toEqual([[RUN, "leave-out", "1"]]);
+
+    // The user's own comment inside the place's lines shows there too, with Discard.
+    host.changeFromElsewhere(RUN, "add", "src/retry.rs", "RIGHT", "6", "Why not cap it?");
+    const mine = await placeDraft("retry.rs:6");
+    expect(mine).toHaveTextContent("You · draft comment · retry.rs:6 · included");
+    expect(headButtons(mine)).toEqual(["Leave out", "Edit", "Discard"]);
+    expect(tab(1)).toHaveTextContent("retry.rs:6–8 · 2 draft comments");
+    // A comment on a removed line whose old number is inside a place's lines isn't at the place.
+    host.changeFromElsewhere(RUN, "add", "src/client.rs", "LEFT", "2", "Was three enough before?");
+    expect(await screen.findByRole("region", { name: /^Other draft comments/ }, SLOW)).toHaveTextContent("Was three enough before?");
+    expect(tab(2).textContent).toBe("2Five attempts, not threeclient.rs:2–3");
+  }, 30_000);
+
+  it("adds a draft comment with Comment here at a place with none, where Esc cancels and ⌘↵ saves", async () => {
+    const host = renderReview();
+    await walkthrough();
+    press("j");
+    expect(panel()).toHaveTextContent("No draft comment here.");
+    fireEvent.click(within(panel()).getByRole("button", { name: "Comment here" }));
+    const editor = within(screen.getByRole("group", { name: "Draft comment on client.rs:3" })).getByRole("textbox", { name: "Comment" });
+    fireEvent.input(editor, { target: { value: "not this" } });
+    fireEvent.keyDown(editor, { key: "Escape" });
+    expect(within(panel()).queryByRole("textbox", { name: "Comment" })).not.toBeInTheDocument();
+    // Esc closed the editor alone: the place stays selected.
+    expect(tab(2)).toHaveAttribute("aria-selected", "true");
+
+    fireEvent.click(within(panel()).getByRole("button", { name: "Comment here" }));
+    const box = within(panel()).getByRole("textbox", { name: "Comment" });
+    expect(box).toHaveValue("");
+    fireEvent.input(box, { target: { value: "Why five?" } });
+    // j and k typed in the box are words, not steps.
+    fireEvent.keyDown(box, { key: "j" });
+    expect(tab(2)).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(box, { key: "Enter", metaKey: true });
+    const card = await placeDraft("client.rs:3");
+    expect(card).toHaveTextContent("You · draft comment · client.rs:3 · included");
+    expect(card).toHaveTextContent("Why five?");
+    expect(host.calls("draft").filter((args) => args.length > 1)).toEqual([[RUN, "add", "src/client.rs", "RIGHT", "3", "Why five?"]]);
+    await waitFor(() => expect(within(panel()).queryByRole("textbox", { name: "Comment" })).not.toBeInTheDocument());
+    expect(within(panel()).queryByRole("button", { name: "Comment here" })).not.toBeInTheDocument();
+    expect(tab(2)).toHaveTextContent("client.rs:2–3 · 1 draft comment");
+  }, 30_000);
+
+  it("says Failed: and keeps what was typed when whooper-draft refuses the comment", async () => {
+    renderReview({}, { refuse: (action, args) => (action === "draft" && args[1] === "add" ? "whooper-draft: the drafts are busy" : null) });
+    await walkthrough();
+    press("j");
+    fireEvent.click(within(panel()).getByRole("button", { name: "Comment here" }));
+    fireEvent.input(within(panel()).getByRole("textbox", { name: "Comment" }), { target: { value: "Why five?" } });
+    fireEvent.click(within(panel()).getByRole("button", { name: /^Save draft/ }));
+    expect(await within(panel()).findByRole("alert")).toHaveTextContent("Failed: whooper-draft: the drafts are busy");
+    expect(within(panel()).getByRole("textbox", { name: "Comment" })).toHaveValue("Why five?");
+  }, 30_000);
+
+  it("lists the draft comments at no place after Places to look, with their actions", async () => {
+    const host = renderReview();
+    await walkthrough();
+    await placeDraft("retry.rs:7");
+    expect(screen.queryByRole("region", { name: /^Other draft comments/ })).not.toBeInTheDocument();
+    host.changeFromElsewhere(RUN, "add", "src/retry.rs", "RIGHT", "3", "Why three attempts?");
+    const others = await screen.findByRole("region", { name: /^Other draft comments/ }, SLOW);
+    expect(screen.getByRole("heading", { name: /^Other draft comments/ })).toHaveTextContent("Other draft comments 1 · at no place to look");
+    expect(follows(document.querySelector('[data-part="places"]')!, others)).toBe(true);
+    const card = within(others).getByRole("region", { name: "Draft comment on retry.rs:3" });
+    expect(headButtons(card)).toEqual(["Leave out", "Edit", "Discard"]);
+    expect(within(panel()).queryByRole("region", { name: "Draft comment on retry.rs:3" })).not.toBeInTheDocument();
+    fireEvent.click(within(card).getByRole("button", { name: "Discard" }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: /^Other draft comments/ })).not.toBeInTheDocument(), SLOW);
   }, 30_000);
 });
 

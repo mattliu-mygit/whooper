@@ -500,6 +500,9 @@ export interface Overview {
     title: string;
     reason: string;
     evidence: { kind: "ran" | "read" | "searched"; detail: string };
+    /** What this part of the code does, in a short line, when the overview says it; Places to look
+     * shows it above the reason, and nothing when it is absent. */
+    context?: string;
   })[];
   /** The change in reading order: each file diff.patch shows lines of is in exactly one layer. */
   layers: { id: string; title: string; intent: string; read_hint: "read" | "skim" | "skip"; ranges: LineRange[] }[];

@@ -386,6 +386,7 @@
 
 .walk-section {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--s-space-12);
 }
 
@@ -465,32 +466,101 @@
   font-weight: var(--s-weight-normal);
 }
 
-/* Places to look: one name everywhere, each numbered in orange as its mark in the code is. */
-.walk-places {
+/* Places to look: one name everywhere, each numbered in orange as its mark in the code is. The section
+   takes the code's width: the list of places beside the selected place, or above it when narrow. */
+.places-step {
   display: grid;
-  gap: var(--s-space-12);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.walk-places li {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  gap: var(--s-space-12);
+  grid-template-columns: minmax(13rem, 17rem) minmax(0, 1fr);
+  gap: var(--s-space-16);
   align-items: start;
 }
 
-.walk-places li > div {
+.places-step[data-stacked] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.places-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+}
+
+.places-list [role="tab"] {
+  display: flex;
+  gap: var(--s-space-8);
+  align-items: start;
+  inline-size: 100%;
+  padding: var(--s-space-8);
+  border: var(--s-border-thin) var(--s-border-style) transparent;
+  border-radius: var(--s-radius-sm);
+  background: none;
+  color: var(--s-text-secondary);
+  font: inherit;
+  font-size: var(--s-size-sm);
+  text-align: start;
+  cursor: pointer;
+}
+
+.places-list [role="tab"][aria-selected="true"] {
+  border-color: var(--s-border);
+  background: var(--s-surface-elevated);
+  color: var(--s-text);
+}
+
+.places-list-text {
+  display: grid;
+  min-inline-size: 0;
   overflow-wrap: anywhere;
 }
 
-.place-links {
+/* The selected place: its title, a line on what the code does when the overview says it, the reason
+   and evidence, its code, its draft comments or Comment here, and Next. */
+.places-place {
   display: grid;
-  justify-items: end;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s-space-8);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
 }
 
-/* A place's lines with the 3 around them, under its card, across the card's width. */
+.places-place:focus {
+  outline: none;
+}
+
+.place-context {
+  color: var(--s-text-secondary);
+  font-size: var(--s-size-sm);
+}
+
+.places-next {
+  justify-self: end;
+}
+
+/* A draft comment card out of the code lines up with the place's code and prose, not inset as under a line. */
+.places-place > .w-thread,
+[data-part="other-drafts"] > .w-thread {
+  margin: 0;
+}
+
+.places-none {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-space-8);
+  font-size: var(--s-size-sm);
+}
+
+.places-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s-space-4);
+}
+
+.places-editor .w-textarea {
+  min-block-size: 5.5rem;
+}
+
+/* A place's lines with the 3 around them, across the selected place's width. */
 .place-code {
   display: grid;
   grid-column: 1 / -1;
@@ -533,7 +603,7 @@
   font-weight: var(--s-weight-semibold);
 }
 
-.walk-places li[data-current] .place-number,
+.places-list [aria-selected="true"] .place-number,
 .walk-nav button[aria-current="true"] .place-number {
   background: var(--s-warning);
   color: var(--s-background);
@@ -921,25 +991,6 @@
 .walk-folded-check svg {
   inline-size: var(--s-space-12);
   block-size: var(--s-space-12);
-}
-
-/* While j and k step, all but the place you stepped to dims at once; moving the mouse brings it back in 150 ms. */
-.walkthrough :is(.walk-nav, .walk-column > *, .walk-file, .walk-layer-head, .walk-layer-end, .walk-folded, .decide-corner, .decide-bar),
-body .w-review-header {
-  transition: opacity var(--s-duration-fast) var(--s-ease-out);
-}
-
-.walkthrough[data-dim] :is(.walk-nav, .walk-column > :not(.walk-layer), .walk-file:not([data-target]), .walk-layer-head, .walk-layer-end, .walk-folded, .decide-corner, .decide-bar),
-body.review-dimming .w-review-header {
-  opacity: 0.3;
-  transition: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .walkthrough :is(.walk-nav, .walk-column > *, .walk-file, .walk-layer-head, .walk-layer-end, .walk-folded, .decide-corner, .decide-bar),
-  body .w-review-header {
-    transition: none;
-  }
 }
 
 /* The decision waits as one button in the corner, then opens as the bar under the walkthrough. */

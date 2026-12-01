@@ -82,12 +82,34 @@ describe("typing while running reviews change their files", () => {
   it("keeps the walkthrough's draft editor as typed", async () => {
     const host = openReview(RETRY_RUN);
     await walkthrough();
-    const card = await thread("retry.rs:7");
+    // The comment's card under its line in the code, not the one at its place in Places to look.
+    const card = await waitFor(() => {
+      const found = screen.getAllByRole("region", { name: "Draft comment on retry.rs:7" }).find((region) => !region.closest('[data-part="places"]'));
+      expect(found).toBeDefined();
+      return found!;
+    }, SLOW);
     // Pierre draws the code again once it highlights it, before the user would open an editor.
     await waitFor(() => expect(document.querySelector("diffs-container")?.shadowRoot?.querySelector("[data-line]")).toBeTruthy(), SLOW);
     await pause(1000);
     const box = editor(card);
     expect(await typeWhileChanging(host, box, unshown(RETRY_RUN))).toEqual(noReads);
+  }, 30_000);
+
+  it("keeps Places to look's Comment here editor as typed, through a change to the drafts from elsewhere", async () => {
+    const host = openReview(RETRY_RUN);
+    await walkthrough();
+    await waitFor(() => expect(document.querySelector(".place-code diffs-container")?.shadowRoot?.querySelector("[data-line]")).toBeTruthy(), SLOW);
+    press("j");
+    fireEvent.click(within(screen.getByRole("tabpanel")).getByRole("button", { name: "Comment here" }));
+    const box = within(screen.getByRole("tabpanel")).getByRole("textbox", { name: "Comment" }) as HTMLTextAreaElement;
+    await pause(1000);
+    expect(await typeWhileChanging(host, box, unshown(RETRY_RUN))).toEqual(noReads);
+    const typed = box.value;
+    host.changeFromElsewhere(RETRY_RUN, "message", "From a terminal");
+    await pause(500);
+    expect(box.isConnected).toBe(true);
+    expect(document.activeElement).toBe(box);
+    expect(box.value).toBe(typed);
   }, 30_000);
 
   it("keeps the review's message as typed", async () => {
