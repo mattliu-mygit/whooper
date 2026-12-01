@@ -1,9 +1,9 @@
 //! A review's PR details, which the review page's PR tab shows: the PR's description, labels, base
 //! and head branches, reviewers and requested reviewers, and the CI checks on its head commit, saved
-//! as pr-details.json in the run folder, with the description as GitHub draws it in description/. whooper review saves them as it fetches the PR's
-//! conversation, whooper sync again for each newest review in the reads it already makes, and
-//! whooper details <run-id> when the page's Refresh asks. Each reads GitHub with the user's gh login
-//! and posts nothing.
+//! as pr-details.json in the run folder, with the description as GitHub draws it in description/.
+//! whooper review saves them as it fetches the PR's conversation, whooper sync again for each newest
+//! review (src/sync.rs), and whooper details <run-id> when the page opens a review that has none or
+//! the page's Refresh asks. Each reads GitHub with the user's gh login and posts nothing.
 //!
 //!   whooper details <run-id>
 
@@ -19,10 +19,20 @@ use crate::fsx::{self, Result, read_object, str_of};
 /// The file in a run folder that holds the PR's details.
 pub const FILE: &str = "pr-details.json";
 
-/// The fields of a GraphQL pullRequest that details_of reads, which whooper sync asks for beside its
-/// own. Each list is one page: a PR with more than 100 checks has a count of them but only the first
-/// 100, and the page links the rest on GitHub.
-pub const FIELDS: &str = "body bodyHTML labels(first: 50) { nodes { name } } baseRefName headRefName reviewRequests(first: 50) { nodes { requestedReviewer { __typename ... on User { login } ... on Bot { login } ... on Mannequin { login } ... on Team { combinedSlug } } } } latestReviews(first: 50) { nodes { author { login } state } } checksAt: commits(last: 1) { nodes { commit { oid statusCheckRollup { state contexts(first: 100) { totalCount nodes { __typename ... on CheckRun { name status conclusion detailsUrl title summary checkSuite { workflowRun { workflow { name } } } } ... on StatusContext { context state targetUrl description } } } } } } }";
+/// The fields of a GraphQL pullRequest that details_of reads beside CHECKS, which whooper sync asks
+/// for beside its own. Each list is one page.
+pub const FIELDS: &str = "body bodyHTML labels(first: 50) { nodes { name } } baseRefName headRefName reviewRequests(first: 50) { nodes { requestedReviewer { __typename ... on User { login } ... on Bot { login } ... on Mannequin { login } ... on Team { combinedSlug } } } } latestReviews(first: 50) { nodes { author { login } state } }";
+
+/// The CI checks on the PR's head that details_of reads, as one page: a PR with more than 100 checks
+/// has a count of them but only the first 100, and the page links the rest on GitHub. GitHub takes
+/// about 0.4 seconds a PR to list 100 checks, far longer than the rest of FIELDS, so whooper sync
+/// asks for them in reads of their own, and only when CHECKS_STATE says they may have changed.
+pub const CHECKS: &str = "checksAt: commits(last: 1) { nodes { commit { oid statusCheckRollup { state contexts(first: 100) { totalCount nodes { __typename ... on CheckRun { name status conclusion detailsUrl title summary checkSuite { workflowRun { workflow { name } } } } ... on StatusContext { context state targetUrl description } } } } } } }";
+
+/// The head and the checks' overall state, which GitHub answers at once, for whooper sync to tell
+/// whether the checks it saved are still those on the PR's head.
+pub const CHECKS_STATE: &str =
+    "checksAt: commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } }";
 
 /// A gh call that takes longer is stopped, so a hung network never holds a review or the page's
 /// Refresh for long.
@@ -90,7 +100,7 @@ fn check_of(node: &Value) -> Value {
     })
 }
 
-/// The details a GraphQL pullRequest with FIELDS gives, as pr-details.json holds them, read now.
+/// The details a GraphQL pullRequest with FIELDS and CHECKS gives, as pr-details.json holds them, read now.
 pub fn details_of(pr: &Value) -> Value {
     let nodes = |list: &Value| list["nodes"].as_array().cloned().unwrap_or_default();
     let names = |list: &Value, key: &str| -> Vec<Value> {
@@ -148,7 +158,7 @@ pub fn save(run: &Path, details: &mut Value, images: Images) -> Result<()> {
         .as_object_mut()
         .and_then(|d| d.remove("body_html"))
         .unwrap_or(Value::Null);
-    fsx::write_file(&run.join(FILE), &(fsx::pretty(details) + "\n"), false)?;
+    write(run, details)?;
     crate::description::save(
         run,
         &details["body"],
@@ -157,11 +167,26 @@ pub fn save(run: &Path, details: &mut Value, images: Images) -> Result<()> {
     )
 }
 
+/// Saves details without body_html, which save takes out, as the run folder's pr-details.json.
+pub fn write(run: &Path, details: &Value) -> Result<()> {
+    Ok(fsx::write_file(
+        &run.join(FILE),
+        &(fsx::pretty(details) + "\n"),
+        false,
+    )?)
+}
+
+/// Whether the run folder holds the PR's details and its description, as a sync or whooper details
+/// saves them.
+pub fn saved(run: &Path) -> bool {
+    run.join(FILE).is_file() && crate::description::is_saved(run)
+}
+
 /// The details of repo's PR number pr, read now with one GraphQL read, or why the read failed.
 pub fn fetch(repo: &str, pr: i64) -> Result<std::result::Result<Value, String>> {
     let (owner, name) = repo.split_once('/').unwrap_or((repo, ""));
     let query = format!(
-        "query {{ p0: repository(owner: {}, name: {}) {{ pullRequest(number: {pr}) {{ {FIELDS} }} }} }}",
+        "query {{ p0: repository(owner: {}, name: {}) {{ pullRequest(number: {pr}) {{ {FIELDS} {CHECKS} }} }} }}",
         json!(owner),
         json!(name),
     );

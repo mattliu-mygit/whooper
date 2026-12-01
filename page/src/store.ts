@@ -450,8 +450,27 @@ export function createPageStore(link: HostLink) {
     void readReviews();
   }
 
+  // The runs whose PR details whooper details reads now, for the page's Refresh or on its own.
+  const [detailsReads, setDetailsReads] = createSignal<readonly string[]>([]);
+  // The runs whose PR details the page read on its own as it opened them, each once a page load.
+  const detailsOnOpen = new Set<string>();
+
+  /** Reads run `id`'s PR details from GitHub with whooper details, which saves them in its run folder,
+   * then reads the review again for them. */
+  async function readDetails(id: string) {
+    setDetailsReads((ids) => [...ids, id]);
+    try {
+      await call("details", [id]);
+    } finally {
+      setDetailsReads((ids) => ids.filter((_, i) => i !== ids.indexOf(id)));
+    }
+    await readReview(id);
+  }
+
   /** Reads the open review, again once it shows, when it waits while the user types (whenNotTyping);
-   * what arrives after the user opened another route is dropped. */
+   * what arrives after the user opened another route is dropped. A review whose PR details Whooper
+   * never read, such as one a sync couldn't read, gets them read once, so its description shows its
+   * images within seconds; the PR tab's Refresh reads them again, and says why when that fails. */
   function readReview(id: string) {
     const key = `show-review ${id}`;
     return coalesce(key, async () => {
@@ -459,6 +478,10 @@ export function createPageStore(link: HostLink) {
       try {
         const shown = (await retried(key, () => readCall("show-review", [id]))) as Shown | null;
         if (!shown || openRun() !== id) return;
+        if (shown.pr_details === null && shown.run?.repo && !detailsOnOpen.has(id)) {
+          detailsOnOpen.add(id);
+          void readDetails(id).catch(() => {});
+        }
         whenNotTyping(id, "review", () => {
           // A read that finds what the page shows changes nothing, so nothing draws again.
           shown.asks = keepStreamed(state.shown?.run_id === id ? state.shown.asks : undefined, shown.asks);
@@ -877,10 +900,12 @@ export function createPageStore(link: HostLink) {
     /** Reads the open review's PR details from GitHub again, with whooper details, which saves them
      * in its run folder, then reads the review again for them. Holds no other button: it changes
      * nothing on GitHub or in the review. */
-    refreshDetails: async () => {
-      const id = runId();
-      await call("details", [id]);
-      await readReview(id);
+    refreshDetails: () => readDetails(runId()),
+    /** Whether whooper details reads the open review's PR details now, as on Refresh or as the review
+     * opened without them. */
+    readingDetails: () => {
+      const id = shownRun();
+      return id !== null && detailsReads().includes(id);
     },
     /** Image index of the open review's PR description, as Whooper saved it, as a data URL. */
     descriptionImage: async (index: number) =>

@@ -148,7 +148,11 @@ export function PrTab(props: { store: PageStore }) {
     <div class="pr-tab">
       <p class="pr-read">
         <span class="w-hint">
-          {details() ? `Read from GitHub ${shortDate(details()!.fetched_at)}.` : "Whooper hasn't read this PR's labels, reviewers, or checks yet."}
+          {details()
+            ? `Read from GitHub ${shortDate(details()!.fetched_at)}.`
+            : store.readingDetails()
+              ? "Reading this PR's labels, reviewers, and checks from GitHub…"
+              : "Whooper hasn't read this PR's labels, reviewers, or checks yet."}
         </span>
         <Button disabled={feedback.pending()} onClick={refresh}>
           {feedback.pending() ? "Refreshing…" : "Refresh"}

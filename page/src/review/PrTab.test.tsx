@@ -166,6 +166,37 @@ describe("the Ask panel's PR tab", () => {
     expect(prPanel()).toHaveTextContent("ReviewersNone yet");
   });
 
+  it("reads the PR's details once on its own when Whooper never read them, saying Loading images… meanwhile", async () => {
+    let release: () => void = () => {};
+    const held = new Promise<void>((go) => (release = go));
+    const description = "Projects check their names.\n\n![The new error](https://github.com/user-attachments/assets/1)";
+    const host = openReview(NAME_RUN, { pr_details: null, description }, { wait: (action) => (action === "details" ? held : undefined) });
+    fireEvent.click(await rail());
+    fireEvent.click(tab("PR"));
+    await waitFor(() => expect(host.calls("details")).toEqual([[NAME_RUN]]));
+    const panel = prPanel();
+    expect(await within(panel).findByText("Loading images…")).toBeInTheDocument();
+    expect(panel).toHaveTextContent("Reading this PR's labels, reviewers, and checks from GitHub…");
+
+    release();
+    expect(await within(prPanel()).findByRole("region", { name: "Checks" })).toHaveTextContent("No checks ran on this commit.");
+    expect(within(prPanel()).queryByText("Loading images…")).toBeNull();
+    // Read again, as after a file changed, or opened again, the review reads no details on its own.
+    host.changed(null);
+    host.open("/reviews");
+    host.open(`/reviews/${NAME_RUN}`);
+    expect(await screen.findByRole("region", { name: "Checks" }, SLOW)).toBeInTheDocument();
+    expect(host.calls("details")).toEqual([[NAME_RUN]]);
+  });
+
+  it("reads no details on its own for a review that has them", async () => {
+    const host = await openPrTab();
+    expect(within(prPanel()).getByRole("region", { name: "Checks" })).toBeInTheDocument();
+    host.changed(null);
+    await new Promise((wake) => setTimeout(wake, 300));
+    expect(host.calls("details")).toEqual([]);
+  });
+
   it("says a PR has no description", async () => {
     openReview(RETRY_RUN, { description: null });
     fireEvent.click(await rail());

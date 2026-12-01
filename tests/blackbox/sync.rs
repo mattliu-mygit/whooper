@@ -280,36 +280,112 @@ fn a_sync_leaves_alone_a_posted_review_and_a_removed_one_and_never_posts() {
 }
 
 #[test]
-fn ninety_prs_take_two_reads_and_one_pr_github_cannot_find_fails_alone() {
+fn ninety_prs_take_four_reads_and_one_pr_github_cannot_find_fails_alone() {
     let s = Sync::new(1..=90);
-    let first: Vec<_> = (1..=50).map(|_| open()).collect();
-    s.reply(1, &first, 4900);
-    // GitHub answers the second read with one PR missing, and gh exits 1 for the error in it.
+    let full: Vec<_> = (1..=25).map(|_| open()).collect();
+    for n in 1..=3 {
+        s.reply(n, &full, 4900);
+    }
+    // GitHub answers the last read with one PR missing, and gh exits 1 for the error in it.
     let mut data = json!({"rateLimit": {"limit": 5000, "remaining": 4899, "resetAt": "2031-07-27T02:00:00Z", "cost": 1}});
-    for i in 0..40 {
+    for i in 0..15 {
         data[format!("p{i}")] = json!({"pullRequest": {"state": "OPEN", "headRefOid": reviewed(), "commits": {"nodes": [{"commit": {"oid": reviewed()}}]}}});
     }
     data["p3"] = Value::Null;
     let answer = json!({"data": data, "errors": [{"type": "NOT_FOUND", "path": ["p3"], "message": "Could not resolve to a Repository"}]});
     s.raw(
-        2,
+        4,
         &answer.to_string(),
         "gh: Could not resolve to a Repository\n",
         1,
     );
     let saved = s.sync();
     let calls = s.calls();
-    assert_eq!(calls.len(), 2);
-    assert!(calls[0].contains("p49:") && !calls[0].contains("p50:"));
-    assert!(calls[1].contains("p39:") && !calls[1].contains("p40:"));
+    assert_eq!(calls.len(), 4);
+    assert!(calls[0].contains("p24:") && !calls[0].contains("p25:"));
+    assert!(calls[3].contains("p14:") && !calls[3].contains("p15:"));
+    // The reads ask for the checks' state but not their list.
+    assert!(
+        calls[0].contains("statusCheckRollup { state }"),
+        "{}",
+        calls[0]
+    );
+    assert!(!calls[0].contains("contexts"));
     assert_eq!(saved["result"], "partial");
     assert_eq!(saved["counts"]["error"], 1);
     assert_eq!(saved["counts"]["open"], 89);
-    assert_eq!(saved["rate_limit"]["cost"], 2);
-    let missing = outcome(&saved, 54);
+    assert_eq!(saved["rate_limit"]["cost"], 4);
+    let missing = outcome(&saved, 79);
     assert_eq!(missing["outcome"], "error");
     assert_eq!(missing["error"], "Could not resolve to a Repository");
     assert_eq!(saved["message"], "1 couldn't be read");
+}
+
+/// What gh prints for a read GitHub gave up on: its words, then GitHub's error page on the same line.
+const HTTP_504: &str = "<!DOCTYPE html>\n<!--\n\nHello future GitHubber! I bet you're here to remove those nasty inline styles\n-->\n<html><body>We couldn't respond to your request in time.</body></html>\n";
+
+#[test]
+fn a_read_github_times_out_on_is_read_again_in_halves_down_to_one_pr_and_logs_one_short_line() {
+    let s = Sync::new(1..=25);
+    s.raw(1, HTTP_504, "gh: HTTP 504", 1);
+    // The first half, 13 PRs, times out again; its halves, 7 and 6, pass; then the second half, 12.
+    s.raw(2, HTTP_504, "gh: HTTP 504", 1);
+    s.reply(3, &(0..7).map(|_| open()).collect::<Vec<_>>(), 4900);
+    s.reply(4, &(0..6).map(|_| open()).collect::<Vec<_>>(), 4900);
+    s.reply(5, &(0..12).map(|_| open()).collect::<Vec<_>>(), 4900);
+    let out = s.w.run(&["sync"]);
+    assert!(out.status.success());
+    let saved: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let sizes: Vec<usize> = s
+        .calls()
+        .iter()
+        .map(|q| q.matches(": repository(").count())
+        .collect();
+    assert_eq!(sizes, [25, 13, 7, 6, 12]);
+    // Each PR in its own place: the 13th PR is the last of the first half.
+    assert!(s.calls()[3].contains(
+        "p0: repository(owner: \"example-org\", name: \"example-repo\") { pullRequest(number: 8)"
+    ));
+    assert_eq!(saved["result"], "done");
+    assert_eq!(saved["counts"]["open"], 25);
+    assert_eq!(saved["calls"], 5);
+    assert_eq!(saved["errors"], json!([]));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!err.contains('<'), "{err}");
+    // The open PRs' stacks, which the fake gh doesn't answer, say what they say on lines of their own.
+    assert_eq!(
+        err.lines()
+            .filter(|line| !line.contains("a stack for the page"))
+            .collect::<Vec<_>>(),
+        [
+            "whooper-sync: couldn't read 25 PRs, example-org/example-repo#1 to #25: gh: HTTP 504; reading them again as 13 and 12",
+            "whooper-sync: couldn't read 13 PRs, example-org/example-repo#1 to #13: gh: HTTP 504; reading them again as 7 and 6",
+        ],
+        "{err}"
+    );
+
+    // One PR GitHub times out on alone fails alone, saying why in one line, and the rest are read.
+    let s = Sync::new(1..=2);
+    s.raw(1, HTTP_504, "gh: HTTP 504", 1);
+    s.raw(2, HTTP_504, "gh: HTTP 504", 1);
+    s.reply(3, &[open()], 4900);
+    let out = s.w.run(&["sync"]);
+    let saved: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(saved["result"], "partial");
+    assert_eq!(outcome(&saved, 1)["error"], "gh: HTTP 504");
+    assert_eq!(outcome(&saved, 2)["outcome"], "open");
+    assert_eq!(saved["errors"], json!(["gh: HTTP 504"]));
+    assert!(
+        String::from_utf8_lossy(&out.stderr)
+            .contains("whooper-sync: couldn't read example-org/example-repo#1: gh: HTTP 504\n")
+    );
+
+    // A read that fails for another reason is not read again.
+    let s = Sync::new(1..=2);
+    s.raw(1, "", "gh: Bad credentials (HTTP 401)\n", 1);
+    let out = s.w.run(&["sync"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(s.calls().len(), 1);
 }
 
 #[test]
@@ -341,12 +417,12 @@ fn a_used_up_rate_limit_stops_the_sync_saves_why_and_fails() {
 
     // Few points left after the first read stop the sync before the second.
     let s = Sync::new(1..=60);
-    let first: Vec<_> = (1..=50).map(|_| open()).collect();
+    let first: Vec<_> = (1..=25).map(|_| open()).collect();
     s.reply(1, &first, 20);
     let saved = s.sync();
     assert_eq!(s.calls().len(), 1);
     assert_eq!(saved["result"], "partial");
-    assert_eq!(saved["counts"]["error"], 10);
+    assert_eq!(saved["counts"]["error"], 35);
     assert_eq!(
         saved["errors"],
         json!(["not read: GitHub's rate limit has 20 points left until 2031-07-27T02:00:00Z"])
@@ -633,38 +709,71 @@ fn before_any_sync_the_lists_take_the_stack_a_request_read() {
     );
 }
 
-#[test]
-fn a_sync_saves_each_prs_details_for_the_pr_tab_from_the_same_read() {
-    let s = Sync::new([11, 12]);
+/// GitHub's answer to a sync's read of PRs 11 and 12, open at the reviewed head, each with a body, a
+/// label, and the checks' overall state, as SUCCESS.
+fn details_answer(state: &str) -> Value {
     let mut data = json!({"rateLimit": {"limit": 5000, "remaining": 4900, "resetAt": "2031-07-27T02:00:00Z", "cost": 1}});
     for (i, label) in ["backend", "docs"].iter().enumerate() {
         data[format!("p{i}")] = json!({"pullRequest": {"state": "OPEN", "headRefOid": reviewed(),
             "baseRefName": "main", "headRefName": format!("sam/{label}"), "isCrossRepository": false,
             "commits": {"nodes": [{"commit": {"oid": reviewed()}}]},
             "body": format!("About {label}."), "labels": {"nodes": [{"name": label}]},
-            "checksAt": {"nodes": [{"commit": {"oid": reviewed(), "statusCheckRollup": {"state": "SUCCESS",
-                "contexts": {"totalCount": 1, "nodes": [{"__typename": "StatusContext", "context": "ci/build",
-                "state": "SUCCESS", "targetUrl": null, "description": null}]}}}}]}}});
+            "checksAt": {"nodes": [{"commit": {"oid": reviewed(), "statusCheckRollup": {"state": state}}}]}}});
     }
+    json!({"data": data})
+}
+
+/// GitHub's answer to a read of the checks' lists of PRs, one check each, named name, in state.
+fn checks_answer(prs: usize, name: &str, state: &str) -> Value {
+    let mut data = json!({"rateLimit": {"limit": 5000, "remaining": 4900, "resetAt": "2031-07-27T02:00:00Z", "cost": 1}});
+    for i in 0..prs {
+        data[format!("p{i}")] = json!({"pullRequest": {"checksAt": {"nodes": [{"commit": {"oid": reviewed(),
+            "statusCheckRollup": {"state": state, "contexts": {"totalCount": 1, "nodes": [{"__typename": "StatusContext",
+            "context": name, "state": state, "targetUrl": null, "description": null}]}}}}]}}});
+    }
+    json!({"data": data})
+}
+
+#[test]
+fn a_sync_saves_each_prs_details_for_the_pr_tab_and_reads_the_checks_lists_apart_only_when_they_changed()
+ {
+    let s = Sync::new([11, 12]);
+    let mut data = details_answer("SUCCESS");
     // 11's description shows an image, which the first sync downloads.
-    data["p0"]["pullRequest"]["bodyHTML"] =
+    data["data"]["p0"]["pullRequest"]["bodyHTML"] =
         json!(r#"<img src="https://private-user-images.githubusercontent.com/1/2-a.png?jwt=1">"#);
     s.w.fake("curl", FAKE_CURL);
-    s.raw(1, &json!({"data": data}).to_string(), "", 0);
+    s.raw(1, &data.to_string(), "", 0);
+    s.raw(
+        2,
+        &checks_answer(2, "ci/build", "SUCCESS").to_string(),
+        "",
+        0,
+    );
     s.sync();
     let calls = s.calls();
-    assert_eq!(calls.len(), 1);
-    assert!(calls[0].contains("statusCheckRollup"), "{}", calls[0]);
-    for (pr, label) in [(11, "backend"), (12, "docs")] {
-        let details = read_json(
+    assert_eq!(calls.len(), 2);
+    assert!(calls[0].contains("bodyHTML"), "{}", calls[0]);
+    assert!(!calls[0].contains("contexts"), "{}", calls[0]);
+    assert!(calls[1].contains("contexts(first: 100)"), "{}", calls[1]);
+    assert!(
+        calls[1].contains("pullRequest(number: 12) { checksAt:"),
+        "{}",
+        calls[1]
+    );
+    let details = |pr: i64| {
+        read_json(
             &s.w.state
                 .join("runs")
                 .join(run_id(pr))
                 .join("pr-details.json"),
-        );
-        assert_eq!(details["labels"], json!([label]));
-        assert_eq!(details["body"], format!("About {label}."));
-        assert_eq!(details["checks"]["items"][0]["state"], "passed");
+        )
+    };
+    for (pr, label) in [(11, "backend"), (12, "docs")] {
+        assert_eq!(details(pr)["labels"], json!([label]));
+        assert_eq!(details(pr)["body"], format!("About {label}."));
+        assert_eq!(details(pr)["checks"]["items"][0]["name"], "ci/build");
+        assert_eq!(details(pr)["checks"]["items"][0]["state"], "passed");
     }
     let run = s.w.state.join("runs").join(run_id(11));
     let curl_calls = || {
@@ -676,21 +785,97 @@ fn a_sync_saves_each_prs_details_for_the_pr_tab_from_the_same_read() {
     assert_eq!(curl_calls(), 1);
     assert!(run.join("description/1.png").is_file());
 
-    // A sync that finds the same body keeps the images saved, though GitHub signed them anew.
-    data["p0"]["pullRequest"]["bodyHTML"] =
+    // A sync that finds the same body keeps the images saved, though GitHub signed them anew, and one
+    // that finds the same head and checks' state keeps the checks' list saved and reads none.
+    data["data"]["p0"]["pullRequest"]["bodyHTML"] =
         json!(r#"<img src="https://private-user-images.githubusercontent.com/1/2-a.png?jwt=2">"#);
-    s.raw(2, &json!({"data": data}).to_string(), "", 0);
+    data["data"]["p1"]["pullRequest"]["labels"] =
+        json!({"nodes": [{"name": "docs"}, {"name": "ready"}]});
+    s.raw(3, &data.to_string(), "", 0);
     s.sync();
+    assert_eq!(s.calls().len(), 3);
     assert_eq!(curl_calls(), 1);
     assert!(run.join("description/1.png").is_file());
+    assert_eq!(details(12)["labels"], json!(["docs", "ready"]));
+    assert_eq!(details(12)["checks"]["items"][0]["name"], "ci/build");
 
-    // One that finds the body changed downloads them again.
-    data["p0"]["pullRequest"]["body"] = json!("About backend, edited.");
-    s.raw(3, &json!({"data": data}).to_string(), "", 0);
+    // One that finds the body changed downloads them again; checks that still run are read each time.
+    data["data"]["p0"]["pullRequest"]["body"] = json!("About backend, edited.");
+    for i in 0..2 {
+        data["data"][format!("p{i}")]["pullRequest"]["checksAt"]["nodes"][0]["commit"]["statusCheckRollup"]
+            ["state"] = json!("PENDING");
+    }
+    s.raw(4, &data.to_string(), "", 0);
+    s.raw(
+        5,
+        &checks_answer(2, "ci/test", "PENDING").to_string(),
+        "",
+        0,
+    );
     s.sync();
     assert_eq!(curl_calls(), 2);
     assert_eq!(
         read_json(&run.join("description/description.json"))["body"],
         "About backend, edited."
     );
+    s.raw(6, &data.to_string(), "", 0);
+    s.raw(
+        7,
+        &checks_answer(2, "ci/lint", "PENDING").to_string(),
+        "",
+        0,
+    );
+    s.sync();
+    assert_eq!(s.calls().len(), 7);
+    assert_eq!(details(11)["checks"]["items"][0]["name"], "ci/lint");
+}
+
+#[test]
+fn a_prs_checks_that_cannot_be_read_leave_its_details_as_they_were_but_its_description_saves() {
+    let s = Sync::new([11, 12]);
+    s.raw(1, &details_answer("FAILURE").to_string(), "", 0);
+    s.raw(2, HTTP_504, "gh: HTTP 504", 1);
+    s.raw(
+        3,
+        &checks_answer(1, "ci/build", "FAILURE").to_string(),
+        "",
+        0,
+    );
+    s.raw(4, HTTP_504, "gh: HTTP 504", 1);
+    let out = s.w.run(&["sync"]);
+    let saved: Value = serde_json::from_slice(&out.stdout).unwrap();
+    // The PRs' states were read, so the sync is done.
+    assert_eq!(saved["result"], "done");
+    let run = |pr: i64| s.w.state.join("runs").join(run_id(pr));
+    assert!(run(11).join("pr-details.json").is_file());
+    assert!(!run(12).join("pr-details.json").exists());
+    assert_eq!(
+        read_json(&run(12).join("description/description.json"))["body"],
+        "About docs."
+    );
+    assert!(String::from_utf8_lossy(&out.stderr).contains(
+        "whooper-sync: couldn't read the checks of example-org/example-repo#12: gh: HTTP 504\n"
+    ));
+}
+
+#[test]
+fn a_merged_prs_review_with_no_details_is_asked_about_once_more_for_them() {
+    let s = Sync::new([11, 12]);
+    let merged = ("MERGED", reviewed(), vec![reviewed()]);
+    s.reply(1, &[merged.clone(), open()], 4900);
+    s.sync();
+    let run = s.w.state.join("runs").join(run_id(11));
+    assert!(run.join("pr-details.json").is_file());
+    assert!(run.join("description/description.json").is_file());
+    // As a review from before syncs saved details: the next sync asks about the merged PR again.
+    fs::remove_file(run.join("pr-details.json")).unwrap();
+    s.reply(2, &[merged, open()], 4900);
+    let saved = s.sync();
+    assert!(s.calls()[1].contains("number: 11)"));
+    assert_eq!(outcome(&saved, 11)["outcome"], "merged");
+    assert!(run.join("pr-details.json").is_file());
+    s.reply(3, &[open()], 4900);
+    let saved = s.sync();
+    assert!(!s.calls()[2].contains("number: 11)"));
+    assert_eq!(outcome(&saved, 11)["outcome"], "not_asked");
 }
