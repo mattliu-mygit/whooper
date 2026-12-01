@@ -258,9 +258,14 @@ pub fn dropped_comments(result: &Value) -> (Vec<Value>, Vec<Value>) {
 /// comment. A candidate the review left out (dropped_comments) starts left out too, and the page says
 /// the review left it out, and why.
 pub fn read_drafts(run: &Path) -> Result<Value> {
-    if let Some(drafts) = fsx::read_json(&run.join("drafts.json")) {
-        return Ok(drafts);
+    match fsx::read_json(&run.join("drafts.json")) {
+        Some(drafts) => Ok(drafts),
+        None => first_drafts(run),
     }
+}
+
+/// The drafts a review run starts with, before the user changes anything (read_drafts).
+pub fn first_drafts(run: &Path) -> Result<Value> {
     let result: Value = serde_json::from_slice(&fs::read(run.join("findings.json"))?)?;
     let event = if run_concerns(run, &result).is_empty() {
         "APPROVE"
@@ -282,6 +287,33 @@ pub fn read_drafts(run: &Path) -> Result<Value> {
         })
         .collect();
     Ok(json!({"event": event, "message": "", "findings": included}))
+}
+
+/// Each draft comment of a review under drafts, by ID, in the order whooper-submit posts them
+/// (review_comments): where it goes, as path:line, whether drafts include it, and its text, the user's
+/// edit or else the finding's draft, the candidate's body, or the added comment's text, without the
+/// label whooper-submit adds to a text that opens with none. result is the review's findings.json; a
+/// candidate the user discarded is not among them.
+pub fn draft_comments(result: &Value, drafts: &Value) -> Object {
+    let dropped = dropped_comments(result).0;
+    let findings = result["findings"].as_array().into_iter().flatten();
+    findings
+        .chain(dropped.iter().filter(|d| !discarded(drafts, d)))
+        .chain(added_comments(drafts))
+        .filter_map(|f| {
+            let id = f["id"].as_str()?;
+            let choice = &drafts["findings"][id];
+            let text = choice["text"]
+                .as_str()
+                .or(f["draft"].as_str())
+                .or(f["body"].as_str())
+                .or(f["text"].as_str())
+                .unwrap_or_default();
+            let comment =
+                json!({"at": spot(f), "included": choice["included"] == true, "text": text});
+            Some((id.to_string(), comment))
+        })
+        .collect()
 }
 
 /// What argues against approving the PR: a review that failed, with failure.txt's reason; a review

@@ -660,14 +660,34 @@ fn run_ask(
     };
     *workspace = taken.ok();
     let started = jiff::Timestamp::now().as_millisecond();
+    // The drafts as this ask starts, from which the conversation's next follow-up tells the session
+    // which drafts the user changed meanwhile, with their text: told only that drafts.json changed, a
+    // resumed session judged the review's comment instead of the user's edit (2026-12-01).
+    let drafts = crate::prompt::draft_comments(run);
     let session = workspace.as_ref().and_then(|w| w.session(agent));
     let mut note = None;
     match &session {
-        Some(s) => fsx::write_file(
-            &prompt,
-            &crate::prompt::ask_resumed(run, question, finding, s.asked_at)?,
-            false,
-        )?,
+        Some(s) => {
+            // The conversation's quote, which its first ask took, says which draft it is about.
+            let first = read_ask(&asks.join(format!("{thread}.json"))).unwrap_or_default();
+            let context = crate::prompt::AskContext {
+                finding,
+                quote: None,
+                from: first["from"].as_str(),
+                conversation: &[],
+            };
+            fsx::write_file(
+                &prompt,
+                &crate::prompt::ask_resumed(
+                    run,
+                    question,
+                    &context,
+                    s.asked_at,
+                    s.drafts.as_ref(),
+                )?,
+                false,
+            )?
+        }
         None => {
             if workspace.is_some() && thread != n {
                 note = Some(SESSION_EXPIRED);
@@ -745,7 +765,7 @@ fn run_ask(
     // without a folder to keep it in starts anew each time, as before sessions were kept.
     if let Some(id) = crate::agent::ask_session(agent, prefix) {
         match workspace.as_ref() {
-            Some(w) => w.keep_session(agent, &id, started),
+            Some(w) => w.keep_session(agent, &id, started, drafts.as_ref()),
             None => crate::agent::forget_session(agent, &id),
         }
     }

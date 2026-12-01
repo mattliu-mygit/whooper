@@ -90,12 +90,14 @@ impl Workspace {
         Some(Session {
             id: session["id"].as_str()?.to_string(),
             asked_at: session["asked_at"].as_i64().unwrap_or(0),
+            drafts: session.get("drafts").cloned(),
         })
     }
 
     /// Saves id as the session of the conversation's asks, which agent ran from asked_at, a Unix time in
-    /// milliseconds, on; a session it replaces is deleted (agent::forget_session).
-    pub fn keep_session(&self, agent: &str, id: &str, asked_at: i64) {
+    /// milliseconds, on, with the review's draft comments then (prompt::draft_comments); a session it
+    /// replaces is deleted (agent::forget_session).
+    pub fn keep_session(&self, agent: &str, id: &str, asked_at: i64, drafts: Option<&Value>) {
         let path = self.folder.join(RECORD);
         let Some(mut record) = fsx::read_json(&path) else {
             return;
@@ -105,7 +107,8 @@ impl Workspace {
         {
             crate::agent::forget_session(record["session"]["agent"].as_str().unwrap_or(""), old);
         }
-        record["session"] = json!({"agent": agent, "id": id, "asked_at": asked_at});
+        record["session"] =
+            json!({"agent": agent, "id": id, "asked_at": asked_at, "drafts": drafts});
         let _ = fsx::write_file(&path, &fsx::pretty(&record), false);
     }
 
@@ -117,10 +120,12 @@ impl Workspace {
 }
 
 /// A conversation's agent session: its ID, and when the ask that last ran in it started, as a Unix
-/// time in milliseconds, from which its next ask tells it what changed in the review's record.
+/// time in milliseconds, with the review's draft comments then, from which its next ask tells it what
+/// changed in the review's record and drafts. A session saved before Whooper kept the drafts has none.
 pub struct Session {
     pub id: String,
     pub asked_at: i64,
+    pub drafts: Option<Value>,
 }
 
 /// The checkout folders of repo, ask-0 to ask-<SLOTS - 1>.

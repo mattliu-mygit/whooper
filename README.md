@@ -628,7 +628,16 @@ transcript. A follow-up, or a retry, resumes it, `claude -p --resume <id>` or `d
 <id>`, in the same workspace, with a short prompt: the question, the finding when `--finding` names
 one, and the review's record files that changed since the session's last ask started, such as
 `drafts.json` after you edited a draft. The agent keeps the files it read and the skills it loaded,
-so it answers without reading them again. The session ends with the workspace: when the
+so it answers without reading them again. A file named as changed is not enough for drafts: a
+resumed session told only that drafts.json changed judged the review's comment instead of your edit.
+So `ask.json` also keeps the draft comments as the session's last ask started, and the follow-up's
+prompt quotes, under "The user's draft comments", each draft that changed since, with where it goes
+(`README.md:3`), what changed (edited, included, left out, or added), whether it posts, and its text
+now, and lists the drafts you discarded by ID. It always quotes the draft the question is about, the
+`--finding` one or those on the line a `--from` of `Draft comment on <path:line>` names, whether or
+not it changed, and quotes it first. The quotes stop at 8000 bytes of text; drafts past that are
+listed by ID, for the agent to read in drafts.json. A new session's whole prompt has the same
+section, with what changed from the drafts the review wrote. The session ends with the workspace: when the
 conversation's last ask ended 30 minutes ago, or the folder went to another conversation. The next
 ask then starts a new session whose prompt carries the conversation's quote and every question and
 answer so far, and its steps start with "Starting a new session: the old one expired". When the
