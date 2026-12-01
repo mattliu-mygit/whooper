@@ -124,6 +124,34 @@ describe("typing while running reviews change their files", () => {
     expect(await typeWhileChanging(host, question, unshown(NAME_RUN))).toEqual(noReads);
   }, 30_000);
 
+  it("keeps the Diff's draft editor and the Ask panel's follow-up as typed while an answer streams in, which shows at once", async () => {
+    const asking = { id: 1, thread: 1, question: "Why?", finding: null, status: "asking" as const, started_at: new Date().toISOString() };
+    const host = openReview(RUN, { asks: [asking] });
+    const card = await thread("config_test.go:18");
+    const panel = await screen.findByRole("complementary", { name: "Ask about this PR" });
+    const follow = within(panel).getByRole("textbox", { name: "Question" }) as HTMLTextAreaElement;
+    const texts = ["It reads", "It reads the", "It reads the config", "It reads the config and", "It reads the config and the env", "It reads the config and the env."];
+    for (const [round, box] of [editor(card), follow].entries()) {
+      box.focus();
+      fireEvent.input(box, { target: { value: "ab" } });
+      const before = host.calls("show-review").filter((args) => args.length === 1).length;
+      for (const [n, so_far] of texts.slice(round * 3, round * 3 + 3).entries()) {
+        const typed = `a${"x".repeat(n + 1)}b`;
+        fireEvent.input(box, { target: { value: typed } });
+        box.setSelectionRange(n + 2, n + 2);
+        host.streamAsk(RUN, 1, so_far);
+        await pause(500);
+        expect(panel.querySelector(".ask-partial")?.textContent).toBe(so_far);
+        expect(document.activeElement).toBe(box);
+        expect(box.isConnected).toBe(true);
+        expect(box.value).toBe(typed);
+        expect([box.selectionStart, box.selectionEnd]).toEqual([n + 2, n + 2]);
+      }
+      // Only the asks were read: the review's read would wait for the focus to leave the box.
+      expect(host.calls("show-review").filter((args) => args.length === 1).length).toBe(before);
+    }
+  }, 30_000);
+
   it("keeps the Reviews tab's Request a review box as typed", async () => {
     const host = renderWithFakeHost({ openOnReady: "/" });
     fireEvent.click(await screen.findByRole("button", { name: "Request a review" }, SLOW));

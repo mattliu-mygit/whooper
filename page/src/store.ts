@@ -174,6 +174,25 @@ export function askThreads(shown: readonly Ask[], asked: readonly Ask[]): Ask[][
   return [...threads.values()];
 }
 
+/** A run's asks as a new read lists them, keeping the answer so far an earlier read showed when the
+ * new one shows less of the same answer: a read of the whole review takes a second, so one that
+ * started before the answer grew can end after a read of the asks alone, and the answer would shrink
+ * and grow again. */
+export function keepStreamed(before: readonly Ask[] | undefined, next: Ask[]): Ask[] {
+  if (!before) return next;
+  return next.map((ask) => {
+    const old = before.find((a) => a.id === ask.id);
+    const longer =
+      old?.partial &&
+      askStatus(old) === "asking" &&
+      askStatus(ask) === "asking" &&
+      old.started_at === ask.started_at &&
+      old.partial !== ask.partial &&
+      old.partial.startsWith(ask.partial ?? "");
+    return longer ? { ...ask, partial: old.partial } : ask;
+  });
+}
+
 /** How long the action buttons stay disabled after an action's reply, or after an open that arrives
  * in that time: long enough for Prompting Time to open the next item the action moved past. */
 export const HOLD_MS = 600;
@@ -200,6 +219,11 @@ export const READ_RETRY_MS = 1000;
  * the page reads nothing again for them. */
 export const UNREAD =
   /^runs\/[^/]+\/((head|base|tmp)(\/|$)|(log\.md|setup\.log|teardown\.log|fetch\.log)$|(.*\/)?([^/]*\.)?(transcript\.jsonl?|stdout\.log|stderr\.log|prompt\.md)$)|^locks\/[^/]+\/work(\/|$)|^[^/]+\.log$/;
+
+/** An ask's answer so far, asks/<n>.partial.md in a run's folder, or the temporary file whooper ask
+ * writes it to first, which it rewrites a few times a second while the agent writes the answer. The
+ * page reads only the review's asks for it, at once. */
+export const PARTIAL = /^runs\/([^/]+)\/asks\/\.?\d+\.partial\.md(\.[^/]*)?$/;
 
 /** The kinds of input that take typed text. */
 const TEXT_INPUTS = new Set(["text", "search", "url", "email", "tel", "password", "number"]);
@@ -384,6 +408,7 @@ export function createPageStore(link: HostLink) {
         if (!shown || openRun() !== id) return;
         whenNotTyping(id, "review", () => {
           // A read that finds what the page shows changes nothing, so nothing draws again.
+          shown.asks = keepStreamed(state.shown?.run_id === id ? state.shown.asks : undefined, shown.asks);
           if (state.loadError === null && same(state.shown, shown)) return;
           setState((s) => {
             s.shown = shown;
@@ -396,6 +421,29 @@ export function createPageStore(link: HostLink) {
           setState((s) => {
             s.loadError = message(e);
           });
+      }
+    });
+  }
+
+  /**
+   * Reads only the open review's asks, as whooper show --asks lists them, for an answer that streams
+   * in: the whole review takes a second to read, and the answer so far changes a few times a second.
+   * It shows at once, even while the user types in a box: only the Ask panel's answer grows, which
+   * moves no box, as the panel's question box sits below its conversation and the review beside it.
+   */
+  function readAsks(id: string) {
+    return coalesce(`asks ${id}`, async () => {
+      if (openRun() !== id) return;
+      try {
+        const read = (await readCall("show-review", [id, "--asks"])) as { asks: Ask[] } | null;
+        if (!read || openRun() !== id || state.shown?.run_id !== id) return;
+        const asks = keepStreamed(state.shown.asks, read.asks);
+        if (same(state.shown.asks, asks)) return;
+        setState((s) => {
+          if (s.shown) s.shown.asks = asks;
+        });
+      } catch {
+        // The next change of the answer, or the review's read once it ends, reads the asks again.
       }
     });
   }
@@ -608,7 +656,10 @@ export function createPageStore(link: HostLink) {
     const claimed = files === null ? [] : [...accepting].filter(([id]) => files.includes(`runs/${id}/submit.json`));
     for (const [, leave] of claimed) leave();
     if (claimed.length > 0) return;
-    const read = files === null ? null : files.filter((file) => !UNREAD.test(file));
+    // The open review's answer so far reads its asks alone, at once; another review's reads nothing.
+    const open = openRun();
+    if (open && files?.some((file) => PARTIAL.exec(file)?.[1] === open)) void readAsks(open);
+    const read = files === null ? null : files.filter((file) => !UNREAD.test(file) && !PARTIAL.test(file));
     if (read?.length === 0) return;
     if (gathered === undefined)
       gathering = setTimeout(() => {

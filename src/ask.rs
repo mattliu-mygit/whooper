@@ -214,9 +214,13 @@ pub fn ask(args: &[String]) -> Result<()> {
                 &context,
             )?;
             fsx::write_file(&asks.join(format!("{n}.prompt.md")), &text, false)?;
-            // The new run writes its own transcript, which the answered record names.
+            // The new run writes its own transcript, which the answered record names, and its own
+            // answer so far.
             for old_file in fsx::entries(&asks) {
-                if fsx::name_of(&old_file).starts_with(&format!("{n}.transcript.")) {
+                let name = fsx::name_of(&old_file);
+                if name.starts_with(&format!("{n}.transcript."))
+                    || name == format!("{n}.partial.md")
+                {
                     let _ = fs::remove_file(old_file);
                 }
             }
@@ -291,7 +295,18 @@ pub fn ask(args: &[String]) -> Result<()> {
     };
     let prefix = asks.join(n.to_string());
     let answer = work.path().join("answer.md");
+    let partial = asks.join(format!("{n}.partial.md"));
+    // Claude's transcript streams the answer as it is written; Devin's has it only at the end.
+    let streaming = (agent == "claude").then(|| {
+        Streaming::start(
+            PathBuf::from(format!("{}.transcript.jsonl", prefix.display())),
+            partial.clone(),
+        )
+    });
     let outcome = run_ask(&whooper, &agent, &run, &asks, n, &answer, &prefix);
+    if let Some(streaming) = streaming {
+        streaming.stop();
+    }
     let object = record.as_object_mut().expect("the record is an object");
     object.remove("pid");
     object.insert("ended_at".into(), json!(now()));
@@ -307,6 +322,8 @@ pub fn ask(args: &[String]) -> Result<()> {
                 "transcript".into(),
                 json!(transcript.map(|t| t.display().to_string())),
             );
+            // The answer replaces the answer so far, which an ask that failed or was stopped keeps.
+            let _ = fs::remove_file(&partial);
         }
         // A signal stops the ask; its record stays asking, which whooper show reports as interrupted
         // once this process is gone.
@@ -419,7 +436,8 @@ fn still_asking(record: &Value) -> bool {
 /// Ask n's saved record, with its number as `id`, the conversation it belongs to as `thread`: its
 /// own number for an ask saved before conversations, or one that started its own; and its `status`:
 /// asking while its process answers it, interrupted once that process is gone without an answer,
-/// answered, or failed with `error`. An ask saved before statuses has its answer.
+/// answered, or failed with `error`. An ask saved before statuses has its answer. One without its
+/// answer has `partial`, the answer so far, once its agent started writing one (Claude's only).
 pub fn read_ask(path: &Path) -> Option<Value> {
     let mut saved = fsx::read_json(path)?;
     let n: u64 = fsx::name_of(path).strip_suffix(".json")?.parse().ok()?;
@@ -430,6 +448,12 @@ pub fn read_ask(path: &Path) -> Option<Value> {
     object.entry("status").or_insert(json!("answered"));
     if interrupted {
         object.insert("status".into(), json!("interrupted"));
+    }
+    if object["status"] != "answered"
+        && let Some(text) = fsx::read_text(&path.with_file_name(format!("{n}.partial.md")))
+        && !text.is_empty()
+    {
+        object.insert("partial".into(), json!(text));
     }
     Some(saved)
 }
@@ -456,4 +480,159 @@ fn thread_asks(run: &Path, n: &str) -> Result<Vec<Value>> {
     }
     let id = start["id"].clone();
     Ok(all.into_iter().filter(|a| a["thread"] == id).collect())
+}
+
+/// How often an ask rewrites its answer so far at most, asks/<n>.partial.md, while its agent writes
+/// the answer. Prompting Time tells the page a file changed 250 ms after the first change it hears
+/// of, so the page shows the answer grow every half second or so.
+const PARTIAL_EVERY: Duration = Duration::from_millis(200);
+/// How often the ask looks for new lines in the agent's transcript.
+const PARTIAL_LOOK: Duration = Duration::from_millis(50);
+
+/// The answer so far of a Claude run that prints stream-json with partial messages: the text of
+/// the newest assistant message of the run itself, not of a subagent it started. A message that
+/// calls a tool is followed by another, so the text starts again at each new message; the last
+/// message's text is the run's result.
+#[derive(Default)]
+struct AnswerSoFar {
+    text: String,
+    /// Bytes of the transcript after its last whole line.
+    rest: Vec<u8>,
+}
+
+impl AnswerSoFar {
+    /// Takes in bytes the transcript gained, and says whether the text changed.
+    fn take(&mut self, bytes: &[u8]) -> bool {
+        self.rest.extend_from_slice(bytes);
+        let Some(end) = self.rest.iter().rposition(|&b| b == b'\n') else {
+            return false;
+        };
+        let lines: Vec<u8> = self.rest.drain(..=end).collect();
+        let before = self.text.len();
+        let mut started = false;
+        for line in String::from_utf8_lossy(&lines).lines() {
+            let Ok(line) = serde_json::from_str::<Value>(line) else {
+                continue;
+            };
+            if line["type"] != "stream_event" || !line["parent_tool_use_id"].is_null() {
+                continue;
+            }
+            let event = &line["event"];
+            match event["type"].as_str() {
+                Some("message_start") => {
+                    self.text.clear();
+                    started = true;
+                }
+                Some("content_block_delta") if event["delta"]["type"] == "text_delta" => {
+                    self.text
+                        .push_str(event["delta"]["text"].as_str().unwrap_or_default());
+                }
+                _ => {}
+            }
+        }
+        started || self.text.len() != before
+    }
+}
+
+/// The thread that keeps asks/<n>.partial.md, the answer so far, while the agent writes its
+/// transcript.
+struct Streaming {
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    thread: std::thread::JoinHandle<()>,
+}
+
+impl Streaming {
+    /// Starts reading transcript as it grows, and rewriting partial with the answer so far, at most
+    /// every PARTIAL_EVERY. A new message's text replaces the last message's only once it has some,
+    /// so the answer so far never goes blank.
+    fn start(transcript: PathBuf, partial: PathBuf) -> Streaming {
+        use std::io::{Read, Seek, SeekFrom};
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stopping = stop.clone();
+        let thread = std::thread::spawn(move || {
+            let mut answer = AnswerSoFar::default();
+            let (mut read, mut written) = (0u64, String::new());
+            let mut last = std::time::Instant::now()
+                .checked_sub(PARTIAL_EVERY)
+                .unwrap_or_else(std::time::Instant::now);
+            loop {
+                let last_look = stopping.load(std::sync::atomic::Ordering::Acquire);
+                if let Ok(mut file) = fs::File::open(&transcript) {
+                    let mut bytes = Vec::new();
+                    if file.seek(SeekFrom::Start(read)).is_ok()
+                        && file.read_to_end(&mut bytes).is_ok()
+                    {
+                        read += bytes.len() as u64;
+                        answer.take(&bytes);
+                    }
+                }
+                let due = last_look || last.elapsed() >= PARTIAL_EVERY;
+                if due && !answer.text.is_empty() && answer.text != written {
+                    if fsx::write_file(&partial, &answer.text, false).is_ok() {
+                        written.clone_from(&answer.text);
+                    }
+                    last = std::time::Instant::now();
+                }
+                if last_look {
+                    return;
+                }
+                std::thread::sleep(PARTIAL_LOOK);
+            }
+        });
+        Streaming { stop, thread }
+    }
+
+    /// Writes the answer so far once more, from the transcript as the agent left it, and stops.
+    fn stop(self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Release);
+        let _ = self.thread.join();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn delta(text: &str) -> String {
+        json!({"type": "stream_event", "parent_tool_use_id": null,
+               "event": {"type": "content_block_delta", "index": 0,
+                         "delta": {"type": "text_delta", "text": text}}})
+        .to_string()
+            + "\n"
+    }
+
+    fn start() -> String {
+        json!({"type": "stream_event", "parent_tool_use_id": null,
+               "event": {"type": "message_start", "message": {}}})
+        .to_string()
+            + "\n"
+    }
+
+    #[test]
+    fn the_answer_so_far_is_the_newest_messages_text_from_whole_lines() {
+        let mut answer = AnswerSoFar::default();
+        let first = start() + &delta("Let me read ") + &delta("the diff.");
+        // Half a line waits for the rest of it.
+        let (a, b) = first.split_at(first.len() - 7);
+        assert!(answer.take(a.as_bytes()));
+        assert_eq!(answer.text, "Let me read ");
+        assert!(answer.take(b.as_bytes()));
+        assert_eq!(answer.text, "Let me read the diff.");
+        // A subagent's text, a tool's input, and other lines change nothing.
+        let other = json!({"type": "stream_event", "parent_tool_use_id": "t1",
+               "event": {"type": "content_block_delta",
+                         "delta": {"type": "text_delta", "text": "inner"}}})
+        .to_string()
+            + "\n"
+            + &json!({"type": "stream_event", "parent_tool_use_id": null,
+               "event": {"type": "content_block_delta",
+                         "delta": {"type": "input_json_delta", "partial_json": "{"}}})
+            .to_string()
+            + "\n{\"type\": \"assistant\"}\nnot json\n";
+        assert!(!answer.take(other.as_bytes()));
+        assert_eq!(answer.text, "Let me read the diff.");
+        // A new message starts the text again.
+        assert!(answer.take((start() + &delta("It hides **a** change.")).as_bytes()));
+        assert_eq!(answer.text, "It hides **a** change.");
+    }
 }

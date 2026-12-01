@@ -261,8 +261,9 @@ function AskingLine(props: { startedAt: string | undefined }) {
 
 /** One question in a conversation, as its saved ask stands: its answer, with Add as draft comment,
  * which saves it on the conversation's line of the diff, or else in the review's message under its
- * quote, either way marked as the answer to this ask; "Asking…" while whooper ask answers it; or
- * "Interrupted" or "Failed:" in red, with Retry, which asks it again in place. */
+ * quote, either way marked as the answer to this ask; the answer so far as the agent writes it, over
+ * "Asking…", while whooper ask answers it; or "Interrupted" or "Failed:" in red, under what the answer
+ * got to, with Retry, which asks it again in place. */
 function AskItem(props: { store: PageStore; ask: Ask; quote: string | null; from: string | null }) {
   const feedback = createFeedback();
   const retry = createFeedback();
@@ -278,6 +279,18 @@ function AskItem(props: { store: PageStore; ask: Ask; quote: string | null; from
       return {};
     });
   };
+  // The answer so far, while the agent writes it, or as an interrupted or failed answer left it. Each
+  // read that finds more draws it again, a few times a second at most, as whooper ask rewrites it
+  // at most every 200 ms and Prompting Time says it changed 250 ms after.
+  const partial = () => (
+    <Show when={props.ask.partial}>
+      {(text) => (
+        <div class="ask-answer-text ask-partial">
+          <Markdown content={text()} />
+        </div>
+      )}
+    </Show>
+  );
   const retryButton = () => (
     <div class="w-thread-actions">
       <Button onClick={again}>Retry</Button>
@@ -311,15 +324,18 @@ function AskItem(props: { store: PageStore; ask: Ask; quote: string | null; from
           <FeedbackLine feedback={feedback} held={false} />
         </Match>
         <Match when={status() === "asking"}>
+          {partial()}
           <AskingLine startedAt={props.ask.started_at} />
         </Match>
         <Match when={status() === "interrupted"}>
+          {partial()}
           <p class="w-failed-line" role="alert">
             <strong class="w-failed">Interrupted: the answer didn't finish.</strong>
           </p>
           {retryButton()}
         </Match>
         <Match when={status() === "failed"}>
+          {partial()}
           <LineView line={{ failed: props.ask.error || "whooper ask gave no answer." }} held={false} />
           {retryButton()}
         </Match>

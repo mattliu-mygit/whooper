@@ -256,10 +256,13 @@ pub fn run(
                 .arg(run)
                 .arg(home().join(".claude/skills"))
                 .args(["--disallowedTools", CLAUDE_SLACK_WRITES])
+                // Partial messages put the answer in the transcript as it is written, which whooper
+                // ask copies to asks/<n>.partial.md for the page.
                 .args([
                     "--no-session-persistence",
                     "--output-format",
                     "stream-json",
+                    "--include-partial-messages",
                     "--verbose",
                 ])
                 .stdout(file(&with_suffix(prefix, ".transcript.jsonl"))?)

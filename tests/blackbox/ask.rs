@@ -469,6 +469,9 @@ echo '{"session_id": "session-7", "steps": []}' > "$export""#,
     assert!(prompt.contains("answer.md in the working directory with your file-writing tool"));
     assert_eq!(a.recorded("removed"), ["rm session-7 --force"]);
     assert_eq!(read_json(&a.run.join("asks/1.json"))["agent"], "devin");
+    // Devin's run has no answer so far to stream: its answer is a file it writes at the end.
+    assert!(!a.run.join("asks/1.partial.md").exists());
+    assert!(!args.iter().any(|a| a == "--include-partial-messages"));
 }
 
 #[test]
@@ -1045,4 +1048,221 @@ fn an_asking_record_counts_only_while_a_live_whooper_ask_holds_its_pid_for_less_
     other.kill().unwrap();
     other.wait().unwrap();
     assert_eq!(a.shown()[0]["status"], "interrupted");
+}
+
+/// The text deltas a streaming fake claude prints for its answer's message, after a first message
+/// that says what it reads before it calls a tool.
+const DELTAS: [&str; 5] = [
+    "They ",
+    "hide **a** ",
+    "change\n\n",
+    "- from ",
+    "the reader.",
+];
+
+/// A claude that prints stream-json with partial messages: a first message's text, then the answer's
+/// message a delta at a time, 100 ms apart, and then waits for fakes/go, as a slow ask, before it
+/// prints its result, the answer's message's text; it writes its process ID to fakes/claude.pid and
+/// its arguments to fakes/args.
+fn streaming_claude(a: &Ask) {
+    let event = |event: Value| {
+        json!({"type": "stream_event", "parent_tool_use_id": null, "session_id": "s", "event": event})
+            .to_string()
+    };
+    let start = event(json!({"type": "message_start", "message": {"role": "assistant"}}));
+    let delta = |text: &str| {
+        event(json!({"type": "content_block_delta", "index": 0,
+                     "delta": {"type": "text_delta", "text": text}}))
+    };
+    let mut lines = vec![start.clone(), delta("Let me read "), delta("the diff.")];
+    lines.push(
+        json!({"type": "assistant", "message": {"content": [{"type": "tool_use"}]}}).to_string(),
+    );
+    lines.push(start);
+    let script: Vec<String> = lines
+        .iter()
+        .chain(DELTAS.map(delta).iter())
+        .map(|l| format!("printf '%s\\n' '{}'\nsleep 0.1", l.replace('\'', r"'\''")))
+        .collect();
+    let result =
+        json!({"type": "result", "subtype": "success", "result": DELTAS.concat()}).to_string();
+    a.w.fake(
+        "claude",
+        &format!(
+            r#"fakes="${{0%/*}}"
+echo $$ > "$fakes/claude.pid"
+printf '%s\n' "$@" > "$fakes/args"
+{}
+i=0
+while [ ! -e "$fakes/go" ] && [ $i -lt 300 ]; do sleep 0.05; i=$((i+1)); done
+printf '%s\n' '{}'"#,
+            script.join("\n"),
+            result.replace('\'', r"'\''")
+        ),
+    );
+}
+
+impl Ask {
+    /// Every text asks/<n>.partial.md held, in order, sampled every 10 ms until it holds `until`.
+    fn partials_until(&self, n: u64, until: &str) -> Vec<String> {
+        self.partials_while(n, |t| t != until)
+    }
+
+    /// Every text asks/<n>.partial.md held, in order, sampled every 10 ms until one fails `wait`.
+    fn partials_while(&self, n: u64, wait: impl Fn(&str) -> bool) -> Vec<String> {
+        let path = self.run.join(format!("asks/{n}.partial.md"));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut seen: Vec<String> = Vec::new();
+        loop {
+            if let Ok(text) = fs::read_to_string(&path)
+                && seen.last() != Some(&text)
+            {
+                seen.push(text);
+            }
+            if seen.last().is_some_and(|t| !wait(t)) {
+                return seen;
+            }
+            assert!(std::time::Instant::now() < deadline, "{seen:?}");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    /// The asks whooper show --asks lists.
+    fn asks_now(&self) -> Vec<Value> {
+        let shown: Value = serde_json::from_str(&self.w.ok(&["show", RUN_ID, "--asks"])).unwrap();
+        assert_eq!(shown["run_id"], RUN_ID);
+        shown["asks"].as_array().unwrap().clone()
+    }
+
+    /// The asks whooper show --asks lists, which match whooper show's while no answer streams in.
+    fn shown_asks(&self) -> Vec<Value> {
+        let asks = self.asks_now();
+        assert_eq!(asks, self.shown());
+        asks
+    }
+}
+
+#[test]
+fn a_claude_ask_streams_its_answer_so_far_and_the_answer_is_the_last_messages_deltas() {
+    let a = Ask::new();
+    streaming_claude(&a);
+    let child = a.start(&[RUN_ID, QUESTION, "--json"]);
+    let seen = a.partials_until(1, &DELTAS.concat());
+    assert!(
+        a.recorded("args")
+            .contains(&"--include-partial-messages".to_string())
+    );
+    // The first message's text shows, then the answer's replaces it once it has text, and grows: each
+    // text the file held is the one before it with more at the end. The file is rewritten at most
+    // every 200 ms, so it skips some deltas.
+    let answer_from = seen.iter().position(|t| t.starts_with("They")).unwrap();
+    assert!(
+        seen[..answer_from]
+            .iter()
+            .all(|t| "Let me read the diff.".starts_with(t.as_str()))
+    );
+    for pair in seen[answer_from..].windows(2) {
+        assert!(pair[1].starts_with(&pair[0]), "{seen:?}");
+    }
+    assert!(seen.len() >= 3, "{seen:?}");
+    // whooper show, and its --asks, list the answer so far with the record, still asking.
+    let shown = a.shown_asks();
+    assert_eq!(
+        (&shown[0]["status"], &shown[0]["partial"]),
+        (&json!("asking"), &json!(DELTAS.concat()))
+    );
+    assert_eq!(read_json(&a.run.join("asks/1.json")).get("partial"), None);
+    fs::write(a.w.fakes.join("go"), "").unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out).2);
+    // The answer is the answer's message's deltas put together, trimmed, and it replaces the answer so far.
+    let saved = read_json(&a.run.join("asks/1.json"));
+    assert_eq!(
+        (&saved["status"], &saved["answer"]),
+        (&json!("answered"), &json!(DELTAS.concat().trim()))
+    );
+    assert!(!a.run.join("asks/1.partial.md").exists());
+    let shown = a.shown_asks();
+    assert_eq!(
+        (&shown[0]["status"], shown[0].get("partial")),
+        (&json!("answered"), None)
+    );
+}
+
+#[test]
+fn an_ask_killed_mid_answer_keeps_its_answer_so_far_until_retry_answers_it() {
+    let a = Ask::new();
+    streaming_claude(&a);
+    let mut child = a.start(&[RUN_ID, QUESTION]);
+    a.partials_while(1, |t| !t.starts_with("They "));
+    child.kill().unwrap();
+    child.wait().unwrap();
+    a.stop_claude();
+    let left = fs::read_to_string(a.run.join("asks/1.partial.md")).unwrap();
+    assert!(
+        left.starts_with("They ") && left != DELTAS.concat(),
+        "{left}"
+    );
+    let shown = a.shown_asks();
+    assert_eq!(
+        (&shown[0]["status"], &shown[0]["partial"]),
+        (&json!("interrupted"), &json!(left))
+    );
+    // Retry starts the answer again: the old answer so far goes as the new run starts.
+    streaming_claude(&a);
+    let child = a.start(&[RUN_ID, "--retry", "1"]);
+    // Once the record names the new whooper ask, the old answer so far is gone.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while read_json(&a.run.join("asks/1.json"))["pid"] != json!(child.id()) {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_ne!(a.asks_now()[0].get("partial"), Some(&json!(left)));
+    a.partials_until(1, &DELTAS.concat());
+    fs::write(a.w.fakes.join("go"), "").unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out).2);
+    let shown = a.shown_asks();
+    assert_eq!(
+        (
+            &shown[0]["status"],
+            &shown[0]["answer"],
+            shown[0].get("partial")
+        ),
+        (&json!("answered"), &json!(DELTAS.concat().trim()), None)
+    );
+}
+
+#[test]
+fn an_ask_that_fails_mid_answer_keeps_its_answer_so_far() {
+    let a = Ask::new();
+    a.w.fake(
+        "claude",
+        &format!(
+            "printf '%s\\n' '{}' '{}'\nexit 2",
+            json!({"type": "stream_event", "parent_tool_use_id": null,
+                   "event": {"type": "message_start", "message": {}}}),
+            json!({"type": "stream_event", "parent_tool_use_id": null,
+                   "event": {"type": "content_block_delta", "index": 0,
+                             "delta": {"type": "text_delta", "text": "It hides"}}})
+        ),
+    );
+    assert_eq!(a.ask(&[RUN_ID, QUESTION]).status.code(), Some(1));
+    let shown = a.shown_asks();
+    assert_eq!(
+        (&shown[0]["status"], &shown[0]["partial"]),
+        (&json!("failed"), &json!("It hides"))
+    );
+}
+
+#[test]
+fn show_asks_refuses_a_run_it_does_not_have() {
+    let a = Ask::new();
+    let out = a.w.run(&["show", "20310727T010246Z-99", "--asks"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        text(&out).2.contains("no run 20310727T010246Z-99"),
+        "{}",
+        text(&out).2
+    );
 }

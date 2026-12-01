@@ -230,6 +230,7 @@ files only, as whooper-status does. Prompting Time runs it as the manifest's `re
 
 ```sh
 bin/whooper show <run-id>   # one review in full, for its review screen
+bin/whooper show <run-id> --asks   # only its asks, as the page reads them while an answer streams in
 ```
 
 whooper-show prints the run's `run.json`, the PR's title and author, its outcome, `findings.json`,
@@ -544,6 +545,18 @@ not used again. An ask stopped by a signal, as when Prompting Time quits, or kil
 record `asking`; whooper show reports such a record as `interrupted` once its `pid` no longer names a
 live whooper ask, or a day after it started, whatever the process. An ask's prompt names only the
 earlier asks that have their answer, and a follow-up carries only those.
+
+A Claude ask streams its answer: the run prints partial messages (`--include-partial-messages`) to its
+transcript, and whooper ask copies the text of the run's newest message to `asks/<n>.partial.md`, at
+most every 200 ms, starting again at each new message, since a message that calls a tool is followed by
+another and the last message's text is the answer. The answer replaces that file; an ask that fails or
+is stopped keeps it, and a retry removes it as it starts. whooper show lists the file's text as
+`partial` on an ask without its answer, and `whooper show <run-id> --asks` prints only the run's asks,
+which takes milliseconds where the whole review takes about a second. The page reads only the asks when
+an open review's `asks/<n>.partial.md` changes, at once, even while you type in a box, and shows the
+answer so far above "Asking…", about every half second: whooper ask's 200 ms, then the 250 ms Prompting
+Time gathers changes for. A Devin ask writes its answer to a file at the end, so it shows "Asking…" until
+the answer comes, as before; Devin's CLI prints no stream it could read in print mode.
 
 `bin/whooper ask <run-id> --retry <n> [--json]` asks an interrupted or failed ask again in place: it
 rewrites `asks/<n>.json` as `asking`, with the same number, thread, question, quote, and finding,
@@ -880,8 +893,9 @@ and the walkthrough's decision bar count both, as "1 included · 2 left out". To
 select its text: the Ask panel quotes it with the comment's file and line. A question you leave
 keeps running, and coming back to the review shows it: the Ask panel opens on the conversation whose
 newest question has no answer, with "Asking…" (and "still working" once it has run 10 seconds) until
-the answer comes, or "Interrupted: the answer didn't finish." in red, or "Failed:" and why, with
-Retry, which asks the same question again in place. When the diff can't
+the answer comes, under the answer so far as a Claude ask writes it, or "Interrupted: the answer didn't
+finish." in red, or "Failed:" and why, under what the answer got to, with Retry, which asks the same
+question again in place. When the diff can't
 show the saved patch, or part of it, it says `Couldn't show the diff:` and why, such as which file's
 lines it could not read, above the patch as Whooper saved it, in place of a blank diff. When whooper-submit
 refuses the submit because the run is not safe to approve (exit 11) or the review @-mentions someone
