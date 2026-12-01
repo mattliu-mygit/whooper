@@ -632,3 +632,135 @@ fn a_review_stopped_by_a_failed_command_saves_a_fixed_reason() {
     );
     assert_eq!(read_json(&run.join("failure.json"))["id"], "unknown");
 }
+
+/// Writes the result a fake claude's review run prints, with findings that fit.
+fn review_result(w: &Whooper) -> String {
+    let result = json!({"type": "result", "subtype": "success", "total_cost_usd": 0, "duration_ms": 0,
+        "num_turns": 1, "structured_output": {"status": "reviewed", "skip_reason": "", "findings": [],
+        "approval": {"verdict": "approve_once_ci_passes", "reason": "Read the diff."}}});
+    fs::write(w.fakes.join("result.json"), result.to_string()).unwrap();
+    "cat \"${0%/*}/result.json\"".into()
+}
+
+#[test]
+fn whooper_restart_restarts_run_in_place_and_the_new_run_waits_for_the_round_and_its_review() {
+    let w = Whooper::new();
+    let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
+    let (agent, go) = (w.root().join("agent.pid"), w.root().join("go"));
+    // The review run waits until the test lets it end, then answers with findings.
+    fake_round(
+        &w,
+        &head_of(&item),
+        &format!(
+            "echo $$ > '{}'\nwhile [ ! -e '{}' ]; do sleep 0.1; done\n{}",
+            agent.display(),
+            go.display(),
+            review_result(&w)
+        ),
+    );
+    let refused = w.run(&["restart"]);
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("whooper run is not running"),
+        "{refused:?}"
+    );
+    let log = w.root().join("log");
+    let mut run = start(&w, &["run"], &log, &[]);
+    wait_for("the review run to start", || {
+        agent.exists() || run.try_wait().unwrap().is_some()
+    });
+    let round = pid_in(&w.state.join("round.lock/pid"));
+    let review = pid_in(&w.state.join("locks/sample-org-plain-repo-12/pid"));
+    w.ok(&["pause"]);
+    let said = w.ok(&["restart"]);
+    assert!(
+        said.contains(&format!("whooper run, process {}, restarted", run.id())),
+        "{said}"
+    );
+    let waiting = format!("waiting for the round in process {round}");
+    wait_for("the new run to wait for the round", || {
+        fs::read_to_string(&log).unwrap().contains(&waiting)
+    });
+    // Same process, and the round, the review, and its run go on; a restart in place keeps a pause.
+    assert!(run.try_wait().unwrap().is_none());
+    assert_eq!(pid_in(&w.state.join("run.lock/pid")), run.id() as i32);
+    for pid in [round, review, pid_in(&agent)] {
+        assert!(alive(pid), "{pid}: {}", fs::read_to_string(&log).unwrap());
+    }
+    assert!(w.state.join("paused").exists());
+    assert!(!w.state.join("restart").exists());
+    // The review ends and the round records it as reviewed, with the new run still waiting on its
+    // schedule.
+    fs::write(&go, "").unwrap();
+    wait_for("the round to end", || {
+        w.state.join("last-round.json").exists()
+    });
+    let last = read_json(&w.state.join("last-round.json"));
+    assert_eq!(
+        (&last["result"], &last["reviews"]),
+        (
+            &json!("done"),
+            &json!([{"pr": "sample-org/plain-repo#12", "outcome": "reviewed"}])
+        ),
+        "{}",
+        fs::read_to_string(&log).unwrap()
+    );
+    let record = w.state.join(format!(
+        "prs/sample-org-plain-repo-12/{}.first_review.json",
+        head_of(&item)
+    ));
+    assert_eq!(read_json(&record)["status"], "done");
+    assert!(ends_within(round, 5));
+    assert!(run.try_wait().unwrap().is_none());
+}
+
+#[test]
+fn a_stop_after_a_restart_in_place_still_stops_the_round_and_its_review_before_the_sigkill() {
+    let w = Whooper::new();
+    let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
+    let agent = w.root().join("agent.pid");
+    fake_round(
+        &w,
+        &head_of(&item),
+        &format!("echo $$ > '{}'\nexec sleep 600", agent.display()),
+    );
+    let log = w.root().join("log");
+    let mut run = start(&w, &["run"], &log, &[]);
+    wait_for("the review run to start", || {
+        agent.exists() || run.try_wait().unwrap().is_some()
+    });
+    let started = [
+        pid_in(&w.state.join("round.lock/pid")),
+        pid_in(&w.state.join("locks/sample-org-plain-repo-12/pid")),
+        pid_in(&agent),
+    ];
+    w.ok(&["restart"]);
+    let waiting = format!("waiting for the round in process {}", started[0]);
+    wait_for("the new run to wait for the round", || {
+        fs::read_to_string(&log).unwrap().contains(&waiting)
+    });
+    // Prompting Time's Stop: a TERM to whooper run's group, and a SIGKILL 5 seconds later.
+    unsafe { libc::killpg(run.id() as i32, libc::SIGTERM) };
+    let exited = ends(&mut run, 5);
+    let left: Vec<i32> = started
+        .iter()
+        .copied()
+        .filter(|&p| !ends_within(p, 3))
+        .collect();
+    kill_groups(&started);
+    assert_eq!(
+        (exited, left),
+        (Some(130), vec![]),
+        "{}",
+        fs::read_to_string(&log).unwrap()
+    );
+    let last = read_json(&w.state.join("last-round.json"));
+    assert_eq!(
+        (&last["result"], &last["reviews"]),
+        (
+            &json!("interrupted"),
+            &json!([{"pr": "sample-org/plain-repo#12", "outcome": "interrupted"}])
+        )
+    );
+    assert!(!w.state.join("run.lock").exists());
+}

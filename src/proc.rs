@@ -25,6 +25,26 @@ pub fn catch_signals() {
     for signal in SIGNALS {
         let _ = signal_hook::flag::register(signal, flag.clone());
     }
+    // whooper run blocks them across its exec when it restarts in place (block_signals), so a stop that
+    // comes meanwhile waits for this handler instead of ending the program by default.
+    signal_mask(libc::SIG_UNBLOCK);
+}
+
+/// Blocks INT, TERM, and HUP until the next catch_signals, as whooper run does across the exec that
+/// restarts it in place.
+pub fn block_signals() {
+    signal_mask(libc::SIG_BLOCK);
+}
+
+fn signal_mask(how: i32) {
+    unsafe {
+        let mut set: libc::sigset_t = std::mem::zeroed();
+        libc::sigemptyset(&mut set);
+        for signal in SIGNALS {
+            libc::sigaddset(&mut set, signal);
+        }
+        libc::pthread_sigmask(how, &set, std::ptr::null_mut());
+    }
 }
 
 /// Whether a signal asked this command to stop.
@@ -87,16 +107,51 @@ pub fn code(status: ExitStatus) -> i32 {
 /// Whether child has ended, without reaping it, so its process group ID stays reserved until
 /// stop_tree has stopped what is left of the group.
 fn ended(child: &Child) -> bool {
+    look(child.id() as i32).is_none_or(|running| !running)
+}
+
+/// Whether this process's child pid still runs, without reaping it, or None when pid is no child of
+/// this process's.
+fn look(pid: i32) -> Option<bool> {
     let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
     let r = unsafe {
         libc::waitid(
             libc::P_PID,
-            child.id(),
+            pid as libc::id_t,
             &mut info,
             libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
         )
     };
-    r != 0 || unsafe { info.si_pid() } != 0
+    (r == 0).then(|| unsafe { info.si_pid() } == 0)
+}
+
+/// Whether pid is a child of this process's, running or ended and not yet reaped, as a round whooper
+/// run started stays across the exec that restarts whooper run in place.
+pub fn is_child(pid: i32) -> bool {
+    look(pid).is_some()
+}
+
+/// wait_ticking for this process's child pid, which it knows by process ID only, as whooper run knows
+/// the round it started before it restarted in place.
+pub fn wait_pid_ticking(pid: i32, tick: &mut dyn FnMut()) -> Ended {
+    let stopped = loop {
+        if look(pid).is_none_or(|running| !running) {
+            break false;
+        }
+        tick();
+        if stopping() {
+            break true;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    stop_tree(pid);
+    let mut status = 0;
+    let reaped = unsafe { libc::waitpid(pid, &mut status, 0) } == pid;
+    match (stopped, reaped) {
+        (true, _) => Ended::Stopped,
+        (false, true) => Ended::Exited(code(ExitStatus::from_raw(status))),
+        (false, false) => Ended::Exited(1),
+    }
 }
 
 /// Waits for child until it exits, passes limit, or a signal asks this command to stop (unless
