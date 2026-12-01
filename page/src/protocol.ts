@@ -61,12 +61,16 @@
 //                              bin/whooper-submit, after Prompting Time's confirmation
 //   skip <run-id> [--undo], remove <run-id> [--undo], retry <run-id>
 //                              bin/whooper-skip, bin/whooper-remove, bin/whooper-rerun (retry is
-//                              Rerun's action, under its name from before the rename); for several
+//                              Rerun's action, under its name from before the rename), which queue a
+//                              review and ask whooper run to start it now, and print how it starts:
+//                              "started …", or "queued …; it starts when a review finishes (2 ahead)",
+//                              "…; Whooper is paused, …", and the like; for several
 //                              reviews, --item <run-id> for each instead of the run ID, which prints
 //                              a BatchResults
 //   request <text> [--queue [--pick <owner/repo#n>]...]
 //                              bin/whooper request: the PRs the text names and the rest of their
 //                              stacks, a RequestResult; with --queue, queues reviews of the picked ones
+//                              and asks whooper run to start them now
 //   round                      bin/whooper-round: reviews the waiting PRs again now
 //   sync                       bin/whooper sync: reads each listed review's PR on GitHub and skips the
 //                              reviews of merged ones; prints a SyncResult
@@ -143,6 +147,14 @@ export interface WhooperStatus {
     rerun_queued_at?: string | null;
     /** Whether the round that runs now runs that queued review, rather than the next round. */
     rerun_runs_now?: boolean;
+    /** How that queued review starts: starting, within moments; waits in the running round's queue
+     * for a review to finish, behind rerun_ahead others; paused; or stopped while whooper run isn't
+     * running. Null without a queued review; an older Whooper leaves them out. */
+    rerun_start?: UserStart | null;
+    rerun_ahead?: number | null;
+    /** How its row words that, such as "Rerun starting…" or "Rerun queued · starts when a review
+     * finishes (2 ahead)"; null without a queued review. An older Whooper leaves it out. */
+    rerun_words?: string | null;
     /** Whether whooper request queued that review, which its item's line says with its place in the
      * stack. An older Whooper leaves it out. */
     rerun_requested?: boolean;
@@ -224,6 +236,9 @@ export interface ReviewList {
   requests?: QueuedRequest[];
 }
 
+/** How a review the user queued starts (see rerun_start). */
+export type UserStart = "starting" | "waits" | "paused" | "stopped";
+
 /** One review whooper request queued for a PR with no review in the lists: never reviewed, or its
  * newest review removed. */
 export interface QueuedRequest {
@@ -241,6 +256,11 @@ export interface QueuedRequest {
   queued_at: string | null;
   /** Whether the round that runs now runs it, rather than the next round. */
   runs_now: boolean;
+  /** How it starts, as rerun_start, and how its row words that, "Review starting…". An older Whooper
+   * leaves them out. */
+  start?: UserStart;
+  ahead?: number;
+  words?: string;
   /** Where the PR sits in a stack among the PRs the Reviews list shows, or null. */
   stack: ListStack | null;
   /** Its place in the stack the request read, such as "2 of 4 in stack", or null outside a stack. */
@@ -273,6 +293,11 @@ export interface RequestedPr {
   notes: string[];
   /** With --queue, whether it queued this PR; else null. */
   queued: boolean | null;
+  /** With --queue, for a PR it queued, how its review starts, which whooper request asks whooper run
+   * to do now: started; waits in the running round's queue behind `ahead` others; paused; stopped
+   * while whooper run isn't running; or pending, neither yet. An older Whooper leaves them out. */
+  start?: "started" | "waits" | "paused" | "stopped" | "pending";
+  ahead?: number | null;
 }
 
 /** What `bin/whooper request` prints: the PRs in stack order, whether the text's references or the
@@ -284,6 +309,8 @@ export interface RequestResult {
   prs: RequestedPr[];
   notes: string[];
   queued?: number;
+  /** With --queue, how many of the queued reviews started at once. An older Whooper leaves it out. */
+  started?: number;
 }
 
 /** What `bin/whooper sync` prints and saves in sync/last.json; its README section describes each field. */

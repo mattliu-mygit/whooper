@@ -21,6 +21,12 @@
 //! process ID, so Prompting Time sees no stop, and the round it runs goes on with its reviews while the
 //! new program waits for it, as it waits for a round it starts, a stop included.
 //!
+//! Reviews the user asks for start now (start_now): whooper rerun and whooper request --queue write
+//! <state>/run-now, and whooper run, which looks every 200 ms, starts whooper round --user, a round of
+//! those reviews alone with no poll, whatever the hours, while no round runs and Whooper is not paused;
+//! a round that runs adds them to its queue instead, ahead of the reviews that wait, and starts each in
+//! its next free slot (add_user_work).
+//!
 //! Each round, before its sync, and whooper run, as it starts, remove what reviews that no longer run
 //! left: their checkouts, tmp/ folders, refs, and the clones' stale worktree entries (src/clean.rs).
 //! After the reviews, a round trims the reviews' Go build cache once it holds more than [review]
@@ -194,8 +200,184 @@ fn trim_go_cache(whooper: &Whooper) {
     }
 }
 
-/// whooper round.
-pub fn round() -> Result<()> {
+/// The file whooper rerun and whooper request --queue write in the state folder once they queued
+/// reviews, to ask whooper run to start them now (start_now).
+pub const RUN_NOW: &str = "run-now";
+
+/// Whether the user queued reviews that wait to start now: RUN_NOW is there and Whooper is not paused.
+/// While Whooper is paused, RUN_NOW stays, so whooper resume starts them.
+fn user_queued(state: &Path) -> bool {
+    state.join(RUN_NOW).exists() && !state.join("paused").exists()
+}
+
+/// The PR of a work item, as owner/repo#123.
+fn pr_of(item: &Object) -> String {
+    format!("{}#{}", str_of(item, "repo").unwrap_or(""), item["pr"])
+}
+
+/// Whether the user asked for item's review (crate::select::asked_by_user).
+fn asked(state: &Path, item: &Object) -> bool {
+    let record = read_object(&work::record_path(state, item));
+    crate::select::asked_by_user(item, record.as_ref().and_then(|r| str_of(r, "status")))
+}
+
+/// Adds to the round's queue, whose items from next on wait to start, the reviews the user queued
+/// since the round last looked, when user_queued says so: it takes RUN_NOW, then reads them
+/// (crate::select::select_user), so a review queued after it took RUN_NOW asks again. Each goes after
+/// the waiting reviews the user asked for and before the rest, as select orders them. A PR whose review
+/// runs is left out; a PR the queue already holds keeps its place when the user asked for it, with the
+/// item the user queued now, and otherwise moves up. Returns how many it added or moved.
+fn add_user_work(
+    whooper: &Whooper,
+    queue: &mut Vec<Object>,
+    next: usize,
+    running: &BTreeMap<usize, String>,
+) -> usize {
+    let state = &whooper.state;
+    if !user_queued(state) || fs::remove_file(state.join(RUN_NOW)).is_err() {
+        return 0;
+    }
+    let found = match crate::select::select_user(state, config::table(&whooper.values, "repos")) {
+        Ok(found) => found,
+        Err(e) => {
+            println!(
+                "=== {} could not read the reviews you queued: {}",
+                local_clock(),
+                e.message
+            );
+            return 0;
+        }
+    };
+    let mut added = 0;
+    for item in found {
+        let pr = pr_of(&item);
+        if running.values().any(|p| *p == pr) {
+            continue;
+        }
+        if let Some(at) = (next..queue.len()).find(|&i| pr_of(&queue[i]) == pr) {
+            if asked(state, &queue[at]) {
+                queue[at] = item;
+                continue;
+            }
+            queue.remove(at);
+        }
+        let at = (next..queue.len())
+            .find(|&i| !asked(state, &queue[i]))
+            .unwrap_or(queue.len());
+        println!(
+            "--- {pr} {}: you queued it, so it starts next",
+            str_of(&item, "kind").unwrap_or("")
+        );
+        queue.insert(at, item);
+        added += 1;
+    }
+    added
+}
+
+/// Writes the round's queue to items/selected.jsonl, which whooper status reads for the PRs the round
+/// reviews.
+fn write_selected(items: &Path, queue: &[Object]) -> Result<()> {
+    let text: String = queue
+        .iter()
+        .map(|i| serde_json::to_string(i).unwrap() + "\n")
+        .collect();
+    fsx::write_file(&items.join("selected.jsonl"), &text, false)?;
+    Ok(())
+}
+
+/// Notes in round.json the reviews that run and the PRs that wait to start, in the order they start,
+/// which whooper status and start_now read.
+fn note(record: &mut Object, queue: &[Object], next: usize, running: &BTreeMap<usize, String>) {
+    record.insert(
+        "reviewing".into(),
+        json!(running.values().collect::<Vec<_>>()),
+    );
+    record.insert(
+        "queued".into(),
+        json!(
+            queue[next.min(queue.len())..]
+                .iter()
+                .map(pr_of)
+                .collect::<Vec<_>>()
+        ),
+    );
+}
+
+/// How a review the user just queued starts, as start_now finds it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Start {
+    /// It started.
+    Started,
+    /// It waits in the running round's queue for a review to finish, behind this many.
+    Waits(usize),
+    /// Whooper is paused; whooper resume starts it.
+    Paused,
+    /// whooper run is not running; it starts once whooper run does.
+    NotRunning,
+    /// Neither started nor in a queue yet, as while a round polls.
+    Pending,
+}
+
+/// How long start_now waits for the reviews to start or wait in a round's queue.
+const START_WAIT: Duration = Duration::from_secs(3);
+
+/// Asks whooper run to start the reviews of items, which the user just queued, now, and says how each
+/// starts. It writes RUN_NOW, which whooper run takes within 200 ms to start a round of the user's
+/// reviews alone while no round runs, and which the round that runs takes to add them to its queue
+/// (add_user_work). It waits up to START_WAIT for each review to start, as its record leaving retry or
+/// round.json listing it as reviewing shows, or to wait in the round's queue. Whatever the [schedule]
+/// hours, but not while Whooper is paused.
+pub fn start_now(state: &Path, items: &[Object]) -> Vec<Start> {
+    let _ = fsx::write_file(
+        &state.join(RUN_NOW),
+        &format!("{}\n", jiff::Timestamp::now().as_second()),
+        false,
+    );
+    if state.join("paused").exists() {
+        return vec![Start::Paused; items.len()];
+    }
+    if lock::holder(&state.join("run.lock"), "whooper-run").is_none() {
+        return vec![Start::NotRunning; items.len()];
+    }
+    let deadline = std::time::Instant::now() + START_WAIT;
+    loop {
+        let round_lock = state.join("round.lock");
+        let round = lock::pid_in(&round_lock)
+            .and_then(|_| fsx::read_json(&round_lock.join("round.json")))
+            .unwrap_or(Value::Null);
+        let listed = |key: &str, pr: &str| {
+            round[key]
+                .as_array()
+                .and_then(|prs| prs.iter().position(|p| p == pr))
+        };
+        let starts: Vec<Start> = items
+            .iter()
+            .map(|item| {
+                let pr = pr_of(item);
+                let status = read_object(&work::record_path(state, item))
+                    .and_then(|r| str_of(&r, "status").map(String::from));
+                if status.as_deref() != Some("retry") || listed("reviewing", &pr).is_some() {
+                    Start::Started
+                } else if let Some(ahead) = listed("queued", &pr) {
+                    Start::Waits(ahead)
+                } else {
+                    Start::Pending
+                }
+            })
+            .collect();
+        if !starts.contains(&Start::Pending) || std::time::Instant::now() > deadline {
+            return starts;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// whooper round, and with user, whooper round --user: a round of the reviews the user queued alone
+/// (crate::select::select_user), which whooper run starts once the user queues one, whatever the
+/// [schedule] hours. It skips the cleanup, the sync, and the poll, so the reviews start at once; it
+/// leaves last-round.json to the scheduled rounds, and adds itself to the history only when it
+/// reviewed something.
+pub fn round(user: bool) -> Result<()> {
     let whooper = Whooper::load()?;
     let state = whooper.state.clone();
     let items = state.join("items");
@@ -207,7 +389,7 @@ pub fn round() -> Result<()> {
     match lock::take(&state, &lock_dir, "whooper-round", |l| {
         save(
             &l.join("round.json"),
-            &json!({"started_at": started, "selected": null, "reviewing": [], "reviews": []}),
+            &json!({"started_at": started, "selected": null, "reviewing": [], "queued": [], "reviews": [], "user": user}),
         )
         .map_err(|e| std::io::Error::other(e.message))
     })? {
@@ -221,53 +403,56 @@ pub fn round() -> Result<()> {
     let mut result = "interrupted";
     let mut reason: Option<String> = None;
     let outcome = (|| -> Result<()> {
-        sweep(&state)?;
-        // Each round starts with a sync, so select sees merged PRs' reviews skipped. A sync that fails
-        // only logs: the round goes on without it.
-        match config::read_sync(&whooper.values).and_then(|s| sync::sync(&state, &s)) {
-            Ok(saved) => println!("=== {} {}", local_clock(), sync::log_line(&saved)),
-            Err(e) if e.code == 130 || proc::stopping() => return Err(proc::stopped()),
-            Err(e) => println!("=== {} sync failed: {}", local_clock(), e.message),
-        }
-        println!("=== {} poll", local_clock());
-        let steps: [(&str, &str); 3] = [
-            ("The GitHub fetch", "fetch"),
-            ("The Slack poll", "poll"),
-            ("Selecting the work", "select"),
-        ];
         let mut selected_items = vec![];
-        for (step, command) in steps {
-            let ok = if command == "select" {
-                match crate::select::select(&state, config::table(&whooper.values, "repos")) {
-                    Ok(work) => {
-                        selected_items = work;
-                        let text: String = selected_items
-                            .iter()
-                            .map(|i| serde_json::to_string(i).unwrap() + "\n")
-                            .collect();
-                        fsx::write_file(&items.join("selected.jsonl"), &text, false)?;
-                        true
-                    }
-                    Err(e) => {
-                        if !e.message.is_empty() {
-                            eprintln!("{}", e.message);
+        if user {
+            println!("=== {} the reviews you queued", local_clock());
+            selected_items =
+                crate::select::select_user(&state, config::table(&whooper.values, "repos"))?;
+            write_selected(&items, &selected_items)?;
+        } else {
+            sweep(&state)?;
+            // Each round starts with a sync, so select sees merged PRs' reviews skipped. A sync that fails
+            // only logs: the round goes on without it.
+            match config::read_sync(&whooper.values).and_then(|s| sync::sync(&state, &s)) {
+                Ok(saved) => println!("=== {} {}", local_clock(), sync::log_line(&saved)),
+                Err(e) if e.code == 130 || proc::stopping() => return Err(proc::stopped()),
+                Err(e) => println!("=== {} sync failed: {}", local_clock(), e.message),
+            }
+            println!("=== {} poll", local_clock());
+            let steps: [(&str, &str); 3] = [
+                ("The GitHub fetch", "fetch"),
+                ("The Slack poll", "poll"),
+                ("Selecting the work", "select"),
+            ];
+            for (step, command) in steps {
+                let ok = if command == "select" {
+                    match crate::select::select(&state, config::table(&whooper.values, "repos")) {
+                        Ok(work) => {
+                            selected_items = work;
+                            write_selected(&items, &selected_items)?;
+                            true
                         }
-                        false
+                        Err(e) => {
+                            if !e.message.is_empty() {
+                                eprintln!("{}", e.message);
+                            }
+                            false
+                        }
                     }
+                } else {
+                    match child(&[command], Stdio::inherit())? {
+                        Ended::Exited(0) => true,
+                        Ended::Exited(_) => false,
+                        _ => return Err(proc::stopped()),
+                    }
+                };
+                proc::check()?;
+                if !ok {
+                    println!("a poll step failed; trying again next round");
+                    result = "poll_failed";
+                    reason = Some(format!("{step} failed"));
+                    return Err(fsx::Exit::new(1, ""));
                 }
-            } else {
-                match child(&[command], Stdio::inherit())? {
-                    Ended::Exited(0) => true,
-                    Ended::Exited(_) => false,
-                    _ => return Err(proc::stopped()),
-                }
-            };
-            proc::check()?;
-            if !ok {
-                println!("a poll step failed; trying again next round");
-                result = "poll_failed";
-                reason = Some(format!("{step} failed"));
-                return Err(fsx::Exit::new(1, ""));
             }
         }
         println!("selected: {} item(s)", selected_items.len());
@@ -287,6 +472,16 @@ pub fn round() -> Result<()> {
         // The item whose start the round said it holds back, so it says so once.
         let mut held: Option<usize> = None;
         loop {
+            // The reviews the user queued since the round started go ahead of the rest that wait.
+            // round.json lists them once they started or wait for a slot, below, so start_now never
+            // reads one as waiting that starts at once.
+            let added = !proc::stopping()
+                && add_user_work(&whooper, &mut selected_items, next, &running) > 0;
+            if added {
+                held = None;
+                write_selected(&items, &selected_items)?;
+                record.insert("selected".into(), json!(selected_items.len()));
+            }
             // Reviews start in the order select chose them, while fewer than parallel_for run. Once one
             // stopped at a cause that stops every review, the rest wait; those running go on.
             while next < selected_items.len() && !proc::stopping() {
@@ -324,6 +519,7 @@ pub fn round() -> Result<()> {
                     let cause = json!({"id": cause["id"], "summary": cause["summary"], "scope": cause["scope"]});
                     work::wait_review(&state, item, &cause, &whooper.agent("review"))?;
                     push(&mut record, &pr, "waiting");
+                    note(&mut record, &selected_items, next, &running);
                     save(&record_path, &Value::Object(record.clone()))?;
                     waited += 1;
                     continue;
@@ -331,17 +527,23 @@ pub fn round() -> Result<()> {
                 println!("--- review {pr} {kind}");
                 start_review(&file, index, done.clone())?;
                 running.insert(index, pr);
-                record.insert(
-                    "reviewing".into(),
-                    json!(running.values().collect::<Vec<_>>()),
-                );
+                note(&mut record, &selected_items, next, &running);
+                save(&record_path, &Value::Object(record.clone()))?;
+            }
+            if added {
+                note(&mut record, &selected_items, next, &running);
                 save(&record_path, &Value::Object(record.clone()))?;
             }
             if running.is_empty() {
                 break;
             }
-            // Each review's thread sends once its review ended, or once a stop ended it.
-            let Ok(ended) = finished.recv() else { break };
+            // Each review's thread sends once its review ended, or once a stop ended it. Meanwhile the
+            // round looks every 200 ms whether the user queued reviews, which may start in a free slot.
+            let ended = match finished.recv_timeout(Duration::from_millis(200)) {
+                Ok(ended) => ended,
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            };
             let pr = running.remove(&ended.index).unwrap_or_default();
             // The review's error output, which went to a file so that reviews running at once do not
             // mix their lines, comes out whole, each line marked with its PR.
@@ -408,10 +610,7 @@ pub fn round() -> Result<()> {
                 continue;
             }
             push(&mut record, &pr, outcome);
-            record.insert(
-                "reviewing".into(),
-                json!(running.values().collect::<Vec<_>>()),
-            );
+            note(&mut record, &selected_items, next, &running);
             save(&record_path, &Value::Object(record.clone()))?;
         }
         proc::check()?;
@@ -452,12 +651,18 @@ pub fn round() -> Result<()> {
         let selected = record.get("selected").cloned().unwrap_or(Value::Null);
         let last = json!({"started_at": record.get("started_at").cloned().unwrap_or(json!(started)),
                           "ended_at": ended, "result": result, "selected": selected, "reviews": reviews});
-        save(&state.join("last-round.json"), &last)?;
-        status::add_round(
-            &state,
-            &json!({"started_at": last["started_at"], "ended_at": ended, "result": result,
-                    "selected": if selected.is_null() { json!(0) } else { selected }, "reason": reason}),
-        )?;
+        if !user {
+            save(&state.join("last-round.json"), &last)?;
+        }
+        let reviewed = selected.as_u64().unwrap_or(0) > 0;
+        if !user || reviewed {
+            let reason = reason.or_else(|| user.then(|| "reviews you queued".to_string()));
+            status::add_round(
+                &state,
+                &json!({"started_at": last["started_at"], "ended_at": ended, "result": result,
+                        "selected": if selected.is_null() { json!(0) } else { selected }, "reason": reason}),
+            )?;
+        }
         let _ = fs::remove_dir_all(&lock_dir);
     }
     match outcome {
@@ -572,6 +777,28 @@ pub fn restart(state: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Whether whooper run starts a round of the reviews the user queued: user_queued says they wait, and
+/// no round runs, which would add them to its queue itself (add_user_work). A live process in
+/// round.lock counts as a round without a ps call, since this looks every 200 ms.
+fn user_round_due(state: &Path) -> bool {
+    user_queued(state)
+        && lock::pid_in(&state.join("round.lock"))
+            .is_none_or(|pid| unsafe { libc::kill(pid as i32, 0) } != 0)
+}
+
+/// Whether the recheck list holds an item the user queued that no review started since: its record
+/// says retry (crate::select::select_user).
+fn user_work_waits(state: &Path) -> bool {
+    fsx::entries(&state.join("rechecks"))
+        .iter()
+        .filter(|p| p.extension().is_some_and(|e| e == "json"))
+        .filter_map(|p| read_object(p))
+        .any(|item| {
+            read_object(&work::record_path(state, &item))
+                .is_some_and(|r| str_of(&r, "status") == Some("retry"))
+        })
+}
+
 /// whooper run.
 pub fn run() -> Result<()> {
     let whooper = Whooper::load()?;
@@ -589,6 +816,11 @@ pub fn run() -> Result<()> {
         ),
     };
     let _ = fs::remove_file(state.join(RESTART));
+    // Reviews the user queued while no whooper run ran, or with a Whooper that left them for the next
+    // round, start now.
+    if user_work_waits(&state) {
+        let _ = fsx::write_file(&state.join(RUN_NOW), "", false);
+    }
     // A pause does not survive a restart: Prompting Time starts whooper run each time it opens. A
     // restart in place, as after an update, keeps it.
     if !restarted {
@@ -658,11 +890,34 @@ pub fn run() -> Result<()> {
             fsx::write_file(&state.join("next-round"), &format!("{next}\n"), false)?;
             // Sleep counts only time the computer is awake, so short naps, each followed by a look at
             // the clock, start a round that came due during sleep within moments of waking.
+            let mut user = false;
             while jiff::Timestamp::now().as_second() < next {
                 proc::check()?;
                 syncs.tick();
                 restart_if_asked(&state);
+                if user_round_due(&state) {
+                    user = true;
+                    break;
+                }
                 std::thread::sleep(Duration::from_millis(200));
+            }
+            // The user queued reviews: a round of those alone starts now, whatever the hours, and the
+            // scheduled round keeps its time, or starts once this round ends when that time passed.
+            if user {
+                let _ = fs::remove_file(state.join(RUN_NOW));
+                println!("=== {} starting the reviews you queued", local_clock());
+                let mut command = Command::new(crate::fsx::me()?);
+                command.args(["round", "--user"]).stdin(Stdio::null());
+                let mut round = proc::spawn(&mut command)?;
+                let mut tick = || {
+                    syncs.tick();
+                    restart_if_asked(&state);
+                };
+                if proc::wait_ticking(&mut round, None, false, &mut tick) == Ended::Stopped {
+                    return Err(proc::stopped());
+                }
+                proc::check()?;
+                continue;
             }
             let _ = fs::remove_file(state.join("next-round"));
             if state.join("paused").exists() {

@@ -796,11 +796,32 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// How the review the user queued for repo's PR pr starts (crate::round::start_now): waits, with
+    /// ahead, how many PRs come before it in the queue of the round that runs; paused while Whooper is
+    /// paused; stopped while whooper run is not running; else starting, since whooper run, or the round
+    /// it runs, starts it within moments.
+    fn user_start(&self, repo: &str, pr: i64) -> (&'static str, usize) {
+        let name = format!("{repo}#{pr}");
+        let queued = self
+            .round
+            .as_ref()
+            .and_then(|r| r["queued"].as_array())
+            .and_then(|prs| prs.iter().position(|p| *p == name));
+        match queued {
+            Some(ahead) => ("waits", ahead),
+            None if self.state.join("paused").exists() => ("paused", 0),
+            None if self.looping.is_none() => ("stopped", 0),
+            None => ("starting", 0),
+        }
+    }
+
     /// The reviews whooper request queued whose PR's lists show no review to carry them: a PR Whooper
     /// never reviewed, or whose newest review the user removed. Each is the recheck list's item while
     /// its record still says retry, which a review's start replaces, as {repo, pr, title, author,
-    /// additions, deletions, changed_files, url, head_sha, queued_at, runs_now, stack, stack_words}, the
-    /// PR's size as GitHub gave it when whooper request read it, None for a request queued before.
+    /// additions, deletions, changed_files, url, head_sha, queued_at, runs_now, start, ahead, words,
+    /// stack, stack_words}, the PR's size as GitHub gave it when whooper request read it, None for a
+    /// request queued before; start and ahead say how it starts (user_start), and words say so as its
+    /// row does, "Review starting…".
     fn requests(&self) -> Vec<Value> {
         let mut out = vec![];
         for path in fsx::entries(&self.state.join("rechecks"))
@@ -823,6 +844,7 @@ impl<'a> Reader<'a> {
             {
                 continue;
             }
+            let (start, ahead) = self.user_start(repo, pr);
             let me = item["stack"]["prs"]
                 .as_array()
                 .into_iter()
@@ -842,6 +864,9 @@ impl<'a> Reader<'a> {
                 "head_sha": item["head_sha"],
                 "queued_at": written_at(&path).map(|at| local_time(at as i64)),
                 "runs_now": self.runs_now(repo, pr),
+                "start": start,
+                "ahead": ahead,
+                "words": start_words("Review", start, ahead),
                 "stack_words": crate::request::stack_words(&item),
             }));
         }
@@ -935,6 +960,10 @@ impl<'a> Reader<'a> {
             .filter(|_| !superseded)
             .and_then(|r| self.rerun_queued(run, r, outcome));
         let runs_now = rerun_at.is_some() && repo.as_ref().is_some_and(|r| self.runs_now(r, pr));
+        let start = repo
+            .as_ref()
+            .filter(|_| rerun_at.is_some())
+            .map(|r| self.user_start(r, pr));
         // The recheck list's item of a queued rerun: whether whooper request queued it, and where the PR
         // sits in its stack, and whether Review anyway asked for a full review.
         let request = repo.as_ref().filter(|_| rerun_at.is_some()).and_then(|r| {
@@ -997,6 +1026,18 @@ impl<'a> Reader<'a> {
             "rerun_runs_now": runs_now,
             "rerun_requested": request.as_ref().is_some_and(|l| str_of(l, "source") == Some("request")),
             "rerun_forced": request.as_ref().is_some_and(|l| l.get("force_full") == Some(&json!(true))),
+            "rerun_start": start.map(|(s, _)| s),
+            "rerun_ahead": start.map(|(_, a)| a),
+            "rerun_words": start.map(|(s, ahead)| {
+                let word = if request.as_ref().is_some_and(|l| str_of(l, "source") == Some("request")) {
+                    "Review"
+                } else if request.as_ref().is_some_and(|l| l.get("force_full") == Some(&json!(true))) {
+                    "Full review"
+                } else {
+                    "Rerun"
+                };
+                start_words(word, s, ahead)
+            }),
             "stack_words": request
                 .as_ref()
                 .filter(|l| str_of(l, "source") == Some("request"))
@@ -1220,6 +1261,21 @@ pub fn short_time(iso: &str, now: &Zoned) -> String {
     }
 }
 
+/// How a row words a review the user queued, from how it starts (Reader::user_start): "Rerun
+/// starting…", "Rerun queued · starts when a review finishes (2 ahead)", "Rerun queued · Whooper is
+/// paused", or "Rerun queued · Whooper isn't running", with word in place of Rerun.
+pub fn start_words(word: &str, start: &str, ahead: usize) -> String {
+    match start {
+        "waits" if ahead > 0 => {
+            format!("{word} queued · starts when a review finishes ({ahead} ahead)")
+        }
+        "waits" => format!("{word} queued · starts when a review finishes"),
+        "paused" => format!("{word} queued · Whooper is paused"),
+        "stopped" => format!("{word} queued · Whooper isn't running"),
+        _ => format!("{word} starting…"),
+    }
+}
+
 /// Whether whooper-rerun queued another review of the review's PR that has not started.
 fn rerun_queued(review: &Object) -> bool {
     review
@@ -1315,20 +1371,23 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
     // A queued rerun's line replaces what the run it reruns says, such as why it failed, which
     // whooper-show still gives as the previous attempt.
     let rerun = group == "reviewing" && rerun_queued(review);
-    let runs_now = review.get("rerun_runs_now") == Some(&json!(true));
+    // A queued review that starts within moments shows as running.
+    let runs_now = review.get("rerun_start") == Some(&json!("starting"))
+        || review.get("rerun_start").is_none_or(Value::is_null)
+            && review.get("rerun_runs_now") == Some(&json!(true));
     let standing = if rerun {
-        // A review whooper request queued says Queued, and where it sits in its stack.
-        let (word, stack) = if review.get("rerun_requested") == Some(&json!(true)) {
-            ("Queued", review.get("stack_words").and_then(Value::as_str))
-        } else if review.get("rerun_forced") == Some(&json!(true)) {
-            ("Full review queued", None)
-        } else {
-            ("Rerun queued", None)
-        };
-        let when = if runs_now { "runs now" } else { "next round" };
+        // How the queued review starts, and for one whooper request queued, where it sits in its stack.
+        let stack = review
+            .get("stack_words")
+            .and_then(Value::as_str)
+            .filter(|_| review.get("rerun_requested") == Some(&json!(true)));
+        let words = review
+            .get("rerun_words")
+            .and_then(Value::as_str)
+            .unwrap_or("Rerun starting…");
         match stack {
-            Some(stack) => format!("{word} · {when} · {stack}"),
-            None => format!("{word} · {when}"),
+            Some(stack) => format!("{words} · {stack}"),
+            None => words.to_string(),
         }
     } else if let Some(submitted) = review["submitted"].as_object() {
         let verb = if submitted["event"] == "APPROVE" {
@@ -2240,28 +2299,53 @@ mod tests {
         let queued_at = "2031-07-30T14:58:00-07:00";
         let failed = json!({"outcome": "failed", "verdict": null, "author": "alice",
                             "cause": cause("setup_failed"), "rerun_queued_at": queued_at});
+        let starts = |start: &str, ahead: usize| {
+            json!({"rerun_start": start, "rerun_ahead": ahead,
+                   "rerun_words": start_words("Rerun", start, ahead)})
+        };
         for (fields, group, dot, detail) in [
             (
-                with_fields(failed.clone(), json!({"rerun_runs_now": false})),
-                "reviewing",
-                "idle",
-                "example-repo#12 · @alice · Rerun queued · next round",
-            ),
-            (
-                with_fields(failed.clone(), json!({"rerun_runs_now": true})),
+                with_fields(failed.clone(), starts("starting", 0)),
                 "reviewing",
                 "running",
-                "example-repo#12 · @alice · Rerun queued · runs now",
+                "example-repo#12 · @alice · Rerun starting…",
+            ),
+            (
+                with_fields(failed.clone(), starts("waits", 2)),
+                "reviewing",
+                "idle",
+                "example-repo#12 · @alice · Rerun queued · starts when a review finishes (2 ahead)",
+            ),
+            (
+                with_fields(failed.clone(), starts("waits", 0)),
+                "reviewing",
+                "idle",
+                "example-repo#12 · @alice · Rerun queued · starts when a review finishes",
+            ),
+            (
+                with_fields(failed.clone(), starts("paused", 0)),
+                "reviewing",
+                "idle",
+                "example-repo#12 · @alice · Rerun queued · Whooper is paused",
+            ),
+            (
+                with_fields(failed.clone(), starts("stopped", 0)),
+                "reviewing",
+                "idle",
+                "example-repo#12 · @alice · Rerun queued · Whooper isn't running",
             ),
             // The commits since the review need no word, since the rerun reviews them.
             (
                 with_fields(
                     failed.clone(),
-                    json!({"pr_state": "open", "pr_head_sha": "h2", "new_commits": 2}),
+                    with_fields(
+                        starts("paused", 0),
+                        json!({"pr_state": "open", "pr_head_sha": "h2", "new_commits": 2}),
+                    ),
                 ),
                 "reviewing",
                 "idle",
-                "example-repo#12 · @alice · Rerun queued · next round",
+                "example-repo#12 · @alice · Rerun queued · Whooper is paused",
             ),
             // Without a queued rerun it waits with the others the setup script stopped.
             (

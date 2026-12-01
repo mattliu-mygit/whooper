@@ -497,7 +497,9 @@ fn a_poll_item_for_a_queued_pr_keeps_its_stack() {
 /// on 21's branch adds child.txt. 21's branch is then deleted, as after it merged, and only GitHub's
 /// refs/pull/21/head keeps its head. Returns the work item of 22 from whooper request --queue and 21's
 /// head.
-fn stacked_origin(w: &Whooper) -> (PathBuf, String) {
+/// PRs 21 and 22 of sample-org/plain-repo, 22 on 21's branch, in a local origin, its clone, and the
+/// fake GitHub; returns the origin and 21's head.
+fn stacked_github(w: &Whooper) -> (PathBuf, String) {
     let origin = w.root().join("origin");
     fs::create_dir_all(&origin).unwrap();
     w.git(&origin, &["init", "--quiet", "--initial-branch=main"]);
@@ -538,6 +540,11 @@ fn stacked_origin(w: &Whooper) -> (PathBuf, String) {
         node["headRefOid"] = json!(sha);
         fs::write(&path, node.to_string()).unwrap();
     }
+    (origin, parent)
+}
+
+fn stacked_origin(w: &Whooper) -> (PathBuf, String) {
+    let (origin, parent) = stacked_github(w);
     request(
         w,
         &[
@@ -613,7 +620,7 @@ fn a_queued_pr_with_an_earlier_review_shows_queued_with_its_place_on_that_review
         review["item"]["detail"]
             .as_str()
             .unwrap()
-            .ends_with("Queued · next round · 3 of 4 in stack"),
+            .ends_with("Review queued · Whooper isn't running · 3 of 4 in stack"),
         "{}",
         review["item"]["detail"]
     );
@@ -625,4 +632,53 @@ fn a_queued_pr_with_an_earlier_review_shows_queued_with_its_place_on_that_review
         .map(|r| r["pr"].as_i64().unwrap())
         .collect();
     assert_eq!(requests, [101, 102, 104]);
+}
+
+#[test]
+fn queue_asks_whooper_run_to_start_the_reviews_now_outside_the_hours_too() {
+    let w = Whooper::new();
+    stacked_github(&w);
+    crate::run_now::outside_hours(&w);
+    w.fake_claude("echo '# log' > \"$WHOOPER_RUN/log.md\";");
+    let log = w.root().join("log");
+    let _run = crate::parallel::start(&w, &["run"], &log);
+    wait_for("whooper run to wait for the next round", || {
+        fs::read_to_string(&log)
+            .unwrap()
+            .contains("outside the [schedule] hours")
+    });
+    let out = request(
+        &w,
+        &[
+            "sample-org/plain-repo#22",
+            "--queue",
+            "--pick",
+            "sample-org/plain-repo#22",
+        ],
+    );
+    assert_eq!(
+        (&out["queued"], &out["started"]),
+        (&json!(1), &json!(1)),
+        "{out}\n{}",
+        fs::read_to_string(&log).unwrap()
+    );
+    let pr = pr_of(&out, 22);
+    assert_eq!(
+        (&pr["start"], &pr["queued"]),
+        (&json!("started"), &json!(true))
+    );
+    assert_eq!(pr_of(&out, 21)["start"], Value::Null);
+    let record = w.state.join(format!(
+        "prs/sample-org-plain-repo-22/{}.first_review.json",
+        pr["head_sha"].as_str().unwrap()
+    ));
+    wait_for("the review to end", || {
+        record.exists() && read_json(&record)["status"] == "done"
+    });
+    let text = fs::read_to_string(&log).unwrap();
+    assert!(
+        text.contains("--- review sample-org/plain-repo#22 "),
+        "{text}"
+    );
+    assert!(!text.contains(" poll\n"), "{text}");
 }

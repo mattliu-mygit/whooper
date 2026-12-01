@@ -516,16 +516,13 @@ describe("Whooper's page with the fake host", () => {
     expect(host.calls("ask")).toEqual([[failed, "Did it run out of time?"]]);
 
     fireEvent.click(await enabled(() => screen.getByRole("button", { name: "Rerun review" })));
-    // The line says at once that the rerun is being queued, then what whooper-rerun printed.
-    expect(screen.getByRole("status")).toHaveTextContent("Queuing a rerun…");
-    const queued = await waitFor(() => {
-      const line = screen.getByRole("status");
-      expect(line).toHaveTextContent("queued another review of sample-org/gadgets#109");
-      return line;
-    });
-    fireEvent.click(await enabled(() => within(queued).getByRole("button", { name: "Poll now" })));
-    await waitFor(() => expect(host.calls("round")).toEqual([[]]));
-    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Polled GitHub and Slack."));
+    // The line says at once that the rerun is starting, then that it waits for a slot, with no Poll
+    // now, since whooper run starts it without a round; the card says how it starts.
+    expect(screen.getByRole("status")).toHaveTextContent("Starting a rerun…");
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(/^Queued a rerun; it starts as a slot frees\.$/));
+    expect(screen.queryByRole("button", { name: "Poll now" })).not.toBeInTheDocument();
+    expect(await screen.findByText("Rerun queued · starts when a review finishes")).toBeInTheDocument();
+    expect(host.calls("round")).toEqual([]);
     expect(host.calls("retry")).toEqual([[failed]]);
   });
 

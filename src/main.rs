@@ -73,7 +73,7 @@ enum Command {
         #[arg(long)]
         since: Option<String>,
     },
-    /// Queues another review of each run's PR for the next round.
+    /// Queues another review of each run's PR and asks whooper run to start it now.
     // retry, its old name, still works for scripts and for a Prompting Time that read the manifest
     // before the rename.
     #[command(alias = "retry")]
@@ -102,7 +102,7 @@ enum Command {
         undo: bool,
     },
     /// Finds the pull requests a request names and the rest of their stacks, as JSON; with --queue,
-    /// queues reviews of them for the next round. Reads GitHub; posts nothing.
+    /// queues reviews of them and asks whooper run to start them now. Reads GitHub; posts nothing.
     Request {
         #[arg(num_args = 0.., allow_hyphen_values = false)]
         text: Vec<String>,
@@ -129,7 +129,11 @@ enum Command {
     /// commits, and skips the reviews of merged PRs. Reads GitHub; posts nothing.
     Sync,
     /// Runs one round now: fetch, poll, select, and a review of each selected item. Posts nothing.
-    Round,
+    Round {
+        /// Reviews only what the user queued, with no poll, as whooper run does once the user queues a review.
+        #[arg(long, hide = true)]
+        user: bool,
+    },
     /// Answers a question about a review: <run-id> <question> [--finding <finding-id>] [--quote <text> [--from <where>]] [--thread <n>] [--json], or asks an interrupted or failed one again: <run-id> --retry <n> [--json].
     Ask {
         #[arg(allow_hyphen_values = true, num_args = 0..)]
@@ -186,18 +190,24 @@ fn runs_of(mut items: Vec<String>, run_id: Option<String>, command: &str) -> Res
     }
 }
 
-/// Runs act on each run, one after another, and prints what it did: for one run, the line act printed,
-/// failing as act failed; for several, as Prompting Time's page reads them, {"format": 1, "results":
-/// [...]} with each run's line as result or why it refused as error, and succeeds, since the results
-/// say which refused.
+/// Runs act on each run, one after another, and prints what it did (print_each).
 fn each(runs: &[String], act: impl Fn(&str) -> Result<String>) -> Result<()> {
-    if let [run] = runs {
-        println!("{}", act(run)?);
+    print_each(runs, runs.iter().map(|run| act(run)).collect())
+}
+
+/// Prints what a command did for each run, given as done, in order: for one run, its line, failing as
+/// it failed; for several, as Prompting Time's page reads them, {"format": 1, "results": [...]} with
+/// each run's line as result or why it refused as error, and succeeds, since the results say which
+/// refused.
+fn print_each(runs: &[String], done: Vec<Result<String>>) -> Result<()> {
+    if runs.len() == 1 {
+        println!("{}", done.into_iter().next().unwrap()?);
         return Ok(());
     }
     let results: Vec<serde_json::Value> = runs
         .iter()
-        .map(|run| match act(run) {
+        .zip(done)
+        .map(|(run, done)| match done {
             Ok(line) => serde_json::json!({"item": run, "result": line}),
             Err(refusal) => serde_json::json!({"item": run, "error": refusal.message}),
         })
@@ -234,7 +244,7 @@ fn run(cli: Cli) -> Result<()> {
             proc::catch_signals();
             return clean::clean(yes);
         }
-        Command::Round => return round::round(),
+        Command::Round { user } => return round::round(user),
         Command::Ask { args } => return ask::ask(&args),
         Command::Review { item, as_of, .. } => {
             proc::catch_signals();
@@ -305,9 +315,29 @@ fn run(cli: Cli) -> Result<()> {
                     item,
                     run_id,
                     force_full,
-                } => each(&runs_of(item, run_id, "rerun")?, |run| {
-                    work::rerun(&state, run, force_full)
-                })?,
+                } => {
+                    // Each rerun is queued first, then whooper run is asked once to start them all.
+                    let runs = runs_of(item, run_id, "rerun")?;
+                    let queued: Vec<Result<work::Rerun>> = runs
+                        .iter()
+                        .map(|run| work::rerun(&state, run, force_full))
+                        .collect();
+                    let items: Vec<fsx::Object> = queued
+                        .iter()
+                        .filter_map(|r| r.as_ref().ok().map(|r| r.item.clone()))
+                        .collect();
+                    let mut starts = if items.is_empty() {
+                        vec![]
+                    } else {
+                        round::start_now(&state, &items)
+                    }
+                    .into_iter();
+                    let done = queued
+                        .into_iter()
+                        .map(|r| r.map(|r| r.line(starts.next().unwrap_or(round::Start::Pending))))
+                        .collect();
+                    print_each(&runs, done)?
+                }
                 Command::Skip { item, run_id, undo } => {
                     each(&runs_of(item, run_id, "skip")?, |run| {
                         work::skip(&state, run, undo)

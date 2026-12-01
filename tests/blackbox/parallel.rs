@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 /// A round or run started in a process group of its own, which a TERM and then a SIGKILL to the group
 /// stop when the test ends, even after a failed assertion.
-struct Started(Child);
+pub(crate) struct Started(pub(crate) Child);
 
 impl Drop for Started {
     fn drop(&mut self) {
@@ -26,7 +26,7 @@ impl Drop for Started {
     }
 }
 
-fn start(w: &Whooper, args: &[&str], log: &Path) -> Started {
+pub(crate) fn start(w: &Whooper, args: &[&str], log: &Path) -> Started {
     use std::os::unix::process::CommandExt;
     let out = fs::File::create(log).unwrap();
     Started(
@@ -40,7 +40,7 @@ fn start(w: &Whooper, args: &[&str], log: &Path) -> Started {
 }
 
 /// Waits up to seconds for child to end and returns its exit code, or None.
-fn ends(child: &mut Child, seconds: u64) -> Option<i32> {
+pub(crate) fn ends(child: &mut Child, seconds: u64) -> Option<i32> {
     let deadline = Instant::now() + Duration::from_secs(seconds);
     loop {
         if let Some(status) = child.try_wait().unwrap() {
@@ -58,7 +58,7 @@ fn ends(child: &mut Child, seconds: u64) -> Option<i32> {
 /// run review, lines of sh, in each review run, which starts in its head worktree and has
 /// WHOOPER_RUN_ID, then answer with findings; a poll run finds no asks. Returns the head. The round
 /// runs parallel reviews at once, whatever the Mac's load.
-fn fake_prs(w: &Whooper, prs: &[i64], parallel: usize, review: &str) -> String {
+pub(crate) fn fake_prs(w: &Whooper, prs: &[i64], parallel: usize, review: &str) -> String {
     let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
     let head = read_json(&item)["head_sha"].as_str().unwrap().to_string();
     w.set_config(
@@ -107,14 +107,14 @@ fn fake_prs(w: &Whooper, prs: &[i64], parallel: usize, review: &str) -> String {
 
 /// A review run's lines of sh that count the review runs running as it starts, in <folder>/counts,
 /// add its run ID to <folder>/order, and run for seconds.
-fn counted(folder: &Path, seconds: f64) -> String {
+pub(crate) fn counted(folder: &Path, seconds: f64) -> String {
     let d = folder.display();
     format!(
         "mkdir -p '{d}/running'\ntouch \"{d}/running/$WHOOPER_RUN_ID\"\nls '{d}/running' | wc -l | tr -d ' ' >> '{d}/counts'\necho \"$WHOOPER_RUN_ID\" >> '{d}/order'\nsleep {seconds}\nrm \"{d}/running/$WHOOPER_RUN_ID\""
     )
 }
 
-fn lines(path: &Path) -> Vec<String> {
+pub(crate) fn lines(path: &Path) -> Vec<String> {
     fs::read_to_string(path)
         .unwrap_or_default()
         .lines()
@@ -123,7 +123,7 @@ fn lines(path: &Path) -> Vec<String> {
 }
 
 /// The PRs whose reviews the round's log says it started, in order.
-fn started_reviews(log: &str) -> Vec<String> {
+pub(crate) fn started_reviews(log: &str) -> Vec<String> {
     log.lines()
         .filter_map(|l| l.strip_prefix("--- review "))
         .map(|l| l.split(' ').next().unwrap().to_string())

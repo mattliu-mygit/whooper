@@ -2,9 +2,9 @@ import { createSignal, For, Show, untrack } from "solid-js";
 import { Button, Markdown, StatusDot, Textarea } from "@prompting-time/ui";
 import { newestAtCause } from "./Causes";
 import { createFeedback, FeedbackLine } from "./feedback";
-import { askStatus, type Shown } from "./protocol";
+import { askStatus, type Shown, type StatusReview } from "./protocol";
 import type { PageStore } from "./store";
-import { shortSha, waitingText } from "./text";
+import { shortSha, startedText, startOf, startWords, waitingText } from "./text";
 
 /** The PR as a heading names it: its title, or <owner>/<repo>#<number> without one. */
 function prTitle(shown: Shown): string {
@@ -17,8 +17,16 @@ function prTitle(shown: Shown): string {
  * whooper-review recorded it, and the answers to earlier questions. Ask why runs whooper-ask with the
  * user's question and adds the answer; the header has Rerun review. A review that waits on a cause
  * that stops every review links to that cause's screen. Once a rerun is queued, what it shows is the
- * previous attempt, and it says so, with when the rerun runs.
+ * previous attempt, and it says so, with how the rerun starts, "Rerun starting…".
  */
+/** Whether a queued rerun starts within moments, which its dot shows as running. */
+const rerunStarts = (review: StatusReview) => (review.rerun_start === undefined ? review.rerun_runs_now === true : review.rerun_start === "starting");
+
+/** How a queued rerun starts, as Whooper words it, "Rerun starting…"; an older Whooper says only
+ * whether the round that runs reviews it. */
+const rerunWords = (review: StatusReview, word: string) =>
+  review.rerun_words ?? (review.rerun_runs_now ? startWords(word, "starting") : `${word} queued · next round`);
+
 export function FailedReview(props: { store: PageStore; shown: Shown }) {
   const store = props.store;
   const waiting = () => props.shown.outcome === "waiting";
@@ -74,8 +82,8 @@ export function FailedReview(props: { store: PageStore; shown: Shown }) {
         <Show when={rerun()}>
           {(queued) => (
             <p class="w-rerun">
-              <StatusDot status={queued().rerun_runs_now ? "running" : "idle"} />
-              {queued().rerun_runs_now ? "Rerun queued · runs now" : "Rerun queued · next round"}
+              <StatusDot status={rerunStarts(queued()) ? "running" : "idle"} />
+              {rerunWords(queued(), "Rerun")}
             </p>
           )}
         </Show>
@@ -160,28 +168,24 @@ export function FailedReview(props: { store: PageStore; shown: Shown }) {
 
 /**
  * A review the review agent declined, whose findings.json says skipped: the PR, why the agent skipped
- * it, and Review anyway, which queues a full review the agent may not skip, in place of a walkthrough
- * with nothing in it. Its line says at once that it queues, then what whooper-rerun printed, with Poll
- * now, or "Failed:" and why. Once the review is queued, the card says when it runs.
+ * it, and Review anyway, which queues a full review the agent may not skip and asks whooper run to start
+ * it now, in place of a walkthrough with nothing in it. Its line says at once that it starts one, then
+ * whether it started or waits, or "Failed:" and why. Once the review is queued, the card says how it
+ * starts.
  */
 export function NotReviewed(props: { store: PageStore; shown: Shown }) {
   const store = props.store;
   const feedback = createFeedback();
-  const polling = createFeedback();
   const reason = () => props.shown.findings?.skip_reason?.trim() || "The review agent didn't say why.";
   // The review whooper-reviews lists for this run, with the rerun it queued, not yet started.
   const queued = () =>
     (store.state.listed?.reviews ?? store.state.status?.reviews ?? []).find((review) => review.run_id === props.shown.run_id && review.rerun_queued_at);
   const busy = () => store.held() || feedback.pending();
-  const poll = () => {
-    feedback.clear();
-    void polling.run("Polling GitHub and Slack…", async () => (await store.round(), { text: "Polled GitHub and Slack." }));
-  };
   const reviewAnyway = () => {
     if (store.heldNow()) return;
-    void feedback.run("Queuing a full review…", async () => {
+    void feedback.run("Starting a full review…", async () => {
       const printed = await store.reviewAnyway();
-      return { text: printed || "Queued a full review.", follow: { label: "Poll now", run: poll } };
+      return { text: startedText([startOf(printed)], "full review") };
     });
   };
   return (
@@ -201,8 +205,8 @@ export function NotReviewed(props: { store: PageStore; shown: Shown }) {
         <Show when={queued()}>
           {(rerun) => (
             <p class="w-rerun">
-              <StatusDot status={rerun().rerun_runs_now ? "running" : "idle"} />
-              {rerun().rerun_forced ? "Full review queued" : "Rerun queued"} · {rerun().rerun_runs_now ? "runs now" : "next round"}
+              <StatusDot status={rerunStarts(rerun()) ? "running" : "idle"} />
+              {rerunWords(rerun(), rerun().rerun_forced ? "Full review" : "Rerun")}
             </p>
           )}
         </Show>
@@ -216,10 +220,9 @@ export function NotReviewed(props: { store: PageStore; shown: Shown }) {
           <Button variant="primary" disabled={busy() || queued() !== undefined} onClick={reviewAnyway}>
             Review anyway
           </Button>
-          <span class="w-hint">Queues a full review for the next round. Nothing posts.</span>
+          <span class="w-hint">Starts a full review now, or as soon as a slot frees. Nothing posts.</span>
         </div>
-        <FeedbackLine feedback={feedback} held={busy() || polling.pending()} />
-        <FeedbackLine feedback={polling} held={false} />
+        <FeedbackLine feedback={feedback} held={busy()} />
       </section>
     </section>
   );

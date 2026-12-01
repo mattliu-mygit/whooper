@@ -67,15 +67,17 @@ describe("Request a review", () => {
     expect(host.calls("request")).toEqual([["--", "the ledger rows stack by jamie"]]);
   });
 
-  it("queues the checked PRs, which then show in Reviewing as queued, in one stack group", async () => {
+  it("queues the checked PRs with one button, which then show in Reviewing as queued, in one stack group", async () => {
     const host = renderWithFakeHost({ openOnReady: "/" });
     const box = await openBox();
     ask(box, "#302");
     const list = await within(box).findByRole("list", { name: "Pull requests found" });
     // Uncheck the top one: two reviews.
     click(within(list).getByRole("checkbox", { name: "Queue Show ledger rows in the runs table" }));
+    // Queueing starts them, so one button does it.
+    expect(within(box).queryByRole("button", { name: "Queue and run now" })).toBeNull();
     click(within(box).getByRole("button", { name: "Queue 2 reviews" }));
-    await waitFor(() => expect(screen.getByText("Queued 2 reviews for the next round.")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("Queued 2 reviews; they start as slots free.")).toBeInTheDocument());
     expect(screen.queryByRole("region", { name: "Request a review" })).toBeNull();
     // whooper request reads the same stack again by its references, and queues the two picks.
     expect(host.calls("request")[1]).toEqual([
@@ -90,7 +92,7 @@ describe("Request a review", () => {
     const row = reviewing.querySelector<HTMLElement>('[data-row="request:example-org/widgets#302"]')!;
     expect(row.querySelector(".w-row-title")).toHaveTextContent("Write ledger rows from the ingest worker");
     // The two queued PRs are one stack among the list's PRs, which shows as one group, bottom first.
-    expect(row.querySelector(".w-row-detail")).toHaveTextContent(/^1 of 2 · widgets#302 · @jamie · Queued · next round · \+80 −2 · 3 files$/);
+    expect(row.querySelector(".w-row-detail")).toHaveTextContent(/^1 of 2 · widgets#302 · @jamie · Review queued · starts when a review finishes · \+80 −2 · 3 files$/);
     expect(reviewing.querySelector('[data-stack="example-org/widgets#302"] .w-stack-fold')).toHaveTextContent("Stack · 2 PRs · jamie/ledger-rows-1");
     expect(reviewing.querySelector('[data-row="request:example-org/widgets#304"]')).toBeNull();
     expect(host.calls("round")).toEqual([]);
@@ -119,7 +121,7 @@ describe("Request a review", () => {
     ask(box, "the forty");
     await within(box).findByRole("list", { name: "Pull requests found" });
     click(within(box).getByRole("button", { name: "Queue 40 reviews" }));
-    await waitFor(() => expect(screen.getByText("Queued 39 reviews for the next round.")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("Queued 39 reviews; they start as slots free.")).toBeInTheDocument());
     expect(screen.getByRole("alert")).toHaveTextContent("Failed: example-org/widgets#40: a review of this head is running now");
     // The references, --queue, and 31 picks make 64 arguments; the other 9 picks go in a second call.
     expect(host.calls("request").slice(1).map((args) => args.length)).toEqual([64, 20]);
@@ -127,27 +129,19 @@ describe("Request a review", () => {
     expect(host.limited).toEqual([]);
   });
 
-  it("queues and runs a round now, while which the queued rows say runs now", async () => {
-    const round = gate();
-    const host = renderWithFakeHost({ openOnReady: "/", wait: (action) => (action === "round" ? round.promise : undefined) });
+  it("says the reviews it queued started, and the rows say they start", async () => {
+    const host = renderWithFakeHost({ openOnReady: "/", userStart: { start: "started" } });
     const box = await openBox();
     ask(box, "#301");
     await within(box).findByRole("list", { name: "Pull requests found" });
-    click(within(box).getByRole("button", { name: "Queue and run now" }));
-    await waitFor(() => expect(screen.getByText("Queued 3 reviews and started a round to run them now.")).toBeInTheDocument());
-    await waitFor(() => expect(host.calls("round")).toEqual([[]]));
+    click(within(box).getByRole("button", { name: "Queue 3 reviews" }));
+    expect(screen.getByRole("status")).toHaveTextContent("Starting 3 reviews…");
+    await waitFor(() => expect(screen.getByText("Started 3 reviews.")).toBeInTheDocument());
     const reviewing = await screen.findByRole("list", { name: "Reviewing" });
-    await waitFor(() =>
-      expect(reviewing.querySelector('[data-row="request:example-org/widgets#303"] .w-row-detail')).toHaveTextContent(
-        /Queued · runs now · \+120 −2 · 4 files$/,
-      ),
+    expect(reviewing.querySelector('[data-row="request:example-org/widgets#303"] .w-row-detail')).toHaveTextContent(
+      /Review starting… · \+120 −2 · 4 files$/,
     );
-    round.open();
-    await waitFor(() =>
-      expect(reviewing.querySelector('[data-row="request:example-org/widgets#303"] .w-row-detail')).toHaveTextContent(
-        /Queued · next round · \+120 −2 · 4 files$/,
-      ),
-    );
+    expect(host.calls("round")).toEqual([]);
   });
 
   it("shows a merged PR with its box disabled, and why finding or queuing failed in red", async () => {
