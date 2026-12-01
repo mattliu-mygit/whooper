@@ -122,7 +122,7 @@ describe("typing while running reviews change their files", () => {
   it("keeps the Comment box at a selection, the Ask panel's question, and its follow-up as typed", async () => {
     const host = openReview(NAME_RUN, {}, { answer: () => "It allows a--b." });
     await walkthrough();
-    const words = document.createTreeWalker(screen.getByRole("region", { name: "What this PR does" }).querySelector("p")!, NodeFilter.SHOW_TEXT).nextNode()!;
+    const words = document.createTreeWalker(screen.getByRole("region", { name: "Description" }).querySelector("p")!, NodeFilter.SHOW_TEXT).nextNode()!;
     const range = document.createRange();
     range.setStart(words, 0);
     range.setEnd(words, 12);

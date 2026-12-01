@@ -40,3 +40,5 @@ export const enabled = (find: () => HTMLElement) =>
     },
     { timeout: 2_000 },
   );
+/** The button in a walkthrough section's title that folds and opens it, by the section's part, such as "places". */
+export const sectionFold = (part: string) => document.querySelector<HTMLButtonElement>(`[data-part="${part}"] > h3 > button`)!;

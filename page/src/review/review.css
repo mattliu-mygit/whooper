@@ -398,17 +398,17 @@
   font-weight: var(--s-weight-semibold);
 }
 
-/* One divider, the theme's, above every section but the first and above every open layer but one
-   right under "The change, layer by layer", whose own line starts the layers; the same space above
+/* One divider, the theme's, above every section but the first and above every open layer but the
+   first under "The change, layer by layer", whose own line starts the layers; the same space above
    and below each line. */
 .walk-section ~ .walk-section,
-.walk-layer:not([data-folded], .walk-divider + *) > .walk-layer-head {
+.walk-layer:not([data-folded], :first-child) > .walk-layer-head {
   padding-block-start: var(--s-space-24);
   border-block-start: var(--s-divider-width) var(--s-divider-style) var(--s-divider-color);
 }
 
-/* A section folded behind its title, such as What Whooper checked and didn't: the title is the button,
-   with an arrow before it and what the section holds after it. Folding doesn't animate. */
+/* Every section folds behind its title: the title is the button, with an arrow before it and what the
+   section holds after it. Folding doesn't animate. */
 .walk-fold {
   display: flex;
   flex-wrap: wrap;
@@ -430,6 +430,44 @@
   inline-size: var(--s-space-12);
   block-size: var(--s-space-12);
   color: var(--s-text-secondary);
+}
+
+/* The body keeps the section's own gap; the layers keep the column's wider gap between them. */
+.walk-section-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s-space-12);
+}
+
+.walk-section-body[hidden] {
+  display: none;
+}
+
+.walk-section-body.walk-layers {
+  gap: var(--s-space-24);
+}
+
+/* A folded section's gist, such as the first words of Whooper's summary, in what is left of the line. */
+.walk-fold-gist {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The PR's description cut to about 8 lines, the last fading out when there is more; Show all opens it. */
+.walk-description[data-clip] {
+  max-block-size: 8lh;
+  overflow: hidden;
+}
+
+.walk-description[data-clip][data-long] {
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 2lh), transparent);
+}
+
+.walk-description-more {
+  justify-self: start;
 }
 
 .walk-section h4 {
@@ -890,22 +928,20 @@
   gap: var(--s-space-16);
 }
 
-.walk-checks[hidden] {
-  display: none;
-}
-
 .walk-checks > div,
 .walk-checks li > span:last-child {
   min-inline-size: 0;
 }
 
 .walk-checks li > span:last-child,
-.walk-view-summary li {
+.walk-view-summary li,
+.walk-co-change li {
   overflow-wrap: anywhere;
 }
 
 .walk-checks ul,
-.walk-view-summary ul {
+.walk-view-summary ul,
+.walk-co-change {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--s-space-4);
@@ -913,6 +949,11 @@
   padding: 0;
   font-size: var(--s-size-sm);
   list-style: none;
+}
+
+.walk-co-change code {
+  font-family: var(--s-code-font-family);
+  font-size: var(--s-code-font-size);
 }
 
 .walk-checks li {
@@ -942,16 +983,6 @@
 
 .walk-view-summary h4 {
   margin: 0;
-}
-
-.walk-divider {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--s-space-12);
-  margin: 0;
-  padding-block-start: var(--s-space-24);
-  border-block-start: var(--s-divider-width) var(--s-divider-style) var(--s-divider-color);
-  font-weight: var(--s-weight-medium);
 }
 
 .walk-layer {
@@ -998,7 +1029,7 @@
   cursor: pointer;
 }
 
-.walk-divider + .walk-layer .walk-folded {
+.walk-layer:first-child .walk-folded {
   border-block-start: 0;
 }
 

@@ -14,6 +14,15 @@ export type Hidden = {
   reveal(): void;
 };
 
+/** The button that opens a folded section or a cut description: the one whose aria-controls names
+ * `element`, while it says it is closed. */
+function opener(element: Element): HTMLElement | null {
+  const id = element.id;
+  if (!id) return null;
+  const button = [...element.ownerDocument.querySelectorAll<HTMLElement>("[aria-controls]")].find((found) => found.getAttribute("aria-controls") === id);
+  return button?.getAttribute("aria-expanded") === "false" ? button : null;
+}
+
 /** The view the find bar doesn't search, the Diff from the walkthrough or the other way round, and
  * how often the query occurs in it. */
 export type OtherView = { name: string; count(pattern: RegExp): number; show(): void };
@@ -67,7 +76,11 @@ const INLINE_TAGS = new Set(["A", "ABBR", "B", "BDI", "CITE", "CODE", "DEL", "EM
  */
 type Match = { range: Range | null; hidden: Hidden | null; key: string; dup: number; seg: number; offset: number };
 
-/** The matches of pattern in root, drawn or hidden, in reading order: into the diff's shadow roots, and a slot's comment where the diff shows it. */
+/**
+ * The matches of pattern in root, drawn or hidden, in reading order: into the diff's shadow roots, a
+ * slot's comment where the diff shows it, and a folded section's body, hidden and marked data-fold,
+ * whose matches are hidden ones that its button opens.
+ */
 function collect(root: Element, pattern: RegExp, hidden: readonly Hidden[], observe: (shadow: ShadowRoot) => void): Match[] {
   const anchors = new Map<Element, { start: Hidden[]; end: Hidden[] }>();
   for (const item of hidden) {
@@ -79,6 +92,8 @@ function collect(root: Element, pattern: RegExp, hidden: readonly Hidden[], obse
   const matches: Match[] = [];
   const seen = new Map<string, number>();
   let seg = 0;
+  // The folded section being read, whose matches the page doesn't draw until its button opens it.
+  let folded: Hidden | null = null;
   const add = (text: string, index: number, range: Range | null, from: Hidden | null) => {
     const key = `${index}\u0000${text}`;
     const dup = seen.get(key) ?? 0;
@@ -99,6 +114,10 @@ function collect(root: Element, pattern: RegExp, hidden: readonly Hidden[], obse
       for (const found of text.matchAll(pattern)) {
         const start = at(found.index, false);
         const end = at(found.index + found[0].length, true);
+        if (folded) {
+          add(text, found.index, null, folded);
+          continue;
+        }
         const range = new Range();
         range.setStart(start.node, start.offset);
         range.setEnd(end.node, end.offset);
@@ -112,8 +131,19 @@ function collect(root: Element, pattern: RegExp, hidden: readonly Hidden[], obse
   };
   const virtual = (item: Hidden) => {
     close();
+    // Inside a folded section, its button opens the section before the part draws the match.
+    const outer = folded;
+    const from = outer
+      ? {
+          ...item,
+          reveal: () => {
+            outer.reveal();
+            item.reveal();
+          },
+        }
+      : item;
     for (const line of item.texts) {
-      for (const found of line.matchAll(pattern)) add(line, found.index, null, item);
+      for (const found of line.matchAll(pattern)) add(line, found.index, null, from);
       seg += 1;
     }
   };
@@ -128,11 +158,24 @@ function collect(root: Element, pattern: RegExp, hidden: readonly Hidden[], obse
       node.childNodes.forEach(walk);
       return;
     }
-    if (skipped(node)) return;
+    const fold = node.hasAttribute("data-fold") && node.hasAttribute("hidden") ? opener(node) : null;
+    if (skipped(node) && !fold) return;
     const anchor = anchors.get(node);
     anchor?.start.forEach(virtual);
     const inline = INLINE_TAGS.has(node.tagName);
     if (!inline) close();
+    const outer = folded;
+    if (fold) {
+      folded = {
+        at: node,
+        edge: "end",
+        texts: [],
+        reveal: () => {
+          outer?.reveal();
+          if (fold.getAttribute("aria-expanded") === "false") fold.click();
+        },
+      };
+    }
     if (node.shadowRoot) {
       observe(node.shadowRoot);
       node.shadowRoot.childNodes.forEach(walk);
@@ -141,6 +184,7 @@ function collect(root: Element, pattern: RegExp, hidden: readonly Hidden[], obse
       (assigned.length > 0 ? assigned : [...node.childNodes]).forEach(walk);
     } else node.childNodes.forEach(walk);
     if (!inline) close();
+    folded = outer;
     anchor?.end.forEach(virtual);
   };
   walk(root);
@@ -171,10 +215,10 @@ const registry = (): { highlights: Registry; Highlight: new (...ranges: Range[])
  * Find in the open review, ⌘F (Ctrl+F elsewhere): a bar over the review's top right that looks for
  * what the user types, in any case, through what the view reads, the diff's code and the comments
  * included, and through what it holds but doesn't draw, such as the Diff's other files and folded
- * layers, which the parts of the review add with provideHidden. Every match is highlighted, the
- * current one more; Enter or ⌘G goes to the next, Shift+Enter or ⇧⌘G to the previous, drawing a
- * hidden one (the Diff opens its file, the walkthrough selects its place or unfolds its layer) and
- * scrolling it into view. ⌘F again selects the query; Esc closes the bar and puts the focus back
+ * layers, which the parts of the review add with provideHidden, and folded sections. Every match is
+ * highlighted, the current one more; Enter or ⌘G goes to the next, Shift+Enter or ⇧⌘G to the
+ * previous, drawing a hidden one (the Diff opens its file, the walkthrough opens its section, selects
+ * its place, unfolds its layer, or shows all of the description) and scrolling it into view. ⌘F again selects the query; Esc closes the bar and puts the focus back
  * where it was. A live read keeps the current match. The bar sits over the page and changes nothing
  * in it but what a step draws, so a draft editor keeps its text, caret, and place. The other view's
  * count, such as "Diff: 12", switches to it.
@@ -201,7 +245,8 @@ export function FindBar(props: { find: Find; root(): HTMLElement | undefined; ot
   const watch = (node: Node) => {
     if (observed.has(node)) return;
     observed.add(node);
-    observer?.observe(node, { childList: true, subtree: true, characterData: true });
+    // A section that folds or opens changes only its body's hidden attribute.
+    observer?.observe(node, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["hidden"] });
   };
 
   function unmark() {
@@ -263,6 +308,17 @@ export function FindBar(props: { find: Find; root(): HTMLElement | undefined; ot
     if (column && (box.left < column.left || box.right > column.right)) element.scrollIntoView?.({ block: "nearest", inline: "center" });
   }
 
+  /** Opens the cut description, marked data-clip, that holds range below its cut, with its Show all;
+   * whether it did. */
+  function unclip(range: Range): boolean {
+    const box = range.startContainer.parentElement?.closest("[data-clip]");
+    const button = box ? opener(box) : null;
+    const bottom = range.getBoundingClientRect?.().bottom;
+    if (!box || !button || bottom === undefined || bottom <= box.getBoundingClientRect().bottom) return false;
+    button.click();
+    return true;
+  }
+
   /** The first match the page draws at or below the top of the view, or else the first match. */
   function firstInView(): number {
     const top = props.root()?.getBoundingClientRect?.().top ?? 0;
@@ -277,7 +333,10 @@ export function FindBar(props: { find: Find; root(): HTMLElement | undefined; ot
     setShown({ current, total: list.length });
     paint();
     if (!match) return;
-    if (match.range) {
+    if (match.range && unclip(match.range)) {
+      pending = { kind: "scroll", until: Date.now() + 3000 };
+      schedule();
+    } else if (match.range) {
       pending = null;
       scrollTo(match.range);
     } else {

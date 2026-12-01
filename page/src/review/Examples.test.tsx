@@ -33,11 +33,13 @@ describe("example inputs, before and after", () => {
     expect(screen.queryByRole("menuitemcheckbox", { name: new RegExp(NAME) })).not.toBeInTheDocument();
   }, 30_000);
 
-  it("names the inputs whose result changed in one line under What this PR does, from rows run at base and head only", async () => {
+  it("names the inputs whose result changed in one line under Whooper's summary, shown while the summary is folded, from rows run at base and head only", async () => {
     await renderReview();
     const found = line()!;
-    const what = screen.getByRole("region", { name: "What this PR does" });
+    const what = screen.getByRole("region", { name: "Whooper's summary" });
     expect(what).toContainElement(found);
+    expect(within(what).getByRole("button", { name: /^Whooper's summary/ })).toHaveAttribute("aria-expanded", "false");
+    expect(found).toBeVisible();
     expect(follows(what.querySelector("table")!, found)).toBe(true);
     // ValidateName's "a--b" differs too, but only the head ran it, so nothing was compared.
     expect(found).toHaveTextContent(`${NAME}projects.Create gives a different result for "a b". Ran at base and head.`);

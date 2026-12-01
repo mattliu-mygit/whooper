@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { describe, expect, it } from "vitest";
 import { createReviewMemory } from "./memory";
 
@@ -19,5 +20,17 @@ describe("what the page remembers about reviews", () => {
     expect(memory.sinceHidden({ ...review, run_id: "r3" })).toBe(false);
     memory.hideSince(review, false);
     expect(memory.sinceHidden(review)).toBe(false);
+  });
+
+  it("keeps each walkthrough section open or folded, every section open at first but the checks and Whooper's summary", () => {
+    const memory = createReviewMemory();
+    expect(["description", "places", "layers", "checked", "summary"].map(memory.sectionOpen)).toEqual([true, true, true, false, false]);
+    memory.setSectionOpen("places", false);
+    memory.setSectionOpen("checked", true);
+    // Solid applies signal writes at the end of the batch.
+    flush();
+    expect(memory.sectionOpen("places")).toBe(false);
+    expect(memory.sectionOpen("checked")).toBe(true);
+    expect(memory.sectionOpen("layers")).toBe(true);
   });
 });

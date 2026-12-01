@@ -3,7 +3,7 @@ import { flush } from "solid-js";
 import { describe, expect, it } from "vitest";
 import { RETRY_RUN, retryOverview } from "../fixtures";
 import { renderWithFakeHost } from "../test/connect";
-import { fireEvent, openReview, SLOW, walkthrough } from "../test/review";
+import { fireEvent, openReview, sectionFold, SLOW, walkthrough } from "../test/review";
 
 // Find in the review, ⌘F: jsdom has no CSS Custom Highlight API, so these tests see the fallback,
 // the element holding each match marked; check:webkit sees the highlights.
@@ -23,6 +23,12 @@ const current = () =>
   [...document.querySelectorAll("diffs-container")].map((host) => host.shadowRoot?.querySelector("[data-find-current]")).find(Boolean) ??
   null;
 const codeDrawn = () => waitFor(() => expect([...document.querySelectorAll("diffs-container")].every((host) => host.shadowRoot?.querySelector("[data-line]"))).toBe(true), SLOW);
+/** Gives every element `name` from `get`, and returns what puts the old one back. */
+const stub = (proto: object, name: string, get: (this: HTMLElement) => number) => {
+  const old = Object.getOwnPropertyDescriptor(proto, name);
+  Object.defineProperty(proto, name, { configurable: true, get });
+  return () => (old ? Object.defineProperty(proto, name, old) : delete (proto as Record<string, unknown>)[name]);
+};
 const total = () => Number(count()!.split(" of ")[1]);
 const at = () => Number(count()!.split(" of ")[0]);
 
@@ -111,6 +117,93 @@ describe("find in the review", () => {
     await waitFor(() => expect(fold).toHaveAttribute("aria-expanded", "true"));
     await waitFor(() => expect(current()?.textContent).toContain("integration suite"));
     expect(count()).toBe("1 of 1");
+  }, 30_000);
+
+  it("finds what the selected place says while Places to look is folded, and opens the section", async () => {
+    openReview(RETRY_RUN);
+    await walkthrough();
+    const fold = sectionFold("places");
+    fireEvent.click(fold);
+    expect(fold).toHaveAttribute("aria-expanded", "false");
+    findKey();
+    search("stop growing");
+    await waitFor(() => expect(fold).toHaveAttribute("aria-expanded", "true"));
+    await waitFor(() => expect(current()?.closest('[data-part="places"]')).not.toBeNull());
+    expect(count()).toBe("1 of 1");
+  }, 30_000);
+
+  it("finds a place not selected while Places to look is folded, and opens the section and selects the place", async () => {
+    openReview(RETRY_RUN);
+    await walkthrough();
+    const fold = sectionFold("places");
+    fireEvent.click(fold);
+    findKey();
+    search("twice more");
+    await waitFor(() => expect(fold).toHaveAttribute("aria-expanded", "true"));
+    await waitFor(() => expect(screen.getByRole("tab", { name: /Five attempts/ })).toHaveAttribute("aria-selected", "true"));
+    await waitFor(() => expect(current()?.textContent).toContain("twice more"));
+    expect(count()).toBe("1 of 1");
+  }, 30_000);
+
+  it("finds Whooper's summary, folded at first, and opens it", async () => {
+    openReview(RETRY_RUN);
+    await walkthrough();
+    const fold = sectionFold("summary");
+    expect(fold).toHaveAttribute("aria-expanded", "false");
+    findKey();
+    search("waiting longer");
+    await waitFor(() => expect(fold).toHaveAttribute("aria-expanded", "true"));
+    await waitFor(() => expect(current()?.closest('[data-part="summary"]')).not.toBeNull());
+    expect(count()).toBe("1 of 1");
+  }, 30_000);
+
+  it("finds a folded layer while the layers are folded, and opens both", async () => {
+    const overview = retryOverview();
+    overview.layers[1].read_hint = "skip";
+    openReview(RETRY_RUN, { overview });
+    await walkthrough();
+    const fold = sectionFold("layers");
+    fireEvent.click(fold);
+    findKey();
+    search("gives way");
+    await waitFor(() => expect(fold).toHaveAttribute("aria-expanded", "true"));
+    await waitFor(() => expect(document.querySelector('[data-layer="l2"]')).not.toHaveAttribute("data-folded"));
+    await waitFor(() => expect(current()?.closest('[data-layer="l2"]')).not.toBeNull());
+    expect(count()).toBe("1 of 1");
+  }, 30_000);
+
+  it("shows all of the description when the current match is below its cut", async () => {
+    // jsdom lays nothing out: the description runs past its cut, and its last line, "Fixes #118.", sits below it.
+    const restore = [
+      stub(HTMLElement.prototype, "scrollHeight", function (this: HTMLElement) {
+        return this.classList.contains("walk-description") ? 400 : 0;
+      }),
+      stub(HTMLElement.prototype, "clientHeight", function (this: HTMLElement) {
+        return this.classList.contains("walk-description") ? 160 : 0;
+      }),
+    ];
+    const rangeBox = Range.prototype.getBoundingClientRect;
+    const elementBox = Element.prototype.getBoundingClientRect;
+    Range.prototype.getBoundingClientRect = function () {
+      return new DOMRect(0, 300, 100, 20);
+    };
+    Element.prototype.getBoundingClientRect = function (this: Element) {
+      return this.classList.contains("walk-description") ? new DOMRect(0, 0, 100, 160) : elementBox.call(this);
+    };
+    try {
+      openReview(RETRY_RUN);
+      await walkthrough();
+      const more = await screen.findByRole("button", { name: "Show all" }, SLOW);
+      findKey();
+      search("Fixes #118");
+      await waitFor(() => expect(more).toHaveAttribute("aria-expanded", "true"));
+      expect(more).toHaveTextContent("Show less");
+      expect(count()).toBe("1 of 1");
+    } finally {
+      restore.forEach((undo) => undo());
+      Range.prototype.getBoundingClientRect = rangeBox;
+      Element.prototype.getBoundingClientRect = elementBox;
+    }
   }, 30_000);
 
   it("finds the words and code of a folded layer, and unfolds it", async () => {

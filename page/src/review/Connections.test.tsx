@@ -42,7 +42,7 @@ describe("how the changed code connects", () => {
     openReview(NAME_RUN);
     const nav = await walkthrough();
     const found = summary()!;
-    const divider = screen.getByText("The change, layer by layer").closest("p")!;
+    const divider = screen.getByText("The change, layer by layer").closest("h3")!;
     expect(follows(divider, found)).toBe(true);
     expect(follows(found, screen.getByRole("region", { name: "Layer 1: The name rule" }))).toBe(true);
     expect(found).toHaveTextContent("4 functions and variables change here: 2 added, 1 changed, and 1 removed.");

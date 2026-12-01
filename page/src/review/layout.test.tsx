@@ -308,10 +308,13 @@ describe("the walkthrough's sections", () => {
     await walkthrough();
     const sections = [...document.querySelectorAll(".walk-column > .walk-section")];
     expect(sections.map((section) => section.querySelector("h3")!.textContent)).toEqual([
-      "What this PR does",
+      expect.stringMatching(/^Description/),
+      expect.stringMatching(/^Whooper's summary/),
       expect.stringMatching(/^Places to look/),
       expect.stringMatching(/^Calls before and after/),
       expect.stringMatching(/^What Whooper checked and didn't/),
+      expect.stringMatching(/^Files that usually change with these/),
+      expect.stringMatching(/^The change, layer by layer/),
     ]);
     for (const section of sections) {
       const title = getComputedStyle(section.querySelector("h3")!);
@@ -323,9 +326,8 @@ describe("the walkthrough's sections", () => {
       expect(borderTop(section), section.querySelector("h3")!.textContent!).toBe(divider);
       expect(getComputedStyle(section).getPropertyValue("padding-block-start")).toBe("var(--s-space-24)");
     }
-    // The layers start under "The change, layer by layer"'s line, the same divider; each open layer
-    // after the first has its own.
-    expect(borderTop(document.querySelector(".walk-divider")!)).toBe(divider);
+    // The layers start under "The change, layer by layer", the last section; each open layer after
+    // the first has its own divider.
     const heads = [...document.querySelectorAll(".walk-layer-head")];
     expect(heads).toHaveLength(2);
     expect(getComputedStyle(heads[0].querySelector("h3")!).fontSize).toBe("var(--s-size-lg)");

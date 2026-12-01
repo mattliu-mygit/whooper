@@ -2,7 +2,7 @@ import { screen, waitFor, within } from "@testing-library/dom";
 import { describe, expect, it, vi, type Mock } from "vitest";
 import { NAME_RUN, RETRY_RUN } from "../fixtures";
 import type { Finding, FindingsResult } from "../protocol";
-import { enabled, fireEvent, follows, openReview, press, SLOW, viewsButton, walkthrough } from "../test/review";
+import { enabled, fireEvent, follows, openReview, press, sectionFold, SLOW, viewsButton, walkthrough } from "../test/review";
 
 const RUN = RETRY_RUN;
 const placeCard = () => document.querySelector<HTMLElement>(".place-card");
@@ -845,6 +845,153 @@ describe("draft comments in Places to look", () => {
     expect(within(panel()).queryByRole("region", { name: "Draft comment on retry.rs:3" })).not.toBeInTheDocument();
     fireEvent.click(within(card).getByRole("button", { name: "Discard" }));
     await waitFor(() => expect(screen.queryByRole("region", { name: /^Other draft comments/ })).not.toBeInTheDocument(), SLOW);
+  }, 30_000);
+});
+
+/** The walkthrough's sections, by part, in order, for the retry review with its calls and co-change files. */
+const PARTS = ["description", "summary", "places", "calls", "checked", "co-change", "layers"];
+/** Each section's fold as open or folded, in PARTS order. */
+const folds = () => PARTS.map((part) => `${part} ${sectionFold(part).getAttribute("aria-expanded") === "true" ? "open" : "folded"}`);
+const body = (part: string) => document.getElementById(sectionFold(part).getAttribute("aria-controls")!)!;
+
+describe("the PR's description at the top of the walkthrough", () => {
+  it("shows the description as Markdown under the verdict, with Whooper's summary folded after it", async () => {
+    renderReview();
+    await walkthrough();
+    const description = screen.getByRole("region", { name: "Description" });
+    expect(follows(screen.getByRole("region", { name: "Verdict" }), description)).toBe(true);
+    expect(within(description).getByRole("heading", { name: "Why" })).toBeInTheDocument();
+    expect(within(description).getByText("3").tagName).toBe("STRONG");
+    expect(within(description).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["Adds RetryPolicy, which waits twice as long before each try.", "The client tries 5 times."]);
+    expect(sectionFold("description")).toHaveTextContent(/^Description \d+ words$/);
+    // The verdict keeps Whooper's reason.
+    expect(screen.getByRole("region", { name: "Verdict" })).toHaveTextContent("The policy is small and its tests pass.");
+
+    const summary = screen.getByRole("region", { name: "Whooper's summary" });
+    expect(follows(description, summary)).toBe(true);
+    expect(sectionFold("summary")).toHaveAttribute("aria-expanded", "false");
+    // Folded, its title says its first words.
+    expect(sectionFold("summary")).toHaveTextContent("Whooper's summary Uploads retry with a RetryPolicy instead of a fixed loop.");
+    expect(within(summary).getByText(/Uploads retry with a/, { selector: "p" })).not.toBeVisible();
+    fireEvent.click(sectionFold("summary"));
+    expect(within(summary).getByText(/Uploads retry with a/, { selector: "p" })).toBeVisible();
+    expect(within(summary).getByRole("table")).toHaveTextContent("tries 5 times, waiting longer each time");
+    expect(sectionFold("summary")).toHaveTextContent(/^Whooper's summary$/);
+  }, 30_000);
+
+  it("cuts a long description to about 8 lines, which Show all opens and Show less cuts again", async () => {
+    // jsdom lays nothing out: the description runs past its cut.
+    const height = (name: "scrollHeight" | "clientHeight", value: number) => {
+      const old = Object.getOwnPropertyDescriptor(Element.prototype, name)!;
+      Object.defineProperty(Element.prototype, name, {
+        configurable: true,
+        get(this: Element) {
+          return this.classList.contains("walk-description") ? value : old.get!.call(this);
+        },
+      });
+      return () => Object.defineProperty(Element.prototype, name, old);
+    };
+    const undo = [height("scrollHeight", 400), height("clientHeight", 160)];
+    try {
+      renderReview();
+      await walkthrough();
+      const more = await screen.findByRole("button", { name: "Show all" }, SLOW);
+      const text = document.getElementById(more.getAttribute("aria-controls")!)!;
+      expect(text).toHaveClass("walk-description");
+      expect(text).toHaveAttribute("data-clip");
+      expect(more).toHaveAttribute("aria-expanded", "false");
+      fireEvent.click(more);
+      expect(text).not.toHaveAttribute("data-clip");
+      expect(more).toHaveAttribute("aria-expanded", "true");
+      expect(more).toHaveTextContent("Show less");
+      fireEvent.click(more);
+      expect(text).toHaveAttribute("data-clip");
+      expect(more).toHaveTextContent("Show all");
+    } finally {
+      undo.forEach((restore) => restore());
+    }
+  }, 30_000);
+
+  it("shows a short description whole, with no Show all", async () => {
+    renderReview();
+    await walkthrough();
+    await screen.findByRole("heading", { name: "Why" });
+    expect(screen.queryByRole("button", { name: "Show all" })).not.toBeInTheDocument();
+  }, 30_000);
+
+  it("says No description when the PR has none", async () => {
+    renderReview({ description: "  " });
+    await walkthrough();
+    const description = screen.getByRole("region", { name: "Description" });
+    expect(description).toHaveTextContent("No description.");
+    expect(sectionFold("description")).toHaveTextContent(/^Description none$/);
+  }, 30_000);
+});
+
+describe("folding the walkthrough's sections", () => {
+  it("starts every section open but Whooper's summary and what Whooper checked and didn't", async () => {
+    renderReview();
+    await walkthrough();
+    expect(folds()).toEqual(["description open", "summary folded", "places open", "calls open", "checked folded", "co-change open", "layers open"]);
+  }, 30_000);
+
+  it("folds and opens each section from its title, which says what it holds while folded", async () => {
+    renderReview();
+    await walkthrough();
+    for (const part of PARTS) {
+      const fold = sectionFold(part);
+      const open = fold.getAttribute("aria-expanded") === "true";
+      // A native button inside the section's heading, so Enter and Space work; npm run check:webkit presses them.
+      expect(fold.tagName).toBe("BUTTON");
+      expect(fold).toHaveAttribute("type", "button");
+      expect(fold.closest("h3")).not.toBeNull();
+      fireEvent.click(fold);
+      expect(fold, part).toHaveAttribute("aria-expanded", open ? "false" : "true");
+      if (open) expect(body(part), part).not.toBeVisible();
+      else expect(body(part), part).toBeVisible();
+      fireEvent.click(fold);
+      expect(fold, part).toHaveAttribute("aria-expanded", open ? "true" : "false");
+    }
+    fireEvent.click(sectionFold("places"));
+    expect(sectionFold("places")).toHaveTextContent(/^Places to look 2$/);
+    fireEvent.click(sectionFold("layers"));
+    expect(sectionFold("layers")).toHaveTextContent(/^The change, layer by layer 2 files in 2 layers · 0 read$/);
+    fireEvent.click(sectionFold("calls"));
+    expect(sectionFold("calls")).toHaveTextContent(/^Calls before and after A failed upload$/);
+    fireEvent.click(sectionFold("co-change"));
+    expect(sectionFold("co-change")).toHaveTextContent(/^Files that usually change with these 1 file$/);
+  }, 30_000);
+
+  it("keeps each section open or folded for every review while the page stays loaded", async () => {
+    const host = renderReview();
+    await walkthrough();
+    fireEvent.click(sectionFold("places"));
+    fireEvent.click(sectionFold("summary"));
+    fireEvent.click(sectionFold("layers"));
+    host.open(`/reviews/${NAME_RUN}`);
+    await waitFor(() => expect(screen.getByRole("region", { name: "Verdict" })).not.toHaveTextContent("Review 1 · 2252c0f"), SLOW);
+    expect(sectionFold("places")).toHaveAttribute("aria-expanded", "false");
+    expect(sectionFold("summary")).toHaveAttribute("aria-expanded", "true");
+    expect(sectionFold("layers")).toHaveAttribute("aria-expanded", "false");
+    expect(sectionFold("description")).toHaveAttribute("aria-expanded", "true");
+    host.open(`/reviews/${RUN}`);
+    await waitFor(() => expect(screen.getByRole("region", { name: "Verdict" })).toHaveTextContent("Review 1 · 2252c0f"), SLOW);
+    expect(folds()).toEqual(["description open", "summary open", "places folded", "calls open", "checked folded", "co-change open", "layers folded"]);
+  }, 30_000);
+
+  it("opens Places to look on j, and the layers when the navigator opens a layer or a place", async () => {
+    renderReview();
+    const nav = await walkthrough();
+    fireEvent.click(sectionFold("places"));
+    press("j");
+    expect(sectionFold("places")).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("tab", { name: /Five attempts/ })).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(sectionFold("layers"));
+    fireEvent.click(within(nav).getByRole("button", { name: /^2 · The client uses it/ }));
+    expect(sectionFold("layers")).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(sectionFold("layers"));
+    fireEvent.click(within(nav).getByRole("button", { name: /^1The delay doubles/ }));
+    expect(sectionFold("layers")).toHaveAttribute("aria-expanded", "true");
   }, 30_000);
 });
 
