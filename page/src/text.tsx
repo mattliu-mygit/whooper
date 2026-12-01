@@ -214,3 +214,42 @@ export function concernWords(kinds: readonly Finding["kind"][]): string {
   });
   return series(words);
 }
+
+/** A line of three or more box-drawing dashes, alone or in a code span, with a label or none, such as
+ * "`★ Insight ─────`" and "`─────`", the lines Claude Code's explanatory output style frames an
+ * insight with. */
+const DASH_LINE = /^\s*`?\s*[─━═]*\s*([^─━═`]*?)\s*[─━═]{3,}\s*`?\s*$/;
+/** The start of a fenced code block: up to three spaces, then three or more backticks or tildes. */
+const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+
+/** An agent's answer as the page draws it in Markdown: a line of box-drawing dashes outside code
+ * blocks becomes a thematic break (---), which app.css draws as a thin rule, with its label, such as
+ * "★ Insight", in bold below it. Drawn as written, such a line is a code span wider than the Ask
+ * panel, which wraps onto a second line like a broken underline. */
+export function answerMarkdown(text: string): string {
+  const out: string[] = [];
+  let fence: string | null = null;
+  for (const line of text.split("\n")) {
+    if (fence !== null) {
+      // A fence closes on a line of at least as many of its own characters, and nothing else.
+      if (new RegExp(`^ {0,3}${fence[0] === "`" ? "`" : "~"}{${fence.length},}\\s*$`).test(line)) fence = null;
+      out.push(line);
+      continue;
+    }
+    const opened = FENCE.exec(line);
+    if (opened) {
+      fence = opened[1];
+      out.push(line);
+      continue;
+    }
+    const dashes = DASH_LINE.exec(line);
+    if (!dashes) {
+      out.push(line);
+      continue;
+    }
+    // Blank lines around the rule keep it from turning the line above into a heading.
+    out.push("", "---", "");
+    if (dashes[1]) out.push(`**${dashes[1]}**`, "");
+  }
+  return out.join("\n");
+}

@@ -24,7 +24,9 @@
 //! everything it started. Devin Desktop sets ACP_BACKEND and WINDSURF_EXT_HOST_PID in its shells; the
 //! CLI ignores its own login while ACP_BACKEND is set, and quits once the process
 //! WINDSURF_EXT_HOST_PID names exits, so Devin runs without both. Each Devin session is deleted once
-//! its transcript is saved, so runs don't fill Devin Desktop's session list.
+//! its transcript is saved, so runs don't fill Devin Desktop's session list, but for an ask's: a
+//! conversation's asks run in one session, which each follow-up resumes, and which goes once the
+//! conversation lets its checkout folder go (src/ask_workspace.rs).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -76,13 +78,15 @@ pub enum Job<'a> {
         prefix: &'a Path,
     },
     /// An ask: the prompt file, the answer file, the prefix of its record files, the review's run
-    /// directory, and the checkout folder it works in, when it has one (src/ask_workspace.rs).
+    /// directory, the checkout folder it works in, when it has one (src/ask_workspace.rs), and the
+    /// session of its conversation it resumes, when it has one (ask_session).
     Ask {
         prompt: &'a Path,
         answer: &'a Path,
         prefix: &'a Path,
         run: &'a Path,
         workspace: Option<&'a Path>,
+        resume: Option<&'a str>,
     },
     /// A run that only reads a review's record, as whooper rewrite-places's: the prompt file, the
     /// answer file, the prefix of its record files, and the review's run directory. It may read what an
@@ -155,15 +159,43 @@ fn devin_config(allow_none: bool, deny: &[&str]) -> Value {
     config
 }
 
-/// Deletes the Devin session a transcript names.
-fn devin_rm(transcript: &Path) {
-    if let Some(id) = fsx::read_object(transcript)
+/// The session_id a Devin transcript names.
+fn devin_session(transcript: &Path) -> Option<String> {
+    fsx::read_object(transcript)
         .as_ref()
         .and_then(|t| fsx::str_of(t, "session_id").map(str::to_string))
-    {
+}
+
+/// Deletes the Devin session a transcript names.
+fn devin_rm(transcript: &Path) {
+    if let Some(id) = devin_session(transcript) {
+        forget_session("devin", &id);
+    }
+}
+
+/// The session an ask's run started or resumed, which the next ask of its conversation resumes: the
+/// session_id of Claude's init line, or of Devin's exported transcript. None when the run started
+/// none, as when --resume names a session the CLI no longer has: Claude then prints only an error
+/// result, and Devin exits before it exports anything (both seen on 2026-12-01).
+pub fn ask_session(agent: &str, prefix: &Path) -> Option<String> {
+    match agent {
+        "claude" => stream(&with_suffix(prefix, ".transcript.jsonl"))
+            .into_iter()
+            .find(|l| l["type"] == "system" && l["subtype"] == "init")
+            .and_then(|l| l["session_id"].as_str().map(str::to_string)),
+        _ => devin_session(&with_suffix(prefix, ".transcript.json")),
+    }
+}
+
+/// Deletes an agent's session no ask resumes any more, so runs don't fill Devin Desktop's session
+/// list. Claude Code has no command that deletes a session, and deletes its sessions itself once
+/// they are older than its cleanupPeriodDays setting, 30 days by default.
+pub fn forget_session(agent: &str, id: &str) {
+    if agent == "devin" {
         let _ = devin_command()
-            .args(["rm", &id, "--force"])
+            .args(["rm", id, "--force"])
             .stdout(Stdio::null())
+            .stderr(Stdio::null())
             .status();
     }
 }
@@ -318,6 +350,7 @@ pub fn run(
                 prefix,
                 run,
                 workspace,
+                resume,
                 ..
             },
         ) => {
@@ -349,11 +382,15 @@ pub fn run(
             if let Some(workspace) = workspace {
                 command.arg(workspace);
             }
+            // The session is kept, so the conversation's next ask resumes it with only its question,
+            // and the agent keeps what it read and the skills it loaded.
+            if let Some(id) = resume {
+                command.args(["--resume", id]);
+            }
             // Partial messages put the answer in the transcript as it is written, which whooper ask
             // copies to asks/<n>.partial.md for the page.
             command
                 .args([
-                    "--no-session-persistence",
                     "--output-format",
                     "stream-json",
                     "--include-partial-messages",
@@ -567,6 +604,7 @@ pub fn run(
                 prompt,
                 prefix,
                 workspace,
+                resume,
                 ..
             },
         ) => {
@@ -603,6 +641,10 @@ pub fn run(
                 .arg(with_suffix(prefix, ".transcript.json"))
                 .stdout(Stdio::null())
                 .stderr(file(&with_suffix(prefix, ".stderr.log"))?);
+            // The session stays, for the conversation's next ask, as Claude's does.
+            if let Some(id) = resume {
+                command.args(["--resume", id]);
+            }
         }
         ("devin", Job::Read { prompt, prefix, .. }) => {
             // None of the user's allow rules, any of which could approve a command or a write outside
@@ -744,7 +786,11 @@ pub fn run(
         | ("devin", Job::Ask { answer, prefix, .. })
         | ("devin", Job::Read { answer, prefix, .. })
         | ("devin", Job::Resolve { answer, prefix, .. }) => {
-            devin_rm(&with_suffix(prefix, ".transcript.json"));
+            // An ask's session stays for its conversation's next ask; src/ask_workspace.rs deletes it
+            // once the conversation lets its folder go.
+            if !matches!(job, Job::Ask { .. }) {
+                devin_rm(&with_suffix(prefix, ".transcript.json"));
+            }
             if status != 0 {
                 return Ok(Ended::Exited(status));
             }

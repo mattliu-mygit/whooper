@@ -6,8 +6,9 @@
 //! A repo has at most SLOTS of them. Each belongs to one conversation, the asks that share a thread,
 //! from the first ask that takes it until it goes IDLE unused or another conversation needs a folder
 //! and every one is taken; ask.json in the folder names the conversation, when its last ask ended,
-//! and the setup script's variables once ask-setup ran it. A follow-up in the same conversation gets
-//! the folder as its last ask left it, with the agent's edits, builds, and databases; a new
+//! the agent session its asks run in, and the setup script's variables once ask-setup ran it. A
+//! follow-up in the same conversation gets the folder as its last ask left it, with the agent's edits,
+//! builds, and databases, and resumes the session, whose paths name the folder's files; a new
 //! conversation takes a folder no conversation holds, or else the one its conversation used least
 //! recently, runs the old conversation's teardown script when its setup ran, and checks its commits
 //! out over what is there, discarding changes and removing untracked and ignored files.
@@ -17,7 +18,8 @@
 //! setup script itself with ask-setup when a test needs its services, such as databases, since most
 //! questions need none and the script can take minutes. Whooper runs the teardown script when the user
 //! stops an ask, when the folder goes to another conversation, and when whooper run, or the next ask,
-//! finds the folder IDLE unused (free_idle).
+//! finds the folder IDLE unused (free_idle). The last two also end the conversation's session, so its
+//! next ask starts a new one whose prompt carries the conversation so far.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -78,11 +80,47 @@ impl Workspace {
         }
     }
 
+    /// The session the conversation's asks run in when agent ran them, as keep_session saved it.
+    pub fn session(&self, agent: &str) -> Option<Session> {
+        let record = fsx::read_json(&self.folder.join(RECORD))?;
+        let session = &record["session"];
+        if session["agent"] != agent {
+            return None;
+        }
+        Some(Session {
+            id: session["id"].as_str()?.to_string(),
+            asked_at: session["asked_at"].as_i64().unwrap_or(0),
+        })
+    }
+
+    /// Saves id as the session of the conversation's asks, which agent ran from asked_at, a Unix time in
+    /// milliseconds, on; a session it replaces is deleted (agent::forget_session).
+    pub fn keep_session(&self, agent: &str, id: &str, asked_at: i64) {
+        let path = self.folder.join(RECORD);
+        let Some(mut record) = fsx::read_json(&path) else {
+            return;
+        };
+        if let Some(old) = record["session"]["id"].as_str()
+            && old != id
+        {
+            crate::agent::forget_session(record["session"]["agent"].as_str().unwrap_or(""), old);
+        }
+        record["session"] = json!({"agent": agent, "id": id, "asked_at": asked_at});
+        let _ = fsx::write_file(&path, &fsx::pretty(&record), false);
+    }
+
     /// Runs the teardown script when ask-setup ran the setup script, as when the user stops an ask:
     /// the conversation keeps its folder, with the agent's changes, and a later ask runs ask-setup again.
     pub fn tear_down(&self, whooper: &Whooper) {
         tear_down(whooper, &self.folder);
     }
+}
+
+/// A conversation's agent session: its ID, and when the ask that last ran in it started, as a Unix
+/// time in milliseconds, from which its next ask tells it what changed in the review's record.
+pub struct Session {
+    pub id: String,
+    pub asked_at: i64,
 }
 
 /// The checkout folders of repo, ask-0 to ask-<SLOTS - 1>.
@@ -173,8 +211,7 @@ fn prepare(
     merge_base: &str,
 ) -> Result<()> {
     let folder = &workspace.folder;
-    tear_down(whooper, folder);
-    let _ = fs::remove_file(folder.join(RECORD));
+    let_go(whooper, folder);
     let clone = whooper.repo(repo)?.clone;
     {
         let _held = lock::wait_exclusive(&clone.join(".git"))?;
@@ -191,6 +228,7 @@ fn prepare(
         "head_sha": head,
         "merge_base": merge_base,
         "used_at": jiff::Timestamp::now().as_second(),
+        "session": null,
         "setup": null,
     });
     fsx::write_file(&folder.join(RECORD), &fsx::pretty(&record), false)?;
@@ -230,9 +268,21 @@ fn tear_down(whooper: &Whooper, folder: &Path) {
     let _ = fsx::write_file(&folder.join(RECORD), &fsx::pretty(&record), false);
 }
 
+/// Ends the conversation folder belongs to: runs its teardown script when its setup ran, deletes its
+/// agent session, and forgets it.
+fn let_go(whooper: &Whooper, folder: &Path) {
+    tear_down(whooper, folder);
+    if let Some(record) = fsx::read_json(&folder.join(RECORD))
+        && let Some(id) = record["session"]["id"].as_str()
+    {
+        crate::agent::forget_session(record["session"]["agent"].as_str().unwrap_or(""), id);
+    }
+    let _ = fs::remove_file(folder.join(RECORD));
+}
+
 /// Lets go every folder of every repo whose conversation's last ask ended more than IDLE ago and that
-/// no ask holds: runs its teardown script when its setup ran, and forgets the conversation, so the
-/// folder holds no service and goes to the next conversation first. The worktrees stay as they are
+/// no ask holds (let_go), so the folder holds no service and goes to the next conversation first, and
+/// the conversation's next ask starts a new session. The worktrees stay as they are
 /// until the next conversation checks out its commits over them.
 pub fn free_idle(whooper: &Whooper) {
     let now = jiff::Timestamp::now().as_second();
@@ -249,8 +299,7 @@ pub fn free_idle(whooper: &Whooper) {
                 continue;
             }
             if let Ok(Some(_held)) = lock::try_exclusive(&folder) {
-                tear_down(whooper, &folder);
-                let _ = fs::remove_file(folder.join(RECORD));
+                let_go(whooper, &folder);
             }
         }
     }

@@ -212,7 +212,11 @@ fn the_claude_ask_run_runs_with_full_access() {
     assert!(args[add + 2].ends_with(&format!("/{folder}")), "{args:?}");
     let trees = a.w.root().join("cache/whooper/ask-trees");
     assert_eq!(args[add + 3], trees.display().to_string());
-    assert_eq!(args[add + 4], "--no-session-persistence");
+    // The session is kept, for the conversation's follow-ups; with no workspace to keep its ID in,
+    // none resumes it.
+    assert_eq!(args[add + 4], "--output-format");
+    assert!(!args.contains(&"--no-session-persistence".to_string()));
+    assert!(!args.contains(&"--resume".to_string()));
     assert!(trees.is_dir());
     // Without a workspace it starts in the tools folder, which holds ask-read and ask-setup, first on
     // the shell's PATH.
@@ -1873,4 +1877,207 @@ wait"#,
         (&record["conversation"], &record["setup"]),
         (&json!(format!("{RUN_ID}/2")), &Value::Null)
     );
+}
+
+/// The session a run's arguments resume, if any.
+fn resumed(args: &[String]) -> Option<String> {
+    args.iter()
+        .position(|a| a == "--resume")
+        .map(|i| args[i + 1].clone())
+}
+
+/// A claude that records each call's arguments as args.<call>, and the steps whooper ask wrote before
+/// it as steps.<call>, and prints the init line of the session it resumes, or of a new one, s-<call>.
+/// A session named in the file lost is one it no longer has: it says so and exits 1, as Claude Code
+/// does. It answers with the file answer, or gives no answer when that is empty.
+fn session_claude(a: &Ask) {
+    a.w.fake(
+        "claude",
+        r#"fakes="${0%/*}"
+n=$(($(cat "$fakes/calls" 2>/dev/null || echo 0) + 1))
+echo "$n" > "$fakes/calls"
+printf '%s\n' "$@" > "$fakes/args.$n"
+cat "$WHOOPER_RUN"/asks/*.steps.txt > "$fakes/steps.$n" 2>/dev/null
+session= prev=
+for arg in "$@"; do
+  if [ "$prev" = --resume ]; then session="$arg"; fi
+  prev="$arg"
+done
+if [ -n "$session" ] && grep -qx "$session" "$fakes/lost" 2>/dev/null; then
+  echo "No conversation found with session ID: $session" >&2
+  printf '{"type": "result", "subtype": "error_during_execution", "is_error": true, "session_id": "%s"}\n' "$session"
+  exit 1
+fi
+session="${session:-s-$n}"
+printf '{"type": "system", "subtype": "init", "session_id": "%s"}\n' "$session"
+answer=$(cat "$fakes/answer")
+if [ -n "$answer" ]; then
+  printf '{"type": "result", "subtype": "success", "result": "%s"}\n' "$answer"
+fi"#,
+    );
+}
+
+#[test]
+fn a_conversations_asks_run_in_one_session_that_follow_ups_and_retries_resume() {
+    let a = Ask::new();
+    let folder = a.on_a_clone().join("ask-0");
+    session_claude(&a);
+    let session = || read_json(&folder.join("ask.json"))["session"].clone();
+    let call = |n: usize| a.recorded(&format!("args.{n}"));
+    let steps = |n: usize| fs::read_to_string(a.w.fakes.join(format!("steps.{n}"))).unwrap();
+
+    // The first ask starts a session with the whole prompt, and the conversation's folder keeps its ID.
+    assert_eq!(text(&a.ask(&[RUN_ID, QUESTION])).0, Some(0));
+    assert_eq!(resumed(&call(1)), None);
+    assert!(a.prompt(1).contains("\n## Your workspace\n"));
+    assert_eq!(
+        (session()["agent"].clone(), session()["id"].clone()),
+        (json!("claude"), json!("s-1"))
+    );
+
+    // A follow-up resumes it in the same folder with only its question, its finding, and the record's
+    // files that changed since: drafts.json, which the user edited, but not log.md.
+    fs::write(a.run.join("drafts.json"), "{}").unwrap();
+    let out = a.ask(&[RUN_ID, "And then?", "--thread", "1", "--finding", "2"]);
+    assert_eq!(text(&out).0, Some(0), "{}", text(&out).2);
+    assert_eq!(resumed(&call(2)), Some("s-1".into()));
+    let prompt = a.prompt(2);
+    assert!(prompt.starts_with("## A follow-up\n"), "{prompt}");
+    assert!(
+        prompt.contains(&format!(
+            "\n- {}: the user's choices for the review",
+            a.run.join("drafts.json").display()
+        )),
+        "{prompt}"
+    );
+    assert!(
+        prompt.contains("\n## The finding\n\nThe question is about finding 2, Invisible characters in the setup steps (README.md:3), in findings.json.\n"),
+        "{prompt}"
+    );
+    assert!(
+        prompt.ends_with("\n## The question\n\nAnd then?\n"),
+        "{prompt}"
+    );
+    for gone in [
+        "log.md",
+        "## The review's record",
+        "## Your workspace",
+        "## The conversation so far",
+        "## The pull request's stack",
+    ] {
+        assert!(!prompt.contains(gone), "{gone} in {prompt}");
+    }
+    assert_eq!(session()["id"], "s-1");
+
+    // A follow-up that fails is retried in the same session, with its question alone.
+    fs::write(a.w.fakes.join("answer"), "").unwrap();
+    assert_eq!(
+        text(&a.ask(&[RUN_ID, "Fails?", "--thread", "1"])).0,
+        Some(1)
+    );
+    assert_eq!(read_json(&a.run.join("asks/3.json"))["status"], "failed");
+    fs::write(a.w.fakes.join("answer"), "Now it works.").unwrap();
+    assert_eq!(text(&a.ask(&[RUN_ID, "--retry", "3"])).0, Some(0));
+    assert_eq!(resumed(&call(4)), Some("s-1".into()));
+    assert!(a.prompt(3).starts_with("## A follow-up\n"));
+    assert!(a.prompt(3).ends_with("\n## The question\n\nFails?\n"));
+
+    // When claude no longer has the session, the resumed run exits at once, and a new session starts
+    // with the whole prompt, which carries the conversation so far, and a step that says why.
+    fs::write(a.w.fakes.join("lost"), "s-1\n").unwrap();
+    let out = a.ask(&[RUN_ID, "Still there?", "--thread", "1"]);
+    assert_eq!(
+        text(&out),
+        (Some(0), "Now it works.\n".into(), String::new())
+    );
+    assert_eq!(resumed(&call(5)), Some("s-1".into()));
+    assert_eq!(resumed(&call(6)), None);
+    assert_eq!(
+        steps(6),
+        "Starting a new session: the old one could not be resumed"
+    );
+    for kept in [
+        "\n## Your workspace\n",
+        "\n## The conversation so far\n",
+        "\nFails?\n",
+    ] {
+        assert!(a.prompt(4).contains(kept), "{kept} in {}", a.prompt(4));
+    }
+    assert_eq!(session()["id"], "s-6");
+    assert!(!a.run.join("asks/4.steps.txt").exists());
+
+    // Once the conversation lets its folder go, 30 minutes after its last ask, its next follow-up
+    // starts a new session the same way.
+    a.age(&folder);
+    assert_eq!(
+        text(&a.ask(&[RUN_ID, "Later?", "--thread", "1"])).0,
+        Some(0)
+    );
+    assert_eq!(resumed(&call(7)), None);
+    assert_eq!(steps(7), "Starting a new session: the old one expired");
+    assert!(a.prompt(5).contains("\n## The conversation so far\n"));
+    assert_eq!(session()["id"], "s-7");
+
+    // A new conversation starts its own session, with no step about an old one.
+    assert_eq!(text(&a.ask(&[RUN_ID, "Another?"])).0, Some(0));
+    assert_eq!(resumed(&call(8)), None);
+    assert_eq!(steps(8), "");
+}
+
+#[test]
+fn a_devin_conversation_resumes_its_session_and_deletes_it_once_the_conversation_ends() {
+    let a = Ask::new();
+    let folder = a.on_a_clone().join("ask-0");
+    let mut ran = read_json(&a.run.join("run.json"));
+    ran["agent"] = json!("devin");
+    fs::write(a.run.join("run.json"), ran.to_string()).unwrap();
+    // Each run records its arguments as args.<call>, writes the answer where its prompt says, and
+    // exports the session it resumes, or a new one, devin-<call>; devin rm records what it deletes.
+    a.w.fake(
+        "devin",
+        r#"fakes="${0%/*}"
+if [ "$1" = rm ]; then echo "$@" >> "$fakes/removed"; exit 0; fi
+n=$(($(cat "$fakes/calls" 2>/dev/null || echo 0) + 1))
+echo "$n" > "$fakes/calls"
+printf '%s\n' "$@" > "$fakes/args.$n"
+session=
+while [ $# -gt 1 ]; do
+  case "$1" in
+    --prompt-file) prompt="$2" ;;
+    --export) export="$2" ;;
+    --resume) session="$2" ;;
+  esac
+  shift
+done
+cp "$fakes/answer" "${prompt%/*}/answer.md"
+echo "{\"session_id\": \"${session:-devin-$n}\", \"steps\": []}" > "$export""#,
+    );
+    let removed = || fs::read_to_string(a.w.fakes.join("removed")).unwrap_or_default();
+
+    assert_eq!(text(&a.ask(&[RUN_ID, QUESTION])).0, Some(0));
+    assert_eq!(resumed(&a.recorded("args.1")), None);
+    assert_eq!(
+        read_json(&folder.join("ask.json"))["session"]["id"],
+        "devin-1"
+    );
+    // The session stays for the follow-up, which resumes it.
+    assert_eq!(removed(), "");
+    let out = a.ask(&[RUN_ID, "And then?", "--thread", "1"]);
+    assert_eq!(
+        text(&out),
+        (
+            Some(0),
+            "They hide a change from the reader.\n".into(),
+            String::new()
+        )
+    );
+    assert_eq!(resumed(&a.recorded("args.2")), Some("devin-1".into()));
+    assert!(a.prompt(2).starts_with("## A follow-up\n"));
+    assert_eq!(removed(), "");
+
+    // Once the conversation ends, its session goes.
+    a.age(&folder);
+    assert_eq!(text(&a.ask(&[RUN_ID, "Another?"])).0, Some(0));
+    assert_eq!(removed(), "rm devin-1 --force\n");
+    assert_eq!(resumed(&a.recorded("args.3")), None);
 }

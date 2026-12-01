@@ -410,6 +410,20 @@ describe("an ask the user leaves", () => {
     expect(host.calls("ask")).toEqual([]);
   }, 30_000);
 
+  it("draws the dashed lines that frame an answer's insight, and its --- rules, as thin rules rather than code wider than the panel", async () => {
+    const framed: Ask = { ...answered, answer: "It allows a--b.\n\n`★ Insight ─────────────────`\n- Dashes repeat.\n`─────────────────`\n\n---\n\nThat is all." };
+    openReview(RUN, { asks: [framed] });
+    await walkthrough();
+    fireEvent.click(rail());
+    fireEvent.click(within(panel()!).getByRole("button", { name: /Is the pattern right\?/ }));
+    await waitFor(() => expect(panel()).toHaveTextContent("That is all."));
+    const answer = panel()!.querySelector<HTMLElement>(".ask-answer-text")!;
+    expect(answer.querySelectorAll("hr")).toHaveLength(3);
+    expect(within(answer).getByText("★ Insight").tagName).toBe("STRONG");
+    expect(answer.textContent).not.toContain("─");
+    expect(answer.querySelector("code")).toBeNull();
+  }, 30_000);
+
   it("keeps asking a question the user leaves, which shows as asking on coming back and then its answer", async () => {
     const asked = gate();
     const host = openReview(RUN, {}, { wait: (action) => (action === "ask" ? asked.promise : undefined), answer: (question) => `Answer to ${question}` });

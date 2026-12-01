@@ -383,6 +383,7 @@ fn rewrite(
             work.path().join("partial.md"),
             run.join(format!("{PREFIX}.steps.txt")),
             vec![run.to_path_buf()],
+            Vec::new(),
         )
     });
     let env = vec![
