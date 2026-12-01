@@ -1,17 +1,20 @@
 //! Follow-up reviews. After the user posts a review with comments (whooper submit, event COMMENT) and
 //! the author pushes commits that change the PR's code, whooper sync puts a follow-up on the recheck
-//! list: a work item of kind follow_up at the new head, naming the posted review. A rebase that changes
-//! no code, an approval, a review the user skipped or removed, and a merged or closed PR get none.
+//! list: a work item of kind follow_up at the new head, naming the posted review. So does each later
+//! push that changes the code while the newest review the user posted is that comment, as when the
+//! user did not post a follow-up. A rebase that changes no code, a later posted approval, a review the
+//! user skipped or removed, and a merged or closed PR get none.
 //!
 //! Before the run starts, whooper-review saves what the follow-up checks: follow-up.json, the comments
 //! the user posted with each thread's replies, from the review's github.json, and follow-up.patch, what
-//! the author changed since the posted head (incremental_diff). prompts/review-follow-up.md shows them
-//! to the agent, which says in the overview's follow_up whether each comment was fixed, answered in its
-//! thread, or is still open, and reviews only what changed since. The walkthrough's Your comments and
-//! the list's row ("follow-up · 3 of 4 addressed") read the two together.
+//! the author changed since the PR's newest review, the posted one or a follow-up of it
+//! (incremental_diff). prompts/review-follow-up.md shows them to the agent, which says in the
+//! overview's follow_up whether each comment was fixed, answered in its thread, or is still open, and
+//! reviews only what changed since. The walkthrough's Your comments and the list's row ("follow-up · 3
+//! of 4 addressed") read the two together.
 
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use serde_json::{Value, json};
@@ -25,7 +28,7 @@ pub const KIND: &str = "follow_up";
 pub const FILE: &str = "follow-up.json";
 /// What the author changed since the posted review, in its run folder.
 pub const PATCH: &str = "follow-up.patch";
-/// The ref a follow-up's review fetches the posted head into, under refs/whooper/<run-id>/.
+/// The ref a follow-up's review fetches the head its diff starts at into, under refs/whooper/<run-id>/.
 pub const REF: &str = "reviewed";
 
 /// The head the user posted run's review on as a comment, from its submit.json: the head the review
@@ -38,29 +41,58 @@ pub fn commented_head(run: &Path) -> Option<String> {
         .flatten()
 }
 
-/// For whooper sync: puts a follow-up on the recheck list when the PR's newest review, in run, is one
-/// the user posted as a comment, the user neither skipped nor removed it, and the PR's code changed
-/// since, at head_now, whose base branch is base_ref. The caller found the change. At most one per
-/// head: none once a record at head_now names a follow-up, or the list holds the PR at that head or
-/// for another kind of work (work::list_follow_up). Returns whether it listed one.
-pub fn queue(state: &Path, run: &Path, head_now: &str, base_ref: &str) -> Result<bool> {
-    let Some(posted) = commented_head(run) else {
+/// The run of repo's PR pr with the newest run ID, the time its review started, that the user posted a
+/// review from with whooper submit, as an approval or a comment. It lists every run folder, once for
+/// each PR whose code changed since a sync's last look; an index of posted runs is worth it only if
+/// that listing shows in a sync's time.
+fn newest_posted(state: &Path, repo: &str, pr: i64) -> Option<PathBuf> {
+    fsx::entries(&state.join("runs"))
+        .into_iter()
+        .rev()
+        .find(|run| {
+            crate::status::parse_run_id(&fsx::name_of(run)).is_some_and(|(_, n)| n == pr)
+                && read_object(&run.join("run.json"))
+                    .is_some_and(|r| str_of(&r, "repo") == Some(repo))
+                && read_object(&run.join("submit.json"))
+                    .is_some_and(|s| str_of(&s, "status") == Some("posted"))
+        })
+}
+
+/// For whooper sync: puts a follow-up on the recheck list when the newest review the user posted of
+/// the PR of newest, its newest review, is a comment, and the PR's code changed since newest, at
+/// head_now, whose base branch is base_ref. The caller found the change. The follow-up checks the
+/// posted review's comments, and its diff (incremental_diff) starts at the head newest applies to, so
+/// after a follow-up the user did not post, the next one reviews only the commits since that follow-up.
+/// None when the newest posted review is an approval, or the user skipped or removed it or newest. At
+/// most one per head: none once a record at head_now names a follow-up, or the list holds the PR at
+/// that head or for another kind of work (work::list_follow_up). Returns whether it listed one.
+pub fn queue(state: &Path, newest: &Path, head_now: &str, base_ref: &str) -> Result<bool> {
+    let Some(ran) = read_object(&newest.join("run.json")) else {
         return Ok(false);
     };
-    let Some(ran) = read_object(&run.join("run.json")) else {
+    let (Some(repo), Some(pr)) = (str_of(&ran, "repo"), ran.get("pr").and_then(Value::as_i64))
+    else {
         return Ok(false);
     };
-    if posted == head_now
-        || run.join(SKIPPED_BY_USER).exists()
-        || run.join(REMOVED_BY_USER).exists()
-    {
+    let Some(posted_run) = newest_posted(state, repo, pr) else {
+        return Ok(false);
+    };
+    let (Some(posted), Some(since)) = (
+        commented_head(&posted_run),
+        crate::rebase::applies_to(newest, &ran),
+    ) else {
+        return Ok(false);
+    };
+    let marked =
+        |run: &Path| run.join(SKIPPED_BY_USER).exists() || run.join(REMOVED_BY_USER).exists();
+    if posted == head_now || marked(&posted_run) || marked(newest) {
         return Ok(false);
     }
     let item = json!({
-        "kind": KIND, "repo": ran.get("repo"), "pr": ran.get("pr"), "head_sha": head_now,
+        "kind": KIND, "repo": repo, "pr": pr, "head_sha": head_now,
         "base_ref": base_ref, "source": "follow_up", "slack": null,
         "reason": "The author pushed code changes after you posted your review's comments, so this run follows up on them.",
-        "follow_up": {"run_id": fsx::name_of(run), "head_sha": posted},
+        "follow_up": {"run_id": fsx::name_of(&posted_run), "head_sha": posted, "since_head": since},
     });
     let item = item.as_object().unwrap();
     if crate::work::record_path(state, item).exists() {
@@ -86,17 +118,17 @@ fn git(clone: &Path, args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// How incremental_diff found what changed since the posted head.
+/// How incremental_diff found what changed since the head it diffs from (since_head).
 pub enum Since {
-    /// The base the PR builds on did not move: the diff from the posted head to the new one.
+    /// The base the PR builds on did not move: the diff from the old head to the new one.
     SameBase,
-    /// The base moved, by a rebase or a merge of the base branch: the diff from the posted change
+    /// The base moved, by a rebase or a merge of the base branch: the diff from the old head's change
     /// replayed onto the new base to the new head, which leaves out what the base brought.
     Replayed,
-    /// The base moved and the posted change does not replay onto it without conflicts: the plain diff,
+    /// The base moved and the old head's change does not replay onto it without conflicts: the plain diff,
     /// which holds the base's changes too.
     BaseChanges,
-    /// git could not read the posted head.
+    /// git could not read the old head.
     Missing,
 }
 
@@ -112,23 +144,23 @@ impl Since {
 }
 
 /// For whooper-review, while it holds the clone's lock after its fetch: saves in run PATCH, what the
-/// author changed in the PR since posted, the head the user commented on, as git diff from that head to
-/// head with diff.patch's settings. When the PR's merge base moved from the posted head's merge base
-/// with base (a ref of the base the review diffs against) to merge_base, the posted change is first
-/// replayed onto merge_base with git merge-tree, so the diff leaves out what the new base brought. The
-/// posted head is fetched into refs/whooper/<run-id>/reviewed when the clone lacks it; the review's
-/// cleanup deletes that ref.
+/// author changed in the PR since `since`, the head the PR's newest review applied to (since_head), as
+/// git diff from that head to head with diff.patch's settings. When the PR's merge base moved from
+/// since's merge base with base (a ref of the base the review diffs against) to merge_base, since's
+/// change is first replayed onto merge_base with git merge-tree, so the diff leaves out what the new
+/// base brought. since is fetched into refs/whooper/<run-id>/reviewed when the clone lacks it; the
+/// review's cleanup deletes that ref.
 pub fn incremental_diff(
     clone: &Path,
     run: &Path,
-    posted: &str,
+    since: &str,
     head: &str,
     base: &str,
     merge_base: &str,
 ) -> Since {
-    let commit = format!("{posted}^{{commit}}");
+    let commit = format!("{since}^{{commit}}");
     if git(clone, &["cat-file", "-e", &commit]).is_none() {
-        let refspec = format!("{posted}:refs/whooper/{}/{REF}", fsx::name_of(run));
+        let refspec = format!("{since}:refs/whooper/{}/{REF}", fsx::name_of(run));
         let fetch = [
             "fetch",
             "--quiet",
@@ -140,12 +172,12 @@ pub fn incremental_diff(
             return Since::Missing;
         }
     }
-    let Some(old_base) = git(clone, &["merge-base", posted, base]) else {
+    let Some(old_base) = git(clone, &["merge-base", since, base]) else {
         return Since::Missing;
     };
     let old_base = old_base.trim();
-    let (from, since) = if old_base == merge_base {
-        (posted.to_string(), Since::SameBase)
+    let (from, found) = if old_base == merge_base {
+        (since.to_string(), Since::SameBase)
     } else {
         let merge_base_arg = format!("--merge-base={old_base}");
         let replay = [
@@ -154,11 +186,11 @@ pub fn incremental_diff(
             "--no-messages",
             &merge_base_arg,
             merge_base,
-            posted,
+            since,
         ];
         match git(clone, &replay) {
             Some(tree) => (tree.trim().to_string(), Since::Replayed),
-            None => (posted.to_string(), Since::BaseChanges),
+            None => (since.to_string(), Since::BaseChanges),
         }
     };
     let attributes = format!("attr.tree={head}");
@@ -166,7 +198,7 @@ pub fn incremental_diff(
     args.extend(crate::review::PLAIN_DIFF);
     args.extend(["--abbrev=12", &from, head]);
     match git(clone, &args) {
-        Some(patch) if fsx::write_file(&run.join(PATCH), &patch, false).is_ok() => since,
+        Some(patch) if fsx::write_file(&run.join(PATCH), &patch, false).is_ok() => found,
         _ => Since::Missing,
     }
 }
@@ -224,10 +256,19 @@ fn posted_comments(submit: &Object, github: Option<&Value>) -> (Vec<Value>, bool
     (comments, true)
 }
 
+/// The head a follow-up's work item diffs from (incremental_diff): the head its PR's newest review
+/// applied to when sync listed it, else, for an item listed before Whooper saved that, the posted head.
+pub fn since_head(follow_up: &Value) -> Option<&str> {
+    follow_up["since_head"]
+        .as_str()
+        .or(follow_up["head_sha"].as_str())
+}
+
 /// For whooper-review, once it saved github.json: saves FILE in run, what item's follow-up checks: the
-/// review it follows up on, the head the user posted it on, the review's message and comments with
-/// their threads' replies (posted_comments), and how incremental_diff found the change since. Returns
-/// whether it saved one, which a review whose posted review's submit.json is gone can't.
+/// review it follows up on, the head the user posted it on, the head its diff starts at (since_head),
+/// the review's message and comments with their threads' replies (posted_comments), and how
+/// incremental_diff found the change since. Returns whether it saved one, which a review whose posted
+/// review's submit.json is gone can't.
 pub fn save(state: &Path, run: &Path, item: &Object, since: &Since) -> Result<bool> {
     let follow = item.get("follow_up").cloned().unwrap_or(Value::Null);
     let (Some(from), Some(posted)) = (follow["run_id"].as_str(), follow["head_sha"].as_str())
@@ -242,6 +283,7 @@ pub fn save(state: &Path, run: &Path, item: &Object, since: &Since) -> Result<bo
     let saved = json!({
         "run_id": from,
         "reviewed_head": posted,
+        "since_head": since_head(&follow),
         "head_sha": item.get("head_sha"),
         "review_url": submit["response"]["html_url"],
         "message": submit["request"]["body"],

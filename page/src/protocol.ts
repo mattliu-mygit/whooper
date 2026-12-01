@@ -446,12 +446,15 @@ export interface Shown {
   follow_up?: FollowUp | null;
 }
 
-/** follow-up.json: the review a follow-up checks, the head the user posted it on, and each comment
- * the user posted there, by the ID the overview's follow_up names it by, with its link on GitHub and
- * its thread's replies; the link is null when Whooper couldn't find the posted review on GitHub. */
+/** follow-up.json: the review a follow-up checks, the head the user posted it on, the head its diff
+ * starts at (since_head: the posted head, or a later one a follow-up the user did not post read; left
+ * out by an older Whooper), and each comment the user posted there, by the ID the overview's follow_up
+ * names it by, with its link on GitHub and its thread's replies; the link is null when Whooper
+ * couldn't find the posted review on GitHub. */
 export interface FollowUp {
   run_id: string;
   reviewed_head: string;
+  since_head?: string;
   head_sha: string;
   review_url: string | null;
   message: string;

@@ -2,9 +2,10 @@
 //! closed the PR and whether it has new commits since the review, with a few batched GraphQL reads.
 //! It skips the review of a merged PR, and of a closed one when [sync] skip_closed is on, as
 //! whooper-skip does but with the reason in the mark, so Undo skip undoes it. It starts no review and
-//! posts nothing. When the PR's newest review is one the user posted as a comment and the new commits
-//! change the PR's code, not a rebase that changes none, it puts a follow-up review of the new head on
-//! the recheck list for the next round (src/follow_up.rs). It saves what it found in
+//! posts nothing. When the newest review the user posted of the PR is a comment and the commits since
+//! the PR's newest review, that one or a follow-up of it, change the PR's code, not a rebase that
+//! changes none, it puts a follow-up review of the new head on the recheck list for the next round
+//! (src/follow_up.rs). It saves what it found in
 //! <state>/sync/last.json, which whooper-status reads, with each PR's base and head branches, from
 //! which whooper-status finds the stacks among the lists' PRs.
 //! The same reads bring each PR's details for the review page's PR tab, its description, labels, and

@@ -772,17 +772,17 @@ impl Review {
         let worktrees = slot.record();
         checkouts::put(&core, &head, &head_sha)?;
         checkouts::put(&core, &base, &merge_base)?;
-        // A follow-up's change since the head the user commented on, while the clone is this review's.
+        // A follow-up's change since the PR's newest review, while the clone is this review's.
         let follow_up = self
             .item
             .get("follow_up")
-            .and_then(|f| f["head_sha"].as_str())
+            .and_then(crate::follow_up::since_head)
             .filter(|_| str_of(&self.item, "kind") == Some(crate::follow_up::KIND))
-            .map(|posted| {
+            .map(|since| {
                 crate::follow_up::incremental_diff(
                     &core,
                     &run,
-                    posted,
+                    since,
                     &head_sha,
                     &format!("refs/whooper/{}/base", self.run_id),
                     &merge_base,
