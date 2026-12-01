@@ -12,10 +12,6 @@ github_login = "sam-example"
 
 [github]
 orgs = ["example-org"]             # searches, Slack links, and links in drafts stay inside these orgs
-# Also review PRs whose review requests name a team you are in, such as a CODEOWNERS team; off by
-# default. teams keeps only these teams' requests; left empty, every team of yours counts.
-team_requests = false
-teams = []                          # such as ["example-org/evals-team"]
 # Bot accounts that review PRs. Reviews treat a point one of them already raised as raised.
 review_bots = [
   { login = "ci-review-bot", label = "the CI review bot" },
