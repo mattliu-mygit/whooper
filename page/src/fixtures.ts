@@ -1,4 +1,4 @@
-import type { Cause, Connections, DescriptionImage, Drafts, Dot, Examples, FindingsResult, Overview, PrDetails, RequestedPr, Shown, StatusItem, StatusReview, TestGaps, WhooperStatus } from "./protocol";
+import type { Cause, Connections, DescriptionImage, Drafts, Dot, Examples, FindingsResult, Overview, PrDetails, RequestedPr, SavedStack, Shown, StatusItem, StatusReview, TestGaps, WhooperStatus } from "./protocol";
 import { plural } from "./text";
 
 // Invented reviews for the fake host: made-up repos, people, and code, never a real PR.
@@ -23,7 +23,7 @@ export interface RunRecord {
   asks: Shown["asks"];
   /** What whooper-show adds for a review that wrote an overview, and its other views; each part left out
    * prints as missing (null, or [] for co_change). */
-  extras?: Partial<Pick<Shown, "overview" | "overview_problems" | "overview_dropped" | "commits_since_review" | "co_change" | "connections" | "test_gaps" | "examples" | "places_patch" | "description" | "pr_details">>;
+  extras?: Partial<Pick<Shown, "overview" | "overview_problems" | "overview_dropped" | "commits_since_review" | "co_change" | "connections" | "test_gaps" | "examples" | "places_patch" | "description" | "pr_details" | "stack">>;
 }
 
 const PATCH_101 = `diff --git a/internal/cacheconfig/config.go b/internal/cacheconfig/config.go
@@ -272,6 +272,62 @@ export function retryOverview(): Overview {
     },
     checked: ["Ran the client tests at head and base"],
     not_checked: ["Didn't run the upload integration suite"],
+  };
+}
+
+/**
+ * The retry review's PR, #131, as PR 4 of a widgets stack of six as stack.json saves it: the four
+ * PRs the fake lists in ownStack's order, and #135 above, a draft no review lists.
+ */
+export function widgetsStack(): SavedStack {
+  const prs: [number, string][] = [
+    [101, "refactor(cache): separate the cache configuration"],
+    [107, "fix(store): make writers honor version constraints"],
+    [120, "feat(api): page the orders list"],
+    [131, "feat(upload): retry uploads with a policy"],
+    [133, "feat(projects): check names before they name a bucket"],
+    [135, "feat(upload): show each retry's wait in the upload progress bar"],
+  ];
+  return {
+    prs: prs.map(([pr, title], i) => ({
+      pr,
+      title,
+      state: "open",
+      draft: pr === 135,
+      base_ref: i === 0 ? "main" : `stack/${prs[i - 1][0]}`,
+      head_ref: `stack/${pr}`,
+    })),
+    cut: false,
+    fetched_at: "2031-07-27T09:00:00-07:00",
+  };
+}
+
+/**
+ * The retry review's overview with the parts runs before them lack: before and now with the code
+ * line, undo and can-break, a gap with how to check it beside an older one-line gap, and a label for
+ * each PR of widgetsStack, in two areas unless areas is false, when #135 has none either.
+ */
+export function retryOverviewWithExtras(areas = true): Overview {
+  const label = (pr: number, words: string, area: string) => ({ pr, label: words, ...(areas ? { area } : {}) });
+  return {
+    ...retryOverview(),
+    before: "Before this PR, an upload that failed tried twice more at once and then gave up, so a server that answered 503 for 2 seconds lost the upload.",
+    now: "Now it tries up to 5 times, waiting longer each time, so the same 2-second outage only delays it.",
+    code_line: "`RetryPolicy` in `src/retry.rs` says how long `send` in `src/client.rs` waits before each try.",
+    undo: { level: "easy", reason: "a revert puts the fixed loop back; nothing is stored." },
+    can_break: "Uploads from `src/client.rs` only; downloads keep their own loop.",
+    not_checked: [
+      "Didn't run the upload integration suite",
+      { gap: "Waits past the upload's 30 s timeout: the sandbox has no slow server.", how: "Run `cargo test -p client -- --ignored slow_server` against a server that answers 503 for a minute, and watch for the 30 s timeout." },
+    ],
+    stack_labels: [
+      label(101, "Separate cache settings", "Storage"),
+      label(107, "Writers honor versions", "Storage"),
+      label(120, "Page the orders list", "API and client"),
+      label(131, "Retry uploads with a policy", "API and client"),
+      label(133, "Check project names", "Storage"),
+      ...(areas ? [label(135, "Show each retry's wait", "API and client")] : []),
+    ],
   };
 }
 

@@ -116,6 +116,46 @@
       }
     },
     "checked": { "type": "array", "items": { "type": "string" } },
-    "not_checked": { "type": "array", "items": { "type": "string" } }
+    "not_checked": {
+      "type": "array",
+      "description": "What the run could not check. Each is a gap with how to check it, or, in a run from before how, one line.",
+      "items": {
+        "type": ["object", "string"],
+        "required": ["gap", "how"],
+        "additionalProperties": false,
+        "properties": {
+          "gap": { "type": "string", "minLength": 1, "maxLength": 500, "description": "What could not be checked, and why." },
+          "how": { "type": "string", "minLength": 1, "maxLength": 1000, "description": "The step that would check it: a command to run, a place to read, or a question for the author." }
+        }
+      }
+    },
+    "before": { "type": "string", "minLength": 1, "maxLength": 1000, "description": "What users or callers saw before this PR, in plain words with one concrete example, starting \"Before this PR\". The summary opens with it and now. Whooper leaves out before without now, and now without before." },
+    "now": { "type": "string", "minLength": 1, "maxLength": 1000, "description": "What they see now, starting \"Now\", in the same plain words." },
+    "code_line": { "type": "string", "minLength": 1, "maxLength": 500, "description": "One sentence naming the code that makes the change, shown under before and now as \"In the code\"; left out without them." },
+    "undo": {
+      "type": "object",
+      "description": "How hard the PR is to undo once merged.",
+      "required": ["level", "reason"],
+      "additionalProperties": false,
+      "properties": {
+        "level": { "enum": ["easy", "moderate", "hard"] },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 500, "description": "Why, in one plain sentence, such as what a revert leaves behind." }
+      }
+    },
+    "can_break": { "type": "string", "minLength": 1, "maxLength": 500, "description": "What the PR can break if it is wrong, in one short line: the callers, files, or users it reaches." },
+    "stack_labels": {
+      "type": "array",
+      "description": "For a PR in a stack, a short label for each PR of stack.json, for the walkthrough's stack map.",
+      "items": {
+        "type": "object",
+        "required": ["pr", "label"],
+        "additionalProperties": false,
+        "properties": {
+          "pr": { "type": "integer", "minimum": 1 },
+          "label": { "type": "string", "minLength": 1, "maxLength": 80, "description": "3 to 5 plain words on what the PR does." },
+          "area": { "type": "string", "minLength": 1, "maxLength": 60, "description": "The part of the system it changes, one of 2 or 3 areas the whole stack uses." }
+        }
+      }
+    }
   }
 }

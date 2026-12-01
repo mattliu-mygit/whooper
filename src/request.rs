@@ -243,6 +243,8 @@ fn body_stack(body: &str, repo: &str) -> Vec<Ref> {
 struct Found {
     prs: Vec<Pr>,
     notes: Vec<String>,
+    /// The read stopped at MAX_PRS, so a stack may lack PRs past them.
+    cut: bool,
 }
 
 impl Found {
@@ -258,10 +260,10 @@ fn expand(seeds: &[Ref]) -> Result<Found> {
     let mut found = Found {
         prs: vec![],
         notes: vec![],
+        cut: false,
     };
     let mut asked: HashSet<Lookup> = HashSet::new();
     let mut next: Vec<Lookup> = seeds.iter().cloned().map(Lookup::Number).collect();
-    let mut cut = false;
     while !next.is_empty() {
         next.retain(|l| asked.insert(l.clone()));
         if next.is_empty() {
@@ -301,14 +303,14 @@ fn expand(seeds: &[Ref]) -> Result<Found> {
                     continue;
                 }
                 if found.prs.len() >= MAX_PRS {
-                    cut = true;
+                    found.cut = true;
                     break;
                 }
                 found.prs.push(pr);
             }
         }
         next = vec![];
-        if cut {
+        if found.cut {
             break;
         }
         for pr in &found.prs {
@@ -334,7 +336,7 @@ fn expand(seeds: &[Ref]) -> Result<Found> {
             }
         }
     }
-    if cut {
+    if found.cut {
         found.notes.push(format!(
             "read the first {MAX_PRS} pull requests and stopped; name fewer to see the rest"
         ));
@@ -525,6 +527,7 @@ pub fn list_stacks(prs: &[Branches]) -> HashMap<Ref, Value> {
             })
             .collect(),
         notes: vec![],
+        cut: false,
     };
     let parents = parents(&found);
     let mut out = HashMap::new();
@@ -548,6 +551,79 @@ pub fn list_stacks(prs: &[Branches]) -> HashMap<Ref, Value> {
         }
     }
     out
+}
+
+/// The stacks around one PR as GitHub has them now, read as a request reads them (expand): every PR
+/// the read found, which may hold other branches of the stack, and each one's parent.
+pub struct Tree {
+    found: Found,
+    parents: HashMap<Ref, Parent>,
+}
+
+/// Reads repo's PR pr and the rest of its stack from GitHub (expand), at most MAX_PRS PRs; Err when a
+/// read fails, as when gh cannot reach GitHub.
+pub fn tree_of(repo: &str, pr: i64) -> Result<Tree> {
+    let found = expand(&[Ref {
+        repo: repo.to_string(),
+        pr,
+    }])?;
+    let parents = parents(&found);
+    Ok(Tree { found, parents })
+}
+
+impl Tree {
+    /// Whether the read found repo's PR pr.
+    pub fn has(&self, repo: &str, pr: i64) -> bool {
+        self.found
+            .prs
+            .iter()
+            .any(|p| p.repo == repo && p.number == pr)
+    }
+
+    /// The line of the stack through repo's PR pr, bottom first, as stack.json saves it: the PRs below
+    /// it down to the bottom, it, and the PRs built on it, children by number, each {pr, title, state,
+    /// draft, base_ref, head_ref}; a PR on another branch of the stack, which neither builds on it nor
+    /// lies under it, is left out. cut says the read stopped at MAX_PRS, so PRs may be missing.
+    pub fn line(&self, repo: &str, pr: i64) -> Value {
+        let me = Ref {
+            repo: repo.to_string(),
+            pr,
+        };
+        let mut below = vec![];
+        let mut seen = HashSet::from([me.clone()]);
+        let mut at = &me;
+        while let Some(parent) = self.parents.get(at) {
+            if !seen.insert(parent.of.clone()) {
+                break;
+            }
+            below.push(parent.of.clone());
+            at = &parent.of;
+        }
+        below.reverse();
+        let mut line = below;
+        // Depth first from this PR, each PR's children by number, as stacks orders them.
+        let mut next = vec![me];
+        while let Some(r) = next.pop() {
+            line.push(r.clone());
+            let mut children: Vec<Ref> = self
+                .parents
+                .iter()
+                .filter(|(child, p)| p.of == r && seen.insert((*child).clone()))
+                .map(|(child, _)| child.clone())
+                .collect();
+            children.sort_by_key(|c| std::cmp::Reverse(c.pr));
+            next.extend(children);
+        }
+        let prs: Vec<Value> = line
+            .iter()
+            .filter_map(|r| self.found.get(r))
+            .map(|p| {
+                json!({"pr": p.number, "title": p.title, "state": p.state, "draft": p.draft,
+                       "base_ref": p.base_ref, "head_ref": p.head_ref})
+            })
+            .collect();
+        json!({"prs": prs, "cut": self.found.cut})
+    }
 }
 
 /// Whether a review of the PR at head is done: its record there says done.

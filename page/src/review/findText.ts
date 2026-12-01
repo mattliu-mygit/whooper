@@ -9,6 +9,9 @@ import { draftFindings } from "../store";
  * a match in it then counts as one the user would see, and stays the same match once it shows.
  */
 
+/** How the walkthrough's undo line words each level the overview gives. */
+export const UNDO_WORDS = { easy: "Easy", moderate: "Moderate", hard: "Hard" } as const;
+
 /** query as a pattern that finds it anywhere, in any case; null for an empty query. */
 export function findPattern(query: string): RegExp | null {
   return query === "" ? null : new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu");
@@ -100,7 +103,11 @@ export function walkthroughTexts(review: Review): string[] {
     ]),
     ...draftFindings(review).map((finding) => draftText(review, finding)),
     ...overview.checked.map(plain),
-    ...overview.not_checked.map(plain),
+    ...overview.not_checked.flatMap((item) => (typeof item === "string" ? [plain(item)] : [plain(item.gap), `To check: ${plain(item.how)}`])),
+    ...(overview.undo ? ["Undo", `${UNDO_WORDS[overview.undo.level]} — ${plain(overview.undo.reason)}`] : []),
+    ...(overview.can_break ? ["Can break", plain(overview.can_break)] : []),
+    ...(overview.before && overview.now ? [plain(`${overview.before} ${overview.now}`)] : []),
+    ...(overview.before && overview.now && overview.code_line ? [`In the code ${plain(overview.code_line)}`] : []),
     ...overview.layers.flatMap((layer) => [
       layer.title,
       plain(layer.intent),

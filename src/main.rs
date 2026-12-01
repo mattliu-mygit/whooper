@@ -27,6 +27,7 @@ mod review;
 mod round;
 mod schema;
 mod select;
+mod stack;
 mod status;
 mod submit;
 mod sync;

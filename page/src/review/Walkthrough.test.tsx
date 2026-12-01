@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/dom";
 import { describe, expect, it, vi, type Mock } from "vitest";
-import { NAME_RUN, RETRY_RUN } from "../fixtures";
+import { NAME_RUN, RETRY_RUN, retryOverviewWithExtras } from "../fixtures";
 import type { Finding, FindingsResult } from "../protocol";
 import { enabled, fireEvent, follows, openReview, press, sectionFold, SLOW, viewsButton, walkthrough } from "../test/review";
 
@@ -1081,6 +1081,64 @@ describe("the PR's description at the top of the walkthrough", () => {
     const description = screen.getByRole("region", { name: "Description" });
     expect(description).toHaveTextContent("No description.");
     expect(sectionFold("description")).toHaveTextContent(/^Description none$/);
+  }, 30_000);
+});
+
+describe("the overview's parts beyond the places", () => {
+  it("shows Undo and Can break as two labeled lines in their own section under the description", async () => {
+    renderReview({ overview: retryOverviewWithExtras() });
+    await walkthrough();
+    const risk = screen.getByRole("region", { name: "Undo · Can break" });
+    expect(follows(screen.getByRole("region", { name: "Description" }), risk)).toBe(true);
+    expect([...risk.querySelectorAll("dl > div")].map((row) => row.textContent)).toEqual([
+      "UndoEasy — a revert puts the fixed loop back; nothing is stored.",
+      "Can breakUploads from src/client.rs only; downloads keep their own loop.",
+    ]);
+    fireEvent.click(sectionFold("risk"));
+    expect(sectionFold("risk")).toHaveTextContent(/^Undo · Can break Easy to undo$/);
+  }, 30_000);
+
+  it("shows only the line the overview has", async () => {
+    const { undo: _, ...canBreakOnly } = retryOverviewWithExtras();
+    renderReview({ overview: canBreakOnly });
+    await walkthrough();
+    const risk = screen.getByRole("region", { name: "Undo · Can break" });
+    expect([...risk.querySelectorAll("dt")].map((dt) => dt.textContent)).toEqual(["Can break"]);
+  }, 30_000);
+
+  it("leads Whooper's summary with Before this PR ... Now ..., then the code line, then the summary", async () => {
+    renderReview({ overview: retryOverviewWithExtras() });
+    await walkthrough();
+    expect(sectionFold("summary")).toHaveTextContent(/^Whooper's summary Before this PR, an upload that failed/);
+    fireEvent.click(sectionFold("summary"));
+    const summary = screen.getByRole("region", { name: "Whooper's summary" });
+    const paragraphs = [...summary.querySelectorAll(".walk-section-body > p")];
+    expect(paragraphs.map((p) => p.textContent!.slice(0, 30))).toEqual(["Before this PR, an upload that", "In the code RetryPolicy in src", "Uploads retry with a RetryPoli"]);
+    expect(paragraphs[0]).toHaveTextContent(/lost the upload\. Now it tries up to 5 times/);
+    expect(paragraphs[1]).toHaveClass("walk-code-line");
+  }, 30_000);
+
+  it("says To check: under each gap that says how, and nothing under an older one-line gap", async () => {
+    renderReview({ overview: retryOverviewWithExtras() });
+    await walkthrough();
+    fireEvent.click(sectionFold("checked"));
+    const gaps = [...document.querySelectorAll('[data-kind="not"] li')];
+    expect(gaps.map((li) => li.textContent)).toEqual([
+      "–Didn't run the upload integration suite",
+      "–Waits past the upload's 30 s timeout: the sandbox has no slow server.To check: Run cargo test -p client -- --ignored slow_server against a server that answers 503 for a minute, and watch for the 30 s timeout.",
+    ]);
+    expect(sectionFold("checked")).toHaveTextContent("Checked 1 thing · 2 not checked");
+  }, 30_000);
+
+  it("draws a review from before these parts as it did: no undo lines, no stack map, and the summary alone", async () => {
+    renderReview();
+    await walkthrough();
+    expect(screen.queryByRole("region", { name: "Undo · Can break" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Stack" })).toBeNull();
+    fireEvent.click(sectionFold("summary"));
+    const summary = screen.getByRole("region", { name: "Whooper's summary" });
+    expect([...summary.querySelectorAll(".walk-section-body > p")].map((p) => p.textContent)).toEqual(["Uploads retry with a RetryPolicy instead of a fixed loop."]);
+    expect(document.querySelector(".walk-how")).toBeNull();
   }, 30_000);
 });
 

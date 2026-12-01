@@ -1,5 +1,5 @@
 import { createFakeHost } from "../src/fakeHost";
-import { HUNKS_PATCH, longFlow, manyReviews, MEDIA_DESCRIPTION, MEDIA_DESCRIPTION_HTML, mediaDescriptionImages, ownStack, RETRY_RUN, retryOverview, stackedReviews, wrapFlow } from "../src/fixtures";
+import { HUNKS_PATCH, longFlow, manyReviews, MEDIA_DESCRIPTION, MEDIA_DESCRIPTION_HTML, mediaDescriptionImages, ownStack, RETRY_RUN, retryOverview, retryOverviewWithExtras, stackedReviews, widgetsStack, wrapFlow } from "../src/fixtures";
 
 // Shows the page as Prompting Time will: in an iframe sandboxed to scripts only, so the page has an
 // opaque origin and talks to this window through postMessage alone, here with the fake host. As in
@@ -15,6 +15,10 @@ import { HUNKS_PATCH, longFlow, manyReviews, MEDIA_DESCRIPTION, MEDIA_DESCRIPTIO
 // between and around them, and ?lines=gone refuses to read those lines, as for a review whose commit
 // the local clone no longer has. ?description=media gives the retry review a description as GitHub
 // draws it, with a badge, a screenshot, an image GitHub lost, and links to GitHub, elsewhere, and the repo.
+// ?stack=map gives the retry review its stack of six, with a label and area for each PR, before and
+// now, undo and can-break, and a way to check a gap; ?stack=chain the same with no areas and one PR
+// without a label, so the map shows one chain. Add ?reviews=stack so a box opens the listed review.
+// ?theme=dark or ?theme=light sets the theme, as Prompting Time's would.
 const frame = document.createElement("iframe");
 frame.title = "Whooper";
 frame.sandbox.add("allow-scripts");
@@ -37,6 +41,7 @@ const TABLE_ANSWER = [
 const host = createFakeHost((message) => frame.contentWindow?.postMessage(message, "*"), {
   confirmSubmit: (text) => window.confirm(text),
   openUrl: (url) => window.open(url, "_blank", "noopener"),
+  theme: query.get("theme") === "light" || query.get("theme") === "dark" ? (query.get("theme") as "light" | "dark") : undefined,
   openOnReady: query.get("route") ?? (query.has("review") ? `/reviews/${query.get("review")}` : "/"),
   shown: {
     ...(flow ? { [RETRY_RUN]: { overview: { ...retryOverview(), flow } } } : {}),
@@ -44,6 +49,7 @@ const host = createFakeHost((message) => frame.contentWindow?.postMessage(messag
       ? { [RETRY_RUN]: { description: MEDIA_DESCRIPTION, description_html: MEDIA_DESCRIPTION_HTML, description_images: mediaDescriptionImages() } }
       : {}),
     ...(query.get("patch") === "hunks" ? { "20310727T010246Z-101": { diff: HUNKS_PATCH } } : {}),
+    ...(query.has("stack") ? { [RETRY_RUN]: { overview: retryOverviewWithExtras(query.get("stack") !== "chain"), stack: widgetsStack() } } : {}),
   },
   status: ({ many: manyReviews, stacks: stackedReviews, stack: ownStack } as Record<string, (() => ReturnType<typeof manyReviews>) | undefined>)[query.get("reviews") ?? ""]?.(),
   refuse: (action, args) =>

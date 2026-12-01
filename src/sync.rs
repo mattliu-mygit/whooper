@@ -403,6 +403,41 @@ fn message(counts: &Object) -> String {
     }
 }
 
+/// Reads again the stack of each open PR in a stack, for the walkthrough's stack map (src/stack.rs):
+/// one whose newest review saved a stack of two or more PRs, or that the lists' PRs, linked by the
+/// branches this sync read (branches), put in one. One read covers a whole stack. A PR alone at its
+/// review whose new child is not in the lists keeps its stack of one, since reading every PR's stack
+/// would cost each sync two reads a PR; read every open PR's when that gap shows.
+fn save_stacks(open: &[&Target], branches: &Object) -> Result<()> {
+    let listed: Vec<crate::request::Branches> = branches
+        .iter()
+        .filter_map(|(name, entry)| {
+            let (repo, pr) = name.rsplit_once('#')?;
+            crate::status::branches_of(repo, pr.parse().ok()?, entry)
+        })
+        .collect();
+    let in_lists = crate::request::list_stacks(&listed);
+    let targets: Vec<crate::stack::Target> = open
+        .iter()
+        .filter(|t| {
+            crate::stack::size(&t.run) > 1
+                || in_lists.contains_key(&crate::request::Ref {
+                    repo: t.repo.clone(),
+                    pr: t.pr,
+                })
+        })
+        .map(|t| crate::stack::Target {
+            run: t.run.clone(),
+            repo: t.repo.clone(),
+            pr: t.pr,
+        })
+        .collect();
+    for why in crate::stack::save_all(&targets)? {
+        eprintln!("whooper-sync: couldn't read a stack for the page: {why}");
+    }
+    Ok(())
+}
+
 /// whooper sync: reads the PRs, marks their reviews, saves last.json, and returns what it saves. It
 /// fails, after saving, when every read failed.
 pub fn sync(state: &Path, settings: &SyncSettings) -> Result<Value> {
@@ -443,6 +478,8 @@ pub fn sync(state: &Path, settings: &SyncSettings) -> Result<Value> {
     let chunks: Vec<&[&Target]> = asked.chunks(CHUNK).collect();
     let mut stop: Option<String> = None;
     let mut moved: Vec<(usize, &Target, Found)> = vec![];
+    // The PRs this sync read that are open, whose stacks it may read again.
+    let mut open_now: Vec<&Target> = vec![];
     for chunk in chunks {
         if let Some(why) = &stop {
             prs.extend(chunk.iter().map(|t| failed_entry(t, why)));
@@ -500,6 +537,9 @@ pub fn sync(state: &Path, settings: &SyncSettings) -> Result<Value> {
                         settings,
                         &running,
                     )?;
+                    if found.state == "open" {
+                        open_now.push(target);
+                    }
                     if entry["outcome"] == "new_commits" {
                         moved.push((prs.len(), target, found));
                     }
@@ -511,6 +551,9 @@ pub fn sync(state: &Path, settings: &SyncSettings) -> Result<Value> {
         }
     }
     check_rebases(state, &before, &moved, &mut prs)?;
+    if stop.is_none() {
+        save_stacks(&open_now, &branches)?;
+    }
     if let Some(why) = stop.filter(|_| errors.is_empty()) {
         errors.push(why);
     }

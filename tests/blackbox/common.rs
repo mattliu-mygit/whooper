@@ -580,3 +580,92 @@ pub const GH_PULL_REQUESTS: &str = r#"  "api graphql "*u0=*)
     esac; done
     printf '{"data":{%s}%s}\n' "$out" "${errs:+,\"errors\":[$errs]}"; exit $code ;;
 "#;
+
+/// A fake GitHub for stacks: github/pr/<owner>-<name>-<n>.json holds each PR as a request's read
+/// gives it, and github/head and github/base list the open PRs of each head and base branch, a / in a
+/// branch's name as %. It answers a request's lookups, aliased a0, a1, ..., and a sync's PRs, aliased
+/// p0, p1, ..., with a rate limit, from those files. Each read goes to github/reads.log. A query with
+/// no lookup it knows fails, as for a review's conversation read.
+pub fn fake_github(w: &Whooper) {
+    w.fake(
+        "gh",
+        r#"dir="${0%/*}/github"
+mkdir -p "$dir"
+query=""
+for a in "$@"; do case "$a" in query=*) query="${a#query=}" ;; esac; done
+printf '%s\n---\n' "$query" >> "$dir/reads.log"
+re='^  ([ap][0-9]+): repository\(owner: "([^"]*)", name: "([^"]*)"\) \{ (pullRequest\(number: ([0-9]+)\)|pullRequests\((head|base)RefName: "([^"]*)")'
+out='{"data":{'
+sep=''
+case "$query" in *rateLimit*)
+  out="$out\"rateLimit\":{\"limit\":5000,\"remaining\":4900,\"resetAt\":\"2031-07-27T02:00:00Z\",\"cost\":1}"; sep=',' ;;
+esac
+found=''
+while IFS= read -r line; do
+  if [[ $line =~ $re ]]; then
+    found=1
+    alias=${BASH_REMATCH[1]}; repo="${BASH_REMATCH[2]}-${BASH_REMATCH[3]}"
+    if [ -n "${BASH_REMATCH[5]}" ]; then
+      f="$dir/pr/$repo-${BASH_REMATCH[5]}.json"
+      if [ -f "$f" ]; then val="{\"pullRequest\":$(cat "$f")}"; else val='{"pullRequest":null}'; fi
+    else
+      kind=${BASH_REMATCH[6]}; b=${BASH_REMATCH[7]}; b=${b//\//%}
+      nodes=''
+      for n in $(cat "$dir/$kind/$repo/$b" 2>/dev/null); do nodes="$nodes${nodes:+,}$(cat "$dir/pr/$repo-$n.json")"; done
+      val="{\"pullRequests\":{\"nodes\":[$nodes]}}"
+    fi
+    out="$out$sep\"$alias\":$val"; sep=','
+  fi
+done <<< "$query"
+[ -n "$found" ] || { echo "fake gh: unexpected call: gh $*" >&2; exit 1; }
+printf '%s\n' "$out}}""#,
+    );
+}
+
+pub struct Pr<'a> {
+    pub number: i64,
+    pub head: &'a str,
+    pub base: &'a str,
+    pub state: &'a str,
+    pub body: &'a str,
+}
+
+pub fn head_of(number: i64) -> String {
+    format!("{number:0>40}")
+}
+
+/// Puts each PR of repo in fake_github, by alice, titled "Change <n>", with main as the trunk.
+pub fn github(w: &Whooper, repo: &str, prs: &[Pr]) {
+    let dir = w.fakes.join("github");
+    let dashed = repo.replace('/', "-");
+    for pr in prs {
+        let node = json!({"number": pr.number, "url": format!("https://github.com/{repo}/pull/{}", pr.number),
+            "title": format!("Change {}", pr.number), "body": pr.body, "state": pr.state, "isDraft": false,
+            "isCrossRepository": false, "baseRefName": pr.base, "headRefName": pr.head,
+            "headRefOid": head_of(pr.number), "additions": pr.number, "deletions": 2, "changedFiles": 3,
+            "author": {"login": "alice"},
+            "repository": {"nameWithOwner": repo, "defaultBranchRef": {"name": "main"}}});
+        let path = dir.join("pr").join(format!("{dashed}-{}.json", pr.number));
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, node.to_string()).unwrap();
+        if pr.state != "OPEN" {
+            continue;
+        }
+        for (kind, branch) in [("head", pr.head), ("base", pr.base)] {
+            let path = dir.join(kind).join(&dashed).join(branch.replace('/', "%"));
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let old = fs::read_to_string(&path).unwrap_or_default();
+            fs::write(&path, format!("{old}{}\n", pr.number)).unwrap();
+        }
+    }
+}
+
+pub fn open<'a>(number: i64, head: &'a str, base: &'a str) -> Pr<'a> {
+    Pr {
+        number,
+        head,
+        base,
+        state: "OPEN",
+        body: "",
+    }
+}

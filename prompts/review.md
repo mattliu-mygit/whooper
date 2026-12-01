@@ -108,6 +108,27 @@ prints each problem it finds; fix each in `overview.json` and run it again until
   stack list or the PR's body. Say who sees the change when that isn't obvious. Such as "Lets users
   comment on a run's results page. This PR adds only the storage: the PR below adds the table, and
   the API PR above calls it. Users see nothing until that API lands."
+- `before` and `now`: what users or callers saw before this PR and what they see now, each one or
+  two short plain sentences with one concrete example, starting "Before this PR" and "Now": "Before
+  this PR, exporting a project with 40,000 runs stopped at the first 100." and "Now the export pages
+  through all 40,000, 500 at a time." Write both or neither. The summary section opens with them, so
+  the `summary` then says where the PR sits and who sees it without repeating them. `code_line`: one
+  sentence naming the code that makes the change, which shows under them as "In the code":
+  "`Page` in `api/runs.go` takes a cursor and returns the next one."
+- `undo`: how hard the PR is to undo once merged. `level` is `easy` when a revert brings the old
+  behavior back and leaves nothing behind, `moderate` when a revert needs another step, such as
+  changing a config or redeploying a caller, and `hard` when the PR writes data, a database schema, a
+  public API, or a stored format that a revert leaves behind. `reason` says why in one plain
+  sentence: "Nothing calls the new cursor yet, so a revert deletes one unused function."
+- `can_break`: one short line on what the PR can break if it is wrong: the callers, files, or users
+  it reaches, such as "Only callers of `GET /v1/runs`; the export of a single run keeps its own
+  query."
+- `stack_labels`: when this run's facts list `stack.json`, one label for each PR it lists, from that
+  PR's title and what this PR's body and the facts say of it. `pr` is its number, `label` 3 to 5
+  plain words on what it does, such as "Page the runs list", and `area` the part of the system it
+  changes, from 2 or 3 areas that the whole stack shares, such as "Storage", "API", and "Pages".
+  Leave out every `area` when the stack doesn't split that way, and leave out `stack_labels` when
+  the facts list no `stack.json`.
 - `verdict_reason`: one sentence on why the verdict is what it is, such as the finding that needs
   the author's answer, or why nothing does.
 - `before_after`: each change a caller can see, with `label` naming who sees it, and `before` and
@@ -159,7 +180,12 @@ prints each problem it finds; fix each in `overview.json` and run it again until
   a `status` of `same`, `added`, `removed`, or `changed` against the merge base, `old_label`, the
   label at the merge base of a changed call and null otherwise, and the call's `path` and `line`, or
   null. null when the PR changes no such flow.
-- `checked`: what you ran or read, one line each. `not_checked`: what you could not check, and why.
+- `checked`: what you ran or read, one line each. `not_checked`: each thing you could not check, as
+  `gap`, what it is and why you could not check it, and `how`, the step that would check it: a command
+  to run, a place to read, or a question for the author. Such as `gap` "The query plan on a project
+  with 40,000 runs: the sandbox has no database." and `how` "Run `EXPLAIN` on the query at line 44
+  against a staging copy of a large project and check that it reads the `(project_id, created_at)`
+  index."
 
 A place's lines and each layer range are `path`, `start_line`, and `end_line`: the file's path as the
 diff names it, without `a/` or `b/`, and lines inside one hunk of that file. Lines count in the head,

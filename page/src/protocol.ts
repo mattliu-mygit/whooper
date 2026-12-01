@@ -410,6 +410,9 @@ export interface Shown {
   /** pr-details.json without the body: the PR's labels, branches, reviewers, and CI checks as Whooper
    * last read them; null before the first read, and left out by an older Whooper. */
   pr_details?: PrDetails | null;
+  /** stack.json, the PR's stack, which the walkthrough's stack map draws; null before Whooper read
+   * one, and left out by an older Whooper. */
+  stack?: SavedStack | null;
 }
 
 /** One image of a PR's description: its type, such as image/png, once Whooper saved it, or why it
@@ -619,7 +622,30 @@ export interface Overview {
     }[];
   } | null;
   checked: string[];
-  not_checked: string[];
+  /** What the run could not check: each a gap with the step that would check it, or a review's one
+   * line from before `how`. */
+  not_checked: (string | { gap: string; how: string })[];
+  /** What users or callers saw before the PR and see now, which open Whooper's summary, and the code
+   * that makes the change under them; all three or none, or the two without code_line. */
+  before?: string;
+  now?: string;
+  code_line?: string;
+  /** How hard the PR is to undo once merged, and why. */
+  undo?: { level: "easy" | "moderate" | "hard"; reason: string };
+  /** What the PR can break if it is wrong, in one short line. */
+  can_break?: string;
+  /** For a PR in a stack, a short label for PRs of `stack`, and when every label has one, the area
+   * each changes, at most 3 areas, which the stack map draws as columns. */
+  stack_labels?: { pr: number; label: string; area?: string }[];
+}
+
+/** stack.json: the PR's stack as Whooper last read it from GitHub, bottom first: the PRs below the
+ * PR, the PR, and the PRs built on it. */
+export interface SavedStack {
+  prs: { pr: number; title: string; state: "open" | "merged" | "closed"; draft: boolean; base_ref: string; head_ref: string }[];
+  /** The read stopped at 40 PRs, so the stack may have more. */
+  cut: boolean;
+  fetched_at: string;
 }
 
 /** A commit of the PR after the one the review read, from the repo's clone. */
