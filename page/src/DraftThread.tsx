@@ -1,18 +1,21 @@
 import { createMemo, createSignal, createUniqueId, Show } from "solid-js";
 import { Button, Markdown } from "@prompting-time/ui";
 import { createFeedback, FeedbackLine, type Said } from "./feedback";
-import { addedComment, draftFindings, type PageStore } from "./store";
-import { kindLabel, TITLE } from "./text";
+import { addedComment, draftFindings, droppedComment, type PageStore } from "./store";
+import { commentLabel, kindLabel, TITLE } from "./text";
 
 /** The event a draft card opens its editor on, which the Comment box sends to a card on its line. */
 export const EDIT_DRAFT = "whooper-edit-draft";
 
 /**
- * One draft comment, Whooper's finding or one added, the user's own ("You") or an Ask answer ("From
- * Ask"), wherever the review draws it: under its line in the walkthrough's code and in the Diff, or in
+ * One draft comment, Whooper's finding, a candidate the review left out, or one added, the user's own
+ * ("You") or an Ask answer ("From Ask"), wherever the review draws it: under its line in the walkthrough's code and in the Diff, or in
  * a card for a line the diff doesn't show. Its buttons, in its header beside the meta, are Leave out,
  * which dims it and folds it to one line with Include to bring it back; Edit, whose editor opens under
- * the meta and saves on ⌘↵ and cancels on Esc; and Discard, for added ones, which deletes it from the drafts (whooper draft remove), so the card goes and the Submit and decision bars say "Discarded.". Each
+ * the meta and saves on ⌘↵ and cancels on Esc; and Discard, for added ones, which deletes it from the drafts (whooper draft remove), so the card goes and the Submit and decision bars say "Discarded.". A
+ * candidate the review left out starts left out, says "left out by Whooper" where the user's own
+ * leaving out says "left out", shows a quiet "Left out by Whooper: <reason>" line, and has Discard too;
+ * included, it is a draft like a finding, labeled by its text. Each
  * change goes to the host as a whooper-draft request, the card's line says "Leaving out…" or
  * "Discarding…" until the host answers and then what it did or "Failed:" and why, and the drafts the
  * host answers with are what every card and the Submit count show. While the review takes no more
@@ -107,14 +110,22 @@ export function DraftThread(props: { store: PageStore; findingId: string }) {
     await change("Discarding…", async () => ({ text: await store.discard(props.findingId) }));
   }
 
-  /** Whether the comment goes out, and why one is left out that the user didn't leave out: GitHub
-   * takes no comment on its line, so Whooper starts it left out (submit::read_drafts). */
+  // The candidate the review left out, when the card is one, with why it left it out.
+  const dropped = createMemo(() => {
+    const review = store.state.review;
+    return review ? droppedComment(review, props.findingId) : undefined;
+  });
+  /** Whether the comment goes out, and why one is left out that the user didn't leave out: the review
+   * left it out, or GitHub takes no comment on its line, so Whooper starts it left out
+   * (submit::read_drafts). The user's own choice is "left out" and the drafts then name it. */
   const inclusion = () => {
     if (included()) return "included";
+    if (dropped() && choice() === undefined) return `left out by ${TITLE}`;
     if (finding()?.in_diff === false) return "left out: line isn't in the PR's diff";
     return "left out";
   };
-  const place = () => `${finding()?.path.split("/").pop()}:${finding()?.line}`;
+  // A candidate on no line of the diff has line 0 and names only its file.
+  const place = () => `${finding()?.path.split("/").pop()}${finding()?.line ? `:${finding()?.line}` : ""}`;
   const describedBy = () => (locked() ? lockedId : undefined);
 
   return (
@@ -127,7 +138,8 @@ export function DraftThread(props: { store: PageStore; findingId: string }) {
           const origin = addedComment(store.state.review!, props.findingId)?.origin;
           return origin === "ask" ? "From Ask" : origin === "place" ? `Suggested by ${TITLE}` : "You";
         };
-        const meta = () => (own() ? `${who()} · draft comment` : `${TITLE}'s draft comment · ${kindLabel(f().kind)}`);
+        const label = () => (f().kind === "dropped" ? (commentLabel(text()) ?? "suggestion") : kindLabel(f().kind));
+        const meta = () => (own() ? `${who()} · draft comment` : `${TITLE}'s draft comment · ${label()}`);
         return (
           <section
             class={!included() && !editing() ? "w-thread w-thread-folded" : "w-thread"}
@@ -165,7 +177,7 @@ export function DraftThread(props: { store: PageStore; findingId: string }) {
                       Edit
                     </Button>
                   </Show>
-                  <Show when={own()}>
+                  <Show when={own() || dropped()}>
                     <Button disabled={changeOff()} aria-describedby={describedBy()} onClick={discard}>
                       Discard
                     </Button>
@@ -173,6 +185,13 @@ export function DraftThread(props: { store: PageStore; findingId: string }) {
                 </div>
               </Show>
             </div>
+            <Show when={dropped()}>
+              {(d) => (
+                <p class="w-hint w-thread-why">
+                  Left out by {TITLE}: {d().reason}
+                </p>
+              )}
+            </Show>
             <Show when={editing()}>
               <textarea
                 class="w-textarea"

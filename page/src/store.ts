@@ -10,6 +10,7 @@ import {
   type Ask,
   type BatchResults,
   type Drafts,
+  type DroppedComment,
   type FileLines,
   type DraftChange,
   type Finding,
@@ -23,6 +24,7 @@ import {
 } from "./protocol";
 import type { Line } from "./feedback";
 import { keepSame } from "./same";
+import { commentLabel, TITLE } from "./text";
 
 /** How the page reaches its host: in Prompting Time, the parent window; in tests, the fake host. */
 export interface HostLink {
@@ -135,6 +137,7 @@ function reviewOf(shown: Shown): Review | null {
     overview: shown.overview,
     overview_problems: shown.overview_problems ?? [],
     overview_dropped: shown.overview_dropped ?? null,
+    dropped_problems: shown.dropped_problems ?? [],
     commits_since_review: shown.commits_since_review,
     co_change: shown.co_change,
     connections: shown.connections,
@@ -144,8 +147,56 @@ function reviewOf(shown: Shown): Review | null {
   };
 }
 
-/** The review's draft comments: Whooper's findings, then the comments the user added on lines of the
- * diff, as findings of kind comment, which DraftThread and the walkthrough show the same way. */
+/** The candidates the review left out that the user hasn't discarded, in findings.json's order. */
+export function droppedComments(review: Review): DroppedComment[] {
+  const discarded = review.drafts.discarded ?? [];
+  return (review.findings.dropped ?? []).filter((d) => !discarded.includes(d.id));
+}
+
+/** The IDs of the candidates the review left out that the user hasn't included or left out since:
+ * the drafts don't name them. The page counts these as "left out by Whooper", apart from the user's. */
+export function leftOutByWhooper(review: Review): string[] {
+  return droppedComments(review)
+    .filter((d) => review.drafts.findings[d.id] === undefined)
+    .map((d) => d.id);
+}
+
+/** The candidate the review left out as `id`, or undefined for any other draft comment. */
+export function droppedComment(review: Review, id: string): DroppedComment | undefined {
+  return droppedComments(review).find((d) => d.id === id);
+}
+
+/** The kind of finding a comment's text posts as, from its label: issue, question, or nit, and for any
+ * other label, or none, which whooper-submit posts as a suggestion, other. */
+export function labelKind(text: string): Finding["kind"] {
+  const label = commentLabel(text);
+  return label === "issue" ? "caller_visible_bug" : label === "question" || label === "nit" ? label : "other";
+}
+
+/** The candidates the review left out that the drafts include, each as a finding of the kind its text,
+ * as it would post, is labeled: run_concerns in src/submit.rs counts each but a nit against approving,
+ * as it counts findings. One the drafts leave out never posts and counts for nothing. */
+export function includedDropped(review: Review): Finding[] {
+  return droppedComments(review)
+    .filter((d) => review.drafts.findings[d.id]?.included)
+    .map((d) => ({ ...asFinding(d), kind: labelKind(review.drafts.findings[d.id]?.text ?? d.body) }));
+}
+
+/** Whether Whooper judges the review safe to approve: whooper-show's safe_to_approve, as of the page's
+ * last read of the review, and since then no candidate the review left out that the drafts include
+ * argues against it, as including one changes only the drafts, which the page reads alone. */
+export function safeToApprove(shown: Pick<Shown, "safe_to_approve"> | null, review: Review): boolean {
+  return !!shown?.safe_to_approve && !includedDropped(review).some((f) => f.kind !== "nit");
+}
+
+/** A candidate the review left out as a draft comment of kind dropped; line 0 for one on no line. */
+function asFinding(d: DroppedComment): Finding {
+  return { id: d.id, path: d.path, line: d.line ?? 0, side: d.side, in_diff: d.in_diff, title: d.title, draft: d.body, kind: "dropped" };
+}
+
+/** The review's draft comments: Whooper's findings, the candidates the review left out, as findings of
+ * kind dropped, then the comments the user added on lines of the diff, as findings of kind comment,
+ * which DraftThread and the walkthrough show the same way. */
 export function draftFindings(review: Review): Finding[] {
   const added = (review.drafts.comments ?? []).map(
     (c): Finding => ({
@@ -159,7 +210,7 @@ export function draftFindings(review: Review): Finding[] {
       kind: "comment",
     }),
   );
-  return [...review.findings.findings, ...added];
+  return [...review.findings.findings, ...droppedComments(review).map(asFinding), ...added];
 }
 
 /** The comment added as `id`, the user's or an Ask answer's, or undefined for Whooper's finding. */
@@ -992,13 +1043,22 @@ export function createPageStore(link: HostLink) {
     /** Whether a round runs: one the page asked for, or one whooper-status says runs. */
     polling: () => rounds() > 0 || state.status?.round.running === true,
     /** Deletes an added comment, the user's or an Ask answer's, from the drafts with whooper draft
-     * remove, so its card goes, and says so in `draftsSaid`; resolves with those words. */
+     * remove, or discards a candidate the review left out the same way, so its card goes, and says so
+     * in `draftsSaid`; resolves with those words. */
     discard: async (finding: string) => {
       const id = runId();
       const comment = state.review ? addedComment(state.review, finding) : undefined;
+      const dropped = state.review ? droppedComment(state.review, finding) : undefined;
       const drafts = (await call("draft", [id, "remove", finding])) as Drafts;
-      const what = comment?.origin === "ask" ? "The Ask answer" : comment?.origin === "place" ? "The suggested comment" : "Your draft comment";
-      const said = `Discarded. ${what}${comment ? ` on ${comment.path.split("/").pop()}:${comment.line}` : ""} is out of the review.`;
+      const what = dropped
+        ? `The comment ${TITLE} left out`
+        : comment?.origin === "ask"
+          ? "The Ask answer"
+          : comment?.origin === "place"
+            ? "The suggested comment"
+            : "Your draft comment";
+      const at = comment ?? dropped;
+      const said = `Discarded. ${what}${at ? ` on ${at.path.split("/").pop()}${at.line ? `:${at.line}` : ""}` : ""} is out of the review.`;
       setState((s) => {
         if (s.review?.run_id !== id) return;
         s.review.drafts = drafts;

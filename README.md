@@ -247,7 +247,10 @@ for a layer range, its place's for a suggested comment, or the file's path), and
 <item>: ", such as "its lines 82–98 span 2 changes in the diff (60–88 and 92–98), so the walkthrough
 shows 82–88". `overview` is null while the review runs, when the file is missing, and when Whooper
 drops all of it, because it cannot be read, is not JSON, or its top level does not fit
-`schemas/overview.json`; `overview_dropped` then says why, and is null otherwise. Without
+`schemas/overview.json`; `overview_dropped` then says why, and is null otherwise. `findings.dropped`
+holds only the left-out candidates Whooper keeps, each with `in_diff`, and `dropped_problems` lists
+each it skipped, in `overview_problems`' fields, with the action "couldn't read" and the item
+"left-out comment". Without
 `overview.json`, whooper-show checks the overview in `overview.invalid.json` again, so a review from
 before Whooper kept the rest of an overview shows all but its bad part. It reads files only: the run directory, the review
 locks, the files that name the PR's newest head, which whooper-status reads too, and the repo's
@@ -410,7 +413,7 @@ bin/whooper draft <run-id> text 2 '**question:** Why ...?'  # replaces finding 2
 bin/whooper draft <run-id> add src/api.go RIGHT 42 'Why sleep here?'  # adds your comment on a diff line
 bin/whooper draft <run-id> add src/api.go RIGHT 42 '...' --from-ask 3  # adds ask 3's answer there
 bin/whooper draft <run-id> add src/api.go RIGHT 42 '...' --from-place p2  # adds place p2's suggested comment
-bin/whooper draft <run-id> remove you-1                     # deletes an added comment
+bin/whooper draft <run-id> remove you-1                     # deletes an added comment, or discards a left-out candidate (d1)
 bin/whooper draft <run-id> dismiss p2                       # hides place p2's suggested comment
 bin/whooper draft <run-id> approve                          # or comment
 bin/whooper draft <run-id> message 'Thanks, this reads well.'
@@ -433,12 +436,26 @@ whooper-draft refuses a line outside the diff, where GitHub takes no comment.
 does. It refuses one of Whooper's findings, which stay in the review's record and are left out
 instead, and, like every change, a review that was submitted or is posting.
 
+A review also returns the candidate comments it considered and left out, in findings.json's
+`dropped`: each with an ID (`d1`, `d2`, ...), path, side, line (none when the point is on no diff
+line), title, body (the comment as it would post, opened with its Conventional Comments label), and
+reason (why the review left it out). Whooper checks each candidate on its own against
+`schemas/findings.json` and skips one that breaks it, or whose ID a finding or an earlier candidate
+has, so a bad candidate never fails the run; whooper-review prints each it skipped, and whooper-show
+lists them as `dropped_problems`. A candidate starts left out, and the drafts don't name it until the
+user includes or leaves it out. `include`, `leave-out`, and `text` take its ID as they take a
+finding's. Included, it posts like a finding, with the "AI comment (vetted)" line first, and a body
+with no label posts as a suggestion. `remove <id>` discards it: drafts.json lists it in `discarded`,
+the page no longer shows it, and no change brings it back. A review from before Whooper read the list
+has none, and Whooper does not read candidates from log.md.
+
 `dismiss <id>` adds place `<id>` to drafts.json's `dismissed`, as the page's Dismiss on a suggested
 comment does, so the review's page no longer offers that place's suggestion. It refuses an ID that
 names no place with a suggested comment.
 
 A run is safe to approve when it reviewed the PR, its verdict is `approve_once_ci_passes`, every
-finding it has is a nit, and its review did not fail. A run that skipped the PR, as reviews of large
+finding it has is a nit, every left-out candidate the drafts include posts as a nit, and its review
+did not fail. A candidate that stays left out never posts and counts for nothing. A run that skipped the PR, as reviews of large
 PRs from untagged asks did before every ask got a full review, read too little to vouch for it, so it
 is not safe whatever its verdict says. Nor is a review that failed, which has a `failure.txt`, whatever findings it left,
 such as a Devin review that passed its time limit after writing them. Until the user changes
@@ -480,7 +497,7 @@ Each refusal posts nothing and exits with its own code, so Prompting Time can te
 | Exit | Why | What then |
 | --- | --- | --- |
 | 10 | The PR has new commits since the review. | The reviewed head's record says stale and the PR goes on the recheck list, as whooper-review does when the head moves during a review, so the next round reviews the new commits whatever brought the PR in; `bin/whooper round` runs that round at once. |
-| 11 | The review approves, and the run is not safe to approve. | It lists why: a review that failed and the reason in its `failure.txt`, a review the run skipped and why, the verdict and its reason, and the findings that are not nits. `--approve-anyway` approves after the user has looked. The message tells a Prompting Time user to close the confirmation and press Approve anyway or Post as comment on the review's page. |
+| 11 | The review approves, and the run is not safe to approve. | It lists why: a review that failed and the reason in its `failure.txt`, a review the run skipped and why, the verdict and its reason, the findings that are not nits, and the included left-out candidates that are not nits. `--approve-anyway` approves after the user has looked. The message tells a Prompting Time user to close the confirmation and press Approve anyway or Post as comment on the review's page. |
 | 12 | An included comment or the message @-mentions a GitHub user or team, so posting would notify them. | It lists each handle and where it is, and says a handle in backticks notifies no one. A handle in inline code or a code block is no mention. For each other handle, gh reads `users/<login>` or `orgs/<org>/teams/<slug>` once per submit. A handle GitHub answers 404 for is no mention, such as the npm package `@wandb/components` in plain text when the wandb org has no team named components. When gh can't tell, or the token lacks read:org for a team, the handle counts and the message says why. `--allow-mentions` posts without reading GitHub. |
 | 13 | The request is not the one whose fingerprint `--expect` gives, because the drafts changed since `--print` showed it. | `--print` shows the new request for another confirmation. |
 | 14 | An included comment is on a line outside the PR's diff, as the run's diff.patch shows, where GitHub takes no comment, so it would refuse the whole review. | It lists each such comment, and reads nothing from GitHub first. Leaving them out with `bin/whooper draft` lets the review post, and the review's message can make their point. |
@@ -1060,7 +1077,13 @@ draft comment, a call's line, or a place's reason shows once, in the first layer
 or for a reason, the layer whose mark you clicked. When Whooper
 left out or trimmed part of the overview, one quiet line under the verdict says so, such as
 "Whooper trimmed 1 place: its lines 82–98 span 2 changes in the diff (60–88 and 92–98), so the
-walkthrough shows 82–88.", and a click lists each part with why. A finished review whose overview
+walkthrough shows 82–88.", and a click lists each part with why; a second such line names each
+left-out candidate Whooper skipped. A candidate the review left out shows as a draft comment that
+starts folded, where the others show: under its line, at its place to look, among the draft comments
+at no place, and in ⌘F. Its header says "left out by Whooper" where the user's own leaving out says
+"left out", a quiet line says "Left out by Whooper: <reason>", and it has Include and Discard. The
+counts add "N left out by Whooper", such as "1 included · 0 left out · 3 left out by Whooper".
+Including one that is not a nit makes the run not safe to approve, as a finding of its label would. A finished review whose overview
 Whooper dropped whole opens on its diff with a line saying so and why. The decision
 waits as Decide… in the corner until you click it or reach the end, and offers Comment or Approve,
 the review's message, and Submit review, with the same refusals as the diff's bar. In both bars the

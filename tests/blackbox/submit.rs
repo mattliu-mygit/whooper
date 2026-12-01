@@ -1721,3 +1721,164 @@ fn draft_refuses_a_comment_it_cannot_place() {
     }
     assert!(!s.run.join("drafts.json").exists());
 }
+
+/// A candidate the review left out: d1 a question on a line of the diff, d2 one with no label, and
+/// d3 a nit, each with why the review left it out.
+fn candidates() -> Vec<Value> {
+    let orders = "services/orders/internal/api/orders.go";
+    vec![
+        json!({"id": "d1", "path": orders, "line": 41, "side": "RIGHT", "title": "Is the retry bounded?",
+            "body": "**question:** Does the retry stop after three tries?", "reason": "The test at line 40 already covers this."}),
+        json!({"id": "d2", "path": orders, "line": 50, "side": "RIGHT", "title": "Name the constant",
+            "body": "`3` could be a named constant.", "reason": "The file names no other constant."}),
+        json!({"id": "d3", "path": "services/orders/README.md", "side": "LEFT", "title": "Old wording",
+            "body": "**nit:** Old wording.", "reason": "It's on no line of the diff."}),
+    ]
+}
+
+impl Submit {
+    /// Writes findings.json with these findings and the left-out candidates dropped.
+    fn write_dropped(&self, verdict: &str, findings: Vec<Value>, dropped: Value) {
+        let result = json!({"status": "reviewed", "skip_reason": "",
+            "approval": {"verdict": verdict, "reason": reason(verdict)}, "findings": findings, "dropped": dropped});
+        fs::write(self.run.join("findings.json"), result.to_string()).unwrap();
+    }
+
+    fn show(&self) -> Value {
+        serde_json::from_str(&self.w.ok(&["show", RUN_ID])).unwrap()
+    }
+}
+
+#[test]
+fn a_left_out_candidate_starts_left_out_and_posts_with_the_vetted_line_once_included() {
+    let s = Submit::new();
+    s.write_dropped("approve_once_ci_passes", vec![nit()], json!(candidates()));
+    // The candidates start left out, and leave the safe run an approval of its nit.
+    assert_eq!(
+        s.draft(&[]),
+        json!({"event": "APPROVE", "message": "", "findings": {"3": {"included": true}}})
+    );
+    s.shown(&[]);
+    assert_eq!(s.request()["comments"], json!([nit_comment()]));
+    // As a comment, so including a suggestion leaves nothing to approve anyway.
+    s.draft(&["comment"]);
+    let before = s.shown(&[]);
+    // Included, d2 posts with the vetted line and, lacking a label, as a suggestion; the fingerprint
+    // names the new request.
+    s.draft(&["include", "d2"]);
+    let included = s.shown(&[]);
+    assert_ne!(included, before);
+    let d2 = json!({"path": "services/orders/internal/api/orders.go", "line": 50, "side": "RIGHT",
+        "body": format!("{VETTED}**suggestion:** `3` could be a named constant.")});
+    assert_eq!(s.request()["comments"], json!([nit_comment(), d2]));
+    // Edited, it posts the user's text; left out again, the request is as before.
+    s.draft(&["text", "d2", "**nit:** Name it `maxTries`."]);
+    s.shown(&[]);
+    assert_eq!(
+        s.request()["comments"][1]["body"],
+        format!("{VETTED}**nit:** Name it `maxTries`.")
+    );
+    s.draft(&["leave-out", "d2"]);
+    assert_eq!(s.shown(&[]), before);
+    // Discarded, it leaves the drafts, and no change can bring it back.
+    let drafts = s.draft(&["remove", "d2"]);
+    assert_eq!(drafts["discarded"], json!(["d2"]));
+    assert!(drafts["findings"].get("d2").is_none());
+    let again = s.w.run(&["draft", RUN_ID, "include", "d2"]);
+    assert_eq!(code(&again), Some(1));
+    assert!(err(&again).contains("no finding d2"), "{}", err(&again));
+    // One on no line of the diff can't post: submit names it as it names a finding there.
+    s.draft(&["include", "d3"]);
+    let outside = s.submit(&["--print"]);
+    assert_eq!(code(&outside), Some(14));
+    assert_eq!(
+        listed(&outside),
+        ["finding d3: Old wording (services/orders/README.md)"]
+    );
+    assert_eq!(s.posted(), Vec::<Value>::new());
+}
+
+#[test]
+fn an_included_candidate_counts_against_approving_as_a_finding_of_its_label_would() {
+    let s = Submit::new();
+    s.write_dropped("approve_once_ci_passes", vec![nit()], json!(candidates()));
+    let safe = |s: &Submit| {
+        let printed = s.submit(&["--print"]);
+        let status = s.w.status()["reviews"][0]["safe_to_approve"].clone();
+        let shown = s.show()["safe_to_approve"].clone();
+        assert_eq!(status, shown);
+        (code(&printed), status)
+    };
+    s.draft(&["approve"]);
+    assert_eq!(safe(&s), (Some(0), json!(true)));
+    // A nit, included, is no concern, as a nit finding is none.
+    s.draft(&["include", "d3"]);
+    s.draft(&["leave-out", "d3"]);
+    s.draft(&["text", "d1", "**nit:** Bound the retry."]);
+    s.draft(&["include", "d1"]);
+    assert_eq!(safe(&s), (Some(0), json!(true)));
+    // A question, or a comment with no label, which posts as a suggestion, is one.
+    s.draft(&[
+        "text",
+        "d1",
+        "**question:** Does the retry stop after three tries?",
+    ]);
+    let refused = s.submit(&["--print"]);
+    assert_eq!(code(&refused), Some(11));
+    assert_eq!(
+        listed(&refused),
+        [
+            "left-out comment d1, which you included, is a question: Is the retry bounded? (services/orders/internal/api/orders.go:41)"
+        ]
+    );
+    assert_eq!(safe(&s), (Some(11), json!(false)));
+    s.draft(&["leave-out", "d1"]);
+    s.draft(&["include", "d2"]);
+    assert_eq!(safe(&s), (Some(11), json!(false)));
+    s.draft(&["remove", "d2"]);
+    assert_eq!(safe(&s), (Some(0), json!(true)));
+}
+
+#[test]
+fn show_lists_the_candidates_whooper_keeps_and_why_it_skipped_each_other() {
+    let s = Submit::new();
+    let mut list = candidates();
+    // A candidate with a finding's ID, one on line 0, and one with an extra field are skipped.
+    list.push(json!({"id": "3", "path": "a.go", "side": "RIGHT", "title": "Taken", "body": "b", "reason": "r"}));
+    list.push(json!({"id": "d5", "path": "a.go", "line": 0, "side": "RIGHT", "title": "Line 0", "body": "b", "reason": "r"}));
+    list.push(json!({"id": "d6", "path": "a.go", "side": "RIGHT", "title": "Extra", "body": "b", "reason": "r", "kind": "nit"}));
+    s.write_dropped("look_first", vec![nit()], json!(list));
+    let shown = s.show();
+    assert_eq!(shown["outcome"], "reviewed");
+    let dropped = shown["findings"]["dropped"].as_array().unwrap();
+    let kept: Vec<(&str, bool)> = dropped
+        .iter()
+        .map(|d| (d["id"].as_str().unwrap(), d["in_diff"] == true))
+        .collect();
+    assert_eq!(kept, [("d1", true), ("d2", true), ("d3", false)]);
+    assert_eq!(
+        shown["dropped_problems"],
+        json!([
+            {"action": "couldn't read", "item": "left-out comment", "at": "dropped[3]", "title": "Taken",
+             "reason": "its ID 3 is taken by an earlier finding or comment"},
+            {"action": "couldn't read", "item": "left-out comment", "at": "dropped[4]", "title": "Line 0",
+             "reason": "dropped[4].line is below 1"},
+            {"action": "couldn't read", "item": "left-out comment", "at": "dropped[5]", "title": "Extra",
+             "reason": "dropped[5] has unexpected kind"},
+        ])
+    );
+    // A dropped that is no list is one problem, and the review still reads as reviewed.
+    s.write_dropped("look_first", vec![nit()], json!({"d1": "x"}));
+    let shown = s.show();
+    assert_eq!(shown["outcome"], "reviewed");
+    assert_eq!(shown["findings"]["dropped"], json!([]));
+    assert_eq!(
+        shown["dropped_problems"][0]["reason"],
+        "dropped is not a list"
+    );
+    // A review from before the list has neither.
+    s.write_findings("look_first", vec![nit()], "");
+    let shown = s.show();
+    assert!(shown["findings"].get("dropped").is_none());
+    assert_eq!(shown["dropped_problems"], json!([]));
+}

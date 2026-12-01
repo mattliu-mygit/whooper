@@ -26,7 +26,7 @@ import {
   type UserStart,
   type WhooperStatus,
 } from "./protocol";
-import { startWords } from "./text";
+import { commentLabel, startWords } from "./text";
 
 // A stand-in for Prompting Time, for development (dev/index.html) and the page's tests. It runs the
 // page's calls of the manifest's actions on the invented reviews in fixtures.ts the way Whooper's
@@ -137,15 +137,25 @@ const LABELS: Record<string, string> = {
   nit: "**nit:**",
   question: "**question:**",
   other: "**suggestion:**",
+  dropped: "**suggestion:**",
 };
 
-/** What argues against approving a run, as run_concerns in lib/whooper.py lists it. */
-function concerns(result: FindingsResult): string[] {
+/** The candidates the review left out that the user hasn't discarded (droppedComments in store.ts). */
+const dropped = (result: FindingsResult, choices: Drafts | undefined) => (result.dropped ?? []).filter((d) => !choices?.discarded?.includes(d.id));
+
+/** What argues against approving a run, as run_concerns in src/submit.rs lists it: with the drafts, each
+ * candidate the review left out that they include whose text isn't a nit. */
+function concerns(result: FindingsResult, choices?: Drafts): string[] {
   const lines: string[] = [];
   if (result.status === "skipped") lines.push(`the review was skipped: ${result.skip_reason}`);
   if (result.approval.verdict !== "approve_once_ci_passes")
     lines.push(`the run's verdict is ${result.approval.verdict}: ${result.approval.reason}`);
   for (const f of result.findings) if (f.kind !== "nit") lines.push(`finding ${f.id} is a ${f.kind}: ${f.title}`);
+  for (const d of dropped(result, choices)) {
+    const choice = choices?.findings[d.id];
+    const label = choice?.included ? (commentLabel(choice.text ?? d.body) ?? "suggestion") : "nit";
+    if (label !== "nit") lines.push(`left-out comment ${d.id}, which you included, is a ${label}: ${d.title} (${d.path}${d.line ? `:${d.line}` : ""})`);
+  }
   return lines;
 }
 
@@ -486,7 +496,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       author: r.author,
       outcome: r.outcome,
       findings: structuredClone(r.findings),
-      safe_to_approve: r.outcome === "reviewed" && r.findings !== null && concerns(r.findings).length === 0,
+      safe_to_approve: r.outcome === "reviewed" && r.findings !== null && concerns(r.findings, draftsOf(runId)).length === 0,
       drafts: r.findings ? structuredClone(draftsOf(runId)) : null,
       diff: r.patch,
       failure: r.failure,
@@ -542,13 +552,20 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     if (op === "include" || op === "leave-out" || op === "text") {
       const [finding, text] = rest;
       if (op === "text" && !text?.trim()) throw new Error("whooper-draft: the text is empty; to drop the comment, leave the finding out");
-      const ids = [...findingsOf(runId, "whooper-draft").findings.map((f) => f.id), ...(current.comments ?? []).map((c) => c.id)];
+      const result = findingsOf(runId, "whooper-draft");
+      const ids = [...result.findings.map((f) => f.id), ...dropped(result, current).map((d) => d.id), ...(current.comments ?? []).map((c) => c.id)];
       if (!ids.includes(finding)) throw new Error(`whooper-draft: the run has no finding ${finding}; its findings are ${ids.join(", ") || "none"}`);
       const choice = (current.findings[finding] ??= { included: false });
       if (op === "text") choice.text = text;
       else choice.included = op === "include";
     } else if (op === "remove") {
       const [id] = rest;
+      if (dropped(findingsOf(runId, "whooper-draft"), current).some((d) => d.id === id)) {
+        (current.discarded ??= []).push(id);
+        delete current.findings[id];
+        changed([`runs/${runId}/drafts.json`]);
+        return structuredClone(current);
+      }
       if (findingsOf(runId, "whooper-draft").findings.some((f) => f.id === id))
         throw new Error(`whooper-draft: ${id} is Whooper's finding, which stays in the review's record; leave it out with whooper draft <run-id> leave-out ${id}`);
       const at = (current.comments ?? []).findIndex((c) => c.id === id);
@@ -572,7 +589,8 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       const at = { id: "", path, line: Number(line), side, in_diff: true, title: "", draft: "", kind: "comment" } as const;
       if (!file || !showsLine(file, at))
         throw new Error(`whooper-draft: ${path}:${line} (${side}) is outside the PR's diff, where GitHub takes no comment; make the point in the review's message`);
-      const taken = new Set([...findingsOf(runId, "whooper-draft").findings.map((f) => f.id), ...(current.comments ?? []).map((c) => c.id)]);
+      const result = findingsOf(runId, "whooper-draft");
+      const taken = new Set([...result.findings.map((f) => f.id), ...(result.dropped ?? []).map((d) => d.id), ...(current.comments ?? []).map((c) => c.id)]);
       let k = 1;
       while (taken.has(`you-${k}`)) k++;
       const id = `you-${k}`;
@@ -599,12 +617,14 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     const { repo, pr } = record(runId, "whooper-submit");
     const findings = findingsOf(runId, "whooper-submit");
     const choices = draftsOf(runId);
-    const included = findings.findings.filter((f) => choices.findings[f.id]?.included);
+    // The findings, then the candidates the review left out, as draft comments of kind dropped.
+    const candidates = dropped(findings, choices).map((d) => ({ ...d, line: d.line ?? 0, draft: d.body, kind: "dropped" as const }));
+    const included = [...findings.findings, ...candidates].filter((f) => choices.findings[f.id]?.included);
     const outside = included.filter((f) => !f.in_diff);
     if (outside.length > 0)
       return {
         refused: 14,
-        stderr: `whooper-submit: nothing posted: these included comments are on lines outside the PR's diff, where GitHub takes no comment, so it would refuse the whole review:\n${outside.map((f) => `  finding ${f.id}: ${f.title} (${f.path}:${f.line})\n`).join("")}Leave them out with bin/whooper-draft, or make their point in the review's message.\n`,
+        stderr: `whooper-submit: nothing posted: these included comments are on lines outside the PR's diff, where GitHub takes no comment, so it would refuse the whole review:\n${outside.map((f) => `  finding ${f.id}: ${f.title} (${f.path}${f.line ? `:${f.line}` : ""})\n`).join("")}Leave them out with bin/whooper-draft, or make their point in the review's message.\n`,
       };
     const comments = included.map((f) => {
       const text = (choices.findings[f.id].text ?? f.draft).trim();
@@ -624,7 +644,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       );
     const message =
       choices.event === "APPROVE" && !choices.message.trim() ? (comments.length > 0 ? PRE_APPROVAL : "") : choices.message;
-    const unsafe = concerns(findings);
+    const unsafe = concerns(findings, choices);
     if (choices.event === "APPROVE" && unsafe.length > 0 && !flags.includes("--approve-anyway"))
       return {
         refused: 11,

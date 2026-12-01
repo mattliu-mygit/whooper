@@ -182,6 +182,22 @@ pub fn findings_schema() -> Result<Value> {
     )?)?)
 }
 
+/// Ok when a review's findings.json, value, fits schema, and otherwise where it first breaks it, with
+/// place naming the value. Its dropped list is left out of the check: submit::dropped_comments checks
+/// each candidate there on its own and skips one that breaks the schema, so a bad candidate never
+/// fails the run.
+pub fn check_findings(
+    value: &Value,
+    schema: &Value,
+    place: &str,
+) -> std::result::Result<(), String> {
+    let mut value = value.clone();
+    if let Some(result) = value.as_object_mut() {
+        result.remove("dropped");
+    }
+    crate::schema::check(&value, schema, place)
+}
+
 /// How the review in run went, as whooper-status and whooper-show report it.
 pub struct Review {
     pub item: Option<Object>,
@@ -207,7 +223,7 @@ pub fn read_review(run: &Path, running: &HashMap<String, i64>, schema: &Value) -
         ("waiting", None)
     } else {
         let result = fsx::read_json(&run.join("findings.json"))
-            .filter(|r| r.is_object() && crate::schema::check(r, schema, "findings.json").is_ok());
+            .filter(|r| r.is_object() && check_findings(r, schema, "findings.json").is_ok());
         let outcome = if result.is_some() && !run.join("failure.txt").exists() {
             "reviewed"
         } else {
@@ -243,6 +259,7 @@ const SUMMARY_FILES: &[&str] = &[
     "failure.json",
     "waiting.json",
     "submit.json",
+    "drafts.json",
     "github.json",
     "diff.patch",
     "overview.json",
@@ -1814,7 +1831,7 @@ fn failure_log(run: &Path) -> Option<String> {
 }
 
 /// One review run for Prompting Time's review screen, as whooper-show prints it.
-/// rebased.json with lines: where each finding and added comment sits at the head a no-op rebase
+/// rebased.json with lines: where each finding, left-out candidate, and added comment sits at the head a no-op rebase
 /// carried the review to, by ID, {path, side, line}, or null for one whose line has no place there and
 /// needs a new look; null for a run that does not carry forward.
 fn rebased_at_head(run: &Path, findings: Option<&Value>, drafts: Option<&Value>) -> Value {
@@ -1825,6 +1842,12 @@ fn rebased_at_head(run: &Path, findings: Option<&Value>, drafts: Option<&Value>)
         .and_then(|f| f["findings"].as_array())
         .into_iter()
         .flatten()
+        .chain(
+            findings
+                .and_then(|f| f["dropped"].as_array())
+                .into_iter()
+                .flatten(),
+        )
         .chain(
             drafts
                 .and_then(|d| d["comments"].as_array())
@@ -2087,11 +2110,21 @@ pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
         .as_ref()
         .and_then(|i| str_of(i, "merge_base"))
         .map(String::from);
-    // Each finding says whether its line is in the diff, where GitHub takes an inline comment, so the
-    // page can say why one it leaves out by default can't post.
+    // Each finding and left-out candidate says whether its line is in the diff, where GitHub takes an
+    // inline comment, so the page can say why one it leaves out by default can't post. The dropped list
+    // holds only the candidates Whooper keeps, and dropped_problems says why it skipped each other.
+    let mut dropped_problems = Vec::new();
     let findings = review.findings.clone().map(|mut result| {
         for f in result["findings"].as_array_mut().into_iter().flatten() {
             f["in_diff"] = json!(diff::finding_in_diff(&files, f));
+        }
+        if result.get("dropped").is_some() {
+            let (mut kept, problems) = submit::dropped_comments(&result);
+            for d in &mut kept {
+                d["in_diff"] = json!(diff::finding_in_diff(&files, d));
+            }
+            result["dropped"] = Value::Array(kept);
+            dropped_problems = problems;
         }
         result
     });
@@ -2144,6 +2177,7 @@ pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
         "overview": overview,
         "overview_problems": problems,
         "overview_dropped": dropped,
+        "dropped_problems": dropped_problems,
         "stack": crate::stack::read(&run),
         "commits_since_review": since,
         "co_change": co_change_at(repo.as_deref(), merge_base.as_deref(), started, &paths),

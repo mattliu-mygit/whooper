@@ -1,7 +1,8 @@
 import { excerptFile, parsePatchFiles, type FileDiffMetadata, type LineRange } from "@prompting-time/ui";
 import { readPatch } from "../patch";
 import type { Finding, Overview, Review } from "../protocol";
-import { draftFindings } from "../store";
+import { draftFindings, droppedComment } from "../store";
+import { TITLE } from "../text";
 
 /**
  * The text the find bar looks for in what the page holds but doesn't draw, such as a file the Diff
@@ -63,8 +64,13 @@ export function suggestionTexts(review: Review, place: Overview["places"][number
   return drafted ? [] : [plain(suggestion.body)];
 }
 
-/** A draft comment's words as its card shows them: what the user chose to send, or what Whooper wrote. */
-export const draftText = (review: Review, finding: Finding) => plain(review.drafts.findings[finding.id]?.text ?? finding.draft);
+/** A draft comment's words as its card shows them: what the user chose to send, or what Whooper wrote,
+ * and for a candidate the review left out, its line on why. */
+export function draftText(review: Review, finding: Finding): string {
+  const text = plain(review.drafts.findings[finding.id]?.text ?? finding.draft);
+  const dropped = droppedComment(review, finding.id);
+  return dropped ? `${text}\nLeft out by ${TITLE}: ${dropped.reason}` : text;
+}
 
 /** What the Diff draws of each file: its path, its lines side by side, and its draft comments. */
 export function diffTexts(review: Review): string[] {

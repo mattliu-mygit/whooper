@@ -39,8 +39,9 @@ function problemText(p: OverviewProblem): string {
 
 /**
  * A quiet line under the walkthrough's verdict when Whooper left out or trimmed part of the
- * overview, as a place whose lines span two changes of the diff; a click opens each part with why.
- * Nothing when Whooper kept every part.
+ * overview, as a place whose lines span two changes of the diff, or skipped a candidate the review
+ * left out that broke the schema; a click opens each part with why. Nothing when Whooper kept every
+ * part.
  */
 export function OverviewProblems(props: { problems: OverviewProblem[] }) {
   return (

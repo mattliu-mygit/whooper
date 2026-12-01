@@ -183,6 +183,28 @@ mod tests {
         );
     }
 
+    /// The candidates the review left out fit the schema the agent gets, but a bad one fails only its
+    /// own check (submit::dropped_comments), never the findings'.
+    #[test]
+    fn a_bad_left_out_candidate_never_fails_the_findings() {
+        let mut r = result();
+        r["dropped"] = json!([{"id": "d1", "path": "a.go", "side": "RIGHT", "title": "t",
+            "body": "**nit:** b", "reason": "the test at line 40 covers it"}]);
+        check(&r, &schema("findings.json"), "findings.json").unwrap();
+        r["dropped"][0]["line"] = json!(0);
+        assert_eq!(
+            check(&r, &schema("findings.json"), "findings.json"),
+            Err("findings.json.dropped[0].line is below 1".to_string())
+        );
+        crate::status::check_findings(&r, &schema("findings.json"), "findings.json").unwrap();
+        r["dropped"] = json!("not a list");
+        crate::status::check_findings(&r, &schema("findings.json"), "findings.json").unwrap();
+        r["findings"] = json!("not a list");
+        assert!(
+            crate::status::check_findings(&r, &schema("findings.json"), "findings.json").is_err()
+        );
+    }
+
     #[test]
     fn each_break_of_the_findings_is_caught() {
         let with_finding = |key: &str, value: Value| {

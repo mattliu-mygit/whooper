@@ -1,8 +1,9 @@
 import { createSignal, For, Show } from "solid-js";
 import { Button } from "@prompting-time/ui";
-import { CallError, type FindingsResult } from "./protocol";
-import { draftFindings, type PageStore } from "./store";
-import { concernWords, isConcern } from "./text";
+import { CallError } from "./protocol";
+import type { Review } from "./protocol";
+import { draftFindings, includedDropped, leftOutByWhooper, safeToApprove, type PageStore } from "./store";
+import { concernWords, isConcern, TITLE } from "./text";
 
 /** whooper-submit's exit code when the review approves a run that is not safe to approve. */
 const NOT_SAFE = 11;
@@ -28,13 +29,14 @@ interface Refusal {
 
 /**
  * Why Whooper judges the open review not safe to approve, as run_concerns in src/submit.rs does: it
- * flagged findings other than nits, it didn't read the whole change, or its verdict says to look
- * first. A run with one question says "Whooper flagged a question on this PR: Does retry hold the
- * lock?"; one with several names each title on its own line. The user approves anyway or posts the
- * review as a comment.
+ * flagged findings other than nits, the user included a candidate it left out that is no nit, it
+ * didn't read the whole change, or its verdict says to look first. A run with one question says
+ * "Whooper flagged a question on this PR: Does retry hold the lock?"; one with several names each
+ * title on its own line. The user approves anyway or posts the review as a comment.
  */
-function notSafe(findings: FindingsResult): Refusal {
-  const flagged = findings.findings.filter((f) => isConcern(f.kind));
+function notSafe(review: Review): Refusal {
+  const findings = review.findings;
+  const flagged = [...findings.findings, ...includedDropped(review)].filter((f) => isConcern(f.kind));
   const sentences = findings.status === "skipped" ? ["Whooper didn't read the whole change."] : [];
   const words = concernWords(flagged.map((f) => f.kind));
   if (flagged.length === 1) sentences.push(`Whooper flagged ${words} on this PR: ${flagged[0].title}`);
@@ -52,7 +54,7 @@ function notSafe(findings: FindingsResult): Refusal {
 /** The refusal a submit's error is, or null for any other failure, which shows as an error. Prompting
  * Time's confirmation shows whooper-submit's refusal itself, and once the user closes it, the page
  * shows it again here with the button that lets it through. */
-function refusalOf(e: unknown, findings: FindingsResult): Refusal | null {
+function refusalOf(e: unknown, review: Review): Refusal | null {
   if (!(e instanceof CallError)) return null;
   const { exit_code: code, stderr = "" } = e.failure;
   if (code === OUTSIDE_DIFF)
@@ -67,7 +69,7 @@ function refusalOf(e: unknown, findings: FindingsResult): Refusal | null {
     };
   // The page asks before an approval of a run that is not safe to approve, so this refusal comes only
   // when the run's drafts changed elsewhere, such as with bin/whooper draft, after the page read them.
-  if (code === NOT_SAFE) return notSafe(findings);
+  if (code === NOT_SAFE) return notSafe(review);
   return code === MENTIONS.code ? mentionsRefusal(stderr) : null;
 }
 
@@ -166,8 +168,8 @@ export function createDecision(store: PageStore) {
     setFlags(next);
     setRefusal(null);
     const review = store.state.review!;
-    if (event() === "APPROVE" && !store.state.shown?.safe_to_approve && !next.includes(APPROVE_ANYWAY.flag)) {
-      setRefusal(notSafe(review.findings));
+    if (event() === "APPROVE" && !safeToApprove(store.state.shown, review) && !next.includes(APPROVE_ANYWAY.flag)) {
+      setRefusal(notSafe(review));
       return;
     }
     await run(async () => {
@@ -178,7 +180,7 @@ export function createDecision(store: PageStore) {
         await store.submit(next);
       } catch (e) {
         // A refusal the page knows shows as the decision's refusal, not as an error.
-        const known = refusalOf(e, review.findings);
+        const known = refusalOf(e, review);
         if (!known) throw e;
         setRefusal(known);
       }
@@ -196,8 +198,14 @@ export function createDecision(store: PageStore) {
 
   return {
     comments,
-    /** How many draft comments go out and how many don't: "2 included · 1 left out". */
-    counts: () => `${comments()} included · ${draftFindings(store.state.review!).length - comments()} left out`,
+    /** How many draft comments go out and how many don't, with those the review left out and the user
+     * hasn't touched apart: "2 included · 1 left out · 3 left out by Whooper". */
+    counts: () => {
+      const review = store.state.review!;
+      const byWhooper = leftOutByWhooper(review).length;
+      const leftOut = draftFindings(review).length - comments() - byWhooper;
+      return `${comments()} included · ${leftOut} left out${byWhooper > 0 ? ` · ${byWhooper} left out by ${TITLE}` : ""}`;
+    },
     event,
     message,
     busy,
