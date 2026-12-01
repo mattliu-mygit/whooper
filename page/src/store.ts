@@ -145,6 +145,7 @@ function reviewOf(shown: Shown): Review | null {
     test_gaps: shown.test_gaps,
     examples: shown.examples,
     places_patch: shown.places_patch ?? null,
+    places_rewrite: shown.places_rewrite ?? null,
   };
 }
 
@@ -1020,6 +1021,40 @@ export function createPageStore(link: HostLink) {
       } finally {
         if (openRun() === id) await readAsks(id);
       }
+    },
+    /** Rewrites the open review's places to look in plain words with whooper rewrite-places, which
+     * takes the agent a minute or more, so like Ask it holds no button while it runs. The review is read
+     * again as its record and overview change, which shows its steps and then the new places; resolves
+     * with what it printed, or rejects with why it failed or that it was stopped. */
+    rewritePlaces: async () => {
+      const id = runId();
+      try {
+        return printedText(await holdingAsk(() => call("rewrite-places", [id])));
+      } finally {
+        if (openRun() === id) void readReview(id);
+      }
+    },
+    /** Stops the open review's rewrite of its places, which keeps them as they were. */
+    stopRewrite: async () => {
+      const id = runId();
+      try {
+        return printedText(await call("rewrite-places", [id, "--stop"]));
+      } finally {
+        if (openRun() === id) void readReview(id);
+      }
+    },
+    /** Rewrites the places of the runs a list checked, which whooper rewrite-places runs as many at
+     * once as reviews run, queuing the rest; holds no button, since it takes minutes, and reads the
+     * lists once it ends. Resolves with what it printed for each run or why it could not, in order. */
+    rewriteAll: async (ids: readonly string[]): Promise<Outcome[]> => {
+      const size = Math.floor(MAX_CALL_ARGS / 2);
+      const all: Outcome[] = [];
+      try {
+        for (let start = 0; start < ids.length; start += size) all.push(...(await holdingAsk(() => actOnCall("rewrite-places", ids.slice(start, start + size), []))));
+      } finally {
+        readLists();
+      }
+      return all;
     },
     /** Asks Prompting Time to open url in the user's browser, which it does only for an origin the
      * manifest's page.open_urls lists; rejects with its refusal. */

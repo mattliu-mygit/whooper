@@ -529,6 +529,29 @@
   font-weight: var(--s-weight-normal);
 }
 
+/* Rewrite in plain words, above the places of a review from before each place said what could go
+   wrong and what to check: a quiet line, with the agent's last steps while it runs. */
+.places-rewrite {
+  margin-block-end: var(--s-space-12);
+  color: var(--s-text-secondary);
+  font-size: var(--s-size-sm);
+}
+
+.places-rewrite-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-space-8);
+  align-items: baseline;
+  margin: var(--s-space-4) 0 0;
+}
+
+.places-rewrite-steps {
+  margin: var(--s-space-4) 0 0;
+  padding-inline-start: var(--s-space-16);
+  color: var(--s-text-muted);
+  font-size: var(--s-size-xs);
+}
+
 /* Places to look: one name everywhere, each numbered in orange as its mark in the code is. The section
    takes the code's width: the list of places beside the selected place, or above it when narrow. */
 .places-step {

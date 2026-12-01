@@ -150,38 +150,15 @@ prints each problem it finds; fix each in `overview.json` and run it again until
 - `places`: at most 5 places to read closely, most important first: findings that need the author,
   then risks that are not findings, such as changed lines no test ran, which `test_gaps.json` lists
   when the facts name it, then callers outside the diff that the change affects. Leave out a place
-  that adds nothing to the ones above it. Each has an `id`, a `title`, `context`, `does`, `risk`,
-  `check`, its lines, `evidence`, and, when it helps, a `suggested_comment`. Write each place for a
-  reader who opens only that place and has never seen this code. `context`, `does`, `risk`, and
-  `check` read in that order as one short plain paragraph of about 60 to 110 words in all. Explain
-  each name the first time it appears, use no hedges such as "may", and put what you could not
-  check in `not_checked`.
-  - `title`: at most 10 plain words saying what's at stake, as a sentence fragment, not a code name:
-    "An empty search lists every run", not "parseQuery empty-string branch".
-  - `context`: one sentence on what this part of the system is and who uses it, in plain words,
-    before any identifier: "The runs page's search box sends its text to the server, which turns it
-    into database filters."
-  - `does`: what the PR changes here, as behavior before and after: "Before this PR, an empty search
-    returned 400. Now `parseQuery`, the function that reads the search text, returns no filters for
-    it, so the request lists every run."
-  - `risk`: what could go wrong, with one concrete example using real values or a real input: "In a
-    project with 40,000 runs, clearing the search box now loads all of them, where it showed an
-    error before." When nothing goes wrong yet, say what would break it and who would notice, such as
-    "Deleting the check at line 182 still passes every test, so a later change could drop it and
-    callers would get wrong results."
-  - `check`: what to look at in the lines shown and how to tell whether it's right, as a question
-    the reader can answer from that code: "At line 41, does the empty-string branch return the 400
-    that the API doc promises? If it returns an empty filter list instead, the doc or the code has
-    to change." Not a bare "Decide whether ...".
-  - `suggested_comment`: a comment {{user_name}} could post to the author about these lines, only
-    when there's something worth asking or raising there that the code shown backs up and no finding
-    already says. `body` is the comment as {{user_name}} would post it, under the same rules as a
-    finding's `draft`. `line` is the line it goes on, inside the place's lines; without it, the
-    comment goes on the place's last line. {{user_name}} can add it to the review as a draft with
-    one click, so leave it out when there's nothing you'd send.
-  - `evidence`: `kind` is `ran` when a probe or test you ran shows it, `read` when you read the code
-    without running it, and `searched` when you searched the repository. `detail` says what in at
-    most 15 words, such as "Ran TestParseQuery at head and base: passes at both."
+  that adds nothing to the ones above it. Each has an `id`, its lines, `evidence`, the words below,
+  and, when it helps, a `suggested_comment`. Use no hedges such as "may": put what you could not
+  check in `not_checked`. `evidence`: `kind` is `ran` when a probe or test you ran shows it, `read`
+  when you read the code without running it, and `searched` when you searched the repository.
+  `detail` says what in at most 15 words, such as "Ran TestParseQuery at head and base: passes at
+  both."
+
+{{place_rules}}
+
 - `layers`: the change in reading order, foundations first. Each has an `id`, a `title`, its
   `intent` in one line, a `read_hint` of `read`, `skim`, or `skip` (for generated, vendored, or lock
   files), and `ranges`, the lines it covers. Each file the diff shows lines of is in at least one

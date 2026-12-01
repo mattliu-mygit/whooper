@@ -422,6 +422,9 @@ export interface Shown {
    * each change where diff.patch has 3; null while the review runs and for a review from before
    * whooper-review saved it, and left out by an older Whooper. */
   places_patch?: string | null;
+  /** places-rewrite.json: the rewrite of the review's places in plain words, while it runs and after;
+   * null when its places were never rewritten, and left out by an older Whooper. */
+  places_rewrite?: PlacesRewrite | null;
   /** The PR's description as the last read of its details found it, else as the review's github.json
    * holds it; null when neither has one, and left out by an older Whooper. */
   description?: string | null;
@@ -821,6 +824,25 @@ export interface Review {
   /** places.patch, which shows each place's lines with 3 lines around them; null for a review from
    * before whooper-review saved it, whose places show from `patch`. */
   places_patch: string | null;
+  /** The rewrite of the places in plain words, while it runs and after; null when never asked for. */
+  places_rewrite: PlacesRewrite | null;
+}
+
+/** places-rewrite.json, as whooper show reads it: whooper rewrite-places's rewrite of a review's
+ * places to look in plain words. queued while a batch waits to start it, rewriting with the steps
+ * its agent took so far (Claude's only), then rewritten with how many places it rewrote, each place it
+ * kept the old words of and why, and the line it printed; failed with why; stopped by the user; or
+ * interrupted when its process went away. */
+export interface PlacesRewrite {
+  status: "queued" | "rewriting" | "rewritten" | "failed" | "stopped" | "interrupted";
+  agent?: string;
+  started_at?: string;
+  ended_at?: string;
+  steps?: string[];
+  rewritten?: number;
+  problems?: { id: string; title: string | null; reason: string }[];
+  line?: string;
+  error?: string;
 }
 
 /** One whooper-draft change: include <id>, leave-out <id>, text <id> <text>, add <path> <side> <line>

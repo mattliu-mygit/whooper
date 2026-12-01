@@ -438,6 +438,36 @@ describe("the sections, one per status", () => {
     expect(bar()).toHaveTextContent("1 selected in Reviewing");
   });
 
+  it("rewrites the places of the selected reviews that have old ones on a line of its own, leaving the other actions free while it runs", async () => {
+    let finish!: () => void;
+    const finished = new Promise<void>((resolve) => (finish = resolve));
+    const old = (pr: number) => review(pr, morning(pr), {}, { actions: ["retry", "skip", "remove", "rewrite-places"] });
+    const host = renderWithFakeHost({
+      openOnReady: "/",
+      status: statusOf(ready(1), old(3), old(4)),
+      wait: (action) => (action === "rewrite-places" ? finished : undefined),
+      refuse: (action, [run]) => (action === "rewrite-places" && run.endsWith("Z-3") ? "whooper-rewrite-places: the agent passed its 10-minute limit" : null),
+    });
+    await list("Needs a look");
+    for (const title of ["Change number 1", "Change number 3", "Change number 4"]) click(rowBox(title));
+    expect(barButtons()).toEqual(["Skip all 3", "Remove all 3 from the list", "Rerun all 3", "Rewrite places of 2 of 3", "Clear"]);
+
+    click(await enabled(() => within(bar()!).getByRole("button", { name: "Rewrite places of 2 of 3" })));
+    await waitFor(() => expect(host.calls("rewrite-places")).toEqual([["--item", expect.stringMatching(/Z-4$/), "--item", expect.stringMatching(/Z-3$/)]]));
+    await waitFor(() => expect(screen.getByText("Rewriting the places of 2 reviews, a few at a time…")).toBeInTheDocument());
+    expect(section("look")).toHaveTextContent("rewriting places…");
+    // The rewrite takes minutes: the other actions stay free, and only another rewrite waits.
+    await enabled(() => within(bar()!).getByRole("button", { name: "Skip all 3" }));
+    expect(within(bar()!).getByRole("button", { name: "Rewrite places of 2 of 3" })).toBeDisabled();
+
+    finish();
+    await waitFor(() =>
+      expect(screen.getByText("Rewrote the places of “Change number 4” in plain words. Left “Change number 1” alone: Rewrite places doesn't apply.")).toBeInTheDocument(),
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("“Change number 3”: whooper-rewrite-places: the agent passed its 10-minute limit");
+    expect(section("look")).not.toHaveTextContent("rewriting places…");
+  });
+
   it("selects one review from its ⋯ menu, and skips one without asking first", async () => {
     const host = renderWithFakeHost({ openOnReady: "/", status: statusOf(...today(3)) });
     await list("Needs a look");

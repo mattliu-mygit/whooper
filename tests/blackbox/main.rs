@@ -26,6 +26,7 @@ mod request;
 mod rerun;
 mod retries;
 mod reviews;
+mod rewrite;
 mod run_now;
 mod runs;
 mod stacks;

@@ -668,6 +668,51 @@ which run in sessions of their own, and whooper ask --stop saves the record itse
 `asks/<n>.stop` either way, and a retry removes it too. An ask that ended on its own meanwhile keeps
 what it saved. It writes only in the run's `asks/` folder and posts nothing.
 
+## Rewrite a review's places in plain words
+
+Reviews from before 2026-12-01's plain-words change wrote each place to look as a title and a
+`reason`, such as "RunRow repeats RunSummary fields" and "Five identical fields in two types can
+drift once either adds a field such as tags.", which a reader new to the code can't follow.
+`bin/whooper rewrite-places <run-id>` rewrites such a review's places as today's reviews write them,
+without running the review again: a title that says what's at stake, then what the code is for, what
+the PR changes, what could go wrong with one example, and what to check (`prompts/places.md`, which
+`prompts/review.md` includes too). The agent `[jobs] ask` names, or else the review's, runs with an
+ask's read-only tools and permissions on `prompts/rewrite-places.md`, the review's places, and its
+record (`places.patch`, `diff.patch`, `findings.json`, `log.md`, `overview.json`, `github.json`,
+`test_gaps.json`), and answers with each place's new words as JSON. It took about 40 seconds for a
+review of 4 places on 2026-12-01.
+
+Whooper takes only the words from the answer: `title`, `context`, `does`, `risk`, `check`, and
+`suggested_comment`. Each place keeps its `id`, `path`, lines, and `evidence`, so a rewrite can't move
+it, and loses its `reason`. Whooper checks each rewritten place as it checks a review's
+(`check-overview`), and keeps the old words of a place whose new words break a rule, that the answer
+leaves out, or that it names twice; a bad suggested comment goes alone. It prints "Rewrote 4 places in
+plain words.", or which places kept their old words and why, and fails, changing nothing, when no place
+keeps the rules or the answer is not JSON. Before it replaces `overview.json`, the first rewrite saves
+the places as the review wrote them in `overview.places-before-rewrite.json`; a later rewrite keeps
+that file. It refuses a review that still runs and one with no places or no overview Whooper keeps.
+
+The rewrite's record is `places-rewrite.json` in the run's folder: `queued`, `rewriting` with its
+`pid`, then `rewritten` with how many places it rewrote, each it did not as `problems`, and its `line`;
+`failed` with `error`; or `stopped`. Each has `agent`, `started_at`, and `ended_at`. whooper show
+prints it as `places_rewrite`, `interrupted` once the process a queued or rewriting record names is
+gone, and while a Claude agent works, `steps`, from `places-rewrite.steps.txt`, one line per tool call
+as for an ask. The prompt, transcript, and error output are `places-rewrite.prompt.md`,
+`.transcript.jsonl` (Claude) or `.transcript.json` (Devin), and `.stderr.log`.
+
+`bin/whooper rewrite-places --item <run-id> ...` rewrites several, each in a whooper rewrite-places of
+its own, as many at once as `[review] parallel` lets reviews run, the rest queued, and prints one
+result for each, as other commands that take `--item` do. `bin/whooper rewrite-places <run-id> --stop`
+marks a queued rewrite stopped, so its batch skips it, and stops a running one as `whooper ask --stop`
+stops an ask: a marker file, TERM, and SIGKILL with the agent's process tree 8 seconds later. Either
+way the places stay as they were.
+
+whooper status offers the `rewrite-places` row action for a finished review that is not submitted and
+whose places include one without `does`. On Whooper's page, Places to look shows "Rewrite in plain
+words" above such places, then "Rewriting in plain words…" with the agent's last three steps and
+Stop, and the new places in place once it ends. The lists offer "Rewrite places" for the reviews you
+select, on a line of its own that leaves the other actions free while it runs.
+
 ## Rerun a review
 
 `bin/whooper rerun <run-id>` queues another review of a run's PR, such as one whose setup script
