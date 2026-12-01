@@ -380,12 +380,21 @@ export function Walkthrough(props: Props) {
   });
   /** Where each place's lines show: the first layer file that holds them. */
   const homeOf = (id: string) => layers().flatMap((entry) => entry.files.map((file) => ({ entry, file }))).find(({ file }) => file.places.some((item) => item.place.id === id));
+  /** The layer file that shows a draft comment or call on line `line` of `path`: the first whose
+   * ranges hold it, so one in a file that two layers show, such as at line 7 when layer 1 shows
+   * lines 1–8 and layer 3 lines 6–8, shows once, in layer 1. */
+  const holderAt = (path: string, line: number) =>
+    layers().flatMap((entry) => entry.files).find((file) => file.path === path && file.ranges.some((range) => line >= range.start && line <= range.end));
 
   const [read, setReadValue] = createSignal<ReadonlySet<string>>(readLayers.get(runId) ?? new Set());
   const [reopened, setReopened] = createSignal<ReadonlySet<string>>(new Set());
   /** The place selected in Places to look, the first until j, k, or a click selects another. */
   const [current, setCurrent] = createSignal(0);
   const [openPlace, setOpenPlace] = createSignal<string | null>(null);
+  /** The layer file whose mark opened the open place's reason, where it shows; null for the place's home, as look opens it. */
+  const [openedIn, setOpenedIn] = createSignal<LayerFile | null>(null);
+  /** The layer file the reason of open place `id` shows in: one place's lines may show in two layers, and its reason shows once. */
+  const reasonIn = (id: string) => openedIn() ?? homeOf(id)?.file;
   const [target, setTarget] = createSignal<{ path: string; range: LineRange } | null>(null);
   const [decideOpen, setDecideOpen] = createSignal(decided.has(runId));
   let scroller: HTMLDivElement | undefined;
@@ -430,6 +439,7 @@ export function Walkthrough(props: Props) {
     const home = untrack(() => homeOf(entry.place.id));
     if (home) reopen(home.entry.layer.id, true);
     setCurrent(index);
+    setOpenedIn(null);
     setOpenPlace(entry.place.id);
     setTarget({ path: entry.place.path, range: { start: entry.place.start_line, end: entry.place.end_line } });
   }
@@ -449,12 +459,13 @@ export function Walkthrough(props: Props) {
     if (count === 0) return;
     select((Math.min(Math.max(untrack(current), 0), count - 1) + by + count) % count);
   };
-  /** A click on a mark in the gutter opens its reason there, or closes it. */
-  const toggleMark = (id: string) => {
+  /** A click on a mark in the gutter of layer file `file` opens its reason there, or closes it. */
+  const toggleMark = (id: string, file: LayerFile) => {
     const index = untrack(places).findIndex((entry) => entry.place.id === id);
-    if (untrack(openPlace) === id) setOpenPlace(null);
+    if (untrack(openPlace) === id && untrack(() => reasonIn(id)) === file) setOpenPlace(null);
     else {
       setCurrent(index);
+      setOpenedIn(file);
       setOpenPlace(id);
     }
   };
@@ -463,8 +474,10 @@ export function Walkthrough(props: Props) {
   /** A call in the flow diagram opens its line where a layer shows it, with the whole call under it. */
   function openLine(path: string, line: number, text: string) {
     setOpenCall({ path, line, text });
-    const home = untrack(layers).flatMap((entry) => entry.files.map((file) => ({ entry, file }))).find(({ file }) => file.path === path && file.ranges.some((range) => line >= range.start - 3 && line <= range.end + 3));
-    if (home) reopen(home.entry.layer.id, true);
+    // The layer whose file shows the call's note, or else the first that shows its line among the 3 around its lines.
+    const holder = untrack(() => holderAt(path, line));
+    const home = untrack(layers).find((entry) => holder ? entry.files.includes(holder) : entry.files.some((file) => file.path === path && file.ranges.some((range) => line >= range.start - 3 && line <= range.end + 3)));
+    if (home) reopen(home.layer.id, true);
     setTarget({ path, range: { start: line, end: line } });
   }
 
@@ -556,7 +569,7 @@ export function Walkthrough(props: Props) {
     });
     const hiddenLayers = layers().flatMap((entry) => {
       if (!folded(entry.layer)) return [];
-      const ids = findings().filter((finding) => entry.files.some((file) => finding.path === file.path && file.ranges.some((range) => finding.line >= range.start && finding.line <= range.end))).map((finding) => finding.id);
+      const ids = findings().filter((finding) => entry.files.some((file) => file === holderAt(finding.path, finding.line))).map((finding) => finding.id);
       return [{
         at: scroller?.querySelector(`[data-layer="${entry.layer.id}"]`),
         edge: "end" as const,
@@ -591,17 +604,17 @@ export function Walkthrough(props: Props) {
     const marks = createSameMemo((): DiffMark[] => fileProps.file.places.map((entry) => ({ id: entry.place.id, label: String(entry.number), start: entry.place.start_line, end: entry.place.end_line })));
     const placeNotes = createMemo(() => new Map(fileProps.file.places.map((entry): [string, DiffLineAnnotation<Note>] => [entry.place.id, { side: side(), lineNumber: entry.place.end_line, metadata: { kind: "place", entry } }])));
     const draftNotes = createSameMemo(() => findings()
-      // Only in the layer whose lines hold it, not in another's context lines, so each shows once.
-      .filter((finding) => finding.path === fileProps.file.path && fileProps.file.ranges.some((range) => finding.line >= range.start && finding.line <= range.end))
+      // Only in the first layer whose lines hold it, not in another's context lines or a later layer that shows the same lines, so each shows once.
+      .filter((finding) => holderAt(finding.path, finding.line) === fileProps.file)
       .map((finding): DiffLineAnnotation<Note> => ({ side: finding.side === "LEFT" ? "deletions" : "additions", lineNumber: finding.line, metadata: { kind: "draft", id: finding.id } })));
     const callNote = createMemo((): DiffLineAnnotation<Note> | null => {
       const call = openCall();
-      if (!call || call.path !== fileProps.file.path || !fileProps.file.ranges.some((range) => call.line >= range.start && call.line <= range.end)) return null;
+      if (!call || holderAt(call.path, call.line) !== fileProps.file) return null;
       return { side: side(), lineNumber: call.line, metadata: { kind: "call", text: call.text } };
     });
     const annotations = () => {
       const open = openPlace();
-      const note = open ? placeNotes().get(open) : undefined;
+      const note = open && reasonIn(open) === fileProps.file ? placeNotes().get(open) : undefined;
       const call = callNote();
       return [...draftNotes(), ...(note ? [note] : []), ...(call ? [call] : []), ...moreNotes()];
     };
@@ -631,7 +644,7 @@ export function Walkthrough(props: Props) {
                 layout="unified"
                 excerpt={more.file() ? more.windows() : fileProps.file.ranges}
                 marks={marks()}
-                onMark={toggleMark}
+                onMark={(id) => toggleMark(id, fileProps.file)}
                 target={targeted()?.range ?? null}
                 annotations={annotations()}
                 annotationKey={(annotation) => noteKey(annotation)}

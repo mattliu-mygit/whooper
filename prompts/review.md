@@ -150,9 +150,10 @@ prints each problem it finds; fix each in `overview.json` and run it again until
     most 15 words, such as "Ran TestParseQuery at head and base: passes at both."
 - `layers`: the change in reading order, foundations first. Each has an `id`, a `title`, its
   `intent` in one line, a `read_hint` of `read`, `skim`, or `skip` (for generated, vendored, or lock
-  files), and `ranges`, the lines it covers. Each file the diff shows lines of is in exactly one
-  layer. A file whose diff shows no lines, such as a binary file, a pure rename, or a mode change, is
-  in none.
+  files), and `ranges`, the lines it covers. Each file the diff shows lines of is in at least one
+  layer. A file may be in several layers when parts of it belong to different steps, such as a new
+  type in one layer and its callers in a later one. A file whose diff shows no lines, such as a
+  binary file, a pure rename, or a mode change, is in none.
 - `flow`: when the PR changes how calls pass between components, one call sequence for one input: a
   `title`, the `input`, and `calls` in order, each with `from` and `to`, the components, a `label`,
   a `status` of `same`, `added`, `removed`, or `changed` against the merge base, `old_label`, the

@@ -220,6 +220,18 @@ describe("find in the review", () => {
     expect(count()).toBe("1 of 1");
   }, 30_000);
 
+  it("finds a draft comment in a file two folded layers show once, in the first", async () => {
+    const overview = retryOverview();
+    overview.layers[0].read_hint = "skip";
+    overview.layers.push({ id: "l3", title: "The delay, again", intent: "Read with its caller.", read_hint: "skip", ranges: [{ path: "src/retry.rs", start_line: 6, end_line: 8 }] });
+    openReview(RETRY_RUN, { overview });
+    await walkthrough();
+    findKey();
+    // The draft comment on line 7, which both layers' lines hold: once in Places to look, by place 1, and once in layer 1.
+    search("after 64 attempts");
+    await waitFor(() => expect(count()).toBe("1 of 2"), SLOW);
+  }, 30_000);
+
   it("finds code in a file the Diff doesn't show, opens it, and marks the match in the drawn line; the walkthrough's count switches to it", async () => {
     openReview(RETRY_RUN);
     await walkthrough();
