@@ -514,8 +514,8 @@ it stopped the review, then `log.md`, `findings.json`, `overview.json`, `overvie
 whose `findings.json` is missing or holds no findings Whooper can read, such as an empty file, it
 also names the review agent's `stderr.log` and `stdout.log`, which may say why, and
 `findings.invalid.json`, the findings that did not fit the schema. The PR's code is gone by then,
-since whooper-review removes the worktrees, so the run answers from the record, where `diff.patch`
-holds the PR's change. [Approvals](#approvals) says what the run may do.
+since the review's worktrees go back to its commits as committed, for the next review to reuse
+([Disk use](#disk-use)), so the run answers from the record, where `diff.patch` holds the PR's change. [Approvals](#approvals) says what the run may do.
 
 `--quote` is text you selected in the review and `--from` where it sits, such as `What this PR
 does` or `src/api.go:42`; the prompt quotes both. `--thread <n>` asks a follow-up in the
@@ -1065,9 +1065,10 @@ review.
 ## How a review run works
 
 whooper-review takes the PR's lock, then fetches with the user's login everything the run will
-read: the head and the merge base of the head and `base_ref`, checked out as two worktrees, and the
-PR's conversation as `github.json`. It saves the diff the run reads, `git diff <merge base> HEAD`
-in the head worktree, as `diff.patch`, which stays when the worktrees go. `diff.patch` is a plain
+read: the head and the merge base of the head and `base_ref`, checked out as two worktrees in a
+checkout folder the review holds alone ([Disk use](#disk-use)), whose paths `run.json` records as
+`worktrees`, and the PR's conversation as `github.json`. It saves the diff the run reads,
+`git diff <merge base> HEAD` in the head worktree, as `diff.patch`, which stays after the review. `diff.patch` is a plain
 patch, as git's defaults print it whatever your git config says: no external diff tool, textconv
 filter, or color, `a/` and `b/` before the paths, a submodule's commit lines rather than its log,
 hunks of 3 unchanged lines around each change, and a new one wherever more than 6 unchanged lines
@@ -1235,7 +1236,8 @@ repo the config lists but the cache has no clone of fails the review once its ru
 so the failure shows in whooper-status.
 
 Whooper's claude review run (`src/agent.rs`) runs `claude -p`, which returns the findings as structured output and writes
-`log.md` and `overview.json` in the run directory, which `--add-dir` opens to its file edits, and
+`log.md` and `overview.json` in the run directory, which `--add-dir` opens to its file edits, as it
+opens the merge base's worktree (the run starts in the head's), and
 reports the run's cost in dollars, capped by `[agents.claude] budget_usd` when the config sets one.
 Whooper's devin review run (`src/agent.rs`) runs `devin -p` in `dangerous` permission mode, so no tool call waits for an
 approval; the run writes `findings.json` and `overview.json` itself, and the cost line is in ACUs,
@@ -1295,17 +1297,17 @@ review the round runs, all at once, and a round or review that the stop catches 
 it started with a TERM, and sends SIGKILL to whatever of it is left 4 seconds later, such as a run
 that ignores TERM or a cleanup that hangs, with everything that started, so a stop of whooper-run
 ends its round, the reviews, and their runs within about 4 seconds, before the SIGKILL Prompting
-Time sends whooper-run 5 seconds after its TERM; a review cut short so may leave its worktrees and
-lock behind, with the files it made for itself in the lock, and the next review of the PR takes the
-lock over and deletes them. Its worktrees, `tmp/` and other scratch folders, and refs go at the next round, or as whooper-run
-starts ([Disk use](#disk-use)). Once whooper-run or a round stops,
+Time sends whooper-run 5 seconds after its TERM; a review cut short so may leave its lock behind,
+with the files it made for itself in the lock, and the next review of the PR takes the lock over and
+deletes them. The next review to take its checkout folder cleans its worktrees, and its `tmp/` and
+other scratch folders and refs go at the next round, or as whooper-run starts ([Disk use](#disk-use)). Once whooper-run or a round stops,
 it ignores a second Ctrl-C, which could otherwise leave its lock behind. Interrupt any other
 script with Ctrl-C, or stop a review with `kill $(cat ~/.local/state/whooper/locks/*/pid)`.
 An interrupted review first saves `the review was interrupted` as its `failure.txt` and counts as a
-failure in its record, then runs the teardown script and removes its worktrees and lock. The repo's
+failure in its record, then runs the teardown script, cleans its worktrees, and removes its lock. The repo's
 setup and teardown scripts run in process groups of their own, as the run does, so a stop reaches
 them as it reaches the run: one that comes while the teardown script runs stops the script, and the
-review goes on removing its worktrees and lock. The
+review goes on cleaning its worktrees and removing its lock. The
 Slack cursor moves only after a poll writes its output, so an interrupted poll is simply repeated.
 A whooper-submit interrupted while gh posts leaves the run's `submit.json` saying `posting`, and
 whooper-submit refuses that run until you check the PR on GitHub and delete the file.
@@ -1315,8 +1317,8 @@ whooper-submit refuses that run until you check the PR on GitHub and delete the 
 Whooper keeps values that take long to work out again in `$XDG_CACHE_HOME/whooper/derived`
 (default `~/.cache/whooper/derived`), outside the state directory, so writing them changes nothing
 the page watches. Each one is used only while what it came from is unchanged, so deleting the folder
-loses nothing but time; `bin/whooper cache clear` deletes it. The repos' clones and the reviews' Go
-build cache are beside it ([Disk use](#disk-use)).
+loses nothing but time; `bin/whooper cache clear` deletes it. The repos' clones, the reviews'
+checkout folders, and their Go build cache are beside it ([Disk use](#disk-use)).
 
 - whooper-status and whooper-reviews read each run's review from its files: `run.json`,
   `findings.json` checked against the schema, `diff.patch` for the PR's size, and the rest. They save
@@ -1337,27 +1339,45 @@ reads a cache: whooper-submit reads the drafts, findings, and the PR's head fres
 
 ## Disk use
 
-A review removes its worktrees `head/` and `base/` (each as big as the repo's files, about 840 MB for
-wandb/core), its `tmp/`, every other folder its agent made in the run folder, and its
+A review checks out the PR's head and merge base as git worktrees of the repo's clone in a checkout
+folder, `~/.cache/whooper/checkouts/<owner>-<repo>/<n>/head` and `base`
+(`$XDG_CACHE_HOME/whooper/checkouts`), which it holds alone while it runs, by a lock on the folder
+that goes with its process: the lowest-numbered folder no running review holds, so reviews running
+at once each have their own, and a repo has as many folders as it ever had reviews at once, each
+two checkouts as big as the repo's files (about 840 MB each for wandb/core). Later reviews reuse the
+folders, so go builds a review's code at paths an earlier review built at and reuses the cache entries
+of the packages that did not change (see the Go build cache below), and git rewrites only the files
+that differ. The review that takes a folder checks out its commits over what is there, discarding
+changes, and removes every untracked and ignored file; a worktree git cannot reuse, such as one the
+clone no longer knows, is checked out anew. A review that ends cleans its worktrees the same way, so
+a folder no review holds keeps no file a review made, such as installed dependencies. A review killed
+before then, as by a stop's SIGKILL, leaves its worktrees as they were, and the next review to take
+the folder cleans them.
+
+A review also removes its `tmp/`, every other folder its agent made in the run folder, and its
 `refs/whooper/<run-id>/` refs in the repo's clone when it ends; the run folder keeps its files and
-`asks/`. A review killed before then, as by a stop's SIGKILL, leaves them, and the clone's entries for the
-worktrees under `.git/worktrees`. Each round, before its sync, and whooper-run, as it starts (a
-restart in place included), remove them for every run whose review no longer runs, and run
-`git worktree prune` on each clone in `~/.cache/whooper/repos` under the clone's lock, and say what
-they removed. A run's review runs while a PR lock under `locks/` names the run in its `run_id` and
-its `pid` is a live whooper review, so the files of a review that runs stay, whichever round or
-command started it. Agents wrote scratch folders in the run folder, which the prompt lets them write
-in; three reviews of Terraform changes left 5.2 GB of Terraform providers there (`tfcache/`,
-`tfdata/`). The prompt now asks for scratch files and tool caches in `$TMPDIR`, the run's `tmp/`.
+`asks/`. A review killed before then leaves them, and a review of an older Whooper left its worktrees
+`head/` and `base/` in the run folder, with the clone's entries for them under `.git/worktrees`.
+Each round, before its sync, and whooper-run, as it starts (a restart in place included), remove
+them for every run whose review no longer runs, and run `git worktree prune` on each clone in
+`~/.cache/whooper/repos` under the clone's lock, and say what they removed. A run's review runs while
+a PR lock under `locks/` names the run in its `run_id` and its `pid` is a live whooper review, so
+the files of a review that runs stay, whichever round or command started it. Agents wrote scratch
+folders in the run folder, which the prompt lets them write in; three reviews of Terraform changes
+left 5.2 GB of Terraform providers there (`tfcache/`, `tfdata/`). The prompt now asks for scratch
+files and tool caches in `$TMPDIR`, the run's `tmp/`.
 
 Reviews build Go with `GOCACHE` set to Whooper's own cache, `~/.cache/whooper/go-build`
 (`$XDG_CACHE_HOME/whooper/go-build`), or the folder `[review] go_cache` names (`~/` for the home
 folder; a relative path is in the config's folder), apart from your own. The setup and teardown
 scripts, the steps, and the agent's run all get it, unless the setup script sets another
-`GOCACHE` in `WHOOPER_SETUP_ENV`. Each review builds in a run folder of its own, and go keys what it
-caches by the source files' paths, so each review adds entries no later review uses (about 5 GB an
-hour with two wandb/core reviews at once), and go itself deletes an entry only once it went unused
-for 5 days. After each review it sees end, and after its reviews, a round (one whose poll failed
+`GOCACHE` in `WHOOPER_SETUP_ENV`. go keys what it caches partly by the source files' folders. While
+each review built in a run folder of its own, each added entries no later review used (about 5 GB an
+hour with two wandb/core reviews at once). At a checkout folder's fixed paths, wandb/core's
+`services/evaluations`, built at one commit and then at a commit 20 later that changed 19 of its
+files, added 204 MB and took 7 s the second time, against 604 MB and 10 s at another folder; the same
+commit built again added nothing and took 4 s, against 605 MB and 12 s. go itself deletes an entry only
+once it went unused for 5 days. After each review it sees end, and after its reviews, a round (one whose poll failed
 too) deletes the cache's least recently used files, oldest modification time first, once it holds
 more than `[review] go_cache_gb` (20 by default; set it in the config file, as the settings form does
 not show it), until it holds 3/4 of that, so the next reviews do not trim again at once. go marks an
@@ -1369,7 +1389,7 @@ hour is newer than that; when those are not enough, the next trim goes on. Measu
 every file's size each time, about a second for 20 GB.
 
 `bin/whooper clean` lists what killed reviews left, with each folder's size, and prints the sizes
-of the caches, of the run folders, and of the five largest run folders; `bin/whooper clean --yes`
+of the caches, the checkout folders included, of the run folders, and of the five largest run folders; `bin/whooper clean --yes`
 removes those folders, refs, and worktree entries, and trims the Go build cache as a round does. It
 deletes no run folder, since those are the review history. For example:
 
@@ -1384,6 +1404,7 @@ Would delete 2 refs under refs/whooper/ and 0 worktree entries whose folders are
 Caches in ~/.cache/whooper:
     1.0 MB  ~/.cache/whooper/derived, saved values; whooper cache clear deletes them
     649 MB  ~/.cache/whooper/repos/wandb-core, the repo's clone
+    5.0 GB  ~/.cache/whooper/checkouts/wandb-core, 3 checkout folders of the repo's head and merge base, which later reviews reuse
     4.2 GB  ~/.cache/whooper/go-build, the reviews' Go build cache, which a round trims to 3/4 of [review] go_cache_gb = 20 once above it
 
 Run folders in ~/.local/state/whooper/runs: 285, 5.4 GB; 0 last changed more than 30 days ago, 0 KB. They are the review history; whooper clean deletes none.
@@ -1509,6 +1530,7 @@ the recheck list while the commands above write to it.
   `removed-by-user` the one whooper-remove leaves when you remove it. `rebased.json` and
   `rebased.patch` say a rebase that changed no code carried the review forward to a newer head
   ([No-op rebases](#no-op-rebases)).
-  The worktrees `head/` and `base/` exist only while the run does. The run of a review that waits
+  `run.json`'s `worktrees` names the review's worktrees, `head` and `base`, in its checkout folder,
+  where the next review to take the folder checks out its own commits ([Disk use](#disk-use)). The run of a review that waits
   holds only `run.json`, the work item with the run ID and the agent `[jobs] review` names, and
   `waiting.json`, the cause it waits on.

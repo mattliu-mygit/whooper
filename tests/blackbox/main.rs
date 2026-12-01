@@ -5,6 +5,7 @@
 
 mod ask;
 mod caches;
+mod checkouts;
 mod cleanup;
 mod commands;
 mod common;

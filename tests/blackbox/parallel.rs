@@ -406,8 +406,8 @@ fn a_setup_script_that_fails_for_every_review_starts_no_more_reviews_and_lets_ru
 
 #[test]
 fn reviews_running_at_once_take_turns_at_the_clones_fetches_and_checkouts() {
-    // A git on PATH before the real one runs each fetch, worktree add, and worktree remove for 0.3
-    // seconds inside a folder only one may hold, and notes any that finds it held.
+    // A git on PATH before the real one runs each fetch, worktree add, worktree remove, and checkout
+    // for 0.3 seconds inside a folder only one may hold, and notes any that finds it held.
     let w = Whooper::new();
     let agents = w.root().join("agents");
     let prs = [12, 13, 14];
@@ -423,7 +423,7 @@ fn reviews_running_at_once_take_turns_at_the_clones_fetches_and_checkouts() {
     w.fake(
         "git",
         &format!(
-            "case \" $* \" in\n  *\" fetch \"*|*\" worktree add \"*|*\" worktree remove \"*)\n    if mkdir '{c}/inside' 2>/dev/null; then\n      echo \"$*\" >> '{c}/calls'; sleep 0.3; '{r}' \"$@\"; code=$?; rmdir '{c}/inside'; exit $code\n    fi\n    echo \"$*\" >> '{c}/overlaps'; sleep 0.3; exec '{r}' \"$@\" ;;\n  *) exec '{r}' \"$@\" ;;\nesac",
+            "case \" $* \" in\n  *\" fetch \"*|*\" worktree add \"*|*\" worktree remove \"*|*\" checkout \"*)\n    if mkdir '{c}/inside' 2>/dev/null; then\n      echo \"$*\" >> '{c}/calls'; sleep 0.3; '{r}' \"$@\"; code=$?; rmdir '{c}/inside'; exit $code\n    fi\n    echo \"$*\" >> '{c}/overlaps'; sleep 0.3; exec '{r}' \"$@\" ;;\n  *) exec '{r}' \"$@\" ;;\nesac",
             c = calls.display(),
             r = real.display()
         ),
@@ -438,7 +438,7 @@ fn reviews_running_at_once_take_turns_at_the_clones_fetches_and_checkouts() {
         "{text}"
     );
     assert_eq!(lines(&calls.join("overlaps")), Vec::<String>::new());
-    // A fetch, two checkouts, and two removals a review.
+    // A fetch, two checkouts (new worktrees, or ones an earlier review left), and two cleanups a review.
     assert_eq!(lines(&calls.join("calls")).len(), 15, "{text}");
 }
 

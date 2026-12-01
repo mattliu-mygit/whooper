@@ -197,6 +197,15 @@ pub fn wait_exclusive(folder: &Path) -> fsx::Result<Flock> {
     }
 }
 
+/// An exclusive flock on folder when no other process holds one, else None, without waiting.
+pub fn try_exclusive(folder: &Path) -> std::io::Result<Option<Flock>> {
+    match flock(folder, libc::LOCK_EX | libc::LOCK_NB) {
+        Ok(held) => Ok(Some(held)),
+        Err(e) if e.raw_os_error() == Some(libc::EWOULDBLOCK) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
 /// Waits for one of count slots named name, each an exclusive flock on the file <state>/locks/<name>.<n>,
 /// looking again every 50 ms, so a stop, or cancel once set, ends the wait; the slot goes when the value
 /// or the process does, so a review killed while it holds one leaves none taken.

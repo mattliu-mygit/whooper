@@ -9,13 +9,14 @@ for this run, including the commits and paths, are at the end of this prompt.
   reaction. A script decides later what, if anything, is posted.
 - Never try to get a GitHub login. `gh` and `git fetch` fail on purpose in this run, because
   GH_TOKEN is set to "disabled". Do not change GH_TOKEN, read the keychain, or use another login.
-- Write files only inside the run directory, which holds both worktrees and the log. Do not touch
-  other checkouts, databases, or containers. Put scratch files, probe clones, and tool caches (such
-  as Terraform's `TF_PLUGIN_CACHE_DIR` and `TF_DATA_DIR`) under `$TMPDIR`, the run directory's
-  `tmp/`. Whooper deletes `tmp/` and any other folder you make in the run directory when the run
-  ends.
+- Write files only in the run directory, which holds the log, and in the head and merge-base
+  worktrees, whose paths the facts give. Do not touch other checkouts, databases, or containers. Put
+  scratch files, probe clones, and tool caches (such as Terraform's `TF_PLUGIN_CACHE_DIR` and
+  `TF_DATA_DIR`) under `$TMPDIR`, the run directory's `tmp/`. Whooper deletes `tmp/` and any other
+  folder you make in the run directory when the run ends.
 - Do not commit, rebase, or check out another commit in the worktrees. You may edit files in them
-  for a probe, and the log says what you changed.
+  for a probe, and the log says what you changed. Whooper puts both worktrees back as committed when
+  the review ends, for the next review to reuse.
 
 ## How to review
 
@@ -44,8 +45,8 @@ for this run, including the commits and paths, are at the end of this prompt.
    - once in the base worktree, where the same probe succeeds (exit code 0) and does not show it.
 
    Start each probe with `cd` to the worktree's absolute path from the facts, in the same {{shell}} call,
-   such as `cd <run directory>/head/<service> && ...`. The base call's command must be
-   the head call's command with `<run directory>/head` replaced by `<run directory>/base` and
+   such as `cd <head worktree>/<service> && ...`. The base call's command must be
+   the head call's command with the head worktree's path replaced by the merge-base worktree's and
    nothing else changed. A probe can be a test, a request to a server you start, a small program, or
    a mutation. A request probe starts the server, sends the request, and stops the server in that
    one {{shell}} call. To run a test the PR adds against the merge base, copy it into the base worktree

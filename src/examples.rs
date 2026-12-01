@@ -84,19 +84,19 @@ pub fn examples_within(run: &Path, seconds: f64) -> Result<()> {
         return Ok(());
     }
     let item = read_object(&run.join("run.json")).unwrap_or_default();
-    let root = fs::canonicalize(run)?;
+    let (head, base) = crate::checkouts::worktrees(run)?;
     let sides: HashMap<&str, (PathBuf, String)> = HashMap::from([
         (
             "head",
             (
-                root.join("head"),
+                head,
                 fsx::str_of(&item, "head_sha").unwrap_or("").to_string(),
             ),
         ),
         (
             "base",
             (
-                root.join("base"),
+                base,
                 fsx::str_of(&item, "merge_base").unwrap_or("").to_string(),
             ),
         ),
