@@ -33,7 +33,7 @@ describe("the walkthrough's stack map", () => {
       "later 5 · #133Check project names",
       "earlier 3 · #120Page the orders list",
       "this 4 · #131Retry uploads with a policyThis PR",
-      "later 6 · #135 · draftShow each retry's wait",
+      "later 6 · #135 · draft · not reviewedShow each retry's wait",
     ]);
     expect(box(131).tagName).toBe("DIV");
     expect(box(131)).toHaveAttribute("aria-current", "true");
@@ -62,7 +62,7 @@ describe("the walkthrough's stack map", () => {
       "3 · #120Page the orders list",
       "4 · #131Retry uploads with a policyThis PR",
       "5 · #133Check project names",
-      "6 · #135 · draftShow each retry's wait in the upload pr…",
+      "6 · #135 · draft · not reviewedShow each retry's wait in the upload pr…",
     ]);
   }, 30_000);
 

@@ -17,7 +17,8 @@ import type { Outcome, PageStore, Span } from "./store";
 import { createFeedback, FeedbackLine, LineView } from "./feedback";
 import { RequestReview } from "./RequestReview";
 import { findKey } from "./review/find";
-import type { StackList, StackPanelState } from "./StackPanel";
+import type { StackPanelState } from "./StackPanel";
+import { notReviewed, prUrl, wholeStack, type StackList, type StackPr } from "./stacks";
 import { TabHeader } from "./TabHeader";
 import { plural, shortDate, sizeWords, startedText, startOf, startWords } from "./text";
 
@@ -151,9 +152,11 @@ interface Section {
 
 /** The reviews of one stack of PRs that one section holds, which it shows as one group: id, the
  * bottom PR's owner/repo#123; section, the section's id; base, the branch the bottom PR merges into;
- * size, how many PRs the stack has among the list's; rows, bottom first; others, how many of the
- * stack's reviews each other section holds, in the sections' order; and hidden, how many of its PRs the
- * search or the span leaves out. */
+ * size, how many PRs the whole stack has; rows, bottom first; others, how many of the stack's reviews
+ * each other section holds, in the sections' order; elsewhere, how many the other list holds; gaps,
+ * for each row after the first, the PRs Whooper never reviewed between it and the row before;
+ * unreviewed, how many PRs of the whole stack Whooper never reviewed; and hidden, how many of the
+ * list's PRs of the stack the search or the span leaves out. */
 interface StackGroup {
   id: string;
   section: string;
@@ -161,6 +164,9 @@ interface StackGroup {
   size: number;
   rows: Row[];
   others: { section: string; title: string; count: number }[];
+  elsewhere: number;
+  gaps: Map<string, StackPr[]>;
+  unreviewed: number;
   hidden: number;
 }
 
@@ -178,9 +184,11 @@ interface ShownSection extends Section {
  * fall in three sections shows as three groups, each of which says where the others are, so each
  * section shows, counts, and acts on its own status's reviews alone. A group of one review still
  * shows as a group, so the row keeps its place in the stack, "2 of 4"; a review whose stack's other
- * PRs the search or the span leaves out shows as a plain row.
+ * PRs the search or the span leaves out, and that Whooper has no other PR of, shows as a plain row.
+ * whole gives each stack's PRs as whooper reviews gives them, those the list leaves out among them,
+ * or null from an older Whooper.
  */
-function groupStacks(sections: Section[]): ShownSection[] {
+function groupStacks(sections: Section[], whole: (id: string) => StackPr[] | null): ShownSection[] {
   // Each stack's reviews, by stack id, then by section id.
   const stacks = new Map<string, Map<string, Row[]>>();
   for (const section of sections) {
@@ -198,7 +206,9 @@ function groupStacks(sections: Section[]): ShownSection[] {
     for (const row of section.rows) {
       const stack = row.stack;
       const bySection = stack ? stacks.get(stack.id) : undefined;
-      if (!stack || !bySection || listed(bySection) < 2) {
+      const prs = stack ? whole(stack.id) : null;
+      const known = prs ? prs.filter((p) => !notReviewed(p)).length : bySection ? listed(bySection) : 0;
+      if (!stack || !bySection || known < 2) {
         entries.push({ row });
         continue;
       }
@@ -208,8 +218,27 @@ function groupStacks(sections: Section[]): ShownSection[] {
         .filter((other) => other.id !== section.id && bySection.has(other.id))
         .map((other) => ({ section: other.id, title: other.title, count: bySection.get(other.id)!.length }));
       const rows = [...bySection.get(section.id)!].sort((a, b) => a.stack!.position - b.stack!.position);
-      const hidden = Math.max(0, stack.size - listed(bySection));
-      entries.push({ group: { id: stack.id, section: section.id, base: stack.bottom_base_ref, size: stack.size, rows, others, hidden } });
+      const gaps = new Map<string, StackPr[]>();
+      rows.forEach((at, i) => {
+        if (!prs || i === 0) return;
+        const between = prs.filter((p) => notReviewed(p) && p.position > rows[i - 1].stack!.position && p.position < at.stack!.position);
+        if (between.length > 0) gaps.set(at.id, between);
+      });
+      const own = prs ? prs.filter((p) => p.review || p.request).length : stack.size;
+      entries.push({
+        group: {
+          id: stack.id,
+          section: section.id,
+          base: stack.bottom_base_ref,
+          size: stack.size,
+          rows,
+          others,
+          elsewhere: prs ? prs.filter((p) => p.elsewhere).length : 0,
+          gaps,
+          unreviewed: prs ? prs.filter(notReviewed).length : 0,
+          hidden: Math.max(0, own - listed(bySection)),
+        },
+      });
     }
     return { ...section, entries };
   });
@@ -771,7 +800,13 @@ function RowList(props: {
     body?.querySelector<HTMLButtonElement>(
       id.startsWith("stack:") ? `[data-group="${CSS.escape(id)}"] .w-stack-open` : `[data-row="${CSS.escape(id)}"] .w-row-open`,
     ) ?? null;
-  const sections = createMemo(() => groupStacks(props.sections.filter((section) => section.rows.length > 0)));
+  const sections = createMemo(() => {
+    const listed = store.state.listed;
+    return groupStacks(
+      props.sections.filter((section) => section.rows.length > 0),
+      (id) => (listed ? wholeStack(listed, props.list, id) : null),
+    );
+  });
   /** A stack group's key in the view's folds and as a stop of j and k: stack:<section>:<stack id>. */
   const groupKey = (group: StackGroup) => `stack:${group.section}:${group.id}`;
   const groupOpen = (group: StackGroup) => !view.folded(groupKey(group));
@@ -1065,13 +1100,46 @@ function RowList(props: {
     </li>
   );
 
-  /** Where a group's stack has its other reviews, as the group's header says it: each other section
+  /** Where a group's stack has its other PRs, as the group's header says it: each other section
    * that holds some, which `to` names for the link to its group, "1 more in Needs a look", "2 in
-   * Reviewing", then how many PRs the search or the span leaves out, "1 not shown". */
-  const elsewhereOf = (group: StackGroup): { words: string; to?: string }[] => [
+   * Reviewing"; how many the other list holds, "8 in Past reviews"; how many Whooper never reviewed,
+   * "12 not reviewed", which opens the stack's panel (`panel`); then how many of the list's PRs the
+   * search or the span leaves out, "1 not shown". */
+  const elsewhereOf = (group: StackGroup): { words: string; to?: string; panel?: boolean }[] => [
     ...group.others.map((other, i) => ({ words: `${other.count}${i === 0 ? " more" : ""} in ${other.title}`, to: other.section })),
+    ...(group.elsewhere > 0 ? [{ words: `${group.elsewhere} in ${props.list === "past" ? "Reviews" : "Past reviews"}` }] : []),
+    ...(group.unreviewed > 0 ? [{ words: `${group.unreviewed} not reviewed`, panel: true }] : []),
     ...(group.hidden > 0 ? [{ words: `${group.hidden} not shown` }] : []),
   ];
+
+  /** Between two rows of a stack's group, the PRs Whooper never reviewed: "3 not reviewed · 7–9 of
+   * 40", which opens the stack's panel, where each has Request review; one PR alone links to GitHub. */
+  const GapItem = (g: { group: StackGroup; between: StackPr[] }) => {
+    const first = () => g.between[0];
+    const last = () => g.between[g.between.length - 1];
+    const places = () => (g.between.length === 1 ? `${first().position} of ${g.group.size}` : `${first().position}–${last().position} of ${g.group.size}`);
+    return (
+      <li class="w-stack-gap">
+        <button type="button" class="w-link" aria-controls="stack-panel" onClick={(event) => props.stackPanel.open(props.list, g.group.id, event.currentTarget)}>
+          {g.between.length} not reviewed
+        </button>
+        {` · ${places()}`}
+        <Show when={g.between.length === 1}>
+          {" · "}
+          <a
+            class="w-link"
+            href={prUrl(first().repo, first().pr)}
+            onClick={(event) => {
+              event.preventDefault();
+              void store.openUrl(prUrl(first().repo, first().pr)).catch(() => undefined);
+            }}
+          >
+            #{first().pr}
+          </a>
+        </Show>
+      </li>
+    );
+  };
 
   /** A stack's group in a section: a header with a checkbox that selects each of its reviews an action
    * fits; a chevron that folds the group; how many of the stack's PRs it holds and the branch the
@@ -1127,7 +1195,16 @@ function RowList(props: {
               {(part, i) => (
                 <>
                   {i() > 0 ? ", " : ""}
-                  <Show when={part.to} fallback={part.words}>
+                  <Show
+                    when={part.to}
+                    fallback={
+                      <Show when={part.panel} fallback={part.words}>
+                        <button type="button" class="w-link" aria-controls="stack-panel" onClick={(event) => props.stackPanel.open(props.list, p.group.id, event.currentTarget)}>
+                          {part.words}
+                        </button>
+                      </Show>
+                    }
+                  >
                     {(to) => (
                       <button type="button" class="w-link" onClick={() => jump(p.group.id, to())}>
                         {part.words}
@@ -1150,7 +1227,12 @@ function RowList(props: {
         <Show when={groupOpen(p.group)}>
           <ul class="w-rows w-stack-rows" aria-label={`Stack · ${count()} of ${p.group.size} PRs onto ${p.group.base}`}>
             <For each={p.group.rows} keyed={(row) => row.id}>
-              {(row) => <RowItem row={row()} place={`${row().stack!.position} of ${p.group.size}`} />}
+              {(row) => (
+                <>
+                  <Show when={p.group.gaps.get(row().id)}>{(between) => <GapItem group={p.group} between={between()} />}</Show>
+                  <RowItem row={row()} place={`${row().stack!.position} of ${p.group.size}`} />
+                </>
+              )}
             </For>
           </ul>
         </Show>

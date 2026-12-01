@@ -403,11 +403,18 @@ fn message(counts: &Object) -> String {
     }
 }
 
-/// Reads again the stack of each open PR in a stack, for the walkthrough's stack map (src/stack.rs):
-/// one whose newest review saved a stack of two or more PRs, or that the lists' PRs, linked by the
-/// branches this sync read (branches), put in one. One read covers a whole stack. A PR alone at its
-/// review whose new child is not in the lists keeps its stack of one, since reading every PR's stack
-/// would cost each sync two reads a PR; read every open PR's when that gap shows.
+/// How many reads of GitHub a sync spends on the stacks of open PRs whose newest review saved none,
+/// such as reviews from before Whooper saved stacks: each read takes a GitHub read for each step of
+/// the stack (21 s for a stack of 40), and the next syncs read the rest.
+const MISSING_STACK_READS: usize = 10;
+
+/// Reads again the stack of each open PR in a stack, for the walkthrough's stack map and the lists'
+/// stacks (src/stack.rs): one whose newest review saved a stack of two or more PRs, or that the lists'
+/// PRs, linked by the branches this sync read (branches), put in one. Then reads the stacks of open
+/// PRs whose newest review saved none, at most MISSING_STACK_READS reads. One read covers a whole
+/// stack, so a PR whose stack an earlier read found costs none. A PR alone at its review whose new
+/// child is not in the lists keeps its stack of one, since reading every PR's stack would cost each
+/// sync two reads a PR; read every open PR's when that gap shows.
 fn save_stacks(open: &[&Target], branches: &Object) -> Result<()> {
     let listed: Vec<crate::request::Branches> = branches
         .iter()
@@ -417,25 +424,36 @@ fn save_stacks(open: &[&Target], branches: &Object) -> Result<()> {
         })
         .collect();
     let in_lists = crate::request::list_stacks(&listed);
-    let targets: Vec<crate::stack::Target> = open
+    let (again, others): (Vec<&Target>, Vec<&Target>) =
+        open.iter().partition(|t| in_stack(t, &in_lists));
+    let missing = others
+        .into_iter()
+        .filter(|t| crate::stack::read(&t.run).is_none());
+    let targets: Vec<crate::stack::Target> = again
         .iter()
-        .filter(|t| {
-            crate::stack::size(&t.run) > 1
-                || in_lists.contains_key(&crate::request::Ref {
-                    repo: t.repo.clone(),
-                    pr: t.pr,
-                })
-        })
+        .copied()
+        .chain(missing)
         .map(|t| crate::stack::Target {
             run: t.run.clone(),
             repo: t.repo.clone(),
             pr: t.pr,
         })
         .collect();
-    for why in crate::stack::save_all(&targets)? {
+    // The rereads come first and take at most one read each, so only the missing ones run out.
+    for why in crate::stack::save_all(&targets, again.len() + MISSING_STACK_READS)? {
         eprintln!("whooper-sync: couldn't read a stack for the page: {why}");
     }
     Ok(())
+}
+
+/// Whether t's PR is in a stack: its newest review saved one of two or more PRs, or the lists' PRs
+/// put it in one (in_lists).
+fn in_stack(t: &Target, in_lists: &HashMap<crate::request::Ref, Value>) -> bool {
+    crate::stack::size(&t.run) > 1
+        || in_lists.contains_key(&crate::request::Ref {
+            repo: t.repo.clone(),
+            pr: t.pr,
+        })
 }
 
 /// whooper sync: reads the PRs, marks their reviews, saves last.json, and returns what it saves. It

@@ -1,16 +1,15 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from "solid-js";
 import { Button, ChevronsRightIcon, IconButton, StatusDot } from "@prompting-time/ui";
 import { createFeedback, FeedbackLine } from "./feedback";
-import type { Dot, ListStack } from "./protocol";
+import type { Dot, ListedReview, QueuedRequest } from "./protocol";
 import { ACTIONS, failedWords, GROUPS, leftWords, whatOf, type ListFilters } from "./Reviews";
 import { ResizeHandle } from "./review/Ask";
 import { askWidth, fitAskWidth } from "./review/askWidth";
 import type { Outcome, PageStore } from "./store";
-import { plural, sizeWords } from "./text";
+import { inList, prUrl, wholeStack, type StackList, type StackPr } from "./stacks";
+import { plural, sizeWords, startedText, type Started } from "./text";
 
-/** The list a stack is in: Reviews', with the reviews whooper request queued, or Past reviews'. Each
- * list finds its own stacks among its own PRs (whooper reviews). */
-export type StackList = "reviews" | "past";
+export type { StackList };
 
 /**
  * Which stack's panel shows, if any, kept by the app so the panel stays open while the user opens
@@ -58,20 +57,24 @@ export type StackPanelState = ReturnType<typeof createStackPanel>;
 
 /** One PR of a stack, as its panel shows it. */
 interface Member {
-  /** The review's run ID, or for a PR whooper request queued with no review yet, request:owner/repo#123. */
+  /** The review's run ID; for a PR whooper request queued with no review yet, request:owner/repo#123;
+   * for a PR Whooper never reviewed, pr:owner/repo#123. */
   key: string;
-  stack: ListStack;
+  /** Its place in the stack, bottom first, and the stack's size. */
+  position: number;
+  size: number;
   title: string;
   author: string | null;
   /** The PR as repo#123, which links to it on GitHub. */
   ref: string;
   url: string | null;
-  /** The review's route; null for a queued PR, whose title opens it on GitHub. */
+  /** The review's route; null for a queued PR or one never reviewed, whose title opens it on GitHub. */
   route: string | null;
-  /** Its section's name, as the lists say its status, beside the section's dot. */
+  /** Its section's name, as the lists say its status, beside the section's dot; "Not reviewed" for a
+   * PR Whooper never reviewed. */
   status: string;
   dot: Dot;
-  size: string | null;
+  size_words: string | null;
   /** What the review says in one sentence: why its verdict is what it is, why the agent didn't
    * review the PR, what stopped it, or how a queued review starts. */
   reason: string | null;
@@ -82,60 +85,108 @@ interface Member {
   /** Whether Rerun fits it. */
   rerun: boolean;
   running: boolean;
+  /** Whether the list holds it, its review or its queued request, so Rerun stack weighs it. */
+  own: boolean;
+  /** For a PR Whooper never reviewed, owner/repo#123, which Request review queues. */
+  request: string | null;
 }
 
-/** The PRs of stack `id` in `list`, bottom first, as whooper reviews lists them: every one, whatever
- * the list's search and span show, since each list finds its stacks among the PRs it lists. */
+/** A review's member at position of size: in the panel's list, `own`, which the list can select. */
+function reviewMember(review: ListedReview, own: boolean, list: StackList, position: number, size: number): Member {
+  const item = review.item;
+  const actions = item?.actions ?? [];
+  const reviewed = review.outcome === "reviewed" && !review.skipped;
+  return {
+    key: review.run_id,
+    position,
+    size,
+    title: item?.title ?? review.title ?? `${review.repo ?? ""}#${review.pr}`,
+    author: review.author,
+    ref: `${(review.repo ?? "").split("/").pop()}#${review.pr}`,
+    url: review.url,
+    route: `/reviews/${review.run_id}`,
+    status: item ? (GROUPS.find((group) => group.id === item.group)?.title ?? item.group) : "Removed",
+    dot: item?.dot ?? "idle",
+    size_words: sizeWords(review),
+    reason: review.not_reviewed_reason || review.verdict_reason || review.cause?.summary || null,
+    drafts: reviewed ? plural(review.findings, "draft comment") : null,
+    selectable: own && (list === "past" || actions.length > 0 || review.skipped_by_user),
+    rerun: own && actions.includes("retry"),
+    running: review.outcome === "running",
+    own,
+    request: null,
+  };
+}
+
+/** A queued request's member at position of size. */
+function requestMember(request: QueuedRequest, position: number, size: number): Member {
+  return {
+    key: `request:${request.repo}#${request.pr}`,
+    position,
+    size,
+    title: request.title ?? `${request.repo}#${request.pr}`,
+    author: request.author,
+    ref: `${request.repo.split("/").pop()}#${request.pr}`,
+    url: request.url,
+    route: null,
+    status: GROUPS.find((group) => group.id === "reviewing")!.title,
+    dot: "idle",
+    size_words: sizeWords(request),
+    reason: request.words ?? (request.runs_now ? "Review starting…" : "Queued · next round"),
+    drafts: null,
+    selectable: false,
+    rerun: false,
+    running: false,
+    own: true,
+    request: null,
+  };
+}
+
+/** A member of a whole stack's PR: its review in the list, a queued request, its review in the other
+ * list, which opens but takes no action of this list's, or a PR Whooper never reviewed. */
+function memberOf(p: StackPr, list: StackList, size: number): Member {
+  if (p.review) return reviewMember(p.review, true, list, p.position, size);
+  if (p.request) return requestMember(p.request, p.position, size);
+  if (p.elsewhere) return reviewMember(p.elsewhere, false, list, p.position, size);
+  const ref = `${p.repo}#${p.pr}`;
+  return {
+    key: `pr:${ref}`,
+    position: p.position,
+    size,
+    title: p.title ?? ref,
+    author: null,
+    ref: `${p.repo.split("/").pop()}#${p.pr}`,
+    url: prUrl(p.repo, p.pr),
+    route: null,
+    status: "Not reviewed",
+    dot: "idle",
+    size_words: null,
+    reason: null,
+    drafts: p.draft ? "draft" : null,
+    selectable: false,
+    rerun: false,
+    running: false,
+    own: false,
+    request: ref,
+  };
+}
+
+/** The PRs of stack `id` in `list`, bottom first: every PR of the whole stack whooper reviews gives,
+ * whatever the list's search and span show, those of the other list and those Whooper never reviewed
+ * too; from an older Whooper, the list's own PRs of the stack. */
 function membersOf(store: PageStore, list: StackList, id: string): Member[] {
   const listed = store.state.listed;
   if (!listed) return [];
+  const whole = wholeStack(listed, list, id);
+  if (whole) return whole.map((p) => memberOf(p, list, whole.length));
   const reviews: Member[] = listed.reviews
-    .filter((review) => review.stack?.id === id && (list === "past" ? review.item === null : review.item !== null))
-    .map((review) => {
-      const item = review.item;
-      const actions = item?.actions ?? [];
-      const reviewed = review.outcome === "reviewed" && !review.skipped;
-      return {
-        key: review.run_id,
-        stack: review.stack!,
-        title: item?.title ?? review.title ?? `${review.repo ?? ""}#${review.pr}`,
-        author: review.author,
-        ref: `${(review.repo ?? "").split("/").pop()}#${review.pr}`,
-        url: review.url,
-        route: `/reviews/${review.run_id}`,
-        status: item ? (GROUPS.find((group) => group.id === item.group)?.title ?? item.group) : "Removed",
-        dot: item?.dot ?? "idle",
-        size: sizeWords(review),
-        reason: review.not_reviewed_reason || review.verdict_reason || review.cause?.summary || null,
-        drafts: reviewed ? plural(review.findings, "draft comment") : null,
-        selectable: list === "past" || actions.length > 0 || review.skipped_by_user,
-        rerun: actions.includes("retry"),
-        running: review.outcome === "running",
-      };
-    });
+    .filter((review) => review.stack?.id === id && inList(review, list))
+    .map((review) => reviewMember(review, true, list, review.stack!.position, review.stack!.size));
   const requests: Member[] =
     list === "past"
       ? []
-      : (listed.requests ?? [])
-          .filter((request) => request.stack?.id === id)
-          .map((request) => ({
-            key: `request:${request.repo}#${request.pr}`,
-            stack: request.stack!,
-            title: request.title ?? `${request.repo}#${request.pr}`,
-            author: request.author,
-            ref: `${request.repo.split("/").pop()}#${request.pr}`,
-            url: request.url,
-            route: null,
-            status: GROUPS.find((group) => group.id === "reviewing")!.title,
-            dot: "idle",
-            size: sizeWords(request),
-            reason: request.words ?? (request.runs_now ? "Review starting…" : "Queued · next round"),
-            drafts: null,
-            selectable: false,
-            rerun: false,
-            running: false,
-          }));
-  return [...reviews, ...requests].sort((a, b) => a.stack.position - b.stack.position);
+      : (listed.requests ?? []).filter((request) => request.stack?.id === id).map((request) => requestMember(request, request.stack!.position, request.stack!.size));
+  return [...reviews, ...requests].sort((a, b) => a.position - b.position);
 }
 
 const typing = (event: KeyboardEvent) =>
@@ -144,9 +195,10 @@ const typing = (event: KeyboardEvent) =>
 /**
  * The panel at the right that shows one stack of PRs whole, bottom first, which a stack's header in
  * a list, or the Stack chip of an open review in a stack, opens: per PR its place, "2 of 5", its title,
- * which opens its review, or a queued PR on GitHub, its author, its status as its section names it,
- * its size, its draft comments, its repo#123, which opens it on GitHub, and the review's reason in one
- * sentence. The open review's PR is marked, and the panel stays open as the user opens one review
+ * which opens its review, or a queued PR or one never reviewed on GitHub, its author, its status as
+ * its section names it, "Removed" in Past reviews, or "Not reviewed", its size, its draft comments,
+ * its repo#123, which opens it on GitHub, and the review's reason in one sentence; a PR never reviewed
+ * has Request review, which queues a review of it. Under the title, how many Whooper never reviewed. The open review's PR is marked, and the panel stays open as the user opens one review
  * after another. With the focus in the panel, j and k move it to the next and previous PR, Enter
  * opens it, and Esc closes the panel; the chevrons at its top close it too, and its left edge resizes
  * it, sharing the Ask panel's width, since only one of the two shows at a time.
@@ -162,7 +214,10 @@ export function StackPanel(props: { store: PageStore; panel: StackPanelState; fi
   const shownWidth = () => fitAskWidth(askWidth.width(), windowWidth());
   const maxWidth = () => fitAskWidth(Number.POSITIVE_INFINITY, windowWidth());
   const members = createMemo(() => membersOf(store, props.list, props.id));
-  const first = () => members()[0]?.stack;
+  /** The branch the stack's bottom PR merges into, from any review's place in it. */
+  const base = () => store.state.listed?.reviews.find((review) => review.stack?.id === props.id)?.stack?.bottom_base_ref ?? null;
+  const cut = () => store.state.listed?.stacks?.[props.list]?.[props.id]?.cut ?? false;
+  const unreviewed = () => members().filter((member) => member.request !== null).length;
   /** The open review's run, which the panel marks. */
   const current = () => {
     const place = store.place();
@@ -232,7 +287,7 @@ export function StackPanel(props: { store: PageStore; panel: StackPanelState; fi
 
   async function rerunStack() {
     if (store.heldNow() || feedback.busy()) return;
-    const all = untrack(members);
+    const all = untrack(members).filter((member) => member.own);
     const fit = all.filter((member) => member.rerun);
     const left = all.filter((member) => !member.rerun);
     const action = ACTIONS.retry;
@@ -251,9 +306,24 @@ export function StackPanel(props: { store: PageStore; panel: StackPanelState; fi
   }
 
   const title = () => {
-    const stack = first();
-    return stack ? `Stack · ${plural(stack.size, "PR")} · ${stack.bottom_base_ref}` : "Stack";
+    const size = members()[0]?.size;
+    return size ? ["Stack", plural(size, "PR"), base()].filter(Boolean).join(" · ") : "Stack";
   };
+  /** How many of the stack's PRs Whooper reviewed, when it never reviewed some: "Whooper reviewed 28 · 12 not reviewed". */
+  const counts = () => (unreviewed() > 0 ? `Whooper reviewed ${members().length - unreviewed()} · ${unreviewed()} not reviewed` : null);
+
+  /** Queues a review of a PR Whooper never reviewed with whooper request, which reads its stack again
+   * and asks whooper run to start it now, and says whether it started. */
+  async function requestReview(member: Member) {
+    const ref = member.request;
+    if (!ref || store.heldNow() || feedback.busy()) return;
+    await feedback.run(`Starting a review of “${member.title}”…`, async () => {
+      const { queued, started, paused, stopped, refused } = await store.queueRequest(ref, [ref]);
+      if (queued === 0) throw new Error(refused.join("\n"));
+      const start: Started = started > 0 ? "started" : paused ? "paused" : stopped ? "stopped" : "queued";
+      return { text: startedText([start], "review", `“${member.title}”`) };
+    });
+  }
 
   return (
     <aside
@@ -282,6 +352,7 @@ export function StackPanel(props: { store: PageStore; panel: StackPanelState; fi
             <span class="stack-panel-keys">j k move · Enter opens</span>
           </div>
         </Show>
+        <Show when={counts()}>{(words) => <p class="stack-panel-count">{words()}</p>}</Show>
         <FeedbackLine feedback={feedback} held={busy()} />
       </header>
       <div class="stack-panel-body">
@@ -296,14 +367,14 @@ export function StackPanel(props: { store: PageStore; panel: StackPanelState; fi
                 const meta = () =>
                   [
                     member().author ? `@${member().author}` : null,
-                    member().size,
+                    member().size_words,
                     member().drafts,
                     acting()?.has(member().key) ? ACTIONS.retry.row : null,
                   ].filter(Boolean);
                 return (
                   <li class="stack-member" data-member={member().key} data-current={isCurrent() ? "" : undefined} aria-current={isCurrent() ? "true" : undefined}>
                     <span class="stack-member-place">
-                      {member().stack.position} of {member().stack.size}
+                      {member().position} of {member().size}
                     </span>
                     <div class="stack-member-body">
                       <button type="button" class="stack-member-open" onClick={() => openMember(member())}>
@@ -328,11 +399,19 @@ export function StackPanel(props: { store: PageStore; panel: StackPanelState; fi
                       </p>
                       <Show when={member().reason}>{(reason) => <p class="stack-member-reason">{reason()}</p>}</Show>
                     </div>
+                    <Show when={member().request}>
+                      <Button disabled={busy()} onClick={() => void requestReview(member())}>
+                        Request review
+                      </Button>
+                    </Show>
                   </li>
                 );
               }}
             </For>
           </ol>
+          <Show when={cut()}>
+            <p class="w-hint">Whooper read the first 40 PRs of the stack and stopped, so it may have more.</p>
+          </Show>
         </Show>
       </div>
     </aside>

@@ -95,6 +95,9 @@ export interface FakeHostOptions {
    * whose row then says it starts, or waits for a slot behind `ahead` others; unless paused, which
    * holds every one. Without it each waits behind none. */
   userStart?: { start: "started" | "waits"; ahead?: number };
+  /** The stacks whooper reviews gives with the reviews, every PR of each, those its reviews' saved
+   * stacks know beyond the list's; without it, none, as from an older Whooper. */
+  stacks?: ReviewList["stacks"];
 }
 
 /** The actions prompting-time-plugin.json declares. */
@@ -433,6 +436,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         const inSpan = since === null || Date.parse(review.started_at) >= Date.parse(since);
         return inSpan || (item !== null && NEEDS_YOU.has(item.group)) ? [{ ...review, item }] : [];
       }),
+      ...(options.stacks ? { stacks: options.stacks } : {}),
     };
   }
 

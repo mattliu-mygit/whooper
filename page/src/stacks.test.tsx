@@ -2,6 +2,7 @@ import { fireEvent as dom, screen, waitFor, within } from "@testing-library/dom"
 import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ListStack, StatusItem, StatusReview, WhooperStatus } from "./protocol";
+import * as fixtures from "./fixtures";
 import { renderWithFakeHost } from "./test/connect";
 
 // The Reviews and Past reviews lists show the reviews of one stack of pull requests as one group in
@@ -278,5 +279,88 @@ describe("stacks in the lists", () => {
     expect(details("removed").map((d) => d.split(" · ").slice(0, 2).join(" · "))).toEqual(["1 of 2 · example-org/widgets#11", "2 of 2 · example-org/widgets#12"]);
     click(screen.getByRole("button", { name: `Actions for the 2 PRs of stack ${REPO}#11 in Removed` }));
     expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toEqual(["Restore all 2 to the list"]);
+  });
+});
+
+describe("stacks Whooper saved whole", () => {
+  beforeEach(() => vi.useFakeTimers({ toFake: ["Date"], now: NOW }));
+  afterEach(() => vi.useRealTimers());
+
+  // The stack 11 <- 12 <- ... <- 19 as the reviews' stack.json files give it: 11 ready; 12, 16, and
+  // 18 need a look; 13 removed to Past reviews; 14, 15, 17 (a draft), and 19 never reviewed.
+  const prs = Array.from({ length: 9 }, (_, i) => ({ repo: REPO, pr: 11 + i, title: `Saved title ${11 + i}`, draft: i === 6 }));
+  const stacks = { reviews: { [`${REPO}#11`]: { prs, cut: false } }, past: { [`${REPO}#11`]: { prs, cut: false } } };
+  const status = () =>
+    statusOf(
+      review(11, "ready", 1, { stack: inStack(11, 9) }),
+      review(12, "look", 2, { stack: inStack(12, 9) }),
+      review(13, "look", 3, { stack: inStack(13, 9), removed_by_user: true }),
+      review(16, "look", 6, { stack: inStack(16, 9) }),
+      review(18, "look", 8, { stack: inStack(18, 9) }),
+    );
+  const requested = (pr: number) => ({
+    ...fixtures.requestStack()[1],
+    pr,
+    url: `https://github.com/${REPO}/pull/${pr}`,
+    title: `Saved title ${pr}`,
+    stack: { id: 1, position: 1, size: 1, parent: null, children: [], base_sha: null },
+  });
+  const panel = () => screen.queryByRole("complementary", { name: "Stack · 9 PRs · main" });
+  const members = () => [...panel()!.querySelectorAll<HTMLElement>(".stack-member")];
+  const gaps = (id: string) => [...group(id).querySelectorAll(".w-stack-gap")].map((gap) => gap.textContent);
+
+  it("places each row in the whole stack, says where its other PRs are, and marks the PRs never reviewed between rows", async () => {
+    const host = renderWithFakeHost({ openOnReady: "/", status: status(), stacks });
+    await opened();
+    expect(title("ready")).toHaveTextContent(/^Stack · 1 of 9 PRs · main$/);
+    expect(elsewhere("ready")).toHaveTextContent(/^3 more in Needs a look, 1 in Past reviews, 4 not reviewed$/);
+    expect(title("look")).toHaveTextContent(/^Stack · 3 of 9 PRs · main$/);
+    expect(elsewhere("look")).toHaveTextContent(/^1 more in Ready to approve, 1 in Past reviews, 4 not reviewed$/);
+    expect(details("look").map((d) => d.split(" · ")[0])).toEqual(["2 of 9", "6 of 9", "8 of 9"]);
+    // 13, in Past reviews, makes no gap; 14 and 15 do, before 16, and 17 before 18, which links to GitHub.
+    expect(gaps("look")).toEqual(["2 not reviewed · 4–5 of 9", "1 not reviewed · 7 of 9 · #17"]);
+    expect(gaps("ready")).toEqual([]);
+    click(within(group("look")).getByRole("link", { name: "#17" }));
+    await waitFor(() => expect(host.opened).toEqual([`https://github.com/${REPO}/pull/17`]));
+    // A gap opens the stack's panel, as the header's "4 not reviewed" does.
+    click(within(group("look")).getByRole("button", { name: "2 not reviewed" }));
+    expect(panel()).toBeInTheDocument();
+  });
+
+  it("groups a review alone in its list with the stack's PRs in the other list", async () => {
+    renderWithFakeHost({ openOnReady: "/past", status: status(), stacks });
+    await screen.findByRole("list", { name: "Removed" });
+    expect(title("removed")).toHaveTextContent(/^Stack · 1 of 9 PRs · main$/);
+    expect(elsewhere("removed")).toHaveTextContent(/^4 in Reviews, 4 not reviewed$/);
+    expect(details("removed")[0].split(" · ")[0]).toBe("3 of 9");
+  });
+
+  it("lists every PR of the whole stack in its panel, in order, and requests a review of one never reviewed", async () => {
+    renderWithFakeHost({ openOnReady: "/", status: status(), stacks, request: (text) => [requested(Number(text.split("#")[1]))], userStart: { start: "started" } });
+    await opened();
+    click(within(elsewhere("look")).getByRole("button", { name: "4 not reviewed" }));
+    expect(panel()).toBeInTheDocument();
+    expect(panel()!.querySelector(".stack-panel-count")).toHaveTextContent(/^Whooper reviewed 5 · 4 not reviewed$/);
+    expect(members().map((m) => m.querySelector(".stack-member-place")!.textContent)).toEqual(Array.from({ length: 9 }, (_, i) => `${i + 1} of 9`));
+    expect(members().map((m) => m.querySelector(".stack-member-open")!.textContent)).toEqual([
+      "Change number 11",
+      "Change number 12",
+      "Change number 13",
+      "Saved title 14",
+      "Saved title 15",
+      "Change number 16",
+      "Saved title 17",
+      "Change number 18",
+      "Saved title 19",
+    ]);
+    expect(members()[2].querySelector(".stack-member-meta")).toHaveTextContent(/^Removed · @alex/);
+    expect(members()[6].querySelector(".stack-member-meta")).toHaveTextContent(/^Not reviewed · draft · widgets#17$/);
+    const asks = () => members().filter((m) => within(m).queryByRole("button", { name: "Request review" }));
+    expect(asks().map((m) => m.dataset.member)).toEqual([14, 15, 17, 19].map((pr) => `pr:${REPO}#${pr}`));
+    click(within(members()[3]).getByRole("button", { name: "Request review" }));
+    await waitFor(() => expect(within(panel()!).getByRole("status")).toHaveTextContent("Started a review of “Saved title 14”."));
+    // Once queued, 14 shows as under review, and Request review leaves it.
+    await waitFor(() => expect(members()[3].querySelector(".stack-member-meta")).toHaveTextContent(/^Reviewing/));
+    expect(asks()).toHaveLength(3);
   });
 });

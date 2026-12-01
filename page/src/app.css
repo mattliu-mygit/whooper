@@ -1024,6 +1024,13 @@ ul {
   border-inline-start: var(--s-border-thin) var(--s-border-style) var(--s-border);
 }
 
+/* Between two rows of a stack's group, the PRs Whooper never reviewed, quieter than a row. */
+.w-stack-gap {
+  padding: var(--s-space-4) var(--s-space-12);
+  color: var(--s-text-muted);
+  font-size: var(--s-size-xs);
+}
+
 /* Every row an action fits shows its checkbox. A row no action fits keeps its disabled checkbox's
    place, hidden, so its title lines up with the others'. */
 .w-row-check {
@@ -1518,6 +1525,12 @@ ul {
   gap: var(--s-space-8);
 }
 
+.stack-panel-count {
+  margin: 0;
+  color: var(--s-text-secondary);
+  font-size: var(--s-size-sm);
+}
+
 .stack-panel-keys {
   margin-inline-start: auto;
   color: var(--s-text-muted);
@@ -1541,7 +1554,8 @@ ul {
 
 .stack-member {
   display: grid;
-  grid-template-columns: 3.25rem minmax(0, 1fr);
+  grid-template-columns: 3.25rem minmax(0, 1fr) auto;
+  align-items: start;
   gap: var(--s-space-8);
   padding: var(--s-space-8);
   border-radius: var(--s-radius-sm);

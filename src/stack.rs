@@ -2,7 +2,8 @@
 //! down to the trunk and the PRs built on it, each with its number, title, state, and branches, read
 //! from GitHub as whooper request reads a stack (request::tree_of), at most 40 PRs, and saved as
 //! stack.json in the run folder. whooper review saves it as it fetches the PR's details, and whooper
-//! sync reads it again for each newest review in a stack. Each reads GitHub with the user's gh login
+//! sync reads it again for each newest review in a stack, and for a few open PRs' newest reviews that
+//! have none, such as those from before Whooper saved stacks. Each reads GitHub with the user's gh login
 //! and posts nothing.
 
 use std::path::{Path, PathBuf};
@@ -41,15 +42,18 @@ pub struct Target {
 
 /// Reads the stack of each target's PR and saves it in the target's run folder, one read of GitHub per
 /// stack: a read for one PR finds the whole stack, so a later target that read found takes its line
-/// from it. A read that fails keeps what each of its targets saved before, and returns why, the
-/// target's PR first, for the caller to report; a stop still ends the whole call.
-pub fn save_all(targets: &[Target]) -> Result<Vec<String>> {
+/// from it. After max_reads reads, a target no read found keeps what it saved before. A read that
+/// fails keeps what each of its targets saved before, and returns why, the target's PR first, for the
+/// caller to report; a stop still ends the whole call.
+pub fn save_all(targets: &[Target], max_reads: usize) -> Result<Vec<String>> {
     let mut failed = vec![];
     let mut done = vec![false; targets.len()];
+    let mut reads = 0;
     for i in 0..targets.len() {
-        if done[i] {
+        if done[i] || reads == max_reads {
             continue;
         }
+        reads += 1;
         let target = &targets[i];
         let tree = match crate::request::tree_of(&target.repo, target.pr) {
             Ok(tree) => tree,
