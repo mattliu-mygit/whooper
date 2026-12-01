@@ -246,6 +246,30 @@ ul {
   color: var(--s-text-muted);
 }
 
+/* Left out by Whooper and not yet included or left out by the user: whole, so it reads without
+   opening, with the folded card's quiet edge to say it doesn't post. */
+.w-thread-left-out {
+  border-inline-start-color: var(--s-border);
+}
+
+/* A left-out-by-Whooper comment's title, whole and wrapping. */
+.w-thread-title {
+  margin: 0;
+  font-weight: var(--s-weight-medium);
+  overflow-wrap: anywhere;
+}
+
+/* A long left-out-by-Whooper comment cut to about 3 lines, the last fading out; Show all opens it. */
+.w-thread-body[data-clip] {
+  max-block-size: 4lh;
+  overflow: hidden;
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 1lh), transparent);
+}
+
+.w-thread-more {
+  justify-self: start;
+}
+
 .w-thread-head {
   display: flex;
   flex-wrap: wrap;

@@ -94,8 +94,8 @@ fn a_review_saves_its_whole_stack_names_it_in_the_prompt_and_show_gives_it_to_th
             "3. #12 “Change 12”, head `{}`, open ← this PR",
             &head_of(12)[..12]
         ),
-        "search the 2 later PRs in the stack (#13, #14) for it. When one of them adds it,".into(),
-        "\"None of the 2 later PRs in the stack (#13, #14) add it.\"".into(),
+        "search the 2 later PRs in the stack (#13 and #14) for it. When one of them adds it,".into(),
+        "\"None of the 2 later PRs in the stack (#13 and #14) add it.\" Don't list every PR number;".into(),
         "which may lack the heads above: Whooper could not fetch them".into(),
     ] {
         assert!(prompt.contains(&line), "{line}\n---\n{prompt}");

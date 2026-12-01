@@ -62,7 +62,7 @@ describe("a candidate comment the review left out", () => {
     expect(atPlace).toHaveTextContent("Whooper's draft comment · question · client.rs:2 · left out by Whooper");
     expect(atPlace).toHaveTextContent("Left out by Whooper: The PR's description says the uploads team chose five.");
     expect(atPlace).toHaveTextContent("Five attempts could be a setting");
-    expect(atPlace).toHaveClass("w-thread-folded");
+    expect(atPlace).not.toHaveClass("w-thread-folded");
     expect(headButtons(atPlace)).toEqual(["Include", "Discard"]);
     // The one with no label is a suggestion, and the one on no line names only its file.
     const others = await screen.findByRole("region", { name: /^Other draft comments/ }, SLOW);
@@ -74,6 +74,47 @@ describe("a candidate comment the review left out", () => {
 
     await toDiff();
     expect(submitBar()).toHaveTextContent("1 included · 0 left out · 3 left out by Whooper");
+  }, 30_000);
+
+  it("shows its whole title and comment until the user includes or leaves it out, in Places to look, among the others, and in the Diff", async () => {
+    const title = "Evaluations with two models that share a name read each other's scores, so the second one's table shows the first one's numbers";
+    const lines = Array.from({ length: 14 }, (_, i) => `Line ${i + 1} of why.`);
+    const long: DroppedComment = { id: "d4", path: "src/retry.rs", line: 5, side: "RIGHT", in_diff: true, title, body: `**issue:** Two models collide.\n\n${lines.join("\n")}`, reason: "A later PR in the stack renames them." };
+    const host = openReview(RUN, { findings: { ...findings(), dropped: [...structuredClone(DROPPED), long] } });
+    await walkthrough();
+    press("j");
+    const atPlace = await within(panel()).findByRole("region", { name: "Draft comment on client.rs:2" }, SLOW);
+    // The title is its own wrapping line, not the one-line summary a folded card cuts with an ellipsis.
+    expect(atPlace.querySelector(".w-thread-summary")).toBeNull();
+    expect(atPlace.querySelector(".w-thread-title")).toHaveTextContent("Five attempts could be a setting");
+    expect(within(atPlace).getByText("question:", { selector: "strong" })).toBeInTheDocument();
+    expect(atPlace).toHaveTextContent("Should five attempts be a setting?");
+    expect(within(atPlace).queryByRole("button", { name: "Show all" })).toBeNull();
+
+    const others = await screen.findByRole("region", { name: /^Other draft comments/ }, SLOW);
+    const d2 = within(others).getByRole("region", { name: "Draft comment on retry.rs:3" });
+    expect(within(d2).getByText("RetryPolicy", { selector: "code" })).toBeInTheDocument();
+    expect(d2).toHaveClass("w-thread-left-out");
+
+    // In the Diff, a comment of more than 12 lines shows its start, cut, with Show all.
+    fireEvent.click(screen.getByRole("button", { name: "Diff" }));
+    const d4 = await card("retry.rs:5");
+    expect(d4.querySelector(".w-thread-title")?.textContent).toBe(title);
+    const body = d4.querySelector<HTMLElement>(".w-thread-body")!;
+    expect(body).toHaveTextContent("Line 14 of why.");
+    expect(body).toHaveAttribute("data-clip");
+    const more = within(d4).getByRole("button", { name: "Show all" });
+    expect(more).toHaveAttribute("aria-controls", body.id);
+    expect(more).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(more);
+    expect(body).not.toHaveAttribute("data-clip");
+    expect(within(d4).getByRole("button", { name: "Show less" })).toHaveAttribute("aria-expanded", "true");
+
+    // Left out by the user, it folds to one line as the user's other left-out drafts do.
+    host.changeFromElsewhere(RUN, "leave-out", "d4");
+    await waitFor(() => expect(d4).toHaveClass("w-thread-folded"), SLOW);
+    expect(d4.querySelector(".w-thread-title")).toBeNull();
+    expect(d4.querySelector(".w-thread-body")).toBeNull();
   }, 30_000);
 
   it("includes one, which shows its comment and posts it with the vetted line once edited, and leaving it out again is the user's", async () => {
@@ -166,13 +207,17 @@ describe("a candidate comment the review left out", () => {
     expect(within(panel()).queryByRole("button", { name: "Comment here" })).toBeNull();
   }, 30_000);
 
-  it("is found with ⌘F by its reason, under its line in the layer and among the other draft comments", async () => {
+  it("is found with ⌘F by its reason and its comment, under its line in the layer and among the other draft comments", async () => {
     renderReview();
     await walkthrough();
     await card("retry.rs:3");
     fireEvent.keyDown(document.body, { key: "f", metaKey: true });
     const find = screen.getByRole("search", { name: "Find in this review" });
     fireEvent.input(within(find).getByRole("textbox", { name: "Find in this review" }), { target: { value: "No caller prints it" } });
+    await waitFor(() => expect(within(find).getByRole("status").textContent).toMatch(/^1 of 2/), SLOW);
+    expect(document.querySelector("[data-find-current]")?.closest(".w-thread")).toHaveAttribute("data-draft-id", "d2");
+    // And by its comment, which shows whole.
+    fireEvent.input(within(find).getByRole("textbox", { name: "Find in this review" }), { target: { value: "could derive" } });
     await waitFor(() => expect(within(find).getByRole("status").textContent).toMatch(/^1 of 2/), SLOW);
     expect(document.querySelector("[data-find-current]")?.closest(".w-thread")).toHaveAttribute("data-draft-id", "d2");
   }, 30_000);
