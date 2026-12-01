@@ -78,11 +78,11 @@ pub fn list_failed(state: &Path, item: &Object) -> Result<bool> {
     )
 }
 
-/// Puts a follow-up review's work item (crate::follow_up) on the recheck list at its own head, unless
-/// the list holds another item for its PR: one at that head, or one of another kind, whose review
-/// comes anyway. A follow-up at an older head gives way, as that head is no longer the PR's. Returns
-/// whether it listed the item.
-pub fn list_follow_up(state: &Path, item: &Object) -> Result<bool> {
+/// Puts the work item a sync queues for new commits, a follow-up (crate::follow_up) or a re-review
+/// (crate::sync), on the recheck list at its own head, unless the list holds another item for its
+/// PR: one at that head, or one of another kind, whose review comes anyway. An item of the same kind
+/// at an older head gives way, as that head is no longer the PR's. Returns whether it listed the item.
+pub fn list_new_head(state: &Path, item: &Object) -> Result<bool> {
     let head = str_of(item, "head_sha").unwrap_or_default();
     put_on_list(state, item, head, |listed| {
         listed.is_none_or(|l| {

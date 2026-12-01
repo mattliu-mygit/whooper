@@ -25,6 +25,7 @@ mod not_reviewed;
 mod parallel;
 mod rebases;
 mod request;
+mod rereviews;
 mod rerun;
 mod retries;
 mod reviews;

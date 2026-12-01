@@ -11,11 +11,11 @@ use crate::common::*;
 use crate::rebases::{REPO, RUN_ID, Rebases, lines};
 use serde_json::{Value, json};
 
-const LIST: &str = "rechecks/sample-org-plain-repo-12.json";
+pub(crate) const LIST: &str = "rechecks/sample-org-plain-repo-12.json";
 
 /// Marks run's review as one the user posted on head, as whooper submit leaves it: as a comment, or
 /// with event APPROVE an approval. GitHub gave the review ID 7.
-fn posted(run: &Path, head: &str, event: &str) {
+pub(crate) fn posted(run: &Path, head: &str, event: &str) {
     let submit = json!({"status": "posted", "request": {"commit_id": head, "event": event, "body": "",
         "comments": [{"path": "a.txt", "line": 16, "side": "RIGHT", "body": "AI comment (vetted)\n\n**question:** Why 15?"}]},
         "response": {"id": 7, "html_url": format!("https://github.com/{REPO}/pull/12#pullrequestreview-7")}});
@@ -23,25 +23,25 @@ fn posted(run: &Path, head: &str, event: &str) {
 }
 
 /// Has a sync read PR 12 as state, at head, based on main.
-fn on_github(r: &Rebases, state: &str, head: &str) {
+pub(crate) fn on_github(r: &Rebases, state: &str, head: &str) {
     let reply = json!({"data": {"rateLimit": {"limit": 5000, "remaining": 4900, "resetAt": "2031-07-27T02:00:00Z", "cost": 1},
         "p0": {"pullRequest": {"state": state, "headRefOid": head, "baseRefName": "main", "headRefName": "pr-12",
                "isCrossRepository": false, "commits": {"nodes": [{"commit": {"oid": head}}]}}}}});
     fs::write(r.w.fakes.join("graphql.json"), reply.to_string()).unwrap();
 }
 
-fn sync(r: &Rebases) -> Value {
+pub(crate) fn sync(r: &Rebases) -> Value {
     serde_json::from_str(&r.w.ok(&["sync"])).unwrap()
 }
 
-fn listed(r: &Rebases) -> Option<Value> {
+pub(crate) fn listed(r: &Rebases) -> Option<Value> {
     let path = r.w.state.join(LIST);
     path.exists().then(|| read_json(&path))
 }
 
 /// PR 12, which changes line 15 of a.txt, reviewed at its first head, which the review returns with
 /// the run; the author then changes the code on the same base, to the head it returns too.
-fn changed_pr() -> (Rebases, PathBuf, String, String) {
+pub(crate) fn changed_pr() -> (Rebases, PathBuf, String, String) {
     let r = Rebases::new();
     let changed = lines().replace("line 15\n", "line fifteen\nline 15b\n");
     let first = r.commit("pr-12", &[("a.txt", &changed)], "the PR");
@@ -118,7 +118,7 @@ fn a_sync_queues_one_follow_up_for_each_new_head_once_the_code_changed_after_a_p
 }
 
 #[test]
-fn no_follow_up_for_a_rebase_an_approval_an_unposted_skipped_or_removed_review_or_a_merged_pr() {
+fn no_follow_up_for_a_rebase_an_approval_a_skipped_or_removed_review_or_a_merged_pr() {
     // A rebase that changes no code.
     let (r, run, head) = crate::rebases::rebased_pr();
     let first = read_json(&run.join("run.json"))["head_sha"]
@@ -131,11 +131,11 @@ fn no_follow_up_for_a_rebase_an_approval_an_unposted_skipped_or_removed_review_o
     assert_eq!(listed(&r), None);
 
     type Setup = fn(&Path, &str);
-    let cases: [(&str, &str, Setup); 5] = [
+    // A review not posted gets a re-review instead (rereviews.rs).
+    let cases: [(&str, &str, Setup); 4] = [
         ("an approval", "OPEN", |run, first| {
             posted(run, first, "APPROVE")
         }),
-        ("a review not posted", "OPEN", |_, _| {}),
         ("a review the user skipped", "OPEN", |run, first| {
             posted(run, first, "COMMENT");
             fs::write(run.join("skipped-by-user"), "").unwrap();

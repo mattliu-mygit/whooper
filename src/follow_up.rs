@@ -65,7 +65,7 @@ fn newest_posted(state: &Path, repo: &str, pr: i64) -> Option<PathBuf> {
 /// after a follow-up the user did not post, the next one reviews only the commits since that follow-up.
 /// None when the newest posted review is an approval, or the user skipped or removed it or newest. At
 /// most one per head: none once a record at head_now names a follow-up, or the list holds the PR at
-/// that head or for another kind of work (work::list_follow_up). Returns whether it listed one.
+/// that head or for another kind of work (work::list_new_head). Returns whether it listed one.
 pub fn queue(state: &Path, newest: &Path, head_now: &str, base_ref: &str) -> Result<bool> {
     let Some(ran) = read_object(&newest.join("run.json")) else {
         return Ok(false);
@@ -98,7 +98,7 @@ pub fn queue(state: &Path, newest: &Path, head_now: &str, base_ref: &str) -> Res
     if crate::work::record_path(state, item).exists() {
         return Ok(false);
     }
-    crate::work::list_follow_up(state, item)
+    crate::work::list_new_head(state, item)
 }
 
 /// git in clone, with its error output dropped; what it printed, or None when it failed.

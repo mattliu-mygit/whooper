@@ -175,7 +175,8 @@ tests run side by side instead of one file after another; a new file there needs
 `bin/whooper settings get` prints the settings `schemas/settings.json` describes as JSON, with
 Whooper's defaults for what the config leaves out. They are the ones a settings form may edit:
 `[schedule]`, `[poll] timeout_minutes`, `[jobs]`, each agent's models, `[review]`
-`timeout_minutes`, `parallel`, and `skills`, `[ask] timeout_minutes`, and `[sync]`.
+`timeout_minutes`, `parallel`, and `skills`, `[ask] timeout_minutes`, `[sync]`, and `[github]`
+`team_requests` and `teams` ([What counts as work](#what-counts-as-work)).
 `bin/whooper settings set '{"schedule": {"interval_minutes": 30}}'` saves part of them. It checks
 the values against the schema, and the config as it would be saved with the checks Whooper runs
 when it starts, and only then rewrites the lines of those keys, keeping the file's comments. On a
@@ -928,7 +929,9 @@ them. It then:
   as after a rebase that changed no code, it carries the review forward to that head instead
   ([No-op rebases](#no-op-rebases)), with the outcome `rebased`. When the change differs and
   the newest review you posted of the PR is a comment, it puts a follow-up of the new head on the
-  recheck list for the next round ([Follow-up reviews](#follow-up-reviews));
+  recheck list for the next round ([Follow-up reviews](#follow-up-reviews)); else, when you have
+  not posted, skipped, or removed the PR's newest review, a re-review of the new head
+  ([Re-reviews](#re-reviews));
 - saves each PR it read's description, with its images, labels, branches, reviewers, and CI checks
   in its newest review's run folder ([PR details](#pr-details)). The description and the rest come
   from the same reads, but listing a PR's checks takes GitHub about 0.4 seconds, so the checks'
@@ -944,7 +947,7 @@ your gh login and changes nothing there. It prints what it saved in `<state>/syn
 `started_at` and `ended_at`; `result`, `done`, `partial` when some PRs could not be read, or
 `failed` when none could, as when gh is signed out or GitHub's rate limit is used up, which also
 exits 1 with the reason; `message`, such as `82 merged and skipped, 2 closed, 1 with new commits`,
-with `, 1 follow-up queued` after it when it queued one;
+with `, 1 follow-up queued` and `, 2 re-reviews queued` after it when it queued them;
 `asked`, how many PRs it asked about; `calls`, its GitHub reads; `counts` per outcome; `rate_limit`,
 GitHub's GraphQL limit after the last read, with the points the sync cost; `errors`; and `prs`, one
 entry per PR with its `state`, `head_sha`, `reviewed_head`, `new_commits`, `outcome`
@@ -952,7 +955,7 @@ entry per PR with its `state`, `head_sha`, `reviewed_head`, `new_commits`, `outc
 `reopened`, `new_commits`, `rebased`, `open`, `error`, or `not_asked`), `code_change`, for a PR with
 new commits, whether its change differs from the reviewed one (true), is the same (false), or git could
 not tell (null), `follow_up_queued`, true when this sync put a follow-up of the PR on the recheck
-list, and `error`; and `branches`, each PR's
+list, `rereview_queued`, true when it put a re-review there, and `error`; and `branches`, each PR's
 `state`, `base_ref`, `head_ref`, and `fork` (its head branch is in a fork), by `owner/repo#123`, as
 this sync read them, else as an earlier sync did, while the PR has a run, so a removed PR and one no
 longer asked about keep theirs. A sync stops before its next read when the rate limit has fewer than
@@ -1341,7 +1344,12 @@ since the runner has no Prompting Time checkout to install it from.
 posts only. Only PRs in the configured GitHub orgs count. Each item is one PR and one kind:
 
 - **first_review**: a GitHub review request names the user and the user has not reviewed the PR,
-  or a post in the ask channel asks the user for a review. A post that does not mention the user
+  or a post in the ask channel asks the user for a review. With `[github] team_requests = true`
+  (the settings form's "Also review PRs requested from my teams"; off by default), a request that
+  names a team the user is in counts too, such as a team CODEOWNERS adds: whooper-fetch then
+  searches `review-requested:<login>`, which matches those, instead of `user-review-requested:<login>`.
+  `[github] teams`, such as `["wandb/evals-team"]`, keeps only the requests of those teams, read
+  from each PR's review requests; left empty, every team of the user's counts. A post that does not mention the user
   counts only while it has no :eyes: and no one but bots and the PR author has reviewed the PR in
   the last 8 hours, and only while the user has not reviewed it. Such an untagged ask gets a full
   review whatever the PR's size, as any other item does.
@@ -1351,7 +1359,8 @@ posts only. Only PRs in the configured GitHub orgs count. Each item is one PR an
   this kind.
 
 Whooper does not re-check a PR the user already reviewed: a request by name after the user reviewed,
-or an ask about such a PR, makes no work item. A follow-up comes from the sync, not the poll.
+or an ask about such a PR, makes no work item. A follow-up or a re-review comes from the sync, not
+the poll.
 
 When whooper-review or whooper-submit finds that a PR's head moved since its review, it posts
 nothing and puts the PR on the recheck list. The next round's whooper-select adds it to the work at
@@ -1371,6 +1380,24 @@ whooper-select lists the work in the order a round starts it: first what you ask
 request --queue`, Rerun, and Review anyway), each request's stack bottom first; then GitHub review
 requests that name you; then the rest of the recheck list, such as new commits and failed reviews'
 retries; then Slack asks. Within each group the order stays as the poll and the list gave it.
+
+### Re-reviews
+
+A review you have not posted goes stale when the author changes the code: when whooper-sync finds
+that an open PR has new commits since its newest review, that the PR's own change at the new head
+differs from the one that review read (the comparison of [No-op rebases](#no-op-rebases)), and that
+you have not posted, skipped, or removed that review, it puts the review's work item on the recheck
+list at the new head, with the same kind and source, the PR's base branch now, and the reason "New
+commits changed the code since this PR's last review, which you have not posted, so this run reviews
+the PR again." The next round reviews it, inside the `[schedule]` hours and not while paused, and the
+limit of 3 a day holds it, as for the rest of the list; the sync starts no round. A rebase or a merge
+of the base branch that changes no code gets none, nor does a posted review (a comment gets a
+follow-up instead, an approval nothing), a merged or closed PR, a follow-up you did not post (the
+next follow-up covers it), or a head that already has a record of that kind, listed or done. The
+list keeps another item of the PR, such as a follow-up; a re-review of an older head gives way to
+the new one. For example, Whooper reviews #12 at `abc1234` and you read it but don't post; the author
+pushes `def5678`, which changes a line; the next sync logs `1 with new commits, 1 re-review queued`,
+and the next round reviews `def5678`.
 
 ### Follow-up reviews
 

@@ -2,10 +2,11 @@
 //! closed the PR and whether it has new commits since the review, with a few batched GraphQL reads.
 //! It skips the review of a merged PR, and of a closed one when [sync] skip_closed is on, as
 //! whooper-skip does but with the reason in the mark, so Undo skip undoes it. It starts no review and
-//! posts nothing. When the newest review the user posted of the PR is a comment and the commits since
-//! the PR's newest review, that one or a follow-up of it, change the PR's code, not a rebase that
-//! changes none, it puts a follow-up review of the new head on the recheck list for the next round
-//! (src/follow_up.rs). It saves what it found in
+//! posts nothing. When the commits since the PR's newest review change the PR's code, not a rebase
+//! that changes none, it puts a review of the new head on the recheck list for the next round: a
+//! follow-up when the newest review the user posted of the PR is a comment (src/follow_up.rs), else a
+//! re-review when the user has not posted, skipped, or removed the newest review (queue_rereview). It
+//! saves what it found in
 //! <state>/sync/last.json, which whooper-status reads, with each PR's base and head branches, from
 //! which whooper-status finds the stacks among the lists' PRs.
 //! The same reads bring each PR's details for the review page's PR tab, its description, labels, and
@@ -600,6 +601,45 @@ fn check_rebases(
     Ok(())
 }
 
+/// The reason a re-review's work item gives, which the review page shows.
+const REREVIEW_REASON: &str = "New commits changed the code since this PR's last review, which you have not posted, so this run reviews the PR again.";
+
+/// For a PR whose new commits change its code (the caller checked), puts a re-review on the recheck
+/// list: the newest review's work item, of the same kind, at found's head and against the base branch
+/// the PR has now. None when the user posted that review, as a follow-up (crate::follow_up) or nothing
+/// comes after a posted comment or approval; when they skipped it (sync reads no PR whose newest review
+/// they removed); or when it is a follow-up, which follow_up::queue covers. At most one per head: none
+/// once a record at the new head and kind exists, as after a review there, or when the list holds the
+/// PR at that head or for another kind of work, such as a follow-up (work::list_new_head). Select then
+/// holds it as any listed item: no round starts outside the schedule's hours or while paused, and a PR
+/// with MAX_RECHECKS_PER_DAY reviews of other heads today waits for the next day. Returns whether it
+/// listed one.
+fn queue_rereview(state: &Path, target: &Target, found: &Found) -> Result<bool> {
+    let Some(mut item) = read_object(&target.run.join("run.json")) else {
+        return Ok(false);
+    };
+    let posted = read_object(&target.run.join("submit.json"))
+        .is_some_and(|s| str_of(&s, "status") == Some("posted"));
+    let kind = str_of(&item, "kind");
+    if posted
+        || target.run.join(SKIPPED_BY_USER).exists()
+        || kind.is_none_or(|k| k == crate::follow_up::KIND)
+    {
+        return Ok(false);
+    }
+    item.insert("head_sha".into(), json!(found.head));
+    item.insert("base_ref".into(), json!(found.base_ref));
+    item.insert("reason".into(), json!(REREVIEW_REASON));
+    // The parent's head a request reviewed against, and Review anyway's full review, hold only at
+    // the head they were asked at.
+    item.remove("base_sha");
+    item.remove("force_full");
+    if crate::work::record_path(state, &item).exists() {
+        return Ok(false);
+    }
+    crate::work::list_new_head(state, &item)
+}
+
 fn failed_entry(target: &Target, why: &str) -> Value {
     json!({"repo": target.repo, "pr": target.pr, "run_id": target.run_id, "asked": true,
            "state": null, "head_sha": null, "reviewed_head": target.head, "new_commits": null,
@@ -832,14 +872,17 @@ pub fn sync(state: &Path, settings: &SyncSettings) -> Result<Value> {
     }
     save_details(&mut reads, read_prs)?;
     check_rebases(state, &before, &moved, &mut prs)?;
-    let mut follow_ups = 0;
+    let (mut follow_ups, mut rereviews) = (0, 0);
     for (i, target, found) in &moved {
-        if prs[*i]["outcome"] == "new_commits"
-            && prs[*i]["code_change"] == true
-            && crate::follow_up::queue(state, &target.run, &found.head, &found.base_ref)?
-        {
+        if prs[*i]["outcome"] != "new_commits" || prs[*i]["code_change"] != true {
+            continue;
+        }
+        if crate::follow_up::queue(state, &target.run, &found.head, &found.base_ref)? {
             prs[*i]["follow_up_queued"] = json!(true);
             follow_ups += 1;
+        } else if queue_rereview(state, target, found)? {
+            prs[*i]["rereview_queued"] = json!(true);
+            rereviews += 1;
         }
     }
     if reads.stop.is_none() {
@@ -881,14 +924,15 @@ pub fn sync(state: &Path, settings: &SyncSettings) -> Result<Value> {
             .first()
             .cloned()
             .unwrap_or_else(|| "GitHub returned none of the pull requests".into())
-    } else if follow_ups > 0 {
-        format!(
-            "{}, {} queued",
-            message(&counts),
-            fsx::plural(follow_ups, "follow-up", "follow-ups")
-        )
     } else {
-        message(&counts)
+        let queued = [
+            (follow_ups, "follow-up", "follow-ups"),
+            (rereviews, "re-review", "re-reviews"),
+        ]
+        .into_iter()
+        .filter(|(n, ..)| *n > 0)
+        .map(|(n, one, many)| format!(", {} queued", fsx::plural(n, one, many)));
+        std::iter::once(message(&counts)).chain(queued).collect()
     };
     let saved = json!({
         "format": 1,
