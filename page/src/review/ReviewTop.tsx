@@ -2,7 +2,10 @@ import { createSignal, For, Show, untrack } from "solid-js";
 import { Button, ChevronDownIcon, ChevronRightIcon, CloseIcon, IconButton, StatusDot, type Status } from "@prompting-time/ui";
 import type { CommitSinceReview, Review, Shown, StatusReview } from "../protocol";
 import { countedDrafts, safeToApprove, type PageStore } from "../store";
-import { plural, shortDate, shortSha, submittedText, unsafeReasons, verdictText, whenText } from "../text";
+import { createFeedback, FeedbackLine } from "../feedback";
+import { rerunnable } from "../ReviewHeader";
+import { SinceImpactLine, type SinceTarget } from "../SinceImpact";
+import { plural, shortDate, shortSha, startedText, startOf, submittedText, unsafeReasons, verdictText, whenText } from "../text";
 import type { LastLook, ReviewMemory } from "./memory";
 import { viewHasData, viewName, type ReviewViews } from "./views";
 
@@ -63,23 +66,34 @@ function commitsAfter(commits: readonly CommitSinceReview[], head: string | null
 }
 
 type NoticeProps = {
+  store: PageStore;
   entry: StatusReview;
+  review: Review;
   /** Every version of the review's pull request, oldest first. */
   versions: readonly StatusReview[];
   commits: readonly CommitSinceReview[];
   /** What the user opened of this pull request before this time, if anything. */
   look: LastLook | null;
   onHide(): void;
+  onJump?: (target: SinceTarget) => void;
 };
 
 /**
  * "Changes since you last looked" as one line under the verdict: how many commits the pull request
  * got after the reviewed one (and how many of them since you last opened it), and ×, which hides the
  * line for this version of the pull request. It starts folded; the line opens what you last read and
- * the commits. Rerun review is the header's, which turns primary when the pull request moved.
+ * the commits. Under it, once Whooper worked out what those commits change of the review, a line says
+ * so (SinceImpactLine), with Rerun review, as the header's, which turns primary when the pull request
+ * moved, and a line under it that says what the rerun did.
  */
 function SinceNotice(props: NoticeProps) {
   const [open, setOpen] = createSignal(false);
+  const feedback = createFeedback();
+  const busy = () => props.store.held() || feedback.pending();
+  const rerun = () => {
+    if (props.store.heldNow()) return;
+    void feedback.run("Starting a rerun…", async () => ({ text: startedText([startOf(await props.store.retry())], "rerun") }));
+  };
   const sinceLook = () => (props.look ? commitsAfter(props.commits, props.look.head).length : props.commits.length);
   const fresh = (commit: CommitSinceReview) => props.look !== null && commitsAfter(props.commits, props.look.head).includes(commit);
   const earlier = () => (props.look && props.look.run !== props.entry.run_id ? (props.versions.find((version) => version.run_id === props.look!.run) ?? null) : null);
@@ -112,6 +126,18 @@ function SinceNotice(props: NoticeProps) {
           <CloseIcon />
         </IconButton>
       </div>
+      <Show when={props.review.since_impact}>
+        {(impact) => (
+          <SinceImpactLine
+            store={props.store}
+            review={props.review}
+            impact={impact()}
+            onJump={props.onJump}
+            rerun={rerunnable(props.store) ? { disabled: busy(), onClick: rerun } : undefined}
+          />
+        )}
+      </Show>
+      <FeedbackLine feedback={feedback} held={busy()} />
       <Show when={open()}>
         <div class="since-notice-detail" id={`since-${props.entry.run_id}`}>
           <p>
@@ -142,7 +168,7 @@ function SinceNotice(props: NoticeProps) {
  * then the since notice, which × folds to "Hidden until the pull request gets new commits" with Undo.
  * The notice needs the review as whooper-status lists it, for the pull request's head.
  */
-export function ReviewTop(props: { store: PageStore; memory: ReviewMemory; views: ReviewViews; look: LastLook | null }) {
+export function ReviewTop(props: { store: PageStore; memory: ReviewMemory; views: ReviewViews; look: LastLook | null; onJump?: (target: SinceTarget) => void }) {
   const store = props.store;
   const review = () => store.state.review as Review;
   const shown = () => store.state.shown as Shown;
@@ -165,7 +191,16 @@ export function ReviewTop(props: { store: PageStore; memory: ReviewMemory; views
         {(entry) => (
           <>
             <Show when={commits(entry()).length > 0}>
-              <SinceNotice entry={entry()} versions={store.versions()} commits={commits(entry())} look={props.look} onHide={() => hide(entry(), true)} />
+              <SinceNotice
+                store={store}
+                entry={entry()}
+                review={review()}
+                versions={store.versions()}
+                commits={commits(entry())}
+                look={props.look}
+                onHide={() => hide(entry(), true)}
+                onJump={props.onJump}
+              />
             </Show>
             <Show when={undo()}>
               <p class="since-hidden" role="status">

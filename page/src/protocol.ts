@@ -90,6 +90,9 @@
 //   round                      bin/whooper-round: reviews the waiting PRs again now
 //   sync                       bin/whooper sync: reads each listed review's PR on GitHub and skips the
 //                              reviews of merged ones; prints a SyncResult
+//   sync --run <run-id>        bin/whooper sync --run: reads only that review's PR's head now, as the
+//                              page does when the review opens, and saves it as a sync would; prints a
+//                              HeadCheck
 //   pause, resume              bin/whooper-pause, bin/whooper-resume
 //   get-settings               bin/whooper-settings get: the settings, for the Settings tab
 //   save-settings <json>       bin/whooper-settings set: saves the changed settings, or refuses why
@@ -414,6 +417,9 @@ export interface Shown {
    * Whooper. */
   dropped_problems?: OverviewProblem[];
   commits_since_review: CommitSinceReview[] | null;
+  /** What the commits since the review change of it, while Whooper saved that at the PR's newest head;
+   * null otherwise, and left out by an older Whooper. */
+  since_impact?: SinceImpact | null;
   co_change: CoChange[];
   connections: Connections | null;
   test_gaps: TestGaps | null;
@@ -755,6 +761,41 @@ export interface SavedStack {
 }
 
 /** A commit of the PR after the one the review read, from the repo's clone. */
+/** One kind of part of a review, as since_impact counts it: every part's ID, and those of the parts
+ * on lines the commits since the review change. */
+export interface SinceParts {
+  ids: string[];
+  changed: string[];
+}
+
+/** whooper show's since_impact, from since.json, which whooper sync and the page's check of one PR
+ * (sync --run) save once they fetch the PR's new head: which of the overview's places (by their
+ * lines), its layers (by their files), and the draft comments on a line (findings, the left-out
+ * candidates not discarded, and added comments) sit where the author's commits since the review
+ * change code. Only the author's own change counts: base says the reviewed change was replayed onto a
+ * moved base (replayed) or the base did not move (same_base), or that the replay conflicted, so the
+ * counts may include the base branch's changes (base_changes). files is how many files the commits
+ * change; at is when Whooper worked it out. */
+export interface SinceImpact {
+  reviewed_head: string;
+  head: string;
+  base: "same_base" | "replayed" | "base_changes";
+  at: string;
+  files: number;
+  places: SinceParts;
+  layers: SinceParts;
+  drafts: SinceParts;
+}
+
+/** What `whooper sync --run <run-id>` prints: whether it read the PR's head now (checked), why not,
+ * and the PR's entry it saved in sync/last.json. */
+export interface HeadCheck {
+  run_id: string;
+  checked: boolean;
+  why: string | null;
+  entry: Record<string, unknown> | null;
+}
+
 export interface CommitSinceReview {
   sha: string;
   title: string;
@@ -859,6 +900,7 @@ export interface Review {
   /** Each candidate the review left out that Whooper skipped, as it broke the schema, and why. */
   dropped_problems: OverviewProblem[];
   commits_since_review: CommitSinceReview[] | null;
+  since_impact: SinceImpact | null;
   /** At most 5, highest ratio first. */
   co_change: CoChange[];
   /** null when the review saved no connections.json. */

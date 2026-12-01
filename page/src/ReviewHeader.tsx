@@ -6,11 +6,20 @@ import type { Review, StatusReview } from "./protocol";
 import type { ReviewMode } from "./review/OverviewReview";
 import { REVIEW_VIEWS, viewHasData, viewListed, type ReviewViews } from "./review/views";
 import type { PageStore } from "./store";
+import { SinceImpactLine } from "./SinceImpact";
 import { aiLabel, shortDate, shortSha, sizeWords, startedText, startOf } from "./text";
 
 /** "Review 2 · dc0c0bf · 3:12 PM": the version, the commit it reviewed, and when it ended or started. */
 export function versionLabel(review: StatusReview, number: number): string {
   return [`Review ${number}`, shortSha(review.head_sha), shortDate(review.ended_at ?? review.started_at)].filter(Boolean).join(" · ");
+}
+
+/** Whether the open review offers Rerun review: the newest version, not running, not declined, and
+ * with the repo and head whooper-rerun reads from run.json, which a review stopped before it wrote one
+ * lacks. A review the agent declined offers Review anyway in its body instead. */
+export function rerunnable(store: PageStore): boolean {
+  const review = store.entry();
+  return !!review && !store.earlier() && review.outcome !== "running" && !review.skipped && review.repo !== null && review.head_sha !== null;
 }
 
 /** The pull request's page on GitHub: whooper-status's url, or for a review that has none, the
@@ -135,10 +144,7 @@ export function ReviewHeader(props: {
         const running = () => review().outcome === "running";
         const problem = () => review().outcome === "failed" || review().outcome === "waiting";
         const removed = () => !earlier() && review().removed_by_user;
-        // whooper-rerun reads the PR from run.json, which a review stopped before it wrote one lacks: its
-        // head is null then, and its repo too unless another run of its PR names one.
-        // A review the agent declined offers Review anyway in its body instead.
-        const canRerun = () => !earlier() && !running() && !review().skipped && review().repo !== null && review().head_sha !== null;
+        const canRerun = () => rerunnable(store);
         // whooper-skip stops a review that runs, and Whooper starts no new review of the PR until Undo.
         const canSkip = () => !earlier() && !removed() && review().submitted === null;
         const canRemove = () => !earlier() && !running() && !removed();
@@ -157,6 +163,8 @@ export function ReviewHeader(props: {
             checked: views.isOn(view.id),
           }));
         };
+        // The review whooper show printed, for what the new commits change of it.
+        const shownReview = () => (store.state.review?.run_id === review().run_id ? (store.state.review as Review) : null);
         const rerun = () =>
           run("Starting a rerun…", store.retry, (printed) => ({ text: startedText([startOf(printed)], "rerun") }));
         return (
@@ -289,10 +297,20 @@ export function ReviewHeader(props: {
             </Show>
             <Show when={newCommits() && !rebased() && !props.modes}>
               <div class="w-banner" role="note">
-                <span>
+                <div class="w-banner-text">
                   <strong>New commits since this review</strong> · it reviewed {shortSha(review().head_sha)}; the pull request is at{" "}
                   {shortSha(review().pr_head_sha)}.
-                </span>
+                  <Show when={shownReview()?.since_impact}>
+                    {(impact) => (
+                      <SinceImpactLine
+                        store={store}
+                        review={shownReview()!}
+                        impact={impact()}
+                        rerun={canRerun() ? { disabled: busy(), onClick: rerun } : undefined}
+                      />
+                    )}
+                  </Show>
+                </div>
               </div>
             </Show>
             <FeedbackLine feedback={feedback} held={busy()} />

@@ -24,6 +24,7 @@ use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use regex::Regex;
@@ -52,6 +53,9 @@ const GH_SECONDS: u64 = 30;
 /// A sync stops before its next read when GitHub's GraphQL rate limit has fewer points left than
 /// this, leaving the rest for the user's own gh.
 const RESERVE: i64 = 100;
+/// An <owner>/<repo> GitHub allows, which a sync asks about; another fails without a read.
+static VALID_REPO: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$").unwrap());
 
 /// The folder a sync locks and saves last.json in.
 pub fn folder(state: &Path) -> PathBuf {
@@ -785,6 +789,175 @@ fn save_details(reads: &mut Reads, read_prs: Vec<(&Target, Value)>) -> Result<()
     Ok(())
 }
 
+/// For each PR at prs[i] whose new commits change its code, puts the next review on the recheck list,
+/// marking its entry: a follow-up (crate::follow_up::queue), else a re-review (queue_rereview).
+/// Returns how many follow-ups and re-reviews it queued.
+fn queue_next_reviews(
+    state: &Path,
+    moved: &[(usize, &Target, Found)],
+    prs: &mut [Value],
+) -> Result<(usize, usize)> {
+    let (mut follow_ups, mut rereviews) = (0, 0);
+    for (i, target, found) in moved {
+        if prs[*i]["outcome"] != "new_commits" || prs[*i]["code_change"] != true {
+            continue;
+        }
+        if crate::follow_up::queue(state, &target.run, &found.head, &found.base_ref)? {
+            prs[*i]["follow_up_queued"] = json!(true);
+            follow_ups += 1;
+        } else if queue_rereview(state, target, found)? {
+            prs[*i]["rereview_queued"] = json!(true);
+            rereviews += 1;
+        }
+    }
+    Ok((follow_ups, rereviews))
+}
+
+/// Saves since.json, what the new commits change of the review (src/since.rs), for each PR at prs[i]
+/// whose new commits change its code, unless one is saved at that head already.
+fn save_since(moved: &[(usize, &Target, Found)], prs: &[Value]) -> Result<()> {
+    let targets: Vec<crate::since::Target> = moved
+        .iter()
+        .filter(|(i, ..)| prs[*i]["outcome"] == "new_commits" && prs[*i]["code_change"] == true)
+        .filter_map(|(_, target, found)| {
+            let since = target.head.clone()?;
+            crate::since::saved_for(&target.run, &since, &found.head)
+                .is_none()
+                .then(|| crate::since::Target {
+                    run: target.run.clone(),
+                    repo: target.repo.clone(),
+                    since,
+                    head: found.head.clone(),
+                    base_ref: found.base_ref.clone(),
+                })
+        })
+        .collect();
+    if targets.is_empty() {
+        return Ok(());
+    }
+    crate::since::refresh(&targets)
+}
+
+/// The read of one PR's head for whooper sync --run: what found takes, without the PR's details.
+fn head_query(chunk: &[&Target]) -> String {
+    query_of(
+        chunk,
+        &format!(
+            "state headRefOid baseRefName headRefName isCrossRepository commits(last: {COMMITS}) {{ nodes {{ commit {{ oid }} }} }}"
+        ),
+    )
+}
+
+/// Saves entry, one PR's as check_one found it, and branch, its branches, in last.json in place of
+/// the PR's, keeping the rest; before any sync, in a last.json of that one PR, as a sync of it
+/// that read GitHub calls times would save.
+fn save_one(
+    state: &Path,
+    target: &Target,
+    entry: &Value,
+    branch: Value,
+    calls: usize,
+) -> Result<()> {
+    let mut saved = last(state).unwrap_or_else(|| {
+        let mut counts = Object::new();
+        for (k, _) in OUTCOMES {
+            counts.insert(k.into(), json!(usize::from(entry["outcome"] == k)));
+        }
+        let now = fsx::iso(&fsx::now());
+        json!({"format": 1, "started_at": now, "ended_at": now, "result": "done",
+               "message": message(&counts), "asked": 1, "calls": calls, "counts": counts,
+               "rate_limit": null, "errors": [], "prs": [], "branches": {}})
+        .as_object()
+        .cloned()
+        .unwrap()
+    });
+    let mut listed: Vec<Value> = saved
+        .get("prs")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    listed.retain(|p| !(p["repo"] == target.repo && p["pr"] == target.pr));
+    listed.push(entry.clone());
+    listed.sort_by_key(|p| {
+        (
+            p["repo"].as_str().unwrap_or("").to_string(),
+            p["pr"].as_i64(),
+        )
+    });
+    saved.insert("prs".into(), Value::Array(listed));
+    if !saved.get("branches").is_some_and(Value::is_object) {
+        saved.insert("branches".into(), json!({}));
+    }
+    saved["branches"][key(&target.repo, target.pr)] = branch;
+    fsx::write_file(
+        &folder(state).join("last.json"),
+        &(fsx::pretty(&Value::Object(saved)) + "\n"),
+        false,
+    )?;
+    Ok(())
+}
+
+/// whooper sync --run <run-id>: reads run's PR's state and head now, with one small GraphQL read, as
+/// the page does when it opens the review, and saves what it found in last.json the way a sync does
+/// for that PR: its entry and branches replace the PR's, and the review is marked, its rebase checked,
+/// a follow-up or re-review queued, and since.json saved as a sync would. The rest of last.json stays, its counts
+/// and message those of the last whole sync. It reads GitHub before it takes the sync lock and saves
+/// nothing while a sync or select holds that lock, since that sync saves the PR itself. Returns
+/// {run_id, checked, why, entry}: checked false with why for a run that is not its PR's newest, one
+/// the user removed, a merged PR's, or one a sync holds the lock over; fails when GitHub's read fails.
+pub fn check_one(state: &Path, settings: &SyncSettings, run_id: &str) -> Result<Value> {
+    crate::status::run_dir(state, run_id, "whooper-sync")?;
+    let not_checked =
+        |why: &str| Ok(json!({"run_id": run_id, "checked": false, "why": why, "entry": null}));
+    let (all, _) = targets(state);
+    let Some(target) = all.iter().find(|t| t.run_id == run_id) else {
+        return not_checked("not the newest review of its PR in the lists");
+    };
+    if known_merged(previous(state).get(&key(&target.repo, target.pr)), target) {
+        return not_checked("the PR is merged");
+    }
+    if !VALID_REPO.is_match(&target.repo) {
+        crate::fail!("whooper-sync: the repo's name is not one GitHub allows");
+    }
+    let mut reads = Reads::new();
+    // read_all answers each target it is given, so one here.
+    let (_, answer) = reads.read_all(&[target], 1, head_query, "")?.remove(0);
+    let found = match answer.and_then(|pr| found(&pr)) {
+        Ok(found) => found,
+        Err(why) => crate::fail!(
+            "whooper-sync: couldn't read {}: {why}",
+            key(&target.repo, target.pr)
+        ),
+    };
+    let Some(_held) = crate::lock::try_exclusive(&folder(state))? else {
+        return not_checked("a sync runs now, which saves what it finds");
+    };
+    let before = previous(state);
+    let entry = apply(
+        target,
+        &found,
+        before.get(&key(&target.repo, target.pr)),
+        settings,
+        &running_runs(state),
+    )?;
+    let branch = json!({"state": found.state, "base_ref": found.base_ref,
+                        "head_ref": found.head_ref, "fork": found.fork});
+    let mut prs = vec![Value::Object(entry)];
+    let moved = if prs[0]["outcome"] == "new_commits" {
+        vec![(0, target, found)]
+    } else {
+        vec![]
+    };
+    check_rebases(state, &before, &moved, &mut prs)?;
+    queue_next_reviews(state, &moved, &mut prs)?;
+    save_since(&moved, &prs)?;
+    let mut entry = prs.pop().unwrap_or_default();
+    // Its own time, so the head it read counts as newer than a poll's since the last whole sync.
+    entry["checked_at"] = json!(fsx::iso(&fsx::now()));
+    save_one(state, target, &entry, branch, reads.calls)?;
+    Ok(json!({"run_id": run_id, "checked": true, "why": null, "entry": entry}))
+}
+
 /// whooper sync: reads the PRs, marks their reviews, saves last.json, and returns what it saves. It
 /// fails, after saving, when every read failed.
 pub fn sync(state: &Path, settings: &SyncSettings) -> Result<Value> {
@@ -813,9 +986,9 @@ pub fn sync(state: &Path, settings: &SyncSettings) -> Result<Value> {
         })
         .collect();
     let mut reads = Reads::new();
-    let valid = Regex::new(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$").unwrap();
-    let (asked, invalid): (Vec<&Target>, Vec<&Target>) =
-        asking.into_iter().partition(|t| valid.is_match(&t.repo));
+    let (asked, invalid): (Vec<&Target>, Vec<&Target>) = asking
+        .into_iter()
+        .partition(|t| VALID_REPO.is_match(&t.repo));
     for target in invalid {
         prs.push(failed_entry(
             target,
@@ -872,19 +1045,8 @@ pub fn sync(state: &Path, settings: &SyncSettings) -> Result<Value> {
     }
     save_details(&mut reads, read_prs)?;
     check_rebases(state, &before, &moved, &mut prs)?;
-    let (mut follow_ups, mut rereviews) = (0, 0);
-    for (i, target, found) in &moved {
-        if prs[*i]["outcome"] != "new_commits" || prs[*i]["code_change"] != true {
-            continue;
-        }
-        if crate::follow_up::queue(state, &target.run, &found.head, &found.base_ref)? {
-            prs[*i]["follow_up_queued"] = json!(true);
-            follow_ups += 1;
-        } else if queue_rereview(state, target, found)? {
-            prs[*i]["rereview_queued"] = json!(true);
-            rereviews += 1;
-        }
-    }
+    let (follow_ups, rereviews) = queue_next_reviews(state, &moved, &mut prs)?;
+    save_since(&moved, &prs)?;
     if reads.stop.is_none() {
         save_stacks(&open_now, &branches)?;
     }
@@ -957,9 +1119,16 @@ pub fn sync(state: &Path, settings: &SyncSettings) -> Result<Value> {
 }
 
 /// whooper sync, the command: syncs with the config's [sync] and prints what it saved, failing with
-/// its message when every read failed.
-pub fn command(whooper: &crate::config::Whooper) -> Result<()> {
+/// its message when every read failed; with --run, checks only that review's PR (check_one).
+pub fn command(whooper: &crate::config::Whooper, run: Option<&str>) -> Result<()> {
     let settings = crate::config::read_sync(&whooper.values)?;
+    if let Some(run_id) = run {
+        println!(
+            "{}",
+            fsx::pretty(&check_one(&whooper.state, &settings, run_id)?)
+        );
+        return Ok(());
+    }
     let saved = sync(&whooper.state, &settings)?;
     println!("{}", fsx::pretty(&saved));
     if saved["result"] == "failed" {

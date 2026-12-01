@@ -1777,3 +1777,37 @@ ul {
   border: 0;
   border-block-start: var(--s-border-thin) solid var(--s-border);
 }
+
+/* What the commits since a review change of it, under "New commits since this review": the counts are
+   links that jump to what they count, and Rerun review sits at the end of the line. */
+.w-since-impact {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--s-space-4);
+  margin: var(--s-space-4) 0 0;
+}
+
+.since-notice .w-since-impact {
+  padding: 0 var(--s-space-8) var(--s-space-4);
+}
+
+.w-since-rerun {
+  margin-inline-start: auto;
+}
+
+/* "changed since review" beside a place or a draft comment whose lines the new commits change. */
+.w-since-tag {
+  display: inline-block;
+  padding: 0 var(--s-space-4);
+  border: var(--s-border-thin) var(--s-border-style) var(--s-border);
+  border-radius: var(--s-radius-sm);
+  color: var(--s-text-secondary);
+  font-size: var(--s-size-xs);
+  white-space: nowrap;
+}
+
+.w-banner-text {
+  flex: 1;
+  min-width: 0;
+}

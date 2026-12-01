@@ -27,6 +27,8 @@ pub struct FileDiff {
     pub removed: BTreeSet<i64>,
     /// Each hunk's first line and line count at the merge base and in the head.
     pub hunks: Vec<[i64; 4]>,
+    /// Whether the patch deletes the file, whose lines then count at the merge base.
+    pub deleted: bool,
 }
 
 /// A path as a patch names it, without prefix and without the quotes and C escapes git gives a path
@@ -171,6 +173,7 @@ pub fn diff_files(patch: &str) -> Vec<FileDiff> {
             added,
             removed,
             hunks,
+            deleted,
         });
     }
     files

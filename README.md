@@ -344,7 +344,9 @@ nothing and writes nothing. `commits_since_review` lists the commits between `he
 newest head Whooper knows, newest first, each with its SHA, title, author, time, and the files it
 changed; a merge, such as of the base branch into the PR, is one commit with the files it brought.
 It is `[]` when the review read the newest head, and null when either head is unknown or the clone
-lacks either commit, as when no review fetched the new head yet. `co_change` lists the files outside
+lacks either commit, as when no review fetched the new head yet. `since_impact` says what those
+commits change of the review ([What new commits change](#what-new-commits-change)), or is null.
+`co_change` lists the files outside
 the PR that changed together with one of its files in at least 60% of that file's commits, and in at
 least 3, in the 90 days before the review started, from the history the merge base ends, merges left
 out: each with the PR's file as `partner`, that share as `ratio`, and how many as `commits`, at most
@@ -958,7 +960,8 @@ them. It then:
   the newest review you posted of the PR is a comment, it puts a follow-up of the new head on the
   recheck list for the next round ([Follow-up reviews](#follow-up-reviews)); else, when you have
   not posted, skipped, or removed the PR's newest review, a re-review of the new head
-  ([Re-reviews](#re-reviews));
+  ([Re-reviews](#re-reviews)). Either way it saves what the new commits change of the review
+  ([What new commits change](#what-new-commits-change));
 - saves each PR it read's description, with its images, labels, branches, reviewers, and CI checks
   in its newest review's run folder ([PR details](#pr-details)). The description and the rest come
   from the same reads, but listing a PR's checks takes GitHub about 0.4 seconds, so the checks'
@@ -987,6 +990,40 @@ list, `rereview_queued`, true when it put a re-review there, and `error`; and `b
 this sync read them, else as an earlier sync did, while the PR has a run, so a removed PR and one no
 longer asked about keep theirs. A sync stops before its next read when the rate limit has fewer than
 100 points left, and lists the PRs it did not read as errors.
+
+`bin/whooper sync --run <run-id>` reads only that review's PR, now, with one small GraphQL read of
+its state, head, and branches, as the page does when you open the review and when the page gets the
+focus back a minute or more after its last check. It reads GitHub before it takes the sync lock, then
+for that PR does what a sync does: marks the review, checks a rebase, queues a follow-up or a
+re-review, saves `since.json`, and replaces the PR's entry and `branches` in `last.json`, whose other
+PRs, counts, and message stay those of the last whole sync. It prints `{run_id, checked, why, entry}`: `checked` is
+false, with `why`, for a review that is not its PR's newest in the lists, a merged PR's, or while a
+sync or select holds the lock, which saves the PR itself; it fails when GitHub's read fails.
+
+### What new commits change
+
+When a PR's newest review has new commits after it that change the PR's code, a sync, or the page's
+check of that PR, fetches the new head and the base branch into the repo's clone, under the clone's
+flock, and saves `since.json` in the review's run folder: for each file the author's commits change,
+by its path at the reviewed head, the line ranges they change or remove there (`lines`), the lines
+they add code after (`inserts`), and whether the file is new (`added`), with `reviewed_head`, `head`,
+the new `merge_base`, `base`, and when it worked this out (`at`). Only the author's own change counts:
+when the PR's base moved, as after a rebase or a merge of the base branch, the reviewed change is
+replayed onto the new merge base with `git merge-tree`, as for a follow-up's `follow-up.patch`, the
+diff runs from that replay (`base` says `replayed`), and its line numbers are mapped back to the
+reviewed head's, so lines the base branch brought or moved count for nothing. When the base did not
+move, `base` says `same_base`; when the replay conflicts, the diff runs from the reviewed head, with
+the base branch's changes in it (`base_changes`). A rebase that changed no code saves none.
+
+whooper-show gives `since_impact` while `since.json` is of the review's head and the PR's newest head:
+`places`, `layers`, and `drafts`, each with every part's `ids` and the `changed` ones, `files`, how
+many files the commits change, `base`, and `at`. A place changed when the commits change one of its
+lines or add code between two of them (in a file the PR deletes, any change to the file); a layer
+when they change any of its files; a draft comment, of findings.json's findings, the left-out
+candidates you did not discard, and your added comments, when they change its line, or, for one on
+the merge base's side, its file. For example, with places on lines 12–13 and 15–16 of `a.txt` and a
+question on line 16, a new commit that edits line 16 changes the second place and the question, not
+the first place. The page counts the drafts you include and leave out apart, as the drafts are now.
 
 Every round starts with a sync, and `bin/whooper run` also syncs every `[sync] interval_minutes`
 (15 by default; 0 turns these off) after the last sync or round started, also outside the
@@ -1196,7 +1233,12 @@ title as the review's heading, which stays in view while the walkthrough or the 
 `owner/repo#123`, which a click opens on GitHub in your browser (Prompting Time opens it, since the manifest's
 `page.open_urls` lists `https://github.com`; the page's frame can open no link itself), its author, and its size beside it; Skip, which also stops a review
 that runs, and Undo, Remove and Restore, Rerun review, and a banner for new commits since the
-review; then the review's diff with Whooper's findings as draft comments under their lines, Include
+review, which says what they change of it once Whooper worked that out ([What new commits
+change](#what-new-commits-change)): "The new commits change the lines of 1 of 3 included comments.",
+or "None of your drafts' lines or places changed · this review likely still applies.", each count a
+link to the next comment it counts, with Rerun review, and "checked just now" after the page's own
+check of the PR's head, which it runs as the review opens and when the page gets the focus back a
+minute or more after the last; then the review's diff with Whooper's findings as draft comments under their lines, Include
 in review, Edit, Discard, and one bar that submits the review. Each card says whether its comment is
 included and, when Whooper left it out, why: "left out: line isn't in the PR's diff". The submit bar
 and the walkthrough's decision bar count both, as "1 included · 2 left out". To ask about a comment,
@@ -1252,7 +1294,12 @@ A finished review that wrote an overview opens on its walkthrough instead, and t
 Walkthrough | Diff switches to the diff above. The verdict banner comes first, green when the run
 is safe to approve, orange when it needs a look, red on a failed or waiting review's screen, then
 "Changes since you last looked", one folded line with the commits since the review, which × hides
-for that version of the pull request, with Undo. The walkthrough then reads top to bottom: for a
+for that version of the pull request, with Undo. Under it, the same line on what they change as the
+banner's, which also counts places and layers, such as "The new commits change 2 of 4 places, the
+lines of 3 of 5 included comments, and files in 1 of 2 layers.": a place's count selects the next
+place it counts in Places to look, a layer's unfolds the layer, and a draft's selects the place it
+sits at and focuses its card, each from the Diff too. Each place and draft comment whose lines changed
+says "changed since review". The walkthrough then reads top to bottom: for a
 follow-up, Your comments ([Follow-up reviews](#follow-up-reviews)); the PR's description; when the overview says them, "Undo" (easy, moderate, or hard, and why) and "Can
 break"; for a PR in a stack, the stack map, each PR of `stack.json` as a box with its number and
 label, the PRs below in plain boxes, this PR with a heavy border and "This PR", and the PRs above

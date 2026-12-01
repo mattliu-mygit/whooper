@@ -133,7 +133,7 @@ pub enum Since {
 }
 
 impl Since {
-    fn word(&self) -> &'static str {
+    pub fn word(&self) -> &'static str {
         match self {
             Since::SameBase => "same_base",
             Since::Replayed => "replayed",
@@ -172,26 +172,8 @@ pub fn incremental_diff(
             return Since::Missing;
         }
     }
-    let Some(old_base) = git(clone, &["merge-base", since, base]) else {
+    let Some((from, found)) = replayed_from(clone, since, base, merge_base) else {
         return Since::Missing;
-    };
-    let old_base = old_base.trim();
-    let (from, found) = if old_base == merge_base {
-        (since.to_string(), Since::SameBase)
-    } else {
-        let merge_base_arg = format!("--merge-base={old_base}");
-        let replay = [
-            "merge-tree",
-            "--write-tree",
-            "--no-messages",
-            &merge_base_arg,
-            merge_base,
-            since,
-        ];
-        match git(clone, &replay) {
-            Some(tree) => (tree.trim().to_string(), Since::Replayed),
-            None => (since.to_string(), Since::BaseChanges),
-        }
     };
     let attributes = format!("attr.tree={head}");
     let mut args = vec!["-c", &attributes];
@@ -201,6 +183,37 @@ pub fn incremental_diff(
         Some(patch) if fsx::write_file(&run.join(PATCH), &patch, false).is_ok() => found,
         _ => Since::Missing,
     }
+}
+
+/// Where a diff of what the author changed since `since` starts, with how it found that: since itself
+/// when its merge base with base (a ref of the base the review diffs against) is merge_base, the new
+/// head's; else since's change replayed onto merge_base with git merge-tree, as a tree, which leaves out
+/// what the new base brought; else, when that replay conflicts, since with the base's changes. None when
+/// git cannot read since. The clone must hold since; merge-tree writes the replayed tree into it.
+pub fn replayed_from(
+    clone: &Path,
+    since: &str,
+    base: &str,
+    merge_base: &str,
+) -> Option<(String, Since)> {
+    let old_base = git(clone, &["merge-base", since, base])?;
+    let old_base = old_base.trim();
+    if old_base == merge_base {
+        return Some((since.to_string(), Since::SameBase));
+    }
+    let merge_base_arg = format!("--merge-base={old_base}");
+    let replay = [
+        "merge-tree",
+        "--write-tree",
+        "--no-messages",
+        &merge_base_arg,
+        merge_base,
+        since,
+    ];
+    Some(match git(clone, &replay) {
+        Some(tree) => (tree.trim().to_string(), Since::Replayed),
+        None => (since.to_string(), Since::BaseChanges),
+    })
 }
 
 /// The posted review's comments, each with an ID the prompt and the overview name it by, c1, c2, ...,
