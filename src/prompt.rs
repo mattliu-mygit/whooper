@@ -222,7 +222,13 @@ pub fn review_stack(
     let later_rule = if later.is_empty() {
         "No PR in the stack builds on this one, so a gap this PR leaves is not filled later in the stack.".to_string()
     } else {
-        let (n, names) = (later.len(), later.join(", "));
+        // A long stack lists its first and last later PR, not all 26 of them, so the draft the
+        // review writes doesn't carry a run of PR numbers.
+        let n = later.len();
+        let names = match later.as_slice() {
+            [first, .., last] if n > 2 => format!("{first} to {last}"),
+            _ => later.join(" and "),
+        };
         let (them, one, none, said) = if n == 1 {
             (
                 format!("the later PR in the stack ({names})"),
@@ -239,7 +245,7 @@ pub fn review_stack(
             )
         };
         format!(
-            "Before you write a finding that says something is missing, not handled, or left for later, search {them} for it. {one}, don't return the finding: put it in `dropped`, with a reason that names that PR and file, such as \"{} adds it in `src/routes.py`\". {none}, say so in the finding's draft: \"{said}\"",
+            "Before you write a finding that says something is missing, not handled, or left for later, search {them} for it. {one}, don't return the finding: put it in `dropped`, with a reason that names that PR and file, such as \"{} adds it in `src/routes.py`\". {none}, say so in the finding's draft in those words: \"{said}\" Don't list every PR number; name another PR only when it matters to the finding.",
             later[0]
         )
     };
@@ -1086,6 +1092,50 @@ notes = "notes.md"
                 .contains("Notes for this repository:\n\nNone.")
         );
         assert!(!poll(&w).unwrap().contains("{{"));
+    }
+
+    /// A review of a PR low in a long stack names its later PRs by the first and last, so a draft
+    /// that says none of them adds something doesn't carry 26 PR numbers.
+    #[test]
+    fn review_stack_names_a_long_run_of_later_prs_by_first_and_last() {
+        let dir = tempfile::tempdir().unwrap();
+        let w = whooper(dir.path());
+        let run = dir.path().join("run");
+        fs::create_dir(&run).unwrap();
+        let prs: Vec<Value> = (100..128)
+            .map(|n| serde_json::json!({"pr": n, "title": format!("Change {n}"), "state": "open", "head_sha": "a".repeat(40)}))
+            .collect();
+        fs::write(
+            run.join(crate::stack::FILE),
+            serde_json::json!({ "prs": prs }).to_string(),
+        )
+        .unwrap();
+        let head = "b".repeat(40);
+        let section = |pr| {
+            review_stack(
+                &w,
+                "claude",
+                &run,
+                "example-org/example-repo",
+                pr,
+                &head,
+                true,
+            )
+            .unwrap()
+        };
+        let text = section(101);
+        for want in [
+            "search the 26 later PRs in the stack (#102 to #127) for it.",
+            "\"None of the 26 later PRs in the stack (#102 to #127) add it.\" Don't list every PR number;",
+        ] {
+            assert!(text.contains(want), "{want}\n---\n{text}");
+        }
+        assert!(!text.contains("#102, #103"), "{text}");
+        let text = section(126);
+        assert!(
+            text.contains("\"The later PR in the stack (#127) doesn't add it.\""),
+            "{text}"
+        );
     }
 
     /// Each agent run writes for a person by the same rules, so every prompt holds prompts/writing.md

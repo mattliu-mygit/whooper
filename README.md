@@ -1021,7 +1021,8 @@ stack": each PR with its title, head commit, and state, and the commands that re
 every file, at most 10 a review. Before the run keeps a finding that something is missing or left
 for later, it searches the PRs built on this one: when one adds it, the finding goes in `dropped`
 with a reason naming that PR and file, such as "#4812 adds it in `src/routes.py`", and otherwise
-its draft says "None of the 3 later PRs in the stack (#4812, #4813, #4820) add it." It reads the
+its draft says "None of the 3 later PRs in the stack (#4812 to #4820) add it.", naming the first
+and last of a run of PRs rather than each, and another PR only when it matters. It reads the
 PRs below for context, and `log.md` lists each PR it searched and what it found. A fetch that fails
 leaves the review going; the prompt then says `ask-read pr` fetches each head.
 
@@ -1247,9 +1248,11 @@ left out or trimmed part of the overview, one quiet line under the verdict says 
 "Whooper trimmed 1 place: its lines 82–98 span 2 changes in the diff (60–88 and 92–98), so the
 walkthrough shows 82–88.", and a click lists each part with why; a second such line names each
 left-out candidate Whooper skipped. A candidate the review left out shows as a draft comment that
-starts folded, where the others show: under its line, at its place to look, among the draft comments
+starts left out, where the others show: under its line, at its place to look, among the draft comments
 at no place, and in ⌘F. Its header says "left out by Whooper" where the user's own leaving out says
-"left out", a quiet line says "Left out by Whooper: <reason>", and it has Include and Discard. The
+"left out", and it has Include and Discard. Until you include or leave it out, it shows whole: its
+title, a quiet line saying "Left out by Whooper: <reason>", and its comment as it would post, cut to
+about its first 3 lines with Show all when it runs past 12. The
 counts add "N left out by Whooper", such as "1 included · 0 left out · 3 left out by Whooper".
 Including one that is not a nit makes the run not safe to approve, as a finding of its label would. A finished review whose overview
 Whooper dropped whole opens on its diff with a line saying so and why. The decision

@@ -7,6 +7,9 @@ import { commentLabel, kindLabel, TITLE } from "./text";
 /** The event a draft card opens its editor on, which the Comment box sends to a card on its line. */
 export const EDIT_DRAFT = "whooper-edit-draft";
 
+/** A left-out-by-Whooper comment longer than this many lines of text shows its first few, with Show all. */
+const LONG_LINES = 12;
+
 /**
  * One draft comment, Whooper's finding, a candidate the review left out, or one added, the user's own
  * ("You") or an Ask answer ("From Ask"), wherever the review draws it: under its line in the walkthrough's code and in the Diff, or in
@@ -14,8 +17,11 @@ export const EDIT_DRAFT = "whooper-edit-draft";
  * which dims it and folds it to one line with Include to bring it back; Edit, whose editor opens under
  * the meta and saves on ⌘↵ and cancels on Esc; and Discard, for added ones, which deletes it from the drafts (whooper draft remove), so the card goes and the Submit and decision bars say "Discarded.". A
  * candidate the review left out starts left out, says "left out by Whooper" where the user's own
- * leaving out says "left out", shows a quiet "Left out by Whooper: <reason>" line, and has Discard too;
- * included, it is a draft like a finding, labeled by its text. Each
+ * leaving out says "left out", and has Discard too. Until the user includes or leaves it out, it doesn't
+ * fold: it shows its whole title, a quiet "Left out by Whooper: <reason>" line, and its comment as it
+ * would post, so the user can read what the review left out without opening it. A comment longer than
+ * 12 lines shows about its first 3, with Show all. Included, it is a draft like a finding, labeled by
+ * its text. Each
  * change goes to the host as a whooper-draft request, the card's line says "Leaving out…" or
  * "Discarding…" until the host answers and then what it did or "Failed:" and why, and the drafts the
  * host answers with are what every card and the Submit count show. While the review takes no more
@@ -127,6 +133,13 @@ export function DraftThread(props: { store: PageStore; findingId: string }) {
   // A candidate on no line of the diff has line 0 and names only its file.
   const place = () => `${finding()?.path.split("/").pop()}${finding()?.line ? `:${finding()?.line}` : ""}`;
   const describedBy = () => (locked() ? lockedId : undefined);
+  // Whether the card is a candidate the review left out that the user hasn't included or left out:
+  // it shows whole, not folded to one line, since the user hasn't read it yet.
+  const leftOutByWhooper = () => !included() && !editing() && dropped() !== undefined && choice() === undefined;
+  const folded = () => !included() && !editing() && !leftOutByWhooper();
+  const bodyId = createUniqueId();
+  const long = () => text().split("\n").length > LONG_LINES;
+  const [all, setAll] = createSignal(false);
 
   return (
     <Show when={finding()}>
@@ -142,7 +155,7 @@ export function DraftThread(props: { store: PageStore; findingId: string }) {
         const meta = () => (own() ? `${who()} · draft comment` : `${TITLE}'s draft comment · ${label()}`);
         return (
           <section
-            class={!included() && !editing() ? "w-thread w-thread-folded" : "w-thread"}
+            class={folded() ? "w-thread w-thread-folded" : leftOutByWhooper() ? "w-thread w-thread-left-out" : "w-thread"}
             aria-label={`Draft comment on ${place()}`}
             tabindex="-1"
             ref={(element: HTMLElement) => element.addEventListener(EDIT_DRAFT, () => !editing() && edit())}
@@ -156,7 +169,7 @@ export function DraftThread(props: { store: PageStore; findingId: string }) {
               <p class="w-thread-meta">
                 {meta()} · {place()} · {inclusion()}
               </p>
-              <Show when={!included() && !editing()}>
+              <Show when={folded()}>
                 <span class="w-thread-summary">{own() ? text() : f().title}</span>
               </Show>
               {/* Leave out, Edit, and Discard in that order; one button for Leave out and Include, so the
@@ -185,12 +198,27 @@ export function DraftThread(props: { store: PageStore; findingId: string }) {
                 </div>
               </Show>
             </div>
+            <Show when={leftOutByWhooper()}>
+              <p class="w-thread-title">{f().title}</p>
+            </Show>
             <Show when={dropped()}>
               {(d) => (
                 <p class="w-hint w-thread-why">
                   Left out by {TITLE}: {d().reason}
                 </p>
               )}
+            </Show>
+            {/* The comment as it would post; a long one cut to about 3 lines, which the find bar opens
+                through its Show all, as it opens the PR's description. */}
+            <Show when={leftOutByWhooper()}>
+              <div class="w-thread-body" id={bodyId} data-clip={long() && !all() ? "" : undefined}>
+                <Markdown content={text()} />
+              </div>
+              <Show when={long()}>
+                <button type="button" class="w-link w-thread-more" aria-expanded={all() ? "true" : "false"} aria-controls={bodyId} onClick={() => setAll(!all())}>
+                  {all() ? "Show less" : "Show all"}
+                </button>
+              </Show>
             </Show>
             <Show when={editing()}>
               <textarea
