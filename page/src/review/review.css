@@ -2493,3 +2493,111 @@ button.walk-stack-box:focus-visible {
   font-size: var(--s-size-xs);
   font-weight: var(--s-weight-semibold);
 }
+
+/* An image of the description opens larger in the viewer on a click; the button draws only the image. */
+.desc-image-open {
+  display: inline-block;
+  max-inline-size: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: zoom-in;
+  vertical-align: middle;
+}
+
+.desc-image-open:focus-visible {
+  outline: 2px solid var(--s-border-strong);
+  outline-offset: 2px;
+}
+
+/* The image viewer: the image on a dark stage over the whole page, and its bar of words and buttons. */
+.viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  background: rgb(0 0 0 / 0.86);
+}
+
+.viewer:focus {
+  outline: none;
+}
+
+.viewer-stage {
+  position: relative;
+  flex: 1;
+  min-block-size: 0;
+  overflow: hidden;
+  touch-action: none;
+}
+
+.viewer-pannable {
+  cursor: grab;
+}
+
+.viewer-pannable:active {
+  cursor: grabbing;
+}
+
+.viewer-image {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-start: 50%;
+  max-inline-size: none;
+  max-block-size: none;
+  transform-origin: center;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.viewer-note {
+  position: absolute;
+  inset-block-start: 50%;
+  inline-size: 100%;
+  margin: 0;
+  color: rgb(255 255 255 / 0.8);
+  text-align: center;
+}
+
+.viewer-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-space-4) var(--s-space-12);
+  padding: var(--s-space-8) var(--s-space-16);
+  background: var(--s-surface-elevated);
+  color: var(--s-text);
+  font-size: var(--s-size-sm);
+}
+
+.viewer-caption {
+  flex: 1 1 16rem;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.viewer-count,
+.viewer-keys,
+.viewer-scale {
+  color: var(--s-text-muted);
+}
+
+.viewer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-space-4);
+}
+
+.viewer-scale {
+  min-inline-size: 3.5em;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.viewer-keys {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: var(--s-size-xs);
+}

@@ -3,8 +3,9 @@ import { CopyButton, Markdown } from "@prompting-time/ui";
 import { Dynamic, type JSX } from "@solidjs/web";
 import manifest from "../../../prompting-time-plugin.json";
 import { createFeedback, FeedbackLine } from "../feedback";
-import type { DescriptionImage } from "../protocol";
+import type { DescriptionImage, SavedImage } from "../protocol";
 import type { PageStore } from "../store";
+import { ImageViewer, type ViewerImage } from "./ImageViewer";
 
 /** The origins Prompting Time opens links of: the manifest's page.open_urls, https://github.com. */
 const OPEN_URLS: readonly string[] = manifest.page.open_urls;
@@ -45,8 +46,12 @@ interface Context {
   head: string | null;
   prUrl: string;
   images: readonly DescriptionImage[];
-  image(index: number): Promise<string>;
+  image(index: number): Promise<SavedImage>;
   open(url: string): void;
+  /** Shows saved image `index` larger, in the viewer, which gives the focus back to `from` once it closes. */
+  view(index: number, from: HTMLElement): void;
+  /** Whether the node drawn is inside a link, whose click an image keeps. */
+  inLink?: boolean;
   /** The element the description is drawn in, where a fragment link finds its target. */
   root(): HTMLElement | undefined;
 }
@@ -94,8 +99,12 @@ function drawNode(node: ChildNode, context: Context): JSX.Element {
   if (DROPPED.has(name)) return null;
   const children = () => drawNodes(element.childNodes, context);
   switch (name) {
-    case "a":
-      return <DescriptionLink href={element.getAttribute("href") ?? ""} anchor={element.getAttribute("id")} context={context}>{children()}</DescriptionLink>;
+    case "a": {
+      // A link around its own image, as GitHub puts around every screenshot, draws only the image.
+      const href = element.getAttribute("href") ?? "";
+      const inner = href.startsWith("whooper-image:") ? context : { ...context, inLink: true };
+      return <DescriptionLink href={href} anchor={element.getAttribute("id")} context={context}>{drawNodes(element.childNodes, inner)}</DescriptionLink>;
+    }
     case "img":
       return <ImageView src={element.getAttribute("src") ?? ""} alt={element.getAttribute("alt") ?? ""} width={pixels(element.getAttribute("width"))} height={pixels(element.getAttribute("height"))} context={context} />;
     case "video":
@@ -212,17 +221,24 @@ function NotShown(props: { what: string; why?: string; context: Context }) {
   );
 }
 
-/** An image of the description: the copy Whooper saved, read when it first shows, or why there is none. */
+/** The saved image an img of the description shows, by its whooper-image:<n> address, or undefined. */
+const savedIndex = (src: string) => {
+  const index = /^whooper-image:(\d+)$/.exec(src)?.[1];
+  return index === undefined ? undefined : Number(index);
+};
+
+/** An image of the description: the copy Whooper saved, read when it first shows, or why there is
+ * none. A click shows it larger in the viewer, unless a link holds it, whose click opens the link. */
 function ImageView(props: { src: string; alt: string; width?: string; height?: string; context: Context }) {
-  const index = /^whooper-image:(\d+)$/.exec(props.src)?.[1];
-  const saved = index === undefined ? undefined : props.context.images[Number(index)];
+  const index = savedIndex(props.src);
+  const saved = index === undefined ? undefined : props.context.images[index];
   const [url, setUrl] = createSignal<string | null>(null);
   const [failed, setFailed] = createSignal<string | null>(saved === undefined ? "Whooper didn't save it" : "error" in saved ? saved.error : null);
   onSettled(() => {
     if (failed() !== null || index === undefined) return;
     let current = true;
-    props.context.image(Number(index)).then(
-      (read) => current && setUrl(read),
+    props.context.image(index).then(
+      (read) => current && setUrl(read.data_url),
       (error: unknown) => current && setFailed(error instanceof Error ? error.message : String(error)),
     );
     return () => {
@@ -232,7 +248,15 @@ function ImageView(props: { src: string; alt: string; width?: string; height?: s
   return (
     <Show when={failed() === null} fallback={<NotShown what="Image" why={`${props.alt ? `${props.alt}: ` : ""}${failed()}`} context={props.context} />}>
       <Show when={url()} fallback={<span class="desc-image-loading">Loading image…</span>}>
-        {(read) => <img class="desc-image" src={read()} alt={props.alt} width={props.width} height={props.height} />}
+        {(read) => {
+          const img = <img class="desc-image" src={read()} alt={props.alt} width={props.width} height={props.height} />;
+          if (props.context.inLink) return img;
+          return (
+            <button type="button" class="desc-image-open" aria-label={`Show ${props.alt || "image"} larger`} onClick={(event) => props.context.view(index!, event.currentTarget)}>
+              {img}
+            </button>
+          );
+        }}
       </Show>
     </Show>
   );
@@ -257,6 +281,9 @@ export function Description(props: { store: PageStore; text: string }) {
   const repo = () => shown()?.run?.repo ?? "";
   const pr = () => shown()?.run?.pr ?? 0;
   const head = () => shown()?.pr_details?.head_sha ?? shown()?.run?.head_sha ?? null;
+  // The place among the drawing's viewable images of the one the viewer shows, or null when it is closed.
+  const [viewing, setViewing] = createSignal<number | null>(null);
+  let opener: HTMLElement | null = null;
   // Drawn again only when the HTML or what became of its images changes, not on every read of the
   // review, so an image read once stays.
   const source = createMemo(() => {
@@ -267,17 +294,42 @@ export function Description(props: { store: PageStore; text: string }) {
     const json = source();
     if (!json) return null;
     const [html, images, repoName, headSha] = JSON.parse(json) as [string, DescriptionImage[], string, string | null];
+    // Each saved image is read once for the description and the viewer; a failed read is tried again.
+    const reads = new Map<number, Promise<SavedImage>>();
+    const image = (index: number) => {
+      let read = reads.get(index);
+      if (!read) {
+        read = store.descriptionImage(index);
+        read.catch(() => reads.delete(index));
+        reads.set(index, read);
+      }
+      return read;
+    };
+    // DOMParser's document runs no script and loads nothing; only what drawNode keeps reaches the page.
+    const body = new DOMParser().parseFromString(html, "text/html").body;
+    // The saved images in the order the description shows them, each once, which j and k step through.
+    const viewable: ViewerImage[] = [];
+    for (const img of body.querySelectorAll("img")) {
+      const index = savedIndex(img.getAttribute("src") ?? "");
+      const saved = index === undefined ? undefined : images[index];
+      if (index !== undefined && saved && "type" in saved && !viewable.some((v) => v.index === index)) {
+        viewable.push({ index, alt: img.getAttribute("alt") ?? "", type: saved.type });
+      }
+    }
     const context: Context = {
       repo: repoName,
       head: headSha,
       prUrl: `https://github.com/${repoName}/pull/${pr()}`,
       images,
-      image: (index) => store.descriptionImage(index),
+      image,
       open,
+      view: (index, from) => {
+        opener = from;
+        setViewing(Math.max(0, viewable.findIndex((v) => v.index === index)));
+      },
       root: () => root,
     };
-    // DOMParser's document runs no script and loads nothing; only what drawNode keeps reaches the page.
-    return { body: new DOMParser().parseFromString(html, "text/html").body, context };
+    return { body, context, viewable };
   });
   // The Markdown's own links would open a window, which the frame may not; a click on one opens it
   // as the HTML's links do.
@@ -310,7 +362,23 @@ export function Description(props: { store: PageStore; text: string }) {
           </div>
         }
       >
-        {(parsed) => <div class="pt-markdown desc-html">{drawNodes(parsed().body.childNodes, parsed().context)}</div>}
+        {(parsed) => (
+          <>
+            <div class="pt-markdown desc-html">{drawNodes(parsed().body.childNodes, parsed().context)}</div>
+            <Show when={viewing() !== null}>
+              <ImageViewer
+                images={parsed().viewable}
+                start={viewing()!}
+                load={parsed().context.image}
+                openFile={store.openFile}
+                openUrl={store.openUrl}
+                prUrl={parsed().context.prUrl}
+                opener={opener}
+                onClose={() => setViewing(null)}
+              />
+            </Show>
+          </>
+        )}
       </Show>
       <FeedbackLine feedback={opening} held={false} />
     </div>

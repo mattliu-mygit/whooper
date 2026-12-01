@@ -692,7 +692,7 @@ export const MEDIA_DESCRIPTION_HTML = `<h2 dir="auto">Why</h2>
 
 /** What became of MEDIA_DESCRIPTION_HTML's images. */
 export function mediaDescriptionImages(): DescriptionImage[] {
-  return [{ type: "image/svg+xml" }, { type: "image/svg+xml" }, { error: "GitHub answered HTTP 404" }];
+  return [{ type: "image/svg+xml" }, { type: "image/png" }, { error: "GitHub answered HTTP 404" }];
 }
 
 /** A made-up image n of a description as a data URL: a badge for 0, and a chart of upload retries

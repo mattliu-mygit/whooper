@@ -1,10 +1,12 @@
-import { screen, waitFor, within } from "@testing-library/dom";
-import { afterEach, describe, expect, it } from "vitest";
+import { fireEvent as dom, screen, waitFor, within } from "@testing-library/dom";
+import { flush } from "solid-js";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { fakeImage, MEDIA_DESCRIPTION, MEDIA_DESCRIPTION_HTML, mediaDescriptionImages, RETRY_RUN } from "../fixtures";
 import { setPanelTab } from "./Ask";
 import { resolveHref } from "./Description";
 import { fireEvent, openReview, SLOW, walkthrough } from "../test/review";
-import type { FakeHostOptions } from "../fakeHost";
+import { FAKE_STATE, type FakeHostOptions } from "../fakeHost";
+import { OPEN_FILE_WAIT_MS } from "../store";
 
 const rail = () => screen.findByRole("button", { name: "Ask · PR · A" }, SLOW);
 const prPanel = () => screen.getByRole("complementary", { name: "PR details" });
@@ -20,6 +22,7 @@ async function openDescription(shown: object = MEDIA, options: FakeHostOptions =
 
 afterEach(() => {
   setPanelTab("ask");
+  vi.useRealTimers();
 });
 
 describe("resolveHref", () => {
@@ -126,5 +129,170 @@ describe("a description Whooper saved no HTML for", () => {
     fireEvent.click(within(description).getByRole("link", { name: "the docs" }));
     expect(description.querySelector(".desc-link-note")).toHaveTextContent("Prompting Time opens only GitHub links. https://docs.example.com/retry");
     expect(host.opened).toHaveLength(1);
+  });
+});
+
+describe("the image viewer", () => {
+  const viewer = () => screen.getByRole("dialog");
+  const scale = () => viewer().querySelector(".viewer-scale")!.textContent;
+  const shownImage = () => viewer().querySelector<HTMLImageElement>(".viewer-image")!;
+  const command = (key: string) => fireEvent.keyDown(viewer(), { key, metaKey: true });
+  const key = (key: string) => fireEvent.keyDown(viewer(), { key });
+  const button = (name: string) => within(viewer()).getByRole("button", { name });
+
+  /** Opens the retry review's walkthrough with the media description and the viewer on its screenshot. */
+  async function openViewer(options: FakeHostOptions = {}) {
+    const host = openReview(RETRY_RUN, MEDIA, options);
+    await walkthrough();
+    const top = document.querySelector<HTMLElement>(".walk-description")!;
+    const opener = await within(top).findByRole("button", { name: "Show Upload retries larger" });
+    opener.focus();
+    fireEvent.click(opener);
+    await waitFor(() => expect(shownImage()).toHaveAttribute("src", fakeImage(1)));
+    return { host, top, opener };
+  }
+
+  /** Gives the viewer's stage 800 x 600 and its image 1600 x 900, which jsdom lays out as 0 x 0. */
+  function lay() {
+    const stage = viewer().querySelector<HTMLElement>(".viewer-stage")!;
+    Object.defineProperties(stage, { clientWidth: { value: 800 }, clientHeight: { value: 600 } });
+    stage.getBoundingClientRect = () => ({ left: 0, top: 0, width: 800, height: 600, right: 800, bottom: 600, x: 0, y: 0, toJSON: () => ({}) });
+    Object.defineProperties(shownImage(), { naturalWidth: { value: 1600 }, naturalHeight: { value: 900 } });
+    return stage;
+  }
+
+  it("shows a screenshot larger on a click, and closes on Esc or a click outside it, giving the focus back", async () => {
+    const { top, opener } = await openViewer();
+    expect(viewer()).toHaveAccessibleName("Upload retries");
+    expect(viewer()).toHaveAttribute("aria-modal", "true");
+    expect(viewer()).toHaveTextContent("Upload retries · 2 of 2");
+    expect(document.activeElement).toBe(viewer());
+    // The badge's link to GitHub keeps its click, so the badge opens no viewer.
+    expect(within(top).queryByRole("button", { name: "Show CI larger" })).toBeNull();
+
+    // The walkthrough's j and k wait while the viewer is open.
+    key("Escape");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(opener);
+
+    fireEvent.click(opener);
+    await waitFor(() => expect(shownImage()).toBeInTheDocument());
+    // A click on the image keeps it open; one on the dark part around it closes it.
+    fireEvent.click(shownImage());
+    expect(viewer()).toBeInTheDocument();
+    fireEvent.click(viewer().querySelector(".viewer-stage")!);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(opener);
+
+    fireEvent.click(opener);
+    await waitFor(() => expect(shownImage()).toBeInTheDocument());
+    fireEvent.click(button("Close"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("zooms with ⌘+, ⌘−, and the buttons, and fits again with ⌘0 or Fit", async () => {
+    await openViewer();
+    expect(scale()).toBe("100%");
+    expect(button("Fit")).toBeDisabled();
+    command("=");
+    expect(scale()).toBe("125%");
+    fireEvent.click(button("Zoom in"));
+    expect(scale()).toBe("156%");
+    command("-");
+    expect(scale()).toBe("125%");
+    fireEvent.click(button("Zoom out"));
+    expect(scale()).toBe("100%");
+    command("+");
+    expect(button("Fit")).toBeEnabled();
+    command("0");
+    expect(scale()).toBe("100%");
+    command("=");
+    fireEvent.click(button("Fit"));
+    expect(scale()).toBe("100%");
+  });
+
+  it("moves a zoomed image by dragging or with the arrows, no further than its edges, and switches fit and its own size on a double-click", async () => {
+    await openViewer();
+    const stage = lay();
+    const transform = () => shownImage().style.transform;
+    command("0");
+    expect(scale()).toBe("50%");
+    // At fit the image can't move.
+    dom.pointerDown(shownImage(), { button: 0, clientX: 400, clientY: 300 });
+    dom.pointerMove(stage, { clientX: 300, clientY: 250 });
+    dom.pointerUp(stage);
+    flush();
+    expect(transform()).toBe("translate(-50%, -50%) translate(0px, 0px) scale(0.5)");
+
+    dom.dblClick(shownImage(), { clientX: 400, clientY: 300 });
+    flush();
+    expect(scale()).toBe("100%");
+    dom.pointerDown(shownImage(), { button: 0, clientX: 400, clientY: 300 });
+    dom.pointerMove(stage, { clientX: 300, clientY: 250 });
+    dom.pointerUp(stage);
+    flush();
+    expect(transform()).toBe("translate(-50%, -50%) translate(-100px, -50px) scale(1)");
+    // A drag past the image's edge stops where its edge meets the stage's: 400 px across, 150 down.
+    dom.pointerDown(shownImage(), { button: 0, clientX: 400, clientY: 300 });
+    dom.pointerMove(stage, { clientX: -2000, clientY: -2000 });
+    dom.pointerUp(stage);
+    flush();
+    expect(transform()).toBe("translate(-50%, -50%) translate(-400px, -150px) scale(1)");
+    // A click that ends a drag closes nothing.
+    fireEvent.click(stage);
+    expect(viewer()).toBeInTheDocument();
+    // ← moves the image a tenth of the stage to the right, toward its left edge.
+    key("ArrowLeft");
+    expect(transform()).toBe("translate(-50%, -50%) translate(-320px, -150px) scale(1)");
+
+    dom.dblClick(shownImage(), { clientX: 400, clientY: 300 });
+    flush();
+    expect(transform()).toBe("translate(-50%, -50%) translate(0px, 0px) scale(0.5)");
+  });
+
+  it("shows the description's other saved images with j and k, in its order, stopping at either end", async () => {
+    await openViewer();
+    key("k");
+    await waitFor(() => expect(shownImage()).toHaveAttribute("src", fakeImage(0)));
+    expect(viewer()).toHaveAccessibleName("CI");
+    expect(viewer()).toHaveTextContent("CI · 1 of 2");
+    // An SVG, which Prompting Time does not open in Preview.
+    expect(within(viewer()).queryByRole("button", { name: "Open in Preview" })).toBeNull();
+    key("k");
+    expect(viewer()).toHaveTextContent("1 of 2");
+    key("j");
+    await waitFor(() => expect(shownImage()).toHaveAttribute("src", fakeImage(1)));
+    expect(viewer()).toHaveTextContent("Upload retries · 2 of 2");
+    key("j");
+    expect(viewer()).toHaveTextContent("2 of 2");
+  });
+
+  it("asks Prompting Time to open the saved file in Preview, and opens the PR on GitHub", async () => {
+    const { host } = await openViewer();
+    fireEvent.click(button("Open in Preview"));
+    await waitFor(() => expect(host.openedFiles).toEqual([`${FAKE_STATE}/runs/${RETRY_RUN}/description/2.png`]));
+    await waitFor(() => expect(viewer().querySelector(".feedback, .w-feedback")).toBeNull());
+    fireEvent.click(button("Open on GitHub"));
+    await waitFor(() => expect(host.opened).toEqual(["https://github.com/example-org/widgets/pull/131"]));
+  });
+
+  it("says so when Prompting Time doesn't answer Open in Preview, as one from before open_file", async () => {
+    await openViewer({ openFile: "unanswered" });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    fireEvent.click(button("Open in Preview"));
+    expect(viewer()).toHaveTextContent("Opening it in Preview…");
+    await vi.advanceTimersByTimeAsync(OPEN_FILE_WAIT_MS);
+    flush();
+    expect(viewer()).toHaveTextContent("Prompting Time didn't answer. It may be older than Whooper's page");
+  });
+
+  it("keeps Tab among its buttons", async () => {
+    await openViewer();
+    const controls = within(viewer()).getAllByRole("button");
+    controls.at(-1)!.focus();
+    fireEvent.keyDown(controls.at(-1)!, { key: "Tab" });
+    expect(document.activeElement).toBe(controls[0]);
+    fireEvent.keyDown(controls[0], { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(controls.at(-1));
   });
 });

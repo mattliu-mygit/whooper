@@ -323,6 +323,11 @@ fn details_saves_the_description_github_drew_with_each_image_downloaded_for_the_
         image["data_url"],
         "data:image/png;base64,UE5HOmh0dHBzOi8vcHJpdmF0ZS11c2VyLWltYWdlcy5naXRodWJ1c2VyY29udGVudC5jb20vMS8yLXNob3QucG5nP2p3dD1zaWduZWQmeD0x"
     );
+    assert_eq!(
+        image["path"],
+        d.run.join("description/1.png").to_str().unwrap(),
+        "the saved file, which the page asks Prompting Time to open in Preview"
+    );
     let badge: Value = serde_json::from_str(&d.w.ok(&["show", RUN_ID, "--image", "1"])).unwrap();
     assert_eq!(badge["data_url"], "data:image/svg+xml;base64,PHN2Zy8+");
     for missing in ["2", "5", "99"] {

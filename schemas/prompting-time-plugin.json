@@ -63,6 +63,16 @@
             "pattern": "^https://[a-z0-9-]+(\\.[a-z0-9-]+)*(:[1-9][0-9]{0,4})?$",
             "not": { "pattern": ":443$" }
           }
+        },
+        "open_files": {
+          "description": "Folders inside the plugin's state folder, such as runs, whose images and PDFs the page may ask Prompting Time to open in the Mac's default app with open_file. Prompting Time resolves symlinks and opens only a regular image or PDF file inside one of these, and no file when the key is absent.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[^/]+(/[^/]+)*$",
+            "not": { "pattern": "(^|/)\\.\\.?(/|$)" }
+          }
         }
       }
     },

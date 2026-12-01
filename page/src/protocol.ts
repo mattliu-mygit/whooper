@@ -17,6 +17,13 @@
 //                              no link itself. Prompting Time opens only an https URL whose origin
 //                              prompting-time-plugin.json lists in page.open_urls (https://github.com)
 //                              and answers with result (json null) or error, with the id as reply_to.
+//   open_file {id, path}       Opens the file at the absolute path in the Mac's default app for it, such
+//                              as Preview, for Open in Preview on an image of a PR's description.
+//                              Prompting Time opens only an image or PDF inside a folder of Whooper's
+//                              state folder that prompting-time-plugin.json lists in page.open_files
+//                              (runs), and answers as for open_url. A Prompting Time from before
+//                              open_file drops it unanswered, so the page stops waiting after
+//                              OPEN_FILE_WAIT_MS.
 // Host -> page:
 //   result {reply_to, json}    What the action printed: JSON when it printed JSON, else the text.
 //   error {reply_to?, message, stage?, exit_code?, stderr?}
@@ -437,6 +444,13 @@ export interface Shown {
  * didn't, such as "GitHub answered HTTP 404". */
 export type DescriptionImage = { type: string } | { error: string };
 
+/** whooper show <run-id> --image <n>: the saved image as a data URL, and the saved file's absolute
+ * path, which an older Whooper leaves out. */
+export interface SavedImage {
+  data_url: string;
+  path?: string;
+}
+
 /** One CI check on a PR's head commit: a check run, such as a GitHub Actions job, or a commit status. */
 export interface PrCheck {
   name: string | null;
@@ -823,7 +837,8 @@ export type DraftChange =
 export type PageMessage =
   | { version: typeof PROTOCOL_VERSION; type: "ready" }
   | { version: typeof PROTOCOL_VERSION; type: "call"; id: number; action: string; args: string[] }
-  | { version: typeof PROTOCOL_VERSION; type: "open_url"; id: number; url: string };
+  | { version: typeof PROTOCOL_VERSION; type: "open_url"; id: number; url: string }
+  | { version: typeof PROTOCOL_VERSION; type: "open_file"; id: number; path: string };
 
 /** How far a failed call got, and when Whooper's command refused, its exit code and stderr. */
 export type ActionFailure = { stage?: "cancelled" | "preview" | "run"; exit_code?: number | null; stderr?: string };
@@ -917,6 +932,8 @@ export function readPageMessage(data: unknown): PageMessage | null {
   if (data.type === "ready") return hasKeys(data, ["version", "type"]) ? (data as PageMessage) : null;
   if (data.type === "open_url")
     return hasKeys(data, ["version", "type", "id", "url"]) && Number.isSafeInteger(data.id) && typeof data.url === "string" ? (data as PageMessage) : null;
+  if (data.type === "open_file")
+    return hasKeys(data, ["version", "type", "id", "path"]) && Number.isSafeInteger(data.id) && typeof data.path === "string" ? (data as PageMessage) : null;
   if (data.type !== "call" || !hasKeys(data, ["version", "type", "id", "action", "args"])) return null;
   const fits =
     Number.isSafeInteger(data.id) &&

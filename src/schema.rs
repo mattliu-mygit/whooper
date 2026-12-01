@@ -394,6 +394,16 @@ mod tests {
                 json!({"entry": "page/dist/index.html", "protocol": 2, "open_urls": ["https://github.com/example-org"]}),
             ),
             (
+                "a page that may open files outside its state folder",
+                "page",
+                json!({"entry": "page/dist/index.html", "protocol": 2, "open_files": ["../monopole"]}),
+            ),
+            (
+                "a page that may open files by an absolute path",
+                "page",
+                json!({"entry": "page/dist/index.html", "protocol": 2, "open_files": ["/Users"]}),
+            ),
+            (
                 "a status format Prompting Time does not read",
                 "status",
                 format_1,
