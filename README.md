@@ -1044,15 +1044,17 @@ statements the highest count any test package gave it, since `go test` writes a 
 package that covers it. A line counts when such a block covers it, and blank and comment lines, test
 files, generated files, files in `testdata`, and files the build on this Mac leaves out, such as files
 for Windows, do not. A test that fails still measures, but nothing is measured, and `reason` says why,
-without the `go` command, when the head does not build, when the step passes 10 minutes, and when a test
+without the `go` command, when the head does not build, when the step passes 3 minutes, and when a test
 binary ends without recording what it ran, as one does when a test panics, since the lines only its tests
 ran would read as not run. When the diff adds lines to JavaScript or TypeScript code, the same step,
-within the same 10 minutes, runs the tests of each package such a file is in, the folder of the nearest
+within the same 3 minutes, runs the tests related to the changed files of each package such a file is in, the folder of the nearest
 `package.json`, once: when its `package.json` names Vitest or Jest, in its test script first and then in
 its dependencies, and the setup script installed its dependencies, so that `node_modules/.bin` there or in
-a folder above it holds the runner. It runs that runner from the package's folder with coverage of the
-package's changed files as an LCov report (Vitest: `vitest run --coverage --coverage.reporter=lcov
---coverage.include=<file>`; Jest: `jest --coverage --coverageReporters=lcov --collectCoverageFrom=<file>`),
+a folder above it holds the runner. It runs that runner from the package's folder on the tests that import the package's changed files,
+directly or through other files, with coverage of those files as an LCov report (Vitest: `vitest related
+<file> --run --coverage --coverage.reporter=lcov --coverage.include=<file>`; Jest: `jest --coverage
+--coverageReporters=lcov --collectCoverageFrom=<file> --findRelatedTests <file> --passWithNoTests`), so a
+test that runs a changed line without importing its file does not count, as `limits` says,
 which also covers a changed file no test loads, with `CI=true`, which keeps both from asking questions or
 writing new snapshots, and `npm_config_offline=true`, so nothing installs. A changed line counts when the
 report lists it for its file, as run when its count is above 0; Vitest and Jest list a statement on the
