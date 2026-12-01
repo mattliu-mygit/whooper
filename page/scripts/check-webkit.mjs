@@ -5,7 +5,8 @@
 // it once reloaded, and that in a narrow window a long line scrolled right stays scrolled once the
 // scroll ends and after the page reads the review again, as it does when Prompting Time says files
 // changed, and that typing in a draft comment's editor keeps its text and caret while running reviews
-// change their files and a terminal adds comments to the same file. Run `npx playwright install webkit`
+// change their files and a terminal adds comments to the same file, and that the walkthrough's What
+// Whooper checked and didn't opens and folds from the keyboard. Run `npx playwright install webkit`
 // once, then `npm run check:webkit`.
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { createServer } from "node:http";
@@ -189,6 +190,17 @@ async function main() {
     if (!(await walk.pageFrame().evaluate(() => window.drawnLines.every((line) => line.isConnected))))
       throw new Error("The walkthrough drew its code anew when the page read the review again, which scrolls a long line back to its start.");
     console.log("ok: the walkthrough keeps its code as drawn when the page reads the review again");
+
+    // What Whooper checked and didn't starts folded, taking no room, and Enter and Space on its title open and fold it.
+    const fold = walk.frame.getByRole("button", { name: /^What Whooper checked and didn't/ });
+    const listHeight = () => fold.evaluate((button) => document.getElementById(button.getAttribute("aria-controls")).getBoundingClientRect().height);
+    if ((await fold.getAttribute("aria-expanded")) !== "false" || (await listHeight()) !== 0) throw new Error("What Whooper checked and didn't did not start folded.");
+    await fold.focus();
+    await fold.press("Enter");
+    if ((await fold.getAttribute("aria-expanded")) !== "true" || !((await listHeight()) > 0)) throw new Error("Enter on What Whooper checked and didn't did not open it.");
+    await fold.press(" ");
+    if ((await fold.getAttribute("aria-expanded")) !== "false" || (await listHeight()) !== 0) throw new Error("Space on What Whooper checked and didn't did not fold it.");
+    console.log("ok: What Whooper checked and didn't starts folded, and Enter and Space open and fold it");
 
     // Typing in a draft comment's editor while running reviews rewrite their logs, which the page
     // reads nothing again for, and a terminal adds comments on the same file, which draws it again

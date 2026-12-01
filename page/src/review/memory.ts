@@ -18,7 +18,8 @@ export type ReviewMemory = ReturnType<typeof createReviewMemory>;
  * What the page remembers about the user's reviews while Prompting Time keeps it loaded: the version
  * of each pull request's review they last opened, the versions whose "Changes since you last looked"
  * notice they hid, and, per run, the walkthrough's layers they marked read and whether its decision
- * bar opened; and whether the walkthrough's navigator is folded.
+ * bar opened; whether the walkthrough's navigator is folded; and whether "What Whooper checked and
+ * didn't" is open, folded until the user opens it.
  *
  * Only in memory, so a reload, such as when Prompting Time restarts, forgets it all. Prompting Time
  * sandboxes the page to scripts only, which gives it an opaque origin, and an opaque origin has no
@@ -29,6 +30,7 @@ export function createReviewMemory() {
   const lastOpened = new Map<string, LastLook>();
   const hidden = new Map<string, string>();
   const [navCollapsed, setNavCollapsed] = createSignal(false);
+  const [checksOpen, setChecksOpen] = createSignal(false);
   return {
     /** Remembers that the user opened this version of the review now, and returns what they opened before, or null. */
     rememberLook(review: Reviewed, now = new Date()): LastLook | null {
@@ -49,5 +51,7 @@ export function createReviewMemory() {
     decided: new Set<string>(),
     navCollapsed,
     setNavCollapsed,
+    checksOpen,
+    setChecksOpen,
   };
 }
