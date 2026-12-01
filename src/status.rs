@@ -1866,6 +1866,23 @@ fn co_change_at(
     value
 }
 
+/// The asks of one review run, as whooper show lists them, for the page to read many times a second
+/// while an ask's answer streams in, without the rest of the review, which takes a second to read.
+pub fn show_asks(state: &Path, run_id: &str) -> Result<Value> {
+    let run = state.join("runs").join(run_id);
+    if parse_run_id(run_id).is_none() || !run.is_dir() {
+        fail!(
+            "whooper-show: no run {run_id} in {}",
+            state.join("runs").display()
+        )
+    }
+    let asks: Vec<Value> = crate::ask::ask_files(&run)
+        .iter()
+        .filter_map(|p| crate::ask::read_ask(p))
+        .collect();
+    Ok(json!({"run_id": run_id, "asks": asks}))
+}
+
 pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
     let run = state.join("runs").join(run_id);
     let Some((started, pr)) = parse_run_id(run_id).filter(|_| run.is_dir()) else {

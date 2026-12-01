@@ -1517,14 +1517,16 @@ fn show_refuses_an_unknown_run() {
         "../whooper".into(),
         format!("../runs/{id}"),
     ] {
-        assert_eq!(
-            text(&r.command(&["show", &bad])),
-            (
-                Some(1),
-                String::new(),
-                format!("whooper-show: no run {bad} in {}\n", runs.display())
-            )
-        );
+        for args in [vec!["show", &bad], vec!["show", &bad, "--asks"]] {
+            assert_eq!(
+                text(&r.command(&args)),
+                (
+                    Some(1),
+                    String::new(),
+                    format!("whooper-show: no run {bad} in {}\n", runs.display())
+                )
+            );
+        }
     }
     for args in [vec![], vec![id.as_str(), id.as_str()]] {
         let mut all = vec!["show"];
@@ -1534,7 +1536,7 @@ fn show_refuses_an_unknown_run() {
             (
                 Some(1),
                 String::new(),
-                "usage: whooper show <run-id>\n".into()
+                "usage: whooper show <run-id> [--asks]\n".into()
             )
         );
     }

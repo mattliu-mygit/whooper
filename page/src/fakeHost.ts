@@ -695,7 +695,8 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       if (!old) throw new Error(`whooper-ask: no saved ask ${retry} in the run's asks to retry`);
       if (old.status === "asking") throw new Error(`whooper-ask: ask ${retry} is still being answered, in process 4242`);
       if (old.status !== "interrupted" && old.status !== "failed") throw new Error(`whooper-ask: ask ${retry} has its answer; ask a follow-up instead`);
-      asking = { ...old, status: "asking", answer: null, error: null, started_at: new Date().toISOString() };
+      const { partial: _, ...again } = old;
+      asking = { ...again, status: "asking", answer: null, error: null, started_at: new Date().toISOString() };
       saveAsk(runId, asking);
     } else {
       const thread = flag("--thread");
@@ -717,12 +718,15 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     }
     await options.wait?.("ask", args);
     const failed = options.askFails?.(asking.question, rest);
+    // An answer that streamed in partway stays with the failed ask.
+    asking = asksOf(runId).find((a) => a.id === asking.id) ?? asking;
     if (failed) {
       saveAsk(runId, { ...asking, status: "failed", error: failed });
       throw new Error(`whooper-ask: ${failed}`);
     }
     const answer = options.answer?.(asking.question, rest) ?? fakeAnswer(asking.question);
-    const done: Ask = { ...asking, status: "answered", answer };
+    const { partial: _, ...answered } = asking;
+    const done: Ask = { ...answered, status: "answered", answer };
     saveAsk(runId, done);
     return structuredClone(done);
   }
@@ -750,7 +754,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       case "reviews":
         return reviewList(args);
       case "show-review":
-        return show(runId);
+        return rest[0] === "--asks" ? { run_id: runId, asks: show(runId).asks } : show(runId);
       case "draft":
         return draft(runId, ...rest);
       case "submit": {
@@ -835,6 +839,12 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     refusals,
     limited,
     opened,
+    /** Writes the answer so far of ask `id` of run `runId`, as whooper ask rewrites
+     * asks/<id>.partial.md while Claude writes the answer, and says that file changed. */
+    streamAsk(runId: string, id: number, partial: string) {
+      asks.set(runId, asksOf(runId).map((a) => (a.id === id ? { ...a, partial } : a)));
+      changed([`runs/${runId}/asks/${id}.partial.md`]);
+    },
     /** The calls of action the page made, each with its arguments. */
     calls: (action: string) => received.flatMap((m) => (m.type === "call" && m.action === action ? [m.args] : [])),
     /** Takes one message from the page. One that does not fit the protocol is dropped, as Prompting Time drops it. */

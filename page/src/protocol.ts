@@ -44,6 +44,9 @@
 //   reviews [--since <time>]   bin/whooper reviews: every review since the start of the span the
 //                              lists show, and each older one that still waits on you, for the tabs
 //   show-review <run-id>       bin/whooper-show --json <run-id>: the review the page shows
+//   show-review <run-id> --asks
+//                              bin/whooper-show --asks: only the review's asks, for an answer
+//                              that streams in
 //   draft <run-id> [<op> [<finding>] [<text>]], draft <run-id> add <path> <side> <line> <text>
 //   [--from-ask <ask-id>], draft <run-id> remove <id>
 //                              bin/whooper-draft: changes the drafts and prints them; add puts a
@@ -411,6 +414,10 @@ export interface Ask {
   status?: AskStatus;
   /** The answer, once there is one. */
   answer?: string | null;
+  /** The answer so far, asks/<id>.partial.md, while the agent writes it or after it was interrupted or
+   * failed partway; absent once answered, and for an agent that writes its answer only at the end
+   * (Devin). */
+  partial?: string;
   /** Why it failed. */
   error?: string | null;
   /** When it started, in UTC; a retry starts it again. */

@@ -1,7 +1,8 @@
 import { createRoot, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CallError, type PageMessage } from "./protocol";
-import { createPageStore, HOLD_MS, UNREAD } from "./store";
+import { createPageStore, HOLD_MS, keepStreamed, PARTIAL, UNREAD } from "./store";
+import type { Ask } from "./protocol";
 
 /** A store wired to a host the test answers by hand. */
 function storeWithHost() {
@@ -265,5 +266,27 @@ describe("the page store", () => {
     ];
     expect(left.filter((file) => !UNREAD.test(file))).toEqual([]);
     expect(read.filter((file) => UNREAD.test(file))).toEqual([]);
+  });
+
+  it("names an ask's answer so far, and the temporary file whooper ask writes it to, by run", () => {
+    const run = "runs/20310727T010246Z-12";
+    expect(PARTIAL.exec(`${run}/asks/2.partial.md`)?.[1]).toBe("20310727T010246Z-12");
+    expect(PARTIAL.exec(`${run}/asks/.2.partial.md.Ab3dEf`)?.[1]).toBe("20310727T010246Z-12");
+    for (const other of [`${run}/asks/2.json`, `${run}/asks/2.prompt.md`, `${run}/partial.md`, `${run}/asks/x.partial.md`]) expect(PARTIAL.test(other)).toBe(false);
+    expect(UNREAD.test(`${run}/asks/2.partial.md`)).toBe(false);
+  });
+
+  it("keeps the longer answer so far of the same attempt when a slower read brings less of it", () => {
+    const ask = (partial: string | undefined, more: Partial<Ask> = {}): Ask => ({ id: 1, thread: 1, question: "Q?", finding: null, status: "asking", started_at: "2031-07-27T10:00:00Z", partial, ...more });
+    const before = [ask("They hide a")];
+    expect(keepStreamed(before, [ask("They hide")])[0].partial).toBe("They hide a");
+    expect(keepStreamed(before, [ask(undefined)])[0].partial).toBe("They hide a");
+    // More of it, a new message's text, a retry, and an answer each show as read.
+    expect(keepStreamed(before, [ask("They hide a change")])[0].partial).toBe("They hide a change");
+    expect(keepStreamed(before, [ask("Let me read")])[0].partial).toBe("Let me read");
+    expect(keepStreamed(before, [ask("They", { started_at: "2031-07-27T10:05:00Z" })])[0].partial).toBe("They");
+    const done = ask(undefined, { status: "answered", answer: "They hide a change." });
+    expect(keepStreamed(before, [done])).toEqual([done]);
+    expect(keepStreamed(undefined, [done])).toEqual([done]);
   });
 });

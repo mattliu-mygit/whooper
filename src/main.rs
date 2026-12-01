@@ -50,8 +50,12 @@ struct Cli {
 enum Command {
     /// Prints Whooper's status as JSON.
     Status,
-    /// Prints one review run as JSON.
-    Show { run_id: String },
+    /// Prints one review run as JSON, or with --asks only its asks.
+    Show {
+        run_id: String,
+        #[arg(long)]
+        asks: bool,
+    },
     /// Prints a review's drafts, or changes them: include, leave-out, text, add, remove, approve, comment, message.
     Draft {
         #[arg(allow_hyphen_values = true, num_args = 0..)]
@@ -288,8 +292,14 @@ fn run(cli: Cli) -> Result<()> {
             let state = config::state_dir();
             match command {
                 Command::Status => println!("{}", fsx::pretty(&status::read_status(&state)?)),
-                Command::Show { run_id } => {
+                Command::Show {
+                    run_id,
+                    asks: false,
+                } => {
                     println!("{}", fsx::pretty(&status::show_review(&state, &run_id)?))
+                }
+                Command::Show { run_id, asks: true } => {
+                    println!("{}", fsx::pretty(&status::show_asks(&state, &run_id)?))
                 }
                 Command::Draft { args } => submit::draft(&state, &args)?,
                 Command::Submit {
@@ -368,7 +378,7 @@ fn run(cli: Cli) -> Result<()> {
 fn usage(command: &str) -> Option<&'static str> {
     Some(match command {
         "status" => "usage: whooper status",
-        "show" => "usage: whooper show <run-id>",
+        "show" => "usage: whooper show <run-id> [--asks]",
         "draft" => submit::DRAFT_USAGE,
         "submit" => {
             "whooper-submit: usage: whooper submit <run-id> [--print] [--allow-mentions] [--approve-anyway] [--expect <fingerprint>]"

@@ -5,7 +5,7 @@ import { SLOW_MS } from "../feedback";
 import { NAME_RUN } from "../fixtures";
 import type { Ask } from "../protocol";
 import { ASK_WIDTH, askWidth } from "./askWidth";
-import { enabled, fireEvent, openReview, press, SLOW, walkthrough } from "../test/review";
+import { enabled, fireEvent, follows, openReview, press, SLOW, walkthrough } from "../test/review";
 
 const RUN = NAME_RUN;
 const WHAT = "What this PR does";
@@ -379,6 +379,62 @@ describe("an ask the user leaves", () => {
     await within(panel()!).findByText("Answer to Who calls ValidateName?");
     expect(within(panel()!).queryByRole("status")).toBeNull();
     expect(host.calls("ask")).toEqual([[RUN, "Who calls ValidateName?", "--json"]]);
+  }, 30_000);
+
+  it("shows the answer as it streams in, reading only the review's asks for it, then the answer in its place", async () => {
+    const asked = gate();
+    const host = openReview(RUN, {}, { wait: (action) => (action === "ask" ? asked.promise : undefined), answer: () => "They hide **a** change from the reader." });
+    await walkthrough();
+    fireEvent.click(rail());
+    typeQuestion("Why is it bad?");
+    sendQuestion();
+    await waitFor(() => expect(askBox()).toHaveAttribute("placeholder", "Ask a follow-up"));
+    const reads = (asksOnly: boolean) => host.calls("show-review").filter((args) => (args[1] === "--asks") === asksOnly).length;
+    const [reviews, lists] = [reads(false), host.calls("status").length + host.calls("reviews").length];
+
+    host.streamAsk(RUN, 1, "They hide");
+    const partial = await waitFor(() => {
+      const text = panel()!.querySelector(".ask-partial");
+      expect(text).toHaveTextContent("They hide");
+      return text!;
+    });
+    // It still says it asks, with the answer so far above.
+    expect(within(panel()!).getByRole("status")).toHaveTextContent(/^Asking…/);
+    expect(follows(partial, within(panel()!).getByRole("status"))).toBe(true);
+    host.streamAsk(RUN, 1, "They hide **a** change");
+    await waitFor(() => expect(partial).toHaveTextContent("They hide a change"));
+    expect(partial.querySelector("strong")).toHaveTextContent("a");
+    // The answer grows in the element it started in, and only the asks were read again, not the
+    // whole review or the lists.
+    expect(panel()!.querySelector(".ask-partial")).toBe(partial);
+    expect(reads(true)).toBeGreaterThanOrEqual(2);
+    expect([reads(false), host.calls("status").length + host.calls("reviews").length]).toEqual([reviews, lists]);
+
+    asked.open();
+    await within(panel()!).findByText(/from the reader\./);
+    expect(panel()!.querySelector(".ask-partial")).toBeNull();
+    expect(within(panel()!).queryByRole("status")).toBeNull();
+  }, 30_000);
+
+  it("shows the answer so far of a question still being answered when the review opens, and goes on streaming it", async () => {
+    const asking: Ask = { id: 2, thread: 1, question: "And from the API?", finding: null, status: "asking", started_at: new Date().toISOString(), partial: "The handler" };
+    const host = openReview(RUN, { asks: [answered, asking] });
+    await walkthrough();
+    await waitFor(() => expect(panel()).toBeInTheDocument());
+    expect(panel()!.querySelector(".ask-partial")).toHaveTextContent("The handler");
+    expect(within(panel()!).getByRole("status")).toHaveTextContent(/^Asking…/);
+    host.streamAsk(RUN, 2, "The handler calls it");
+    await waitFor(() => expect(panel()!.querySelector(".ask-partial")).toHaveTextContent("The handler calls it"));
+  }, 30_000);
+
+  it("keeps the answer so far of an interrupted question over Interrupted and Retry", async () => {
+    const interrupted: Ask = { id: 2, thread: 1, question: "And from the API?", finding: null, status: "interrupted", started_at: "2031-07-27T10:00:00Z", partial: "The handler calls it" };
+    openReview(RUN, { asks: [answered, interrupted] });
+    await walkthrough();
+    await waitFor(() => expect(within(panel()!).getByRole("alert")).toHaveTextContent("Interrupted: the answer didn't finish."));
+    expect(panel()!.querySelector(".ask-partial")).toHaveTextContent("The handler calls it");
+    expect(follows(panel()!.querySelector(".ask-partial")!, within(panel()!).getByRole("alert"))).toBe(true);
+    expect(within(panel()!).getByRole("button", { name: "Retry" })).toBeInTheDocument();
   }, 30_000);
 
   it("says an interrupted question's answer didn't finish, in red, with Retry, which asks it again in place", async () => {
