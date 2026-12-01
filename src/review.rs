@@ -264,6 +264,7 @@ pub fn conversation(pr: &Value, as_of: Option<&str>) -> std::result::Result<Valu
             }
             comments.push(json!({
                 "id": c["databaseId"],
+                "url": c["url"],
                 "reply_to": if c["replyTo"].is_null() { Value::Null } else { c["replyTo"]["databaseId"].clone() },
                 "author": author_login(&c["author"]),
                 "created_at": c["createdAt"],
@@ -276,6 +277,7 @@ pub fn conversation(pr: &Value, as_of: Option<&str>) -> std::result::Result<Valu
             }));
         }
         reviews.push(json!({
+            "id": r["databaseId"],
             "author": author_login(&r["author"]),
             "state": r["state"],
             "submitted_at": r["submittedAt"],
@@ -770,6 +772,22 @@ impl Review {
         let worktrees = slot.record();
         checkouts::put(&core, &head, &head_sha)?;
         checkouts::put(&core, &base, &merge_base)?;
+        // A follow-up's change since the head the user commented on, while the clone is this review's.
+        let follow_up = self
+            .item
+            .get("follow_up")
+            .and_then(|f| f["head_sha"].as_str())
+            .filter(|_| str_of(&self.item, "kind") == Some(crate::follow_up::KIND))
+            .map(|posted| {
+                crate::follow_up::incremental_diff(
+                    &core,
+                    &run,
+                    posted,
+                    &head_sha,
+                    &format!("refs/whooper/{}/base", self.run_id),
+                    &merge_base,
+                )
+            });
         drop(clone_lock);
         let patch =
             checked(
@@ -871,6 +889,19 @@ impl Review {
             );
         }
         let stack_fetched = fetch_stack(&core, &run, pr.as_i64().unwrap_or_default())?;
+        // The comments a follow-up checks, with their threads' replies from github.json.
+        let follow_up = match follow_up {
+            Some(since) if crate::follow_up::save(&state, &run, &self.item, &since)? => {
+                prompt::review_follow_up(&self.whooper, &run)?
+            }
+            Some(_) => {
+                eprintln!(
+                    "whooper-review: couldn't read the submit.json of the review this follows up on, so the prompt shows no posted comments"
+                );
+                String::new()
+            }
+            None => String::new(),
+        };
 
         // The setup script gets the run's paths and changed files, may append KEY=value lines for the
         // run's environment to WHOOPER_SETUP_ENV, and prints what the run can use for the prompt.
@@ -950,7 +981,7 @@ impl Review {
             _ => String::new(),
         };
         let text = format!(
-            "{}\n## This run\n\n- Pull request: https://github.com/{repo}/pull/{pr}, base {base_ref}. Why it is {}'s work: {}{forced}\n- Head: {head_sha}, checked out in {}, the working directory.\n- Merge base: {merge_base}, checked out in {}.\n- Run directory: {}. Write log.md and overview.json there.\n- github.json: {github}\n- Repository setup: {setup}{gaps}{stack}{stack_map}\n{}",
+            "{}\n## This run\n\n- Pull request: https://github.com/{repo}/pull/{pr}, base {base_ref}. Why it is {}'s work: {}{forced}\n- Head: {head_sha}, checked out in {}, the working directory.\n- Merge base: {merge_base}, checked out in {}.\n- Run directory: {}. Write log.md and overview.json there.\n- github.json: {github}\n- Repository setup: {setup}{gaps}{stack}{stack_map}\n{}{follow_up}",
             prompt::review(&self.whooper, &repo, &agent_name)?,
             self.whooper.login,
             str_of(&self.item, "reason").unwrap_or(""),
@@ -1178,7 +1209,7 @@ impl Review {
             checkouts::clean(core, &slot.head());
             checkouts::clean(core, &slot.base());
         }
-        for tree in ["head", "base"] {
+        for tree in ["head", "base", crate::follow_up::REF] {
             let _ = git(core)
                 .args([
                     "update-ref",

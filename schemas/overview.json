@@ -156,6 +156,31 @@
           "area": { "type": "string", "minLength": 1, "maxLength": 60, "description": "The part of the system it changes, one of 2 or 3 areas the whole stack uses." }
         }
       }
+    },
+    "follow_up": {
+      "type": "object",
+      "description": "For a follow-up review, whose facts list the comments the user posted, what became of each, for the walkthrough's Your comments.",
+      "required": ["summary", "comments"],
+      "additionalProperties": false,
+      "properties": {
+        "summary": { "type": "string", "minLength": 1, "maxLength": 500, "description": "How the author answered the comments, in one or two short sentences." },
+        "comments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "summary", "status", "evidence"],
+            "additionalProperties": false,
+            "properties": {
+              "id": { "type": "string", "pattern": "^c[1-9][0-9]*$", "description": "The comment's ID in the facts, such as c1." },
+              "summary": { "type": "string", "minLength": 1, "maxLength": 200, "description": "What the comment asked, in at most 12 words." },
+              "status": { "enum": ["fixed", "answered", "open"] },
+              "evidence": { "type": "string", "minLength": 1, "maxLength": 600, "description": "Why: the file and line at the head, or the words of the reply that answer it." },
+              "path": { "type": ["string", "null"], "description": "The file at the head the evidence points at." },
+              "line": { "type": ["integer", "null"], "minimum": 1, "description": "The line at the head the evidence points at." }
+            }
+          }
+        }
+      }
     }
   }
 }

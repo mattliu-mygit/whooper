@@ -686,6 +686,69 @@ fn check_extras(overview: &mut Value, schema: &Value, problems: &mut Vec<Value>)
     }
 }
 
+/// Checks a follow-up's follow_up, as check_overview does a place: all of it goes when the review is no
+/// follow-up, as follow_up, the IDs of the comments it checks, is None, or when its summary does not
+/// fit; and each of its comments that does not fit, names no ID of follow_up, or names one an earlier
+/// comment named.
+fn check_follow_up(
+    overview: &mut Value,
+    schema: &Value,
+    follow_up: Option<&HashSet<String>>,
+    problems: &mut Vec<Value>,
+) {
+    let Some(fields) = overview.as_object_mut() else {
+        return;
+    };
+    let Some(written) = fields.get_mut("follow_up") else {
+        return;
+    };
+    let part_schema = &schema["properties"]["follow_up"];
+    let mut rest = written.clone();
+    if let Some(list) = rest.get_mut("comments").filter(|c| c.is_array()) {
+        *list = json!([]);
+    }
+    let fits = match follow_up {
+        None => Err("the review is no follow-up, so it has no comments to account for".to_string()),
+        Some(_) => crate::schema::check(&rest, part_schema, "follow_up"),
+    };
+    let (Some(ids), Ok(())) = (follow_up, &fits) else {
+        let reason = fits.err().unwrap_or_default();
+        problems.push(problem("left out", "follow-up", "follow_up", None, reason));
+        fields.remove("follow_up");
+        return;
+    };
+    let item_schema = &part_schema["properties"]["comments"]["items"];
+    let mut seen = HashSet::new();
+    let mut i = 0;
+    if let Some(list) = written["comments"].as_array_mut() {
+        list.retain(|comment| {
+            let at = format!("follow_up.comments[{i}]");
+            i += 1;
+            let id = comment["id"].as_str().unwrap_or_default();
+            let fits = crate::schema::check(comment, item_schema, &at).and_then(|()| {
+                if !ids.contains(id) {
+                    Err(format!("the facts list no comment {id}"))
+                } else if !seen.insert(id.to_string()) {
+                    Err(format!("an earlier entry names {id} too"))
+                } else {
+                    Ok(())
+                }
+            });
+            if let Err(reason) = &fits {
+                let title = comment["summary"].as_str();
+                problems.push(problem(
+                    "left out",
+                    "follow-up comment",
+                    &at,
+                    title,
+                    reason.clone(),
+                ));
+            }
+            fits.is_ok()
+        });
+    }
+}
+
 /// Checks the overview a review run wrote against patch, part by part, as prompts/review.md's overview
 /// section and schemas/overview.json set its rules. Whooper leaves out a part that breaks a rule and
 /// keeps the rest, so one bad place costs only that place: a before-and-after row, checked or
@@ -694,12 +757,18 @@ fn check_extras(overview: &mut Value, schema: &Value, problems: &mut Vec<Value>)
 /// the diff's changes; a place's suggested comment that does not fit, is blank, or names a line
 /// outside the place's; a layer that does not fit without its ranges; a layer range that does not fit,
 /// names a file an earlier layer holds, or is outside the diff's changes; a layer left with no range;
-/// an optional part that runs before it lack, such as before and now or a stack label (check_extras).
+/// an optional part that runs before it lack, such as before and now or a stack label (check_extras);
+/// and a follow-up's account of a comment that does not fit or names none of follow_up, the IDs of the
+/// comments a follow-up review checks, or all of it for a review that is no follow-up (check_follow_up).
 /// Lines that reach past their change are trimmed to it: a place keeps those in the first change they
 /// reach, and a layer range splits into one range per change. A file the patch shows lines of that no
 /// layer holds is listed too. Err, which drops the whole overview, only when what remains does not fit
 /// the schema: it is not an object, or a top-level field is missing, unexpected, or of the wrong type.
-pub fn check_overview(mut overview: Value, patch: &str) -> Result<(Value, Vec<Value>), String> {
+pub fn check_overview(
+    mut overview: Value,
+    patch: &str,
+    follow_up: Option<&HashSet<String>>,
+) -> Result<(Value, Vec<Value>), String> {
     let schema = overview_schema()?;
     let items = |key: &str| &schema["properties"][key]["items"];
     let files = diff_files(patch);
@@ -741,6 +810,7 @@ pub fn check_overview(mut overview: Value, patch: &str) -> Result<(Value, Vec<Va
     }
 
     check_extras(&mut overview, &schema, &mut problems);
+    check_follow_up(&mut overview, &schema, follow_up, &mut problems);
 
     if let Some(places) = overview.get_mut("places").and_then(Value::as_array_mut) {
         let most = schema["properties"]["places"]["maxItems"]
@@ -852,7 +922,7 @@ pub fn read_overview(run: &Path, patch: &str) -> Overview {
             _ => return Overview::Missing,
         },
     };
-    match check_overview(written.clone(), patch) {
+    match check_overview(written.clone(), patch, crate::follow_up::ids(run).as_ref()) {
         Ok((overview, problems)) => Overview::Kept { overview, problems },
         Err(reason) => Overview::Dropped { reason, written },
     }
@@ -896,9 +966,9 @@ pub fn check_command(path: &Path) -> crate::fsx::Result<()> {
             folder.display()
         )
     };
-    let checked = written
-        .map_err(|(reason, _)| reason)
-        .and_then(|written| check_overview(written, &patch));
+    let checked = written.map_err(|(reason, _)| reason).and_then(|written| {
+        check_overview(written, &patch, crate::follow_up::ids(folder).as_ref())
+    });
     match checked {
         Ok((_, problems)) if problems.is_empty() => {
             println!("The overview keeps every rule.");
@@ -1091,7 +1161,7 @@ mod tests {
 
     #[test]
     fn an_overview_that_keeps_every_rule_passes() {
-        let kept = |value: Value| check_overview(value.clone(), PATCH) == Ok((value, vec![]));
+        let kept = |value: Value| check_overview(value.clone(), PATCH, None) == Ok((value, vec![]));
         assert!(kept(overview()));
         // The caps on a place's words only catch runaway text, and count characters, not bytes.
         let mut at_caps = overview();
@@ -1375,7 +1445,7 @@ mod tests {
             change(&mut written);
             keep(&mut kept);
             assert_eq!(
-                check_overview(written, PATCH),
+                check_overview(written, PATCH, None),
                 Ok((kept, problems)),
                 "case {n}"
             );
@@ -1406,7 +1476,7 @@ mod tests {
     #[test]
     fn the_optional_parts_keep_their_rules_each_alone() {
         assert_eq!(
-            check_overview(with_extras(), PATCH),
+            check_overview(with_extras(), PATCH, None),
             Ok((with_extras(), vec![]))
         );
         type Change = fn(&mut Value);
@@ -1558,11 +1628,67 @@ mod tests {
             change(&mut written);
             keep(&mut kept);
             assert_eq!(
-                check_overview(written, PATCH),
+                check_overview(written, PATCH, None),
                 Ok((kept, problems)),
                 "case {n}"
             );
         }
+    }
+
+    /// A follow-up's follow_up keeps each comment that fits and names one of the comments it checks
+    /// once; the rest go one by one, and all of it goes for a review that is no follow-up or when its
+    /// summary does not fit.
+    #[test]
+    fn a_follow_ups_comments_are_left_out_one_by_one() {
+        let ids: HashSet<String> = ["c1".to_string(), "c2".to_string()].into();
+        let entry = |id: &str, status: &str| json!({"id": id, "summary": "Why 15", "status": status, "evidence": "`a.txt:21` explains it."});
+        let with = |follow_up: Value| {
+            let mut o = overview();
+            o["follow_up"] = follow_up;
+            o
+        };
+        let written = with(json!({"summary": "Fixed one.", "comments": [
+            entry("c1", "fixed"), entry("c3", "open"), entry("c1", "open"), entry("c2", "unsure"), entry("c2", "answered")]}));
+        let (kept, problems) = check_overview(written, PATCH, Some(&ids)).unwrap();
+        assert_eq!(
+            kept["follow_up"]["comments"],
+            json!([entry("c1", "fixed"), entry("c2", "answered")])
+        );
+        let reasons: Vec<(&str, &str)> = problems
+            .iter()
+            .map(|p| (p["at"].as_str().unwrap(), p["reason"].as_str().unwrap()))
+            .collect();
+        assert_eq!(reasons.len(), 3, "{reasons:?}");
+        assert_eq!(
+            reasons[0],
+            ("follow_up.comments[1]", "the facts list no comment c3")
+        );
+        assert_eq!(
+            reasons[1],
+            ("follow_up.comments[2]", "an earlier entry names c1 too")
+        );
+        assert_eq!(reasons[2].0, "follow_up.comments[3]");
+
+        let whole = json!({"summary": "Fixed one.", "comments": [entry("c1", "fixed")]});
+        let (kept, problems) = check_overview(with(whole.clone()), PATCH, None).unwrap();
+        assert_eq!(kept, overview());
+        assert_eq!(
+            problems,
+            vec![left_out(
+                "follow-up",
+                "follow_up",
+                None,
+                "the review is no follow-up, so it has no comments to account for"
+            )]
+        );
+        let (kept, problems) =
+            check_overview(with(json!({"comments": []})), PATCH, Some(&ids)).unwrap();
+        assert_eq!(kept, overview());
+        assert_eq!(problems[0]["reason"], "follow_up lacks summary");
+        assert_eq!(
+            check_overview(with(whole.clone()), PATCH, Some(&ids)),
+            Ok((with(whole), vec![]))
+        );
     }
 
     #[test]
@@ -1589,7 +1715,7 @@ mod tests {
         for (change, reason) in cases {
             let mut value = overview();
             change(&mut value);
-            assert_eq!(check_overview(value, PATCH), Err(reason.to_string()));
+            assert_eq!(check_overview(value, PATCH, None), Err(reason.to_string()));
         }
     }
 

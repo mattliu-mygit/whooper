@@ -22,6 +22,7 @@ import { PlaceText } from "./PlaceText";
 import { PlacesRewrite } from "./PlacesRewrite";
 import { DescriptionText, FoldSection } from "./Sections";
 import { StackMap, stackEntries } from "./StackMap";
+import { addressedText, YourComments, yourComments } from "./YourComments";
 import { gapsAt, PlaceGaps, TestGapsBlock, type PlaceGapLines } from "./TestGaps";
 import { viewHasData, viewName, type FullViewId, type ReviewViews } from "./views";
 import { provideHidden } from "./find";
@@ -622,9 +623,12 @@ export function Walkthrough(props: Props) {
     const stack = props.store.state.shown?.stack;
     return stack ? stackEntries(stack, overview().stack_labels, review().pr) : [];
   });
+  /** For a follow-up review, the comments the user posted and what became of each. */
+  const comments = createSameMemo(() => yourComments(props.store.state.shown?.follow_up, overview()));
   // The same entries while they read the same, so a new read of the review keeps the navigator's buttons, and the focus on one.
   const parts = createSameMemo(() => [
     { id: "verdict", name: "Verdict" },
+    ...(props.store.state.shown?.follow_up ? [{ id: "your-comments", name: "Your comments" }] : []),
     { id: "description", name: "Description" },
     ...(showRisk() ? [{ id: "risk", name: RISK_TITLE }] : []),
     ...(stackMap().length > 0 ? [{ id: "stack", name: "Stack" }] : []),
@@ -816,6 +820,19 @@ export function Walkthrough(props: Props) {
               <OverviewProblems problems={review().overview_problems} />
               <OverviewProblems problems={review().dropped_problems} />
             </div>
+            <Show when={props.store.state.shown?.follow_up}>
+              <FoldSection
+                part="your-comments"
+                runId={runId}
+                title="Your comments"
+                count={addressedText(comments())}
+                open={sectionOpen("your-comments")}
+                onToggle={(open) => setSectionOpen("your-comments", open)}
+                class="walk-prose"
+              >
+                <YourComments store={props.store} comments={comments()} summary={overview().follow_up?.summary ?? null} />
+              </FoldSection>
+            </Show>
             <FoldSection
               part="description"
               runId={runId}

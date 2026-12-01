@@ -10,22 +10,22 @@ use std::path::PathBuf;
 use crate::common::*;
 use serde_json::{Value, json};
 
-const REPO: &str = "sample-org/plain-repo";
-const RUN_ID: &str = "20310727T010246Z-12";
+pub(crate) const REPO: &str = "sample-org/plain-repo";
+pub(crate) const RUN_ID: &str = "20310727T010246Z-12";
 
 /// 20 lines, "line 1" to "line 20".
-fn lines() -> String {
+pub(crate) fn lines() -> String {
     (1..=20).map(|n| format!("line {n}\n")).collect()
 }
 
-struct Rebases {
-    w: Whooper,
-    origin: PathBuf,
+pub(crate) struct Rebases {
+    pub(crate) w: Whooper,
+    pub(crate) origin: PathBuf,
 }
 
 impl Rebases {
     /// An origin whose main holds a.txt, and the cache's clone of it.
-    fn new() -> Rebases {
+    pub(crate) fn new() -> Rebases {
         let w = Whooper::new();
         let origin = w.root().join("origin");
         fs::create_dir_all(&origin).unwrap();
@@ -62,12 +62,12 @@ esac"#,
         r
     }
 
-    fn git(&self, args: &[&str]) -> String {
+    pub(crate) fn git(&self, args: &[&str]) -> String {
         self.w.git(&self.origin, args)
     }
 
     /// Commits files on branch, creating it from main when it is new, and returns the commit.
-    fn commit(&self, branch: &str, files: &[(&str, &str)], message: &str) -> String {
+    pub(crate) fn commit(&self, branch: &str, files: &[(&str, &str)], message: &str) -> String {
         if self.git(&["branch", "--list", branch]).is_empty() {
             self.git(&["checkout", "--quiet", "-b", branch, "main"]);
         } else {
@@ -84,7 +84,7 @@ esac"#,
     }
 
     /// Rebases branch's commits after upstream onto onto, and returns its new head.
-    fn rebase(&self, branch: &str, onto: &str, upstream: &str) -> String {
+    pub(crate) fn rebase(&self, branch: &str, onto: &str, upstream: &str) -> String {
         self.git(&["rebase", "--quiet", "--onto", onto, upstream, branch]);
         let sha = self.git(&["rev-parse", "HEAD"]);
         self.git(&["checkout", "--quiet", "main"]);
@@ -92,7 +92,7 @@ esac"#,
     }
 
     /// The work item of PR pr at head, based on base_ref.
-    fn item(&self, pr: i64, head: &str, base_ref: &str) -> Value {
+    pub(crate) fn item(&self, pr: i64, head: &str, base_ref: &str) -> Value {
         let mut item = work_item(REPO, pr, head);
         item["base_ref"] = json!(base_ref);
         item
@@ -100,7 +100,14 @@ esac"#,
 
     /// A finished review run of item, against base, the merge base whooper-review would find, with
     /// diff.patch as whooper-review saves it and a question on line of a.txt's head.
-    fn review(&self, run_id: &str, item: &Value, base: &str, path: &str, line: i64) -> PathBuf {
+    pub(crate) fn review(
+        &self,
+        run_id: &str,
+        item: &Value,
+        base: &str,
+        path: &str,
+        line: i64,
+    ) -> PathBuf {
         let run = self.w.state.join("runs").join(run_id);
         fs::create_dir_all(&run).unwrap();
         let head = item["head_sha"].as_str().unwrap();
@@ -129,7 +136,7 @@ esac"#,
         run
     }
 
-    fn poll(&self, items: &[Value]) {
+    pub(crate) fn poll(&self, items: &[Value]) {
         fs::create_dir_all(self.w.state.join("poll")).unwrap();
         fs::write(
             self.w.state.join("poll/20310727T020000Z.json"),
@@ -139,7 +146,7 @@ esac"#,
     }
 
     /// What select starts, and its error output.
-    fn select(&self) -> (Vec<Value>, String) {
+    pub(crate) fn select(&self) -> (Vec<Value>, String) {
         let out = self.w.run(&["select"]);
         assert!(
             out.status.success(),
@@ -153,7 +160,7 @@ esac"#,
         (items, String::from_utf8_lossy(&out.stderr).into_owned())
     }
 
-    fn record(&self, pr: i64, head: &str) -> Option<Value> {
+    pub(crate) fn record(&self, pr: i64, head: &str) -> Option<Value> {
         let path = self.w.state.join(format!(
             "prs/sample-org-plain-repo-{pr}/{head}.first_review.json"
         ));
@@ -161,7 +168,7 @@ esac"#,
     }
 
     /// The status format 2 item of run_id.
-    fn item_of(&self, run_id: &str) -> Value {
+    pub(crate) fn item_of(&self, run_id: &str) -> Value {
         self.w.status()["items"]
             .as_array()
             .unwrap()
@@ -175,7 +182,7 @@ esac"#,
 /// PR 12 changes line 15 of a.txt and adds a line after it; then main gains 5 lines at the top of a.txt
 /// and a new file, and the PR is rebased onto it: the same change, 5 lines lower. Returns the Rebases,
 /// the review run at the first head, and the head after the rebase.
-fn rebased_pr() -> (Rebases, PathBuf, String) {
+pub(crate) fn rebased_pr() -> (Rebases, PathBuf, String) {
     let r = Rebases::new();
     let changed = lines().replace("line 15\n", "line fifteen\nline 15b\n");
     let first = r.commit("pr-12", &[("a.txt", &changed)], "the PR");

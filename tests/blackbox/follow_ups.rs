@@ -1,0 +1,346 @@
+//! Black-box tests of follow-up reviews: after the user posts a review with comments and the author
+//! pushes commits that change the PR's code, whooper sync puts a follow-up on the recheck list, and the
+//! follow-up's review shows the agent the posted comments, their threads' replies, and what changed
+//! since. The PRs live in a local origin (rebases::Rebases); gh is a fake that answers a sync's read with
+//! graphql.json and a review's conversation read with conversation.json.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use crate::common::*;
+use crate::rebases::{REPO, RUN_ID, Rebases, lines};
+use serde_json::{Value, json};
+
+const LIST: &str = "rechecks/sample-org-plain-repo-12.json";
+
+/// Marks run's review as one the user posted on head, as whooper submit leaves it: as a comment, or
+/// with event APPROVE an approval. GitHub gave the review ID 7.
+fn posted(run: &Path, head: &str, event: &str) {
+    let submit = json!({"status": "posted", "request": {"commit_id": head, "event": event, "body": "",
+        "comments": [{"path": "a.txt", "line": 16, "side": "RIGHT", "body": "AI comment (vetted)\n\n**question:** Why 15?"}]},
+        "response": {"id": 7, "html_url": format!("https://github.com/{REPO}/pull/12#pullrequestreview-7")}});
+    fs::write(run.join("submit.json"), submit.to_string()).unwrap();
+}
+
+/// Has a sync read PR 12 as state, at head, based on main.
+fn on_github(r: &Rebases, state: &str, head: &str) {
+    let reply = json!({"data": {"rateLimit": {"limit": 5000, "remaining": 4900, "resetAt": "2031-07-27T02:00:00Z", "cost": 1},
+        "p0": {"pullRequest": {"state": state, "headRefOid": head, "baseRefName": "main", "headRefName": "pr-12",
+               "isCrossRepository": false, "commits": {"nodes": [{"commit": {"oid": head}}]}}}}});
+    fs::write(r.w.fakes.join("graphql.json"), reply.to_string()).unwrap();
+}
+
+fn sync(r: &Rebases) -> Value {
+    serde_json::from_str(&r.w.ok(&["sync"])).unwrap()
+}
+
+fn listed(r: &Rebases) -> Option<Value> {
+    let path = r.w.state.join(LIST);
+    path.exists().then(|| read_json(&path))
+}
+
+/// PR 12, which changes line 15 of a.txt, reviewed at its first head, which the review returns with
+/// the run; the author then changes the code on the same base, to the head it returns too.
+fn changed_pr() -> (Rebases, PathBuf, String, String) {
+    let r = Rebases::new();
+    let changed = lines().replace("line 15\n", "line fifteen\nline 15b\n");
+    let first = r.commit("pr-12", &[("a.txt", &changed)], "the PR");
+    let run = r.review(RUN_ID, &r.item(12, &first, "main"), "main", "a.txt", 16);
+    let fixed = changed.replace("line 15b\n", "line 15b, explained\n");
+    let second = r.commit("pr-12", &[("a.txt", &fixed)], "answer the review");
+    (r, run, first, second)
+}
+
+#[test]
+fn a_sync_queues_one_follow_up_for_each_new_head_once_the_code_changed_after_a_posted_comment() {
+    let (r, run, first, second) = changed_pr();
+    posted(&run, &first, "COMMENT");
+    on_github(&r, "OPEN", &second);
+    let synced = sync(&r);
+    let entry = &synced["prs"][0];
+    assert_eq!(
+        (
+            &entry["outcome"],
+            &entry["code_change"],
+            &entry["follow_up_queued"]
+        ),
+        (&json!("new_commits"), &json!(true), &json!(true))
+    );
+    assert_eq!(synced["message"], "1 with new commits, 1 follow-up queued");
+    assert_eq!(
+        listed(&r).unwrap(),
+        json!({"kind": "follow_up", "repo": REPO, "pr": 12, "head_sha": second, "base_ref": "main",
+               "source": "follow_up", "slack": null,
+               "reason": "The author pushed code changes after you posted your review's comments, so this run follows up on them.",
+               "follow_up": {"run_id": RUN_ID, "head_sha": first}})
+    );
+
+    // A later sync finds the same head listed and lists nothing again.
+    let again = sync(&r);
+    assert_eq!(again["prs"][0]["follow_up_queued"], Value::Null);
+    assert_eq!(again["message"], "1 with new commits");
+
+    // The next round reviews it, even with no poll item for the PR.
+    r.poll(&[]);
+    let (work, said) = r.select();
+    assert_eq!(work, vec![listed(&r).unwrap()], "{said}");
+
+    // Once a follow-up of that head ran, the head gets none again.
+    let record = r.w.state.join(format!(
+        "prs/sample-org-plain-repo-12/{second}.follow_up.json"
+    ));
+    fs::create_dir_all(record.parent().unwrap()).unwrap();
+    fs::write(&record, r#"{"status": "done", "failures": 0}"#).unwrap();
+    fs::remove_file(r.w.state.join(LIST)).unwrap();
+    sync(&r);
+    assert_eq!(listed(&r), None);
+
+    // A newer head with another change replaces a follow-up that still waits.
+    fs::remove_file(&record).unwrap();
+    sync(&r);
+    let third = r.commit(
+        "pr-12",
+        &[("a.txt", &lines().replace("line 15\n", "line 15c\n"))],
+        "again",
+    );
+    on_github(&r, "OPEN", &third);
+    assert_eq!(sync(&r)["prs"][0]["follow_up_queued"], true);
+    assert_eq!(listed(&r).unwrap()["head_sha"], third);
+    assert_eq!(listed(&r).unwrap()["follow_up"]["head_sha"], first);
+
+    // Removing the review it follows up on takes the follow-up off the list.
+    fs::write(run.join("removed-by-user"), "").unwrap();
+    let (work, said) = r.select();
+    assert!(work.is_empty(), "{said}");
+    assert!(said.contains("removed by the user"), "{said}");
+    assert_eq!(listed(&r), None);
+}
+
+#[test]
+fn no_follow_up_for_a_rebase_an_approval_an_unposted_skipped_or_removed_review_or_a_merged_pr() {
+    // A rebase that changes no code.
+    let (r, run, head) = crate::rebases::rebased_pr();
+    let first = read_json(&run.join("run.json"))["head_sha"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    posted(&run, &first, "COMMENT");
+    on_github(&r, "OPEN", &head);
+    assert_eq!(sync(&r)["prs"][0]["outcome"], "rebased");
+    assert_eq!(listed(&r), None);
+
+    type Setup = fn(&Path, &str);
+    let cases: [(&str, &str, Setup); 5] = [
+        ("an approval", "OPEN", |run, first| {
+            posted(run, first, "APPROVE")
+        }),
+        ("a review not posted", "OPEN", |_, _| {}),
+        ("a review the user skipped", "OPEN", |run, first| {
+            posted(run, first, "COMMENT");
+            fs::write(run.join("skipped-by-user"), "").unwrap();
+        }),
+        ("a review the user removed", "OPEN", |run, first| {
+            posted(run, first, "COMMENT");
+            fs::write(run.join("removed-by-user"), "").unwrap();
+        }),
+        ("a merged PR", "MERGED", |run, first| {
+            posted(run, first, "COMMENT")
+        }),
+    ];
+    for (what, state, setup) in cases {
+        let (r, run, first, second) = changed_pr();
+        setup(&run, &first);
+        on_github(&r, state, &second);
+        let synced = sync(&r);
+        assert_eq!(listed(&r), None, "{what}: {synced}");
+        assert!(
+            !synced["message"].as_str().unwrap().contains("follow-up"),
+            "{what}"
+        );
+    }
+}
+
+/// GitHub's conversation of PR 12: the user's review 7 with its comment on line 16, which alice
+/// answered in a reply of her own, and a comment of another reviewer that is no thread of the user's.
+fn conversation() -> Value {
+    let comment = |id: i64, reply_to: Option<i64>, author: &str, at: &str, body: &str| {
+        json!({"databaseId": id, "url": format!("https://github.com/{REPO}/pull/12#discussion_r{id}"),
+               "replyTo": reply_to.map(|r| json!({"databaseId": r})), "author": {"login": author},
+               "createdAt": at, "lastEditedAt": null, "path": "a.txt", "originalLine": 16,
+               "originalStartLine": null, "originalCommit": {"oid": "c"}, "diffHunk": "@@", "body": body})
+    };
+    let review = |id: i64, author: &str, at: &str, comments: Vec<Value>| {
+        json!({"databaseId": id, "author": {"login": author}, "state": "COMMENTED", "submittedAt": at,
+               "body": "", "commit": {"oid": "c"}, "comments": {"totalCount": comments.len(), "nodes": comments}})
+    };
+    let reviews = vec![
+        review(
+            7,
+            LOGIN,
+            "2031-07-27T01:00:00Z",
+            vec![comment(
+                70,
+                None,
+                LOGIN,
+                "2031-07-27T01:00:00Z",
+                "AI comment (vetted)\n\n**question:** Why 15?",
+            )],
+        ),
+        review(
+            8,
+            "alice",
+            "2031-07-27T03:00:00Z",
+            vec![comment(
+                80,
+                Some(70),
+                "alice",
+                "2031-07-27T03:00:00Z",
+                "15b explains it now.",
+            )],
+        ),
+        review(
+            9,
+            "bob",
+            "2031-07-27T02:00:00Z",
+            vec![comment(
+                90,
+                None,
+                "bob",
+                "2031-07-27T02:00:00Z",
+                "Looks fine.",
+            )],
+        ),
+    ];
+    json!({"data": {"repository": {"pullRequest": {"url": format!("https://github.com/{REPO}/pull/12"), "number": 12,
+        "title": "Rename line 15", "body": "", "author": {"login": "alice"},
+        "userContentEdits": {"totalCount": 0, "nodes": []},
+        "reviews": {"totalCount": reviews.len(), "nodes": reviews},
+        "comments": {"totalCount": 0, "nodes": []}}}}})
+}
+
+#[test]
+fn a_follow_ups_review_shows_the_posted_comments_their_replies_and_only_what_the_author_changed() {
+    let (r, run, first, _) = changed_pr();
+    posted(&run, &first, "COMMENT");
+    // main moves, and the author rebases onto it and changes the code: the follow-up's diff holds the
+    // author's change, not main's new lines.
+    let top: String = (1..=5).map(|n| format!("top {n}\n")).collect();
+    r.commit(
+        "main",
+        &[("a.txt", &format!("{top}{}", lines()))],
+        "main moves",
+    );
+    let main = r.git(&["rev-parse", "main"]);
+    let rebased = r.rebase("pr-12", &main, &format!("{first}~1"));
+    let changed = r.git(&["show", &format!("{rebased}:a.txt")]);
+    let head = r.commit(
+        "pr-12",
+        &[(
+            "a.txt",
+            &format!(
+                "{}\n",
+                changed.replace("line 15b, explained", "line 15b, explained twice")
+            ),
+        )],
+        "answer the review",
+    );
+    r.w.fake_claude("");
+    r.w.fake(
+        "gh",
+        r#"case "$*" in
+  *conversation.graphql*) cat "${0%/*}/conversation.json" ;;
+  *) echo "fake gh: unexpected call: gh $*" >&2; exit 1 ;;
+esac"#,
+    );
+    fs::write(
+        r.w.fakes.join("conversation.json"),
+        conversation().to_string(),
+    )
+    .unwrap();
+    let mut item = r.item(12, &head, "main");
+    item["kind"] = json!("follow_up");
+    item["follow_up"] = json!({"run_id": RUN_ID, "head_sha": first});
+    let item_path = r.w.root().join("item.json");
+    fs::write(&item_path, item.to_string()).unwrap();
+    let out = r.w.run(&["review", item_path.to_str().unwrap()]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let follow = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+
+    let saved = read_json(&follow.join("follow-up.json"));
+    assert_eq!(saved["since"], "replayed");
+    assert_eq!(saved["comments"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        saved["comments"][0]["url"],
+        format!("https://github.com/{REPO}/pull/12#discussion_r70")
+    );
+    let patch = fs::read_to_string(follow.join("follow-up.patch")).unwrap();
+    // Both of the author's commits since: the one changed_pr made and this one.
+    assert!(
+        patch.contains("-line 15b\n+line 15b, explained twice\n"),
+        "{patch}"
+    );
+    assert!(!patch.contains("top 1"), "{patch}");
+
+    let prompt = fs::read_to_string(follow.join("prompt.md")).unwrap();
+    for line in [
+        format!(
+            "Sam reviewed this PR at head `{}` and posted 1 comment on GitHub.",
+            &first[..12]
+        ),
+        format!(
+            "#### c1: `a.txt` line 16 at `{}` ([on GitHub](https://github.com/{REPO}/pull/12#discussion_r70))\n\n> AI comment (vetted)\n>\n> **question:** Why 15?",
+            &first[..12]
+        ),
+        "- @alice, 2031-07-27T03:00:00Z:\n  > 15b explains it now.".into(),
+        format!(
+            "`{}` holds what the author changed in the PR itself",
+            follow.join("follow-up.patch").display()
+        ),
+        "Add `follow_up` to `overview.json`".into(),
+    ] {
+        assert!(prompt.contains(&line), "{line}\n---\n{prompt}");
+    }
+    assert!(!prompt.contains("Looks fine."), "{prompt}");
+    // The fetch of the posted head left no ref in the clone.
+    let clone = r.w.root().join("cache/whooper/repos/sample-org-plain-repo");
+    assert_eq!(r.w.git(&clone, &["for-each-ref", "refs/whooper"]), "");
+
+    // The overview's follow_up: an entry for c1, and one naming no comment, which Whooper leaves out.
+    let run_id = follow.file_name().unwrap().to_str().unwrap().to_string();
+    let overview = json!({"summary": "s", "verdict_reason": "r", "before_after": [], "places": [], "layers": [],
+        "flow": null, "checked": [], "not_checked": [],
+        "follow_up": {"summary": "Explained 15b.", "comments": [
+            {"id": "c1", "summary": "Why 15", "status": "fixed", "evidence": "`a.txt:21` explains it.", "path": "a.txt", "line": 21},
+            {"id": "c2", "summary": "Made up", "status": "open", "evidence": "None."}]}});
+    fs::write(follow.join("overview.json"), overview.to_string()).unwrap();
+    let shown: Value = serde_json::from_str(&r.w.ok(&["show", &run_id])).unwrap();
+    assert_eq!(shown["follow_up"]["comments"][0]["id"], "c1");
+    let kept: Vec<&Value> = shown["overview"]["follow_up"]["comments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| &c["id"])
+        .collect();
+    assert_eq!(kept, [&json!("c1")]);
+    let problems = shown["overview_problems"].as_array().unwrap();
+    assert!(
+        problems
+            .iter()
+            .any(|p| p["at"] == "follow_up.comments[1]"
+                && p["reason"] == "the facts list no comment c2"),
+        "{problems:?}"
+    );
+    // The list's row says it is a follow-up, and how many comments the author addressed. The review
+    // it followed up on, dated 2031, would list as the PR's newest.
+    fs::remove_dir_all(&run).unwrap();
+    let row = r.item_of(&run_id);
+    let detail = row["detail"].as_str().unwrap();
+    assert!(
+        detail.contains(" · follow-up · 1 of 1 addressed · "),
+        "{detail}"
+    );
+}

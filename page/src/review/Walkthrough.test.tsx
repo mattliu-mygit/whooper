@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/dom";
 import { describe, expect, it, vi, type Mock } from "vitest";
-import { NAME_RUN, RETRY_RUN, retryOverviewWithExtras } from "../fixtures";
+import { NAME_RUN, RETRY_RUN, retryOverview, retryOverviewWithExtras } from "../fixtures";
 import type { Finding, FindingsResult } from "../protocol";
 import { enabled, fireEvent, follows, openReview, press, sectionFold, SLOW, viewsButton, walkthrough } from "../test/review";
 
@@ -48,6 +48,61 @@ const TRIMMED = {
   reason: "its lines 82–98 span 2 changes in the diff (60–88 and 92–98), so the walkthrough shows 82–88",
 };
 const OUTSIDE_THE_CHANGE = "Some included comments sit on lines outside this PR's change. Leave them out or make the point in the review's message.";
+
+/** follow-up.json of a follow-up review of the retry PR: the user posted 3 comments, the second with the author's reply. */
+const FOLLOW_UP = {
+  run_id: "20310726T020000Z-131",
+  reviewed_head: "a".repeat(40),
+  head_sha: "b".repeat(40),
+  review_url: "https://github.com/example-org/widgets/pull/131#pullrequestreview-7",
+  message: "",
+  comments: [
+    { id: "c1", url: "https://github.com/example-org/widgets/pull/131#discussion_r70", path: "src/retry.rs", line: 7, body: "AI comment (vetted)\n\n**issue:** The delay overflows past 63 tries.", replies: [] },
+    { id: "c2", url: "https://github.com/example-org/widgets/pull/131#discussion_r71", path: "src/retry.rs", line: 9, body: "**question:** Why 5 tries?", replies: [{ author: "alice", created_at: "2031-07-27T01:00:00Z", body: "The upload SLO allows 5.", url: null }] },
+    { id: "c3", url: null, path: "src/client.rs", line: 3, body: "**nit:** Typo in `sned`.", replies: [] },
+  ],
+};
+
+describe("a follow-up review's walkthrough", () => {
+  it("opens with Your comments under the verdict: how many the author addressed, and each comment's status, evidence, and thread", async () => {
+    const overview = {
+      ...retryOverview(),
+      follow_up: {
+        summary: "Fixed the overflow and answered the question about tries; the typo is still there.",
+        comments: [
+          { id: "c1", summary: "The delay overflows past 63 tries", status: "fixed" as const, evidence: "`delay` now saturates at 30 s.", path: "src/retry.rs", line: 8 },
+          { id: "c2", summary: "Why 5 tries", status: "answered" as const, evidence: "alice: \"The upload SLO allows 5.\"" },
+        ],
+      },
+    };
+    const openUrl = vi.fn();
+    renderReview({ overview, follow_up: FOLLOW_UP }, { openUrl });
+    await walkthrough();
+    const section = document.querySelector<HTMLElement>('[data-part="your-comments"]')!;
+    expect(section).not.toBeNull();
+    expect(follows(document.querySelector('[data-part="verdict"]')!, section)).toBe(true);
+    expect(follows(section, document.querySelector('[data-part="description"]')!)).toBe(true);
+    expect(sectionFold("your-comments")).toHaveTextContent("Your comments 2 of 3 addressed");
+    expect(section).toHaveTextContent("Fixed the overflow and answered the question about tries; the typo is still there.");
+    const items = [...section.querySelectorAll("li")];
+    expect(items.map((item) => item.querySelector(".walk-comment-status")?.textContent)).toEqual(["Fixed", "Answered", "Not checked"]);
+    expect(items[0]).toHaveTextContent("The delay overflows past 63 tries · Thread");
+    expect(items[0]).toHaveTextContent("src/retry.rs:8 · delay now saturates at 30 s.");
+    // A comment the follow-up said nothing of shows its own first line, and one with no link no Thread.
+    expect(items[2]).toHaveTextContent("**nit:** Typo in sned.");
+    expect(within(items[2]).queryByRole("link")).toBeNull();
+    fireEvent.click(within(items[1]).getByRole("link", { name: "Thread" }));
+    await waitFor(() => expect(openUrl).toHaveBeenCalledWith("https://github.com/example-org/widgets/pull/131#discussion_r71"));
+    expect(screen.getByRole("navigation", { name: "Walkthrough" })).toHaveTextContent("Your comments");
+  }, 30_000);
+
+  it("leaves Your comments out of a review that is no follow-up", async () => {
+    renderReview();
+    await walkthrough();
+    expect(document.querySelector('[data-part="your-comments"]')).toBeNull();
+    expect(screen.getByRole("navigation", { name: "Walkthrough" })).not.toHaveTextContent("Your comments");
+  }, 30_000);
+});
 
 describe("a review's walkthrough", () => {
   it("opens on the walkthrough with its navigator, headed by the verdict, and Diff shows the diff under the same top", async () => {

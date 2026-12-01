@@ -441,7 +441,25 @@ export interface Shown {
   /** stack.json, the PR's stack, which the walkthrough's stack map draws; null before Whooper read
    * one, and left out by an older Whooper. */
   stack?: SavedStack | null;
+  /** follow-up.json, for a follow-up review: the comments the user posted that it checks; null for
+   * any other review, and left out by an older Whooper. */
+  follow_up?: FollowUp | null;
 }
+
+/** follow-up.json: the review a follow-up checks, the head the user posted it on, and each comment
+ * the user posted there, by the ID the overview's follow_up names it by, with its link on GitHub and
+ * its thread's replies; the link is null when Whooper couldn't find the posted review on GitHub. */
+export interface FollowUp {
+  run_id: string;
+  reviewed_head: string;
+  head_sha: string;
+  review_url: string | null;
+  message: string;
+  comments: { id: string; url: string | null; path: string; line: number | null; body: string; replies: { author: string; created_at: string; body: string; url: string | null }[] }[];
+}
+
+/** What a follow-up review says became of one comment the user posted. */
+export type FollowUpStatus = "fixed" | "answered" | "open";
 
 /** One image of a PR's description: its type, such as image/png, once Whooper saved it, or why it
  * didn't, such as "GitHub answered HTTP 404". */
@@ -697,6 +715,8 @@ export interface Overview {
   /** For a PR in a stack, a short label for PRs of `stack`, and when every label has one, the area
    * each changes, at most 3 areas, which the stack map draws as columns. */
   stack_labels?: { pr: number; label: string; area?: string }[];
+  /** For a follow-up review, what became of each comment the user posted, by its ID in follow-up.json. */
+  follow_up?: { summary: string; comments: { id: string; summary: string; status: FollowUpStatus; evidence: string; path?: string | null; line?: number | null }[] };
 }
 
 /** stack.json: the PR's stack as Whooper last read it from GitHub, bottom first: the PRs below the

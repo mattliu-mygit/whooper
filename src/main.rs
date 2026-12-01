@@ -16,6 +16,7 @@ mod description;
 mod details;
 mod diff;
 mod examples;
+mod follow_up;
 mod fsx;
 mod gaps;
 mod gh;
