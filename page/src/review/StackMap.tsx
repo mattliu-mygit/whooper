@@ -40,7 +40,8 @@ export function stackEntries(stack: SavedStack, labels: Overview["stack_labels"]
  * The stack map: where the PR sits in its stack, the PRs below it plain, it with a heavy border and
  * "This PR", and the PRs built on it dashed and grey, in one column per area when the overview gives
  * every PR an area, else in one chain. A box opens that PR's review when the lists have one, else the
- * PR on GitHub.
+ * PR on GitHub, and says "not reviewed" when Whooper has no review of it nor one queued; the stack's
+ * panel offers Request review for it.
  */
 export function StackMap(props: { store: PageStore; entries: Entry[]; repo: string; cut: boolean }) {
   const areas = () => [...new Set(props.entries.flatMap((e) => (e.area ? [e.area] : [])))];
@@ -49,12 +50,20 @@ export function StackMap(props: { store: PageStore; entries: Entry[]; repo: stri
     if (listed) props.store.open(`/reviews/${listed.run_id}`);
     else void props.store.openUrl(`https://github.com/${props.repo}/pull/${pr}`).catch(() => undefined);
   };
+  /** Whether Whooper has no review of pr in either list, nor one queued, so its box says so. */
+  const unreviewed = (pr: number) => {
+    const listed = props.store.state.listed;
+    if (!listed) return false;
+    const of = (p: { repo?: string | null; pr: number }) => p.repo === props.repo && p.pr === pr;
+    return !listed.reviews.some(of) && !(listed.requests ?? []).some(of);
+  };
   const Box = (boxProps: { entry: Entry }) => {
+    const notes = () => [boxProps.entry.note, boxProps.entry.kind !== "this" && unreviewed(boxProps.entry.pr) ? "not reviewed" : null].filter(Boolean);
     const inside = (
       <>
         <span class="walk-stack-box-ref">
           {boxProps.entry.number} · #{boxProps.entry.pr}
-          {boxProps.entry.note ? ` · ${boxProps.entry.note}` : ""}
+          {notes().map((note) => ` · ${note}`).join("")}
         </span>
         <span class="walk-stack-box-words">{boxProps.entry.words}</span>
         <Show when={boxProps.entry.kind === "this"}>

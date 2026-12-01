@@ -828,8 +828,9 @@ mostly ask about the open PRs. It then:
   ([No-op rebases](#no-op-rebases)), with the outcome `rebased`;
 - saves each PR it read's labels, branches, reviewers, and CI checks in its newest review's
   `pr-details.json`, from the same reads ([PR details](#pr-details));
-- reads again the stack of each open PR it read that is in a stack, and saves it in the newest
-  review's `stack.json` ([A review's stack](#a-reviews-stack)).
+- reads again the stack of each open PR it read that is in a stack, and reads the stack of up to 10
+  more whose newest review has none, and saves it in the newest review's `stack.json` ([A review's
+  stack](#a-reviews-stack)).
 
 It leaves alone a review that is still running or that whooper-submit posted. It reads GitHub with
 your gh login and changes nothing there. It prints what it saved in `<state>/sync/last.json`:
@@ -862,15 +863,26 @@ Prompting Time runs it as the manifest's `sync` action.
 ### Stacks in the lists
 
 whooper-reviews and whooper-status give each PR's newest review `stack`, and each queued request
-too: where the PR sits in a stack of two or more of the PRs listed with it, or null. A stack is found
-as whooper request finds one by branch: a PR's parent is the open PR whose head branch is its base
-branch, leaving out PRs whose head is in a fork. `stack` is `id`, the bottom PR's `owner/repo#123`;
-`position` and `size`, bottom first; `parent` and `children`, as `owner/repo#123`; and
-`bottom_base_ref`, the branch the bottom PR merges into, such as `main`. The branches are those the
-last sync saved, else, for a PR it has none for, those in the stack a request read for the review or
-the queued request. The stacks are of each list apart: Reviews' reviews with the queued requests, and
-Past reviews' removed ones; a PR the list leaves out, as one never reviewed, splits its stack there.
-The page shows each stack as one block, in the section of its most urgent PR.
+too: where the PR sits in a stack of two or more PRs, or null. A stack is found as whooper request
+finds one by branch: a PR's parent is the open PR whose head branch is its base branch, leaving out
+PRs whose head is in a fork. Its PRs are those listed with the PR and the open PRs of each
+`stack.json` the listed reviews saved ([A review's stack](#a-reviews-stack)), so a stack GitHub gave
+whole keeps every PR, those Whooper never reviewed and those in the other list too: in a stack of 40
+PRs of which Whooper reviewed 28, the review of the 23rd says `23 of 40`. `stack` is `id`, the bottom
+PR's `owner/repo#123`; `position` and `size`, bottom first; `parent` and `children`, as
+`owner/repo#123`; and `bottom_base_ref`, the branch the bottom PR merges into, such as `main`. A
+listed PR's branches are those the last sync saved, else those in the stack a request read for the
+review or the queued request; another PR's are the last sync's, else those of the newest
+`stack.json` that has it. The stacks are of each list apart: Reviews' reviews with the queued
+requests, and Past reviews' removed ones; without a `stack.json`, a PR the list leaves out, as one
+never reviewed, splits its stack there. A stack linked only by its PRs' descriptions, as ghstack's,
+shows in the lists only as far as their branches link it.
+
+whooper-reviews also gives `stacks`: for `reviews` and `past`, each stack of that list by `id`, with
+`prs`, its PRs bottom first, each `repo`, `pr`, and the `title` and `draft` its `stack.json` saved
+(null without one), and `cut`, true when a read that saved one of them stopped at 40 PRs. The page
+shows each stack as one block in each section, its rows at their places in the whole stack, and the
+stack's panel lists every PR of it, with Request review for one Whooper never reviewed.
 
 ### A review's stack
 
@@ -886,8 +898,10 @@ is left out. A PR in no stack saves a stack of one, and the prompt names `stack.
 stack of two or more, for the overview's `stack_labels`. When the read fails, the review goes on
 without `stack.json` and says why on its error output. Each sync reads the stack again for each open
 PR it reads whose `stack.json` holds two or more PRs or that the lists' PRs put in a stack ([Stacks
-in the lists](#stacks-in-the-lists)), one read per stack, as one read finds each PR of the stack. A
-PR alone at its review gets no new read when a PR the lists don't show is built on it later.
+in the lists](#stacks-in-the-lists)), one read per stack, as one read finds each PR of the stack.
+Then it reads the stack of each open PR whose newest review has no `stack.json`, as a review from
+before Whooper saved stacks, at most 10 reads a sync, so the next syncs read the rest. A PR alone at
+its review gets no new read when a PR the lists don't show is built on it later.
 
 ## PR details
 

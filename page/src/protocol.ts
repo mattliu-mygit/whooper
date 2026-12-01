@@ -204,9 +204,10 @@ export interface WhooperStatus {
 /** A dot of status format 2: error red, attention orange, success green, running uncolored, idle none. */
 export type Dot = "error" | "attention" | "success" | "running" | "idle";
 
-/** A PR's place in a stack among the PRs of one list, Reviews' or Past reviews': id, the bottom PR's
- * owner/repo#123, the same for each of the stack's PRs; position and size, bottom first; parent and
- * children as owner/repo#123; and bottom_base_ref, the branch the bottom PR merges into, such as main. */
+/** A PR's place in a stack of one list, Reviews' or Past reviews', among the list's PRs and those of
+ * the stacks its reviews saved: id, the bottom PR's owner/repo#123, the same for each of the stack's
+ * PRs; position and size, bottom first; parent and children as owner/repo#123; and bottom_base_ref,
+ * the branch the bottom PR merges into, such as main. */
 export interface ListStack {
   id: string;
   position: number;
@@ -246,6 +247,17 @@ export interface ReviewList {
   /** The reviews whooper request queued for PRs with no review in the lists yet, until each starts.
    * An older Whooper leaves it out. */
   requests?: QueuedRequest[];
+  /** Each list's stacks by id, with every PR of each: those the list shows, and from the stacks the
+   * reviews saved (stack.json), those it leaves out, as the other list's and those Whooper never
+   * reviewed. An older Whooper leaves it out. */
+  stacks?: Record<"reviews" | "past", Record<string, ListedStack>>;
+}
+
+/** One stack of a list, as whooper reviews gives it: prs, bottom first, each with the title and
+ * draft its stack.json saved, null for a PR none saved; cut, when the read stopped at 40 PRs. */
+export interface ListedStack {
+  prs: { repo: string; pr: number; title: string | null; draft: boolean | null }[];
+  cut: boolean;
 }
 
 /** How a review the user queued starts (see rerun_start). */

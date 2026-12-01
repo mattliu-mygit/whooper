@@ -843,7 +843,7 @@ impl Review {
             repo: repo.clone(),
             pr: pr.as_i64().unwrap_or_default(),
         };
-        for why in crate::stack::save_all(&[target])? {
+        for why in crate::stack::save_all(&[target], 1)? {
             eprintln!(
                 "whooper-review: couldn't read the PR's stack for the page, so the run has no {}: {why}",
                 crate::stack::FILE

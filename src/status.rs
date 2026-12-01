@@ -549,6 +549,54 @@ pub fn branches_of(repo: &str, pr: i64, entry: &Value) -> Option<Branches> {
     })
 }
 
+/// The open PRs of the stacks Whooper saved for some runs (stack.json, src/stack.rs), each once, as
+/// the newest read of them has it: branches, which link them as set_stacks does the listed PRs; info,
+/// each one's saved entry, for its title and draft; and cut, those of a read that stopped at 40 PRs.
+/// A stack that links its PRs only by their descriptions, as ghstack's does, doesn't link here, since
+/// list_stacks reads no descriptions; save its parent links in stack.json should such stacks show.
+#[derive(Default)]
+struct SavedStacks {
+    branches: Vec<Branches>,
+    info: HashMap<Ref, Value>,
+    cut: HashSet<Ref>,
+}
+
+impl SavedStacks {
+    /// The stacks saved in each of runs, for the repo of each.
+    fn of<'a>(runs: impl IntoIterator<Item = &'a RunFolder>) -> SavedStacks {
+        let mut read: Vec<(String, Value)> = runs
+            .into_iter()
+            .filter_map(|run| Some((run.repo.clone()?, crate::stack::read(&run.path)?)))
+            .collect();
+        // Newest read first, so a PR a later restack moved takes the branches GitHub gave last.
+        read.sort_by(|a, b| b.1["fetched_at"].as_str().cmp(&a.1["fetched_at"].as_str()));
+        let mut saved = SavedStacks::default();
+        for (repo, stack) in &read {
+            for entry in stack["prs"].as_array().into_iter().flatten() {
+                let Some(pr) = entry["pr"].as_i64() else {
+                    continue;
+                };
+                let r = Ref {
+                    repo: repo.clone(),
+                    pr,
+                };
+                if entry["state"] != "open" || saved.info.contains_key(&r) {
+                    continue;
+                }
+                let Some(branches) = branches_of(repo, pr, entry) else {
+                    continue;
+                };
+                if stack["cut"] == true {
+                    saved.cut.insert(r.clone());
+                }
+                saved.branches.push(branches);
+                saved.info.insert(r, entry.clone());
+            }
+        }
+        saved
+    }
+}
+
 /// The review run folders under runs/, newest first. Each run's repo is the one its run.json names. A
 /// run that stopped before it wrote run.json, as one interrupted while it fetched, takes the repo of
 /// the run of the same PR number nearest in time that names one, so it counts as one more run of that
@@ -743,11 +791,22 @@ impl<'a> Reader<'a> {
             .clone()
     }
 
-    /// Sets each listed PR's "stack" to its place in its stack among the PRs listed with it, as
-    /// request::list_stacks finds it, or null outside one. A PR's branches are those the last sync
-    /// saved, else those whooper request read: the stack in run.json of the PR's run beside it, or in
-    /// the recheck list's item a request queued.
-    fn set_stacks(&self, listed: &mut [(&mut Object, Option<&Object>)]) {
+    /// Sets each listed PR's "stack" to its place in its stack, as request::list_stacks finds it among
+    /// the PRs listed with it and the PRs of the stacks Whooper saved (saved), or null outside one. A
+    /// listed PR's branches are those the last sync saved, else those whooper request read: the stack
+    /// in run.json of the PR's run beside it, or in the recheck list's item a request queued. A saved
+    /// PR's are the last sync's too when it has a run, else its stack.json's. So a stack that
+    /// stack.json knows whole keeps its positions and size from GitHub, though the list leaves some of
+    /// its PRs out, and without stack.json a PR the list leaves out splits its stack, as before.
+    ///
+    /// Returns each listed stack's PRs, bottom first, by id: {prs: [{repo, pr, title, draft}], cut},
+    /// title and draft from stack.json (null for a PR none saved), cut when a read that saved one of
+    /// them stopped at 40 PRs.
+    fn set_stacks(
+        &self,
+        listed: &mut [(&mut Object, Option<&Object>)],
+        saved: &SavedStacks,
+    ) -> Object {
         let key = |review: &Object| {
             Some((
                 str_of(review, "repo")?.to_string(),
@@ -789,15 +848,48 @@ impl<'a> Reader<'a> {
                 }
             }
         }
+        for b in &saved.branches {
+            known
+                .entry((b.repo.clone(), b.pr))
+                .or_insert_with_key(|k| self.branches.get(k).unwrap_or(b).clone());
+        }
         let mut prs: Vec<Branches> = known.into_values().collect();
         prs.sort_by(|a, b| (&a.repo, a.pr).cmp(&(&b.repo, b.pr)));
         let places = list_stacks(&prs);
+        let mut shown = HashSet::new();
         for (review, _) in listed.iter_mut() {
             let place = key(review)
                 .and_then(|(repo, pr)| places.get(&Ref { repo, pr }).cloned())
                 .unwrap_or(Value::Null);
+            if let Some(id) = place["id"].as_str() {
+                shown.insert(id.to_string());
+            }
             review.insert("stack".into(), place);
         }
+        let mut members: HashMap<&str, Vec<(i64, &Ref)>> = HashMap::new();
+        for (r, place) in &places {
+            if let (Some(id), Some(at)) = (place["id"].as_str(), place["position"].as_i64())
+                && shown.contains(id)
+            {
+                members.entry(id).or_default().push((at, r));
+            }
+        }
+        let mut stacks = Object::new();
+        for (id, mut refs) in members {
+            refs.sort_by_key(|(at, _)| *at);
+            let entries: Vec<Value> = refs
+                .iter()
+                .map(|(_, r)| {
+                    let info = saved.info.get(*r);
+                    json!({"repo": r.repo, "pr": r.pr,
+                           "title": info.map_or(Value::Null, |i| i["title"].clone()),
+                           "draft": info.map_or(Value::Null, |i| i["draft"].clone())})
+                })
+                .collect();
+            let cut = refs.iter().any(|(_, r)| saved.cut.contains(*r));
+            stacks.insert(id.to_string(), json!({"prs": entries, "cut": cut}));
+        }
+        stacks
     }
 
     /// When whooper-rerun queued another review of the run's PR, in Unix seconds, while that review
@@ -1126,6 +1218,12 @@ fn reviews_since(runs: Vec<RunFolder>, reader: &Reader, since: Timestamp) -> Vec
             (review, newest)
         })
         .collect();
+    let saved = SavedStacks::of(
+        runs.iter()
+            .zip(&reviews)
+            .filter(|(_, (_, newest))| *newest)
+            .map(|(run, _)| run),
+    );
     for removed in [false, true] {
         let mut listed: Vec<(&mut Object, Option<&Object>)> = reviews
             .iter_mut()
@@ -1133,7 +1231,7 @@ fn reviews_since(runs: Vec<RunFolder>, reader: &Reader, since: Timestamp) -> Vec
             .filter(|((r, newest), _)| *newest && (r["removed_by_user"] == true) == removed)
             .map(|((r, _), run)| (r, run.summary["item"].as_object()))
             .collect();
-        reader.set_stacks(&mut listed);
+        reader.set_stacks(&mut listed, &saved);
     }
     reviews.into_iter().map(|(r, _)| r).collect()
 }
@@ -1176,6 +1274,7 @@ pub fn list_reviews(state: &Path, since: Option<Timestamp>) -> Result<Value> {
     let now = fsx::now();
     let mut newer = HashSet::new();
     let mut listed: Vec<(Object, Option<&Object>)> = Vec::new();
+    let mut listed_runs: Vec<&RunFolder> = Vec::new();
     for run in &runs {
         if !newer.insert(pr_of(run)) {
             continue;
@@ -1189,6 +1288,7 @@ pub fn list_reviews(state: &Path, since: Option<Timestamp>) -> Result<Value> {
         if in_window || waits {
             review.insert("item".into(), item.unwrap_or(Value::Null));
             listed.push((review, run.summary["item"].as_object()));
+            listed_runs.push(run);
         }
     }
     let mut requests: Vec<Object> = reader
@@ -1196,18 +1296,23 @@ pub fn list_reviews(state: &Path, since: Option<Timestamp>) -> Result<Value> {
         .into_iter()
         .filter_map(|r| r.as_object().cloned())
         .collect();
-    // The stacks of each list apart: Reviews, with the queued requests, and Past reviews.
+    // The stacks of each list apart: Reviews, with the queued requests, and Past reviews; both take
+    // the PRs of every stack the listed runs saved.
+    let saved = SavedStacks::of(listed_runs);
     let (mut current, mut past): (Vec<_>, Vec<_>) = listed
         .iter_mut()
         .map(|(review, run)| (review, *run))
         .partition(|(review, _)| !review["item"].is_null());
     current.extend(requests.iter_mut().map(|r| (r, None)));
-    reader.set_stacks(&mut current);
-    reader.set_stacks(&mut past);
+    let stacks = json!({
+        "reviews": reader.set_stacks(&mut current, &saved),
+        "past": reader.set_stacks(&mut past, &saved),
+    });
     Ok(json!({
         "since": since.map(|s| local_time(s.as_second())),
         "reviews": listed.into_iter().map(|(r, _)| r).collect::<Vec<_>>(),
         "requests": requests,
+        "stacks": stacks,
     }))
 }
 
