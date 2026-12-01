@@ -2110,6 +2110,18 @@ body.ask-resizing {
   overflow-wrap: anywhere;
 }
 
+/* "Asking…" with Stop beside it. */
+.ask-asking {
+  display: flex;
+  align-items: center;
+  gap: var(--s-space-8);
+}
+
+.ask-asking > .w-notice {
+  flex: 1;
+  min-inline-size: 0;
+}
+
 .ask-steps {
   display: grid;
   gap: var(--s-space-4);

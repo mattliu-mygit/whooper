@@ -244,6 +244,8 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
   /** Each run's saved asks once the page asked about it: the record's, or a test's in their place,
    * and the page's, which show-review lists. */
   const asks = new Map<string, Ask[]>();
+  // What ends the wait of each ask being answered, by "<run-id> <id>", for --stop.
+  const stops = new Map<string, () => void>();
   function asksOf(runId: string): Ask[] {
     if (!asks.has(runId)) asks.set(runId, structuredClone(options.shown?.[runId]?.asks ?? record(runId, "whooper-ask").asks));
     return asks.get(runId)!;
@@ -742,12 +744,24 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     `The fake host stands in for whooper-ask here, which would run the review's agent and answer from the review's record, about: ${question}`;
   /** whooper-ask: the Ask panel's question (--json), which it saves as asking before its agent
    * answers, waits for `wait`, then saves answered, or failed as `askFails` says; or Ask why, which
-   * prints the answer. --retry <n> asks a saved ask that was interrupted or failed again in place. */
+   * prints the answer. --retry <n> asks a saved ask that was interrupted, stopped, or failed again in
+   * place. --stop <n> saves an ask being answered as stopped, keeping its answer so far and steps, and
+   * the ask's own call then fails. */
   async function ask(args: string[]): Promise<unknown> {
     const refusal = options.refuse?.("ask", args);
     if (refusal) throw new Error(refusal);
     const [runId, ...rest] = args;
     const flag = (name: string) => (rest.includes(name) ? rest[rest.indexOf(name) + 1] : undefined);
+    const stop = flag("--stop");
+    if (stop !== undefined) {
+      const old = asksOf(runId).find((a) => a.id === Number(stop));
+      if (!old) throw new Error(`whooper-ask: no saved ask ${stop} in the run's asks to stop`);
+      if (old.status !== "asking") throw new Error(`whooper-ask: ask ${stop} is not being answered; it is ${old.status ?? "answered"}`);
+      const stopped: Ask = { ...old, status: "stopped" };
+      saveAsk(runId, stopped);
+      stops.get(`${runId} ${old.id}`)?.();
+      return structuredClone(stopped);
+    }
     if (!rest.includes("--json")) {
       await options.wait?.("ask", args);
       const question = rest[0];
@@ -760,8 +774,9 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       const old = saved.find((a) => a.id === Number(retry));
       if (!old) throw new Error(`whooper-ask: no saved ask ${retry} in the run's asks to retry`);
       if (old.status === "asking") throw new Error(`whooper-ask: ask ${retry} is still being answered, in process 4242`);
-      if (old.status !== "interrupted" && old.status !== "failed") throw new Error(`whooper-ask: ask ${retry} has its answer; ask a follow-up instead`);
-      const { partial: _, ...again } = old;
+      if (old.status !== "interrupted" && old.status !== "failed" && old.status !== "stopped")
+        throw new Error(`whooper-ask: ask ${retry} has its answer; ask a follow-up instead`);
+      const { partial: _, steps: __, ...again } = old;
       asking = { ...again, status: "asking", answer: null, error: null, started_at: new Date().toISOString() };
       saveAsk(runId, asking);
     } else {
@@ -782,7 +797,11 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       asks.set(runId, [...saved, asking]);
       changed([`runs/${runId}/asks/${id}.json`]);
     }
-    await options.wait?.("ask", args);
+    const key = `${runId} ${asking.id}`;
+    const stopped = new Promise<"stopped">((resolve) => stops.set(key, () => resolve("stopped")));
+    const how = await Promise.race([Promise.resolve(options.wait?.("ask", args)).then(() => "answered" as const), stopped]);
+    stops.delete(key);
+    if (how === "stopped") throw new Error(`whooper-ask: ask ${asking.id} was stopped; --retry ${asking.id} asks it again`);
     const failed = options.askFails?.(asking.question, rest);
     // An answer that streamed in partway stays with the failed ask; its steps show only while it asks.
     const { steps: __, ...streamed } = asksOf(runId).find((a) => a.id === asking.id) ?? asking;

@@ -962,11 +962,21 @@ export function createPageStore(link: HostLink) {
       if (about && "thread" in about) args.push("--thread", String(about.thread));
       return askInRun(id, [...args, "--json"]);
     },
-    /** Asks ask `ask` of the open review again, in place, after it was interrupted or failed. Resolves
-     * with the saved ask. */
+    /** Asks ask `ask` of the open review again, in place, after it was interrupted, stopped, or failed.
+     * Resolves with the saved ask. */
     retryAsk: (ask: number) => {
       const id = runId();
       return askInRun(id, [id, "--retry", String(ask), "--json"]);
+    },
+    /** Stops ask `ask` of the open review while its agent answers; whooper ask saves it stopped, with its
+     * answer so far and steps, and the asks are read again. Rejects with why it could not stop it. */
+    stopAsk: async (ask: number) => {
+      const id = runId();
+      try {
+        await call("ask", [id, "--stop", String(ask), "--json"]);
+      } finally {
+        if (openRun() === id) await readAsks(id);
+      }
     },
     /** Asks Prompting Time to open url in the user's browser, which it does only for an origin the
      * manifest's page.open_urls lists; rejects with its refusal. */

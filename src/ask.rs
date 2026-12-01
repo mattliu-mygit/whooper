@@ -50,28 +50,30 @@ const ASKING_AT_MOST: i64 = 24 * 60 * 60;
 /// own process ID, and rewrites it with status answered and the answer, or failed and why, when the
 /// run ends, so an ask the user leaves still saves its answer. An ask stopped by a signal, or
 /// killed, leaves the record asking, which whooper show reports as interrupted once the process is
-/// gone. --retry <n> asks such an interrupted or failed ask again, in place: the same number,
-/// question, quote, and conversation. --quote is text the user selected in the review, and --from
-/// where it sits, such as a section's name or path:line; the prompt quotes both. --thread <n> asks
-/// a follow-up in the conversation ask n started: the prompt carries that conversation's quote and
-/// every question and answer so far, since each ask is a new run with no session to resume. --json
-/// prints the saved record instead of the answer. A review a live whooper review still runs gets no
-/// ask. A review stopped before it wrote run.json left failure.txt and recorded no agent, so
-/// without [jobs] ask the config's review agent answers about it. The new run may read the review's
-/// record, read any PR with gh's PR read commands and whooper ask-read, which never write to GitHub,
-/// and read the web; it writes nothing but its answer and has every Slack write denied. The prompt
-/// ends with the PR's stack as GitHub has it when the ask starts.
+/// gone; one whooper ask --stop stopped says stopped. --retry <n> asks such an interrupted,
+/// stopped, or failed ask again, in place: the same number, question, quote, and conversation.
+/// --quote is text the user selected in the review, and --from where it sits, such as a section's
+/// name or path:line; the prompt quotes both. --thread <n> asks a follow-up in the conversation ask
+/// n started: the prompt carries that conversation's quote and every question and answer so far,
+/// since each ask is a new run with no session to resume. --json prints the saved record instead of
+/// the answer. whooper ask <run-id> --stop <n> [--json] stops ask n while its agent answers
+/// (stop_ask). A review a live whooper review still runs gets no ask. A review stopped before it
+/// wrote run.json left failure.txt and recorded no agent, so without [jobs] ask the config's review
+/// agent answers about it. The new run may read the review's record, read any PR with gh's PR read
+/// commands and whooper ask-read, which never write to GitHub, and read the web; it writes nothing
+/// but its answer and has every Slack write denied. The prompt ends with the PR's stack as GitHub
+/// has it when the ask starts.
 /// A run that passes [ask] timeout_minutes is stopped with everything it started, and its record
 /// says failed; its number is not used again.
 pub fn ask(args: &[String]) -> Result<()> {
     let usage = || {
         die(
-            "usage: whooper ask <run-id> <question> [--finding <finding-id>] [--quote <text> [--from <where>]] [--thread <n>] [--json], or whooper ask <run-id> --retry <n> [--json]",
+            "usage: whooper ask <run-id> <question> [--finding <finding-id>] [--quote <text> [--from <where>]] [--thread <n>] [--json], or whooper ask <run-id> (--retry | --stop) <n> [--json]",
         )
     };
     let (mut run_id, mut question, mut finding) = (None, None, None);
     let (mut quote, mut from, mut thread, mut as_json) = (None, None, None, false);
-    let mut retry = None;
+    let (mut retry, mut stop) = (None, None);
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         match arg.as_str() {
@@ -80,11 +82,24 @@ pub fn ask(args: &[String]) -> Result<()> {
             "--from" => from = Some(rest.next().ok_or_else(usage)?.clone()),
             "--thread" => thread = Some(rest.next().ok_or_else(usage)?.clone()),
             "--retry" => retry = Some(rest.next().ok_or_else(usage)?.clone()),
+            "--stop" => stop = Some(rest.next().ok_or_else(usage)?.clone()),
             "--json" => as_json = true,
             _ if run_id.is_none() => run_id = Some(arg.clone()),
             _ if question.is_none() => question = Some(arg.clone()),
             _ => return Err(usage()),
         }
+    }
+    if stop.is_some()
+        && (question.is_some()
+            || finding.is_some()
+            || quote.is_some()
+            || from.is_some()
+            || thread.is_some()
+            || retry.is_some())
+    {
+        return Err(die(
+            "--stop stops an ask that runs, so it takes no question, --finding, --quote, --from, --thread, or --retry",
+        ));
     }
     if retry.is_some()
         && (question.is_some()
@@ -114,6 +129,10 @@ pub fn ask(args: &[String]) -> Result<()> {
     let Some(run_id) = run_id.filter(|r| !r.is_empty()) else {
         return Err(usage());
     };
+    if let Some(n) = stop {
+        let run = crate::status::run_dir(&whooper.state, &run_id, "whooper-ask")?;
+        return stop_ask(&run, &run_id, &n, as_json);
+    }
     let question = question.filter(|q| !q.is_empty());
     if retry.is_none() && question.is_none() {
         return Err(usage());
@@ -189,7 +208,7 @@ pub fn ask(args: &[String]) -> Result<()> {
                 .ok_or_else(|| die(format!("no saved ask {n} in {} to retry", asks.display())))?;
             let n = old["id"].as_u64().unwrap_or_default();
             match old["status"].as_str() {
-                Some("interrupted" | "failed") => {}
+                Some("interrupted" | "failed" | "stopped") => {}
                 Some("asking") => {
                     return Err(die(format!(
                         "ask {n} is still being answered, in process {}",
@@ -227,6 +246,7 @@ pub fn ask(args: &[String]) -> Result<()> {
                 if name.starts_with(&format!("{n}.transcript."))
                     || name == format!("{n}.partial.md")
                     || name == format!("{n}.steps.txt")
+                    || name == format!("{n}.stop")
                 {
                     let _ = fs::remove_file(old_file);
                 }
@@ -318,8 +338,16 @@ pub fn ask(args: &[String]) -> Result<()> {
     if let Some(streaming) = streaming {
         streaming.stop();
     }
-    // The steps say what the agent does while it works; whooper show lists them only while it asks.
-    let _ = fs::remove_file(&steps);
+    // whooper ask --stop leaves asks/<n>.stop before it sends the signal, so this ask was stopped by the
+    // user rather than by Prompting Time quitting.
+    let marker = asks.join(format!("{n}.stop"));
+    let stopped_by_user =
+        matches!(&outcome, Err(e) if e.code == proc::stopped().code) && marker.is_file();
+    // The steps say what the agent does while it works; whooper show lists them while it asks, and
+    // after the user stopped it, with the answer so far.
+    if !stopped_by_user {
+        let _ = fs::remove_file(&steps);
+    }
     let object = record.as_object_mut().expect("the record is an object");
     object.remove("pid");
     object.insert("ended_at".into(), json!(now()));
@@ -338,8 +366,11 @@ pub fn ask(args: &[String]) -> Result<()> {
             // The answer replaces the answer so far, which an ask that failed or was stopped keeps.
             let _ = fs::remove_file(&partial);
         }
-        // A signal stops the ask; its record stays asking, which whooper show reports as interrupted
-        // once this process is gone.
+        Err(_) if stopped_by_user => {
+            object.insert("status".into(), json!("stopped"));
+        }
+        // Another signal stops the ask; its record stays asking, which whooper show reports as
+        // interrupted once this process is gone.
         Err(e) if e.code == proc::stopped().code => return outcome.map(drop),
         Err(e) => {
             object.insert("status".into(), json!("failed"));
@@ -358,6 +389,12 @@ pub fn ask(args: &[String]) -> Result<()> {
         &fsx::pretty(&record),
         false,
     )?;
+    let _ = fs::remove_file(&marker);
+    if stopped_by_user {
+        return Err(die(format!(
+            "ask {n} was stopped; --retry {n} asks it again"
+        )));
+    }
     let text = outcome?;
     if as_json {
         println!("{}", fsx::pretty(&record));
@@ -365,6 +402,159 @@ pub fn ask(args: &[String]) -> Result<()> {
         println!("{text}");
     }
     Ok(())
+}
+
+/// How long whooper ask --stop waits for the ask it signalled to save its record before it kills it: the
+/// ask stops its agent's process tree within 6 seconds (proc::stop_tree), then writes the record.
+const STOP_WAIT: Duration = Duration::from_secs(8);
+
+/// whooper ask <run-id> --stop <n> [--json]: stops ask n while its agent answers, keeping its answer so
+/// far and steps, and its record says stopped, which --retry asks again. It refuses a number that names
+/// no saved ask, an ask that is not being answered, and one whose recorded process is not that ask's
+/// whooper ask: a live whooper ask about this run that started before the record says the ask did. It
+/// leaves asks/<n>.stop, then sends that process TERM, so the ask stops its agent's tree (TERM, then
+/// SIGKILL 4 seconds later) and saves the record as stopped. An ask that has not saved it STOP_WAIT
+/// later is killed with its children's process trees, and this command saves the record. Prints the
+/// record with --json, else what it did.
+fn stop_ask(run: &Path, run_id: &str, n: &str, as_json: bool) -> Result<()> {
+    let asks = run.join("asks");
+    let missing = || die(format!("no saved ask {n} in {} to stop", asks.display()));
+    let n: u64 = n.parse().map_err(|_| missing())?;
+    if !asks.is_dir() {
+        return Err(missing());
+    }
+    let path = asks.join(format!("{n}.json"));
+    let marker = asks.join(format!("{n}.stop"));
+    let pid = {
+        // Under the flock on asks/, as a retry checks and rewrites the record, so no retry starts
+        // between this check and the signal.
+        let _held = crate::lock::wait_exclusive(&asks)?;
+        let record = read_ask(&path).ok_or_else(missing)?;
+        // read_ask says asking only while a live whooper ask holds the record's pid.
+        let status = record["status"].as_str().unwrap_or_default();
+        if status != "asking" {
+            return Err(die(format!(
+                "ask {n} is not being answered; it is {status}"
+            )));
+        }
+        let pid = record["pid"].as_i64().unwrap_or_default();
+        if !started_for(pid, run_id, &record) {
+            return Err(die(format!(
+                "process {pid} is not ask {n}'s whooper ask, so nothing was stopped"
+            )));
+        }
+        fsx::write_file(&marker, &pid.to_string(), false)?;
+        pid
+    };
+    unsafe { libc::kill(pid as i32, libc::SIGTERM) };
+    let asking = || fsx::read_json(&path).is_some_and(|r| r["status"] == "asking");
+    let deadline = std::time::Instant::now() + STOP_WAIT;
+    while asking() && crate::lock::runs(pid, "whooper-ask") && std::time::Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    if asking() {
+        if crate::lock::runs(pid, "whooper-ask") {
+            // Its children each run in a session of their own (proc::spawn), so killing it leaves
+            // them; their groups are read before it dies, while they are still its children.
+            let groups = child_groups(pid);
+            unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+            for group in groups {
+                proc::stop_tree(group);
+            }
+        }
+        if let Some(mut record) = fsx::read_json(&path).filter(|r| r["status"] == "asking")
+            && let Some(object) = record.as_object_mut()
+        {
+            object.remove("pid");
+            object.insert("status".into(), json!("stopped"));
+            object.insert("ended_at".into(), json!(now()));
+            fsx::write_file(&path, &fsx::pretty(&record), false)?;
+        }
+    }
+    let _ = fs::remove_file(&marker);
+    let record = read_ask(&path).ok_or_else(missing)?;
+    if as_json {
+        println!("{}", fsx::pretty(&record));
+    } else if record["status"] == "stopped" {
+        println!("stopped ask {n}");
+    } else {
+        println!(
+            "ask {n} ended before it stopped; it is {}",
+            record["status"]
+        );
+    }
+    Ok(())
+}
+
+/// Whether process pid is the whooper ask that wrote the asking record of an ask about run run_id: its
+/// command line names the run, and it started no later than the record says the ask did, so a process
+/// that took the ID of an ask killed since does not count.
+fn started_for(pid: i64, run_id: &str, record: &Value) -> bool {
+    let Some(started) = record["started_at"]
+        .as_str()
+        .and_then(|t| t.parse::<jiff::Timestamp>().ok())
+    else {
+        return false;
+    };
+    let Ok(out) = std::process::Command::new("/bin/ps")
+        .args(["-o", "etime=", "-o", "command=", "-p", &pid.to_string()])
+        .output()
+    else {
+        return false;
+    };
+    let line = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let Some((etime, command)) = line.split_once(' ') else {
+        return false;
+    };
+    let Some(running) = elapsed_seconds(etime) else {
+        return false;
+    };
+    // ps and the record both count whole seconds, which rounds each down by up to one.
+    let began = jiff::Timestamp::now().as_second() - running;
+    command.split_whitespace().any(|word| word == run_id) && began <= started.as_second() + 2
+}
+
+/// The seconds ps's etime says a process has run: [[dd-]hh:]mm:ss.
+fn elapsed_seconds(etime: &str) -> Option<i64> {
+    let (days, clock) = match etime.split_once('-') {
+        Some((days, clock)) => (days.parse::<i64>().ok()?, clock),
+        None => (0, etime),
+    };
+    let mut seconds = 0;
+    for part in clock.split(':') {
+        seconds = seconds * 60 + part.parse::<i64>().ok()?;
+    }
+    Some(days * 24 * 60 * 60 + seconds)
+}
+
+/// The process groups of pid's children other than pid's own group.
+fn child_groups(pid: i64) -> Vec<i32> {
+    let Ok(out) = std::process::Command::new("/bin/ps")
+        .args(["-A", "-o", "pid=", "-o", "ppid=", "-o", "pgid="])
+        .output()
+    else {
+        return Vec::new();
+    };
+    let rows: Vec<[i64; 3]> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| {
+            let f: Vec<i64> = l
+                .split_whitespace()
+                .filter_map(|x| x.parse().ok())
+                .collect();
+            <[i64; 3]>::try_from(f).ok()
+        })
+        .collect();
+    let own = rows.iter().find(|r| r[0] == pid).map(|r| r[2]);
+    let mut groups: Vec<i32> = rows
+        .iter()
+        .filter(|r| r[1] == pid && Some(r[2]) != own)
+        .map(|r| r[2] as i32)
+        .collect();
+    groups.sort_unstable();
+    groups.dedup();
+    groups
 }
 
 /// Runs ask n's agent on its prompt, asks/<n>.prompt.md, with the PR's stack added before its question,
@@ -466,10 +656,10 @@ fn still_asking(record: &Value) -> bool {
 /// Ask n's saved record, with its number as `id`, the conversation it belongs to as `thread`: its
 /// own number for an ask saved before conversations, or one that started its own; and its `status`:
 /// asking while its process answers it, interrupted once that process is gone without an answer,
-/// answered, or failed with `error`. An ask saved before statuses has its answer. One without its
-/// answer has `partial`, the answer so far, once its agent started writing one (Claude's only), and
-/// one still asking has `steps`, what its agent did so far, such as "Reading diff.patch" (Claude's
-/// only).
+/// stopped when the user stopped it (whooper ask --stop), answered, or failed with `error`. An ask
+/// saved before statuses has its answer. One without its answer has `partial`, the answer so far,
+/// once its agent started writing one (Claude's only), and one still asking, or stopped, has
+/// `steps`, what its agent did so far, such as "Reading diff.patch" (Claude's only).
 pub fn read_ask(path: &Path) -> Option<Value> {
     let mut saved = fsx::read_json(path)?;
     let n: u64 = fsx::name_of(path).strip_suffix(".json")?.parse().ok()?;
@@ -487,7 +677,7 @@ pub fn read_ask(path: &Path) -> Option<Value> {
     {
         object.insert("partial".into(), json!(text));
     }
-    if object["status"] == "asking"
+    if (object["status"] == "asking" || object["status"] == "stopped")
         && let Some(text) = fsx::read_text(&path.with_file_name(format!("{n}.steps.txt")))
         && !text.is_empty()
     {
@@ -719,6 +909,15 @@ mod tests {
                "event": {"type": "message_start", "message": {}}})
         .to_string()
             + "\n"
+    }
+
+    #[test]
+    fn elapsed_seconds_reads_ps_etime() {
+        assert_eq!(elapsed_seconds("00:07"), Some(7));
+        assert_eq!(elapsed_seconds("12:34"), Some(12 * 60 + 34));
+        assert_eq!(elapsed_seconds("01:02:03"), Some(3723));
+        assert_eq!(elapsed_seconds("2-01:02:03"), Some(2 * 86400 + 3723));
+        assert_eq!(elapsed_seconds("x"), None);
     }
 
     #[test]

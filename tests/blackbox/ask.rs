@@ -3,6 +3,7 @@
 //! answer; and of the claude review run's arguments.
 
 use std::fs;
+use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Output;
 
@@ -1439,4 +1440,220 @@ fn the_prompt_lists_the_prs_stack_before_the_question_and_says_what_else_the_age
          \n## The question\n\n{QUESTION}\n"
     );
     assert!(a.prompt(3).ends_with(&want), "{}", a.prompt(3));
+}
+
+#[test]
+fn stop_ends_only_the_asks_process_tree_and_keeps_its_answer_so_far_and_steps_until_retry() {
+    let a = Ask::new();
+    streaming_claude(&a);
+    // The agent starts a process of its own, which the stop ends with it.
+    let fake = a.w.fakes.join("claude");
+    let script = fs::read_to_string(&fake).unwrap().replacen(
+        "echo $$ > \"$fakes/claude.pid\"\n",
+        "echo $$ > \"$fakes/claude.pid\"\nsleep 60 &\necho $! > \"$fakes/grandchild.pid\"\n",
+        1,
+    );
+    fs::write(&fake, script).unwrap();
+    let mut bystander = std::process::Command::new("sleep")
+        .arg("60")
+        .spawn()
+        .unwrap();
+    let child = a.start(&[RUN_ID, QUESTION, "--json"]);
+    a.partials_while(1, |t| !t.starts_with("They "));
+    let steps = a.run.join("asks/1.steps.txt");
+    wait_for("the ask's steps", || steps.exists());
+    let pid = |name: &str| -> i32 {
+        fs::read_to_string(a.w.fakes.join(name))
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap()
+    };
+    let (claude, grandchild) = (pid("claude.pid"), pid("grandchild.pid"));
+
+    let out = a.ask(&[RUN_ID, "--stop", "1", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out).2);
+    let printed: Value = serde_json::from_str(&text(&out).1).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        text(&out)
+            .2
+            .contains("ask 1 was stopped; --retry 1 asks it again"),
+        "{}",
+        text(&out).2
+    );
+    assert!(ends_within(claude, 5) && ends_within(grandchild, 5));
+    assert!(alive(bystander.id() as i32));
+    bystander.kill().unwrap();
+    bystander.wait().unwrap();
+
+    let saved = read_json(&a.run.join("asks/1.json"));
+    assert_eq!(
+        (&saved["status"], &saved["pid"], &saved["answer"]),
+        (&json!("stopped"), &Value::Null, &Value::Null)
+    );
+    assert!(saved["ended_at"].is_string());
+    let left = fs::read_to_string(a.run.join("asks/1.partial.md")).unwrap();
+    assert!(left.starts_with("They "), "{left}");
+    let shown = a.shown_asks();
+    assert_eq!(printed, shown[0]);
+    assert_eq!(
+        (
+            &shown[0]["status"],
+            &shown[0]["partial"],
+            &shown[0]["steps"]
+        ),
+        (
+            &json!("stopped"),
+            &json!(left),
+            &json!(["Reading diff.patch"])
+        )
+    );
+    assert!(!a.run.join("asks/1.stop").exists());
+
+    // A stopped ask is not stopped again, and Retry asks it again in place, without its old answer so
+    // far and steps.
+    let out = a.ask(&[RUN_ID, "--stop", "1"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        text(&out)
+            .2
+            .contains("ask 1 is not being answered; it is stopped"),
+        "{}",
+        text(&out).2
+    );
+    a.w.fake(
+        "claude",
+        r#"printf '{"type": "result", "subtype": "success", "result": "%s"}\n' "They hide it.""#,
+    );
+    let out = a.ask(&[RUN_ID, "--retry", "1", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out).2);
+    let shown = a.shown_asks();
+    assert_eq!(
+        (
+            &shown[0]["status"],
+            &shown[0]["answer"],
+            shown[0].get("partial"),
+            shown[0].get("steps")
+        ),
+        (&json!("answered"), &json!("They hide it."), None, None)
+    );
+}
+
+#[test]
+fn stop_refuses_an_ask_it_cannot_name_one_not_being_answered_and_a_process_that_is_not_the_ask() {
+    let a = Ask::new();
+    let refused = |args: &[&str], why: &str| {
+        let out = a.ask(args);
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        assert!(text(&out).2.contains(why), "{args:?}: {}", text(&out).2);
+    };
+    refused(&[RUN_ID, "--stop", "1"], "no saved ask 1");
+    assert_eq!(a.ask(&[RUN_ID, "Why 500?"]).status.code(), Some(0));
+    refused(
+        &[RUN_ID, "--stop", "1"],
+        "ask 1 is not being answered; it is answered",
+    );
+    refused(&[RUN_ID, "--stop", "9"], "no saved ask 9");
+    refused(&[RUN_ID, "--stop", "x"], "no saved ask x");
+    refused(
+        &[RUN_ID, "--stop", "1", "--retry", "1"],
+        "--stop stops an ask that runs",
+    );
+
+    let now = jiff::Timestamp::now();
+    let write = |n: u32, pid: u32, started: jiff::Timestamp| {
+        fs::write(
+            a.run.join(format!("asks/{n}.json")),
+            json!({"id": n, "thread": n, "question": "Q?", "status": "asking", "pid": pid,
+                   "started_at": started.strftime("%Y-%m-%dT%H:%M:%SZ").to_string()})
+            .to_string(),
+        )
+        .unwrap();
+    };
+    // A record whose process is gone is interrupted.
+    let mut gone = std::process::Command::new("true").spawn().unwrap();
+    gone.wait().unwrap();
+    write(2, gone.id(), now);
+    refused(
+        &[RUN_ID, "--stop", "2"],
+        "ask 2 is not being answered; it is interrupted",
+    );
+    // A live whooper ask about another run, or one that started after the record says the ask did,
+    // took the record's process ID since; it keeps running.
+    let mut other_run = a.w.holder("whooper-ask");
+    write(3, other_run.id(), now);
+    refused(
+        &[RUN_ID, "--stop", "3"],
+        &format!("process {} is not ask 3's whooper ask", other_run.id()),
+    );
+    let mut later = std::process::Command::new("/bin/sh")
+        .arg0("whooper-ask")
+        .args(["-c", "sleep 30; :", RUN_ID])
+        .spawn()
+        .unwrap();
+    write(
+        4,
+        later.id(),
+        now.checked_sub(jiff::SignedDuration::from_mins(5)).unwrap(),
+    );
+    refused(
+        &[RUN_ID, "--stop", "4"],
+        &format!("process {} is not ask 4's whooper ask", later.id()),
+    );
+    assert!(alive(other_run.id() as i32) && alive(later.id() as i32));
+    assert_eq!(read_json(&a.run.join("asks/4.json"))["status"], "asking");
+    assert!(!a.run.join("asks/4.stop").exists());
+    other_run.kill().unwrap();
+    other_run.wait().unwrap();
+    later.kill().unwrap();
+    later.wait().unwrap();
+}
+
+#[test]
+fn stop_kills_an_ask_that_ignores_term_with_its_agents_tree_and_saves_the_record_itself() {
+    let a = Ask::new();
+    fs::create_dir_all(a.run.join("asks")).unwrap();
+    // A whooper ask about this run that ignores TERM, whose agent runs in a session of its own.
+    let agent_pid = a.w.fakes.join("agent.pid");
+    let mut ask = std::process::Command::new("/bin/bash")
+        .arg0("whooper-ask")
+        .args([
+            "-c",
+            r#"trap '' TERM
+perl -e 'use POSIX; POSIX::setsid(); $SIG{TERM} = "DEFAULT"; exec "sleep", "60"' &
+echo $! > "$1"
+while :; do sleep 0.05; done"#,
+            RUN_ID,
+            &agent_pid.display().to_string(),
+        ])
+        .spawn()
+        .unwrap();
+    wait_for("the agent's pid", || agent_pid.exists());
+    let agent: i32 = fs::read_to_string(&agent_pid)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    fs::write(
+        a.run.join("asks/1.json"),
+        json!({"id": 1, "thread": 1, "question": "Q?", "status": "asking", "pid": ask.id(),
+               "started_at": jiff::Timestamp::now().strftime("%Y-%m-%dT%H:%M:%SZ").to_string()})
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(a.run.join("asks/1.partial.md"), "Half an answer").unwrap();
+    let out = a.ask(&[RUN_ID, "--stop", "1"]);
+    assert_eq!(
+        text(&out),
+        (Some(0), "stopped ask 1\n".into(), String::new())
+    );
+    ask.wait().unwrap();
+    assert!(ends_within(agent, 5));
+    let shown = a.shown();
+    assert_eq!(
+        (&shown[0]["status"], &shown[0]["partial"], &shown[0]["pid"]),
+        (&json!("stopped"), &json!("Half an answer"), &Value::Null)
+    );
 }

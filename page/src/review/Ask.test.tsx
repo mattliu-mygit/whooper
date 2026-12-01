@@ -589,4 +589,68 @@ describe("an ask the user leaves", () => {
     expect(panel()).toHaveTextContent("Failed: whooper-ask: the review is still running, in process 42; ask again once it ends");
     expect(within(panel()!).getByRole("button", { name: "Retry" })).toBeInTheDocument();
   }, 30_000);
+
+  it("stops a question being answered with Stop beside Asking…, keeping what the agent did and the answer so far, and Retry asks it again", async () => {
+    const asked = gate();
+    const host = openReview(RUN, {}, { wait: (action) => (action === "ask" ? asked.promise : undefined), answer: (question) => `Answer to ${question}` });
+    await walkthrough();
+    fireEvent.click(rail());
+    typeQuestion("Where does it read the config?");
+    sendQuestion();
+    await waitFor(() => expect(askBox()).toHaveAttribute("placeholder", "Ask a follow-up"));
+    host.stepAsk(RUN, 1, ["Reading diff.patch"]);
+    host.streamAsk(RUN, 1, "It reads");
+    await waitFor(() => expect(panel()!.querySelector(".ask-partial")).toHaveTextContent("It reads"));
+    const stop = within(panel()!).getByRole("button", { name: "Stop Esc" });
+    expect(follows(within(panel()!).getByRole("status"), stop)).toBe(true);
+
+    fireEvent.click(stop);
+    await within(panel()!).findByText("Stopped before the answer finished.");
+    expect(within(panel()!).queryByRole("status")).toBeNull();
+    expect(within(panel()!).queryByRole("alert")).toBeNull();
+    expect(within(panel()!).queryByRole("button", { name: /^Stop/ })).toBeNull();
+    expect(panel()!.querySelector(".ask-partial")).toHaveTextContent("It reads");
+    expect([...panel()!.querySelectorAll(".ask-steps li")].map((li) => li.textContent)).toEqual(["Reading diff.patch"]);
+    expect(askBox()).toHaveValue("");
+
+    // Retry asks it again in place, with Stop while it runs, and its answer replaces what the stop kept.
+    fireEvent.click(within(panel()!).getByRole("button", { name: "Retry" }));
+    await within(panel()!).findByRole("button", { name: "Stop Esc" });
+    expect(panel()!.querySelector(".ask-steps")).toBeNull();
+    asked.open();
+    await within(panel()!).findByText("Answer to Where does it read the config?");
+    expect(panel()!.querySelector(".ask-partial")).toBeNull();
+    expect(host.calls("ask")).toEqual([
+      [RUN, "Where does it read the config?", "--json"],
+      [RUN, "--stop", "1", "--json"],
+      [RUN, "--retry", "1", "--json"],
+    ]);
+  }, 30_000);
+
+  it("stops the question being answered on Esc in the panel, after Esc closed the selection bar, and Esc closes the panel once none runs", async () => {
+    const asked = gate();
+    const host = openReview(RUN, {}, { wait: (action) => (action === "ask" ? asked.promise : undefined) });
+    await walkthrough();
+    fireEvent.click(rail());
+    typeQuestion("Who calls ValidateName?");
+    sendQuestion();
+    await within(panel()!).findByRole("button", { name: "Stop Esc" });
+    // The selection bar takes the first Esc, and the question goes on.
+    await select(descriptionText(), 0, 23);
+    expect(bar()).toBeInTheDocument();
+    fireEvent.keyDown(askBox(), { key: "Escape" });
+    expect(bar()).toBeNull();
+    expect(within(panel()!).getByRole("button", { name: "Stop Esc" })).toBeInTheDocument();
+    expect(host.calls("ask")).toHaveLength(1);
+
+    fireEvent.keyDown(askBox(), { key: "Escape" });
+    await within(panel()!).findByText("Stopped before the answer finished.");
+    expect(host.calls("ask")).toEqual([
+      [RUN, "Who calls ValidateName?", "--json"],
+      [RUN, "--stop", "1", "--json"],
+    ]);
+    fireEvent.keyDown(askBox(), { key: "Escape" });
+    await waitFor(() => expect(panel()).toBeNull());
+    asked.open();
+  }, 30_000);
 });

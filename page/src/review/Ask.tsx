@@ -30,8 +30,8 @@ export const [panelTab, setPanelTab] = createSignal<PanelTab>("ask");
  * opens a box beside the selection, clear of the draft cards, that saves a draft comment on the
  * selected line of the diff, or for prose adds the quote and the comment to the review's message, and
  * then closes, saying what it did on the Submit and decision bars. The panel folds to a rail on the
- * right, which a click opens on the tab chosen last, and A on its Ask tab; Esc closes it. The handle
- * on its left edge resizes it.
+ * right, which a click opens on the tab chosen last, and A on its Ask tab; Esc stops the ask that runs
+ * in the shown conversation, or else closes it. The handle on its left edge resizes it.
  */
 export function createAsk(store: PageStore, quiet: () => boolean = () => false) {
   const [open, setOpen] = createSignal(false);
@@ -416,11 +416,13 @@ function AskingLine(props: { startedAt: string | undefined }) {
 /** One question in a conversation, as its saved ask stands: its answer, with Add as draft comment,
  * which saves it on the conversation's line of the diff, or else in the review's message under its
  * quote, either way marked as the answer to this ask; what the agent did so far and the answer so far
- * as the agent writes it, over "Asking…", while whooper ask answers it; or "Interrupted" or "Failed:" in red, under what the answer
- * got to, with Retry, which asks it again in place. */
+ * as the agent writes it, over "Asking…" and Stop, while whooper ask answers it; or "Interrupted" or
+ * "Failed:" in red, or "Stopped", under what the answer and the steps got to, with Retry, which asks it
+ * again in place. */
 function AskItem(props: { store: PageStore; ask: Ask; quote: string | null; from: string | null }) {
   const feedback = createFeedback();
   const retry = createFeedback();
+  const stopping = createFeedback();
   // The start of the attempt Retry replaced: a retry that failed before whooper ask started it again
   // says why on its own line, and one that started has its record say how it went.
   let retried: string | undefined;
@@ -450,11 +452,25 @@ function AskItem(props: { store: PageStore; ask: Ask; quote: string | null; from
       <Button onClick={again}>Retry</Button>
     </div>
   );
+  const stop = () => {
+    void stopping.run("Stopping…", async () => {
+      await props.store.stopAsk(props.ask.id);
+      return {};
+    });
+  };
+  const steps = () => (
+    <Show when={props.ask.steps?.length}>
+      <ol class="ask-steps" aria-label="What the agent did so far">
+        <For each={props.ask.steps}>{(step) => <li>{step}</li>}</For>
+      </ol>
+    </Show>
+  );
   return (
     <div class="ask-answer">
       <p class="ask-question">{props.ask.question}</p>
       <Switch>
-        <Match when={retry.pending()}>
+        {/* Until the retried ask's record says it asks again, which then shows its steps and Stop. */}
+        <Match when={retry.pending() && (status() !== "asking" || props.ask.started_at === retried)}>
           <FeedbackLine feedback={retry} held={false} />
         </Match>
         <Match when={status() === "answered"}>
@@ -480,13 +496,24 @@ function AskItem(props: { store: PageStore; ask: Ask; quote: string | null; from
         <Match when={status() === "asking"}>
           {/* The API sends a reply that follows a tool's result only once it ends, so an answer that
               reads files streams in at the end; the steps show what the agent does until then. */}
-          <Show when={props.ask.steps?.length}>
-            <ol class="ask-steps" aria-label="What the agent did so far">
-              <For each={props.ask.steps}>{(step) => <li>{step}</li>}</For>
-            </ol>
-          </Show>
+          {steps()}
           {partial()}
-          <AskingLine startedAt={props.ask.started_at} />
+          {/* Esc in the panel presses Stop (AskPanel). */}
+          <div class="ask-asking">
+            <AskingLine startedAt={props.ask.started_at} />
+            <Button data-ask-stop disabled={stopping.pending()} onClick={stop}>
+              {stopping.pending() ? "Stopping…" : "Stop"} <kbd>Esc</kbd>
+            </Button>
+          </div>
+          <Show when={!stopping.pending()}>
+            <FeedbackLine feedback={stopping} held={false} />
+          </Show>
+        </Match>
+        <Match when={status() === "stopped"}>
+          {steps()}
+          {partial()}
+          <p class="w-hint">Stopped before the answer finished.</p>
+          {retryButton()}
         </Match>
         <Match when={status() === "interrupted"}>
           {partial()}
@@ -570,7 +597,7 @@ export function ResizeHandle(props: { width: AskWidth; shown: () => number; max:
 function otherLabel(thread: Ask[]): string {
   const count = thread.length === 1 ? "1 question" : `${thread.length} questions`;
   const last = askStatus(thread[thread.length - 1]);
-  const word = { asking: "asking…", interrupted: "interrupted", failed: "failed", answered: "" }[last];
+  const word = { asking: "asking…", interrupted: "interrupted", failed: "failed", stopped: "stopped", answered: "" }[last];
   return word ? `${count} · ${word}` : count;
 }
 
@@ -696,10 +723,13 @@ export function AskPanel(props: { ask: AskState; width?: AskWidth }) {
         aria-label={panelTab() === "ask" ? "Ask about this PR" : "PR details"}
         style={{ "--ask-width": `${shownWidth()}px` }}
         onKeyDown={(event) => {
-          if (event.key === "Escape" && !event.defaultPrevented) {
-            event.preventDefault();
-            props.ask.close();
-          }
+          if (event.key !== "Escape" || event.defaultPrevented) return;
+          event.preventDefault();
+          // Esc stops the shown conversation's ask that runs, and closes the panel when none runs. The
+          // selection bar, the Comment box, and the find bar take their Esc before it gets here.
+          const stop = event.currentTarget.querySelector<HTMLButtonElement>("[data-ask-stop]");
+          if (stop) stop.click();
+          else props.ask.close();
         }}
       >
         <ResizeHandle width={width} shown={shownWidth} max={maxWidth} label="Resize the Ask panel" controls="ask-panel" />

@@ -617,7 +617,8 @@ its conversation (its own for a new one), `question`, `finding` (its ID or null)
 when the limit passes before it starts, and, like a run that fails, saves `failed`; its number is
 not used again. An ask stopped by a signal, as when Prompting Time quits, or killed, leaves its
 record `asking`; whooper show reports such a record as `interrupted` once its `pid` no longer names a
-live whooper ask, or a day after it started, whatever the process. An ask's prompt names only the
+live whooper ask, or a day after it started, whatever the process. An ask the user stopped
+([Stop an ask](#stop-an-ask)) says `stopped`. An ask's prompt names only the
 earlier asks that have their answer, and a follow-up carries only those.
 
 A Claude ask streams its answer: the run prints partial messages (`--include-partial-messages`) to its
@@ -634,16 +635,34 @@ so the answer of an ask that reads files appears only at its end (seen with Clau
 2026-12-01). Until then whooper ask writes a line per tool call of the run to `asks/<n>.steps.txt`,
 such as "Reading diff.patch" or "Searching for readConfig in head"; whooper show lists them as `steps`
 while the ask runs, and the page shows them above the answer so far, the same way. whooper ask removes
-the file when the ask ends. A Devin ask writes its answer to a file at the end, so it shows "Asking…" until
+the file when the ask ends, except when the user stopped it, which keeps the steps with the answer so
+far until a retry. A Devin ask writes its answer to a file at the end, so it shows "Asking…" until
 the answer comes, as before; Devin's CLI prints no stream it could read in print mode once the run
 calls a tool. `[jobs] ask = "claude"` streams the answers about Devin's reviews too.
 
-`bin/whooper ask <run-id> --retry <n> [--json]` asks an interrupted or failed ask again in place: it
+`bin/whooper ask <run-id> --retry <n> [--json]` asks an interrupted, stopped, or failed ask again in place: it
 rewrites `asks/<n>.json` as `asking`, with the same number, thread, question, quote, and finding,
 and a prompt that carries the conversation's answered asks before it, then saves the answer or the
 failure there. It refuses an ask still being answered or one that has its answer. The page's Ask
-panel shows an interrupted ask as "Interrupted: the answer didn't finish." in red, and a failed one
-as "Failed:" and why, each with Retry, which runs this.
+panel shows an interrupted ask as "Interrupted: the answer didn't finish." in red, a stopped one as
+"Stopped before the answer finished.", and a failed one as "Failed:" and why, each with Retry, which
+runs this.
+
+### Stop an ask
+
+`bin/whooper ask <run-id> --stop <n> [--json]` stops ask n while its agent answers. The Ask panel's
+Stop button beside "Asking…" runs it, as does Esc while the focus is in the panel and an ask of the
+conversation it shows runs; Esc that closes the selection bar, the Comment box, or the find bar does
+only that. It refuses a number that names no saved ask, an ask that is not being answered, and one
+whose recorded `pid` is not that ask's whooper ask: a live whooper ask whose command line names the run
+and that started no later than the record's `started_at`. Otherwise it writes `asks/<n>.stop` and sends
+that process TERM. whooper ask then stops its agent's process tree as for any signal (TERM, then
+SIGKILL 4 seconds later), sees the file, and saves the record as `stopped`, keeping
+`asks/<n>.partial.md` and `asks/<n>.steps.txt`, and exits 1. A whooper ask that has not saved its
+record 8 seconds after the TERM is killed with SIGKILL, along with the process trees of its children,
+which run in sessions of their own, and whooper ask --stop saves the record itself. It removes
+`asks/<n>.stop` either way, and a retry removes it too. An ask that ended on its own meanwhile keeps
+what it saved. It writes only in the run's `asks/` folder and posts nothing.
 
 ## Rerun a review
 

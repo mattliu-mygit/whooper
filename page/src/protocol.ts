@@ -61,8 +61,11 @@
 //                              bin/whooper-ask: the Ask panel's question, about selected text or a
 //                              follow-up in conversation n; prints the saved Ask
 //   ask <run-id> --retry <n> --json
-//                              bin/whooper-ask: asks ask n again in place, after it was interrupted
-//                              or failed; prints the saved Ask
+//                              bin/whooper-ask: asks ask n again in place, after it was interrupted,
+//                              stopped, or failed; prints the saved Ask
+//   ask <run-id> --stop <n> --json
+//                              bin/whooper-ask: stops ask n while its agent answers, keeping its
+//                              answer so far and steps; prints the saved Ask, stopped
 //   submit <run-id> [--approve-anyway] [--allow-mentions]
 //                              bin/whooper-submit, after Prompting Time's confirmation
 //   skip <run-id> [--undo], remove <run-id> [--undo], retry <run-id>
@@ -482,8 +485,8 @@ export interface Ask {
   quote?: string | null;
   from?: string | null;
   /** asking while whooper ask runs, interrupted once its process is gone without an answer (as when
-   * Prompting Time quit), answered, or failed with `error`; an older Whooper leaves it out of what is
-   * always an answer. */
+   * Prompting Time quit), stopped when the user stopped it (Stop), answered, or failed with `error`; an
+   * older Whooper leaves it out of what is always an answer. */
   status?: AskStatus;
   /** The answer, once there is one. */
   answer?: string | null;
@@ -492,7 +495,7 @@ export interface Ask {
    * (Devin). */
   partial?: string;
   /** What the agent did so far, one line per tool it called, such as "Reading diff.patch", from
-   * asks/<id>.steps.txt, while it asks; absent otherwise, and for Devin. */
+   * asks/<id>.steps.txt, while it asks and after the user stopped it; absent otherwise, and for Devin. */
   steps?: string[];
   /** Why it failed. */
   error?: string | null;
@@ -500,7 +503,7 @@ export interface Ask {
   started_at?: string;
 }
 
-export type AskStatus = "asking" | "answered" | "failed" | "interrupted";
+export type AskStatus = "asking" | "answered" | "failed" | "interrupted" | "stopped";
 
 /** An ask's status, an older Whooper's saved ask counting as answered. */
 export const askStatus = (ask: Ask): AskStatus => ask.status ?? "answered";
