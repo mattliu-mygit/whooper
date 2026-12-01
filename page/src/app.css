@@ -1646,3 +1646,86 @@ ul {
 .more-lines-error {
   color: var(--s-text-muted);
 }
+
+/* Regions of code (CodeRegions.tsx): a quiet bar above a file's code with its outline and the
+   functions it names most. The three helper colors mean only "this function": each sits beside its
+   name in the bar, and its line numbers' band and underlined names share it. Each is at least 4.3:1
+   on the code background and on added and deleted lines, in light and dark. */
+:root {
+  --w-helper-1: light-dark(oklch(0.52 0.15 255), oklch(0.74 0.11 250));
+  --w-helper-2: light-dark(oklch(0.52 0.17 320), oklch(0.75 0.13 320));
+  --w-helper-3: light-dark(oklch(0.52 0.09 195), oklch(0.77 0.09 195));
+}
+
+.w-regions {
+  display: grid;
+  gap: 2px;
+  padding: var(--s-space-4) var(--s-space-12);
+  border-block-end: var(--s-border-thin) solid var(--s-border-muted);
+  color: var(--s-text-secondary);
+  font-size: var(--s-size-xs);
+}
+
+.w-regions-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--s-space-8);
+}
+
+.w-regions-head {
+  color: var(--s-text-muted);
+  font-weight: 600;
+}
+
+.w-regions-chip,
+.w-regions-link {
+  padding: 1px var(--s-space-4);
+  border: 0;
+  border-radius: var(--s-radius-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-family: var(--s-code-font-family);
+  cursor: pointer;
+}
+
+.w-regions-chip:hover,
+.w-regions-link:hover {
+  color: var(--s-text);
+  background: color-mix(in oklch, var(--s-text) 8%, transparent);
+}
+
+.w-regions-chip:focus-visible,
+.w-regions-link:focus-visible {
+  outline: var(--s-focus-ring-width) solid var(--s-focus-ring-color);
+  outline-offset: var(--s-focus-ring-offset);
+}
+
+.w-regions-chip[aria-pressed="true"] {
+  color: var(--s-text);
+  background: var(--s-secondary);
+}
+
+.w-regions-chip code,
+.w-regions-row > code {
+  font-size: inherit;
+}
+
+.w-regions-link {
+  padding-inline: 2px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.w-regions-dim {
+  color: var(--s-text-muted);
+}
+
+.w-regions-swatch {
+  display: inline-block;
+  inline-size: 3px;
+  block-size: 0.9em;
+  margin-inline-end: 5px;
+  vertical-align: -1px;
+}
