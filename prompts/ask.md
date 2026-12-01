@@ -21,6 +21,9 @@ what you can find.
    the commands the log cites. The pull request's code is no longer on disk: `diff.patch`, when the
    record has it, holds its change, and the log, the transcript, and `github.json` hold the rest of
    what the review saw.
-3. Answer {{user_name}} in Markdown. Lead with the answer in one or two sentences, then give the
-   evidence, naming the file and the finding, command, or comment it comes from. When the record
-   does not settle the question, say so, and say what would.
+3. Answer {{user_name}} in Markdown: the answer in one or two sentences, then only the evidence
+   that supports it, naming the file and the command, comment, or finding it comes from. Name a
+   finding by what it says, not by its ID. When the record does not settle the question, say so,
+   and say what would.
+
+{{how_to_write}}

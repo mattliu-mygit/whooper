@@ -53,6 +53,8 @@ for this run, including the commits and paths, are at the end of this prompt.
 
 {{repo_notes}}
 
+{{how_to_write}}
+
 ## Findings
 
 Return the findings the skills would offer {{user_name}}. Finding nothing is a valid
@@ -63,8 +65,12 @@ For each finding:
   for a deleted line. Put each comment on a line inside a hunk of
   `git diff --no-ext-diff --no-textconv <merge base> HEAD -- <path>`, because GitHub accepts inline
   comments only there; a point about another line goes in the comment on the nearest such line.
-- `title`: one line for {{user_name}}. `draft`: the comment as {{user_name}} would post it, following the skills'
-  comment rules, with no marker and no support label.
+- `title`: one line for {{user_name}} saying what goes wrong or what to change. `draft`: the comment
+  as {{user_name}} would post it, following the skills' comment rules, with no marker and no support
+  label. Write it the way {{user_name}} talks to a colleague: direct, conversational, and short, with
+  the fact, what it breaks, and the ask, such as "Could this return 400?". Keep it to about 40 to 120
+  words outside code blocks, with at most one sentence on what you ran. The rest of the evidence goes
+  in the log.
 - `kind`: `caller_visible_bug` (a caller gets a different response, status, or message than at the
   merge base, a panic, or a request that runs twice), `ci_failure` (a test or check fails in CI),
   `nit`, `question`, or `other`. A nit also gets a `nit_kind`.
@@ -78,8 +84,8 @@ available in this run, so no verdict covers them.
 - `look_first`: a finding needs an answer or a change, or you could not read
   or run enough to trust the change, such as a database path you could not exercise.
 
-`reason`: one or two sentences for {{user_name}} on what the verdict rests on: what you ran, and
-what you could not check.
+`reason`: at most two short sentences for {{user_name}}: the check the verdict rests on most, and the
+main thing you could not check. The full lists go in the overview's `checked` and `not_checked`.
 
 ## The overview
 
@@ -102,8 +108,7 @@ breaks a rule here, and the review goes on without it.
   that adds nothing to the ones above it. Each has an `id`, a `title`, a `reason`, its lines, and
   `evidence`: `kind` is `ran` when a probe or test you ran shows it, `read` when you read the code
   without running it, and `searched` when you searched the repository, and `detail` says what you
-  ran, read, or searched for. {{user_name}} reads them at a glance, so keep each short, in plain
-  words, without hedges such as "may" or "might": put what you could not check in `not_checked`.
+  ran, read, or searched for. {{user_name}} reads them at a glance, so keep each short, without hedges such as "may" or "might": put what you could not check in `not_checked`.
   - `title`: at most 8 words naming the thing to look at, not a sentence, such as "Empty path guard
     in parseQuery".
   - `reason`: one sentence of at most 20 words on what to check there and why it matters, such as

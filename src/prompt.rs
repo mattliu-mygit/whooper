@@ -81,8 +81,26 @@ pub fn wording(agent: &str) -> BTreeMap<&'static str, String> {
     pairs.into_iter().collect()
 }
 
-/// The values every prompt takes from the config.
+/// The values every prompt takes from the config, with prompts/writing.md filled in from the rest as
+/// how_to_write.
 fn common(whooper: &Whooper) -> Result<BTreeMap<&'static str, String>> {
+    let mut values = names(whooper)?;
+    values.insert("how_to_write", how_to_write_from(&values)?);
+    Ok(values)
+}
+
+/// prompts/writing.md filled in: how each agent run writes the text a person reads. Every prompt
+/// includes it.
+pub fn how_to_write(whooper: &Whooper) -> Result<String> {
+    how_to_write_from(&names(whooper)?)
+}
+
+fn how_to_write_from(values: &BTreeMap<&str, String>) -> Result<String> {
+    Ok(fill(&template("writing")?, values)?.trim_end().to_string())
+}
+
+/// The names every prompt takes from the config.
+fn names(whooper: &Whooper) -> Result<BTreeMap<&'static str, String>> {
     let skills: Vec<String> = table(&whooper.values, "review")
         .get("skills")
         .and_then(Value::as_array)
@@ -508,6 +526,45 @@ notes = "notes.md"
                 .contains("Notes for this repository:\n\nNone.")
         );
         assert!(!poll(&w).unwrap().contains("{{"));
+    }
+
+    /// Each agent run writes for a person by the same rules, so every prompt holds prompts/writing.md
+    /// once, filled in.
+    #[test]
+    fn every_prompt_includes_how_to_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let w = whooper(dir.path());
+        let section = how_to_write(&w).unwrap();
+        assert!(section.starts_with("## How to write\n\nSam reads what you write"));
+        let run = dir.path().join("run");
+        fs::create_dir(&run).unwrap();
+        let context = AskContext {
+            finding: None,
+            quote: None,
+            from: None,
+            conversation: &[],
+        };
+        for (name, text) in [
+            (
+                "review",
+                review(&w, "example-org/example-repo", "devin").unwrap(),
+            ),
+            ("ask", ask(&w, "claude", &run, "Why?", &context).unwrap()),
+            ("poll", poll(&w).unwrap()),
+            (
+                "resolve",
+                crate::request::resolve_prompt(&w, "my open PRs").unwrap(),
+            ),
+        ] {
+            assert_eq!(text.matches(&section).count(), 1, "{name}");
+        }
+        for entry in fs::read_dir(config::root().join("prompts")).unwrap() {
+            let path = entry.unwrap().path();
+            if path.file_name().unwrap() != "writing.md" {
+                let text = fs::read_to_string(&path).unwrap();
+                assert!(text.contains("{{how_to_write}}"), "{}", path.display());
+            }
+        }
     }
 
     #[test]

@@ -754,13 +754,14 @@ pub fn request(whooper: &Whooper, text: &str, queue: bool, picks: &[String]) -> 
 }
 
 /// The prompt that asks the agent which PRs text means.
-fn resolve_prompt(whooper: &Whooper, text: &str) -> String {
+pub(crate) fn resolve_prompt(whooper: &Whooper, text: &str) -> Result<String> {
     let repos: Vec<&str> = table(&whooper.values, "repos")
         .keys()
         .map(String::as_str)
         .collect();
-    format!(
-        "You find the GitHub pull requests that a request to Whooper, a review helper, names. The request is from {login}, in their words:\n\n<request>\n{text}\n</request>\n\nThe repos Whooper reviews: {repos}. Read GitHub with gh, which is signed in as {login}; this run allows only `gh pr list`, `gh pr view`, and `gh search prs`, all of which only read. For example `gh pr list --repo {first} --author <login> --state open --json number,title,author,headRefName,baseRefName` lists someone's open PRs, and `gh search prs --repo {first} <words> --state open --json number,title,author` searches titles and bodies.\n\nWhen the request names a stack, any one PR of the stack is enough: Whooper adds the rest of the stack itself.\n\nAnswer with the pull requests only, one per line, each as owner/repo#number, such as {first}#123, and no other text. When no pull request fits, answer one line: none: and why.\n",
+    Ok(format!(
+        "You find the GitHub pull requests that a request to Whooper, a review helper, names. The request is from {login}, in their words:\n\n<request>\n{text}\n</request>\n\nThe repos Whooper reviews: {repos}. Read GitHub with gh, which is signed in as {login}; this run allows only `gh pr list`, `gh pr view`, and `gh search prs`, all of which only read. For example `gh pr list --repo {first} --author <login> --state open --json number,title,author,headRefName,baseRefName` lists someone's open PRs, and `gh search prs --repo {first} <words> --state open --json number,title,author` searches titles and bodies.\n\nWhen the request names a stack, any one PR of the stack is enough: Whooper adds the rest of the stack itself.\n\nAnswer with the pull requests only, one per line, each as owner/repo#number, such as {first}#123, and no other text. When no pull request fits, answer one line: none: and why.\n\n{how_to_write}\n",
+        how_to_write = crate::prompt::how_to_write(whooper)?,
         login = whooper.login,
         text = text.trim(),
         repos = if repos.is_empty() {
@@ -769,7 +770,7 @@ fn resolve_prompt(whooper: &Whooper, text: &str) -> String {
             repos.join(", ")
         },
         first = repos.first().copied().unwrap_or("owner/repo"),
-    )
+    ))
 }
 
 /// Asks the review agent, with the review model, which PRs text means: a run that may read GitHub with
@@ -786,7 +787,7 @@ fn resolve(whooper: &Whooper, text: &str) -> Result<(Vec<Ref>, Option<String>)> 
     proc::catch_signals();
     let folder = new_folder(&whooper.state.join("requests"))?;
     let prompt = folder.join("prompt.md");
-    fs::write(&prompt, resolve_prompt(whooper, text))?;
+    fs::write(&prompt, resolve_prompt(whooper, text)?)?;
     let answer = folder.join("answer.md");
     let prefix = folder.join("resolve");
     let minutes = whooper.limits.ask;
