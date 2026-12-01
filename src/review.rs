@@ -27,8 +27,8 @@
 //! repo's teardown script runs (the run directory keeps what the setup and teardown scripts print as
 //! setup.log and teardown.log), and the worktrees and the lock, with work/, go away. A review killed
 //! before then, as when its round stops and the review has not ended 4 seconds later, leaves its lock,
-//! which the next review of the PR takes over and deletes, and its worktrees, tmp/, and refs, which the
-//! next round, or whooper run as it starts, removes (src/clean.rs).
+//! which the next review of the PR takes over and deletes, and its worktrees, tmp/ and other scratch
+//! folders, and refs, which the next round, or whooper run as it starts, removes (src/clean.rs).
 //!
 //! Reviews of different PRs run side by side, as whooper round runs up to [review] parallel at once:
 //! each has its own run directory, worktrees, lock, and environment for its setup script. They take
@@ -843,7 +843,7 @@ impl Review {
             ("WHOOPER_BASE".into(), shown(run.join("base"))),
             ("WHOOPER_CHANGED".into(), shown(work.join("changed.txt"))),
             ("WHOOPER_SETUP_ENV".into(), shown(work.join("setup.env"))),
-            // The reviews' own Go build cache, which each round trims (src/clean.rs).
+            // The reviews' own Go build cache, which rounds trim (src/clean.rs).
             ("GOCACHE".into(), shown(go_cache)),
         ];
         let mut setup = "none".to_string();
@@ -1113,7 +1113,10 @@ impl Review {
                 .stderr(Stdio::null())
                 .status();
         }
-        let _ = fs::remove_dir_all(self.run.join("tmp"));
+        // tmp/, and the folders the agent made for scratch, such as a Terraform provider cache.
+        for folder in crate::clean::review_folders(&self.run) {
+            let _ = fs::remove_dir_all(folder);
+        }
         let _ = &self.item_path;
         lock::release(&self.lock);
     }
