@@ -103,7 +103,6 @@ fn settings_get_fills_in_whoopers_defaults() {
             "review": {"timeout_minutes": 45, "parallel": 3, "skills": ["review-skill", "language-skill"]},
             "ask": {"timeout_minutes": 30},
             "sync": {"interval_minutes": 15, "skip_closed": true},
-            "github": {"team_requests": false, "teams": []},
             "runs_on": {"review": "claude", "ask": "claude", "poll": "claude", "rewrite_places": "claude"},
         })
     );
@@ -111,53 +110,6 @@ fn settings_get_fills_in_whoopers_defaults() {
 
 /// What the settings form shows for a job that runs on the AI above.
 const SAME: &str = "Same as above";
-
-#[test]
-fn team_requests_take_a_switch_and_a_list_of_org_slash_team() {
-    let w = Whooper::new();
-    w.ok(&[
-        "settings",
-        "set",
-        r#"{"github": {"team_requests": true, "teams": ["example-org/evals-team"]}}"#,
-    ]);
-    assert_eq!(
-        settings(&w)["github"],
-        json!({"team_requests": true, "teams": ["example-org/evals-team"]})
-    );
-    // The save keeps [github]'s other keys.
-    assert!(config_text(&w).contains("orgs = [\"example-org\", \"sample-org\"]"));
-    assert!(
-        refused(
-            &w,
-            &[
-                "settings",
-                "set",
-                r#"{"github": {"teams": ["evals-team"]}}"#
-            ]
-        )
-        .contains("settings.github.teams[0]")
-    );
-    for (line, said) in [
-        (
-            "team_requests = \"yes\"",
-            "whooper: [github] team_requests takes true or false",
-        ),
-        (
-            "teams = [\"evals-team\"]",
-            "whooper: [github] teams takes a list of teams as org/team, such as [\"wandb/evals-team\"]",
-        ),
-        (
-            "teams = \"example-org/evals-team\"",
-            "whooper: [github] teams takes a list of teams as org/team",
-        ),
-    ] {
-        use_config(
-            &w,
-            &CONFIG.replacen("[github]\n", &format!("[github]\n{line}\n"), 1),
-        );
-        assert!(refused(&w, &["status"]).starts_with(said), "{line}");
-    }
-}
 
 #[test]
 fn a_config_without_ai_or_jobs_runs_every_job_on_claude_code() {

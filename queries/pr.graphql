@@ -13,7 +13,7 @@ fragment PullRequestFields on PullRequest {
   author { login }
   reviewRequests(first: 100) {
     totalCount
-    nodes { requestedReviewer { ... on User { login } ... on Team { combinedSlug } } }
+    nodes { requestedReviewer { ... on User { login } } }
   }
   reviews(first: 100) {
     totalCount

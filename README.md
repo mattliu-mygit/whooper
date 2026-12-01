@@ -201,8 +201,7 @@ tests run side by side instead of one file after another; a new file there needs
 `bin/whooper settings get` prints the settings `schemas/settings.json` describes as JSON, with
 Whooper's defaults for what the config leaves out. They are the ones a settings form may edit:
 the AI each job runs on, `[schedule]`, `[poll] timeout_minutes`, each AI's models, `[review]`
-`timeout_minutes`, `parallel`, and `skills`, `[ask] timeout_minutes`, `[sync]`, and `[github]`
-`team_requests` and `teams` ([What counts as work](#what-counts-as-work)).
+`timeout_minutes`, `parallel`, and `skills`, `[ask] timeout_minutes`, and `[sync]`.
 `bin/whooper settings set '{"schedule": {"interval_minutes": 30}}'` saves part of them. It checks
 the values against the schema, and the config as it would be saved with the checks Whooper runs
 when it starts, and only then rewrites the lines of those keys, keeping the file's comments. On a
@@ -1372,12 +1371,7 @@ since the runner has no Prompting Time checkout to install it from.
 posts only. Only PRs in the configured GitHub orgs count. Each item is one PR and one kind:
 
 - **first_review**: a GitHub review request names the user and the user has not reviewed the PR,
-  or a post in the ask channel asks the user for a review. With `[github] team_requests = true`
-  (the settings form's "Also review PRs requested from my teams"; off by default), a request that
-  names a team the user is in counts too, such as a team CODEOWNERS adds: whooper-fetch then
-  searches `review-requested:<login>`, which matches those, instead of `user-review-requested:<login>`.
-  `[github] teams`, such as `["wandb/evals-team"]`, keeps only the requests of those teams, read
-  from each PR's review requests; left empty, every team of the user's counts. A post that does not mention the user
+  or a post in the ask channel asks the user for a review. A post that does not mention the user
   counts only while it has no :eyes: and no one but bots and the PR author has reviewed the PR in
   the last 8 hours, and only while the user has not reviewed it. Such an untagged ask gets a full
   review whatever the PR's size, as any other item does.
