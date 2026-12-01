@@ -2,11 +2,22 @@
  * review's prose, by its name. */
 export type Anchor = { kind: "code"; path: string; side: "LEFT" | "RIGHT"; line: number } | { kind: "prose"; from: string };
 
-/** Text the user selected in the review, where it sits, and the box it fills on screen. */
+/** A box on screen, as getBoundingClientRect gives it. */
+export interface Rect {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+}
+
+/** Text the user selected in the review, where it sits, the box it fills on screen, and the element
+ * outside any shadow root that holds it, such as a diff's diffs-container, which moves with the
+ * selection as the review scrolls and outlives Pierre drawing the lines again. */
 export interface Selected {
   text: string;
   anchor: Anchor;
-  rect: { top: number; bottom: number; left: number; right: number };
+  rect: Rect;
+  holder: Element;
 }
 
 /** Where an anchor sits, as the Ask panel and the ask's prompt say it: "orders.go:88", "orders.go:88
@@ -119,7 +130,8 @@ export function readSelection(root: HTMLElement): Selected | null {
   const anchor: Anchor = line ? { kind: "code", ...line } : { kind: "prose", from: partOf(range.startContainer) };
   const box = (live ?? document.getSelection()?.getRangeAt(0))?.getBoundingClientRect?.();
   const rect = box && box.width + box.height > 0 ? box : root.getBoundingClientRect();
-  return { text, anchor, rect: { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right } };
+  const holder = closest(range.startContainer, (element) => element.getRootNode() === document) ?? root;
+  return { text, anchor, rect: { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right }, holder };
 }
 
 /** A review message with quote and the user's words added: the quote as a Markdown block quote, then

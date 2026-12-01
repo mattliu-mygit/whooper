@@ -102,9 +102,10 @@ export interface PageState {
   answers: { question: string; answer: string }[];
   /** The Ask panel's answers this session, which whooper-show lists too once it reads the review again. */
   asked: Ask[];
-  /** What the last Discard did, "Discarded. …", which the Submit bar and the decision bar show once
-   * the card is gone; null before one. */
-  discarded: string | null;
+  /** What the last draft comment the Comment box saved or the last Discard did, "Added a draft comment
+   * on …" or "Discarded. …", which the Submit bar and the decision bar show once the box or the card is
+   * gone; null before one. */
+  draftsSaid: string | null;
   /** What whooper-submit printed after it posted the review on screen. */
   submitted: string | null;
   /** The lists' word on the last approval, which returned to the list: "Posting approval for
@@ -254,7 +255,7 @@ export function createPageStore(link: HostLink) {
     loadError: null,
     answers: [],
     asked: [],
-    discarded: null,
+    draftsSaid: null,
     submitted: null,
     notice: null,
   });
@@ -625,7 +626,7 @@ export function createPageStore(link: HostLink) {
       s.loadError = null;
       s.answers = [];
       s.asked = [];
-      s.discarded = null;
+      s.draftsSaid = null;
       s.submitted = null;
       // A review the user opens after an approval ended leaves its word behind; one still posting
       // keeps it, for the list to show when the user comes back.
@@ -988,7 +989,7 @@ export function createPageStore(link: HostLink) {
     /** Whether a round runs: one the page asked for, or one whooper-status says runs. */
     polling: () => rounds() > 0 || state.status?.round.running === true,
     /** Deletes an added comment, the user's or an Ask answer's, from the drafts with whooper draft
-     * remove, so its card goes, and says so in `discarded`; resolves with those words. */
+     * remove, so its card goes, and says so in `draftsSaid`; resolves with those words. */
     discard: async (finding: string) => {
       const id = runId();
       const comment = state.review ? addedComment(state.review, finding) : undefined;
@@ -998,9 +999,16 @@ export function createPageStore(link: HostLink) {
       setState((s) => {
         if (s.review?.run_id !== id) return;
         s.review.drafts = drafts;
-        s.discarded = said;
+        s.draftsSaid = said;
       });
       return said;
+    },
+    /** Says what a draft change on run `id` did on the Submit and decision bars, as the Comment box
+     * does once it closes; nothing once another review is open. */
+    sayDrafts: (id: string, said: string) => {
+      setState((s) => {
+        if (s.review?.run_id === id) s.draftsSaid = said;
+      });
     },
     dispose: () => {
       disposed = true;

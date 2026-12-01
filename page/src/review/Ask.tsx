@@ -7,8 +7,10 @@ import { createSameMemo } from "../same";
 import { askThreads, type PageStore } from "../store";
 import { TITLE } from "../text";
 import { ASK_WIDTH, askWidth, fitAskWidth, type AskWidth } from "./askWidth";
+import { EDIT_DRAFT } from "../DraftThread";
+import { placeCommentBox } from "./commentBox";
 import { PrTab } from "./PrTab";
-import { anchorText, readSelection, withQuote, type Anchor, type Selected } from "./selection";
+import { anchorText, readSelection, withQuote, type Anchor, type Rect, type Selected } from "./selection";
 
 /** What the Ask panel shows: a new question, about text the user selected or about the whole review,
  * or the conversation ask `id` started, where the next question follows up. */
@@ -25,8 +27,9 @@ export const [panelTab, setPanelTab] = createSignal<PanelTab>("ask");
  * The Ask panel and the selection bar of one open review. Selecting text in the review, in its prose,
  * its findings, or its diff's code, shows a bar at the selection with Ask (A) and Comment (C); Esc
  * closes it. Ask opens the panel on a new question quoting the selection and where it sits; Comment
- * opens a box at the selection that saves a draft comment on the selected line of the diff, or for
- * prose adds the quote and the comment to the review's message. The panel folds to a rail on the
+ * opens a box beside the selection, clear of the draft cards, that saves a draft comment on the
+ * selected line of the diff, or for prose adds the quote and the comment to the review's message, and
+ * then closes, saying what it did on the Submit and decision bars. The panel folds to a rail on the
  * right, which a click opens on the tab chosen last, and A on its Ask tab; Esc closes it. The handle
  * on its left edge resizes it.
  */
@@ -102,38 +105,117 @@ function codeAnchor(review: Review, from: string | null | undefined): Extract<An
  * added to the review's message. Text from ask `fromAsk`'s answer, which an AI wrote, is saved as from
  * that ask, so submit marks the comment "AI comment (vetted)"; in the message, which is one text the
  * user edits, the page writes that line before the answer's block itself. Resolves with what it did,
- * in words. */
-async function saveDraft(store: PageStore, anchor: Anchor | null, quote: string | null, text: string, fromAsk?: number): Promise<string> {
+ * in words, and the ID of the comment it added, or null for the message. */
+async function saveDraft(
+  store: PageStore,
+  anchor: Anchor | null,
+  quote: string | null,
+  text: string,
+  fromAsk?: number,
+): Promise<{ said: string; id: string | null }> {
   if (anchor?.kind === "code") {
-    await store.changeDraft({ op: "add", path: anchor.path, side: anchor.side, line: anchor.line, text: text.trim(), fromAsk });
-    return `Added a draft comment on ${anchorText(anchor)}. It goes out only when you submit the review.`;
+    const before = new Set((store.state.review!.drafts.comments ?? []).map((c) => c.id));
+    const drafts = await store.changeDraft({ op: "add", path: anchor.path, side: anchor.side, line: anchor.line, text: text.trim(), fromAsk });
+    const added = (drafts.comments ?? []).find((c) => !before.has(c.id));
+    return { said: `Added a draft comment on ${anchorText(anchor)}. It goes out only when you submit the review.`, id: added?.id ?? null };
   }
   const message = store.state.review!.drafts.message;
   const added = quote ? withQuote("", quote, text) : text.trim();
   const block = fromAsk === undefined ? added : `${VETTED}\n\n${added}`;
   await store.changeDraft({ op: "message", text: [message.trim(), block].filter(Boolean).join("\n\n") });
-  return "Added to the review's message. It goes out only when you submit the review.";
+  return { said: "Added to the review's message. It goes out only when you submit the review.", id: null };
 }
+
+/** The cards in root, nearest window position `y` first, that `pick` takes. */
+function cardsNear(root: HTMLElement, y: number, pick: (card: HTMLElement) => boolean): HTMLElement[] {
+  const away = (card: HTMLElement) => Math.abs(card.getBoundingClientRect().top - y);
+  return [...root.querySelectorAll<HTMLElement>("section[data-draft-line]")].filter(pick).sort((a, b) => away(a) - away(b));
+}
+
+/** The cards drawn for the draft comments on the anchor's line, nearest window position `y` first. */
+const cardsOnLine = (root: HTMLElement, anchor: Extract<Anchor, { kind: "code" }>, y: number) =>
+  cardsNear(
+    root,
+    y,
+    (card) =>
+      card.dataset.draftPath === anchor.path && card.dataset.draftSide === anchor.side && card.dataset.draftLine === String(anchor.line),
+  );
+
+/** The boxes of the draft cards the window shows, which the Comment box keeps clear of. */
+const shownCards = (root: HTMLElement) =>
+  [...root.querySelectorAll("section[data-draft-line]")]
+    .map((card) => card.getBoundingClientRect())
+    .filter((box) => box.height > 0 && box.bottom > 0 && box.top < window.innerHeight);
+
+/** Scrolls the card of draft comment `id` nearest window position `y` into view and puts the focus on
+ * its Edit button, or on the card, once the review draws it, which can take Pierre a few frames; it
+ * gives up after a second, as for a line the open view doesn't show. */
+function focusCard(root: HTMLElement, id: string, y: number) {
+  let tries = 0;
+  const look = () => {
+    const card = cardsNear(root, y, (c) => c.dataset.draftId === id)[0];
+    if (!card) {
+      if (++tries < 20) setTimeout(look, 50);
+      return;
+    }
+    card.scrollIntoView?.({ block: "nearest" });
+    (card.querySelector<HTMLElement>("[data-draft-edit]") ?? card).focus({ preventScroll: true });
+  };
+  look();
+}
+
+/** A comment the box takes: the selection it opened on, and where the selection's holder was then,
+ * to follow the selected line as the review scrolls. */
+type Commenting = { at: Selected; holder: Rect };
 
 /** The bar at a selection, and the Comment box it opens, over the review in `root`. */
 export function SelectionBar(props: { ask: AskState; root: () => HTMLElement | undefined }) {
   const store = props.ask.store;
   const [selected, setSelected] = createSignal<Selected | null>(null);
-  const [commenting, setCommenting] = createSignal<Selected | null>(null);
+  const [commenting, setCommenting] = createSignal<Commenting | null>(null);
+  const [spot, setSpot] = createSignal({ top: 0, left: 0 });
+  // How many draft comments the selected line had when the box opened.
+  const [onLine, setOnLine] = createSignal(0);
   const [words, setWords] = createSignal("");
   const feedback = createFeedback();
   // The plain copies decide in event handlers, since a signal's write shows only at its next flush.
   let shown: Selected | null = null;
-  let boxOpen = false;
+  let open: Commenting | null = null;
+  let box: HTMLDivElement | undefined;
+  let frame = 0;
+  const sizes = new ResizeObserver(() => schedule());
   const show = (next: Selected | null) => {
     shown = next;
     setSelected(next);
   };
   const closeBox = () => {
-    boxOpen = false;
+    open = null;
+    sizes.disconnect();
     setCommenting(null);
     setWords("");
     feedback.clear();
+  };
+  /** The selected line's box now: where it was when the box opened, moved as far as its holder moved since. */
+  const lineNow = (now: Commenting): Rect => {
+    const holder = now.at.holder.getBoundingClientRect();
+    const [dy, dx] = now.at.holder.isConnected ? [holder.top - now.holder.top, holder.left - now.holder.left] : [0, 0];
+    const rect = now.at.rect;
+    return { top: rect.top + dy, bottom: rect.bottom + dy, left: rect.left + dx, right: rect.right + dx };
+  };
+  /** Puts the box beside the selected line, clear of the draft cards the window shows (placeCommentBox). */
+  const reposition = () => {
+    const root = props.root();
+    if (!open || !root || !box) return;
+    const size = { width: box.offsetWidth, height: box.offsetHeight };
+    setSpot(placeCommentBox(lineNow(open), shownCards(root), size, { width: window.innerWidth, height: window.innerHeight }));
+  };
+  // At most once a frame, as the review scrolls, the window resizes, or the box grows a line.
+  const schedule = () => {
+    if (open && !frame)
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        reposition();
+      });
   };
   const ask = () => {
     const quote = shown;
@@ -141,24 +223,54 @@ export function SelectionBar(props: { ask: AskState; root: () => HTMLElement | u
     props.ask.ask(quote);
   };
   const comment = () => {
-    if (!shown || store.locked()) return;
-    boxOpen = true;
-    setCommenting(shown);
+    const root = props.root();
+    if (!shown || !root || store.locked()) return;
+    // Read again, for where the selection is now, should the review have scrolled since it settled.
+    const at = readSelection(root) ?? shown;
+    const holder = at.holder.getBoundingClientRect();
+    open = { at, holder: { top: holder.top, bottom: holder.bottom, left: holder.left, right: holder.right } };
+    setOnLine(at.anchor.kind === "code" ? cardsOnLine(root, at.anchor, at.rect.bottom).length : 0);
+    setSpot(placeCommentBox(at.rect, shownCards(root), { width: 352, height: 220 }, { width: window.innerWidth, height: window.innerHeight }));
+    setCommenting(open);
     show(null);
+  };
+  /** Closes the box and opens the editor of the draft card on the selected line nearest the line. */
+  const editInstead = () => {
+    const root = props.root();
+    const now = open;
+    if (!root || !now || now.at.anchor.kind !== "code") return;
+    const card = cardsOnLine(root, now.at.anchor, lineNow(now).bottom)[0];
+    closeBox();
+    if (!card) return;
+    card.dispatchEvent(new Event(EDIT_DRAFT));
+    card.scrollIntoView?.({ block: "nearest" });
+    requestAnimationFrame(() => card.querySelector("textarea")?.focus());
   };
   const dismiss = () => {
     show(null);
     document.getSelection()?.removeAllRanges();
   };
+  /** Saves the comment; once it saved, the box closes, the Submit and decision bars say what it did,
+   * and the focus goes to the new draft card; a save that failed keeps the box, its text, and "Failed:". */
   async function save() {
-    const at = untrack(commenting);
+    const now = open;
     const text = untrack(words);
-    if (!at || !text.trim() || feedback.busy()) return;
-    await feedback.run(at.anchor.kind === "code" ? "Saving the draft comment…" : "Adding to the review's message…", async () => {
-      const said = await saveDraft(store, at.anchor, at.anchor.kind === "code" ? null : at.text, text);
-      setWords("");
-      return { text: said };
+    if (!now || !text.trim() || feedback.busy()) return;
+    const anchor = now.at.anchor;
+    const runId = store.state.review!.run_id;
+    let saved = null as { said: string; id: string | null } | null;
+    await feedback.run(anchor.kind === "code" ? "Saving the draft comment…" : "Adding to the review's message…", async () => {
+      saved = await saveDraft(store, anchor, anchor.kind === "code" ? null : now.at.text, text);
+      return {};
     });
+    if (!saved) return;
+    store.sayDrafts(runId, saved.said);
+    // A box Esc closed while it saved, or another selection's box, stays as it is.
+    if (open !== now) return;
+    const line = lineNow(now);
+    closeBox();
+    const root = props.root();
+    if (saved.id && root) focusCard(root, saved.id, line.bottom);
   }
 
   onSettled(() => {
@@ -166,7 +278,7 @@ export function SelectionBar(props: { ask: AskState; root: () => HTMLElement | u
     const settle = () =>
       setTimeout(() => {
         const root = props.root();
-        if (!root || boxOpen) return;
+        if (!root || open) return;
         show(readSelection(root));
       });
     const changed = () => {
@@ -175,16 +287,16 @@ export function SelectionBar(props: { ask: AskState; root: () => HTMLElement | u
     };
     const keys = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
-      if (event.key === "Escape" && (shown || boxOpen)) {
+      if (event.key === "Escape" && (shown || open)) {
         event.preventDefault();
         event.stopPropagation();
-        if (boxOpen) closeBox();
+        if (open) closeBox();
         else dismiss();
         return;
       }
       if (typing(event) || document.querySelector('[role="dialog"]:not(.ask-comment), [role="menu"]:not([hidden])')?.checkVisibility?.()) return;
       const key = event.key.toLowerCase();
-      if (key === "a" && !boxOpen) {
+      if (key === "a" && !open) {
         event.preventDefault();
         if (shown) ask();
         else props.ask.show();
@@ -201,11 +313,18 @@ export function SelectionBar(props: { ask: AskState; root: () => HTMLElement | u
     document.addEventListener("selectionchange", changed);
     // Capture, so Esc closes the bar before the walkthrough's own Esc acts.
     document.addEventListener("keydown", keys, true);
+    // Capture, since the review scrolls in its own panes, whose scroll events don't bubble.
+    document.addEventListener("scroll", schedule, true);
+    window.addEventListener("resize", schedule);
     return () => {
       document.removeEventListener("mouseup", up);
       document.removeEventListener("keyup", up);
       document.removeEventListener("selectionchange", changed);
       document.removeEventListener("keydown", keys, true);
+      document.removeEventListener("scroll", schedule, true);
+      window.removeEventListener("resize", schedule);
+      cancelAnimationFrame(frame);
+      sizes.disconnect();
     };
   });
 
@@ -231,10 +350,28 @@ export function SelectionBar(props: { ask: AskState; root: () => HTMLElement | u
           </div>
         )}
       </Show>
-      <Show when={commenting()}>
+      <Show when={commenting()?.at}>
         {(at) => (
-          <div class="ask-comment" role="dialog" aria-label={at().anchor.kind === "code" ? `Comment on ${anchorText(at().anchor)}` : "Add to the review's message"} style={place(at().rect, 220)}>
+          <div
+            class="ask-comment"
+            role="dialog"
+            aria-label={at().anchor.kind === "code" ? `Comment on ${anchorText(at().anchor)}` : "Add to the review's message"}
+            style={{ top: `${spot().top}px`, left: `${spot().left}px` }}
+            ref={(element: HTMLDivElement) => {
+              box = element;
+              sizes.observe(element);
+              schedule();
+            }}
+          >
             <p class="ask-comment-head">{at().anchor.kind === "code" ? `Draft comment on ${anchorText(at().anchor)}` : `Add to the review's message, quoting ${at().anchor.kind === "prose" ? (at().anchor as { from: string }).from : ""}`}</p>
+            <Show when={onLine() > 0}>
+              <p class="w-hint ask-comment-draft">
+                {onLine() === 1 ? "This line has a draft comment" : `This line has ${onLine()} draft comments`} ·{" "}
+                <button type="button" class="w-link" onClick={editInstead}>
+                  {onLine() === 1 ? "Edit it instead" : "Edit the first instead"}
+                </button>
+              </p>
+            </Show>
             <blockquote class="ask-quote">{at().text}</blockquote>
             <textarea
               class="w-textarea"
@@ -330,7 +467,7 @@ function AskItem(props: { store: PageStore; ask: Ask; quote: string | null; from
                 disabled={feedback.pending()}
                 onClick={() =>
                   void feedback.run("Adding the answer as a draft…", async () => ({
-                    text: await saveDraft(props.store, anchor(), props.quote, props.ask.answer ?? "", props.ask.id),
+                    text: (await saveDraft(props.store, anchor(), props.quote, props.ask.answer ?? "", props.ask.id)).said,
                   }))
                 }
               >

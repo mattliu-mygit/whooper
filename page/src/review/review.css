@@ -1073,6 +1073,15 @@
   max-inline-size: calc(100% - var(--s-space-48));
 }
 
+/* What the last draft change did, such as "Added a draft comment on …", floats over the walkthrough
+   with the button, so it has the button's opaque ground to stay readable over the text it covers. */
+.decide-corner > .w-hint {
+  padding: var(--s-space-4) var(--s-space-8);
+  border-radius: var(--s-radius-sm);
+  background: var(--s-surface-elevated);
+  box-shadow: var(--s-shadow-md);
+}
+
 /* The header's button size and font: in a narrow column the counts wrap to a second line inside the
    button, and in a narrower one between their words, instead of ending in "…". */
 .decide-open.pt-button {
@@ -2102,11 +2111,25 @@ body.ask-resizing {
   background: var(--s-surface);
 }
 
+/* The Comment box floats beside the selected line, placed clear of draft cards (commentBox.ts). Where
+   it can't be, its background is opaque even under a theme whose elevated surface lets some light
+   through, Canvas under it, and its shadow sets it above the card it covers. */
 .ask-comment {
   display: grid;
   gap: var(--s-space-8);
   inline-size: 22rem;
+  max-block-size: calc(100vh - 16px);
+  overflow: auto;
   padding: var(--s-space-12);
+  z-index: 30;
+  isolation: isolate;
+  background-color: Canvas;
+  background-image: linear-gradient(var(--s-surface-elevated), var(--s-surface-elevated));
+  box-shadow: var(--s-shadow-xl);
+}
+
+.ask-comment-draft {
+  margin: 0;
 }
 
 .ask-bar kbd,
