@@ -1743,3 +1743,13 @@ ul {
   margin-inline-end: 5px;
   vertical-align: -1px;
 }
+
+/* A thematic break (---) in Markdown, such as an answer's, is one thin line across its column. */
+.pt-markdown hr {
+  box-sizing: border-box;
+  max-inline-size: 100%;
+  block-size: 0;
+  margin-block: var(--s-space-12);
+  border: 0;
+  border-block-start: var(--s-border-thin) solid var(--s-border);
+}

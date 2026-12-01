@@ -5,7 +5,7 @@ import { readPatch, showsLine } from "../patch";
 import { askStatus, VETTED, type Ask, type Review } from "../protocol";
 import { createSameMemo } from "../same";
 import { askThreads, type PageStore } from "../store";
-import { TITLE } from "../text";
+import { answerMarkdown, TITLE } from "../text";
 import { ASK_WIDTH, askWidth, fitAskWidth, type AskWidth } from "./askWidth";
 import { EDIT_DRAFT } from "../DraftThread";
 import { placeCommentBox } from "./commentBox";
@@ -442,7 +442,7 @@ function AskItem(props: { store: PageStore; ask: Ask; quote: string | null; from
     <Show when={props.ask.partial}>
       {(text) => (
         <div class="ask-answer-text ask-partial">
-          <Markdown content={text()} />
+          <Markdown content={answerMarkdown(text())} />
         </div>
       )}
     </Show>
@@ -475,7 +475,7 @@ function AskItem(props: { store: PageStore; ask: Ask; quote: string | null; from
         </Match>
         <Match when={status() === "answered"}>
           <div class="ask-answer-text">
-            <Markdown content={props.ask.answer ?? ""} />
+            <Markdown content={answerMarkdown(props.ask.answer ?? "")} />
           </div>
           <Show when={!props.store.locked()}>
             <div class="w-thread-actions">

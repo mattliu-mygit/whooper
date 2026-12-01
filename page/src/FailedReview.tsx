@@ -4,7 +4,7 @@ import { newestAtCause } from "./Causes";
 import { createFeedback, FeedbackLine } from "./feedback";
 import { askStatus, type Shown, type StatusReview } from "./protocol";
 import type { PageStore } from "./store";
-import { shortSha, startedText, startOf, startWords, waitingText } from "./text";
+import { answerMarkdown, shortSha, startedText, startOf, startWords, waitingText } from "./text";
 
 /** The PR as a heading names it: its title, or <owner>/<repo>#<number> without one. */
 function prTitle(shown: Shown): string {
@@ -155,7 +155,7 @@ export function FailedReview(props: { store: PageStore; shown: Shown }) {
               {(entry) => (
                 <li class="w-answer">
                   <p class="w-answer-question">{entry.question}</p>
-                  <Markdown content={entry.answer ?? ""} />
+                  <Markdown content={answerMarkdown(entry.answer ?? "")} />
                 </li>
               )}
             </For>

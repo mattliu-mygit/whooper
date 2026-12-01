@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { firstSentence } from "./text";
+import { answerMarkdown, firstSentence } from "./text";
 
 describe("a place's first sentence", () => {
   it("ends at the first sentence's period, question mark, or exclamation mark", () => {
@@ -22,5 +22,19 @@ describe("a place's first sentence", () => {
 
   it("trims a one-sentence text", () => {
     expect(firstSentence("  Pages by cursor.  ")).toEqual(["Pages by cursor.", ""]);
+  });
+});
+
+describe("an answer's Markdown", () => {
+  it("turns lines of box-drawing dashes into thin rules, keeping a label in bold, but not inside code blocks", () => {
+    const insight = "`★ Insight ─────────────────────────────────────`\n- A point.\n`─────────────────────────────────────────────────`";
+    expect(answerMarkdown(`Done.\n\n${insight}`)).toBe("Done.\n\n\n---\n\n**★ Insight**\n\n- A point.\n\n---\n");
+    // A line right below a paragraph still becomes a rule, not that paragraph's heading underline.
+    expect(answerMarkdown("Text\n─────")).toBe("Text\n\n---\n");
+    const fenced = "````markdown\n`─────`\n```\n`─────`\n```\n````\n`─────`";
+    expect(answerMarkdown(fenced)).toBe("````markdown\n`─────`\n```\n`─────`\n```\n````\n\n---\n");
+    expect(answerMarkdown("~~~\n─────\n~~~")).toBe("~~~\n─────\n~~~");
+    // Other text stays as written, two dashes and Markdown's own rules among it.
+    for (const text of ["a ── b", "──", "---", "`code`", "Use `─` to draw."]) expect(answerMarkdown(text)).toBe(text);
   });
 });

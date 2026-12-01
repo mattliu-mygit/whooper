@@ -566,7 +566,7 @@ Without `[jobs] ask`, the agent that did the review answers. A review whooper-re
 it wrote `run.json`, such as when the fetch failed or the skills could not be hashed, recorded no
 agent, so without `[jobs] ask` the agent `[jobs] review` names answers about it; an empty or
 unreadable `run.json` counts as none. `[jobs] ask` answers follow-ups and retries too, even in a
-conversation another agent started, since each ask is a new run whose prompt carries the
+conversation another agent started, where it starts a session of its own whose prompt carries the
 conversation; each ask's record names the agent that answered it. Set `ask = "claude"` to have
 answers stream while reviews run on Devin. Its
 prompt, `prompts/ask.md` filled in, names the question, the finding, and the path of each file of
@@ -616,9 +616,24 @@ as `whooper request` reads one, and asks the run to say which PR and commit each
 
 `--quote` is text you selected in the review and `--from` where it sits, such as `What this PR
 does` or `src/api.go:42`; the prompt quotes both. `--thread <n>` asks a follow-up in the
-conversation ask `n` started: each ask is a new run with no session to resume, so the prompt carries
-that conversation's quote and every question and answer so far. `--json` prints the saved record
-instead of the answer. The page's Ask panel runs it this way.
+conversation ask `n` started. `--json` prints the saved record instead of the answer. The page's Ask
+panel runs it this way.
+
+A conversation's asks run in one agent session. The first ask starts it with the whole prompt, and
+the workspace's `ask.json` saves its ID, read from Claude's `init` line or Devin's exported
+transcript. A follow-up, or a retry, resumes it, `claude -p --resume <id>` or `devin -p --resume
+<id>`, in the same workspace, with a short prompt: the question, the finding when `--finding` names
+one, and the review's record files that changed since the session's last ask started, such as
+`drafts.json` after you edited a draft. The agent keeps the files it read and the skills it loaded,
+so it answers without reading them again. The session ends with the workspace: when the
+conversation's last ask ended 30 minutes ago, or the folder went to another conversation. The next
+ask then starts a new session whose prompt carries the conversation's quote and every question and
+answer so far, and its steps start with "Starting a new session: the old one expired". When the
+agent no longer has the session, the resumed run exits at once without starting one; whooper ask then
+starts a new session the same way, with the step "Starting a new session: the old one could not be
+resumed". An ask without a workspace starts a new session each time. Whooper deletes a Devin
+session once its conversation ends, so asks don't fill Devin Desktop's session list; Claude Code
+deletes its own sessions after its `cleanupPeriodDays`, 30 days by default.
 
 whooper-ask refuses a review that is still running, and says so: one whose whooper-review holds the
 PR's lock with the run's ID in it. A lock whose process is gone, as after a `kill -9`, or whose
@@ -665,7 +680,8 @@ calls a tool. `[jobs] ask = "claude"` streams the answers about Devin's reviews 
 `bin/whooper ask <run-id> --retry <n> [--json]` asks an interrupted, stopped, or failed ask again in place: it
 rewrites `asks/<n>.json` as `asking`, with the same number, thread, question, quote, and finding,
 and a prompt that carries the conversation's answered asks before it, then saves the answer or the
-failure there. It refuses an ask still being answered or one that has its answer. The page's Ask
+failure there; while the conversation keeps its session, the retry resumes it with the question
+alone. It refuses an ask still being answered or one that has its answer. The page's Ask
 panel shows an interrupted ask as "Interrupted: the answer didn't finish." in red, a stopped one as
 "Stopped before the answer finished.", and a failed one as "Failed:" and why, each with Retry, which
 runs this.
@@ -1627,7 +1643,8 @@ approval; the run writes `findings.json` and `overview.json` itself, and the cos
 Devin's billing unit. Its config for the run, saved as `devin-config.json`, is your
 `~/.config/devin/config.json` plus Whooper's hook and deny rules for every Slack tool, which hold in
 that mode. When the run ends, the launcher deletes its Devin session with `devin rm`, so runs don't
-fill Devin Desktop's session list; `transcript.json` keeps the conversation. Whooper's devin poll run (`src/agent.rs`)
+fill Devin Desktop's session list; `transcript.json` keeps the conversation. An ask's session stays
+until its conversation ends ([Ask about a review](#ask-about-a-review)). Whooper's devin poll run (`src/agent.rs`)
 does the same for each poll.
 
 The run gets `GH_TOKEN=disabled`, so `gh` and git's `gh` credential helper fail. The one exception

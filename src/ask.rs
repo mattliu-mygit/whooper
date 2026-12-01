@@ -54,10 +54,11 @@ const ASKING_AT_MOST: i64 = 24 * 60 * 60;
 /// stopped, or failed ask again, in place: the same number, question, quote, and conversation.
 /// --quote is text the user selected in the review, and --from where it sits, such as a section's
 /// name or path:line; the prompt quotes both. --thread <n> asks a follow-up in the conversation ask
-/// n started: the prompt carries that conversation's quote and every question and answer so far,
-/// since each ask is a new run with no session to resume. --json prints the saved record instead of
-/// the answer. whooper ask <run-id> --stop <n> [--json] stops ask n while its agent answers
-/// (stop_ask). A review a live whooper review still runs gets no ask. A review stopped before it
+/// n started: it resumes the agent session the conversation's asks ran in, with only its question
+/// and the record's files that changed since, while the conversation keeps its checkout folder;
+/// else a new session's prompt carries that conversation's quote and every question and answer so
+/// far (run_ask). --json prints the saved record instead of the answer. whooper ask <run-id> --stop
+/// <n> [--json] stops ask n while its agent answers (stop_ask). A review a live whooper review still runs gets no ask. A review stopped before it
 /// wrote run.json left failure.txt and recorded no agent, so without [jobs] ask the config's review
 /// agent answers about it. The new run works as a review's does, in a writable checkout of the review's
 /// head and merge base that its conversation keeps for its follow-ups (src/ask_workspace.rs), where it
@@ -168,7 +169,7 @@ pub fn ask(args: &[String]) -> Result<()> {
         }
     };
     // [jobs] ask answers every ask, a follow-up or retry too, even in a conversation another agent
-    // started: each ask is a new run whose prompt carries the conversation so far.
+    // started, where it starts a session of its own whose prompt carries the conversation so far.
     let agent = whooper.ask_agent().unwrap_or(reviewed_by);
     if !AGENTS.contains(&agent.as_str()) {
         return Err(die(format!(
@@ -341,6 +342,7 @@ pub fn ask(args: &[String]) -> Result<()> {
             n,
             thread,
             question: &question,
+            finding: record["finding"].as_str(),
             answer: &answer,
         },
         &mut workspace,
@@ -575,7 +577,8 @@ pub(crate) fn child_groups(pid: i64) -> Vec<i32> {
 }
 
 /// The ask a run_ask call answers: the review's run directory and ID, its asks/ folder, the ask's
-/// number and its conversation's, its question, and the file its answer goes to.
+/// number and its conversation's, its question and the finding it is about, and the file its answer
+/// goes to.
 struct AskRun<'a> {
     run: &'a Path,
     run_id: &'a str,
@@ -583,6 +586,7 @@ struct AskRun<'a> {
     n: u64,
     thread: u64,
     question: &'a str,
+    finding: Option<&'a str>,
     answer: &'a Path,
 }
 
@@ -591,10 +595,20 @@ fn scratch(asks: &Path, n: u64) -> PathBuf {
     asks.join(format!("{n}.tmp"))
 }
 
+/// The step a follow-up shows when it cannot resume its conversation's session, because the
+/// conversation let its checkout folder go (ask_workspace::free_idle) or another agent ran its asks.
+const SESSION_EXPIRED: &str = "Starting a new session: the old one expired";
+/// The step a follow-up shows when the agent no longer has the session its conversation saved.
+const SESSION_LOST: &str = "Starting a new session: the old one could not be resumed";
+
 /// Runs ask n's agent on its prompt, asks/<n>.prompt.md, with its workspace (src/ask_workspace.rs),
-/// which it leaves in workspace for the caller to let go, and the PR's stack added before its
-/// question, and returns its answer, trimmed, or why it gave none. A Claude run's answer so far and
-/// steps stream to asks/<n>.partial.md and asks/<n>.steps.txt meanwhile.
+/// which it leaves in workspace for the caller to let go, and returns its answer, trimmed, or why it
+/// gave none. The first ask of a conversation starts the agent's session with the whole prompt, the
+/// PR's stack added before its question. A follow-up, or a retry, resumes that session with only its
+/// question (prompt::ask_resumed), while the conversation keeps its folder; else, or when the agent
+/// no longer has the session, it starts a new one with the whole prompt, which carries the
+/// conversation so far, and its steps say so. A Claude run's answer so far and steps stream to
+/// asks/<n>.partial.md and asks/<n>.steps.txt meanwhile.
 fn run_ask(
     whooper: &Whooper,
     agent: &str,
@@ -605,38 +619,62 @@ fn run_ask(
         run,
         asks,
         n,
+        thread,
         question,
+        finding,
         answer,
         ..
     } = *ask;
     let prefix = &asks.join(n.to_string());
     let minutes = whooper.limits.ask;
-    // The stack goes in once the record says asking, and before the question, which ends the prompt
-    // (prompt::ask_facts). Reading it takes a GitHub read for each step of the stack: 21 s for a
-    // stack of 40 in example-org/widgets (2026-12-01). Each ask reads it again; should asks about
-    // long stacks feel slow, keep the read for the run's next asks.
     let prompt = asks.join(format!("{n}.prompt.md"));
-    let text = fs::read_to_string(&prompt)?;
+    let asked = fs::read_to_string(&prompt)?;
     let last = format!("\n## The question\n\n{question}\n");
-    let at = text.strip_suffix(&last).map_or(text.len(), str::len);
+    let at = asked.strip_suffix(&last).map_or(asked.len(), str::len);
     // The workspace is taken before the stack is read, not beside it: a program another thread starts
     // meanwhile would hold a copy of each folder's flock from its fork to its exec, so a folder the take
     // tried and let go, or one free_idle let go, would look held for that moment, and the take would
     // pass it over (seen under load in the tests). Taking a folder takes under a second but for a new
-    // worktree, about 5 s for example-org/widgets, or a teardown script.
+    // worktree, about 5 s for example-org/widgets, or a teardown script. The session is read once the folder
+    // is held, so of two follow-ups started at once the second resumes the session the first saved.
     let taken = take_workspace(whooper, ask);
     if taken.is_err() && proc::stopping() {
         return Err(proc::stopped());
     }
-    let stack = crate::prompt::ask_stack(run);
     let has_setup = fsx::read_json(&run.join("run.json"))
         .and_then(|r| r["repo"].as_str().map(str::to_string))
         .and_then(|repo| whooper.repo(&repo).ok())
         .is_some_and(|r| r.setup.is_some());
     let code = crate::ask_workspace::prompt_section(&taken, has_setup);
-    let text = format!("{}{code}{stack}{}", &text[..at], &text[at..]);
-    fsx::write_file(&prompt, &text, false)?;
+    // The whole prompt, with the stack, which goes in once the record says asking, and before the
+    // question, which ends the prompt (prompt::ask_facts). Reading it takes a GitHub read for each step
+    // of the stack: 21 s for a stack of 40 in example-org/widgets (2026-12-01). A resumed session has it from
+    // its first prompt.
+    let whole = || {
+        format!(
+            "{}{code}{}{}",
+            &asked[..at],
+            crate::prompt::ask_stack(run),
+            &asked[at..]
+        )
+    };
     *workspace = taken.ok();
+    let started = jiff::Timestamp::now().as_millisecond();
+    let session = workspace.as_ref().and_then(|w| w.session(agent));
+    let mut note = None;
+    match &session {
+        Some(s) => fsx::write_file(
+            &prompt,
+            &crate::prompt::ask_resumed(run, question, finding, s.asked_at)?,
+            false,
+        )?,
+        None => {
+            if workspace.is_some() && thread != n {
+                note = Some(SESSION_EXPIRED);
+            }
+            fsx::write_file(&prompt, &whole(), false)?;
+        }
+    }
     let scratch = scratch(asks, n);
     fs::create_dir_all(&scratch)?;
     // The agent has full access (src/agent.rs) and uses the user's gh login and git credentials.
@@ -648,7 +686,7 @@ fn run_ask(
         ("TMPDIR".into(), scratch.display().to_string()),
         ("GOCACHE".into(), whooper.go_cache().display().to_string()),
     ];
-    if let Some(w) = workspace {
+    if let Some(w) = workspace.as_ref() {
         env.push((
             crate::ask_workspace::ENV.into(),
             w.folder.display().to_string(),
@@ -657,31 +695,59 @@ fn run_ask(
     let roots: Vec<PathBuf> = std::iter::once(run.to_path_buf())
         .chain(workspace.as_ref().map(|w| w.folder.clone()))
         .collect();
-    // Claude's transcript streams the answer as it is written; Devin's has it only at the end.
-    let streaming = (agent == "claude").then(|| {
-        Streaming::start(
-            PathBuf::from(format!("{}.transcript.jsonl", prefix.display())),
-            asks.join(format!("{n}.partial.md")),
-            asks.join(format!("{n}.steps.txt")),
-            roots,
-        )
-    });
-    let ended = crate::agent::run(
-        whooper,
-        agent,
-        &crate::agent::Job::Ask {
-            prompt: &prompt,
-            answer,
-            prefix,
-            run,
-            workspace: workspace.as_ref().map(|w| w.folder.as_path()),
-        },
-        Duration::from_secs_f64(minutes * 60.0),
-        None,
-        &env,
-    );
-    if let Some(streaming) = streaming {
-        streaming.stop();
+    let steps = asks.join(format!("{n}.steps.txt"));
+    let attempt = |resume: Option<&str>, note: Option<&str>| {
+        let first: Vec<String> = note.into_iter().map(String::from).collect();
+        if !first.is_empty() {
+            let _ = fsx::write_file(&steps, &first.join("\n"), false);
+        }
+        // Claude's transcript streams the answer as it is written; Devin's has it only at the end.
+        let streaming = (agent == "claude").then(|| {
+            Streaming::start(
+                PathBuf::from(format!("{}.transcript.jsonl", prefix.display())),
+                asks.join(format!("{n}.partial.md")),
+                steps.clone(),
+                roots.clone(),
+                first,
+            )
+        });
+        let ended = crate::agent::run(
+            whooper,
+            agent,
+            &crate::agent::Job::Ask {
+                prompt: &prompt,
+                answer,
+                prefix,
+                run,
+                workspace: workspace.as_ref().map(|w| w.folder.as_path()),
+                resume,
+            },
+            Duration::from_secs_f64(minutes * 60.0),
+            None,
+            &env,
+        );
+        if let Some(streaming) = streaming {
+            streaming.stop();
+        }
+        ended
+    };
+    let mut ended = attempt(session.as_ref().map(|s| s.id.as_str()), note);
+    // The agent no longer has the session, as when Claude Code deleted it after 30 days: the run exits
+    // at once, having started none (agent::ask_session).
+    if session.is_some()
+        && matches!(ended, Ok(Ended::Exited(code)) if code != 0)
+        && crate::agent::ask_session(agent, prefix).is_none()
+    {
+        fsx::write_file(&prompt, &whole(), false)?;
+        ended = attempt(None, Some(SESSION_LOST));
+    }
+    // Whatever the run ended with, the conversation's next ask resumes the session it ran in; one
+    // without a folder to keep it in starts anew each time, as before sessions were kept.
+    if let Some(id) = crate::agent::ask_session(agent, prefix) {
+        match workspace.as_ref() {
+            Some(w) => w.keep_session(agent, &id, started),
+            None => crate::agent::forget_session(agent, &id),
+        }
     }
     let code = match ended? {
         Ended::Stopped => return Err(proc::stopped()),
@@ -942,18 +1008,23 @@ impl Streaming {
     /// Starts reading transcript as it grows, and rewriting partial with the answer so far and steps
     /// with the steps so far, at most every PARTIAL_EVERY. A new message's text replaces the last
     /// message's only once it has some, so the answer so far never goes blank. roots are the folders
-    /// the steps name files in by their paths there (AnswerSoFar::take).
+    /// the steps name files in by their paths there (AnswerSoFar::take); first are steps Whooper took
+    /// before the agent's, which the list starts with.
     pub(crate) fn start(
         transcript: PathBuf,
         partial: PathBuf,
         steps: PathBuf,
         roots: Vec<PathBuf>,
+        first: Vec<String>,
     ) -> Streaming {
         use std::io::{Read, Seek, SeekFrom};
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stopping = stop.clone();
         let thread = std::thread::spawn(move || {
-            let mut answer = AnswerSoFar::default();
+            let mut answer = AnswerSoFar {
+                steps: first,
+                ..AnswerSoFar::default()
+            };
             let (mut read, mut written, mut stepped) = (0u64, String::new(), 0);
             let mut last = std::time::Instant::now()
                 .checked_sub(PARTIAL_EVERY)

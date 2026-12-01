@@ -615,55 +615,7 @@ pub fn ask_facts(run: &Path, question: &str, context: &AskContext) -> Result<Str
         ));
     }
     if let Some(id) = finding {
-        if !finished && run.join("findings.json").exists() {
-            fail!(
-                "whooper-ask: the run has no finding {id}; its findings.json holds no findings Whooper can read"
-            );
-        }
-        let findings: Vec<Value> = result
-            .as_ref()
-            .and_then(|r| r["findings"].as_array().cloned())
-            .unwrap_or_default();
-        let Some(f) = findings.iter().find(|f| f["id"].as_str() == Some(id)) else {
-            let ids: Vec<String> = findings.iter().map(|f| shown_id(&f["id"])).collect();
-            fail!(
-                "whooper-ask: the run has no finding {id}; its findings are {}",
-                if ids.is_empty() {
-                    "none".into()
-                } else {
-                    ids.join(", ")
-                }
-            )
-        };
-        let mut name = format!("finding {id}");
-        let truthy = |v: &Value| match v {
-            Value::Null | Value::Bool(false) => false,
-            Value::String(s) => !s.is_empty(),
-            Value::Number(n) => n.as_f64() != Some(0.0),
-            Value::Array(a) => !a.is_empty(),
-            Value::Object(o) => !o.is_empty(),
-            _ => true,
-        };
-        let text = |v: &Value| match v {
-            Value::String(s) => s.clone(),
-            other => other.to_string(),
-        };
-        if truthy(&f["title"]) {
-            name.push_str(&format!(", {}", text(&f["title"])));
-        }
-        if truthy(&f["path"]) {
-            if truthy(&f["line"]) {
-                name.push_str(&format!(" ({}:{})", text(&f["path"]), text(&f["line"])));
-            } else {
-                name.push_str(&format!(" ({})", text(&f["path"])));
-            }
-        }
-        lines.extend([
-            String::new(),
-            "## The finding".into(),
-            String::new(),
-            format!("The question is about {name}, in findings.json."),
-        ]);
+        lines.extend(finding_section(run, &result, id)?);
     }
     if let Some(quote) = context.quote {
         lines.extend([
@@ -718,6 +670,108 @@ pub fn ask_facts(run: &Path, question: &str, context: &AskContext) -> Result<Str
         question.to_string(),
     ]);
     Ok(lines.join("\n") + "\n")
+}
+
+/// A follow-up's prompt for the session its conversation's earlier asks ran in, which has the
+/// instructions, the record's files, the quote, the workspace, and the stack from the conversation's
+/// first prompt: the finding the question is about, the record's files that changed since asked_at, a
+/// Unix time in milliseconds, such as drafts.json once the user edited a draft, and the question.
+pub fn ask_resumed(
+    run: &Path,
+    question: &str,
+    finding: Option<&str>,
+    asked_at: i64,
+) -> Result<String> {
+    let mut lines: Vec<String> = vec![
+        "## A follow-up".into(),
+        String::new(),
+        "The user asks a follow-up question in this conversation. Answer it as the instructions at its start say, in Markdown.".into(),
+    ];
+    let changed: Vec<String> = ASK_RECORD
+        .iter()
+        .chain(&ASK_FAILURE_RECORD)
+        .filter(|(name, _)| {
+            fs::metadata(run.join(name))
+                .and_then(|m| m.modified())
+                .is_ok_and(|t| {
+                    jiff::Timestamp::try_from(t).is_ok_and(|t| t.as_millisecond() >= asked_at)
+                })
+        })
+        .map(|(name, what)| format!("- {}: {what}", run.join(name).display()))
+        .collect();
+    if !changed.is_empty() {
+        lines.extend([
+            String::new(),
+            "These files of the review's record changed since your last answer started; read them again before you rely on what they said:".into(),
+            String::new(),
+        ]);
+        lines.extend(changed);
+    }
+    if let Some(id) = finding {
+        lines.extend(finding_section(run, &read_findings(run), id)?);
+    }
+    lines.extend([
+        String::new(),
+        "## The question".into(),
+        String::new(),
+        question.to_string(),
+    ]);
+    Ok(lines.join("\n") + "\n")
+}
+
+/// The section of an ask's prompt that names the finding id the question is about, from result, the
+/// review's findings as read_findings reads them; refuses an id the review has no finding of.
+fn finding_section(run: &Path, result: &Option<Value>, id: &str) -> Result<Vec<String>> {
+    let finished = result.is_some();
+    if !finished && run.join("findings.json").exists() {
+        fail!(
+            "whooper-ask: the run has no finding {id}; its findings.json holds no findings Whooper can read"
+        );
+    }
+    let findings: Vec<Value> = result
+        .as_ref()
+        .and_then(|r| r["findings"].as_array().cloned())
+        .unwrap_or_default();
+    let Some(f) = findings.iter().find(|f| f["id"].as_str() == Some(id)) else {
+        let ids: Vec<String> = findings.iter().map(|f| shown_id(&f["id"])).collect();
+        fail!(
+            "whooper-ask: the run has no finding {id}; its findings are {}",
+            if ids.is_empty() {
+                "none".into()
+            } else {
+                ids.join(", ")
+            }
+        )
+    };
+    let mut name = format!("finding {id}");
+    let truthy = |v: &Value| match v {
+        Value::Null | Value::Bool(false) => false,
+        Value::String(s) => !s.is_empty(),
+        Value::Number(n) => n.as_f64() != Some(0.0),
+        Value::Array(a) => !a.is_empty(),
+        Value::Object(o) => !o.is_empty(),
+        _ => true,
+    };
+    let text = |v: &Value| match v {
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    };
+    if truthy(&f["title"]) {
+        name.push_str(&format!(", {}", text(&f["title"])));
+    }
+    if truthy(&f["path"]) {
+        if truthy(&f["line"]) {
+            name.push_str(&format!(" ({}:{})", text(&f["path"]), text(&f["line"])));
+        } else {
+            name.push_str(&format!(" ({})", text(&f["path"])));
+        }
+    }
+    Ok(vec![
+        String::new(),
+        "## The finding".into(),
+        String::new(),
+        format!("The question is about {name}, in findings.json."),
+    ])
 }
 
 /// The section an ask's prompt ends with: the stack of the review's PR as GitHub has it now, bottom
