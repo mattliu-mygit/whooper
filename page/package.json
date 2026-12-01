@@ -12,7 +12,7 @@
     "check:webkit": "node scripts/check-webkit.mjs"
   },
   "dependencies": {
-    "@prompting-time/ui": "0.2.0",
+    "@prompting-time/ui": "0.2.1",
     "@solidjs/web": "2.0.1",
     "solid-js": "2.0.1"
   },
