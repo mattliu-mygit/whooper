@@ -715,6 +715,72 @@ fn whooper_restart_restarts_run_in_place_and_the_new_run_waits_for_the_round_and
 }
 
 #[test]
+fn whooper_restart_calls_a_run_too_old_only_when_run_lock_does_not_say_it_takes_restarts() {
+    let w = Whooper::new();
+    let run_lock = w.state.join("run.lock");
+    let old = w.holder("whooper-run");
+    w.hold(&run_lock, old.id());
+    // A stand-in for a whooper run from before whooper restart: it never takes the request.
+    let out = w.run(&["restart"]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(err.contains("from before whooper restart existed"), "{err}");
+    assert!(!w.state.join("restart").exists());
+    // A whooper run that says it takes restart requests is busy, not old.
+    fs::write(run_lock.join("takes-restart"), "").unwrap();
+    let out = w.run(&["restart"]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(
+        err.contains(&format!(
+            "whooper run, process {}, did not take the request within 5 seconds",
+            old.id()
+        )) && !err.contains("from before"),
+        "{err}"
+    );
+}
+
+#[test]
+fn whooper_restart_waits_for_the_sync_of_a_run_that_takes_the_request_only_once_its_sync_ends() {
+    let w = Whooper::new();
+    let old = w.holder("whooper-run");
+    w.hold(&w.state.join("run.lock"), old.id());
+    // The test holds the sync lock as a whooper run from before takes it while it syncs.
+    let folder = w.state.join("sync");
+    fs::create_dir_all(&folder).unwrap();
+    let sync = fs::File::open(&folder).unwrap();
+    assert_eq!(
+        unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&sync), libc::LOCK_EX) },
+        0
+    );
+    let err = w.root().join("restart.err");
+    let mut restart = w
+        .command(&["restart"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(fs::File::create(&err).unwrap())
+        .spawn()
+        .unwrap();
+    wait_for("restart to say it waits for the sync", || {
+        fs::read_to_string(&err)
+            .unwrap()
+            .contains("a sync runs, and whooper run")
+    });
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(restart.try_wait().unwrap().is_none());
+    // The sync ends, and the run takes the request.
+    drop(sync);
+    fs::remove_file(w.state.join("restart")).unwrap();
+    let out = restart.wait_with_output().unwrap();
+    assert!(
+        out.status.success()
+            && String::from_utf8_lossy(&out.stdout)
+                .contains(&format!("whooper run, process {}, restarted", old.id())),
+        "{out:?}: {}",
+        fs::read_to_string(&err).unwrap()
+    );
+}
+
+#[test]
 fn a_stop_after_a_restart_in_place_still_stops_the_round_and_its_review_before_the_sigkill() {
     let w = Whooper::new();
     let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
