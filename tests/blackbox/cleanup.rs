@@ -1,6 +1,7 @@
 //! Black-box tests of what reviews leave on disk (src/clean.rs): a review's scratch folders go when it
-//! ends; a killed review's checkouts, tmp/ and scratch folders, refs, and worktree entries go at the
-//! next round while a running review keeps its own; whooper clean lists them and removes them only with
+//! ends; a killed review's checkout folder goes to the next review, and its tmp/ and scratch folders and
+//! refs go at the next round while a running review keeps its own; the checkouts and worktree entries
+//! of a review from before checkout folders go at the next round; whooper clean lists them and removes them only with
 //! --yes; and reviews build Go in Whooper's own GOCACHE, which a round trims above [review]
 //! go_cache_gb after each review, sparing what a running review may use.
 
@@ -55,12 +56,13 @@ fn start_review(w: &Whooper, item: &Path, agents: usize) -> (Child, PathBuf) {
 }
 
 #[test]
-fn a_round_removes_a_killed_reviews_checkouts_and_keeps_a_running_ones() {
+fn a_killed_review_leaves_its_checkout_folder_to_the_next_review_and_a_round_removes_the_rest() {
     let w = Whooper::new();
     let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
+    // Each agent changes a.txt and leaves an untracked file in both worktrees, then waits.
     w.fake(
         "claude",
-        "echo $$ >> \"${0%/*}/claude-pids\"\nexec sleep 30",
+        "for t in \"$WHOOPER_HEAD\" \"$WHOOPER_BASE\"; do [ -e \"$t/probe.txt\" ] && echo dirty >> \"${0%/*}/found\"; echo x > \"$t/a.txt\"; echo p > \"$t/probe.txt\"; done\necho $$ >> \"${0%/*}/claude-pids\"\nexec sleep 30",
     );
     let mut kill = Kill(vec![], vec![]);
     // The first review is killed as a stop's SIGKILL kills it, before its cleanup.
@@ -69,14 +71,25 @@ fn a_round_removes_a_killed_reviews_checkouts_and_keeps_a_running_ones() {
     killed.wait().unwrap();
     let agent: i32 = lines(&w.fakes.join("claude-pids"))[0].parse().unwrap();
     unsafe { libc::kill(agent, libc::SIGKILL) };
-    for tree in ["head", "base", "tmp"] {
-        assert!(gone.join(tree).is_dir(), "{tree}");
-    }
-    // The second takes the PR's lock over and runs on.
+    let folder = w
+        .root()
+        .join("cache/whooper/checkouts/sample-org-plain-repo/0");
+    assert!(gone.join("tmp").is_dir());
+    assert!(folder.join("head/probe.txt").exists());
+    // The second takes the PR's lock over, and the killed review's checkout folder, cleaned, and runs on.
     let (running, kept) = start_review(&w, &item, 2);
     kill.0.push(running);
     kill.1
         .push(lines(&w.fakes.join("claude-pids"))[1].parse().unwrap());
+    let ran = read_json(&kept.join("run.json"));
+    assert_eq!(
+        ran["worktrees"]["head"].as_str().unwrap(),
+        folder.join("head").to_str().unwrap()
+    );
+    assert!(
+        !w.fakes.join("found").exists(),
+        "the agent found the killed review's files"
+    );
     let clone = clone_of(&w);
     let refs = || {
         w.git(
@@ -87,21 +100,18 @@ fn a_round_removes_a_killed_reviews_checkouts_and_keeps_a_running_ones() {
     assert_eq!(refs().lines().count(), 4);
     assert_eq!(
         fs::read_dir(clone.join(".git/worktrees")).unwrap().count(),
-        4
+        2
     );
 
     let out = w.run(&["round"]);
     let printed = String::from_utf8_lossy(&out.stdout);
     assert!(
-        printed.contains(
-            "removed what reviews that no longer run left: 3 checkout and scratch folders"
-        ),
+        printed
+            .contains("removed what reviews that no longer run left: 1 checkout or scratch folder"),
         "{printed}"
     );
-    for tree in ["head", "base", "tmp"] {
-        assert!(!gone.join(tree).exists(), "{tree}");
-        assert!(kept.join(tree).is_dir(), "{tree}");
-    }
+    assert!(!gone.join("tmp").exists());
+    assert!(kept.join("tmp").is_dir());
     assert!(gone.join("run.json").exists());
     let kept_id = kept.file_name().unwrap().to_str().unwrap();
     let left = refs();
@@ -111,13 +121,13 @@ fn a_round_removes_a_killed_reviews_checkouts_and_keeps_a_running_ones() {
             .all(|r| r.starts_with(&format!("refs/whooper/{kept_id}/"))),
         "{left}"
     );
-    // git worktree prune removed the killed review's entries; the running review's stay.
+    // The running review's worktrees and their entries in the clone stay.
     let worktrees = w.git(&clone, &["worktree", "list", "--porcelain"]);
-    assert!(!worktrees.contains(gone.to_str().unwrap()), "{worktrees}");
     assert!(
-        worktrees.contains(kept.join("head").to_str().unwrap()),
+        worktrees.contains(folder.join("head").to_str().unwrap()),
         "{worktrees}"
     );
+    assert!(folder.join("head/probe.txt").exists());
     assert_eq!(
         fs::read_dir(clone.join(".git/worktrees")).unwrap().count(),
         2

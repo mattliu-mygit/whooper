@@ -5,6 +5,7 @@
 mod agent;
 mod ask;
 mod cache;
+mod checkouts;
 mod clean;
 mod config;
 mod connections;

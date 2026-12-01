@@ -1169,7 +1169,7 @@ fn order_of(patch: &str) -> HashMap<String, usize> {
 pub fn test_gaps_within(run: &Path, seconds: f64) -> Result<()> {
     let item = read_object(&run.join("run.json")).unwrap_or_default();
     let patch = fsx::read_text(&run.join("diff.patch")).unwrap_or_default();
-    let head = fs::canonicalize(run)?.join("head");
+    let (head, _) = crate::checkouts::worktrees(run)?;
     let (go, node) = changed_code(&head, fsx::str_of(&item, "head_sha").unwrap_or(""), &patch);
     if go.is_empty() && node.is_empty() {
         return Ok(());
@@ -1317,7 +1317,7 @@ pub fn mutation_within(run: &Path, seconds: f64) -> Result<()> {
     }
     let item = read_object(&run.join("run.json")).unwrap_or_default();
     let patch = fsx::read_text(&run.join("diff.patch")).unwrap_or_default();
-    let head = fs::canonicalize(run)?.join("head");
+    let (head, _) = crate::checkouts::worktrees(run)?;
     let commit = fsx::str_of(&item, "head_sha").unwrap_or("").to_string();
     let merge_base = fsx::str_of(&item, "merge_base").unwrap_or("").to_string();
     let (changed, node_changed) = changed_code(&head, &commit, &patch);

@@ -37,8 +37,13 @@ const DEVIN_SLACK: [&str; 2] = ["mcp__slack-remote__*", "mcp__slack__*"];
 
 /// What a job runs, with its files.
 pub enum Job<'a> {
-    /// A review: the prompt file, the run directory, and the head worktree it starts in.
-    Review { prompt: &'a Path, run: &'a Path },
+    /// A review: the prompt file, the run directory, and the merge base's worktree; it starts in the
+    /// head's worktree.
+    Review {
+        prompt: &'a Path,
+        run: &'a Path,
+        base: &'a Path,
+    },
     /// A poll's judgment: the prompt file, the answer file, and the prefix of its record files.
     Poll {
         prompt: &'a Path,
@@ -162,7 +167,7 @@ pub fn run(
     let started = Instant::now();
     let mut command;
     match (agent, job) {
-        ("claude", Job::Review { prompt, run }) => {
+        ("claude", Job::Review { prompt, run, base }) => {
             command = Command::new("claude");
             command
                 .env("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1")
@@ -177,9 +182,13 @@ pub fn run(
             if let Some(budget) = whooper.agent_setting("claude", "budget_usd") {
                 command.args(["--max-budget-usd", &budget]);
             }
+            // The run starts in the head's worktree, and may write there, in the run directory, and in
+            // the merge base's worktree, outside the run directory (src/checkouts.rs).
             command
                 .arg("--add-dir")
                 .arg(run)
+                .arg("--add-dir")
+                .arg(base)
                 .args(["--disallowedTools", CLAUDE_SLACK_WRITES])
                 .arg("--json-schema")
                 .arg(fs::read_to_string(schemas.join("findings.json"))?)
@@ -324,7 +333,7 @@ pub fn run(
                 .stdout(Stdio::null())
                 .stderr(file(&with_suffix(prefix, ".stderr.log"))?);
         }
-        ("devin", Job::Review { prompt, run }) => {
+        ("devin", Job::Review { prompt, run, .. }) => {
             // Deny rules hold in dangerous mode, which approves every other call. The config goes in the
             // run directory because the CLI rewrites the file it is given.
             let config = run.join("devin-config.json");

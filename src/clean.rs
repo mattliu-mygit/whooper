@@ -1,25 +1,28 @@
-//! What reviews leave on disk: the checkouts and scratch folders of reviews that no longer run, and the
-//! reviews' Go build cache.
+//! What reviews leave on disk: the scratch folders of reviews that no longer run, and the reviews' Go
+//! build cache.
 //!
-//! A review removes its worktrees head/ and base/, its tmp/, the other folders its agent made in the
-//! run folder (review_folders), and its refs/whooper/<run-id>/ refs in the repo's clone when it ends
-//! (src/review.rs). A review killed before then, as by the SIGKILL of a stop, leaves them all: two
-//! checkouts of the repo, each as big as the repo's files (about 840 MB for example-org/widgets), and the
-//! clone's entries for them under .git/worktrees. sweep removes them for each
-//! run whose review no longer runs, and runs git worktree prune on each clone in the cache. whooper run
-//! sweeps when it starts, a restart in place included, and each round sweeps before its sync. A run's
-//! review runs while one of the PR locks under <state>/locks names the run in run_id and its pid is a
-//! live whooper review, so a sweep never touches the files of a review that runs, whoever started it.
+//! A review removes its tmp/, the other folders its agent made in the run folder (review_folders), and
+//! its refs/whooper/<run-id>/ refs in the repo's clone when it ends (src/review.rs), and puts its
+//! worktrees back as committed in its checkout folder, which later reviews reuse (src/checkouts.rs). A
+//! review killed before then, as by the SIGKILL of a stop, leaves them all; the next review to take its
+//! checkout folder cleans that. A review from before checkout folders kept its worktrees head/ and base/
+//! in its run folder, each as big as the repo's files (about 840 MB for example-org/widgets), with the clone's
+//! entries for them under .git/worktrees. sweep removes such folders for each run whose review no
+//! longer runs, and runs git worktree prune on each clone in the cache. whooper run sweeps when it
+//! starts, a restart in place included, and each round sweeps before its sync. A run's review runs
+//! while one of the PR locks under <state>/locks names the run in run_id and its pid is a live whooper
+//! review, so a sweep never touches the files of a review that runs, whoever started it.
 //!
 //! Reviews build Go with GOCACHE set to [review] go_cache (Whooper::go_cache), apart from the user's
-//! own cache. Each review builds in a run folder of its own, and go keys what it caches by the source
-//! files' paths, so each review adds entries no later review uses (about 5 GB an hour with two example-org/widgets
-//! reviews at once on 2026-11-30), and go deletes an entry only once it went unused for 5 days. After
-//! each review a round sees end, and at the round's end, trim_go_cache deletes the cache's least
-//! recently used files once it holds more than [review] go_cache_gb, until it holds 3/4 of that, so the
-//! next reviews do not trim again at once. go marks an entry used by setting its file's modification
-//! time, at most once an hour, and treats a missing file as an entry it never cached, so deleting the
-//! oldest files keeps what recent reviews use, which `go clean -cache` would delete with the rest.
+//! own cache. go keys what it caches partly by the source files' folders; while each review built in a
+//! run folder of its own, each added entries no later review used (about 5 GB an hour with two
+//! example-org/widgets reviews at once on 2026-11-30), which checkout folders cut, and go deletes an entry only
+//! once it went unused for 5 days. After each review a round sees end, and at the round's end,
+//! trim_go_cache deletes the cache's least recently used files once it holds more than [review]
+//! go_cache_gb, until it holds 3/4 of that, so the next reviews do not trim again at once. go marks an
+//! entry used by setting its file's modification time, at most once an hour, and treats a missing file
+//! as an entry it never cached, so deleting the oldest files keeps what recent reviews use, which
+//! `go clean -cache` would delete with the rest.
 //!
 //! whooper clean prints what a sweep would remove, with sizes, and the sizes of the caches and the run
 //! folders; whooper clean --yes removes it, and trims the Go build cache when it holds more than the
@@ -46,10 +49,10 @@ const KEPT_FOLDERS: [&str; 1] = ["asks"];
 /// file deleted under it.
 const IN_USE: Duration = Duration::from_secs(2 * 3600);
 
-/// The folders in run that only its review uses, which go when the review ends: its worktrees head/
-/// and base/, its tmp/, and whatever folders its agent made there for scratch, such as the Terraform
-/// provider caches (tfcache/, tfdata/) that three reviews of Terraform changes left, 5.2 GB, or a
-/// probe's clone. Its files stay: they are the review's record, and small.
+/// The folders in run that only its review uses, which go when the review ends: its tmp/, the worktrees
+/// head/ and base/ of a review from before checkout folders, and whatever folders its agent made there
+/// for scratch, such as the Terraform provider caches (tfcache/, tfdata/) that three reviews of
+/// Terraform changes left, 5.2 GB, or a probe's clone. Its files stay: they are the review's record, and small.
 pub fn review_folders(run: &Path) -> Vec<PathBuf> {
     fsx::entries(run)
         .into_iter()
@@ -387,6 +390,18 @@ pub fn clean(yes: bool) -> Result<()> {
             "  {:>8}  {}, the repo's clone",
             size(disk_usage(&clone)),
             shown(&clone)
+        );
+    }
+    for repo in fsx::entries(&crate::checkouts::checkouts_dir()) {
+        let folders = fsx::entries(&repo)
+            .into_iter()
+            .filter(|f| f.is_dir())
+            .count();
+        println!(
+            "  {:>8}  {}, {} of the repo's head and merge base, which later reviews reuse",
+            size(disk_usage(&repo)),
+            shown(&repo),
+            fsx::plural(folders, "checkout folder", "checkout folders")
         );
     }
     let go_cache = whooper.go_cache();

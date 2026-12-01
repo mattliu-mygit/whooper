@@ -1246,19 +1246,19 @@ fn innermost(symbols: &[Symbol], line: i64) -> Option<&Symbol> {
 pub fn connections_within(run: &Path, seconds: f64) -> Result<()> {
     let item = read_object(&run.join("run.json")).unwrap_or_default();
     let patch = fsx::read_text(&run.join("diff.patch")).unwrap_or_default();
-    let root = fs::canonicalize(run)?;
+    let (head, base) = crate::checkouts::worktrees(run)?;
     let sides: BTreeMap<&'static str, (PathBuf, String)> = BTreeMap::from([
         (
             "head",
             (
-                root.join("head"),
+                head,
                 fsx::str_of(&item, "head_sha").unwrap_or("").to_string(),
             ),
         ),
         (
             "base",
             (
-                root.join("base"),
+                base,
                 fsx::str_of(&item, "merge_base").unwrap_or("").to_string(),
             ),
         ),

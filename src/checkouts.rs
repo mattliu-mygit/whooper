@@ -1,0 +1,174 @@
+//! The folders reviews check out the PR's head and merge base in, as git worktrees of the repo's clone:
+//! <cache>/checkouts/<owner>-<repo>/<n>/head and base. Each review holds one folder alone while it runs,
+//! and later reviews reuse it, so the checkouts sit at the same paths review after review. go keys its
+//! build cache partly by the source files' folders, so a review at a folder an earlier review built in
+//! reuses that review's entries for the packages that did not change: a Go service in
+//! example-org/widgets, built at a commit and then at one 20 commits later, added 204 MB to the cache
+//! and took 7 s the second time at the same folder, against 604 MB and 10 s at another (2026-12-01).
+//!
+//! A review holds its folder by an exclusive flock on it, taking the lowest-numbered one no other review
+//! holds, so reviews running at once each have their own, and a repo has as many folders as it ever had
+//! reviews at once. The flock goes with the process, so a review killed before its cleanup leaves its
+//! folder free for the next one. The review that takes a folder checks out its commits over what is
+//! there, discarding changes, and removes every untracked and ignored file; a tree git cannot reuse, as
+//! one the clone no longer knows, is checked out anew. A review that ends cleans its trees the same
+//! way, so the folder holds no file the review made, such as installed dependencies.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use serde_json::{Value, json};
+
+use crate::config;
+use crate::fsx::{self, Exit, Result};
+use crate::lock::{self, Flock};
+
+/// The folder of every repo's checkout folders, whooper/checkouts under $XDG_CACHE_HOME (default
+/// ~/.cache).
+pub fn checkouts_dir() -> PathBuf {
+    config::xdg_dir("XDG_CACHE_HOME", ".cache").join("checkouts")
+}
+
+/// A checkout folder a review holds, with its worktrees head/ and base/.
+pub struct Slot {
+    /// The folder, with no symbolic link in its path, so the paths go prints match it.
+    pub folder: PathBuf,
+    _flock: Flock,
+}
+
+impl Slot {
+    pub fn head(&self) -> PathBuf {
+        self.folder.join("head")
+    }
+
+    pub fn base(&self) -> PathBuf {
+        self.folder.join("base")
+    }
+
+    /// The worktrees as run.json records them, which the steps read (worktrees).
+    pub fn record(&self) -> Value {
+        json!({"head": self.head(), "base": self.base()})
+    }
+}
+
+/// Takes the lowest-numbered checkout folder of repo that no other review holds, making it when none
+/// is free.
+pub fn take(repo: &str) -> Result<Slot> {
+    let top = checkouts_dir().join(repo.replace('/', "-"));
+    for n in 0.. {
+        let folder = top.join(n.to_string());
+        fs::create_dir_all(&folder)?;
+        if let Some(flock) = lock::try_exclusive(&folder)? {
+            return Ok(Slot {
+                folder: fs::canonicalize(&folder)?,
+                _flock: flock,
+            });
+        }
+    }
+    unreachable!()
+}
+
+/// A git command in folder, with no GIT_DIR or GIT_WORK_TREE from the environment, which would point it
+/// at another repository.
+fn git(folder: &Path) -> Command {
+    let mut command = Command::new("git");
+    command
+        .arg("-C")
+        .arg(folder)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .stdin(Stdio::null());
+    command
+}
+
+/// Whether tree is the top of a worktree of clone. A folder without its own .git file is not, which
+/// keeps git from finding a repository in a folder above it, such as a home folder kept in git, and
+/// cleaning that.
+fn of_clone(clone: &Path, tree: &Path) -> bool {
+    if !tree.join(".git").is_file() {
+        return false;
+    }
+    let Ok(out) = git(tree)
+        .args([
+            "rev-parse",
+            "--path-format=absolute",
+            "--show-toplevel",
+            "--git-common-dir",
+        ])
+        .stderr(Stdio::null())
+        .output()
+    else {
+        return false;
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut lines = text.lines().map(|l| fs::canonicalize(l).ok());
+    out.status.success()
+        && lines.next().flatten() == fs::canonicalize(tree).ok()
+        && lines.next().flatten() == fs::canonicalize(clone.join(".git")).ok()
+}
+
+/// Checks out commit in tree, a worktree of clone, discarding its changes, and removes every untracked
+/// and ignored file there; false when git fails.
+fn reset(tree: &Path, commit: &str) -> bool {
+    let ok = |command: &mut Command| {
+        command
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    };
+    ok(git(tree).args(["checkout", "--quiet", "--force", "--detach", commit]))
+        && ok(git(tree).args(["clean", "--quiet", "-ffdx"]))
+}
+
+/// Puts commit in tree as a worktree of clone that holds nothing else: the worktree there reset to it,
+/// or a new one when tree holds none git can reuse. git's error output is passed on. Run under the
+/// clone's flock, since a checkout fetches the files the blob-less clone lacks.
+pub fn put(clone: &Path, tree: &Path, commit: &str) -> Result<()> {
+    if fs::symlink_metadata(tree).is_ok() {
+        if of_clone(clone, tree) && reset(tree, commit) {
+            return Ok(());
+        }
+        fs::remove_dir_all(tree).or_else(|_| fs::remove_file(tree))?;
+    }
+    // --force adds the worktree even when the clone still lists one at tree whose folder is gone.
+    let out = git(clone)
+        .args(["worktree", "add", "--quiet", "--force", "--detach"])
+        .arg(tree)
+        .arg(commit)
+        .stderr(crate::review::to_stderr())
+        .output()?;
+    crate::proc::check()?;
+    if !out.status.success() {
+        return Err(Exit::new(crate::proc::code(out.status), ""));
+    }
+    Ok(())
+}
+
+/// Cleans tree, a worktree of clone, back to its commit as checked out, when it is one; what git fails
+/// to clean, the next review to take the folder cleans.
+pub fn clean(clone: &Path, tree: &Path) {
+    if of_clone(clone, tree) {
+        reset(tree, "HEAD");
+    }
+}
+
+/// The head and merge-base worktrees of the review run, by the paths its run.json records, or for a
+/// run without them, as a review from before checkout folders left, head/ and base/ in run.
+pub fn worktrees(run: &Path) -> Result<(PathBuf, PathBuf)> {
+    let ran = fsx::read_object(&run.join("run.json")).unwrap_or_default();
+    let recorded = |side: &str| {
+        ran.get("worktrees")
+            .and_then(|w| w.get(side))
+            .and_then(Value::as_str)
+            .map(PathBuf::from)
+    };
+    match (recorded("head"), recorded("base")) {
+        (Some(head), Some(base)) => Ok((head, base)),
+        _ => {
+            let root = fs::canonicalize(run)?;
+            Ok((root.join("head"), root.join("base")))
+        }
+    }
+}

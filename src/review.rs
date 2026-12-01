@@ -5,10 +5,11 @@
 //!
 //! The PR's repo must have a table in the config. Before the run starts, the review fetches with the
 //! user's login everything the run reads: the head and merge-base commits, checked out as the worktrees
-//! head/ and base/ in the run directory, and the PR's conversation as github.json, which with --as-of
-//! holds only what people could read before that time, for replaying a past review. The diff between
-//! the two commits stays as diff.patch after the worktrees go, a plain patch whatever the user's git
-//! config says. Then the repo's setup script, if the config names one, prepares anything else the run
+//! head/ and base/ of a checkout folder the review holds alone and later reviews reuse
+//! (src/checkouts.rs), which run.json records as worktrees, and the PR's conversation as github.json,
+//! which with --as-of holds only what people could read before that time, for replaying a past review.
+//! The diff between the two commits stays as diff.patch, a plain patch whatever the user's git config
+//! says. Then the repo's setup script, if the config names one, prepares anything else the run
 //! needs, the connections step starts beside the rest, and the test-gaps step saves test_gaps.json. The
 //! run itself has no GitHub login, and its agent denies the Slack writes, so it can post nothing. Its
 //! findings.json must fit schemas/findings.json, and a run that passes [review] timeout_minutes is
@@ -25,14 +26,15 @@
 //! item goes on the recheck list unless the list holds the PR or the user skipped the review, so later
 //! rounds retry it until a review at its head is done or has failed 3 times there; then the
 //! repo's teardown script runs (the run directory keeps what the setup and teardown scripts print as
-//! setup.log and teardown.log), and the worktrees and the lock, with work/, go away. A review killed
-//! before then, as when its round stops and the review has not ended 4 seconds later, leaves its lock,
-//! which the next review of the PR takes over and deletes, and its worktrees, tmp/ and other scratch
-//! folders, and refs, which the next round, or whooper run as it starts, removes (src/clean.rs).
+//! setup.log and teardown.log), the worktrees are put back as committed for the next review, and the
+//! lock, with work/, goes away. A review killed before then, as when its round stops and the review has
+//! not ended 4 seconds later, leaves its lock, which the next review of the PR takes over and deletes;
+//! its checkout folder, which the next review to take it cleans; and its tmp/ and other scratch folders
+//! and refs, which the next round, or whooper run as it starts, removes (src/clean.rs).
 //!
 //! Reviews of different PRs run side by side, as whooper round runs up to [review] parallel at once:
-//! each has its own run directory, worktrees, lock, and environment for its setup script. They take
-//! turns at the repo's clone for the fetch and checkouts and for removing them, and at most
+//! each has its own run directory, checkout folder, lock, and environment for its setup script. They
+//! take turns at the repo's clone for the fetch and checkouts and for cleaning them, and at most
 //! LANGUAGE_SERVERS run the connections step at a time.
 
 use std::collections::BTreeMap;
@@ -49,7 +51,7 @@ use crate::fsx::{self, Exit, Object, Result, read_object, str_of};
 use crate::proc::{self, Ended};
 use crate::status::{SKIPPED_BY_USER, failure_cause};
 use crate::work::{list_failed, mark_new_commits, write_record};
-use crate::{agent, lock, prompt};
+use crate::{agent, checkouts, lock, prompt};
 
 /// How many reviews run the connections step, with its language servers, at once.
 const LANGUAGE_SERVERS: usize = 2;
@@ -333,7 +335,7 @@ fn check_overview(run: &Path) -> Result<()> {
 /// with 3 lines around them after the worktrees go. Every line of a hunk of diff.patch is within 3
 /// lines of a change, so each place's lines, which lie inside one such hunk, and the 3 around them
 /// are inside this diff's hunks.
-fn save_places_patch(run: &Path, merge_base: &str, head_sha: &str) -> Result<()> {
+fn save_places_patch(run: &Path, head: &Path, merge_base: &str, head_sha: &str) -> Result<()> {
     let Some(overview) = read_object(&run.join("overview.json")) else {
         return Ok(());
     };
@@ -347,7 +349,7 @@ fn save_places_patch(run: &Path, merge_base: &str, head_sha: &str) -> Result<()>
     if paths.is_empty() {
         return Ok(());
     }
-    let patch = checked(git(&run.join("head")).args(PLAIN_DIFF).args([
+    let patch = checked(git(head).args(PLAIN_DIFF).args([
         "--unified=6",
         "--abbrev=12",
         merge_base,
@@ -410,6 +412,8 @@ struct Review {
     env: Vec<(String, String)>,
     /// The connections step while it runs beside the test-gaps step and the run.
     beside: Option<Beside>,
+    /// The checkout folder the review holds, once it took one (src/checkouts.rs).
+    slot: Option<checkouts::Slot>,
 }
 
 /// A step that runs beside the review in a thread of its own: the thread, and the flag that stops the
@@ -514,6 +518,7 @@ pub fn review(item_path: &Path, as_of: Option<&str>) -> Result<()> {
         failure_detail: None,
         env: vec![],
         beside: None,
+        slot: None,
     };
     let result = review.go(as_of);
     review.cleanup(result)
@@ -724,24 +729,20 @@ impl Review {
         .trim()
         .to_string();
         // Checking out both trees fetches every file in them, so the run can read both without a login.
-        checked(
-            git(&core)
-                .args(["worktree", "add", "--quiet", "--detach"])
-                .arg(run.join("head"))
-                .arg(&head_sha),
-        )?;
-        checked(
-            git(&core)
-                .args(["worktree", "add", "--quiet", "--detach"])
-                .arg(run.join("base"))
-                .arg(&merge_base),
-        )?;
+        // They go in a checkout folder the review holds alone, at the paths earlier reviews used, so go
+        // reuses their build cache entries (src/checkouts.rs).
+        let slot = self.slot.insert(checkouts::take(&repo)?);
+        let (head, base) = (slot.head(), slot.base());
+        let worktrees = slot.record();
+        checkouts::put(&core, &head, &head_sha)?;
+        checkouts::put(&core, &base, &merge_base)?;
         drop(clone_lock);
-        let patch = checked(git(&run.join("head")).args(PLAIN_DIFF).args([
-            "--abbrev=12",
-            &merge_base,
-            "HEAD",
-        ]))?;
+        let patch =
+            checked(
+                git(&head)
+                    .args(PLAIN_DIFF)
+                    .args(["--abbrev=12", &merge_base, "HEAD"]),
+            )?;
         fs::write(run.join("diff.patch"), patch)?;
         let agent_name = self.whooper.agent("review");
         let mut ran = self.item.clone();
@@ -749,6 +750,7 @@ impl Review {
         ran.insert("merge_base".into(), json!(merge_base));
         ran.insert("as_of".into(), json!(as_of));
         ran.insert("agent".into(), json!(agent_name));
+        ran.insert("worktrees".into(), worktrees);
         let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
         ran.insert(
             "skills".into(),
@@ -839,8 +841,8 @@ impl Review {
         self.env = vec![
             ("WHOOPER_RUN_ID".into(), self.run_id.clone()),
             ("WHOOPER_RUN".into(), shown(run.clone())),
-            ("WHOOPER_HEAD".into(), shown(run.join("head"))),
-            ("WHOOPER_BASE".into(), shown(run.join("base"))),
+            ("WHOOPER_HEAD".into(), shown(head.clone())),
+            ("WHOOPER_BASE".into(), shown(base.clone())),
             ("WHOOPER_CHANGED".into(), shown(work.join("changed.txt"))),
             ("WHOOPER_SETUP_ENV".into(), shown(work.join("setup.env"))),
             // The reviews' own Go build cache, which rounds trim (src/clean.rs).
@@ -901,8 +903,8 @@ impl Review {
             prompt::review(&self.whooper, &repo, &agent_name)?,
             self.whooper.login,
             str_of(&self.item, "reason").unwrap_or(""),
-            run.join("head").display(),
-            run.join("base").display(),
+            head.display(),
+            base.display(),
             run.display(),
             stack = crate::request::prompt_lines(&self.item),
         );
@@ -916,9 +918,10 @@ impl Review {
             &agent::Job::Review {
                 prompt: &run.join("prompt.md"),
                 run: &run,
+                base: &base,
             },
             Duration::from_secs(minutes as u64 * 60),
-            Some(&run.join("head")),
+            Some(&head),
             &env,
         )?;
         if ended == Ended::Stopped {
@@ -942,7 +945,7 @@ impl Review {
         // cannot fail the findings' check below.
         if let Err(e) = check_overview(&run) {
             eprintln!("whooper-review: the overview check failed: {}", e.message);
-        } else if let Err(e) = save_places_patch(&run, &merge_base, &head_sha) {
+        } else if let Err(e) = save_places_patch(&run, &head, &merge_base, &head_sha) {
             // git's own error output, passed on, says why it failed.
             eprintln!(
                 "whooper-review: saved no places.patch, so the page shows each place's lines from diff.patch{}",
@@ -1093,16 +1096,15 @@ impl Review {
             proc::clear();
         }
         let core = &self.repo.clone;
-        // Under the clone's flock, as the review's checkouts; a new stop meanwhile removes them without it.
+        // Under the clone's flock, as the review's checkouts; a new stop meanwhile cleans them without it.
+        // The checkout folder stays for the next review, cleaned back to its commits, and its flock goes
+        // with the review.
         let _clone_lock = lock::wait_exclusive(&core.join(".git")).ok();
+        if let Some(slot) = &self.slot {
+            checkouts::clean(core, &slot.head());
+            checkouts::clean(core, &slot.base());
+        }
         for tree in ["head", "base"] {
-            if self.run.join(tree).is_dir() {
-                let _ = git(core)
-                    .args(["worktree", "remove", "--force"])
-                    .arg(self.run.join(tree))
-                    .stdin(Stdio::null())
-                    .status();
-            }
             let _ = git(core)
                 .args([
                     "update-ref",
