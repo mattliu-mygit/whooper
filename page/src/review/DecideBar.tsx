@@ -57,7 +57,7 @@ export function DecideBar(props: { store: PageStore; open: boolean; onOpen(): vo
           onChange={() => decision.saveMessage()}
         />
         <span class="decide-spacer" />
-        <Show when={store.state.discarded}>
+        <Show when={store.state.draftsSaid}>
           {(text) => (
             <span class="w-hint" role="status">
               {text()}
@@ -110,7 +110,7 @@ function DecideCorner(props: { store: PageStore; counts: string; onOpen(): void 
   });
   return (
     <div class="decide-corner" ref={(element: HTMLDivElement) => (corner = element)}>
-      <Show when={props.store.state.discarded}>
+      <Show when={props.store.state.draftsSaid}>
         {(text) => (
           <span class="w-hint" role="status">
             {text()}

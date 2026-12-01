@@ -35,9 +35,9 @@ const descriptionText = () => document.createTreeWalker(screen.getByRole("region
 
 /** Selects the text of a line of the diff inside Pierre's shadow DOM. jsdom keeps no selection there,
  * so getComposedRanges, which WebKit and recent Chromium have, stands in with a range over it. */
-async function selectLine(path: string, type: string) {
+async function selectLine(path: string, type: string, line?: number) {
   // Pierre may draw the lines again once it highlights them, so the range is over the line drawn now.
-  const row = () => document.querySelector(`[data-path="${path}"] diffs-container`)?.shadowRoot?.querySelector(`[data-line-type="${type}"][data-line]`);
+  const row = () => document.querySelector(`[data-path="${path}"] diffs-container`)?.shadowRoot?.querySelector(`[data-line-type="${type}"][data-line${line === undefined ? "" : `="${line}"`}]`);
   await waitFor(() => expect(row()).toBeTruthy(), { timeout: 15_000 });
   const selection = document.getSelection() as Selection & { getComposedRanges?: unknown };
   selection.getComposedRanges = () => {
@@ -172,10 +172,10 @@ describe("selecting text in a review", () => {
     expect(box).toHaveTextContent(`quoting ${WHAT}`);
     fireEvent.input(within(box).getByRole("textbox", { name: "Comment" }), { target: { value: "Love this." } });
     fireEvent.click(within(box).getByRole("button", { name: /^Save draft/ }));
-    await within(box).findByText("Added to the review's message. It goes out only when you submit the review.");
+    // Saved, the box closes, and the decision bar's line says what it did, once.
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add to the review's message" })).toBeNull());
+    expect(screen.getAllByText("Added to the review's message. It goes out only when you submit the review.")).toHaveLength(1);
     expect(host.calls("draft").filter((args) => args[1] === "message").at(-1)).toEqual([RUN, "message", "> Projects check their na\n\nLove this."]);
-    press("Escape");
-    expect(screen.queryByRole("dialog", { name: "Add to the review's message" })).toBeNull();
   }, 30_000);
 
   it("comments on selected code as a draft comment on its line, which the draft list and Submit count", async () => {
@@ -187,13 +187,69 @@ describe("selecting text in a review", () => {
     const box = screen.getByRole("dialog", { name: "Comment on internal/projects/create.go:11 (a removed line)" });
     fireEvent.input(within(box).getByRole("textbox", { name: "Comment" }), { target: { value: "Why drop slugify?" } });
     fireEvent.keyDown(within(box).getByRole("textbox", { name: "Comment" }), { key: "Enter", metaKey: true });
-    await within(box).findByText(/^Added a draft comment on internal\/projects\/create.go:11/);
+    // Saved, the box closes, the decision bar's line says so, and the focus goes to the new card's Edit
+    // in the walkthrough's code, where the card shows under the line.
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const said = screen.getByText("Added a draft comment on internal/projects/create.go:11 (a removed line). It goes out only when you submit the review.");
+    expect(said).toHaveAttribute("role", "status");
+    // The walkthrough shows create.go's code twice, and the focus goes to the card nearer the line.
+    await waitFor(() => expect(document.activeElement).toHaveAccessibleName("Edit"), SLOW);
+    const card = document.activeElement!.closest("section")!;
+    expect(card).toHaveAccessibleName("Draft comment on create.go:11");
+    expect(card).toHaveTextContent("Why drop slugify?");
     expect(host.calls("draft").filter((args) => args[1] === "add").at(-1)).toEqual([RUN, "add", "internal/projects/create.go", "LEFT", "11", "Why drop slugify?"]);
-    press("Escape");
     fireEvent.click(screen.getByRole("button", { name: "Diff" }));
     fireEvent.click(await screen.findByRole("button", { name: /create\.go/ }, SLOW));
     expect(await screen.findByText("You · draft comment · create.go:11 · included", {}, SLOW)).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Submit review" })).toHaveTextContent("2 included · 0 left out");
+  }, 30_000);
+
+  it("says when the selected line has a draft comment, whose editor Edit it instead opens, and still takes a second comment", async () => {
+    const host = openReview(RUN);
+    await walkthrough();
+    fireEvent.click(screen.getByRole("button", { name: "Diff" }));
+    fireEvent.click(await screen.findByRole("button", { name: /name\.go/ }, SLOW));
+    const card = await screen.findByRole("region", { name: "Draft comment on name.go:6" }, SLOW);
+    await selectLine("internal/projects/name.go", "change-addition", 6);
+    press("c");
+    let box = screen.getByRole("dialog", { name: "Comment on internal/projects/name.go:6" });
+    expect(box).toHaveTextContent("This line has a draft comment · Edit it instead");
+    fireEvent.click(within(box).getByRole("button", { name: "Edit it instead" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(within(card).getByRole("textbox", { name: "Comment" })).toHaveValue("**nit:** `namePattern` lets `a--b` through.");
+    fireEvent.click(within(card).getByRole("button", { name: "Cancel" }));
+
+    // Typing on, the box adds a second comment on the line.
+    await selectLine("internal/projects/name.go", "change-addition", 6);
+    press("c");
+    box = screen.getByRole("dialog", { name: "Comment on internal/projects/name.go:6" });
+    fireEvent.input(within(box).getByRole("textbox", { name: "Comment" }), { target: { value: "Also a trailing dash?" } });
+    fireEvent.click(within(box).getByRole("button", { name: /^Save draft/ }));
+    await waitFor(() => expect(screen.getAllByRole("region", { name: "Draft comment on name.go:6" })).toHaveLength(2), SLOW);
+    expect(host.calls("draft").filter((args) => args[1] === "add").at(-1)).toEqual([RUN, "add", "internal/projects/name.go", "RIGHT", "6", "Also a trailing dash?"]);
+    await waitFor(() =>
+      expect(screen.getByRole("region", { name: "Submit review" })).toHaveTextContent(
+        "Added a draft comment on internal/projects/name.go:6. It goes out only when you submit the review.",
+      ),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+  }, 30_000);
+
+  it("keeps the box, its text, and why when a save fails, and Esc closes it", async () => {
+    openReview(RUN, {}, { refuse: (action, args) => (action === "draft" && args[1] === "add" ? "drafts.json is locked" : null) });
+    await walkthrough();
+    await selectLine("internal/projects/create.go", "change-deletion");
+    press("c");
+    const box = screen.getByRole("dialog", { name: "Comment on internal/projects/create.go:11 (a removed line)" });
+    fireEvent.input(within(box).getByRole("textbox", { name: "Comment" }), { target: { value: "Why drop slugify?" } });
+    fireEvent.click(within(box).getByRole("button", { name: /^Save draft/ }));
+    await within(box).findByText("Failed:");
+    expect(box).toHaveTextContent("drafts.json is locked");
+    expect(screen.getByRole("dialog")).toBe(box);
+    expect(within(box).getByRole("textbox", { name: "Comment" })).toHaveValue("Why drop slugify?");
+    expect(screen.queryByText(/^Added a draft comment/)).toBeNull();
+    press("Escape");
+    expect(screen.queryByRole("dialog")).toBeNull();
   }, 30_000);
 
   it("asks about text selected in a draft comment, quoting it with the comment's file and line", async () => {

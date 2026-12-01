@@ -4,6 +4,9 @@ import { createFeedback, FeedbackLine, type Said } from "./feedback";
 import { addedComment, draftFindings, type PageStore } from "./store";
 import { kindLabel, TITLE } from "./text";
 
+/** The event a draft card opens its editor on, which the Comment box sends to a card on its line. */
+export const EDIT_DRAFT = "whooper-edit-draft";
+
 /**
  * One draft comment, Whooper's finding or one added, the user's own ("You") or an Ask answer ("From
  * Ask"), wherever the review draws it: under its line in the walkthrough's code and in the Diff, or in
@@ -17,7 +20,8 @@ import { kindLabel, TITLE } from "./text";
  * for as long as the card lives, which the diff keeps across its rebuilds; when the comment's text
  * changes elsewhere meanwhile, the editor says "Changed elsewhere" with Reload, which takes the new
  * text. To ask about the comment, the user selects its text, which the Ask panel quotes with the
- * comment's line (selection.ts).
+ * comment's line (selection.ts). The card opens its editor on EDIT_DRAFT, as the Comment box's "Edit it
+ * instead" sends it, and the box focuses a card it added through its data-draft-id and its Edit button's data-draft-edit.
  */
 export function DraftThread(props: { store: PageStore; findingId: string }) {
   const store = props.store;
@@ -124,6 +128,9 @@ export function DraftThread(props: { store: PageStore; findingId: string }) {
           <section
             class={!included() && !editing() ? "w-thread w-thread-folded" : "w-thread"}
             aria-label={`Draft comment on ${place()}`}
+            tabindex="-1"
+            ref={(element: HTMLElement) => element.addEventListener(EDIT_DRAFT, () => !editing() && edit())}
+            data-draft-id={props.findingId}
             data-included={included() ? "yes" : "no"}
             data-draft-path={f().path}
             data-draft-side={f().side}
@@ -144,7 +151,13 @@ export function DraftThread(props: { store: PageStore; findingId: string }) {
                     {included() ? "Leave out" : "Include"}
                   </Button>
                   <Show when={included()}>
-                    <Button ref={(element: HTMLButtonElement) => (editButton = element)} disabled={changeOff()} aria-describedby={describedBy()} onClick={edit}>
+                    <Button
+                      ref={(element: HTMLButtonElement) => (editButton = element)}
+                      data-draft-edit
+                      disabled={changeOff()}
+                      aria-describedby={describedBy()}
+                      onClick={edit}
+                    >
                       Edit
                     </Button>
                   </Show>
