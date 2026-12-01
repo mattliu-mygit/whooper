@@ -1117,10 +1117,10 @@ const DELTAS: [&str; 5] = [
     "the reader.",
 ];
 
-/// A claude that prints stream-json with partial messages: a first message's text, then the answer's
-/// message a delta at a time, 100 ms apart, and then waits for fakes/go, as a slow ask, before it
-/// prints its result, the answer's message's text; it writes its process ID to fakes/claude.pid and
-/// its arguments to fakes/args.
+/// A claude that prints stream-json with partial messages: a first message's text and its call to
+/// Read the review's diff.patch, then the answer's message a delta at a time, 100 ms apart, and then
+/// waits for fakes/go, as a slow ask, before it prints its result, the answer's message's text; it
+/// writes its process ID to fakes/claude.pid and its arguments to fakes/args.
 fn streaming_claude(a: &Ask) {
     let event = |event: Value| {
         json!({"type": "stream_event", "parent_tool_use_id": null, "session_id": "s", "event": event})
@@ -1133,7 +1133,10 @@ fn streaming_claude(a: &Ask) {
     };
     let mut lines = vec![start.clone(), delta("Let me read "), delta("the diff.")];
     lines.push(
-        json!({"type": "assistant", "message": {"content": [{"type": "tool_use"}]}}).to_string(),
+        json!({"type": "assistant", "parent_tool_use_id": null, "message": {"content": [
+            {"type": "tool_use", "id": "toolu_1", "name": "Read",
+             "input": {"file_path": a.run.join("diff.patch")}}]}})
+        .to_string(),
     );
     lines.push(start);
     let script: Vec<String> = lines
@@ -1222,11 +1225,20 @@ fn a_claude_ask_streams_its_answer_so_far_and_the_answer_is_the_last_messages_de
         assert!(pair[1].starts_with(&pair[0]), "{seen:?}");
     }
     assert!(seen.len() >= 3, "{seen:?}");
-    // whooper show, and its --asks, list the answer so far with the record, still asking.
+    // whooper show, and its --asks, list the answer so far with the record, still asking, and what
+    // the agent did so far.
     let shown = a.shown_asks();
     assert_eq!(
-        (&shown[0]["status"], &shown[0]["partial"]),
-        (&json!("asking"), &json!(DELTAS.concat()))
+        (
+            &shown[0]["status"],
+            &shown[0]["partial"],
+            &shown[0]["steps"]
+        ),
+        (
+            &json!("asking"),
+            &json!(DELTAS.concat()),
+            &json!(["Reading diff.patch"])
+        )
     );
     assert_eq!(read_json(&a.run.join("asks/1.json")).get("partial"), None);
     fs::write(a.w.fakes.join("go"), "").unwrap();
@@ -1239,10 +1251,15 @@ fn a_claude_ask_streams_its_answer_so_far_and_the_answer_is_the_last_messages_de
         (&json!("answered"), &json!(DELTAS.concat().trim()))
     );
     assert!(!a.run.join("asks/1.partial.md").exists());
+    assert!(!a.run.join("asks/1.steps.txt").exists());
     let shown = a.shown_asks();
     assert_eq!(
-        (&shown[0]["status"], shown[0].get("partial")),
-        (&json!("answered"), None)
+        (
+            &shown[0]["status"],
+            shown[0].get("partial"),
+            shown[0].get("steps")
+        ),
+        (&json!("answered"), None, None)
     );
 }
 

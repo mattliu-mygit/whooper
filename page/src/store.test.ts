@@ -1,7 +1,7 @@
 import { createRoot, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CallError, type PageMessage } from "./protocol";
-import { createPageStore, HOLD_MS, keepStreamed, PARTIAL, UNREAD } from "./store";
+import { createPageStore, HOLD_MS, keepStreamed, ASK_SO_FAR, UNREAD } from "./store";
 import type { Ask } from "./protocol";
 
 /** A store wired to a host the test answers by hand. */
@@ -268,11 +268,13 @@ describe("the page store", () => {
     expect(read.filter((file) => UNREAD.test(file))).toEqual([]);
   });
 
-  it("names an ask's answer so far, and the temporary file whooper ask writes it to, by run", () => {
+  it("names an ask's answer so far and its steps, and the temporary file whooper ask writes each to, by run", () => {
     const run = "runs/20310727T010246Z-12";
-    expect(PARTIAL.exec(`${run}/asks/2.partial.md`)?.[1]).toBe("20310727T010246Z-12");
-    expect(PARTIAL.exec(`${run}/asks/.2.partial.md.Ab3dEf`)?.[1]).toBe("20310727T010246Z-12");
-    for (const other of [`${run}/asks/2.json`, `${run}/asks/2.prompt.md`, `${run}/partial.md`, `${run}/asks/x.partial.md`]) expect(PARTIAL.test(other)).toBe(false);
+    expect(ASK_SO_FAR.exec(`${run}/asks/2.partial.md`)?.[1]).toBe("20310727T010246Z-12");
+    expect(ASK_SO_FAR.exec(`${run}/asks/.2.partial.md.Ab3dEf`)?.[1]).toBe("20310727T010246Z-12");
+    expect(ASK_SO_FAR.exec(`${run}/asks/2.steps.txt`)?.[1]).toBe("20310727T010246Z-12");
+    expect(ASK_SO_FAR.exec(`${run}/asks/.2.steps.txt.Ab3dEf`)?.[1]).toBe("20310727T010246Z-12");
+    for (const other of [`${run}/asks/2.json`, `${run}/asks/2.prompt.md`, `${run}/partial.md`, `${run}/asks/x.partial.md`]) expect(ASK_SO_FAR.test(other)).toBe(false);
     expect(UNREAD.test(`${run}/asks/2.partial.md`)).toBe(false);
   });
 
@@ -288,5 +290,16 @@ describe("the page store", () => {
     const done = ask(undefined, { status: "answered", answer: "They hide a change." });
     expect(keepStreamed(before, [done])).toEqual([done]);
     expect(keepStreamed(undefined, [done])).toEqual([done]);
+  });
+
+  it("keeps the longer steps of the same attempt when a slower read brings fewer", () => {
+    const ask = (steps: string[] | undefined, more: Partial<Ask> = {}): Ask => ({ id: 1, thread: 1, question: "Q?", finding: null, status: "asking", started_at: "2031-07-27T10:00:00Z", steps, ...more });
+    const before = [ask(["Reading diff.patch", "Searching for readConfig"])];
+    expect(keepStreamed(before, [ask(["Reading diff.patch"])])[0].steps).toEqual(["Reading diff.patch", "Searching for readConfig"]);
+    expect(keepStreamed(before, [ask(undefined)])[0].steps).toEqual(["Reading diff.patch", "Searching for readConfig"]);
+    const more = ask(["Reading diff.patch", "Searching for readConfig", "Reading config.go"]);
+    expect(keepStreamed(before, [more])[0]).toBe(more);
+    const retried = ask(["Reading github.json"], { started_at: "2031-07-27T10:05:00Z" });
+    expect(keepStreamed(before, [retried])[0]).toBe(retried);
   });
 });

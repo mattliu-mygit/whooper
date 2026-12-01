@@ -764,8 +764,9 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     }
     await options.wait?.("ask", args);
     const failed = options.askFails?.(asking.question, rest);
-    // An answer that streamed in partway stays with the failed ask.
-    asking = asksOf(runId).find((a) => a.id === asking.id) ?? asking;
+    // An answer that streamed in partway stays with the failed ask; its steps show only while it asks.
+    const { steps: __, ...streamed } = asksOf(runId).find((a) => a.id === asking.id) ?? asking;
+    asking = streamed;
     if (failed) {
       saveAsk(runId, { ...asking, status: "failed", error: failed });
       throw new Error(`whooper-ask: ${failed}`);
@@ -909,6 +910,12 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     streamAsk(runId: string, id: number, partial: string) {
       asks.set(runId, asksOf(runId).map((a) => (a.id === id ? { ...a, partial } : a)));
       changed([`runs/${runId}/asks/${id}.partial.md`]);
+    },
+    /** Writes what ask `id` of run `runId` did so far, as whooper ask rewrites asks/<id>.steps.txt
+     * while Claude calls tools, and says that file changed. */
+    stepAsk(runId: string, id: number, steps: string[]) {
+      asks.set(runId, asksOf(runId).map((a) => (a.id === id ? { ...a, steps } : a)));
+      changed([`runs/${runId}/asks/${id}.steps.txt`]);
     },
     /** The calls of action the page made, each with its arguments. */
     calls: (action: string) => received.flatMap((m) => (m.type === "call" && m.action === action ? [m.args] : [])),
