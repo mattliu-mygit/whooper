@@ -358,7 +358,7 @@ describe("a review's walkthrough", () => {
     expect(within(card).getByRole("button", { name: "Edit" })).toHaveAccessibleDescription("The review was submitted, so its drafts no longer change.");
   }, 30_000);
 
-  it("saves Comment or Approve with whooper-draft, and lets an approval whooper-submit refused through with Approve anyway", async () => {
+  it("saves Comment or Approve with whooper-draft, and asks before an approval of a run that is not safe to approve, which Approve anyway sends", async () => {
     const confirmSubmit = vi.fn().mockResolvedValue(true);
     const host = renderReview({ findings: findingsOf("question") }, { confirmSubmit });
     await walkthrough();
@@ -371,10 +371,69 @@ describe("a review's walkthrough", () => {
     fireEvent.click(within(bar).getByRole("radio", { name: "Approve" }));
     await waitFor(() => expect(host.calls("draft").filter((args) => args.length > 1)).toEqual([[RUN, "approve"]]));
     fireEvent.click(await enabled(() => within(bar).getByRole("button", { name: "Submit review" })));
-    const anyway = await screen.findByRole("button", { name: "Approve anyway" });
-    expect(bar).toHaveTextContent("the review approves, and the run is not safe to approve");
+    // The page asks itself, before Prompting Time's confirmation, which could only show the refusal.
+    const anyway = await within(bar).findByRole("button", { name: "Approve anyway" });
+    expect(bar).toHaveTextContent("Whooper flagged a question on this PR: The delay overflows Approve anyway, or post as a comment?");
+    expect(within(bar).getByRole("button", { name: "Post as comment" })).toBeInTheDocument();
+    expect(host.calls("submit")).toEqual([]);
     expect(confirmSubmit).not.toHaveBeenCalled();
     fireEvent.click(await enabled(() => anyway));
+    expect(await screen.findByText(APPROVED)).toBeInTheDocument();
+    expect(host.calls("submit")).toEqual([[RUN, "--approve-anyway"]]);
+    expect(host.refusals).toEqual([]);
+    expect(confirmed(confirmSubmit).event).toBe("APPROVE");
+  }, 30_000);
+
+  it("posts an approval of a run that is not safe to approve as a comment when the user picks Post as comment", async () => {
+    const confirmSubmit = vi.fn().mockResolvedValue(true);
+    const host = renderReview({ findings: findingsOf("caller_visible_bug") }, { confirmSubmit });
+    await walkthrough();
+    fireEvent.click(screen.getByRole("button", { name: /^Decide / }));
+    const bar = screen.getByRole("group", { name: "Your decision" });
+    fireEvent.click(within(bar).getByRole("radio", { name: "Approve" }));
+    await waitFor(() => expect(host.calls("draft").filter((args) => args.length > 1)).toEqual([[RUN, "approve"]]));
+    fireEvent.click(await enabled(() => within(bar).getByRole("button", { name: "Submit review" })));
+    expect(await within(bar).findByText(/Whooper flagged a bug on this PR: The delay overflows/)).toBeInTheDocument();
+    fireEvent.click(await enabled(() => within(bar).getByRole("button", { name: "Post as comment" })));
+    expect(await screen.findByText(/Submitted\. Whooper says: posted the review/)).toBeInTheDocument();
+    expect(host.calls("draft").filter((args) => args.length > 1)).toEqual([[RUN, "approve"], [RUN, "comment"]]);
+    expect(host.calls("submit")).toEqual([[RUN]]);
+    expect(confirmed(confirmSubmit).event).toBe("COMMENT");
+    expect(screen.queryByRole("button", { name: "Approve anyway" })).not.toBeInTheDocument();
+  }, 30_000);
+
+  it("names each of several flagged findings, and offers no Post as comment while a comment would post nothing", async () => {
+    const two = findingsOf("question");
+    two.findings.push({ ...two.findings[0], id: "2", line: 9, title: "The jitter is unseeded", kind: "ci_failure" });
+    const host = renderReview({ findings: two });
+    await walkthrough();
+    fireEvent.click(screen.getByRole("button", { name: /^Decide / }));
+    const bar = screen.getByRole("group", { name: "Your decision" });
+    host.changeFromElsewhere(RUN, "leave-out", "1");
+    host.changeFromElsewhere(RUN, "leave-out", "2");
+    fireEvent.click(within(bar).getByRole("radio", { name: "Approve" }));
+    await waitFor(() => expect(within(bar).getByRole("radio", { name: "Approve" })).toBeChecked());
+    await waitFor(() => expect(bar).toHaveTextContent("0 included · 2 left out"));
+    fireEvent.click(await enabled(() => within(bar).getByRole("button", { name: "Submit review" })));
+    expect(await within(bar).findByText(/Whooper flagged a CI failure and a question on this PR:/)).toBeInTheDocument();
+    expect(within(bar).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["The delay overflows", "The jitter is unseeded"]);
+    expect(within(bar).getByRole("button", { name: "Post as comment" })).toBeDisabled();
+  }, 30_000);
+
+  it("asks the same when whooper-submit refuses an approval the page thought safe, as after the drafts changed elsewhere", async () => {
+    const confirmSubmit = vi.fn().mockResolvedValue(true);
+    // The page read the run as safe to approve; whooper-submit, which judges the findings, refuses it.
+    const host = renderReview({ findings: findingsOf("question"), safe_to_approve: true }, { confirmSubmit });
+    await walkthrough();
+    fireEvent.click(screen.getByRole("button", { name: /^Decide / }));
+    const bar = screen.getByRole("group", { name: "Your decision" });
+    fireEvent.click(within(bar).getByRole("radio", { name: "Approve" }));
+    await waitFor(() => expect(host.calls("draft").filter((args) => args.length > 1)).toEqual([[RUN, "approve"]]));
+    fireEvent.click(await enabled(() => within(bar).getByRole("button", { name: "Submit review" })));
+    expect(await within(bar).findByText(/Whooper flagged a question on this PR: The delay overflows/)).toBeInTheDocument();
+    expect(host.refusals).toEqual([11]);
+    expect(within(bar).queryByRole("alert")).not.toBeInTheDocument();
+    fireEvent.click(await enabled(() => within(bar).getByRole("button", { name: "Approve anyway" })));
     expect(await screen.findByText(APPROVED)).toBeInTheDocument();
     expect(host.calls("submit")).toEqual([[RUN], [RUN, "--approve-anyway"]]);
   }, 30_000);

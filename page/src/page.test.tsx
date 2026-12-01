@@ -299,7 +299,7 @@ describe("Whooper's page with the fake host", () => {
     expect(within(bar).queryByRole("button", { name: "Send with the mentions" })).not.toBeInTheDocument();
   }, 30_000);
 
-  it("approves anyway, then sends the mentions, each after its own refusal", async () => {
+  it("asks before approving a run that is not safe to approve, then sends the mentions after their refusal", async () => {
     const newest = "20310727T011502Z-107";
     const host = renderWithFakeHost({ openOnReady: `/reviews/${newest}`, confirmSubmit: () => true });
     const bar = await screen.findByRole("region", { name: "Submit review" }, SLOW);
@@ -312,12 +312,13 @@ describe("Whooper's page with the fake host", () => {
     await waitFor(() => expect(changes(host)).toContainEqual([newest, "message", "Thanks @jordan"]));
 
     fireEvent.click(within(bar).getByRole("button", { name: "Submit review" }));
-    expect(await within(bar).findByText(/the run is not safe to approve/)).toBeInTheDocument();
+    expect(await within(bar).findByText(/Approve anyway, or post as a comment\?/)).toBeInTheDocument();
+    expect(host.calls("submit")).toEqual([]);
     fireEvent.click(await enabled(() => within(bar).getByRole("button", { name: "Approve anyway" })));
     fireEvent.click(await enabled(() => within(bar).getByRole("button", { name: "Send with the mentions" })));
     expect(await approved("example-org/widgets#107")).toBeInTheDocument();
-    expect(host.refusals).toEqual([11, 12]);
-    expect(host.calls("submit")).toEqual([[newest], [newest, "--approve-anyway"], [newest, "--approve-anyway", "--allow-mentions"]]);
+    expect(host.refusals).toEqual([12]);
+    expect(host.calls("submit")).toEqual([[newest, "--approve-anyway"], [newest, "--approve-anyway", "--allow-mentions"]]);
   }, 30_000);
 
   it("names the included comments outside the PR's change when whooper-submit refuses them, and submits once they're left out", async () => {

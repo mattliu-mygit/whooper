@@ -584,7 +584,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     if (choices.event === "APPROVE" && unsafe.length > 0 && !flags.includes("--approve-anyway"))
       return {
         refused: 11,
-        stderr: `whooper-submit: nothing posted: the review approves, and the run is not safe to approve:\n${unsafe.map((c) => `  ${c}\n`).join("")}Pass --approve-anyway to approve it anyway, or make the review only comment with bin/whooper-draft.\n`,
+        stderr: `whooper-submit: nothing posted: the review approves the PR, and Whooper judges it not safe to approve:\n${unsafe.map((c) => `  ${c}\n`).join("")}On the review's page in Prompting Time, close this and press Approve anyway or Post as comment. From a terminal, pass --approve-anyway, or make the review a comment with bin/whooper draft <run-id> comment.\n`,
       };
     if ([message, ...comments.map((c) => c.body)].some((text) => MENTION.test(text)) && !flags.includes("--allow-mentions"))
       return {

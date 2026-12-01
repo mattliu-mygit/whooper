@@ -440,7 +440,7 @@ Each refusal posts nothing and exits with its own code, so Prompting Time can te
 | Exit | Why | What then |
 | --- | --- | --- |
 | 10 | The PR has new commits since the review. | The reviewed head's record says stale and the PR goes on the recheck list, as whooper-review does when the head moves during a review, so the next round reviews the new commits whatever brought the PR in; `bin/whooper round` runs that round at once. |
-| 11 | The review approves, and the run is not safe to approve. | It lists why: a review that failed and the reason in its `failure.txt`, a review the run skipped and why, the verdict and its reason, and the findings that are not nits. `--approve-anyway` approves after the user has looked. |
+| 11 | The review approves, and the run is not safe to approve. | It lists why: a review that failed and the reason in its `failure.txt`, a review the run skipped and why, the verdict and its reason, and the findings that are not nits. `--approve-anyway` approves after the user has looked. The message tells a Prompting Time user to close the confirmation and press Approve anyway or Post as comment on the review's page. |
 | 12 | An included comment or the message @-mentions someone. | It lists each mention, and `--allow-mentions` posts them. |
 | 13 | The request is not the one whose fingerprint `--expect` gives, because the drafts changed since `--print` showed it. | `--print` shows the new request for another confirmation. |
 | 14 | An included comment is on a line outside the PR's diff, as the run's diff.patch shows, where GitHub takes no comment, so it would refuse the whole review. | It lists each such comment, and reads nothing from GitHub first. Leaving them out with `bin/whooper draft` lets the review post, and the review's message can make their point. |
@@ -897,16 +897,21 @@ the answer comes, under the answer so far as a Claude ask writes it, or "Interru
 finish." in red, or "Failed:" and why, under what the answer got to, with Retry, which asks the same
 question again in place. When the diff can't
 show the saved patch, or part of it, it says `Couldn't show the diff:` and why, such as which file's
-lines it could not read, above the patch as Whooper saved it, in place of a blank diff. When whooper-submit
-refuses the submit because the run is not safe to approve (exit 11) or the review @-mentions someone
-(exit 12), the bar offers Approve anyway or Send with the mentions, which submit again with
-`--approve-anyway` or `--allow-mentions`, and Prompting Time confirms that submit too. The page
-tells the refusals apart by the exit code Prompting Time passes back, and shows whooper-submit's
-stderr as the reason. When an included comment sits on a line
+lines it could not read, above the patch as Whooper saved it, in place of a blank diff. Submit review
+on an approval of a run Whooper judges not safe to approve (whooper-show's `safe_to_approve`, which
+matches whooper-submit's exit 11) asks first, before Prompting Time's confirmation, whose only way
+past a refusal is Close: "Whooper flagged a question on this PR: <its title>. Approve anyway, or post
+as a comment?" Approve anyway submits with `--approve-anyway`, and Prompting Time confirms that
+submit; Post as comment makes the review a comment with whooper-draft and submits it. When
+whooper-submit still refuses an approval with exit 11, as when the drafts changed outside the page,
+the bar asks the same. When the review @-mentions someone (exit 12), the bar offers Send with the
+mentions, which submits again with `--allow-mentions`, and Prompting Time confirms that submit too.
+The page tells the refusals apart by the exit code Prompting Time passes back, and shows
+whooper-submit's stderr as the reason of exit 12. When an included comment sits on a line
 outside the PR's diff (exit 14), no flag helps: the bar says "Some included comments sit on lines
 outside this PR's change. Leave them out or make the point in the review's message." and names each
 such comment as whooper-submit does. After you press an action button (Skip,
-Remove, Rerun review, Pause, Resume, Submit review, the two refusal buttons, or Ask), the page disables
+Remove, Rerun review, Pause, Resume, Submit review, the refusal buttons, or Ask), the page disables
 the action buttons until 600 ms after the action's reply, and 600 ms more when Prompting Time opens
 another item in that time, so a second click can't act on the item Prompting Time moved on to.
 While Ask waits for Whooper's agent, which can take a long time, no button is disabled but that

@@ -1,29 +1,57 @@
 import { createSignal, For, Show } from "solid-js";
 import { Button } from "@prompting-time/ui";
-import { CallError } from "./protocol";
+import { CallError, type FindingsResult } from "./protocol";
 import { draftFindings, type PageStore } from "./store";
+import { concernWords, isConcern } from "./text";
 
-/** What lets a submit through that whooper-submit refused with exit 11 (the review approves a run that
- * is not safe to approve) or exit 12 (the review @-mentions someone). */
-const OVERRIDES: Record<number, { flag: string; label: string }> = {
-  11: { flag: "--approve-anyway", label: "Approve anyway" },
-  12: { flag: "--allow-mentions", label: "Send with the mentions" },
-};
+/** whooper-submit's exit code when the review approves a run that is not safe to approve. */
+const NOT_SAFE = 11;
+/** What lets a submit through that whooper-submit refused with exit 12 (the review @-mentions someone). */
+const MENTIONS = { code: 12, flag: "--allow-mentions", label: "Send with the mentions" };
+const APPROVE_ANYWAY = { flag: "--approve-anyway", label: "Approve anyway" };
 /** whooper-submit's exit code when an included comment sits on a line outside the PR's diff, where
  * GitHub takes no comment (OUTSIDE_DIFF_EXIT in lib/whooper.py). No flag lets it through: the user
  * leaves those comments out, or makes their point in the review's message. */
 const OUTSIDE_DIFF = 14;
 
-/** A submit whooper-submit refused for a reason the page knows: why, in words, the comments it named,
- * and the flag and button that let it through, if one does. */
+/** A submit whooper-submit refused, or would refuse, for a reason the page knows: why, in words, the
+ * comments it named, what the page asks after them, the flag and button that let it through, if one
+ * does, and whether Post as comment is offered instead. */
 interface Refusal {
   why: string;
   named: string[];
+  ask?: string;
   override: { flag: string; label: string } | null;
+  comment?: boolean;
 }
 
-/** The refusal a submit's error is, or null for any other failure, which shows as an error. */
-function refusalOf(e: unknown): Refusal | null {
+/**
+ * Why Whooper judges the open review not safe to approve, as run_concerns in src/submit.rs does: it
+ * flagged findings other than nits, it didn't read the whole change, or its verdict says to look
+ * first. A run with one question says "Whooper flagged a question on this PR: Does retry hold the
+ * lock?"; one with several names each title on its own line. The user approves anyway or posts the
+ * review as a comment.
+ */
+function notSafe(findings: FindingsResult): Refusal {
+  const flagged = findings.findings.filter((f) => isConcern(f.kind));
+  const sentences = findings.status === "skipped" ? ["Whooper didn't read the whole change."] : [];
+  const words = concernWords(flagged.map((f) => f.kind));
+  if (flagged.length === 1) sentences.push(`Whooper flagged ${words} on this PR: ${flagged[0].title}`);
+  else if (flagged.length > 1) sentences.push(`Whooper flagged ${words} on this PR:`);
+  if (sentences.length === 0) sentences.push(`Whooper says to look at this PR before approving: ${findings.approval.reason}`);
+  return {
+    why: sentences.join(" "),
+    named: flagged.length > 1 ? flagged.map((f) => f.title) : [],
+    ask: "Approve anyway, or post as a comment?",
+    override: APPROVE_ANYWAY,
+    comment: true,
+  };
+}
+
+/** The refusal a submit's error is, or null for any other failure, which shows as an error. Prompting
+ * Time's confirmation shows whooper-submit's refusal itself, and once the user closes it, the page
+ * shows it again here with the button that lets it through. */
+function refusalOf(e: unknown, findings: FindingsResult): Refusal | null {
   if (!(e instanceof CallError)) return null;
   const { exit_code: code, stderr = "" } = e.failure;
   if (code === OUTSIDE_DIFF)
@@ -36,9 +64,11 @@ function refusalOf(e: unknown): Refusal | null {
         .filter((line) => line.startsWith("finding ")),
       override: null,
     };
-  const override = code == null ? undefined : OVERRIDES[code];
+  // The page asks before an approval of a run that is not safe to approve, so this refusal comes only
+  // when the run's drafts changed elsewhere, such as with bin/whooper draft, after the page read them.
+  if (code === NOT_SAFE) return notSafe(findings);
   // A refusal the next button lets through shows whooper-submit's stderr as that button's reason.
-  return override ? { why: stderr.trim() || e.message, named: [], override } : null;
+  return code === MENTIONS.code ? { why: stderr.trim() || e.message, named: [], override: MENTIONS } : null;
 }
 
 export type Decision = ReturnType<typeof createDecision>;
@@ -48,7 +78,9 @@ export type Decision = ReturnType<typeof createDecision>;
  * offer: how many comments go out, Comment or Approve, which whooper-draft saves at once, the review's
  * message, which it saves when the box loses focus, and Submit review, which Prompting Time confirms
  * first. After a refusal the page knows, `refusal` says why, and names the button that sends the
- * review again with the flag that lets it through, if one does. An approval goes back to the list
+ * review again with the flag that lets it through, if one does. Before Prompting Time's confirmation,
+ * whose only way past a refusal is Close, an approval of a run Whooper judges not safe to approve
+ * shows `refusal` asking the user to approve anyway or post as a comment. An approval goes back to the list
  * once the user confirmed it (store.submit), so only its refusals and failures before then show here.
  */
 export function createDecision(store: PageStore) {
@@ -69,6 +101,9 @@ export function createDecision(store: PageStore) {
   // those buttons keeps, and the last submit's refusal.
   const [flags, setFlags] = createSignal<string[]>([]);
   const [refusal, setRefusal] = createSignal<Refusal | null>(null);
+  // Whether a comment review would post nothing, which whooper-submit refuses: no comment included
+  // and no message.
+  const nothing = () => comments() === 0 && !message().trim();
 
   /** Runs work, shows its error, if any, and resolves with whether it succeeded. */
   async function attempt(work: () => Promise<unknown>): Promise<boolean> {
@@ -92,6 +127,45 @@ export function createDecision(store: PageStore) {
     }
   }
 
+  /** Makes the review an approval or a comment with whooper-draft, and resolves with whether it did. */
+  async function choose(next: "APPROVE" | "COMMENT"): Promise<boolean> {
+    setPendingEvent(next);
+    const chosen = await run(() => store.changeDraft({ op: next === "APPROVE" ? "approve" : "comment" }));
+    setPendingEvent(null);
+    return chosen;
+  }
+
+  /**
+   * Prompting Time confirms first; a cancelled or refused confirmation comes back as the host's
+   * error, with whooper-submit's exit code when it refused. The message the box holds is saved
+   * first, so the confirmation shows it. Submit review sends no flags; each override button adds its
+   * flag to those the user added before. An approval of a run that is not safe to approve, without
+   * --approve-anyway, asks the user first and calls nothing.
+   */
+  async function submit(flag?: string) {
+    const next = flag ? [...flags(), flag] : [];
+    setFlags(next);
+    setRefusal(null);
+    const review = store.state.review!;
+    if (event() === "APPROVE" && !store.state.shown?.safe_to_approve && !next.includes(APPROVE_ANYWAY.flag)) {
+      setRefusal(notSafe(review.findings));
+      return;
+    }
+    await run(async () => {
+      // The save the box's blur started, then whatever it did not save, such as after it failed.
+      await saving;
+      await saveTyped();
+      try {
+        await store.submit(next);
+      } catch (e) {
+        // A refusal the page knows shows as the decision's refusal, not as an error.
+        const known = refusalOf(e, review.findings);
+        if (!known) throw e;
+        setRefusal(known);
+      }
+    });
+  }
+
   /** Saves what the user typed with whooper-draft, unless the drafts hold it already. */
   async function saveTyped() {
     const text = typed();
@@ -113,42 +187,22 @@ export function createDecision(store: PageStore) {
      * "Pre-approving to unblock". */
     placeholder: () => (event() === "APPROVE" ? (comments() > 0 ? "Pre-approving to unblock" : "No message") : "Message (optional)"),
     /** Whether there is nothing to submit: no comment, no message, and no approval. */
-    nothing: () => comments() === 0 && event() === "COMMENT" && !message().trim(),
+    nothing: () => nothing() && event() === "COMMENT",
+    /** Whether Post as comment would post nothing, since the review includes no comment and has no message. */
+    nothingToComment: nothing,
     refusal: () => (store.locked() ? null : refusal()),
-    async choose(next: "APPROVE" | "COMMENT") {
-      setPendingEvent(next);
-      await run(() => store.changeDraft({ op: next === "APPROVE" ? "approve" : "comment" }));
-      setPendingEvent(null);
-    },
+    choose,
     /** Shows the box's text as the user types it. */
     typeMessage: (text: string) => setTyped(text),
     /** Saves the box's text, as its blur does. */
     saveMessage() {
       saving = attempt(saveTyped);
     },
-    /**
-     * Prompting Time confirms first; a cancelled or refused confirmation comes back as the host's
-     * error, with whooper-submit's exit code when it refused. The message the box holds is saved
-     * first, so the confirmation shows it. Submit review sends no flags; each override button adds its
-     * flag to those the user added before.
-     */
-    async submit(flag?: string) {
-      const next = flag ? [...flags(), flag] : [];
-      setFlags(next);
+    submit,
+    /** Makes the review a comment, as the Comment choice does, then submits it. */
+    async postAsComment() {
       setRefusal(null);
-      await run(async () => {
-        // The save the box's blur started, then whatever it did not save, such as after it failed.
-        await saving;
-        await saveTyped();
-        try {
-          await store.submit(next);
-        } catch (e) {
-          // A refusal the page knows shows as the decision's refusal, not as an error.
-          const known = refusalOf(e);
-          if (!known) throw e;
-          setRefusal(known);
-        }
-      });
+      if (await choose("COMMENT")) await submit();
     },
   };
 }
@@ -169,6 +223,7 @@ export function SubmitRefusal(props: { store: PageStore; decision: Decision; cla
                 <For each={refusal().named}>{(name) => <li>{name}</li>}</For>
               </ul>
             </Show>
+            <Show when={refusal().ask}>{(ask) => <> {ask()}</>}</Show>
           </div>
           <Show when={refusal().override}>
             {(override) => (
@@ -176,6 +231,14 @@ export function SubmitRefusal(props: { store: PageStore; decision: Decision; cla
                 {override().label}
               </Button>
             )}
+          </Show>
+          <Show when={refusal().comment}>
+            <Button
+              disabled={props.decision.busy() || props.store.held() || props.decision.nothingToComment()}
+              onClick={() => props.decision.postAsComment()}
+            >
+              Post as comment
+            </Button>
           </Show>
         </>
       )}
