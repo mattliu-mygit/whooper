@@ -9,6 +9,7 @@ import { createReviewMemory, type LastLook } from "./review/memory";
 import { OverviewReview, type ReviewMode } from "./review/OverviewReview";
 import { createReviewViews } from "./review/views";
 import { SettingsTab } from "./Settings";
+import { createStackPanel, StackPanel } from "./StackPanel";
 import { Sidebar, type Tab } from "./Sidebar";
 import type { PageStore } from "./store";
 import { TITLE } from "./text";
@@ -24,12 +25,17 @@ import { TITLE } from "./text";
  * While a review shows, the tabs fold to a rail, an arrow and "Whooper · 2 waiting on you" turned
  * 90 degrees as Prompting Time's All work rail, so only the walkthrough's own navigator stays beside
  * the review. A click on the rail unfolds them with the review still open, and « at their top folds
- * them again; each review opens folded, and a list's route, as Back to the list opens, shows the tabs.
+ * them again; each review opens folded, and a list's route, as Back to the list opens, shows the tabs,
+ * unless a stack's panel shows, which folds them too.
  * What the page remembers about the reviews, and the views turned off, last as long as the page.
+ * A stack's panel shows at the right of the list or the review, and stays open as the user opens one
+ * review of the stack after another; only one of it and a review's Ask panel shows at a time.
  */
 export function App(props: { store: PageStore }) {
   const store = props.store;
   const memory = createReviewMemory();
+  // The stack panel at the right stays open while the user opens one review of the stack after another.
+  const stackPanel = createStackPanel();
   const views = createReviewViews();
   const review = () => {
     const place = store.place();
@@ -40,13 +46,17 @@ export function App(props: { store: PageStore }) {
     return place?.kind === "cause" ? place.cause : null;
   };
   const filters = createListFilters();
-  // Whether the user unfolded the tabs over the open review; each review the page opens, the same one
-  // again after a list among them, opens folded.
+  // Whether the user unfolded the tabs over the open review or a stack's panel; each review the page
+  // opens, the same one again after a list among them, and each stack's panel opens them folded.
   const [unfolded, setUnfolded] = createSignal(false);
-  createEffect(review, () => {
-    setUnfolded(false);
-  });
-  const railed = () => review() !== null && !unfolded();
+  createEffect(
+    () => [review(), stackPanel.shown()],
+    () => {
+      setUnfolded(false);
+    },
+  );
+  const railable = () => review() !== null || stackPanel.shown() !== null;
+  const railed = () => railable() && !unfolded();
   const railWords = () => {
     const waiting = waitingCount(store);
     return waiting > 0 ? `${TITLE} · ${waiting} waiting on you` : TITLE;
@@ -71,15 +81,15 @@ export function App(props: { store: PageStore }) {
             </button>
           }
         >
-          <Sidebar store={store} tab={tab()} onFold={review() ? () => setUnfolded(false) : undefined} />
+          <Sidebar store={store} tab={tab()} onFold={railable() ? () => setUnfolded(false) : undefined} />
         </Show>
         <main class="w-main">
           <Switch>
             <Match when={store.place()?.kind === "home"}>
-              <ReviewsTab store={store} filters={filters} />
+              <ReviewsTab store={store} filters={filters} stackPanel={stackPanel} />
             </Match>
             <Match when={store.place()?.kind === "past"}>
-              <PastTab store={store} filters={filters} />
+              <PastTab store={store} filters={filters} stackPanel={stackPanel} />
             </Match>
             <Match when={store.place()?.kind === "causes"}>
               <CausesTab store={store} cause={null} />
@@ -106,7 +116,21 @@ export function App(props: { store: PageStore }) {
                 const withOverview = () => store.state.review?.run_id === runId && store.state.review.overview !== null && !declined();
                 // A finished review's Ask panel and selection bar, which the review's content holds.
                 const reviewed = () => store.state.review?.run_id === runId && !declined();
-                const ask = createAsk(store);
+                // One panel at the right at a time: opening the Ask panel closes the stack's, and the
+                // stack's folds the Ask panel; a review the user opens from the stack's panel doesn't
+                // open its Ask panel on its own over it.
+                const ask = createAsk(store, stackPanel.openNow);
+                createEffect(ask.open, (open) => {
+                  if (open) stackPanel.close(false);
+                });
+                createEffect(
+                  () => stackPanel.shown() !== null,
+                  (shows) => {
+                    if (shows) ask.close();
+                  },
+                );
+                // The open review's place in its stack, as its list finds it, for the header's Stack chip.
+                const stack = () => store.state.listed?.reviews.find((r) => r.run_id === runId)?.stack ?? null;
                 let content: HTMLDivElement | undefined;
                 return (
                 <div class="w-page">
@@ -114,6 +138,15 @@ export function App(props: { store: PageStore }) {
                     store={store}
                     back={() => store.open(store.listRoute(runId))}
                     modes={withOverview() ? { mode: mode(), onMode: setMode, views } : undefined}
+                    stack={
+                      stack()
+                        ? {
+                            words: `Stack · ${stack()!.position} of ${stack()!.size}`,
+                            open: stackPanel.isOpen(store.listOf(runId), stack()!.id),
+                            onOpen: (from: HTMLElement) => stackPanel.toggle(store.listOf(runId), stack()!.id, from),
+                          }
+                        : undefined
+                    }
                   />
                   <div class="w-page-body" data-ask={reviewed() ? "" : undefined}>
                     <div class="w-page-content" ref={(element: HTMLDivElement) => (content = element)}>
@@ -164,6 +197,11 @@ export function App(props: { store: PageStore }) {
             </Match>
           </Switch>
         </main>
+        <Show when={stackPanel.shown()} keyed>
+          {(shown: { list: "reviews" | "past"; id: string }) => (
+            <StackPanel store={store} panel={stackPanel} filters={filters} list={shown.list} id={shown.id} />
+          )}
+        </Show>
       </div>
     </Show>
   );

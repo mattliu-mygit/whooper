@@ -1,12 +1,12 @@
 import { createFakeHost } from "../src/fakeHost";
-import { longFlow, manyReviews, RETRY_RUN, retryOverview, stackedReviews, wrapFlow } from "../src/fixtures";
+import { longFlow, manyReviews, ownStack, RETRY_RUN, retryOverview, stackedReviews, wrapFlow } from "../src/fixtures";
 
 // Shows the page as Prompting Time will: in an iframe sandboxed to scripts only, so the page has an
 // opaque origin and talks to this window through postMessage alone, here with the fake host. As in
 // Prompting Time, a route opens at once: ?route=/past, ?route=/reviews/<run id>, or ?route=/causes/<cause id>
 // names it, ?review=<run id> is short for the second, and without either the Reviews tab at / opens.
 // ?reviews=many lists 92 invented reviews instead, to see the lists full; none of them opens, since the
-// fake host has records only for its own eight; ?reviews=stacks lists the same with two stacks among them. ?slow=request,round holds each named action's calls for a
+// fake host has records only for its own eight; ?reviews=stacks lists the same with two stacks among them, and ?reviews=stack the fake's own widgets reviews as one stack of five, which open. ?slow=request,round holds each named action's calls for a
 // minute, to see what the page says while a slow call runs, such as "Finding the stack…". ?flow=long gives
 // the retry review calls with long names and labels, to see each stay in its box, and ?flow=wrap calls
 // whose labels are whole sentences, to see each wrap instead of being cut. ?answer=table answers
@@ -35,7 +35,7 @@ const host = createFakeHost((message) => frame.contentWindow?.postMessage(messag
   openUrl: (url) => window.open(url, "_blank", "noopener"),
   openOnReady: query.get("route") ?? (query.has("review") ? `/reviews/${query.get("review")}` : "/"),
   shown: flow ? { [RETRY_RUN]: { overview: { ...retryOverview(), flow } } } : undefined,
-  status: query.get("reviews") === "many" ? manyReviews() : query.get("reviews") === "stacks" ? stackedReviews() : undefined,
+  status: ({ many: manyReviews, stacks: stackedReviews, stack: ownStack } as Record<string, (() => ReturnType<typeof manyReviews>) | undefined>)[query.get("reviews") ?? ""]?.(),
   answer: query.get("answer") === "table" ? () => TABLE_ANSWER : undefined,
   wait: (action) => ((query.get("slow") ?? "").split(",").includes(action) ? new Promise((resolve) => setTimeout(resolve, 60_000)) : undefined),
 });

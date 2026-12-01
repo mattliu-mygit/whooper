@@ -21,7 +21,7 @@ type Current = { kind: "new"; quote: { text: string; from: string } | null } | {
  * prose adds the quote and the comment to the review's message. The panel folds to a rail on the
  * right, which a click or A opens; Esc closes it. The handle on its left edge resizes it.
  */
-export function createAsk(store: PageStore) {
+export function createAsk(store: PageStore, quiet: () => boolean = () => false) {
   const [open, setOpen] = createSignal(false);
   const [current, setCurrent] = createSignal<Current>({ kind: "new", quote: null });
   // Bumped each time the panel should put the focus in its question box.
@@ -39,7 +39,8 @@ export function createAsk(store: PageStore) {
     (read) => {
       if (!read || looked) return;
       looked = true;
-      if (read.unanswered === null) return;
+      // Not over another panel at the right, such as a stack's, which the user opened.
+      if (read.unanswered === null || untrack(quiet)) return;
       setCurrent({ kind: "thread", id: read.unanswered });
       setOpen(true);
     },
@@ -348,12 +349,13 @@ function AskItem(props: { store: PageStore; ask: Ask; quote: string | null; from
 }
 
 /**
- * The handle on the Ask panel's left edge, a separator that resizes the panel: drag it, or focus it
- * and press ← to widen the panel and → to narrow it a step at a time (Shift for four steps), Home for
- * its narrowest and End for its widest; a double-click puts it back at its first width. The panel
- * stays between 320 pixels and 70% of the window, and keeps the width for the next review.
+ * The handle on the left edge of a panel at the right, the Ask panel's or a stack's, a separator named
+ * `label` that resizes the panel whose id is `controls`: drag it, or focus it and press ← to widen the
+ * panel and → to narrow it a step at a time (Shift for four steps), Home for its narrowest and End for
+ * its widest; a double-click puts it back at its first width. The panel stays between 320 pixels and
+ * 70% of the window, and keeps the width for the next review.
  */
-function ResizeHandle(props: { width: AskWidth; shown: () => number; max: () => number }) {
+export function ResizeHandle(props: { width: AskWidth; shown: () => number; max: () => number; label: string; controls: string }) {
   // Where the drag started, and the width it last showed, kept here since a signal's write reads back only after its flush.
   let drag: { x: number; from: number; to: number } | null = null;
   const end = (event: PointerEvent) => {
@@ -369,8 +371,8 @@ function ResizeHandle(props: { width: AskWidth; shown: () => number; max: () => 
       class="ask-resize"
       role="separator"
       aria-orientation="vertical"
-      aria-label="Resize the Ask panel"
-      aria-controls="ask-panel"
+      aria-label={props.label}
+      aria-controls={props.controls}
       aria-valuemin={ASK_WIDTH.min}
       aria-valuemax={props.max()}
       aria-valuenow={props.shown()}
@@ -540,7 +542,7 @@ export function AskPanel(props: { ask: AskState; width?: AskWidth }) {
           }
         }}
       >
-        <ResizeHandle width={width} shown={shownWidth} max={maxWidth} />
+        <ResizeHandle width={width} shown={shownWidth} max={maxWidth} label="Resize the Ask panel" controls="ask-panel" />
         <header class="ask-panel-head">
           <span class="ask-panel-title">Ask about this PR</span>
           <Show when={props.ask.current().kind === "thread" || quote()}>

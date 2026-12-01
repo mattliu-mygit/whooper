@@ -21,7 +21,7 @@ export function pullRequestUrl(review: Pick<StatusReview, "repo" | "pr" | "url">
 /**
  * The open review's header, which Prompting Time drew itself before page protocol 2: its version and
  * the commit it reviewed, the PR as owner/repo#123, which a click opens on GitHub in the browser,
- * the PR's other versions (an earlier one only shows, since only the newest
+ * its place in its stack, "Stack · 2 of 5", which opens the stack's panel, the PR's other versions (an earlier one only shows, since only the newest
  * can be submitted), Skip with Undo, which also stops a review that runs, Remove, Rerun review, and
  * banners for a removed review, an earlier version, and new commits since the review, or a rebase that changed no code. Each button
  * runs the manifest's action for the run. Under the bar, a line says at once what the pressed button
@@ -37,6 +37,8 @@ export function ReviewHeader(props: {
   store: PageStore;
   back: () => void;
   modes?: { mode: ReviewMode; onMode(mode: ReviewMode): void; views: ReviewViews };
+  /** The review's place in its stack, "Stack · 2 of 5", which opens the stack's panel, or closes it. */
+  stack?: { words: string; open: boolean; onOpen(from: HTMLElement): void };
 }) {
   const store = props.store;
   const feedback = createFeedback();
@@ -128,6 +130,19 @@ export function ReviewHeader(props: {
                   <a class="w-link w-pr-link" href={url()} title="Open the pull request on GitHub" onClick={(event) => openPullRequest(event, url())}>
                     {review().repo}#{review().pr}
                   </a>
+                )}
+              </Show>
+              <Show when={props.stack}>
+                {(stack) => (
+                  <button
+                    type="button"
+                    class="w-stack-chip"
+                    aria-controls="stack-panel"
+                    aria-expanded={stack().open ? "true" : "false"}
+                    onClick={(event) => stack().onOpen(event.currentTarget)}
+                  >
+                    {stack().words}
+                  </button>
                 )}
               </Show>
               <span class="w-spacer" />

@@ -16,12 +16,13 @@ import type { Dot, ListedReview, ListStack, QueuedRequest, StatusItem, StatusRev
 import type { Outcome, PageStore, Span } from "./store";
 import { createFeedback, FeedbackLine, LineView } from "./feedback";
 import { RequestReview } from "./RequestReview";
+import type { StackList, StackPanelState } from "./StackPanel";
 import { TabHeader } from "./TabHeader";
 import { plural, shortDate, sizeWords, startedText, startOf, startWords } from "./text";
 
 /** The groups prompting-time-plugin.json declares for status format 2, the ones that wait on the user
  * first, then by their order: the Reviews tab's sections, in that order. */
-const GROUPS = [...manifest.status.groups].sort((a, b) => Number(b.needs_you) - Number(a.needs_you) || a.order - b.order);
+export const GROUPS = [...manifest.status.groups].sort((a, b) => Number(b.needs_you) - Number(a.needs_you) || a.order - b.order);
 
 /** The dot beside a group's name in its section's header: the dot whooper-status gives most of the
  * group's reviews, green for Ready to approve, orange for Needs a look, red for Review failed, and the
@@ -213,14 +214,14 @@ function groupStacks(sections: Section[]): ShownSection[] {
   });
 }
 
-type RowAction = "skip" | "unskip" | "remove" | "restore" | "retry" | "anyway";
+export type RowAction = "skip" | "unskip" | "remove" | "restore" | "retry" | "anyway";
 
 /** What each row action calls, and how its notice words what it did: `what` is the review's quoted
  * title, or "3 reviews". Skip and Remove offer Undo, which is Undo skip and Restore. `counted` puts how
  * many it acts on into its label, as countedLabel words it. When the page asks before it runs on
  * several reviews, the question is `counted`'s, "Rerun 4 reviews?", under it `asks` says what it does,
  * and the button is `verb` and the count, "Rerun 4 reviews". */
-const ACTIONS: Record<
+export const ACTIONS: Record<
   RowAction,
   {
     label: string;
@@ -337,8 +338,10 @@ const searchText = (title: string, detail: string, review: StatusReview | undefi
   [title, detail, review?.repo, review ? `#${review.pr}` : null, review?.author ? `@${review.author}` : null].filter(Boolean).join(" ");
 
 const quoted = (title: string) => `“${title}”`;
+/** What the words for an action's reviews read of each: its title, and whether its review still runs. */
+type Named = Pick<Row, "title" | "running">;
 /** The reviews an action runs on, in its words: the review's quoted title, or "3 reviews". */
-const whatOf = (rows: Row[]) => (rows.length === 1 ? quoted(rows[0].title) : `${rows.length} reviews`);
+export const whatOf = (rows: Named[]) => (rows.length === 1 ? quoted(rows[0].title) : `${rows.length} reviews`);
 
 /** The day a review started, as a row shows it, when that was before today; null for today's. */
 const earlierDay = (iso: string) => (new Date(iso).toDateString() === new Date().toDateString() ? null : shortDate(iso));
@@ -393,7 +396,7 @@ function Nothing(props: { store: PageStore; filters: ListFilters; filtered: bool
  * its reviews and the bar for the reviews the user selects. Removed reviews move to Past reviews, which
  * restores them.
  */
-export function ReviewsTab(props: { store: PageStore; filters: ListFilters }) {
+export function ReviewsTab(props: { store: PageStore; filters: ListFilters; stackPanel: StackPanelState }) {
   const store = props.store;
   const f = props.filters;
   const rowOf = (review: Current): Row => {
@@ -503,6 +506,8 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters }) {
           <RequestReview store={store} />
           <RowList
             store={store}
+            list="reviews"
+            stackPanel={props.stackPanel}
             sections={sections()}
             view={f.reviews}
             summary={
@@ -541,7 +546,7 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters }) {
  * does. Like Reviews it has one row per pull request, its newest review: an earlier review of a pull
  * request a newer one replaced is no row, and opens from the newer review's version menu.
  */
-export function PastTab(props: { store: PageStore; filters: ListFilters }) {
+export function PastTab(props: { store: PageStore; filters: ListFilters; stackPanel: StackPanelState }) {
   const store = props.store;
   const f = props.filters;
   const rowOf = (review: ListedReview): Row => {
@@ -591,6 +596,8 @@ export function PastTab(props: { store: PageStore; filters: ListFilters }) {
           </div>
           <RowList
             store={store}
+            list="past"
+            stackPanel={props.stackPanel}
             sections={sections()}
             view={f.past}
             summary={<span>{countWords(total(), "past review", store.state.span)}</span>}
@@ -664,9 +671,19 @@ const typing = (event: KeyboardEvent) =>
 const covered = () =>
   [...document.querySelectorAll('[role="dialog"], [role="alertdialog"], [role="menu"]:not([hidden])')].some((element) => element.checkVisibility?.() ?? true);
 
+/** Why each of an action's calls on rows that failed failed, by outcomes in the same order: one
+ * review's failure in the command's own words, several's a line each, "“Title”: why"; undefined when
+ * none failed. */
+export function failedWords(rows: Named[], outcomes: Outcome[]): string | undefined {
+  const failed = rows.filter((_, i) => outcomes[i].error !== undefined);
+  if (failed.length === 0) return undefined;
+  if (rows.length === 1) return outcomes[0].error;
+  return failed.map((r) => `${quoted(r.title)}: ${outcomes[rows.indexOf(r)].error}`).join("\n");
+}
+
 /** What a bulk action left alone, and why: "Left “Title” alone: still running." */
-function leftWords(action: RowAction, left: Row[]): string {
-  const what = (rows: Row[]) => (rows.length === 1 ? quoted(rows[0].title) : `${rows.length} reviews`);
+export function leftWords(action: RowAction, left: Named[]): string {
+  const what = (rows: Named[]) => (rows.length === 1 ? quoted(rows[0].title) : `${rows.length} reviews`);
   const running = left.filter((row) => row.running);
   const other = left.filter((row) => !row.running);
   return [
@@ -692,14 +709,15 @@ function leftWords(action: RowAction, left: Row[]): string {
  * scrolls, so they show wherever in the list the action ran.
  *
  * The reviews of one stack of pull requests show, in each section, as one group of the stack's
- * reviews of that status, in the place of the section's newest one (see groupStacks): a header that
- * says "Stack · 2 of 4 PRs · main", which a click folds, and where the stack's other reviews are, "1
+ * reviews of that status, in the place of the section's newest one (see groupStacks): a header with
+ * a chevron that folds the group, "Stack · 2 of 4 PRs · main", which a click opens the stack's panel
+ * with (see StackPanel), and where the stack's other reviews are, "1
  * more in Needs a look, 1 in Review failed", each part a link that opens and focuses that section's
  * group of the stack; a checkbox that selects the group's reviews an action fits; and a ⋯ menu with
  * each action that fits at least one of them, "Rerun all 2", and Select whole stack, which selects the
  * stack's reviews in every section; then the group's rows, bottom first, each saying its place in the
  * stack, "2 of 4". j and k stop at a group's header, then at each of its rows while it is open; x on
- * the header selects the group and Enter folds or opens it.
+ * the header selects the group and Enter opens the stack's panel.
  *
  * The line also says what the last approval is doing and did, which the store keeps across the
  * review it came from, until the list's own next action. The list opens scrolled where it was; after
@@ -722,14 +740,22 @@ function leftWords(action: RowAction, left: Row[]): string {
  * theirs. The line counts and acts on only the checked rows the search and span find; a checked row
  * the search hides stays checked, unseen, until Escape or Clear.
  */
-function RowList(props: { store: PageStore; sections: Section[]; view: ListView; summary: JSX.Element; empty: JSX.Element }) {
+function RowList(props: {
+  store: PageStore;
+  list: StackList;
+  stackPanel: StackPanelState;
+  sections: Section[];
+  view: ListView;
+  summary: JSX.Element;
+  empty: JSX.Element;
+}) {
   const store = props.store;
   const view = props.view;
   let body: HTMLDivElement | undefined;
   /** The button j and k focus for a stop: a row's, or a stack group's header's, whose stop is its groupKey. */
   const buttonOf = (id: string) =>
     body?.querySelector<HTMLButtonElement>(
-      id.startsWith("stack:") ? `[data-group="${CSS.escape(id)}"] .w-stack-fold` : `[data-row="${CSS.escape(id)}"] .w-row-open`,
+      id.startsWith("stack:") ? `[data-group="${CSS.escape(id)}"] .w-stack-open` : `[data-row="${CSS.escape(id)}"] .w-row-open`,
     ) ?? null;
   const sections = createMemo(() => groupStacks(props.sections.filter((section) => section.rows.length > 0)));
   /** A stack group's key in the view's folds and as a stop of j and k: stack:<section>:<stack id>. */
@@ -896,7 +922,7 @@ function RowList(props: { store: PageStore; sections: Section[]; view: ListView;
         if (!at || (document.activeElement && document.activeElement !== document.body)) return;
         event.preventDefault();
         if (at.row) openRow(at.row);
-        else if (at.group) view.setFolded(groupKey(at.group), groupOpen(at.group));
+        else if (at.group) props.stackPanel.open(props.list, at.group.id, buttonOf(at.id));
         return;
       }
       if (rows.length === 0) return;
@@ -946,7 +972,6 @@ function RowList(props: { store: PageStore; sections: Section[]; view: ListView;
         setActing(null);
       }
       const worked = rows.filter((_, i) => outcomes[i].error === undefined);
-      const failed = rows.filter((_, i) => outcomes[i].error !== undefined);
       // The rows it worked on leave the selection, as its line says what it did.
       const ids = new Set(worked.map((r) => r.id));
       setChecked(new Set([...checked()].filter((id) => !(ids.has(id) && before.has(id)))));
@@ -955,13 +980,7 @@ function RowList(props: { store: PageStore; sections: Section[]; view: ListView;
       return {
         text: [did, leftWords(action, left)].filter(Boolean).join(" "),
         follow: undo && worked.length > 0 ? { label: "Undo", run: () => void apply(worked, undo) } : undefined,
-        // One review's failure reads as before: the command's own words.
-        failed:
-          failed.length === 0
-            ? undefined
-            : rows.length === 1
-              ? outcomes[0].error
-              : failed.map((r) => `${quoted(r.title)}: ${outcomes[rows.indexOf(r)].error}`).join("\n"),
+        failed: failedWords(rows, outcomes),
       };
     });
   }
@@ -1041,8 +1060,8 @@ function RowList(props: { store: PageStore; sections: Section[]; view: ListView;
   ];
 
   /** A stack's group in a section: a header with a checkbox that selects each of its reviews an action
-   * fits; how many of the stack's PRs it holds and the branch the bottom PR merges into, which a click
-   * folds; where the stack's other reviews are, each section's a link to its group; and a ⋯ menu with
+   * fits; a chevron that folds the group; how many of the stack's PRs it holds and the branch the
+   * bottom PR merges into, which a click opens the stack's panel with, or closes it; where the stack's other reviews are, each section's a link to its group; and a ⋯ menu with
    * each action that fits at least one of its reviews, and Select whole stack while other sections hold
    * some; then its rows, bottom first, each with its place in the stack. */
   const StackItem = (p: { group: StackGroup }) => {
@@ -1072,14 +1091,22 @@ function RowList(props: { store: PageStore; sections: Section[]; view: ListView;
           <button
             type="button"
             class="w-stack-fold"
+            aria-label={groupOpen(p.group) ? `Fold ${what()}` : `Unfold ${what()}`}
             aria-expanded={groupOpen(p.group) ? "true" : "false"}
             onFocus={() => view.setSelected(groupKey(p.group))}
             onClick={() => view.setFolded(groupKey(p.group), groupOpen(p.group))}
           >
             {groupOpen(p.group) ? <ChevronDownIcon /> : <ChevronRightIcon />}
-            <span class="w-stack-title">
-              Stack · {count() === p.group.size ? p.group.size : `${count()} of ${p.group.size}`} PRs · {p.group.base}
-            </span>
+          </button>
+          <button
+            type="button"
+            class="w-stack-open"
+            aria-controls="stack-panel"
+            aria-expanded={props.stackPanel.isOpen(props.list, p.group.id) ? "true" : "false"}
+            onFocus={() => view.setSelected(groupKey(p.group))}
+            onClick={(event) => props.stackPanel.toggle(props.list, p.group.id, event.currentTarget)}
+          >
+            Stack · {count() === p.group.size ? p.group.size : `${count()} of ${p.group.size}`} PRs · {p.group.base}
           </button>
           <span class="w-stack-elsewhere">
             <For each={elsewhereOf(p.group)}>

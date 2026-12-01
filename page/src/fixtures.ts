@@ -954,6 +954,44 @@ export function stackedReviews(now = new Date()): Pick<WhooperStatus, "reviews" 
   return all;
 }
 
+/** The fake host's own widgets reviews as one stack of five onto main, for the dev page's
+ * ?reviews=stack, whose reviews open: 101 ready, 107 needs a look, 120 under review, 131 and 133 ready,
+ * bottom first, each with its size and the reason its review gives. */
+export function ownStack(): Pick<WhooperStatus, "reviews" | "items"> {
+  const all = status();
+  const prs = [101, 107, 120, 131, 133];
+  const reasons: Record<number, string> = {
+    101: "The cache settings move as they were; the cache tests pass.",
+    107: "ran the store tests · finding 1 needs the author",
+    131: "The policy is small and its tests pass.",
+    133: "Small and tested.",
+  };
+  const sizes: Record<number, { additions: number; deletions: number; changed_files: number }> = {
+    101: { additions: 64, deletions: 41, changed_files: 3 },
+    107: { additions: 78, deletions: 1, changed_files: 2 },
+    120: { additions: 212, deletions: 18, changed_files: 6 },
+    131: { additions: 35, deletions: 4, changed_files: 2 },
+    133: { additions: 22, deletions: 9, changed_files: 3 },
+  };
+  const newest = new Set<string>();
+  for (const review of all.reviews) {
+    const at = prs.indexOf(review.pr);
+    if (review.repo !== "example-org/widgets" || at < 0 || newest.has(String(review.pr))) continue;
+    newest.add(String(review.pr));
+    review.verdict_reason = reasons[review.pr] ?? null;
+    Object.assign(review, sizes[review.pr]);
+    review.stack = {
+      id: "example-org/widgets#101",
+      position: at + 1,
+      size: prs.length,
+      parent: at === 0 ? null : `example-org/widgets#${prs[at - 1]}`,
+      children: at === prs.length - 1 ? [] : [`example-org/widgets#${prs[at + 1]}`],
+      bottom_base_ref: "main",
+    };
+  }
+  return { reviews: all.reviews, items: all.items };
+}
+
 /** What bin/whooper-settings get prints for a config that sets its agents and models and leaves the
  * rest to Whooper's defaults. */
 export function settings(): Record<string, unknown> {

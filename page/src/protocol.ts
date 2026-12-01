@@ -126,6 +126,9 @@ export interface WhooperStatus {
     ended_at: string | null;
     outcome: "running" | "waiting" | "reviewed" | "failed";
     verdict: Verdict | null;
+    /** Why the verdict is what it is, as the review's verdict banner says it: the overview's reason,
+     * else findings.json's; null without findings. An older Whooper leaves it out. */
+    verdict_reason?: string | null;
     skipped: boolean;
     findings: number;
     safe_to_approve: boolean;
