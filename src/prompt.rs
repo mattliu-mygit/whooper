@@ -82,10 +82,15 @@ pub fn wording(agent: &str) -> BTreeMap<&'static str, String> {
 }
 
 /// The values every prompt takes from the config, with prompts/writing.md filled in from the rest as
-/// how_to_write.
+/// how_to_write, and prompts/places.md, how to write a place to look, as place_rules, which the review
+/// and rewrite-places prompts share.
 fn common(whooper: &Whooper) -> Result<BTreeMap<&'static str, String>> {
     let mut values = names(whooper)?;
     values.insert("how_to_write", how_to_write_from(&values)?);
+    values.insert(
+        "place_rules",
+        fill(&template("places")?, &values)?.trim_end().to_string(),
+    );
     Ok(values)
 }
 
@@ -207,6 +212,56 @@ pub fn ask(
         .into(),
     );
     Ok(fill(&template("ask")?, &values)? + &ask_facts(run, question, context)?)
+}
+
+/// The files of a review's record that whooper rewrite-places's agent reads, each with what it holds.
+const REWRITE_RECORD: [(&str, &str); 7] = [
+    (
+        "places.patch",
+        "the diff of the files the places name, with 6 unchanged lines around each change",
+    ),
+    (
+        "diff.patch",
+        "the pull request's whole change, git diff <merge base> HEAD",
+    ),
+    (
+        "findings.json",
+        "the review's findings, each with its draft comment, and the candidates it dropped",
+    ),
+    (
+        "log.md",
+        "the review's log: what the change does, the evidence for each finding, and what it ran",
+    ),
+    (
+        "overview.json",
+        "the review's overview: what the PR does, the places, and what the review checked and did not",
+    ),
+    ("github.json", "the PR's title, body, reviews, and comments"),
+    (
+        "test_gaps.json",
+        "which changed lines no test ran, as Whooper measured before the review",
+    ),
+];
+
+/// whooper rewrite-places's prompt: prompts/rewrite-places.md filled in, then the review's record
+/// files and the places to rewrite, as the review wrote them.
+pub fn rewrite_places(whooper: &Whooper, run: &Path, places: &[Value]) -> Result<String> {
+    let mut text = fill(&template("rewrite-places")?, &common(whooper)?)?;
+    text.push_str(&format!(
+        "\n\n## The review's record\n\nThe review's run directory is {}. You may read these files:\n\n",
+        run.display()
+    ));
+    for (name, what) in REWRITE_RECORD {
+        if run.join(name).exists() {
+            text.push_str(&format!("- {}: {what}\n", run.join(name).display()));
+        }
+    }
+    text.push_str(&format!(
+        "\n## The places\n\nThe review wrote these {} places, most important first:\n\n```json\n{}\n```\n",
+        places.len(),
+        crate::fsx::pretty(&Value::Array(places.to_vec())).trim_end()
+    ));
+    Ok(text)
 }
 
 /// What an ask's question is about besides the review: a finding's ID, text the user selected in the
@@ -697,12 +752,22 @@ notes = "notes.md"
                 "resolve",
                 crate::request::resolve_prompt(&w, "my open PRs").unwrap(),
             ),
+            ("rewrite-places", rewrite_places(&w, &run, &[]).unwrap()),
         ] {
             assert_eq!(text.matches(&section).count(), 1, "{name}");
         }
+        // The review and the rewrite of its places write a place by the same rules.
+        let rules = fill(&template("places").unwrap(), &names(&w).unwrap()).unwrap();
+        for text in [
+            review(&w, "example-org/example-repo", "claude").unwrap(),
+            rewrite_places(&w, &run, &[]).unwrap(),
+        ] {
+            assert!(text.contains(rules.trim_end()));
+        }
         for entry in fs::read_dir(config::root().join("prompts")).unwrap() {
             let path = entry.unwrap().path();
-            if path.file_name().unwrap() != "writing.md" {
+            // writing.md and places.md are parts the other prompts include.
+            if !["writing.md", "places.md"].contains(&path.file_name().unwrap().to_str().unwrap()) {
                 let text = fs::read_to_string(&path).unwrap();
                 assert!(text.contains("{{how_to_write}}"), "{}", path.display());
             }
@@ -751,7 +816,7 @@ notes = "notes.md"
                 "suggested_comment.{key}"
             );
         }
-        assert!(text.contains("about 60 to 110 words"));
+        assert!(text.contains("about 60 to 100 words"));
         for key in fields.keys().filter(|key| *key != "reason") {
             if !["path", "start_line", "end_line"].contains(&key.as_str()) {
                 assert!(text.contains(&format!("`{key}`")), "{key}");

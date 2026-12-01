@@ -312,6 +312,9 @@ fn summarize(run: &Path, schema: &Value) -> Value {
         "changed_files": changed_files,
         "ended_at": modified_unix(&run.join("failure.txt")).or_else(|| modified_unix(&run.join("findings.json"))),
         "rebased": rebased(run),
+        // Whether the overview's places are from before does, risk, and check, which whooper
+        // rewrite-places rewrites in plain words.
+        "old_places": fsx::read_json(&run.join("overview.json")).is_some_and(|o| crate::rewrite::old_places(&o)),
     })
 }
 
@@ -1153,6 +1156,7 @@ impl<'a> Reader<'a> {
             "pr_state": pr_state,
             "new_commits": new_commits,
             "rebased": summary["rebased"],
+            "old_places": ended_review("old_places") == true,
             "rerun_queued_at": rerun_at.map(|at| local_time(at as i64)),
             "rerun_runs_now": runs_now,
             "rerun_requested": request.as_ref().is_some_and(|l| str_of(l, "source") == Some("request")),
@@ -1621,6 +1625,10 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
     }
     if !running {
         actions.push("remove");
+    }
+    // A review the user still decides on whose places are from before does, risk, and check.
+    if !running && review.get("old_places") == Some(&json!(true)) && review["submitted"].is_null() {
+        actions.push("rewrite-places");
     }
     let mut detail = vec![name];
     if let Some(author) = review["author"].as_str() {
@@ -2290,6 +2298,8 @@ pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
         "test_gaps": after("test_gaps.json"),
         "examples": after("examples.json"),
         "places_patch": if ended { text("places.patch") } else { None },
+        // The rewrite of the places in plain words (whooper rewrite-places), while it runs and after.
+        "places_rewrite": crate::rewrite::read_rewrite(&run),
         "description": description,
         "description_html": description_html,
         "description_images": description_images,
@@ -2602,6 +2612,16 @@ mod tests {
             (
                 with_fields(running.clone(), json!({"skipped_by_user": true})),
                 json!([]),
+            ),
+            // Places from before does, risk, and check offer their rewrite, until the review is
+            // submitted.
+            (
+                json!({"old_places": true}),
+                json!(["retry", "skip", "remove", "rewrite-places"]),
+            ),
+            (
+                json!({"old_places": true, "submitted": {"event": "COMMENT", "at": "x"}, "needs_you": false}),
+                json!(["retry", "remove"]),
             ),
         ] {
             let status = v2(vec![v2_review(5, 12, fields.clone())], json!({}));

@@ -19,6 +19,7 @@ import { FlowDiagram } from "./FlowDiagram";
 import type { ReviewMemory } from "./memory";
 import { OverviewProblems } from "./OverviewProblems";
 import { PlaceText } from "./PlaceText";
+import { PlacesRewrite } from "./PlacesRewrite";
 import { DescriptionText, FoldSection } from "./Sections";
 import { StackMap, stackEntries } from "./StackMap";
 import { gapsAt, PlaceGaps, TestGapsBlock, type PlaceGapLines } from "./TestGaps";
@@ -913,6 +914,7 @@ export function Walkthrough(props: Props) {
               open={sectionOpen("places")}
               onToggle={(open) => setSectionOpen("places", open)}
             >
+              <PlacesRewrite store={props.store} />
               <Show when={places().length > 0} fallback={<p class="walk-muted">{TITLE} named no places to look.</p>}>
                 <div class="places-step" ref={stack.observe} data-places={runId} data-stacked={stack.narrow() ? "" : undefined}>
                   <div class="places-list" role="tablist" aria-orientation="vertical" aria-label="Places to look">

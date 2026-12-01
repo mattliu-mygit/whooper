@@ -16,6 +16,8 @@ import {
   type FindingsResult,
   type HostMessage,
   type HostUpdate,
+  type Overview,
+  type PlacesRewrite,
   type PageMessage,
   type PrDetails,
   type QueuedRequest,
@@ -268,6 +270,9 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
   /** Each run's saved asks once the page asked about it: the record's, or a test's in their place,
    * and the page's, which show-review lists. */
   const asks = new Map<string, Ask[]>();
+  // whooper rewrite-places's records by run, and the overviews it rewrote.
+  const rewrites = new Map<string, PlacesRewrite>();
+  const rewritten = new Map<string, Overview>();
   // What ends the wait of each ask being answered, by "<run-id> <id>", for --stop.
   const stops = new Map<string, () => void>();
   function asksOf(runId: string): Ask[] {
@@ -545,9 +550,12 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       test_gaps: null,
       examples: null,
       places_patch: null,
+      places_rewrite: null,
       ...structuredClone(r.extras),
       ...structuredClone(options.shown?.[runId]),
       ...(asks.has(runId) ? { asks: structuredClone(asks.get(runId)!) } : {}),
+      ...(rewritten.has(runId) ? { overview: structuredClone(rewritten.get(runId)!) } : {}),
+      ...(rewrites.has(runId) ? { places_rewrite: structuredClone(rewrites.get(runId)!) } : {}),
       ...(readDetails.has(runId) ? { pr_details: structuredClone(readDetails.get(runId)!) } : {}),
     };
   }
@@ -844,9 +852,67 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     return structuredClone(done);
   }
 
+  /** whooper rewrite-places: on the one run ID, or on each --item, says rewriting, waits for
+   * options.wait, then gives each place from before does, risk, and check plain words, unless --stop
+   * stopped it meanwhile; prints its line, or each run's line or refusal. */
+  async function rewritePlaces(args: string[]): Promise<string | BatchResults> {
+    const refusal = options.refuse?.("rewrite-places", args);
+    if (refusal) throw new CallError(refusal);
+    if (args.includes("--stop")) {
+      const runId = args[0];
+      const now = rewrites.get(runId);
+      if (now?.status !== "rewriting" && now?.status !== "queued")
+        throw new CallError(`whooper-rewrite-places: the rewrite is not running; it is ${now?.status ?? "unknown"}`);
+      rewrites.set(runId, { status: "stopped", agent: "claude", started_at: now.started_at, ended_at: "2031-07-27T15:41:00Z" });
+      changed([`runs/${runId}/places-rewrite.json`]);
+      return "stopped the rewrite; the places are as they were";
+    }
+    const items = args[0] === "--item" ? args.filter((_, i) => i % 2 === 1) : [args[0]];
+    for (const id of items) rewrites.set(id, { status: "rewriting", agent: "claude", started_at: "2031-07-27T15:40:00Z", steps: [] });
+    changed(items.map((id) => `runs/${id}/places-rewrite.json`));
+    await options.wait?.("rewrite-places", args);
+    const results = items.map((id): { item: string; result: string } | { item: string; error: string } => {
+      if (rewrites.get(id)?.status === "stopped") return { item: id, error: "whooper-rewrite-places: stopped; its places are as they were" };
+      const refused = args[0] === "--item" ? options.refuse?.("rewrite-places", [id]) : null;
+      if (refused) {
+        rewrites.set(id, { status: "failed", error: refused });
+        return { item: id, error: refused };
+      }
+      // A review a test's status lists without a record of its own has 3 places, which it rewrites.
+      if (!records.has(id)) {
+        rewrites.set(id, { status: "rewritten", agent: "claude", rewritten: 3, problems: [], line: "Rewrote 3 places in plain words." });
+        return { item: id, result: "Rewrote 3 places in plain words." };
+      }
+      const overview = show(id).overview;
+      if (!overview) {
+        const error = `${id} has no overview.json Whooper can read`;
+        rewrites.set(id, { status: "failed", error });
+        changed([`runs/${id}/places-rewrite.json`]);
+        return { item: id, error: `whooper-rewrite-places: ${error}` };
+      }
+      overview.places = overview.places.map((place) => {
+        if (place.does !== undefined) return place;
+        const { reason: _reason, context: _context, ...kept } = place;
+        return { ...kept, title: `${place.title}, in plain words`, context: `What ${place.id} is for.`, does: `What the PR changes at ${place.id}.`, risk: `What could go wrong at ${place.id}.`, check: `What to check at ${place.id}?` };
+      });
+      rewritten.set(id, overview);
+      const line = `Rewrote ${overview.places.length} places in plain words.`;
+      rewrites.set(id, { status: "rewritten", agent: "claude", rewritten: overview.places.length, problems: [], line });
+      changed([`runs/${id}/overview.json`, `runs/${id}/places-rewrite.json`]);
+      return { item: id, result: line };
+    });
+    if (args[0] !== "--item") {
+      const [only] = results;
+      if ("error" in only) throw new CallError(only.error);
+      return only.result;
+    }
+    return { format: 1, results };
+  }
+
   async function run(action: string, args: string[]): Promise<unknown> {
     if (!DECLARED.has(action)) throw new Error(`Whooper declares no ${action} action.`);
     if (action === "ask") return ask(args);
+    if (action === "rewrite-places") return rewritePlaces(args);
     if (action === "round") {
       // As a round that runs, which the lists read while it does: queued requests say "runs now".
       roundsRunning += 1;
@@ -983,6 +1049,13 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     stepAsk(runId: string, id: number, steps: string[]) {
       asks.set(runId, asksOf(runId).map((a) => (a.id === id ? { ...a, steps } : a)));
       changed([`runs/${runId}/asks/${id}.steps.txt`]);
+    },
+    /** Writes what the rewrite of run `runId`'s places did so far, as whooper rewrite-places rewrites
+     * places-rewrite.steps.txt while Claude calls tools, and says that file changed. */
+    stepRewrite(runId: string, steps: string[]) {
+      const now = rewrites.get(runId);
+      if (now) rewrites.set(runId, { ...now, steps });
+      changed([`runs/${runId}/places-rewrite.steps.txt`]);
     },
     /** The calls of action the page made, each with its arguments. */
     calls: (action: string) => received.flatMap((m) => (m.type === "call" && m.action === action ? [m.args] : [])),

@@ -407,7 +407,7 @@ pub fn ask(args: &[String]) -> Result<()> {
 
 /// How long whooper ask --stop waits for the ask it signalled to save its record before it kills it: the
 /// ask stops its agent's process tree within 6 seconds (proc::stop_tree), then writes the record.
-const STOP_WAIT: Duration = Duration::from_secs(8);
+pub(crate) const STOP_WAIT: Duration = Duration::from_secs(8);
 
 /// whooper ask <run-id> --stop <n> [--json]: stops ask n while its agent answers, keeping its answer so
 /// far and steps, and its record says stopped, which --retry asks again. It refuses a number that names
@@ -530,7 +530,7 @@ fn elapsed_seconds(etime: &str) -> Option<i64> {
 }
 
 /// The process groups of pid's children other than pid's own group.
-fn child_groups(pid: i64) -> Vec<i32> {
+pub(crate) fn child_groups(pid: i64) -> Vec<i32> {
     let Ok(out) = std::process::Command::new("/bin/ps")
         .args(["-A", "-o", "pid=", "-o", "ppid=", "-o", "pgid="])
         .output()
@@ -832,7 +832,7 @@ const STEP_CHARS: usize = 100;
 
 /// The thread that keeps asks/<n>.partial.md, the answer so far, and asks/<n>.steps.txt, one line
 /// per tool call so far, while the agent writes its transcript.
-struct Streaming {
+pub(crate) struct Streaming {
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     thread: std::thread::JoinHandle<()>,
 }
@@ -842,7 +842,12 @@ impl Streaming {
     /// with the steps so far, at most every PARTIAL_EVERY. A new message's text replaces the last
     /// message's only once it has some, so the answer so far never goes blank. run is the review's
     /// record, which the steps name files in.
-    fn start(transcript: PathBuf, partial: PathBuf, steps: PathBuf, run: PathBuf) -> Streaming {
+    pub(crate) fn start(
+        transcript: PathBuf,
+        partial: PathBuf,
+        steps: PathBuf,
+        run: PathBuf,
+    ) -> Streaming {
         use std::io::{Read, Seek, SeekFrom};
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stopping = stop.clone();
@@ -886,7 +891,7 @@ impl Streaming {
     }
 
     /// Writes the answer so far once more, from the transcript as the agent left it, and stops.
-    fn stop(self) {
+    pub(crate) fn stop(self) {
         self.stop.store(true, std::sync::atomic::Ordering::Release);
         let _ = self.thread.join();
     }

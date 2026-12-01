@@ -295,7 +295,7 @@ export function StackPanel(props: { store: PageStore; panel: StackPanelState; fi
     await feedback.run(action.pending(whatOf(fit), fit.length), async () => {
       let outcomes: Outcome[];
       try {
-        outcomes = await store.actOn(action.command, fit.map((member) => member.key), action.flags);
+        outcomes = await store.actOn("retry", fit.map((member) => member.key), action.flags);
       } finally {
         setActing(null);
       }

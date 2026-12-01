@@ -25,6 +25,7 @@ mod prompt;
 mod rebase;
 mod request;
 mod review;
+mod rewrite;
 mod round;
 mod schema;
 mod select;
@@ -165,6 +166,14 @@ enum Command {
         #[arg(allow_hyphen_values = true, num_args = 0..)]
         args: Vec<String>,
     },
+    /// Rewrites a finished review's places to look in plain words with the agent that answers asks,
+    /// keeping each place's lines: <run-id>, or --item <run-id> for each of several, at most [review]
+    /// parallel at once; <run-id> --stop stops one. Reads the review's record; posts nothing.
+    #[command(name = "rewrite-places")]
+    RewritePlaces {
+        #[arg(allow_hyphen_values = true, num_args = 0..)]
+        args: Vec<String>,
+    },
     /// Reads for an ask's agent, which writes nothing on GitHub: github <endpoint> [flags], any GitHub
     /// REST endpoint with GET; pr <owner/repo> <n>, which fetches PR n's head into Whooper's clone and
     /// prints its commit; or git <owner/repo> <log|show|diff|grep|ls-tree|blame|merge-base|rev-parse>
@@ -286,6 +295,7 @@ fn run(cli: Cli) -> Result<()> {
         Command::Round { user } => return round::round(user),
         Command::Ask { args } => return ask::ask(&args),
         Command::AskRead { args } => return ask_read::ask_read(&args),
+        Command::RewritePlaces { args } => return rewrite::rewrite_places(&args),
         Command::CheckOverview { path } => return diff::check_command(&path),
         Command::Review { item, as_of, .. } => {
             proc::catch_signals();
