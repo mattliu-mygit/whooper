@@ -33,3 +33,5 @@ For each one that is not an ask, return in `not_asks` its `ts` and a `reason`: o
 saying why, such as "it only announces a merge".
 
 When no post counts, return empty lists.
+
+{{how_to_write}}

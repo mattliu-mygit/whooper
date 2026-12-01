@@ -11,7 +11,7 @@
       "additionalProperties": false,
       "properties": {
         "verdict": { "enum": ["approve_once_ci_passes", "look_first"] },
-        "reason": { "type": "string", "description": "What the verdict rests on: what was checked, and what was not." }
+        "reason": { "type": "string", "description": "The check the verdict rests on most, and the main thing not checked, in at most two short sentences." }
       }
     },
     "findings": {

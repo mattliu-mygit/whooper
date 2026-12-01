@@ -1057,7 +1057,10 @@ when the runner writes no report, or at the time limit, that package's files are
 `limits` says why; `measured` is false only when nothing was. The facts at the end of the prompt name the file. The run may change it, so
 the copy from before the run replaces it once the run ends. Then the agent that `[jobs] review` names runs from the head worktree
 through its launcher, `src/agent.rs`. The run follows `prompts/review.md`, filled in from
-the config with that agent's tool names and saved as `prompt.md` in the run directory, and leaves
+the config with that agent's tool names and saved as `prompt.md` in the run directory. Like the
+Slack poll's, an ask's, and a request's prompts, it includes `prompts/writing.md`, the rules for
+the text a person reads: lead with the point, name who does what, and explain each term where it
+first appears. The run leaves
 `findings.json`, which must fit `schemas/findings.json`. The run also writes `overview.json` in the
 run directory, which says what the PR does and where to look first, for the review screen: a
 summary, why the verdict, each change a caller sees before and after, at most 5 places to read
