@@ -1,7 +1,7 @@
 //! Black-box tests of whooper step examples on a throwaway origin's Go PR: comparing each input's
 //! result at the head with two runs at the merge base, functions new in the PR, file names git quotes,
-//! tests that do not compile, runs without the test or go, requests Whooper cannot read, and the time
-//! limit.
+//! tests that do not compile, runs without the test or go or the Go the module names, requests Whooper
+//! cannot read, and the time limit.
 
 use std::fs;
 use std::path::Path;
@@ -380,6 +380,43 @@ fn without_the_test_or_the_go_command_nothing_runs() {
             "{name}"
         );
     }
+}
+
+#[test]
+fn the_test_does_not_run_when_go_lacks_the_go_the_module_names_and_the_note_says_how_to_get_it() {
+    let w = Whooper::new();
+    let calls = w.fake_go("1.99.1", &[]);
+    let go_mod = "module example.com/shop\n\ngo 1.21\n\ntoolchain go1.21.5\n";
+    let run = w.run_dir(
+        &[("go.mod", go_mod), ("prices/prices.go", PRICES)],
+        &[("go.mod", go_mod), ("prices/prices.go", PRICES_PR)],
+    );
+    let result = examples(
+        &w,
+        &run,
+        Some(request(&[("Clamp", 9)], &[("Clamp", "Clamp(50)")]).to_string()),
+        Some(&examples_test(&[("Clamp", "Clamp(50)", "Clamp(50)")])),
+        None,
+        &[],
+    )
+    .unwrap();
+    assert_eq!(
+        result["rows"],
+        json!([row(
+            "Clamp",
+            "Clamp(50)",
+            None,
+            None,
+            "error",
+            "not_compared",
+            Some(
+                "Whooper did not run the test at the PR head. Its Go code needs Go 1.21.5, as its go.mod's toolchain line says, and this Mac has Go 1.99.1 but not Go 1.21.5, which Whooper does not download; `GOTOOLCHAIN=go1.21.5 go version` downloads it once."
+            )
+        )])
+    );
+    let calls = fs::read_to_string(calls).unwrap();
+    assert!(calls.contains("go1.21.5 env GOVERSION\n"), "{calls}");
+    assert!(!calls.contains(" test "), "{calls}");
 }
 
 #[test]

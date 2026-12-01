@@ -173,6 +173,34 @@ impl Whooper {
         script(&self.fakes.join(name), body);
     }
 
+    /// Fakes a go that is Go local, such as 1.99.1, and finds the toolchains cached, such as go1.21.5,
+    /// as the real go finds the toolchains in its module cache, and returns the file where it writes the
+    /// GOTOOLCHAIN and arguments of each call. It answers which Go it is and runs everything else with
+    /// the real go and GOTOOLCHAIN=local.
+    pub fn fake_go(&self, local: &str, cached: &[&str]) -> PathBuf {
+        let real = std::env::var("PATH")
+            .unwrap()
+            .split(':')
+            .map(|f| Path::new(f).join("go"))
+            .find(|g| g.is_file() && !g.starts_with(&self.fakes))
+            .expect("go is on PATH");
+        let calls = self.root().join("go-calls");
+        let known: Vec<&str> = ["local"]
+            .into_iter()
+            .chain(cached.iter().copied())
+            .collect();
+        self.fake(
+            "go",
+            &format!(
+                "toolchain=${{GOTOOLCHAIN:-local}}\necho \"$toolchain $*\" >> '{calls}'\ncase \"$toolchain\" in\n  {known}) ;;\n  *) echo \"go: download $toolchain for darwin/arm64: toolchain not available\" >&2; exit 1 ;;\nesac\nversion=$toolchain\n[ \"$version\" = local ] && version=go{local}\ncase \"$*\" in\n  'env GOWORK GOVERSION') GOTOOLCHAIN=local '{real}' env GOWORK; echo \"$version\"; exit ;;\n  'env GOVERSION') echo \"$version\"; exit ;;\nesac\nGOTOOLCHAIN=local exec '{real}' \"$@\"",
+                calls = calls.display(),
+                known = known.join("|"),
+                real = real.display(),
+            ),
+        );
+        calls
+    }
+
     pub fn set_config(&self, from: &str, to: &str) {
         let text = fs::read_to_string(&self.config).unwrap();
         assert!(text.contains(from));

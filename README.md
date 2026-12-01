@@ -1100,14 +1100,15 @@ setup script, if the config names one, which may add variables to the run's envi
 a paragraph for the prompt. Then, when the diff adds lines to Go, JavaScript, or TypeScript code, a step
 saves `test_gaps.json`: which of those lines no test ran ([See reviews](#see-reviews)). For Go, it runs
 `go test` once with coverage of the packages the PR changes, their own tests only, from their module's folder, or their workspace's when
-`go` finds a `go.work`, with no downloads (`GOPROXY=off GOTOOLCHAIN=local`), and takes for each block of
+`go` finds a `go.work`, with no downloads (`GOPROXY=off`) and with the Go the code asks for (`GOTOOLCHAIN`, see
+[Which Go the steps run](#which-go-the-steps-run)), and takes for each block of
 statements the highest count any test package gave it, since `go test` writes a block once for each test
 package that covers it. A line counts when such a block covers it, and blank and comment lines, test
 files, generated files, files in `testdata`, and files the build on this Mac leaves out, such as files
 for Windows, do not. A test that fails still measures, but nothing is measured, and `reason` says why,
 without the `go` command, when the head does not build, when the step passes 3 minutes, and when a test
 binary ends without recording what it ran, as one does when a test panics, since the lines only its tests
-ran would read as not run. When the diff adds lines to JavaScript or TypeScript code, the same step,
+ran would read as not run, and when this Mac lacks the Go the code asks for. When the diff adds lines to JavaScript or TypeScript code, the same step,
 within the same 3 minutes, runs the tests related to the changed files of each package such a file is in, the folder of the nearest
 `package.json`, once: when its `package.json` names Vitest or Jest, in its test script first and then in
 its dependencies, and the setup script installed its dependencies, so that `node_modules/.bin` there or in
@@ -1184,8 +1185,8 @@ After the examples step below, while the worktrees still exist, a mutation step 
 which changed Go lines that tests ran still pass their tests when changed. It first puts back the committed
 text of each Go file the run changed in the head's worktree, and removes those it added, so gremlins reads the
 reviewed commit. Then it runs `gremlins unleash --diff <merge base> --workers 2 --timeout-coefficient 10` once
-in the folder of each changed Go file, but for one inside another such folder, with `GOPROXY=off
-GOTOOLCHAIN=local` and the run's git settings, so gremlins finds the lines `diff.patch` adds, then
+in the folder of each changed Go file, but for one inside another such folder, with `GOPROXY=off`, the Go
+the code asks for ([Which Go the steps run](#which-go-the-steps-run)), and the run's git settings, so gremlins finds the lines `diff.patch` adds, then
 `diff.relative=true`, `diff.context=0`, and `color.diff=false`, since gremlins compares paths relative to
 its folder, takes each hunk's added lines as one range, and cannot read color. gremlins runs the folder's
 tests with coverage, then for each changed line they run makes one small change at a time, such as `>` to
@@ -1202,7 +1203,8 @@ one JSON line per input with what the function returned or the error, and `examp
 the package, the functions, and the inputs and must fit `schemas/examples-request.json`. As soon as the
 run ends, whooper-review moves that file to `examples.request.json`, so that only its own runs fill
 `examples.json`. Then, after the connections step, a step runs the test in the package's folder once at
-the head and twice at the merge base, with `GOPROXY=off GOTOOLCHAIN=local`, `-run` limited to the test,
+the head and twice at the merge base, with `GOPROXY=off` and the Go the code asks for
+([Which Go the steps run](#which-go-the-steps-run)), `-run` limited to the test,
 `-count=1`, and go test's `-timeout` at 60 seconds, with go's `-overlay` adding the test and leaving out
 the Go files the run edited or added in the worktrees, so each run reads the reviewed commit. It stops
 after 5 minutes and saves `examples.json` ([See reviews](#see-reviews)): two runs at the merge base that
@@ -1253,6 +1255,17 @@ Each run also returns `approval`: `approve_once_ci_passes` when the run found no
 author and checked enough to trust the change, otherwise `look_first`, with a reason that says what
 the run did and did not check. The run cannot see CI, so no verdict covers it. It is the run's judgment: Whooper approves on GitHub only when
 the user chooses to, through whooper-submit.
+
+### Which Go the steps run
+
+The test-gaps, mutation, and examples steps run the Go that the governing `go.work` or `go.mod` names in its
+`toolchain` line, or else that the repository's `.go-version` names, never older than its `go` line, since a
+newer Go can fail a module's tests, as Go 1.27's unicode tables fail a package that checks them against Go
+1.26's. With neither, any Go at least as new as the `go` line serves, as `go` itself decides. The Go on
+`PATH` runs (`GOTOOLCHAIN=local`) when it serves; otherwise the named toolchain runs
+(`GOTOOLCHAIN=go1.26.10`, say) when `go` finds it without a download, on `PATH` or in the module cache where
+`go` keeps the toolchains it downloads. Whooper downloads none, so with neither the step does not run it
+there and says which Go it needs and how to download it once, such as `GOTOOLCHAIN=go1.26.10 go version`.
 
 ## Approvals
 
