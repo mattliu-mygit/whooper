@@ -46,7 +46,13 @@ describe("the page's messages, page protocol 2", () => {
     expect(readPageMessage({ version: 2, type: "ready" })).toEqual({ version: 2, type: "ready" });
     const openUrl = { version: 2, type: "open_url", id: 2, url: "https://github.com/example-org/widgets/pull/133" };
     expect(readPageMessage(openUrl)).toEqual(openUrl);
+    const openFile = { version: 2, type: "open_file", id: 3, path: "/state/whooper/runs/r/description/1.png" };
+    expect(readPageMessage(openFile)).toEqual(openFile);
     for (const bad of [
+      { ...openFile, id: "3" },
+      { ...openFile, path: ["/state"] },
+      { ...openFile, url: "/state" },
+      { version: 2, type: "open_file", id: 3 },
       { ...openUrl, id: "2" },
       { ...openUrl, url: 7 },
       { ...openUrl, args: [] },

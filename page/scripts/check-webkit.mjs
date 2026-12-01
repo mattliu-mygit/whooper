@@ -8,7 +8,8 @@
 // change their files and a terminal adds comments to the same file, that each of the walkthrough's
 // sections opens and folds from the keyboard, that ⌘F finds in the walkthrough
 // and in a Diff file it opens, painting CSS highlights inside the diff's shadow root, that the
-// PR's description shows the images Whooper saved, and that a file's regions of code fold,
+// PR's description shows the images Whooper saved and opens one larger in the image viewer, which
+// zooms, moves, and steps through them, and that a file's regions of code fold,
 // underline, pick, and open for ⌘F. Run `npx playwright install webkit`
 // once, then `npm run check:webkit`.
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
@@ -347,6 +348,35 @@ async function main() {
     await shot.waitFor();
     await media.until("the description's screenshot loads", () => shot.evaluate((image) => image.complete && image.naturalWidth === 640));
     console.log("ok: the PR's description shows its saved images under Prompting Time's page policy");
+
+    // A click shows the screenshot in the viewer, fit to the window; ⌘+ zooms, a drag moves it, j and
+    // k step to the badge and back, and Esc closes it, giving the focus back to the screenshot.
+    await media.frame.getByRole("button", { name: "Show Upload retries larger" }).click();
+    const viewer = media.frame.getByRole("dialog", { name: "Upload retries" });
+    const big = viewer.locator(".viewer-image");
+    await media.until("the viewer shows the screenshot", () => big.evaluate((image) => image.complete && image.naturalWidth === 640));
+    const bigBox = () => big.boundingBox();
+    const fitBox = await bigBox();
+    if (Math.round(fitBox.width) !== 640) throw new Error(`The viewer fit the 640 px screenshot to ${fitBox.width} px, not its own size.`);
+    // Five steps of 1.25 make it 1953 px wide, wider than the window, so it can move.
+    for (let press = 0; press < 5; press++) await media.tab.keyboard.press("Meta+Equal");
+    await media.until("⌘+ zooms the screenshot", async () => Math.round((await bigBox()).width) === 1953);
+    const before = await bigBox();
+    await media.tab.mouse.move(before.x + before.width / 2, before.y + before.height / 2);
+    await media.tab.mouse.down();
+    await media.tab.mouse.move(before.x + before.width / 2 - 120, before.y + before.height / 2, { steps: 4 });
+    await media.tab.mouse.up();
+    const after = await bigBox();
+    if (Math.round(before.x - after.x) !== 120) throw new Error(`A 120 px drag moved the zoomed screenshot ${before.x - after.x} px.`);
+    await media.tab.keyboard.press("k");
+    await media.frame.getByRole("dialog", { name: "CI" }).waitFor();
+    await media.tab.keyboard.press("j");
+    await viewer.waitFor();
+    await media.tab.keyboard.press("Escape");
+    await viewer.waitFor({ state: "detached" });
+    const focused = await media.pageFrame().evaluate(() => document.activeElement?.getAttribute("aria-label"));
+    if (focused !== "Show Upload retries larger") throw new Error(`Esc left the focus on ${focused}, not the screenshot.`);
+    console.log("ok: the image viewer fits, zooms with ⌘+, moves with a drag, steps with j and k, and closes with Esc in WebKit");
 
     // Regions of code: a new TypeScript file's imports fold to their first line in WebKit, the
     // functions named most take their underlines as CSS highlights in the diff's shadow root, a click

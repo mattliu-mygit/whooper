@@ -326,7 +326,8 @@ fn base64(bytes: &[u8]) -> String {
 }
 
 /// whooper show <run-id> --image <n>: image n of the run's saved description as a data URL, which
-/// the page's frame may show.
+/// the page's frame may show, and the saved file's absolute path, which the page asks Prompting Time
+/// to open in Preview (the manifest's page.open_files lets it open files under runs/).
 pub fn show_image(state: &Path, run_id: &str, n: usize) -> Result<Value> {
     let run = crate::status::run_dir(state, run_id, "whooper-show")?;
     let saved = read_object(&run.join(DIR).join(FILE)).unwrap_or_default();
@@ -341,8 +342,12 @@ pub fn show_image(state: &Path, run_id: &str, n: usize) -> Result<Value> {
     else {
         crate::fail!("whooper-show: the review's description has no saved image {n}");
     };
-    let bytes = fs::read(run.join(DIR).join(format!("{}.{ext}", n + 1)))?;
-    Ok(json!({"data_url": format!("data:{kind};base64,{}", base64(&bytes))}))
+    let file = std::path::absolute(run.join(DIR).join(format!("{}.{ext}", n + 1)))?;
+    let bytes = fs::read(&file)?;
+    Ok(json!({
+        "data_url": format!("data:{kind};base64,{}", base64(&bytes)),
+        "path": file,
+    }))
 }
 
 #[cfg(test)]

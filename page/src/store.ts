@@ -16,6 +16,7 @@ import {
   type Finding,
   type Review,
   type RequestResult,
+  type SavedImage,
   type ReviewList,
   type Shown,
   type StatusReview,
@@ -256,6 +257,10 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
  * at once; another waits for one to end. Prompting Time runs at most MAX_CALLS_IN_FLIGHT of a page's
  * calls at once, and the user's actions go at once beside the reads. */
 export const READS_AT_ONCE = 6;
+
+/** How long the page waits for Prompting Time to answer an open_file: a Prompting Time from before
+ * open_file drops the message and never answers. One that knows it answers in well under a second. */
+export const OPEN_FILE_WAIT_MS = 5_000;
 /** How long the page gathers changed files after the first one it hears of before it reads again.
  * While reviews run, Prompting Time says files changed every 250 ms or so, and a read of the status
  * can take seconds. */
@@ -315,11 +320,24 @@ export function createPageStore(link: HostLink) {
   // that reply rather than take it for one of its own calls.
   let lastId = Date.now() * 1000;
 
-  /** Posts a message that the host answers, with the next id, and settles with the answer. */
-  function request(message: { type: "call"; action: string; args: string[] } | { type: "open_url"; url: string }): Promise<unknown> {
+  /** Posts a message that the host answers, with the next id, and settles with the answer; given
+   * `wait`, rejects with its `message` once its `ms` pass with no answer, and drops a later one. */
+  function request(
+    message: { type: "call"; action: string; args: string[] } | { type: "open_url"; url: string } | { type: "open_file"; path: string },
+    wait?: { ms: number; message: string },
+  ): Promise<unknown> {
     const id = ++lastId;
     return new Promise((resolve, reject) => {
-      waiting.set(id, { resolve, reject });
+      const timer =
+        wait &&
+        setTimeout(() => {
+          waiting.delete(id);
+          reject(new Error(wait.message));
+        }, wait.ms);
+      waiting.set(id, {
+        resolve: (json) => (clearTimeout(timer), resolve(json)),
+        reject: (error) => (clearTimeout(timer), reject(error)),
+      });
       link.post({ version: PROTOCOL_VERSION, ...message, id });
     });
   }
@@ -907,9 +925,9 @@ export function createPageStore(link: HostLink) {
       const id = shownRun();
       return id !== null && detailsReads().includes(id);
     },
-    /** Image index of the open review's PR description, as Whooper saved it, as a data URL. */
-    descriptionImage: async (index: number) =>
-      ((await readCall("show-review", [runId(), "--image", String(index)])) as { data_url: string }).data_url,
+    /** Image index of the open review's PR description, as Whooper saved it: a data URL, and the
+     * saved file's path for Open in Preview. */
+    descriptionImage: async (index: number) => (await readCall("show-review", [runId(), "--image", String(index)])) as SavedImage,
     /** Lines start to end of path, a file the open review changes, at its head commit, for Show more lines. */
     fileLines: async (path: string, start: number, end: number) =>
       (await readCall("show-review", [runId(), "--file", path, "--side", "head", "--lines", `${start}-${end}`])) as FileLines,
@@ -1007,6 +1025,15 @@ export function createPageStore(link: HostLink) {
      * manifest's page.open_urls lists; rejects with its refusal. */
     openUrl: async (url: string) => {
       await request({ type: "open_url", url });
+    },
+    /** Asks Prompting Time to open path, an image Whooper saved under runs/, in the Mac's default app
+     * for it, such as Preview, which it does only for a folder the manifest's page.open_files lists;
+     * rejects with its refusal, or after OPEN_FILE_WAIT_MS without an answer. */
+    openFile: async (path: string) => {
+      await request(
+        { type: "open_file", path },
+        { ms: OPEN_FILE_WAIT_MS, message: "Prompting Time didn't answer. It may be older than Whooper's page: quit and reopen Prompting Time after updating it." },
+      );
     },
     /** Skip, Remove, and Rerun review, whose action keeps its old name, retry, act on the open review. */
     skip: (undo = false) => act("skip", [runId(), ...(undo ? ["--undo"] : [])]),

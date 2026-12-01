@@ -40,7 +40,8 @@ import { commentLabel, startWords } from "./text";
 // Prompting Time's limits (MAX_CALL_ARGS, MAX_CALL_ARGS_LENGTH, MAX_CALLS_IN_FLIGHT, which Prompting
 // Time since c64fd8c queues past instead) with Prompting Time's error, recording it in `limited`, and
 // opens a URL only
-// as Prompting Time would: https, of an origin the manifest's page.open_urls lists. It reaches no
+// as Prompting Time would: https, of an origin the manifest's page.open_urls lists, and a file only
+// under FAKE_STATE's folders that page.open_files lists, of an image or PDF type. It reaches no
 // Whooper, GitHub, or model.
 
 export interface FakeHostOptions {
@@ -91,6 +92,8 @@ export interface FakeHostOptions {
   /** Opens a URL the page may open, as Prompting Time hands it to the user's browser; without it the
    * fake host only records it in `opened`. */
   openUrl?: (url: string) => void;
+  /** "unanswered" drops each open_file, as a Prompting Time from before open_file does. */
+  openFile?: "unanswered";
   /** How the fake whooper run starts a review the user queued, which the fake never runs: started,
    * whose row then says it starts, or waits for a slot behind `ahead` others; unless paused, which
    * holds every one. Without it each waits behind none. */
@@ -120,6 +123,24 @@ function allowedUrl(text: string): string {
     throw new Error(`${manifest.title}'s manifest does not list ${url.origin} in page.open_urls, so Prompting Time did not open it.`);
   return url.href;
 }
+
+/** The state folder whose files the fake whooper show names, as ~/.local/state/whooper. */
+export const FAKE_STATE = "/fake-home/.local/state/whooper";
+
+/** The folders of FAKE_STATE whose files prompting-time-plugin.json lets the page open. */
+const OPEN_FILES: readonly string[] = manifest.page.open_files.map((folder) => `${FAKE_STATE}/${folder}/`);
+
+/** Prompting Time's check of an open_file, without the symlinks the fake has none of: path when it is
+ * under a folder page.open_files lists and of an image or PDF type, else the refusal in its words. */
+function allowedFile(path: string): string {
+  if (path.split("/").includes("..") || !OPEN_FILES.some((folder) => path.startsWith(folder)))
+    throw new Error(`${path} is outside the folders ${manifest.title}'s manifest lists in page.open_files, so Prompting Time did not open it.`);
+  if (!/\.(png|jpe?g|gif|webp|avif|heic|tiff?|bmp|pdf)$/i.test(path)) throw new Error(`Prompting Time opens only images and PDFs, and ${path} is not one.`);
+  return path;
+}
+
+/** The extension Whooper saves an image type with, as src/description.rs names its files. */
+const EXTENSIONS: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp", "image/avif": "avif", "image/svg+xml": "svg" };
 
 /** The groups whose reviews wait on the user, which whooper-reviews lists however old. */
 const NEEDS_YOU = new Set(manifest.status.groups.filter((group) => group.needs_you).map((group) => group.id));
@@ -379,6 +400,8 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
   let mostInFlight = 0;
   /** Every URL the host opened for the page, in order. */
   const opened: string[] = [];
+  /** Every file the host opened for the page, in order. */
+  const openedFiles: string[] = [];
 
   const post = (update: HostUpdate) => send({ ...update, version: PROTOCOL_VERSION });
 
@@ -849,7 +872,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
           const n = Number(rest[1]);
           const saved = show(runId).description_images?.[n];
           if (!saved || !("type" in saved)) throw new CallError(`whooper-show: the review's description has no saved image ${n}`);
-          return { data_url: fixtures.fakeImage(n) };
+          return { data_url: fixtures.fakeImage(n), path: `${FAKE_STATE}/runs/${runId}/description/${n + 1}.${EXTENSIONS[saved.type] ?? "img"}` };
         }
         return rest[0] === "--asks" ? { run_id: runId, asks: show(runId).asks } : show(runId);
       case "details": {
@@ -948,6 +971,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     refusals,
     limited,
     opened,
+    openedFiles,
     /** Writes the answer so far of ask `id` of run `runId`, as whooper ask rewrites
      * asks/<id>.partial.md while Claude writes the answer, and says that file changed. */
     streamAsk(runId: string, id: number, partial: string) {
@@ -977,6 +1001,16 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
           const url = allowedUrl(message.url);
           opened.push(url);
           options.openUrl?.(url);
+          post({ type: "result", reply_to: message.id, json: null });
+        } catch (error) {
+          post({ type: "error", reply_to: message.id, message: (error as Error).message });
+        }
+        return;
+      }
+      if (message.type === "open_file") {
+        if (options.openFile === "unanswered") return;
+        try {
+          openedFiles.push(allowedFile(message.path));
           post({ type: "result", reply_to: message.id, json: null });
         } catch (error) {
           post({ type: "error", reply_to: message.id, message: (error as Error).message });
