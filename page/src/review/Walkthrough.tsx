@@ -1,9 +1,10 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show, snapshot, untrack } from "solid-js";
-import { CheckIcon, ChevronsLeftIcon, ChevronsRightIcon, CloseIcon, Diff, IconButton, parsePatchFiles, type DiffLineAnnotation, type DiffMark, type FileDiffMetadata, type LineRange } from "@prompting-time/ui";
+import { Button, CheckIcon, ChevronsLeftIcon, ChevronsRightIcon, CloseIcon, Diff, IconButton, parsePatchFiles, type DiffLineAnnotation, type DiffMark, type FileDiffMetadata, type LineRange } from "@prompting-time/ui";
 import type { JSX } from "@solidjs/web";
-import type { LineRange as CodeRange, Overview, Review } from "../protocol";
+import type { LineRange as CodeRange, Finding, Overview, Review } from "../protocol";
 import { draftFindings, type PageStore } from "../store";
 import { DraftThread } from "../DraftThread";
+import { createFeedback, FeedbackLine } from "../feedback";
 import { FirstSentence, Inline, plural, TITLE } from "../text";
 import { createNarrowFold } from "../narrowFold";
 import type { DiffLines } from "../Review";
@@ -19,6 +20,9 @@ import { viewHasData, viewName, type FullViewId, type ReviewViews } from "./view
 /** The walkthrough's width, in rem, below which its navigator folds to its rail: the navigator's 16rem
  * beside a 36rem column, about the 70 characters of prose the column holds. */
 const NARROW_WALKTHROUGH_REM = 52;
+/** The width, in rem, of Places to look below which its list of places stacks above the selected
+ * place: the list's 17rem beside about 27rem of the place's code. */
+const NARROW_PLACES_REM = 44;
 
 type Place = Overview["places"][number];
 type Layer = Overview["layers"][number];
@@ -81,6 +85,85 @@ function PlaceCode(props: { id: string; entry: PlaceEntry; file: FileDiffMetadat
   );
 }
 
+/**
+ * "Comment here" on a place with no draft comment: an editor for a draft comment on the place's last
+ * line, which ⌘↵ saves through `whooper draft add` and Esc or Cancel drops. What the user typed
+ * stays through re-reads until then. A submitted or replaced review has no button.
+ */
+function CommentHere(props: { store: PageStore; place: Place; side: Finding["side"]; hasDrafts: boolean; onSaved(): void }) {
+  const [open, setOpen] = createSignal(false);
+  const [text, setText] = createSignal("");
+  const feedback = createFeedback();
+  let button: HTMLButtonElement | undefined;
+  const at = () => `${props.place.path.split("/").at(-1)}:${props.place.end_line}`;
+  const cancel = () => {
+    setOpen(false);
+    setText("");
+    feedback.clear();
+    requestAnimationFrame(() => button?.focus());
+  };
+  async function save() {
+    const words = untrack(text).trim();
+    const place = untrack(() => props.place);
+    const side = untrack(() => props.side);
+    if (!words || feedback.busy()) return;
+    let saved = false;
+    await feedback.run("Saving the draft comment…", async () => {
+      await props.store.changeDraft({ op: "add", path: place.path, side, line: place.end_line, text: words });
+      saved = true;
+      return { text: `Added a draft comment on ${at()}. It goes out only when you submit the review.` };
+    });
+    if (!saved) return;
+    setText("");
+    setOpen(false);
+    props.onSaved();
+  }
+  return (
+    <Show
+      when={open()}
+      fallback={
+        <Show when={!props.hasDrafts}>
+          <p class="places-none">
+            <span class="walk-muted">No draft comment here.</span>
+            <Show when={!props.store.locked()}>
+              <Button ref={(element: HTMLButtonElement) => { button = element; }} onClick={() => setOpen(true)}>Comment here</Button>
+            </Show>
+          </p>
+        </Show>
+      }
+    >
+      <div class="places-editor" role="group" aria-label={`Draft comment on ${at()}`}>
+        <p class="walk-eyebrow">Draft comment on {at()}</p>
+        <textarea
+          class="w-textarea"
+          aria-label="Comment"
+          rows={3}
+          value={text()}
+          ref={(element: HTMLTextAreaElement) => requestAnimationFrame(() => element.focus())}
+          onInput={(event) => setText(event.currentTarget.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.preventDefault();
+              event.stopPropagation();
+              cancel();
+            } else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+              event.preventDefault();
+              void save();
+            }
+          }}
+        />
+        <div class="w-thread-actions">
+          <Button variant="primary" disabled={feedback.pending() || !text().trim()} onClick={() => void save()}>
+            Save draft <kbd>⌘↵</kbd>
+          </Button>
+          <Button onClick={cancel}>Cancel</Button>
+        </div>
+        <FeedbackLine feedback={feedback} held={false} />
+      </div>
+    </Show>
+  );
+}
+
 /** A place's reason, its first sentence with the rest behind more, and evidence, under its lines in the code, and its changed lines no test ran or changes no test noticed. */
 function PlaceCard(props: { entry: PlaceEntry; gaps: PlaceGapLines | null; onClose?: () => void }) {
   return (
@@ -129,9 +212,9 @@ function NoteCard(props: { store: PageStore; note: Note; gapsOf(id: string): Pla
 
 /**
  * A review's walkthrough, Whooper's overview of the change read top to bottom: what the pull
- * request does, before and after; the places to look, each a numbered mark in the code below whose
- * reason and evidence open on a click or with j and k, and whose own lines open under it on Show
- * code or Enter; the calls before and after; what Whooper
+ * request does, before and after; the places to look, a list beside the selected place, the first
+ * until j, k, or a click selects another, with its reason, evidence, its lines, and its draft comments
+ * or Comment here, then the draft comments at no place; the calls before and after; what Whooper
  * checked and didn't; then the change layer by layer, each with its line excerpts and a read check
  * that folds it. A navigator on the left lists the parts, layers, and places, and folds to a rail,
  * on its own while the walkthrough is too narrow for it beside the column, as with the Ask panel open.
@@ -198,14 +281,10 @@ export function Walkthrough(props: Props) {
 
   const [read, setReadValue] = createSignal<ReadonlySet<string>>(readLayers.get(runId) ?? new Set());
   const [reopened, setReopened] = createSignal<ReadonlySet<string>>(new Set());
-  const [current, setCurrent] = createSignal(-1);
+  /** The place selected in Places to look, the first until j, k, or a click selects another. */
+  const [current, setCurrent] = createSignal(0);
   const [openPlace, setOpenPlace] = createSignal<string | null>(null);
-  /** The places whose code shows under their cards in Places to look, in the order they opened. */
-  const [codeOpen, setCodeOpen] = createSignal<readonly string[]>([]);
-  const showsCode = (id: string) => codeOpen().includes(id);
-  const toggleCode = (id: string) => setCodeOpen((now) => (now.includes(id) ? now.filter((item) => item !== id) : [...now, id]));
   const [target, setTarget] = createSignal<{ path: string; range: LineRange } | null>(null);
-  const [dimmed, setDimmed] = createSignal(false);
   const [decideOpen, setDecideOpen] = createSignal(decided.has(runId));
   let scroller: HTMLDivElement | undefined;
   // Where the walkthrough was scrolled when a view opened in full in its place, and the button that opened it.
@@ -248,11 +327,20 @@ export function Walkthrough(props: Props) {
     setOpenPlace(entry.place.id);
     setTarget({ path: entry.place.path, range: { start: entry.place.start_line, end: entry.place.end_line } });
   }
+  /** Selects place `index` in Places to look and scrolls it into view; the focus on a place in its
+   * list moves to the newly selected one. */
+  function select(index: number) {
+    if (!untrack(places)[index]) return;
+    const focused = document.activeElement?.closest?.(`[data-places="${runId}"] [role="tab"]`);
+    setCurrent(index);
+    if (focused) document.getElementById(`place-tab-${runId}-${index + 1}`)?.focus();
+    requestAnimationFrame(() => document.getElementById(`place-panel-${runId}`)?.scrollIntoView?.({ block: "nearest" }));
+  }
+  /** j and k: the next or previous place in Places to look, wrapping at the ends. */
   const step = (by: number) => {
     const count = untrack(places).length;
     if (count === 0) return;
-    const now = untrack(current);
-    look(now < 0 ? (by > 0 ? 0 : count - 1) : (now + by + count) % count);
+    select((Math.min(Math.max(untrack(current), 0), count - 1) + by + count) % count);
   };
   /** A click on a mark in the gutter opens its reason there, or closes it. */
   const toggleMark = (id: string) => {
@@ -282,53 +370,21 @@ export function Walkthrough(props: Props) {
     opener?.focus();
   });
 
-  // Dimming while stepping also dims the page's header around the review.
-  createEffect(() => dimmed() && props.active, (on) => {
-    document.body.classList.toggle("review-dimming", on);
-    return () => document.body.classList.remove("review-dimming");
-  });
-
   onSettled(() => {
-    // Where the pointer was when j or k dimmed the rest, so the scroll a step makes doesn't undim it.
-    let pointer = { x: -1, y: -1 };
-    let dimmedAt = { x: -1, y: -1 };
     const typing = (event: KeyboardEvent) => event.target instanceof HTMLElement && (event.target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(event.target.tagName));
     const keys = (event: KeyboardEvent) => {
       if (!untrack(() => props.active) || event.defaultPrevented) return;
-      if (event.key === "Escape" && (untrack(dimmed) || untrack(openPlace))) {
-        setDimmed(false);
+      if (event.key === "Escape" && untrack(openPlace)) {
         setOpenPlace(null);
-        return;
-      }
-      // With nothing else open, Esc closes the place code that opened last.
-      if (event.key === "Escape" && untrack(codeOpen).length > 0) {
-        setCodeOpen((now) => now.slice(0, -1));
         return;
       }
       if (typing(event) || event.metaKey || event.ctrlKey || event.altKey || (event.key !== "j" && event.key !== "k")) return;
       if (document.querySelector('[role="dialog"], [role="menu"]:not([hidden])')?.checkVisibility?.()) return;
       event.preventDefault();
       step(event.key === "j" ? 1 : -1);
-      dimmedAt = pointer;
-      setDimmed(true);
-    };
-    const moved = (event: MouseEvent) => {
-      pointer = { x: event.clientX, y: event.clientY };
-      if (untrack(dimmed) && Math.abs(pointer.x - dimmedAt.x) + Math.abs(pointer.y - dimmedAt.y) > 3) setDimmed(false);
-    };
-    const undim = () => {
-      if (untrack(dimmed)) setDimmed(false);
     };
     document.addEventListener("keydown", keys);
-    window.addEventListener("mousemove", moved);
-    window.addEventListener("wheel", undim, { passive: true });
-    window.addEventListener("pointerdown", undim);
-    return () => {
-      document.removeEventListener("keydown", keys);
-      window.removeEventListener("mousemove", moved);
-      window.removeEventListener("wheel", undim);
-      window.removeEventListener("pointerdown", undim);
-    };
+    return () => document.removeEventListener("keydown", keys);
   });
 
   const scrollTo = (selector: string) => scroller?.querySelector<HTMLElement>(selector)?.scrollIntoView?.({ block: "start" });
@@ -346,6 +402,23 @@ export function Walkthrough(props: Props) {
     }) : []);
   });
   const gapsOf = (id: string) => placeGaps().get(id) ?? null;
+  /** The file a place's code shows from: places.patch, or diff.patch for a review from before Whooper saved it. */
+  const codeFile = (place: Place) => fileAt(placesPatchFiles(), place.path) ?? fileAt(patchFiles(), place.path);
+  /** The side of the diff a place's lines are on: the old side only in a deleted file. */
+  const sideOf = (place: Place): Finding["side"] => (codeFile(place)?.type === "deleted" ? "LEFT" : "RIGHT");
+  const atPlace = (finding: Finding, place: Place) =>
+    finding.path === place.path && finding.side === sideOf(place) && finding.line >= place.start_line && finding.line <= place.end_line;
+  /** The IDs of each place's draft comments, Whooper's and the user's, on its file and inside its lines;
+   * IDs, so a re-read that changes a comment keeps its card and any edit in it. */
+  const placeDrafts = createMemo(() => new Map(places().map((entry): [string, string[]] => [entry.place.id, findings().filter((finding) => atPlace(finding, entry.place)).map((finding) => finding.id)])));
+  const draftsAt = (id: string) => placeDrafts().get(id) ?? [];
+  /** The draft comments at no place to look, which show after Places to look. */
+  const otherDrafts = createSameMemo(() => findings().filter((finding) => !places().some((entry) => atPlace(finding, entry.place))).map((finding) => finding.id));
+  const selectedIndex = () => Math.min(Math.max(current(), 0), places().length - 1);
+  const selected = () => places()[selectedIndex()] ?? null;
+  const nextPlace = () => places()[(selectedIndex() + 1) % places().length];
+  /** Narrower than the list beside a place's code, the list stacks above the selected place. */
+  const stack = createNarrowFold(NARROW_PLACES_REM);
   // The same entries while they read the same, so a new read of the review keeps the navigator's buttons, and the focus on one.
   const parts = createSameMemo(() => [
     { id: "verdict", name: "Verdict" },
@@ -402,7 +475,7 @@ export function Walkthrough(props: Props) {
   }
 
   return (
-    <div class="walkthrough" ref={fit.observe} hidden={!props.active} data-rail={railed() ? "" : undefined} data-dim={dimmed() ? "" : undefined}>
+    <div class="walkthrough" ref={fit.observe} hidden={!props.active} data-rail={railed() ? "" : undefined}>
       <nav class="walk-nav" aria-label="Walkthrough">
         <Show
           when={!railed()}
@@ -501,68 +574,92 @@ export function Walkthrough(props: Props) {
               </Show>
               <Show when={examples()}>{(found) => <ExamplesLine examples={found()} onOpen={(button) => openView("inputs", button)} />}</Show>
             </section>
-            <section class="walk-section walk-prose" data-part="places" aria-labelledby={`places-${runId}`}>
-              <h3 id={`places-${runId}`}>Places to look <span class="walk-count">{places().length} · each is a numbered mark in the code below · j and k step through them · Enter on a place shows its code</span></h3>
-              <ol class="walk-places">
-                <For each={places()}>
-                  {(entry) => {
-                    const id = entry.place.id;
-                    const codeId = `place-code-${runId}-${entry.number}`;
-                    return (
-                      <li
-                        tabindex="0"
-                        aria-label={`Place ${entry.number}: ${entry.place.title}`}
-                        data-current={current() === entry.number - 1 ? "" : undefined}
-                        onKeyDown={(event: KeyboardEvent & { currentTarget: HTMLLIElement }) => {
-                          // Esc inside a place with its code open closes that code, ahead of the walkthrough's Esc.
-                          if (event.key === "Escape" && showsCode(id)) {
-                            event.preventDefault();
-                            event.stopPropagation();
-                            toggleCode(id);
-                            event.currentTarget.focus();
-                          } else if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
-                            event.preventDefault();
-                            toggleCode(id);
-                          }
-                        }}
-                      >
-                        <span class="place-number">{entry.number}</span>
-                        <div>
-                          <p class="place-title">{entry.place.title}</p>
-                          <p class="place-reason"><FirstSentence text={entry.place.reason} /></p>
-                          <p class="place-evidence">{EVIDENCE[entry.place.evidence.kind]} · <Inline text={entry.place.evidence.detail} /></p>
-                          <Show when={gapsOf(id)}>{(gaps) => <PlaceGaps gaps={gaps()} />}</Show>
-                        </div>
-                        <span class="place-links">
-                          <button type="button" class="walk-link" aria-expanded={showsCode(id) ? "true" : "false"} aria-controls={showsCode(id) ? codeId : undefined} onClick={() => toggleCode(id)}>
-                            {showsCode(id) ? "Hide code" : "Show code"}
-                          </button>
-                          <button type="button" class="walk-link" aria-label={`Show place ${entry.number} in the code, ${rangeText(entry.place)}`} onClick={() => look(entry.number - 1)}>{rangeText(entry.place)}</button>
-                        </span>
-                        <Show when={showsCode(id)}>
-                          <PlaceCode
-                            id={codeId}
-                            entry={entry}
-                            file={fileAt(placesPatchFiles(), entry.place.path) ?? fileAt(patchFiles(), entry.place.path)}
-                            onOpenInDiff={() => props.onOpenInDiff({ path: entry.place.path, start: entry.place.start_line, end: entry.place.end_line })}
-                          />
-                        </Show>
-                      </li>
-                    );
-                  }}
-                </For>
-              </ol>
+            <section class="walk-section" data-part="places" aria-labelledby={`places-${runId}`}>
+              <h3 id={`places-${runId}`}>Places to look <span class="walk-count">{places().length} · j and k step through them</span></h3>
+              <Show when={places().length > 0} fallback={<p class="walk-muted">{TITLE} named no places to look.</p>}>
+                <div class="places-step" ref={stack.observe} data-places={runId} data-stacked={stack.narrow() ? "" : undefined}>
+                  <div class="places-list" role="tablist" aria-orientation="vertical" aria-label="Places to look">
+                    <For each={places()}>
+                      {(entry) => (
+                        <button
+                          type="button"
+                          role="tab"
+                          id={`place-tab-${runId}-${entry.number}`}
+                          aria-selected={selectedIndex() === entry.number - 1 ? "true" : "false"}
+                          aria-controls={`place-panel-${runId}`}
+                          onClick={() => select(entry.number - 1)}
+                        >
+                          <span class="place-number">{entry.number}</span>
+                          <span class="places-list-text">
+                            <span>{entry.place.title}</span>
+                            <span class="walk-count">
+                              {rangeText(entry.place)}
+                              {draftsAt(entry.place.id).length > 0 ? ` · ${plural(draftsAt(entry.place.id).length, "draft comment")}` : ""}
+                            </span>
+                          </span>
+                        </button>
+                      )}
+                    </For>
+                  </div>
+                  <div class="places-place" role="tabpanel" id={`place-panel-${runId}`} tabindex="-1" aria-labelledby={`place-tab-${runId}-${selectedIndex() + 1}`}>
+                    {/* Keyed by the place's ID, so a re-read of the same place keeps its code and an open editor. */}
+                    <For each={selected() ? [selected()!.place.id] : []}>
+                      {(id) => {
+                        const entry = () => places().find((item) => item.place.id === id) ?? selected()!;
+                        const place = () => entry().place;
+                        return (
+                          <>
+                            <p class="walk-eyebrow">Place {entry().number} of {places().length} · {rangeText(place())}</p>
+                            <p class="place-title">{place().title}</p>
+                            <Show when={place().context}>{(context) => <p class="place-context"><Inline text={context()} /></p>}</Show>
+                            <p class="place-reason"><Inline text={place().reason} /></p>
+                            <p class="place-evidence">{EVIDENCE[place().evidence.kind]} · <Inline text={place().evidence.detail} /></p>
+                            <Show when={gapsOf(id)}>{(gaps) => <PlaceGaps gaps={gaps()} />}</Show>
+                            <PlaceCode
+                              id={`place-code-${runId}-${entry().number}`}
+                              entry={entry()}
+                              file={codeFile(place())}
+                              onOpenInDiff={() => props.onOpenInDiff({ path: place().path, start: place().start_line, end: place().end_line })}
+                            />
+                            <For each={draftsAt(id)}>{(finding) => <DraftThread store={props.store} findingId={finding} />}</For>
+                            <CommentHere
+                              store={props.store}
+                              place={place()}
+                              side={sideOf(place())}
+                              hasDrafts={draftsAt(id).length > 0}
+                              onSaved={() => document.getElementById(`place-panel-${runId}`)?.focus()}
+                            />
+                          </>
+                        );
+                      }}
+                    </For>
+                    <Show when={places().length > 1}>
+                      <button type="button" class="walk-link places-next" onClick={() => step(1)}>
+                        Next: {nextPlace().number} · {nextPlace().place.title} <kbd>j</kbd>
+                      </button>
+                    </Show>
+                  </div>
+                </div>
+              </Show>
               <Show when={testGaps()}>
                 {(gaps) => (
-                  <TestGapsBlock
-                    testGaps={gaps()}
-                    places={overview().places}
-                    headingId={`test-gaps-${runId}`}
-                    onOpen={(button) => openView("test-gaps", button)}
-                  />
+                  <div class="walk-prose">
+                    <TestGapsBlock
+                      testGaps={gaps()}
+                      places={overview().places}
+                      headingId={`test-gaps-${runId}`}
+                      onOpen={(button) => openView("test-gaps", button)}
+                    />
+                  </div>
                 )}
               </Show>
             </section>
+            <Show when={otherDrafts().length > 0}>
+              <section class="walk-section walk-prose" data-part="other-drafts" aria-labelledby={`other-drafts-${runId}`}>
+                <h3 id={`other-drafts-${runId}`}>Other draft comments <span class="walk-count">{otherDrafts().length} · at no place to look</span></h3>
+                <For each={otherDrafts()}>{(finding) => <DraftThread store={props.store} findingId={finding} />}</For>
+              </section>
+            </Show>
             <Show when={showCalls() ? overview().flow : null}>
               {(flow) => (
                 <section class="walk-section walk-view" data-part="calls" aria-labelledby={`calls-${runId}`}>

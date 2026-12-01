@@ -3,7 +3,7 @@ import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { NAME_RUN, RETRY_RUN } from "../fixtures";
 import { expectCodeFits, usePageCss } from "../test/layout";
-import { fireEvent, openReview, SLOW, walkthrough } from "../test/review";
+import { fireEvent, follows, openReview, SLOW, walkthrough } from "../test/review";
 
 // A long line of code once widened the walkthrough's column past the page in Prompting Time, with the
 // prose centered far off to the right and clipped: these check that every grid around a diff keeps to
@@ -253,6 +253,26 @@ describe("the outline beside a narrow review", () => {
     expect(view).toHaveAttribute("data-rail");
     resize(view, 1000);
     expect(view).not.toHaveAttribute("data-rail");
+  }, 30_000);
+
+  it("stacks Places to look's list above the selected place below 44rem, and puts it back beside the place above", async () => {
+    openReview(RETRY_RUN);
+    await walkthrough();
+    const step = document.querySelector(".places-step")!;
+    const list = screen.getByRole("tablist", { name: "Places to look" });
+    const place = screen.getByRole("tabpanel");
+    expect(step).not.toHaveAttribute("data-stacked");
+    expect(getComputedStyle(step).gridTemplateColumns).toBe("minmax(13rem, 17rem) minmax(0, 1fr)");
+    resize(step, 600);
+    expect(step).toHaveAttribute("data-stacked");
+    expect(getComputedStyle(step).gridTemplateColumns).toBe("minmax(0, 1fr)");
+    expect(follows(list, place)).toBe(true);
+    // Each keeps to the column's width with the place's code in it.
+    await diffs();
+    expectCodeFits(step);
+    resize(step, 900);
+    expect(step).not.toHaveAttribute("data-stacked");
+    expect(getComputedStyle(step).gridTemplateColumns).toBe("minmax(13rem, 17rem) minmax(0, 1fr)");
   }, 30_000);
 
   it("folds the Diff view's list of files to a rail that says its counts below 48rem", async () => {

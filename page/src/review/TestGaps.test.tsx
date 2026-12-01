@@ -8,8 +8,13 @@ import { countsText, lineList, TestGapsView } from "./TestGaps";
 
 const NAME = "Changes no test would catch";
 const block = () => screen.queryByRole("region", { name: NAME });
-/** The first place to look, create.go's lines 11 to 13, or place `number` counting from 1; the second is name.go's line 6. */
-const place = (number = 1) => document.querySelectorAll<HTMLElement>(".walk-places li")[number - 1];
+/** The first place to look, create.go's lines 11 to 13, or place `number` counting from 1, selected in Places to look; the second is name.go's line 6. */
+const place = (number = 1) => {
+  fireEvent.click(screen.getByRole("tab", { name: new RegExp(`^${number}`) }));
+  return screen.getByRole("tabpanel");
+};
+/** Opens place `number` in the code below from the walkthrough's navigator, with its reason under its lines. */
+const openInCode = (number: number) => fireEvent.click(document.querySelectorAll(".walk-nav-places button")[number - 1]);
 /** test_gaps as Whooper printed it before it changed lines on purpose: only the lines no test ran, and no counts of changes. */
 const notRunOnly = (): TestGaps => ({
   ...nameTestGaps(),
@@ -58,7 +63,7 @@ describe("changes no test would catch", () => {
     expect(found).toHaveTextContent("Measured: no test ran these lines · go test -coverprofile");
 
     // The place's reason under its lines says it too.
-    press("j");
+    openInCode(1);
     await waitFor(() => expect(document.querySelector(".place-card")).toHaveTextContent("No test ran 2 changed lines here: 11, 12"), SLOW);
     expect(document.querySelector(".place-card")).toHaveTextContent("Measured: no test ran these lines");
   }, 30_000);
@@ -83,7 +88,7 @@ describe("changes no test would catch", () => {
     expect(within(block()!).queryByRole("listitem")).not.toBeInTheDocument();
   }, 30_000);
 
-  it("names each change no test noticed at its place after the place's lines no test ran, labeled as measured, and opens both with j", async () => {
+  it("names each change no test noticed at its place after the place's lines no test ran, labeled as measured, and opens both under the place's lines in the code", async () => {
     const lines: TestGaps["lines"] = [
       { path: "internal/projects/create.go", line: 12, status: "not_run" },
       { path: "internal/projects/create.go", line: 11, status: "survived", change: "`err != nil` to `err == nil`" },
@@ -101,10 +106,10 @@ describe("changes no test would catch", () => {
     expect(block()).toHaveTextContent("Tests caught 0 of 2 changes Whooper made on purpose.");
     expect(within(block()!).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["internal/projects/create.go 14"]);
 
-    press("j");
+    openInCode(1);
     await waitFor(() => expect(document.querySelector(".place-card")).toHaveTextContent("Tests ran line 11 but none noticed when Whooper changed err != nil to err == nil"), SLOW);
     expect(document.querySelector(".place-card")).toHaveTextContent("No test ran 1 changed line here: 12");
-    press("j");
+    openInCode(2);
     await waitFor(() => expect(document.querySelector(".place-card")).toHaveTextContent("Tests ran line 6 but none noticed when Whooper changed {1,61} to {1,62}"), SLOW);
   }, 30_000);
 

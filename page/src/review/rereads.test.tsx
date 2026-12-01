@@ -3,7 +3,7 @@ import { flush } from "solid-js";
 import { describe, expect, it } from "vitest";
 import { NAME_RUN, ORDERS_PATCH, RETRY_RUN } from "../fixtures";
 import type { FindingsResult, Shown } from "../protocol";
-import { fireEvent, openReview, SLOW, walkthrough } from "../test/review";
+import { openReview, SLOW, walkthrough } from "../test/review";
 
 // Pierre draws a diff again from scratch when its file or comments are new objects, and the new
 // lines start scrolled to their left edge: a long line scrolled right in a narrow window snapped
@@ -79,11 +79,10 @@ describe("a live re-read", () => {
     expect(retryLines.every((line) => line.isConnected)).toBe(true);
   }, 30_000);
 
-  it("keeps a place to look's code, shown under its card, when the review didn't change", async () => {
+  it("keeps the selected place to look's code when the review didn't change", async () => {
     const host = openReview(NAME_RUN);
     await walkthrough();
-    fireEvent.click(within(screen.getByRole("listitem", { name: /^Place 1: / })).getByRole("button", { name: "Show code" }));
-    const code = document.querySelector(".place-code")!;
+    const code = within(screen.getByRole("tabpanel")).getByText("internal/projects/create.go:11–13").closest(".place-code")!;
     await waitFor(() => expect(drawnLines(code).length).toBeGreaterThan(0), SLOW);
     await settle();
     const lines = drawnLines(code);

@@ -921,9 +921,11 @@ Walkthrough | Diff switches to the diff above. The verdict banner comes first, g
 is safe to approve, orange when it needs a look, red on a failed or waiting review's screen, then
 "Changes since you last looked", one folded line with the commits since the review, which × hides
 for that version of the pull request, with Undo. The walkthrough then reads top to bottom: what the
-PR does, before and after; the places to look, each a numbered mark in the code that j and k step
-through, whose Show code, or Enter or Space on the focused place, opens its lines with the 3 around
-them under it, with Open in Diff to show the Diff there, and Esc closes; the calls before and after; what Whooper checked and didn't, and the files that usually
+PR does, before and after; the places to look, at the code's width, a list of the places beside
+the selected one, the first until j and k or a click select another (the list stacks above it in a
+narrow window): its reason, evidence, its lines with the 3 around them and Open in Diff, its draft
+comments with their actions, or Comment here, which adds a draft comment on its last line, and Next;
+then the draft comments at no place to look; the calls before and after; what Whooper checked and didn't, and the files that usually
 change with these; then the change layer by layer, each folded once you mark it read. The decision
 waits as Decide… in the corner until you click it or reach the end, and offers Comment or Approve,
 the review's message, and Submit review, with the same refusals as the diff's bar. In both bars the
