@@ -155,12 +155,21 @@ export function droppedComments(review: Review): DroppedComment[] {
   return (review.findings.dropped ?? []).filter((d) => !discarded.includes(d.id));
 }
 
-/** The IDs of the candidates the review left out that the user hasn't included or left out since:
- * the drafts don't name them. The page counts these as "left out by Whooper", apart from the user's. */
+/** The IDs of the candidates the review left out, and of the drafts carried in from the PR's previous
+ * review that Whooper started left out, that the user hasn't included or left out since: the drafts
+ * don't name them. The page counts these as "left out by Whooper", apart from the user's. */
 export function leftOutByWhooper(review: Review): string[] {
-  return droppedComments(review)
+  return [...droppedComments(review), ...(review.drafts.comments ?? []).filter((c) => c.carried)]
     .filter((d) => review.drafts.findings[d.id] === undefined)
     .map((d) => d.id);
+}
+
+/** Why Whooper started draft `id` left out, while the user hasn't included or left it out: the
+ * review's reason for a candidate it left out, or for a carried draft, the review's "Fixed in …" or
+ * "line gone — check placement". Undefined for any other draft. */
+export function whyLeftOut(review: Review, id: string): string | undefined {
+  if (review.drafts.findings[id] !== undefined) return undefined;
+  return droppedComment(review, id)?.reason ?? addedComment(review, id)?.carried?.reason;
 }
 
 /** The candidate the review left out as `id`, or undefined for any other draft comment. */
@@ -175,20 +184,31 @@ export function labelKind(text: string): Finding["kind"] {
   return label === "issue" ? "caller_visible_bug" : label === "question" || label === "nit" ? label : "other";
 }
 
-/** The candidates the review left out that the drafts include, each as a finding of the kind its text,
- * as it would post, is labeled: run_concerns in src/submit.rs counts each but a nit against approving,
- * as it counts findings. One the drafts leave out never posts and counts for nothing. */
-export function includedDropped(review: Review): Finding[] {
-  return droppedComments(review)
-    .filter((d) => review.drafts.findings[d.id]?.included)
-    .map((d) => ({ ...asFinding(d), kind: labelKind(review.drafts.findings[d.id]?.text ?? d.body) }));
+/** The draft comments beyond the review's findings that count as findings against approving once
+ * included, each as a finding of the kind its text, as it would post, is labeled: the candidates the
+ * review left out, and the comments carried in from a finding or candidate of the PR's previous review,
+ * labeled by the finding's kind when the text has no label. run_concerns in src/submit.rs counts each
+ * but a nit against approving, as it counts findings. One the drafts leave out never posts and counts
+ * for nothing. */
+export function countedDrafts(review: Review): Finding[] {
+  const choice = (id: string) => review.drafts.findings[id];
+  const dropped = droppedComments(review)
+    .filter((d) => choice(d.id)?.included)
+    .map((d) => ({ ...asFinding(d), kind: labelKind(choice(d.id)?.text ?? d.body) }));
+  const carried = (review.drafts.comments ?? [])
+    .filter((c) => c.origin === "finding" && choice(c.id)?.included)
+    .map((c): Finding => {
+      const text = choice(c.id)?.text ?? c.text;
+      return { ...asAdded(c), kind: commentLabel(text) === null ? (c.kind ?? "other") : labelKind(text) };
+    });
+  return [...dropped, ...carried];
 }
 
 /** Whether Whooper judges the review safe to approve: whooper-show's safe_to_approve, as of the page's
- * last read of the review, and since then no candidate the review left out that the drafts include
- * argues against it, as including one changes only the drafts, which the page reads alone. */
+ * last read of the review, and since then no draft countedDrafts counts argues against it, as including
+ * one changes only the drafts, which the page reads alone. */
 export function safeToApprove(shown: Pick<Shown, "safe_to_approve"> | null, review: Review): boolean {
-  return !!shown?.safe_to_approve && !includedDropped(review).some((f) => f.kind !== "nit");
+  return !!shown?.safe_to_approve && !countedDrafts(review).some((f) => f.kind !== "nit");
 }
 
 /** A candidate the review left out as a draft comment of kind dropped; line 0 for one on no line. */
@@ -200,19 +220,14 @@ function asFinding(d: DroppedComment): Finding {
  * kind dropped, then the comments the user added on lines of the diff, as findings of kind comment,
  * which DraftThread and the walkthrough show the same way. */
 export function draftFindings(review: Review): Finding[] {
-  const added = (review.drafts.comments ?? []).map(
-    (c): Finding => ({
-      id: c.id,
-      path: c.path,
-      line: c.line,
-      side: c.side,
-      in_diff: true,
-      title: c.origin === "ask" ? "From Ask" : c.origin === "place" ? "Suggested comment" : "Your comment",
-      draft: c.text,
-      kind: "comment",
-    }),
-  );
-  return [...review.findings.findings, ...droppedComments(review).map(asFinding), ...added];
+  return [...review.findings.findings, ...droppedComments(review).map(asFinding), ...(review.drafts.comments ?? []).map(asAdded)];
+}
+
+/** An added comment as a draft comment of kind comment; a carried one whose line is gone has line 0 and
+ * is on no line of the diff. */
+function asAdded(c: AddedComment): Finding {
+  const title = c.origin === "ask" ? "From Ask" : c.origin === "place" ? "Suggested comment" : c.origin === "finding" ? (c.title ?? "From your previous review") : "Your comment";
+  return { id: c.id, path: c.path, line: c.line ?? 0, side: c.side, in_diff: c.line !== null, title, draft: c.text, kind: "comment" };
 }
 
 /** The comment added as `id`, the user's or an Ask answer's, or undefined for Whooper's finding. */

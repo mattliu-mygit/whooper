@@ -1427,6 +1427,55 @@ ones. When `since_head` is not the head you posted on, the prompt says that Whoo
 again there and you did not post that review, and asks the agent to review only what changed since
 while it checks each comment against the code at the new head.
 
+### Drafts carried into the next review
+
+When Whooper reviews a PR again, as a rerun, a recheck after new commits, a follow-up, or any later
+review, your draft comments from its previous review come along, so you don't write them again.
+Before its run starts, whooper-review looks through the PR's earlier reviews, newest first, for the
+first whose drafts hold changes of yours: comments you edited, comments you added (from a selection,
+an Ask answer, or a place's suggested comment), and findings or left-out candidates you included or
+left out against how the review started them. It skips a review you removed, and stops at one you
+submitted: those comments are on GitHub, where a follow-up checks them, and older drafts are from
+before it. A replay with `--as-of` carries none.
+
+`prompts/review-carried.md` lists each draft for the agent with its ID, where it was, whether you
+included it, who wrote it, and its text, and asks it to answer in findings.json's `carried`, one
+entry per draft: `still_applies`, with the draft's `path`, `side`, and `line` in the new diff;
+`check_nearby`, the same with a `note` such as `lines 40–48 changed`; or `fixed`, with a `reason`
+such as `Fixed in a1b2c3d: the nil check was added`. It must not report a point a draft already
+makes; one of its own that turns out the same goes in `dropped` with the reason `the user already
+says this`. The agent never writes a draft's text: when the run ends, Whooper reads your drafts in
+the earlier review again, with any change you made while the run worked, and copies each one's text
+and your include or leave-out itself.
+
+Whooper checks each entry on its own. It drops one that does not fit `schemas/findings.json`, names
+no listed draft or one a second time, says `fixed` without a reason, or puts a draft that still
+applies on a line outside the diff's hunks; whooper-show lists each in `dropped_problems`. A draft
+with no entry it keeps moves by line: `git diff -U0` between the earlier review's head and the new
+one (the merge bases for a deleted line) says whether its line changed. An unchanged line that is in
+the new diff takes the draft, with the note `Whooper carried this by line; the review didn't check
+it`; otherwise the draft goes on no line, left out, with the reason `line gone — check placement: it
+was on a.go:12 at <head>`. Renamed files count as gone.
+
+The run folder keeps the result as `carried.json`, and the new review's drafts start with each draft
+as a comment of yours, `carried-1`, `carried-2`, ..., with `carried` naming the earlier run and draft,
+its status, how it was placed (`review` or `line`), and its note or reason. A draft that still
+applies starts included or left out as you had it; one the review calls fixed, or whose line is gone,
+starts left out by Whooper. A draft that was one of Whooper's findings or candidates keeps the
+finding's kind and title and posts as that finding would, with the AI comment line and its label;
+the approval check counts it, once included, as it counts an included candidate, so an included
+question makes the review not safe to approve. `whooper draft` changes, includes, leaves out, and
+removes carried drafts as it does added comments. A later review carries a carried draft again only
+if it is included or you chose for it; one Whooper left out that you never touched stays behind.
+
+On the page, a carried draft looks like your other drafts, with `from your previous review` in its
+meta line; the review's note shows under it, and one Whooper left out shows whole with `Left out by
+Whooper:` and its reason, as a left-out candidate does. The counts in the Decide and Submit bars
+include them. For example, you edit Whooper's question on line 16 of #12 and add a comment on line
+15; the author adds two lines at the top of the file and rewrites line 15. The next review's agent
+says the question still applies on line 18 but says nothing of your comment, so the question shows
+there with your words, included, and your comment shows left out, marked that its line is gone.
+
 ### No-op rebases
 
 Many new heads are rebases that change none of the PR's code. When whooper-select would start a review
@@ -1980,6 +2029,8 @@ the recheck list while the commands above write to it.
   `rebased.patch` say a rebase that changed no code carried the review forward to a newer head
   ([No-op rebases](#no-op-rebases)). A follow-up's run holds `follow-up.json`, the comments it
   checks, and `follow-up.patch`, what changed since you commented ([Follow-up reviews](#follow-up-reviews)).
+  `carried.json` holds the drafts a review carried in from the PR's previous review, and the entries
+  of findings.json's `carried` Whooper could not use ([Drafts carried into the next review](#drafts-carried-into-the-next-review)).
   `run.json`'s `worktrees` names the review's worktrees, `head` and `base`, in its checkout folder,
   where the next review to take the folder checks out its own commits ([Disk use](#disk-use)). The run of a review that waits
   holds only `run.json`, the work item with the run ID and the agent `[jobs] review` names, and

@@ -102,7 +102,7 @@ pub fn queue(state: &Path, newest: &Path, head_now: &str, base_ref: &str) -> Res
 }
 
 /// git in clone, with its error output dropped; what it printed, or None when it failed.
-fn git(clone: &Path, args: &[&str]) -> Option<String> {
+pub fn git(clone: &Path, args: &[&str]) -> Option<String> {
     let out = Command::new("git")
         .arg("-C")
         .arg(clone)

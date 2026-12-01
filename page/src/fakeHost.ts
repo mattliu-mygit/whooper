@@ -170,7 +170,8 @@ const LABELS: Record<string, string> = {
 const dropped = (result: FindingsResult, choices: Drafts | undefined) => (result.dropped ?? []).filter((d) => !choices?.discarded?.includes(d.id));
 
 /** What argues against approving a run, as run_concerns in src/submit.rs lists it: with the drafts, each
- * candidate the review left out that they include whose text isn't a nit. */
+ * candidate the review left out, and each comment carried from a finding of the previous review, that
+ * they include whose text isn't a nit. */
 function concerns(result: FindingsResult, choices?: Drafts): string[] {
   const lines: string[] = [];
   if (result.status === "skipped") lines.push(`the review was skipped: ${result.skip_reason}`);
@@ -181,6 +182,12 @@ function concerns(result: FindingsResult, choices?: Drafts): string[] {
     const choice = choices?.findings[d.id];
     const label = choice?.included ? (commentLabel(choice.text ?? d.body) ?? "suggestion") : "nit";
     if (label !== "nit") lines.push(`left-out comment ${d.id}, which you included, is a ${label}: ${d.title} (${d.path}${d.line ? `:${d.line}` : ""})`);
+  }
+  for (const c of choices?.comments ?? []) {
+    const choice = choices?.findings[c.id];
+    if (c.origin !== "finding" || !choice?.included) continue;
+    const label = commentLabel(choice.text ?? c.text) ?? LABELS[c.kind ?? "other"].slice(2, -3);
+    if (label !== "nit") lines.push(`carried comment ${c.id}, which you included, is a ${label}: ${c.title ?? ""} (${c.path}${c.line ? `:${c.line}` : ""})`);
   }
   return lines;
 }
@@ -259,11 +266,11 @@ function saveSettings(current: Record<string, unknown>, json: string): Record<st
 }
 
 export function createFakeHost(send: (message: HostMessage) => void, options: FakeHostOptions = {}) {
-  // A test's findings stand for the run's own, which drafts and submits read too.
+  // A test's findings and drafts stand for the run's own, which drafts and submits read too.
   const records = new Map(
     fixtures.reviewRecords().map((record) => {
-      const findings = options.shown?.[record.run_id]?.findings;
-      return [record.run_id, findings ? { ...record, findings } : record];
+      const { findings, drafts } = options.shown?.[record.run_id] ?? {};
+      return [record.run_id, { ...record, ...(findings ? { findings } : {}), ...(drafts ? { drafts } : {}) }];
     }),
   );
   const drafts = new Map<string, Drafts>();
@@ -657,7 +664,11 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     // The findings, then the candidates the review left out, as draft comments of kind dropped.
     const candidates = dropped(findings, choices).map((d) => ({ ...d, line: d.line ?? 0, draft: d.body, kind: "dropped" as const }));
     const included = [...findings.findings, ...candidates].filter((f) => choices.findings[f.id]?.included);
-    const outside = included.filter((f) => !f.in_diff);
+    // A carried comment whose line is gone is on no line of the diff.
+    const lost = (choices.comments ?? [])
+      .filter((c) => c.line === null && choices.findings[c.id]?.included)
+      .map((c) => ({ id: c.id, path: c.path, line: 0, title: c.title ?? "Your comment" }));
+    const outside = [...included.filter((f) => !f.in_diff), ...lost];
     if (outside.length > 0)
       return {
         refused: 14,
@@ -669,11 +680,14 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       return { path: f.path, line: f.line, side: f.side, body: `${VETTED}\n\n${body}` };
     });
     // The added comments come after, as written: an Ask answer's or a suggested comment's with the
-    // marker, since an AI wrote it, and the user's own, or one without an origin, with none.
+    // marker, since an AI wrote it, and the user's own, or one without an origin, with none. One carried
+    // from a finding of the previous review posts as that finding would.
     for (const c of choices.comments ?? [])
-      if (choices.findings[c.id]?.included) {
+      if (choices.findings[c.id]?.included && c.line !== null) {
         const text = (choices.findings[c.id].text ?? c.text).trim();
-        comments.push({ path: c.path, line: c.line, side: c.side, body: c.origin === "ask" || c.origin === "place" ? `${VETTED}\n\n${text}` : text });
+        const labeled = /^\*\*[A-Za-z]+(?: \([^)]*\))?:\*\*/.test(text) ? text : `${LABELS[c.kind ?? "other"]} ${text}`;
+        const body = c.origin === "finding" ? `${VETTED}\n\n${labeled}` : c.origin === "ask" || c.origin === "place" ? `${VETTED}\n\n${text}` : text;
+        comments.push({ path: c.path, line: c.line, side: c.side, body });
       }
     if (comments.length === 0 && choices.event === "COMMENT" && !choices.message.trim())
       throw new Error(

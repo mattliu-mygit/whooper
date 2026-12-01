@@ -256,7 +256,9 @@ pub fn dropped_comments(result: &Value) -> (Vec<Value>, Vec<Value>) {
 /// approval when run_concerns finds nothing against the run, else as a comment. A finding the drafts
 /// don't name is left out; the page says why: its line is outside the diff, where GitHub takes no
 /// comment. A candidate the review left out (dropped_comments) starts left out too, and the page says
-/// the review left it out, and why.
+/// the review left it out, and why. The drafts carried in from the PR's previous review (carried.json)
+/// start as the user's added comments, each included or left out as the user had it there, or left out
+/// by Whooper when the review says it is fixed or its line is gone.
 pub fn read_drafts(run: &Path) -> Result<Value> {
     match fsx::read_json(&run.join("drafts.json")) {
         Some(drafts) => Ok(drafts),
@@ -267,14 +269,22 @@ pub fn read_drafts(run: &Path) -> Result<Value> {
 /// The drafts a review run starts with, before the user changes anything (read_drafts).
 pub fn first_drafts(run: &Path) -> Result<Value> {
     let result: Value = serde_json::from_slice(&fs::read(run.join("findings.json"))?)?;
-    let event = if run_concerns(run, &result).is_empty() {
+    let mut drafts = starting_choices(run, &result);
+    drafts["event"] = json!(if concerns(run, &result, &drafts).is_empty() {
         "APPROVE"
     } else {
         "COMMENT"
-    };
+    });
+    Ok(drafts)
+}
+
+/// first_drafts but for the event, which run_concerns reads them for: each finding on a line of the
+/// diff included, and the comments carried.json carried in, each with its choice, but one Whooper left
+/// out, which the drafts don't name, as they don't name a candidate the review left out.
+fn starting_choices(run: &Path, result: &Value) -> Value {
     let files =
         crate::diff::diff_files(&fsx::read_text(&run.join("diff.patch")).unwrap_or_default());
-    let included: Object = result["findings"]
+    let mut choices: Object = result["findings"]
         .as_array()
         .into_iter()
         .flatten()
@@ -286,7 +296,20 @@ pub fn first_drafts(run: &Path) -> Result<Value> {
             )
         })
         .collect();
-    Ok(json!({"event": event, "message": "", "findings": included}))
+    let mut comments = vec![];
+    for mut c in crate::carried::comments(run) {
+        let included = c.as_object_mut().and_then(|c| c.remove("included"));
+        if let Some(Value::Bool(included)) = included {
+            let id = c["id"].as_str().unwrap_or_default().to_string();
+            choices.insert(id, json!({"included": included}));
+        }
+        comments.push(c);
+    }
+    let mut drafts = json!({"event": "COMMENT", "message": "", "findings": choices});
+    if !comments.is_empty() {
+        drafts["comments"] = json!(comments);
+    }
+    drafts
 }
 
 /// Each draft comment of a review under drafts, by ID, in the order whooper-submit posts them
@@ -318,10 +341,18 @@ pub fn draft_comments(result: &Value, drafts: &Value) -> Object {
 
 /// What argues against approving the PR: a review that failed, with failure.txt's reason; a review
 /// the run skipped; a verdict other than approve_once_ci_passes; each finding that is not a nit; and
-/// each candidate the review left out that the user included, whose comment, as it would post, is not
-/// a nit. A candidate that stays left out never posts, so it argues for nothing. It reads drafts.json
-/// itself, not read_drafts, whose first drafts call this; without the file nothing is included yet.
+/// each candidate the review left out, and each comment carried in from a finding or candidate of the
+/// PR's previous review, that the user included, whose comment, as it would post, is not a nit. A
+/// comment that stays left out never posts, so it argues for nothing. It reads drafts.json itself, not
+/// read_drafts, whose first drafts call this; without the file, the drafts are the starting choices.
 pub fn run_concerns(run: &Path, result: &Value) -> Vec<String> {
+    let drafts =
+        fsx::read_json(&run.join("drafts.json")).unwrap_or_else(|| starting_choices(run, result));
+    concerns(run, result, &drafts)
+}
+
+/// run_concerns with the drafts given.
+fn concerns(run: &Path, result: &Value, drafts: &Value) -> Vec<String> {
     let mut concerns = Vec::new();
     if let Some(text) = fsx::read_text(&run.join("failure.txt")) {
         // Its first line is the reason; any lines after it are the output of the step that failed.
@@ -356,8 +387,13 @@ pub fn run_concerns(run: &Path, result: &Value) -> Vec<String> {
             ));
         }
     }
-    let drafts = fsx::read_json(&run.join("drafts.json")).unwrap_or(Value::Null);
-    for d in dropped_comments(result).0 {
+    let dropped = dropped_comments(result).0;
+    let carried = added_comments(drafts).filter(|c| c["origin"] == "finding");
+    for (what, d) in dropped
+        .iter()
+        .map(|d| ("left-out comment", d))
+        .chain(carried.map(|c| ("carried comment", c)))
+    {
         let id = d["id"].as_str().unwrap_or_default();
         let choice = &drafts["findings"][id];
         if choice["included"] != true {
@@ -366,17 +402,38 @@ pub fn run_concerns(run: &Path, result: &Value) -> Vec<String> {
         let text = choice["text"]
             .as_str()
             .or(d["body"].as_str())
+            .or(d["text"].as_str())
             .unwrap_or_default();
-        let label = label_of(text).unwrap_or_else(|| "suggestion".into());
+        let label = label_of(text).unwrap_or_else(|| kind_label(&d["kind"]).into());
         if label != "nit" {
             concerns.push(format!(
-                "left-out comment {id}, which you included, is a {label}: {} ({})",
+                "{what} {id}, which you included, is a {label}: {} ({})",
                 d["title"].as_str().unwrap_or_default(),
-                spot(&d)
+                spot(d)
             ));
         }
     }
     concerns
+}
+
+/// The Conventional Comments label a finding of kind posts with when its text opens with none, and a
+/// candidate the review left out, which has no kind: suggestion.
+fn kind_label(kind: &Value) -> &'static str {
+    match kind.as_str() {
+        Some("caller_visible_bug" | "ci_failure") => "issue",
+        Some("nit") => "nit",
+        Some("question") => "question",
+        _ => "suggestion",
+    }
+}
+
+/// text, trimmed, opened with kind_label's label when it opens with none.
+fn labeled(text: &str, kind: &Value) -> String {
+    let text = text.trim();
+    match label_of(text) {
+        Some(_) => text.to_string(),
+        None => format!("**{}:** {text}", kind_label(kind)),
+    }
 }
 
 /// Where a comment goes, as path:line, or the path alone for a left-out candidate on no line.
@@ -539,7 +596,7 @@ fn added_comments(drafts: &Value) -> impl Iterator<Item = &Value> {
 }
 
 /// Whether the user discarded d, a candidate the review left out, with whooper draft remove.
-fn discarded(drafts: &Value, d: &Value) -> bool {
+pub fn discarded(drafts: &Value, d: &Value) -> bool {
     drafts["discarded"]
         .as_array()
         .is_some_and(|ids| ids.contains(&d["id"]))
@@ -597,12 +654,6 @@ fn ask_id(run: &Path, given: &str) -> Result<u64> {
             "whooper-draft: the run has no answered ask {given}; --from-ask takes the number of a saved ask, asks/<n>.json"
         ),
     }
-}
-
-/// Whether the review's agent wrote an added comment, in an answer to an ask or as a place's suggested
-/// comment; one saved before comments had an origin is the user's.
-fn agent_wrote(comment: &Value) -> bool {
-    comment["origin"] == "ask" || comment["origin"] == "place"
 }
 
 /// Deletes the added comment id from drafts. Refuses one of Whooper's findings, which the user leaves
@@ -685,13 +736,14 @@ fn add_comment(
 }
 
 /// The comments whooper-submit posts, as (finding, body) pairs in findings.json's order, then the
-/// candidates the review left out (dropped_comments) in theirs, then the comments the user added in
-/// the order added: one for each the drafts include. A finding's or candidate's body is VETTED, a blank
-/// line, and the user's text or else the finding's draft or the candidate's body, opened with its
-/// Conventional Comments label, or else a finding's kind's, or **suggestion:** for a candidate. An
-/// added comment posts as written, with VETTED and a blank line first when it came from an answer to
-/// an ask or a place's suggested comment, and with no marker when the user wrote it, which is what one
-/// without an origin is.
+/// candidates the review left out (dropped_comments) in theirs, then the comments the user added, or
+/// carried in from the PR's previous review, in the order added: one for each the drafts include. A
+/// finding's or candidate's body is VETTED, a blank line, and the user's text or else the finding's
+/// draft or the candidate's body, opened with its Conventional Comments label, or else a finding's
+/// kind's, or **suggestion:** for a candidate (labeled). An added comment posts as written, with VETTED
+/// and a blank line first when it came from an answer to an ask or a place's suggested comment, and
+/// with no marker when the user wrote it, which is what one without an origin is. A comment carried in
+/// from a finding or candidate of the previous review (origin finding) posts as that finding would.
 fn review_comments(result: &Value, drafts: &Value) -> Vec<(Value, String)> {
     let mut comments = Vec::new();
     let dropped = dropped_comments(result).0;
@@ -701,23 +753,15 @@ fn review_comments(result: &Value, drafts: &Value) -> Vec<(Value, String)> {
         if choice["included"] != true {
             continue;
         }
-        let mut text = choice["text"]
+        let text = choice["text"]
             .as_str()
             .or(f["draft"].as_str())
             .or(f["body"].as_str())
-            .unwrap_or_default()
-            .trim()
-            .to_string();
-        if label_of(&text).is_none() {
-            let kind = match f["kind"].as_str() {
-                Some("caller_visible_bug" | "ci_failure") => "**issue:**",
-                Some("nit") => "**nit:**",
-                Some("question") => "**question:**",
-                _ => "**suggestion:**",
-            };
-            text = format!("{kind} {text}");
-        }
-        comments.push((f.clone(), format!("{VETTED}\n\n{text}")));
+            .unwrap_or_default();
+        comments.push((
+            f.clone(),
+            format!("{VETTED}\n\n{}", labeled(text, &f["kind"])),
+        ));
     }
     for c in added_comments(drafts) {
         let choice = &drafts["findings"][c["id"].as_str().unwrap_or_default()];
@@ -730,16 +774,25 @@ fn review_comments(result: &Value, drafts: &Value) -> Vec<(Value, String)> {
             .unwrap_or_default()
             .trim();
         let mut placed = c.clone();
-        if agent_wrote(c) {
-            placed["title"] = json!(if c["origin"] == "place" {
-                "a suggested comment you added"
-            } else {
-                "an answer you added"
-            });
-            comments.push((placed, format!("{VETTED}\n\n{text}")));
-        } else {
-            placed["title"] = json!("your comment");
-            comments.push((placed, text.to_string()));
+        match c["origin"].as_str() {
+            Some("finding") => {
+                if placed["title"].is_null() {
+                    placed["title"] = json!("a comment from your previous review");
+                }
+                comments.push((placed, format!("{VETTED}\n\n{}", labeled(text, &c["kind"]))));
+            }
+            Some(origin @ ("ask" | "place")) => {
+                placed["title"] = json!(if origin == "place" {
+                    "a suggested comment you added"
+                } else {
+                    "an answer you added"
+                });
+                comments.push((placed, format!("{VETTED}\n\n{text}")));
+            }
+            _ => {
+                placed["title"] = json!("your comment");
+                comments.push((placed, text.to_string()));
+            }
         }
     }
     comments
