@@ -29,10 +29,11 @@
         "additionalProperties": false,
         "properties": {
           "id": { "type": "string" },
-          "title": { "type": "string", "maxLength": 120, "description": "At most 6 plain words naming the thing to look at. The cap only catches runaway text, as a longer title leaves the place out." },
-          "does": { "type": "string", "maxLength": 500, "description": "One sentence on what this part of the PR does for its caller. The caps on does, risk, and check only catch runaway text." },
-          "risk": { "type": "string", "maxLength": 500, "description": "What could go wrong, as a user or caller would see it, with real values when known." },
-          "check": { "type": "string", "maxLength": 500, "description": "One question comparing two things at a named spot, such as \"Does X match Y?\"" },
+          "title": { "type": "string", "maxLength": 200, "description": "At most 10 plain words saying what is at stake, as a sentence fragment, not a code name. The caps on title, context, does, risk, check, and reason only catch runaway text, as longer text leaves the place out." },
+          "context": { "type": "string", "maxLength": 1000, "description": "One sentence on what this part of the system is and who uses it, in plain words, before any identifier. An older run's line on what the code does, shown above its reason." },
+          "does": { "type": "string", "maxLength": 1000, "description": "What the PR changes here, as behavior before and after." },
+          "risk": { "type": "string", "maxLength": 1000, "description": "What could go wrong, with one concrete example using real values or a real input." },
+          "check": { "type": "string", "maxLength": 1000, "description": "What to look at in the lines shown and how to tell whether it is right: a question the reader can answer from that code." },
           "reason": { "type": "string", "maxLength": 500, "description": "What runs before does, risk, and check wrote instead of them: one sentence on what to check and why. A place has does, risk, and check, or reason." },
           "evidence": {
             "type": "object",
@@ -45,7 +46,17 @@
           },
           "path": { "type": "string" },
           "start_line": { "type": "integer", "minimum": 1 },
-          "end_line": { "type": "integer", "minimum": 1 }
+          "end_line": { "type": "integer", "minimum": 1 },
+          "suggested_comment": {
+            "type": "object",
+            "description": "A comment the reader could post to the author about these lines, when there is something worth asking or raising that no finding says. Whooper leaves out a suggestion that breaks a rule and keeps its place.",
+            "required": ["body"],
+            "additionalProperties": false,
+            "properties": {
+              "body": { "type": "string", "minLength": 1, "maxLength": 3000, "description": "The comment as the user would post it, under the rules for a finding's draft." },
+              "line": { "type": "integer", "minimum": 1, "description": "The line it goes on, inside the place's lines; the place's last line without it." }
+            }
+          }
         }
       }
     },

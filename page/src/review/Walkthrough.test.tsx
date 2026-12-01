@@ -130,13 +130,14 @@ describe("a review's walkthrough", () => {
     expect(placeCard()).toHaveTextContent("Ran it · ran the client tests");
     // The navigator's click selects the same place in Places to look.
     expect(screen.getByRole("tab", { name: /^2Five attempts, not three/ })).toHaveAttribute("aria-selected", "true");
-    // The first place says what the code does, what could go wrong, and what to check, each on its own line.
+    // The first place says what this part is and what the PR changes, then what could go wrong and
+    // what to check, each led by its label.
     fireEvent.click(within(nav).getByRole("button", { name: /^1The delay doubles without a cap/ }));
     await waitFor(() => expect(placeCard()).toHaveTextContent("After 20 attempts the delay is hours."), SLOW);
     expect([...placeCard()!.querySelectorAll("p:not(.place-card-head):not(.place-evidence)")].map((line) => line.textContent)).toEqual([
-      "Waits twice as long before each retry of an upload.",
-      "Risk After 20 attempts the delay is hours.",
-      "Check Does delay stop growing before the upload's timeout?",
+      "The upload client asks RetryPolicy how long to wait before it retries a failed upload. Waits twice as long before each retry of an upload.",
+      "What could go wrong: After 20 attempts the delay is hours.",
+      "What to check: Does delay stop growing before the upload's timeout?",
     ]);
     expect(placeCard()!.querySelector(".place-reason")).toBeNull();
     press("Escape");
@@ -733,31 +734,38 @@ describe("Places to look", () => {
     expect(panel().querySelector(".place-context")).toBeNull();
   }, 30_000);
 
-  it("shows what the selected place does, what could go wrong, and what to check, in place of an older review's line and reason", async () => {
+  it("shows the selected place as a paragraph: what this part is and what the PR changes, then what could go wrong and what to check under light labels", async () => {
     const { nameOverview } = await import("../fixtures");
     const overview = nameOverview();
     const { reason: _, ...first } = overview.places[0];
     overview.places[0] = {
       ...first,
-      context: "Ignored once the place says what it does.",
-      does: "Refuses a project name with spaces.",
+      context: "`Create` makes a project and names its storage bucket after it.",
+      does: "Before this PR, `my app` became the bucket `my-app`. Now Create refuses a name with spaces.",
       risk: "`my app` now gets 400, where it became `my-app`.",
       check: "Does the API doc still promise slugs?",
     };
+    const { reason: __, ...second } = overview.places[1];
+    overview.places[1] = { ...second, does: "Lets a--b through.", risk: "A bucket named a--b.", check: "Is a--b a valid bucket name?" };
     openReview(NAME_RUN, { overview });
     await walkthrough();
-    const lines = () => [...panel().querySelectorAll(".place-title, .place-context, .place-risk, .place-check, .place-reason")].map((line) => line.textContent);
+    const lines = () => [...panel().querySelectorAll(".place-title, .place-context, .place-what, .place-risk, .place-check, .place-reason")].map((line) => line.textContent);
     expect(lines()).toEqual([
       "Names with spaces now fail",
-      "Refuses a project name with spaces.",
-      "Risk my app now gets 400, where it became my-app.",
-      "Check Does the API doc still promise slugs?",
+      "Create makes a project and names its storage bucket after it. Before this PR, my app became the bucket my-app. Now Create refuses a name with spaces.",
+      "What could go wrong: my app now gets 400, where it became my-app.",
+      "What to check: Does the API doc still promise slugs?",
     ]);
+    // One block of prose, its three parts in order, each label a quiet span before its words.
+    const text = panel().querySelector(".place-text")!;
+    expect([...text.children].map((p) => p.className)).toEqual(["place-what", "place-risk", "place-check"]);
+    expect([...text.querySelectorAll(".place-part")].map((label) => label.textContent)).toEqual(["What could go wrong:", "What to check:"]);
+    expect(panel().querySelector(".place-what code")).toHaveTextContent("Create");
     expect(panel().querySelector(".place-risk code")).toHaveTextContent("my app");
     expect(follows(panel().querySelector(".place-check")!, panel().querySelector(".place-evidence")!)).toBe(true);
-    // A place from before them shows its reason, whole.
+    // A place without context starts with what the PR changes.
     press("j");
-    expect(lines()).toEqual(["Two dashes pass", "namePattern lets a--b through."]);
+    expect(lines()).toEqual(["Two dashes pass", "Lets a--b through.", "What could go wrong: A bucket named a--b.", "What to check: Is a--b a valid bucket name?"]);
   }, 30_000);
 
   it("Open in Diff shows the Diff at the place's file with its lines scrolled into view", async () => {
@@ -885,6 +893,72 @@ describe("draft comments in Places to look", () => {
     expect(within(panel()).queryByRole("region", { name: "Draft comment on retry.rs:3" })).not.toBeInTheDocument();
     fireEvent.click(within(card).getByRole("button", { name: "Discard" }));
     await waitFor(() => expect(screen.queryByRole("region", { name: /^Other draft comments/ })).not.toBeInTheDocument(), SLOW);
+  }, 30_000);
+});
+
+describe("a place's suggested comment in Places to look", () => {
+  const panel = () => screen.getByRole("tabpanel");
+  const suggestion = () => within(panel()).queryByRole("region", { name: /^Suggested comment on/ });
+  const offered = () => within(panel()).findByRole("region", { name: "Suggested comment on client.rs:2" }, SLOW);
+  /** The retry review's overview with a suggested comment at each place: place 1's lines already hold Whooper's draft comment, place 2's none. */
+  const suggesting = async () => {
+    const { retryOverview } = await import("../fixtures");
+    const overview = retryOverview();
+    overview.places[0].suggested_comment = { body: "**question:** Should `delay` stop at the upload's timeout?" };
+    overview.places[1].suggested_comment = { body: "**question:** Why five attempts?", line: 2 };
+    return overview;
+  };
+
+  it("offers it under the place's code, and Add as draft makes it a draft comment card there with its actions", async () => {
+    const host = renderReview({ overview: await suggesting() });
+    await walkthrough();
+    // Place 1 already has a draft comment on its lines, so it offers none.
+    await within(panel()).findByRole("region", { name: "Draft comment on retry.rs:7" }, SLOW);
+    expect(suggestion()).toBeNull();
+    press("j");
+    const card = await offered();
+    expect(card).toHaveTextContent("Suggested comment · client.rs:2");
+    expect(card.querySelector(".w-thread-body strong")).toHaveTextContent("question:");
+    expect(card).toHaveTextContent("Why five attempts?");
+    expect(follows(panel().querySelector(".place-code")!, card)).toBe(true);
+    expect(within(card).getAllByRole("button").map((button) => button.textContent)).toEqual(["Add as draft", "Dismiss"]);
+
+    fireEvent.click(within(card).getByRole("button", { name: "Add as draft" }));
+    const draft = await within(panel()).findByRole("region", { name: "Draft comment on client.rs:2" }, SLOW);
+    expect(draft).toHaveTextContent("Suggested by Whooper · draft comment · client.rs:2 · included");
+    expect(headButtons(draft)).toEqual(["Leave out", "Edit", "Discard"]);
+    expect(suggestion()).toBeNull();
+    expect(host.calls("draft").filter((args) => args.length > 1)).toEqual([
+      [RUN, "add", "src/client.rs", "RIGHT", "2", "**question:** Why five attempts?", "--from-place", "p2"],
+    ]);
+    // The decision's corner says what the change did, as the Comment box does once it saves.
+    expect(await within(document.querySelector<HTMLElement>(".decide-corner")!).findByRole("status", {}, SLOW)).toHaveTextContent(
+      "Added the suggested comment on client.rs:2 as a draft. It goes out only when you submit the review.",
+    );
+    // Discarding the draft offers the suggestion again.
+    fireEvent.click(within(draft).getByRole("button", { name: "Discard" }));
+    expect(await offered()).toBeInTheDocument();
+  }, 30_000);
+
+  it("Dismiss hides it for the review, through whooper draft dismiss", async () => {
+    const host = renderReview({ overview: await suggesting() });
+    await walkthrough();
+    press("j");
+    fireEvent.click(within(await offered()).getByRole("button", { name: "Dismiss" }));
+    await waitFor(() => expect(suggestion()).toBeNull(), SLOW);
+    expect(host.calls("draft").filter((args) => args.length > 1)).toEqual([[RUN, "dismiss", "p2"]]);
+    expect(await within(document.querySelector<HTMLElement>(".decide-corner")!).findByRole("status", {}, SLOW)).toHaveTextContent("Dismissed the suggested comment on client.rs:2.");
+    expect(panel()).toHaveTextContent("No draft comment here.");
+  }, 30_000);
+
+  it("shows nothing at a place whose lines get a draft comment from elsewhere", async () => {
+    const host = renderReview({ overview: await suggesting() });
+    await walkthrough();
+    press("j");
+    await offered();
+    host.changeFromElsewhere(RUN, "add", "src/client.rs", "RIGHT", "3", "Why not three?");
+    await within(panel()).findByRole("region", { name: "Draft comment on client.rs:3" }, SLOW);
+    expect(suggestion()).toBeNull();
   }, 30_000);
 });
 

@@ -42,11 +42,22 @@ export const excerptLines = (file: FileDiffMetadata | null, ranges: readonly Lin
   return excerpt ? drawnLines(excerpt, "unified") : [];
 };
 
-/** What a place to look says as PlaceText draws it: what it does, its risk, and what to check, or an older review's line on the code and its reason. */
+/** What a place to look says as PlaceText draws it: what this part is and what the PR changes, what
+ * could go wrong, and what to check, or an older review's line on the code and its reason. */
 export function placeTexts(place: Overview["places"][number]): string[] {
-  const { does, risk, check } = place;
-  if (does !== undefined && risk !== undefined && check !== undefined) return [plain(does), `Risk ${plain(risk)}`, `Check ${plain(check)}`];
+  const { context, does, risk, check } = place;
+  if (does !== undefined && risk !== undefined && check !== undefined)
+    return [context ? `${plain(context)} ${plain(does)}` : plain(does), `What could go wrong: ${plain(risk)}`, `What to check: ${plain(check)}`];
   return [...(place.context ? [plain(place.context)] : []), plain(place.reason ?? "")];
+}
+
+/** A place's suggested comment as Places to look draws it under the place's code: while the user
+ * hasn't dismissed it and no draft comment sits on the place's lines. */
+export function suggestionTexts(review: Review, place: Overview["places"][number]): string[] {
+  const suggestion = place.suggested_comment;
+  if (!suggestion || review.drafts.dismissed?.includes(place.id)) return [];
+  const drafted = draftFindings(review).some((f) => f.path === place.path && f.line >= place.start_line && f.line <= place.end_line);
+  return drafted ? [] : [plain(suggestion.body)];
 }
 
 /** A draft comment's words as its card shows them: what the user chose to send, or what Whooper wrote. */
@@ -85,6 +96,7 @@ export function walkthroughTexts(review: Review): string[] {
       ...placeTexts(place),
       plain(place.evidence.detail),
       ...excerptLines(fileAt(placesFiles, place.path) ?? fileAt(patchFiles, place.path), [{ start: place.start_line, end: place.end_line }]),
+      ...suggestionTexts(review, place),
     ]),
     ...draftFindings(review).map((finding) => draftText(review, finding)),
     ...overview.checked.map(plain),

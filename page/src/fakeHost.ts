@@ -526,6 +526,13 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     return { path, side: "head", commit: shown.head_sha ?? "", start, end: Math.max(Math.min(end, all.length), start - 1), total: all.length, lines: all.slice(start - 1, end) };
   }
 
+  /** whooper draft's check of a place's ID for add --from-place and dismiss: a place of the run's
+   * overview with a suggested comment. */
+  function suggestingPlace(runId: string, id: string) {
+    if (!show(runId).overview?.places.some((p) => p.id === id && p.suggested_comment))
+      throw new Error(`whooper-draft: the run's overview has no place ${id} with a suggested comment`);
+  }
+
   /** change_drafts in lib/whooper.py: one change, with its refusals; no change prints the drafts. */
   function draft(runId: string, op?: string, ...rest: string[]): Drafts {
     const current = draftsOf(runId);
@@ -547,9 +554,16 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       if (at < 0) throw new Error(`whooper-draft: the run has no added comment ${id}`);
       current.comments!.splice(at, 1);
       delete current.findings[id];
+    } else if (op === "dismiss") {
+      const [place] = rest;
+      suggestingPlace(runId, place);
+      if (!(current.dismissed ??= []).includes(place)) current.dismissed.push(place);
     } else if (op === "add") {
       const flag = rest.indexOf("--from-ask");
       const fromAsk = flag >= 0 ? rest.splice(flag, 2)[1] : undefined;
+      const placeFlag = rest.indexOf("--from-place");
+      const fromPlace = placeFlag >= 0 ? rest.splice(placeFlag, 2)[1] : undefined;
+      if (fromPlace !== undefined) suggestingPlace(runId, fromPlace);
       const [path, side, line, text] = rest;
       const file = readPatch(record(runId).patch ?? "").files.find((f) => f.path === path);
       if (side !== "LEFT" && side !== "RIGHT") throw new Error(`whooper-draft: the side is ${side}, not LEFT (a deleted line) or RIGHT`);
@@ -561,7 +575,11 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       let k = 1;
       while (taken.has(`you-${k}`)) k++;
       const id = `you-${k}`;
-      const origin = fromAsk ? { origin: "ask" as const, ask: Number(fromAsk) } : { origin: "user" as const };
+      const origin = fromAsk
+        ? { origin: "ask" as const, ask: Number(fromAsk) }
+        : fromPlace
+          ? { origin: "place" as const, place: fromPlace }
+          : { origin: "user" as const };
       (current.comments ??= []).push({ id, path, line: Number(line), side, text, ...origin });
       current.findings[id] = { included: true };
     } else if (op === "message") current.message = rest[0] ?? "";
@@ -592,12 +610,12 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       const body = /^\*\*[A-Za-z]+(?: \([^)]*\))?:\*\*/.test(text) ? text : `${LABELS[f.kind]} ${text}`;
       return { path: f.path, line: f.line, side: f.side, body: `${VETTED}\n\n${body}` };
     });
-    // The added comments come after, as written: an Ask answer's with the marker, since an AI wrote
-    // it, and the user's own, or one without an origin, with none.
+    // The added comments come after, as written: an Ask answer's or a suggested comment's with the
+    // marker, since an AI wrote it, and the user's own, or one without an origin, with none.
     for (const c of choices.comments ?? [])
       if (choices.findings[c.id]?.included) {
         const text = (choices.findings[c.id].text ?? c.text).trim();
-        comments.push({ path: c.path, line: c.line, side: c.side, body: c.origin === "ask" ? `${VETTED}\n\n${text}` : text });
+        comments.push({ path: c.path, line: c.line, side: c.side, body: c.origin === "ask" || c.origin === "place" ? `${VETTED}\n\n${text}` : text });
       }
     if (comments.length === 0 && choices.event === "COMMENT" && !choices.message.trim())
       throw new Error(

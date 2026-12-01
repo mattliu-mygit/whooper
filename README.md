@@ -242,7 +242,7 @@ rule and with lines that reach past their hunk trimmed, checked again at each re
 stopped before whooper-review checked it. `overview_problems` lists each part Whooper left out,
 trimmed, or split, or each file it found no layer for, with `action`, `item` (such as `place` or
 `layer range`), `at` (where the run wrote it, such as `places[3]`), `title` (the part's, its layer's
-for a layer range, or the file's path), and `reason`, in words that follow "Whooper <action> 1
+for a layer range, its place's for a suggested comment, or the file's path), and `reason`, in words that follow "Whooper <action> 1
 <item>: ", such as "its lines 82–98 span 2 changes in the diff (60–88 and 92–98), so the walkthrough
 shows 82–88". `overview` is null while the review runs, when the file is missing, and when Whooper
 drops all of it, because it cannot be read, is not JSON, or its top level does not fit
@@ -407,7 +407,9 @@ bin/whooper draft <run-id> include 2                        # or leave-out 2
 bin/whooper draft <run-id> text 2 '**question:** Why ...?'  # replaces finding 2's draft, label included
 bin/whooper draft <run-id> add src/api.go RIGHT 42 'Why sleep here?'  # adds your comment on a diff line
 bin/whooper draft <run-id> add src/api.go RIGHT 42 '...' --from-ask 3  # adds ask 3's answer there
+bin/whooper draft <run-id> add src/api.go RIGHT 42 '...' --from-place p2  # adds place p2's suggested comment
 bin/whooper draft <run-id> remove you-1                     # deletes an added comment
+bin/whooper draft <run-id> dismiss p2                       # hides place p2's suggested comment
 bin/whooper draft <run-id> approve                          # or comment
 bin/whooper draft <run-id> message 'Thanks, this reads well.'
 ```
@@ -417,13 +419,21 @@ Comment on selected code does. drafts.json keeps it in `comments`, with the ID `
 so on, included, and `"origin": "user"`, since the user wrote it. With `--from-ask <n>`, as the
 page's Add as draft comment on an answer passes with the answer as the text, the comment is the
 review agent's answer in `asks/<n>.json` and keeps `"origin": "ask"` and `"ask": <n>`; whooper-draft refuses a
-number with no saved ask. A comment saved before comments had an origin counts as the user's.
+number with no saved ask. With `--from-place <id>`, as the page's Add as draft on a place to look's
+suggested comment passes with the suggestion as the text, the comment is the review agent's and keeps
+`"origin": "place"` and `"place": <id>`; whooper-draft refuses an ID that names no place of the
+overview with a suggested comment. Both post with the "AI comment (vetted)" line first, as a
+finding does. A comment saved before comments had an origin counts as the user's.
 `include`, `leave-out`, and `text` take an added comment's ID as they take a finding's.
 whooper-draft refuses a line outside the diff, where GitHub takes no comment.
 
 `remove <id>` deletes an added comment, of either origin, from drafts.json, as the page's Discard
 does. It refuses one of Whooper's findings, which stay in the review's record and are left out
 instead, and, like every change, a review that was submitted or is posting.
+
+`dismiss <id>` adds place `<id>` to drafts.json's `dismissed`, as the page's Dismiss on a suggested
+comment does, so the review's page no longer offers that place's suggestion. It refuses an ID that
+names no place with a suggested comment.
 
 A run is safe to approve when it reviewed the PR, its verdict is `approve_once_ci_passes`, every
 finding it has is a nit, and its review did not fail. A run that skipped the PR, as reviews of large
@@ -984,8 +994,12 @@ is safe to approve, orange when it needs a look, red on a failed or waiting revi
 for that version of the pull request, with Undo. The walkthrough then reads top to bottom: what the
 PR does, before and after; the places to look, at the code's width, a list of the places beside
 the selected one, the first until j and k or a click select another (the list stacks above it in a
-narrow window): its reason, evidence, its lines with the 3 around them and Open in Diff, its draft
-comments with their actions, or Comment here, which adds a draft comment on its last line, and Next;
+narrow window): a short paragraph on what that part of the system is and what the PR changes
+there, then "What could go wrong:" and "What to check:", or an older review's reason; evidence; its
+lines with the 3 around them and Open in Diff; its draft comments with their actions; its suggested
+comment, while no draft comment sits on its lines and you haven't dismissed it, with Add as draft,
+which makes it a draft comment there, and Dismiss; Comment here, which adds a draft comment on its
+last line, at a place with none; and Next;
 then the draft comments at no place to look; the calls before and after; what Whooper checked and didn't, and the files that usually
 change with these; then the change layer by layer, each folded once you mark it read. When Whooper
 left out or trimmed part of the overview, one quiet line under the verdict says so, such as
@@ -1218,11 +1232,13 @@ summary, why the verdict, each change a caller sees before and after, at most 5 
 closely with how the run knows, the change in reading order as layers, at most one flow of calls,
 and what the run checked and did not. Whooper checks it against `diff.patch` part by part: each part
 fits `schemas/overview.json`, a place has `does`, `risk`, and `check` or an older run's `reason`,
+a place's `suggested_comment` is not blank and its `line` lies inside the place's lines as kept,
 each place's lines and each layer range lie inside one hunk of a file the diff changes, counted in
 the head, or for a deleted file at the merge base, and each file the diff shows lines of is in
 exactly one layer; a file whose diff shows no lines, such as a binary file, is in none. A part that
 breaks a rule is left out and the rest kept, so one bad place costs only that place: a place, layer,
-layer range, before-and-after row, checked line, or the calls before and after. Lines that reach
+layer range, before-and-after row, checked line, the calls before and after, or a place's
+suggested comment, which goes without its place. Lines that reach
 past their hunk are trimmed: a place keeps the lines in the first hunk they reach, and a layer
 range splits into one range per hunk. A file's ranges in a layer after the first that holds it are
 left out. Before it returns, the run checks its own overview with `bin/whooper check-overview <run

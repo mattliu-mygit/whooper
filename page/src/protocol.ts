@@ -521,6 +521,9 @@ export interface Drafts {
   /** The comments added on lines of the diff, `whooper draft add`, as you-1, you-2, and so on, in
    * the order added; absent before the first. */
   comments?: AddedComment[];
+  /** The IDs of the places to look whose suggested comment the user dismissed, `whooper draft
+   * dismiss`; absent before the first. */
+  dismissed?: string[];
 }
 
 /** A comment added on a line of the diff, from a selection or an answer. */
@@ -530,10 +533,12 @@ export interface AddedComment {
   line: number;
   side: "LEFT" | "RIGHT";
   text: string;
-  /** Who wrote it: the user, or the review's agent in its answer to ask `ask`, which submit marks
-   * "AI comment (vetted)". Absent, from before comments had an origin, it is the user's. */
-  origin?: "user" | "ask";
+  /** Who wrote it: the user, the review's agent in its answer to ask `ask`, or the review's agent as
+   * the suggested comment of place to look `place`; submit marks the agent's "AI comment (vetted)".
+   * Absent, from before comments had an origin, it is the user's. */
+  origin?: "user" | "ask" | "place";
   ask?: number;
+  place?: string;
 }
 
 /** Lines inside one hunk of a file of diff.patch, counted in the head, or for a deleted file at the
@@ -550,11 +555,11 @@ export interface LineRange {
  * 82–88". */
 export interface OverviewProblem {
   action: string;
-  /** Such as place, layer, layer range, or file. */
+  /** Such as place, suggested comment, layer, layer range, or file. */
   item: string;
   /** Where the run wrote it, such as places[3]. */
   at: string;
-  /** The part's title, its layer's for a layer range, or a file's path. */
+  /** The part's title, its layer's for a layer range, its place's for a suggested comment, or a file's path. */
   title: string | null;
   reason: string;
 }
@@ -569,17 +574,20 @@ export interface Overview {
   places: (LineRange & {
     id: string;
     title: string;
-    /** What this part of the PR does, what could go wrong as a user or caller sees it, and what to
-     * check there; a review from before them has `reason` instead. */
+    /** What the PR changes here, before and after; what could go wrong, with one example; and what
+     * to look at and how to tell whether it's right. A review from before them has `reason` instead. */
     does?: string;
     risk?: string;
     check?: string;
     /** An older review's one sentence on what to check and why. */
     reason?: string;
     evidence: { kind: "ran" | "read" | "searched"; detail: string };
-    /** What this part of the code does, in a short line, for a place with `reason` and no `does`,
-     * which says the same; Places to look shows it above the reason, and nothing when it is absent. */
+    /** What this part of the system is and who uses it, in one sentence, before `does`; or an older
+     * review's short line on what the code does, above its reason. Nothing shows when it is absent. */
     context?: string;
+    /** A comment the review's agent suggests the user post about these lines, on `line` or else the
+     * place's last line, which Places to look offers to add as a draft. */
+    suggested_comment?: { body: string; line?: number };
   })[];
   /** The change in reading order: each file diff.patch shows lines of is in exactly one layer. */
   layers: { id: string; title: string; intent: string; read_hint: "read" | "skim" | "skip"; ranges: LineRange[] }[];
@@ -721,8 +729,9 @@ export interface Review {
 export type DraftChange =
   | { op: "include" | "leave-out"; finding: string }
   | { op: "text"; finding: string; text: string }
-  | { op: "add"; path: string; side: "LEFT" | "RIGHT"; line: number; text: string; fromAsk?: number }
+  | { op: "add"; path: string; side: "LEFT" | "RIGHT"; line: number; text: string; fromAsk?: number; fromPlace?: string }
   | { op: "remove"; finding: string }
+  | { op: "dismiss"; place: string }
   | { op: "approve" | "comment" }
   | { op: "message"; text: string };
 

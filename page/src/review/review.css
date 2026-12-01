@@ -605,6 +605,12 @@
   margin: 0;
 }
 
+/* A suggested comment is not a draft yet: a dashed edge and no sunken ground, until Add as draft makes it one. */
+.place-suggestion {
+  border-style: dashed;
+  background: none;
+}
+
 .places-none {
   display: flex;
   flex-wrap: wrap;
@@ -676,10 +682,18 @@
   font-weight: var(--s-weight-medium);
 }
 
-.place-reason,
-.place-risk,
-.place-check {
+.place-reason {
   font-size: var(--s-size-sm);
+}
+
+/* A place's paragraph: what this part is and what the PR changes, then what could go wrong and what
+   to check, each led by a quiet label, at the prose's line length. */
+.place-text {
+  display: grid;
+  gap: var(--s-space-4);
+  max-inline-size: 70ch;
+  font-size: var(--s-size-sm);
+  line-height: 1.5;
 }
 
 .place-part {
