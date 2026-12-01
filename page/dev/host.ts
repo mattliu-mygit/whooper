@@ -1,5 +1,5 @@
 import { createFakeHost } from "../src/fakeHost";
-import { HUNKS_PATCH, longFlow, manyReviews, ownStack, RETRY_RUN, retryOverview, stackedReviews, wrapFlow } from "../src/fixtures";
+import { HUNKS_PATCH, longFlow, manyReviews, MEDIA_DESCRIPTION, MEDIA_DESCRIPTION_HTML, mediaDescriptionImages, ownStack, RETRY_RUN, retryOverview, stackedReviews, wrapFlow } from "../src/fixtures";
 
 // Shows the page as Prompting Time will: in an iframe sandboxed to scripts only, so the page has an
 // opaque origin and talks to this window through postMessage alone, here with the fake host. As in
@@ -13,7 +13,8 @@ import { HUNKS_PATCH, longFlow, manyReviews, ownStack, RETRY_RUN, retryOverview,
 // every question in the Ask panel with a table and inline code, to see that neither breaks its words.
 // ?patch=hunks gives review 101 a changed file with three hunks far apart, to see Show more lines
 // between and around them, and ?lines=gone refuses to read those lines, as for a review whose commit
-// the local clone no longer has.
+// the local clone no longer has. ?description=media gives the retry review a description as GitHub
+// draws it, with a badge, a screenshot, an image GitHub lost, and links to GitHub, elsewhere, and the repo.
 const frame = document.createElement("iframe");
 frame.title = "Whooper";
 frame.sandbox.add("allow-scripts");
@@ -39,6 +40,9 @@ const host = createFakeHost((message) => frame.contentWindow?.postMessage(messag
   openOnReady: query.get("route") ?? (query.has("review") ? `/reviews/${query.get("review")}` : "/"),
   shown: {
     ...(flow ? { [RETRY_RUN]: { overview: { ...retryOverview(), flow } } } : {}),
+    ...(query.get("description") === "media"
+      ? { [RETRY_RUN]: { description: MEDIA_DESCRIPTION, description_html: MEDIA_DESCRIPTION_HTML, description_images: mediaDescriptionImages() } }
+      : {}),
     ...(query.get("patch") === "hunks" ? { "20310727T010246Z-101": { diff: HUNKS_PATCH } } : {}),
   },
   status: ({ many: manyReviews, stacks: stackedReviews, stack: ownStack } as Record<string, (() => ReturnType<typeof manyReviews>) | undefined>)[query.get("reviews") ?? ""]?.(),

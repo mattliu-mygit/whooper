@@ -39,9 +39,10 @@ use crate::config::{self, Whooper};
 use crate::fsx::{self, Result};
 use crate::{lock, proc};
 
-/// The folders of a run folder that stay once its review ended: whooper ask's saved asks. Every other
-/// folder there is the review's own (review_folders).
-const KEPT_FOLDERS: [&str; 1] = ["asks"];
+/// The folders of a run folder that stay once its review ended: whooper ask's saved asks, and the PR's
+/// description with its images (src/description.rs). Every other folder there is the review's own
+/// (review_folders).
+const KEPT_FOLDERS: [&str; 2] = ["asks", crate::description::DIR];
 
 /// How long a Go build cache file goes unchanged, at least, before trim_go_cache deletes it while a
 /// review runs: go sets the modification time of each file it uses when that time is an hour old or

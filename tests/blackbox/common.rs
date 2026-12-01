@@ -1,6 +1,6 @@
 //! A throwaway Whooper for black-box tests: a made-up config, a state folder, and fake gh, slackdump,
-//! claude, and devin on PATH that fail unless a test says otherwise, so no test reaches GitHub, Slack,
-//! or a model.
+//! claude, devin, and curl on PATH that fail unless a test says otherwise, so no test reaches GitHub,
+//! Slack, a model, or the web.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -11,6 +11,29 @@ use std::process::{Child, Command, Output};
 use serde_json::{Value, json};
 
 pub const LOGIN: &str = "sam-example";
+
+/// A fake curl for the description's image downloads (src/description.rs): saves each call's
+/// arguments in curl-calls, and for each -o <file> <url> writes the file and the --write-out line as
+/// curl would, by what the address holds: not-image answers an HTML page, missing a 404, huge passes
+/// the size cap, badge is an SVG, and any other address is a PNG whose bytes are "PNG:<url>".
+pub const FAKE_CURL: &str = r#"dir="${0%/*}"
+printf '%s\n' "$*" >> "$dir/curl-calls"
+n=0
+while [ $# -gt 0 ]; do
+  if [ "$1" = -o ]; then
+    file="$2"; url="$3"; shift 3
+    case "$url" in
+      *not-image*) printf '<html>' > "$file"; printf '%s\t0\t200\ttext/html; charset=utf-8\t\n' "$n" ;;
+      *missing*) printf 'Not Found' > "$file"; printf '%s\t0\t404\ttext/plain\t\n' "$n" ;;
+      *huge*) printf '%s\t63\t200\timage/png\tMaximum file size exceeded\n' "$n" ;;
+      *badge*) printf '<svg/>' > "$file"; printf '%s\t0\t200\timage/svg+xml\t\n' "$n" ;;
+      *) printf 'PNG:%s' "$url" > "$file"; printf '%s\t0\t200\timage/png\t\n' "$n" ;;
+    esac
+    n=$((n+1))
+  else
+    shift
+  fi
+done"#;
 
 pub const CONFIG: &str = r#"
 [user]
@@ -88,7 +111,7 @@ impl Whooper {
         let tmp = tempfile::tempdir().unwrap();
         let root = fs::canonicalize(tmp.path()).unwrap();
         let fakes = root.join("bin");
-        for name in ["gh", "slackdump", "devin", "claude"] {
+        for name in ["gh", "slackdump", "devin", "claude", "curl"] {
             script(&fakes.join(name), "exit 1");
         }
         let config = root.join("config/config.toml");

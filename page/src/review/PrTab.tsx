@@ -1,18 +1,16 @@
 import { createSignal, For, Show } from "solid-js";
-import { Button, Markdown } from "@prompting-time/ui";
+import { Button } from "@prompting-time/ui";
 import { createFeedback, FeedbackLine } from "../feedback";
 import type { PrCheck, PrDetails } from "../protocol";
 import type { PageStore } from "../store";
 import { shortDate, shortSha } from "../text";
+import { Description, opens } from "./Description";
 
 /** The order the PR tab lists checks in: those that need a look first. */
 const STATE_ORDER: readonly PrCheck["state"][] = ["failed", "pending", "passed", "skipped"];
 
 /** A reviewer's latest review in words, such as "changes requested". */
 const reviewWords = (state: string) => state.replace(/_/g, " ");
-
-/** Whether a check's link is one Prompting Time opens: the manifest's page.open_urls lists only GitHub. */
-const opens = (url: string) => url.startsWith("https://github.com/");
 
 /** "1 failed · 1 pending · 2 passed": how many checks are in each state, those with none left out. */
 function stateCounts(checks: readonly PrCheck[]): { state: PrCheck["state"]; count: number }[] {
@@ -128,7 +126,8 @@ function Facts(props: { details: PrDetails }) {
  * The Ask panel's PR tab: what GitHub says of the PR beside the review. First when Whooper read it,
  * with Refresh, which reads it again with whooper details and posts nothing; then its branches,
  * labels, and reviewers; the CI checks on its head, failed first with how each failed; and its
- * description as Markdown, or as the exact text with Show raw. A review from before Whooper read PR
+ * description as GitHub draws it (or as Markdown before Whooper saved that), or as the exact text
+ * with Show raw. A review from before Whooper read PR
  * details shows the description its review read and says Refresh reads the rest.
  */
 export function PrTab(props: { store: PageStore }) {
@@ -176,7 +175,7 @@ export function PrTab(props: { store: PageStore }) {
         </div>
         <Show when={description()} fallback={<p class="w-hint">The PR has no description.</p>}>
           {(text) => (
-            <Show when={raw()} fallback={<div class="pr-description"><Markdown content={text()} /></div>}>
+            <Show when={raw()} fallback={<div class="pr-description"><Description store={store} text={text()} /></div>}>
               <pre class="pr-raw" aria-label="Description as written">
                 {text()}
               </pre>

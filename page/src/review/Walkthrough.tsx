@@ -758,7 +758,7 @@ export function Walkthrough(props: Props) {
               class="walk-prose"
             >
               <Show when={description()} fallback={<p class="walk-muted">No description.</p>}>
-                {(text) => <DescriptionText text={text()} id={`description-text-${runId}`} />}
+                {(text) => <DescriptionText store={props.store} text={text()} id={`description-text-${runId}`} />}
               </Show>
             </FoldSection>
             <FoldSection

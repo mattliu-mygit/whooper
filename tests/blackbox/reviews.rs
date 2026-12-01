@@ -984,7 +984,7 @@ fn show_prints_a_finished_review() {
             "diff": DIFF, "failure": null, "failure_log": null, "asks": [], "submitted": null, "cause": null, "head_sha": "h1",
             "rebased": null, "skipped_by_user": false, "removed_by_user": false, "overview": null, "overview_problems": [],
             "overview_dropped": null, "commits_since_review": null, "co_change": [], "connections": null, "test_gaps": null, "examples": null, "places_patch": null,
-            "description": "", "pr_details": null})
+            "description": "", "description_html": null, "description_images": [], "pr_details": null})
     );
     let drafts: Value =
         serde_json::from_slice(&r.command(&["draft", &Reviews::name(&run)]).stdout).unwrap();
@@ -996,7 +996,7 @@ fn show_prints_a_review_that_failed_stopped_early_or_still_runs() {
     let r = Reviews::new();
     let nothing = json!({"findings": null, "safe_to_approve": false, "drafts": null, "failure_log": null, "asks": [], "submitted": null, "rebased": null,
         "overview": null, "overview_problems": [], "overview_dropped": null, "commits_since_review": null, "co_change": [], "connections": null, "test_gaps": null,
-        "examples": null, "places_patch": null, "description": "", "pr_details": null});
+        "examples": null, "places_patch": null, "description": "", "description_html": null, "description_images": [], "pr_details": null});
     let with = |extra: Value| {
         let mut v = nothing.clone();
         for (k, x) in extra.as_object().unwrap() {
@@ -1624,7 +1624,7 @@ fn show_refuses_an_unknown_run() {
             (
                 Some(1),
                 String::new(),
-                "usage: whooper show <run-id> [--asks | --file <path> [--side head|base] [--lines <first>-<last>]]\n".into()
+                "usage: whooper show <run-id> [--asks | --image <n> | --file <path> [--side head|base] [--lines <first>-<last>]]\n".into()
             )
         );
     }

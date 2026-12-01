@@ -1,4 +1,4 @@
-import type { Cause, Connections, Drafts, Dot, Examples, FindingsResult, Overview, PrDetails, RequestedPr, Shown, StatusItem, StatusReview, TestGaps, WhooperStatus } from "./protocol";
+import type { Cause, Connections, DescriptionImage, Drafts, Dot, Examples, FindingsResult, Overview, PrDetails, RequestedPr, Shown, StatusItem, StatusReview, TestGaps, WhooperStatus } from "./protocol";
 import { plural } from "./text";
 
 // Invented reviews for the fake host: made-up repos, people, and code, never a real PR.
@@ -595,6 +595,51 @@ export const RETRY_DESCRIPTION = [
   "",
   "Fixes #118.",
 ].join("\n");
+
+/** A made-up description in Markdown with links of each kind, a badge, a screenshot, and an image
+ * GitHub lost, as its author wrote it. */
+export const MEDIA_DESCRIPTION = [
+  "## Why",
+  "",
+  "[![CI](https://img.shields.io/badge/CI-passing-green)](https://github.com/example-org/widgets/actions)",
+  "",
+  "Uploads gave up after **3** quick tries. Fixes #118; see [the retry notes](docs/retries.md) and [the outage report](https://status.example.com/incidents/42).",
+  "",
+  '<img width="640" height="240" alt="Upload retries" src="https://github.com/user-attachments/assets/1111" />',
+  "",
+  "![Old chart](https://github.com/user-attachments/assets/2222)",
+  "",
+  "- [x] Retries back off",
+  "- [ ] Docs",
+].join("\n");
+
+/** MEDIA_DESCRIPTION as GitHub draws it, with each image's address as Whooper saves it: image 0 the
+ * badge, 1 the screenshot, 2 the one GitHub lost. It also holds what the page must drop: a script, an
+ * event handler, and a javascript: link. */
+export const MEDIA_DESCRIPTION_HTML = `<h2 dir="auto">Why</h2>
+<p dir="auto"><a href="https://github.com/example-org/widgets/actions"><img src="whooper-image:0" alt="CI" data-canonical-src="https://img.shields.io/badge/CI-passing-green" style="max-width: 100%;"></a></p>
+<p dir="auto" onclick="alert(1)">Uploads gave up after <strong>3</strong> quick tries. Fixes <a class="issue-link js-issue-link" href="https://github.com/example-org/widgets/issues/118">#118</a>; see <a href="docs/retries.md">the retry notes</a> and <a href="https://status.example.com/incidents/42" rel="nofollow">the outage report</a>.<script>window.hacked = true</script></p>
+<p dir="auto"><a target="_blank" rel="noopener noreferrer" href="whooper-image:1"><img width="640" height="240" alt="Upload retries" src="whooper-image:1" style="max-width: 100%;"></a></p>
+<p dir="auto"><a target="_blank" rel="noopener noreferrer" href="whooper-image:2"><img src="whooper-image:2" alt="Old chart" style="max-width: 100%;"></a></p>
+<ul class="contains-task-list">
+<li class="task-list-item"><input type="checkbox" class="task-list-item-checkbox" checked disabled> Retries back off</li>
+<li class="task-list-item"><input type="checkbox" class="task-list-item-checkbox" disabled> Docs <a href="javascript:alert(1)">here</a></li>
+</ul>`;
+
+/** What became of MEDIA_DESCRIPTION_HTML's images. */
+export function mediaDescriptionImages(): DescriptionImage[] {
+  return [{ type: "image/svg+xml" }, { type: "image/svg+xml" }, { error: "GitHub answered HTTP 404" }];
+}
+
+/** A made-up image n of a description as a data URL: a badge for 0, and a chart of upload retries
+ * for any other. */
+export function fakeImage(n: number): string {
+  const svg =
+    n === 0
+      ? `<svg xmlns="http://www.w3.org/2000/svg" width="90" height="20"><rect width="40" height="20" fill="#555"/><rect x="40" width="50" height="20" fill="#4c1"/><g fill="#fff" font-family="Verdana" font-size="11"><text x="8" y="14">CI</text><text x="45" y="14">passing</text></g></svg>`
+      : `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="240" viewBox="0 0 640 240"><rect width="640" height="240" fill="#eef3fb"/><g fill="#3b6fd8">${[1, 2, 4, 8, 16].map((h, i) => `<rect x="${60 + i * 110}" y="${200 - h * 11}" width="60" height="${h * 11}"/>`).join("")}</g><text x="20" y="30" font-family="Helvetica" font-size="18" fill="#223">Wait before each upload try (s)</text></svg>`;
+  return `data:image/svg+xml;base64,${btoa(svg)}`;
+}
 
 /** What Whooper last read of the retry PR for the PR tab: one failed check, one pending, two passed,
  * and one skipped, on the head after the reviewed one. */
