@@ -1,5 +1,5 @@
 import { createFakeHost } from "../src/fakeHost";
-import { HUNKS_PATCH, longFlow, manyReviews, MEDIA_DESCRIPTION, MEDIA_DESCRIPTION_HTML, mediaDescriptionImages, ownStack, RETRY_RUN, retryOverview, retryOverviewWithExtras, stackedReviews, widgetsStack, wrapFlow } from "../src/fixtures";
+import { HUNKS_PATCH, longFlow, manyReviews, MEDIA_DESCRIPTION, MEDIA_DESCRIPTION_HTML, mediaDescriptionImages, ownStack, REGIONS_PATCH, RETRY_RUN, retryOverview, retryOverviewWithExtras, stackedReviews, widgetsStack, wrapFlow } from "../src/fixtures";
 
 // Shows the page as Prompting Time will: in an iframe sandboxed to scripts only, so the page has an
 // opaque origin and talks to this window through postMessage alone, here with the fake host. As in
@@ -13,8 +13,10 @@ import { HUNKS_PATCH, longFlow, manyReviews, MEDIA_DESCRIPTION, MEDIA_DESCRIPTIO
 // every question in the Ask panel with a table and inline code, to see that neither breaks its words.
 // ?patch=hunks gives review 101 a changed file with three hunks far apart, to see Show more lines
 // between and around them, and ?lines=gone refuses to read those lines, as for a review whose commit
-// the local clone no longer has. ?description=media gives the retry review a description as GitHub
-// draws it, with a badge, a screenshot, an image GitHub lost, and links to GitHub, elsewhere, and the repo.
+// the local clone no longer has. ?patch=regions gives it Go and TypeScript files, to see their regions:
+// the outline above each file, folded imports and types, and the functions named most. ?description=media
+// gives the retry review a description as GitHub draws it, with a badge, a screenshot, an image GitHub
+// lost, and links to GitHub, elsewhere, and the repo.
 // ?stack=map gives the retry review its stack of six, with a label and area for each PR, before and
 // now, undo and can-break, and a way to check a gap; ?stack=chain the same with no areas and one PR
 // without a label, so the map shows one chain. Add ?reviews=stack so a box opens the listed review.
@@ -49,6 +51,7 @@ const host = createFakeHost((message) => frame.contentWindow?.postMessage(messag
       ? { [RETRY_RUN]: { description: MEDIA_DESCRIPTION, description_html: MEDIA_DESCRIPTION_HTML, description_images: mediaDescriptionImages() } }
       : {}),
     ...(query.get("patch") === "hunks" ? { "20310727T010246Z-101": { diff: HUNKS_PATCH } } : {}),
+    ...(query.get("patch") === "regions" ? { "20310727T010246Z-101": { diff: REGIONS_PATCH } } : {}),
     ...(query.has("stack") ? { [RETRY_RUN]: { overview: retryOverviewWithExtras(query.get("stack") !== "chain"), stack: widgetsStack() } } : {}),
   },
   status: ({ many: manyReviews, stacks: stackedReviews, stack: ownStack } as Record<string, (() => ReturnType<typeof manyReviews>) | undefined>)[query.get("reviews") ?? ""]?.(),

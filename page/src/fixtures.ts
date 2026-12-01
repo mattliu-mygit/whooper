@@ -1,5 +1,6 @@
 import type { Cause, Connections, DescriptionImage, Drafts, Dot, Examples, FindingsResult, Overview, PrDetails, RequestedPr, SavedStack, Shown, StatusItem, StatusReview, TestGaps, WhooperStatus } from "./protocol";
 import { plural } from "./text";
+import REGIONS_PATCH_TEXT from "./regionsFixture.patch?raw";
 
 // Invented reviews for the fake host: made-up repos, people, and code, never a real PR.
 
@@ -433,6 +434,13 @@ export const ORDERS_PATCH = [
  * between and around the hunks come from the fake host's head file (inventedLines). Review 101's
  * comments sit on lines 18 and 43, inside the first two hunks.
  */
+/**
+ * An invented diff for regions of code (CodeRegions.tsx): a changed Go handler with changed imports,
+ * two new Go files, and a new TypeScript hook file with an import block, types, and helpers that its
+ * functions call. regionsFixture.patch holds it as `git diff` writes it.
+ */
+export const REGIONS_PATCH = REGIONS_PATCH_TEXT;
+
 export const HUNKS_PATCH = [
   "diff --git a/internal/cacheconfig/config_test.go b/internal/cacheconfig/config_test.go",
   "index 1a2b3c4d5e6f..6f5e4d3c2b1a 100644",

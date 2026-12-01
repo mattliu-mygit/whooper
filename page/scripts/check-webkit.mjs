@@ -7,8 +7,9 @@
 // changed, and that typing in a draft comment's editor keeps its text and caret while running reviews
 // change their files and a terminal adds comments to the same file, that each of the walkthrough's
 // sections opens and folds from the keyboard, that ⌘F finds in the walkthrough
-// and in a Diff file it opens, painting CSS highlights inside the diff's shadow root, and that the
-// PR's description shows the images Whooper saved. Run `npx playwright install webkit`
+// and in a Diff file it opens, painting CSS highlights inside the diff's shadow root, that the
+// PR's description shows the images Whooper saved, and that a file's regions of code fold,
+// underline, pick, and open for ⌘F. Run `npx playwright install webkit`
 // once, then `npm run check:webkit`.
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { createServer } from "node:http";
@@ -346,6 +347,45 @@ async function main() {
     await shot.waitFor();
     await media.until("the description's screenshot loads", () => shot.evaluate((image) => image.complete && image.naturalWidth === 640));
     console.log("ok: the PR's description shows its saved images under Prompting Time's page policy");
+
+    // Regions of code: a new TypeScript file's imports fold to their first line in WebKit, the
+    // functions named most take their underlines as CSS highlights in the diff's shadow root, a click
+    // on a name picks it and Esc clears it, and ⌘F opens the fold that holds a match.
+    const regions = await open();
+    await regions.tab.goto(`${origin}/host/index.html?patch=regions&review=${REVIEW.run}`);
+    await regions.frame.getByRole("button", { name: /ResultsBoardProject\.ts/ }).click();
+    const ts = "web/src/evaluations/ResultsBoardProject.ts";
+    const rowHeight = (line) =>
+      regions.pageFrame().evaluate(
+        ({ ts, line }) => document.querySelector(`article[data-path="${ts}"] diffs-container`)?.shadowRoot?.querySelector(`[data-line="${line}"]`)?.getBoundingClientRect().height ?? -1,
+        { ts, line },
+      );
+    await regions.until("the TypeScript file's imports fold to their first line", async () => (await rowHeight(1)) > 0 && (await rowHeight(3)) === 0);
+    await regions.until("the three functions named most take CSS highlights", () =>
+      regions.pageFrame().evaluate(() => [1, 2, 3].every((n) => (CSS.highlights.get(`whooper-helper-${n}`)?.size ?? 0) >= 3)),
+    );
+    const outline = regions.frame.getByRole("group", { name: "Outline of ResultsBoardProject.ts" });
+    await regions.pageFrame().evaluate((ts) => {
+      const name = [...document.querySelector(`article[data-path="${ts}"] diffs-container`).shadowRoot.querySelectorAll('[data-line="47"] [data-char]')].find((token) => token.textContent === "storageKey");
+      name.scrollIntoView({ block: "center" });
+    }, ts);
+    const nameBox = await regions.pageFrame().evaluate((ts) => {
+      const name = [...document.querySelector(`article[data-path="${ts}"] diffs-container`).shadowRoot.querySelectorAll('[data-line="47"] [data-char]')].find((token) => token.textContent === "storageKey");
+      const box = name.getBoundingClientRect();
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    }, ts);
+    const regionsFrame = await (await regions.pageFrame().frameElement()).boundingBox();
+    await regions.tab.mouse.click(regionsFrame.x + nameBox.x, regionsFrame.y + nameBox.y);
+    await outline.getByRole("status").getByText("used at", { exact: false }).waitFor();
+    if ((await regions.pageFrame().evaluate(() => CSS.highlights.get("whooper-helper-picked")?.size ?? 0)) !== 5) throw new Error("A click on storageKey did not highlight its definition and its four uses.");
+    await regions.tab.keyboard.press("Escape");
+    await regions.until("Esc clears the picked function", async () => (await outline.getByRole("status").count()) === 0);
+    await regions.tab.keyboard.press("Meta+f");
+    const regionsFind = regions.frame.getByRole("textbox", { name: "Find in this review" });
+    await regionsFind.waitFor();
+    await regions.tab.keyboard.type("app/scope");
+    await regions.until("⌘F opens the folded imports to show the match", async () => (await rowHeight(3)) > 0);
+    console.log("ok: a TypeScript file's imports fold, its functions named most are underlined, a click on a name picks it, Esc clears it, and ⌘F opens a fold to show a match");
   } finally {
     await browser.close();
     server.close();

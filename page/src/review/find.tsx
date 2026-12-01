@@ -5,14 +5,25 @@ import { findPattern } from "./findText";
 /**
  * Part of the review the page holds but doesn't draw, such as a file the Diff doesn't show, a place
  * to look not selected, or a folded layer: its text as the page would draw it, where its matches sort
- * among what the page draws (just inside the start or end of `at`), and what draws it.
+ * among what the page draws (just inside the start or end of `at`, which may sit in the diff's shadow
+ * roots), and what draws it. `covers` says which elements hold this text but don't show it, such as
+ * the rows of a folded region of the diff, which CSS hides; the find bar skips them.
  */
 export type Hidden = {
   at: Element | null | undefined;
   edge: "start" | "end";
   texts: readonly string[];
   reveal(): void;
+  covers?(element: Element): boolean;
 };
+
+/** Whether root holds node, through the shadow roots between them. */
+function holds(root: Element, node: Node): boolean {
+  for (let at: Node | null = node; at; at = at.getRootNode() instanceof ShadowRoot ? (at.getRootNode() as ShadowRoot).host : null) {
+    if (root.contains(at)) return true;
+  }
+  return false;
+}
 
 /** The button that opens a folded section or a cut description: the one whose aria-controls names
  * `element`, while it says it is closed. */
@@ -83,8 +94,9 @@ type Match = { range: Range | null; hidden: Hidden | null; key: string; dup: num
  */
 function collect(root: Element, pattern: RegExp, hidden: readonly Hidden[], observe: (shadow: ShadowRoot) => void): Match[] {
   const anchors = new Map<Element, { start: Hidden[]; end: Hidden[] }>();
+  const covers = hidden.flatMap((item) => (item.covers ? [item.covers] : []));
   for (const item of hidden) {
-    const at = item.at && root.contains(item.at) ? item.at : root;
+    const at = item.at && holds(root, item.at) ? item.at : root;
     const entry = anchors.get(at) ?? { start: [], end: [] };
     entry[at === item.at ? item.edge : "end"].push(item);
     anchors.set(at, entry);
@@ -159,7 +171,7 @@ function collect(root: Element, pattern: RegExp, hidden: readonly Hidden[], obse
       return;
     }
     const fold = node.hasAttribute("data-fold") && node.hasAttribute("hidden") ? opener(node) : null;
-    if (skipped(node) && !fold) return;
+    if ((skipped(node) && !fold) || covers.some((cover) => cover(node))) return;
     const anchor = anchors.get(node);
     anchor?.start.forEach(virtual);
     const inline = INLINE_TAGS.has(node.tagName);

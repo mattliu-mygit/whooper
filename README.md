@@ -1024,7 +1024,18 @@ the answer comes, under the answer so far as a Claude ask writes it, or "Interru
 finish." in red, or "Failed:" and why, under what the answer got to, with Retry, which asks the same
 question again in place. When the diff can't
 show the saved patch, or part of it, it says `Couldn't show the diff:` and why, such as which file's
-lines it could not read, above the patch as Whooper saved it, in place of a blank diff. Submit review
+lines it could not read, above the patch as Whooper saved it, in place of a blank diff. Above a
+TypeScript, JavaScript, or Go file's code, in the Diff, a layer of the walkthrough, or a place to look,
+an outline lists its regions, which the page finds from the highlighter's scopes: the imports, types,
+constants, functions, classes, and tests the shown lines hold, each a click away, with "N short
+functions" behind one button. A thin line separates the regions in the code. A new file's imports and
+type declarations of 3 lines or more, and a changed file's that the change doesn't touch, fold to
+their first line ("▸ 6 more lines · Imports"), unless they hold a draft comment or a place's lines;
+a click on that line or the region's name opens it, and ⌘F opens a fold that holds a match. The three
+functions the file defines and its code names most each take a color, listed with its name above the
+code, which their definition's line numbers, their uses' line numbers, and every underlined name
+share. A click on the name of any function the file defines lists where it is defined and used, as
+links to those lines, and tints them; Esc clears it. Submit review
 on an approval of a run Whooper judges not safe to approve (whooper-show's `safe_to_approve`, which
 matches whooper-submit's exit 11) asks first, before Prompting Time's confirmation, whose only way
 past a refusal is Close: "Whooper flagged a question on this PR: <its title>. Approve anyway, or post
@@ -1147,12 +1158,12 @@ model; `/dev/` opens the Reviews tab, `/dev/?review=<run id>` a review, and `/de
 any route, such as `/past`, `/settings`, or `/causes/docker_unavailable`. `/dev/?reviews=many` lists 92
 invented reviews instead of its own eight, today's in every section and 64 of them done, to see the
 lists full; none of them opens.
-The page installs `@prompting-time/ui` 0.2.1 from npm, and `package-lock.json` pins its sha512, so
+The page installs `@prompting-time/ui` 0.2.2 from npm, and `package-lock.json` pins its sha512, so
 `npm ci` refuses a different build. The package bundles everything but Solid, which the page
 supplies; the page also installs `@pierre/diffs`, at the package's version, only for the types of
 `Diff`'s props. Versions are exact and resolved as of `.npmrc`'s `before` date, and no install
 script runs. The date normally sits at least a week before a version is pinned; it was moved to
-just after `@prompting-time/ui` 0.2.1 was published on 2026-12-01, so that one package is newer.
+just after `@prompting-time/ui` 0.2.2 was published on 2026-12-01, so that one package is newer.
 
 ### Releases
 

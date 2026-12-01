@@ -2,6 +2,7 @@ import { createMemo, createSignal, Errored, For, Show, untrack } from "solid-js"
 import { Button, ChevronsLeftIcon, ChevronsRightIcon, Diff, IconButton, type DiffLineAnnotation } from "@prompting-time/ui";
 import type { JSX } from "@solidjs/web";
 import { DraftThread } from "./DraftThread";
+import { createCodeRegions } from "./CodeRegions";
 import { createMoreLines, MoreLinesBar } from "./MoreLines";
 import { hunkWindows } from "./lineWindows";
 import { highlighterProblem } from "./highlighter";
@@ -235,6 +236,13 @@ function FileCard(props: { store: PageStore; file: PatchFile; findings: Finding[
     ...more.between().map((gap): DiffLineAnnotation<Note> => ({ side: "additions", lineNumber: gap.from - 1, metadata: { more: gap.from } })),
   ]);
   const offLine = () => props.findings.filter((f) => !showsLine(props.file, f));
+  const regions = createCodeRegions({
+    path: () => props.file.path,
+    file: () => more.file() ?? props.file.diff,
+    keep: () => props.findings.filter((f) => f.side !== "LEFT").map((f) => f.line),
+    target: () => props.target,
+    root: () => card,
+  });
   return (
     // Pierre's own header names the file and counts its lines.
     <article class="w-card" aria-label={props.file.path} data-path={props.file.path} tabindex="-1" ref={(element: HTMLElement) => { card = element; }}>
@@ -244,6 +252,7 @@ function FileCard(props: { store: PageStore; file: PatchFile; findings: Finding[
           <For each={offLine().map((f) => f.id)}>{(id) => <DraftThread store={props.store} findingId={id} />}</For>
         </div>
       </Show>
+      <regions.Bar />
       <Show when={more.top()}>{(gap) => <MoreLinesBar more={more} gap={gap()} />}</Show>
       {/* A diff that fails to draw says why, in place of a blank card; an uncaught error in Solid 2.0 would also stop every update in the page. */}
       {/* Pierre draws nothing, and throws nothing, when its highlighter can't load. */}
@@ -259,7 +268,13 @@ function FileCard(props: { store: PageStore; file: PatchFile; findings: Finding[
               if (typeof note === "string") return <DraftThread store={props.store} findingId={note} />;
               return <Show when={more.gapAt(note.more)}>{(gap) => <MoreLinesBar more={more} gap={gap()} />}</Show>;
             }}
-            target={props.target}
+            target={regions.target()}
+            css={regions.css()}
+            separators={regions.separators()}
+            folds={regions.folds()}
+            onFoldClick={regions.onFoldClick}
+            highlights={regions.highlights()}
+            onTokenClick={regions.onTokenClick}
           />
         </Errored>
       }>

@@ -1,0 +1,388 @@
+diff --git a/internal/evaluations/handler.go b/internal/evaluations/handler.go
+index 44da018..bfebf94 100644
+--- a/internal/evaluations/handler.go
++++ b/internal/evaluations/handler.go
+@@ -2,8 +2,10 @@ package evaluations
+ 
+ import (
+ 	"encoding/json"
++	"fmt"
+ 	"net/http"
+ 	"strconv"
++	"strings"
+ 
+ 	"github.com/example-org/widgets/internal/store"
+ )
+@@ -34,22 +36,32 @@ func writeError(w http.ResponseWriter, status int, message string) {
+ 	writeJSON(w, status, map[string]string{"error": message})
+ }
+ 
++const maxLimit = 200
++
+ func parseLimit(r *http.Request) (int, error) {
+ 	raw := r.URL.Query().Get("limit")
+ 	if raw == "" {
+ 		return defaultLimit, nil
+ 	}
+-	return strconv.Atoi(raw)
++	limit, err := strconv.Atoi(raw)
++	if err != nil || limit < 1 || limit > maxLimit {
++		return 0, fmt.Errorf("limit must be 1 to %d", maxLimit)
++	}
++	return limit, nil
+ }
+ 
+ // List returns one page of a project's evaluations.
+ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
+ 	limit, err := parseLimit(r)
+ 	if err != nil {
+-		writeError(w, http.StatusBadRequest, "limit must be a number")
++		writeError(w, http.StatusBadRequest, err.Error())
++		return
++	}
++	project := strings.TrimSpace(r.PathValue("project"))
++	if project == "" {
++		writeError(w, http.StatusBadRequest, "project is required")
+ 		return
+ 	}
+-	project := r.PathValue("project")
+ 	page, err := h.store.ListEvaluations(r.Context(), project, limit, r.URL.Query().Get("cursor"))
+ 	if err != nil {
+ 		writeError(w, http.StatusInternalServerError, err.Error())
+@@ -68,6 +80,33 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
+ 	writeJSON(w, http.StatusOK, evaluation)
+ }
+ 
++// PassRates returns pass@k for one evaluation, for each k in ?k=1,5,10.
++func (h *Handler) PassRates(w http.ResponseWriter, r *http.Request) {
++	ks, err := parseKs(r.URL.Query().Get("k"))
++	if err != nil {
++		writeError(w, http.StatusBadRequest, err.Error())
++		return
++	}
++	rates, err := PassRates(r.Context(), h.store, r.PathValue("id"), ks)
++	if err != nil {
++		writeError(w, http.StatusInternalServerError, err.Error())
++		return
++	}
++	writeJSON(w, http.StatusOK, rates)
++}
++
++func parseKs(raw string) ([]int, error) {
++	var ks []int
++	for _, part := range strings.Split(raw, ",") {
++		k, err := strconv.Atoi(strings.TrimSpace(part))
++		if err != nil {
++			return nil, fmt.Errorf("k must be numbers separated by commas")
++		}
++		ks = append(ks, k)
++	}
++	return ks, nil
++}
++
+ // Delete removes one evaluation and its scores.
+ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
+ 	if err := h.store.DeleteEvaluation(r.Context(), r.PathValue("id")); err != nil {
+diff --git a/internal/evaluations/passrate.go b/internal/evaluations/passrate.go
+new file mode 100644
+index 0000000..f21f805
+--- /dev/null
++++ b/internal/evaluations/passrate.go
+@@ -0,0 +1,99 @@
++package evaluations
++
++import (
++	"context"
++	"errors"
++	"fmt"
++	"sort"
++
++	"github.com/example-org/widgets/internal/store"
++)
++
++// The most attempts one task may have; pass@k is undefined past it.
++const maxAttempts = 64
++
++var errNoAttempts = errors.New("evaluations: task has no attempts")
++
++// Attempt is one try at a task and whether its scorer passed it.
++type Attempt struct {
++	TaskID string
++	Passed bool
++}
++
++// PassRate is pass@k for one evaluation: the fraction of tasks where at
++// least one of k attempts passed.
++type PassRate struct {
++	K     int
++	Tasks int
++	Rate  float64
++}
++
++type attemptReader interface {
++	Attempts(ctx context.Context, evaluationID string) ([]Attempt, error)
++}
++
++// groupByTask returns each task's attempts, in task order.
++func groupByTask(attempts []Attempt) map[string][]Attempt {
++	byTask := make(map[string][]Attempt)
++	for _, a := range attempts {
++		byTask[a.TaskID] = append(byTask[a.TaskID], a)
++	}
++	return byTask
++}
++
++func taskIDs(byTask map[string][]Attempt) []string {
++	ids := make([]string, 0, len(byTask))
++	for id := range byTask {
++		ids = append(ids, id)
++	}
++	sort.Strings(ids)
++	return ids
++}
++
++// passedWithin reports whether any of the first k attempts passed.
++func passedWithin(attempts []Attempt, k int) bool {
++	for i, a := range attempts {
++		if i == k {
++			return false
++		}
++		if a.Passed {
++			return true
++		}
++	}
++	return false
++}
++
++// ComputePassRate reads an evaluation's attempts and returns its pass@k.
++func ComputePassRate(ctx context.Context, r attemptReader, evaluationID string, k int) (PassRate, error) {
++	if k < 1 || k > maxAttempts {
++		return PassRate{}, fmt.Errorf("evaluations: k must be 1 to %d, got %d", maxAttempts, k)
++	}
++	attempts, err := r.Attempts(ctx, evaluationID)
++	if err != nil {
++		return PassRate{}, fmt.Errorf("evaluations: read attempts: %w", err)
++	}
++	byTask := groupByTask(attempts)
++	if len(byTask) == 0 {
++		return PassRate{}, errNoAttempts
++	}
++	passed := 0
++	for _, id := range taskIDs(byTask) {
++		if passedWithin(byTask[id], k) {
++			passed++
++		}
++	}
++	return PassRate{K: k, Tasks: len(byTask), Rate: float64(passed) / float64(len(byTask))}, nil
++}
++
++// PassRates returns pass@k for each k in ks, reading the attempts once.
++func PassRates(ctx context.Context, s *store.Store, evaluationID string, ks []int) ([]PassRate, error) {
++	rates := make([]PassRate, 0, len(ks))
++	for _, k := range ks {
++		rate, err := ComputePassRate(ctx, s, evaluationID, k)
++		if err != nil {
++			return nil, err
++		}
++		rates = append(rates, rate)
++	}
++	return rates, nil
++}
+diff --git a/internal/evaluations/passrate_test.go b/internal/evaluations/passrate_test.go
+new file mode 100644
+index 0000000..756a24c
+--- /dev/null
++++ b/internal/evaluations/passrate_test.go
+@@ -0,0 +1,44 @@
++package evaluations
++
++import (
++	"context"
++	"testing"
++)
++
++type fakeAttempts []Attempt
++
++func (f fakeAttempts) Attempts(context.Context, string) ([]Attempt, error) {
++	return f, nil
++}
++
++func TestPassedWithin(t *testing.T) {
++	attempts := []Attempt{{TaskID: "a", Passed: false}, {TaskID: "a", Passed: true}}
++	if passedWithin(attempts, 1) {
++		t.Fatal("pass@1 counted the second attempt")
++	}
++	if !passedWithin(attempts, 2) {
++		t.Fatal("pass@2 missed the second attempt")
++	}
++}
++
++func TestComputePassRate(t *testing.T) {
++	r := fakeAttempts{
++		{TaskID: "a", Passed: true},
++		{TaskID: "b", Passed: false},
++		{TaskID: "b", Passed: true},
++		{TaskID: "c", Passed: false},
++	}
++	got, err := ComputePassRate(context.Background(), r, "eval-1", 1)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if got.Tasks != 3 || got.Rate != 1.0/3 {
++		t.Fatalf("got %+v, want 3 tasks at 1/3", got)
++	}
++}
++
++func TestComputePassRateRejectsBigK(t *testing.T) {
++	if _, err := ComputePassRate(context.Background(), fakeAttempts{}, "eval-1", maxAttempts+1); err == nil {
++		t.Fatal("want an error for k past maxAttempts")
++	}
++}
+diff --git a/web/src/evaluations/ResultsBoardProject.ts b/web/src/evaluations/ResultsBoardProject.ts
+new file mode 100644
+index 0000000..9b2ea8c
+--- /dev/null
++++ b/web/src/evaluations/ResultsBoardProject.ts
+@@ -0,0 +1,142 @@
++import { createContext, createElement, useCallback, useContext, useMemo } from "react";
++import type { ReactNode } from "react";
++import { useAppScopeRef } from "@/app/scope";
++import { useEntityProject } from "@/entities/useEntityProject";
++import { parseProjectSlug } from "@/lib/projects";
++import { trackEvent } from "@/analytics";
++import { ResultsBoardError } from "./errors";
++
++const DEFAULT_PAGE_SIZE = 50;
++const STORAGE_PREFIX = "results-board";
++
++export type ResultsBoardProjectId = string;
++export type StudioScope = { entity: string; project: string };
++export type StudioFilters = { scorer: string | null; dataset: string | null; pageSize: number };
++
++export type ResultsBoardProjectState = {
++  projectId: ResultsBoardProjectId;
++  scope: StudioScope;
++  displayName: string;
++  filters: StudioFilters;
++  setFilters: (next: StudioFilters) => void;
++  resetFilters: () => void;
++  isLoading: boolean;
++};
++
++const EMPTY_FILTERS: StudioFilters = { scorer: null, dataset: null, pageSize: DEFAULT_PAGE_SIZE };
++
++// The key in localStorage for one project's saved filters.
++function storageKey(scope: StudioScope, name: string): string {
++  return `${STORAGE_PREFIX}:${scope.entity}/${scope.project}:${name}`;
++}
++
++function readStoredFilters(scope: StudioScope): StudioFilters {
++  const raw = window.localStorage.getItem(storageKey(scope, "filters"));
++  if (!raw) {
++    return EMPTY_FILTERS;
++  }
++  try {
++    const parsed = JSON.parse(raw) as Partial<StudioFilters>;
++    return { ...EMPTY_FILTERS, ...parsed };
++  } catch {
++    return EMPTY_FILTERS;
++  }
++}
++
++function writeStoredFilters(scope: StudioScope, filters: StudioFilters): void {
++  window.localStorage.setItem(storageKey(scope, "filters"), JSON.stringify(filters));
++}
++
++function clearStoredFilters(scope: StudioScope): void {
++  window.localStorage.removeItem(storageKey(scope, "filters"));
++}
++
++function scopeFromSlug(slug: string): StudioScope {
++  const { entity, project } = parseProjectSlug(slug);
++  if (!entity || !project) {
++    throw new ResultsBoardError(`Not a project slug: ${slug}`);
++  }
++  return { entity, project };
++}
++
++function projectIdFor(scope: StudioScope): ResultsBoardProjectId {
++  return `${scope.entity}/${scope.project}`;
++}
++
++const ResultsBoardProjectContext = createContext<ResultsBoardProjectState | null>(null);
++
++export function useResultsBoardProjectState(scope: StudioScope): ResultsBoardProjectState {
++  const scopeRef = useAppScopeRef(scope);
++  const { project, loading } = useEntityProject(scope.entity, scope.project);
++  const projectId = useMemo(() => projectIdFor(scope), [scope]);
++  const filters = useMemo(() => readStoredFilters(scope), [scope]);
++
++  const setFilters = useCallback(
++    (next: StudioFilters) => {
++      writeStoredFilters(scopeRef.current, next);
++      trackEvent("results_board.filters_changed", {
++        projectId: projectIdFor(scopeRef.current),
++        scorer: next.scorer,
++        dataset: next.dataset,
++      });
++    },
++    [scopeRef],
++  );
++
++  const resetFilters = useCallback(() => {
++    clearStoredFilters(scopeRef.current);
++    trackEvent("results_board.filters_reset", { projectId: projectIdFor(scopeRef.current) });
++  }, [scopeRef]);
++
++  return useMemo(
++    () => ({
++      projectId,
++      scope,
++      displayName: project?.name ?? scope.project,
++      filters,
++      setFilters,
++      resetFilters,
++      isLoading: loading,
++    }),
++    [projectId, scope, project, filters, setFilters, resetFilters, loading],
++  );
++}
++
++export function ResultsBoardProjectProvider(props: { slug: string; children: ReactNode }) {
++  const scope = useMemo(() => scopeFromSlug(props.slug), [props.slug]);
++  const state = useResultsBoardProjectState(scope);
++  return createElement(ResultsBoardProjectContext.Provider, { value: state }, props.children);
++}
++
++export function useResultsBoardProject(): ResultsBoardProjectState {
++  const value = useContext(ResultsBoardProjectContext);
++  if (!value) {
++    throw new ResultsBoardError(
++      "useResultsBoardProject must be called inside ResultsBoardProjectProvider",
++    );
++  }
++  return value;
++}
++
++export function useResultsBoardFilters(): [StudioFilters, (next: StudioFilters) => void] {
++  const { filters, setFilters } = useResultsBoardProject();
++  return [filters, setFilters];
++}
++
++export function useResultsBoardProjectId(): ResultsBoardProjectId {
++  return useResultsBoardProject().projectId;
++}
++
++export function useOptionalResultsBoardProject(): ResultsBoardProjectState | null {
++  return useContext(ResultsBoardProjectContext);
++}
++
++export function resultsBoardPath(scope: StudioScope, view: "runs" | "compare" = "runs"): string {
++  return `/${scope.entity}/${scope.project}/results-board/${view}`;
++}
++
++export function resultsBoardPathFromSlug(slug: string): string {
++  return resultsBoardPath(scopeFromSlug(slug));
++}
++
++export const __test__ = { storageKey, readStoredFilters, scopeFromSlug };

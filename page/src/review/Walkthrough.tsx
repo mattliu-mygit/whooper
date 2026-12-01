@@ -1,9 +1,10 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show, snapshot, untrack } from "solid-js";
-import { Button, CheckIcon, ChevronsLeftIcon, ChevronsRightIcon, CloseIcon, Diff, IconButton, Markdown, parsePatchFiles, type DiffLineAnnotation, type DiffMark, type FileDiffMetadata, type LineRange } from "@prompting-time/ui";
+import { Button, CheckIcon, ChevronsLeftIcon, ChevronsRightIcon, CloseIcon, Diff, excerptFile, IconButton, Markdown, parsePatchFiles, type DiffLineAnnotation, type DiffMark, type FileDiffMetadata, type LineRange } from "@prompting-time/ui";
 import type { JSX } from "@solidjs/web";
 import type { LineRange as CodeRange, Finding, Overview, Review } from "../protocol";
 import { draftFindings, type PageStore } from "../store";
 import { DraftThread } from "../DraftThread";
+import { createCodeRegions } from "../CodeRegions";
 import { createMoreLines, MoreLinesBar } from "../MoreLines";
 import { excerptWindows } from "../lineWindows";
 import { createFeedback, FeedbackLine } from "../feedback";
@@ -103,6 +104,18 @@ function PlaceCode(props: { store: PageStore; id: string; entry: PlaceEntry; fil
     root: () => box,
   });
   const between = createSameMemo(() => more.between().map((gap): DiffLineAnnotation<number> => ({ side: "additions", lineNumber: gap.from - 1, metadata: gap.from })));
+  const shownLines = () => (more.file() ? more.windows() : lines());
+  const regions = createCodeRegions({
+    path: () => place().path,
+    // The lines the Diff draws, which its excerpt cuts from the file.
+    file: () => {
+      const file = more.file() ?? props.file;
+      return file && excerptFile(file, shownLines());
+    },
+    keep: () => Array.from({ length: place().end_line - place().start_line + 1 }, (_, i) => place().start_line + i),
+    target: () => null,
+    root: () => box,
+  });
   return (
     <div class="place-code" id={props.id} data-path={place().path} tabindex="-1" ref={(element: HTMLDivElement) => { box = element; }}>
       <p class="place-code-head">
@@ -112,12 +125,20 @@ function PlaceCode(props: { store: PageStore; id: string; entry: PlaceEntry; fil
       <Show when={props.file} fallback={<p class="walk-note">{place().path} isn't in the review's diff.</p>}>
         {(file) => (
           <>
+            <regions.Bar />
             <Show when={more.top()}>{(gap) => <MoreLinesBar more={more} gap={gap()} />}</Show>
             <Diff<number>
               file={more.file() ?? file()}
               layout="unified"
-              excerpt={more.file() ? more.windows() : lines()}
+              excerpt={shownLines()}
               marks={marks()}
+              target={regions.target()}
+              css={regions.css()}
+              separators={regions.separators()}
+              folds={regions.folds()}
+              onFoldClick={regions.onFoldClick}
+              highlights={regions.highlights()}
+              onTokenClick={regions.onTokenClick}
               annotations={between()}
               annotationKey={(annotation) => `more:${annotation.metadata}`}
               renderAnnotation={(annotation) => <Show when={more.gapAt(untrack(annotation).metadata)}>{(gap) => <MoreLinesBar more={more} gap={gap()} />}</Show>}
@@ -648,19 +669,43 @@ export function Walkthrough(props: Props) {
       const now = target();
       return now && now.path === fileProps.file.path && fileProps.file.ranges.some((range) => now.range.start <= range.end + 3 && now.range.end >= range.start - 3) ? now : null;
     });
+    const shownRanges = () => (more.file() ? more.windows() : fileProps.file.ranges);
+    const regions = createCodeRegions({
+      path: () => fileProps.file.path,
+      // The lines the Diff draws, which its excerpt cuts from the file.
+      file: () => {
+        const file = more.file() ?? fileProps.file.file;
+        return file && excerptFile(file, shownRanges());
+      },
+      // Lines with a mark, a draft comment, or an open call.
+      keep: () => [
+        ...fileProps.file.places.flatMap((entry) => Array.from({ length: entry.place.end_line - entry.place.start_line + 1 }, (_, i) => entry.place.start_line + i)),
+        ...draftNotes().filter((note) => note.side === "additions").map((note) => note.lineNumber),
+        ...(callNote() ? [callNote()!.lineNumber] : []),
+      ],
+      target: () => targeted()?.range ?? null,
+      root: () => box,
+    });
     return (
       <div class="walk-file" data-path={fileProps.file.path} data-target={targeted() ? "" : undefined} tabindex="-1" ref={(element: HTMLDivElement) => { box = element; }}>
         <Show when={fileProps.file.file} fallback={<p class="walk-note">{fileProps.file.path} isn't in the review's diff.</p>}>
           {(file) => (
             <>
+              <regions.Bar />
               <Show when={more.top()}>{(gap) => <MoreLinesBar more={more} gap={gap()} />}</Show>
               <Diff<Note>
                 file={more.file() ?? file()}
                 layout="unified"
-                excerpt={more.file() ? more.windows() : fileProps.file.ranges}
+                excerpt={shownRanges()}
                 marks={marks()}
                 onMark={(id) => toggleMark(id, fileProps.file)}
-                target={targeted()?.range ?? null}
+                target={regions.target()}
+                css={regions.css()}
+                separators={regions.separators()}
+                folds={regions.folds()}
+                onFoldClick={regions.onFoldClick}
+                highlights={regions.highlights()}
+                onTokenClick={regions.onTokenClick}
                 annotations={annotations()}
                 annotationKey={(annotation) => noteKey(annotation)}
                 renderAnnotation={(annotation) => {
