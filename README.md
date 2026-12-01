@@ -811,9 +811,15 @@ bin/whooper sync   # reads each listed review's PR on GitHub; posts nothing
 
 whooper-sync reads, for the newest review of each PR that you did not remove, whether GitHub has
 merged or closed the PR, its head, and its last 100 commits, with one GraphQL read (`gh api
-graphql`) for every 50 PRs, so about 90 PRs take 2 reads. Merging is final, so a PR the last sync
-found merged, whose newest review is still the same, is not asked about again, and later syncs
-mostly ask about the open PRs. It then:
+graphql`) for every 25 PRs, so about 90 PRs take 4 reads of about 3 seconds each. GitHub fails a
+read it works on for more than about 10 seconds with HTTP 504, so a read that fails that way, or
+that gh gives up on after 30 seconds, is read again as two halves, down to one PR, and each such
+failure logs one line, such as `whooper-sync: couldn't read 25 PRs, wandb/core#64500 to #64731: gh:
+HTTP 504; reading them again as 13 and 12`. After 120 seconds of reads, a sync reads no more, and
+lists the PRs it did not read as errors. Merging is final, so a PR the last sync found merged, whose
+newest review is still the same and holds its PR details, is not asked about again, and later syncs
+mostly ask about the open PRs; a merged PR's review without details is asked about once more for
+them. It then:
 
 - skips the review of a merged PR, as whooper-skip does, with `merged` in its `skipped-by-user`
   file, so the review leaves the reviews that wait on you, moves to Done, and its row says merged.
@@ -826,8 +832,12 @@ mostly ask about the open PRs. It then:
   no review: Rerun does, as before. When the PR's change at the new head is the one the review read,
   as after a rebase that changed no code, it carries the review forward to that head instead
   ([No-op rebases](#no-op-rebases)), with the outcome `rebased`;
-- saves each PR it read's labels, branches, reviewers, and CI checks in its newest review's
-  `pr-details.json`, from the same reads ([PR details](#pr-details));
+- saves each PR it read's description, with its images, labels, branches, reviewers, and CI checks
+  in its newest review's run folder ([PR details](#pr-details)). The description and the rest come
+  from the same reads, but listing a PR's checks takes GitHub about 0.4 seconds, so the checks'
+  lists come from reads of their own, 8 PRs each, only for PRs whose head or checks' overall state
+  changed since the list saved, or whose checks still run. A PR whose checks' list couldn't be read
+  keeps the `pr-details.json` it had;
 - reads again the stack of each open PR it read that is in a stack, and reads the stack of up to 10
   more whose newest review has none, and saves it in the newest review's `stack.json` ([A review's
   stack](#a-reviews-stack)).
@@ -920,7 +930,9 @@ folder as `pr-details.json`, with when it read them, and prints them. When the r
 why, exits 1, and keeps what it saved before. whooper-review saves the same as it fetches the PR's
 conversation, and goes on without them when the read fails; each sync saves them again for the
 newest review of each PR it reads. Prompting Time runs it as the manifest's `details` action, for
-the PR tab's Refresh. A Prompting Time that started Whooper before this action existed needs a
+the PR tab's Refresh, and when the page opens a review whose run folder has no `pr-details.json`,
+once a page load, so its description shows its images within seconds; the description says
+`Loading images…` meanwhile. A Prompting Time that started Whooper before this action existed needs a
 restart of Prompting Time to offer it.
 
 ## Act on several reviews

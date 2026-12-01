@@ -238,11 +238,15 @@ function ImageView(props: { src: string; alt: string; width?: string; height?: s
   );
 }
 
+/** Markdown or HTML that shows an image. */
+const HAS_IMAGE = /!\[[^\]]*\]\(|<img\b/i;
+
 /**
  * A review's PR description. When Whooper saved it as GitHub draws it, the page draws that HTML,
  * sanitized again, with its images from the copies Whooper saved; else the author's Markdown, with
- * images as their alt text. Either way a link to GitHub opens in the browser, and another link says
- * Prompting Time opens only GitHub links and offers its address to copy.
+ * images as their alt text, and "Loading images…" while whooper details reads it. Either way a
+ * link to GitHub opens in the browser, and another link says Prompting Time opens only GitHub links
+ * and offers its address to copy.
  */
 export function Description(props: { store: PageStore; text: string }) {
   const store = props.store;
@@ -292,6 +296,9 @@ export function Description(props: { store: PageStore; text: string }) {
         when={drawn()}
         fallback={
           <div onClick={markdownClick}>
+            <Show when={store.readingDetails() && HAS_IMAGE.test(props.text)}>
+              <p class="desc-image-loading">Loading images…</p>
+            </Show>
             <Markdown content={props.text} />
             <Show when={noted()}>
               {(url) => (

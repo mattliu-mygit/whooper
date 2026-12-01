@@ -286,6 +286,11 @@ pub fn save(run: &Path, body: &Value, html: &str, images: Images) -> Result<()> 
     Ok(())
 }
 
+/// Whether run holds a saved description, of whatever body.
+pub fn is_saved(run: &Path) -> bool {
+    run.join(DIR).join(FILE).is_file()
+}
+
 /// The description saved in run for show: its HTML and images when it is of body, the description the
 /// page shows, else None.
 pub fn saved(run: &Path, body: &Value) -> Option<(Value, Value)> {
