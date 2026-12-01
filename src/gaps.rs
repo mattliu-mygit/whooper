@@ -20,7 +20,9 @@ use crate::proc;
 /// Go never needed more than 77 s on 2026-11-30's reviews, and a frontend package runs only the tests
 /// related to the changed files; a part still running at the limit is reported as not measured.
 pub const TEST_GAPS_SECONDS: f64 = 180.0;
-/// go downloads nothing and runs the Go installed on this Mac, whatever a go.mod asks for.
+/// go downloads nothing and runs the Go installed on this Mac, for the questions Whooper asks go about a
+/// folder. Tests run with the Go their module asks for instead (GoRoot::env), which a download never
+/// fetches, so no step reaches the network.
 const GO_OFFLINE: [(&str, &str); 2] = [("GOPROXY", "off"), ("GOTOOLCHAIN", "local")];
 /// CI=true keeps Vitest and Jest from asking questions or writing new snapshots in the head's worktree,
 /// and npm's offline setting keeps a package manager the tests start from installing anything.
@@ -65,9 +67,14 @@ pub fn shown_command(folder: &str, command: &str) -> String {
 }
 
 /// env as a person types it before a command.
-fn shown_env(env: &[(&str, &str)]) -> String {
+fn shown_env(env: &[(&str, String)]) -> String {
     let words: Vec<String> = env.iter().map(|(k, v)| format!("{k}={v}")).collect();
     words.join(" ")
+}
+
+/// env as Limit::run takes it.
+pub fn pairs<'a>(env: &'a [(&'a str, String)]) -> Vec<(&'a str, &'a str)> {
+    env.iter().map(|(k, v)| (*k, v.as_str())).collect()
 }
 
 /// A runner of commands within what is left of a step's limit.
@@ -344,22 +351,189 @@ fn relative(path: &Path, base: &Path) -> String {
 
 /// Where go runs for the Go code of a folder: the folder of the go.work that uses the folder's module,
 /// or else of the module's go.mod, with GOWORK=off when a go.work above leaves the module out, as the
-/// root go.work of a repo with nested modules can, since go would then build none of its packages.
+/// root go.work of a repo with nested modules can, since go would then build none of its packages; and
+/// which Go runs there.
 #[derive(PartialEq)]
 struct GoRoot {
     folder: PathBuf,
     workspace_off: bool,
+    toolchain: std::result::Result<String, MissingGo>,
+}
+
+/// The Go a folder's code asks for when this Mac has neither it on PATH nor in the module cache, which
+/// is where go keeps the toolchains it downloads, and Whooper downloads none.
+#[derive(PartialEq, Clone, Debug)]
+pub struct MissingGo {
+    wanted: String,
+    have: String,
+    source: &'static str,
+}
+
+impl MissingGo {
+    /// Why subject, such as "The Go code in svc", ran no tests, and how to fix it.
+    pub fn needs(&self, subject: &str) -> String {
+        let MissingGo {
+            wanted,
+            have,
+            source,
+        } = self;
+        format!(
+            "{subject} needs Go {wanted}, as {source} says, and this Mac has Go {have} but not Go {wanted}, which Whooper does not download; `GOTOOLCHAIN=go{wanted} go version` downloads it once."
+        )
+    }
 }
 
 impl GoRoot {
-    /// What go runs with there: nothing downloaded, the Go on this Mac, and GOWORK=off when it is needed.
-    fn env(&self) -> Vec<(&'static str, &'static str)> {
-        let mut env = GO_OFFLINE.to_vec();
-        if self.workspace_off {
-            env.push(("GOWORK", "off"));
-        }
-        env
+    /// What go runs with there: nothing downloaded, the Go the code asks for, and GOWORK=off when it is
+    /// needed.
+    fn env(&self) -> GoEnv {
+        go_env(
+            self.toolchain.as_deref().unwrap_or("local"),
+            self.workspace_off,
+        )
     }
+}
+
+/// The variables go runs with, as a step sets them.
+pub type GoEnv = Vec<(&'static str, String)>;
+
+fn go_env(toolchain: &str, workspace_off: bool) -> GoEnv {
+    let mut env = vec![
+        ("GOPROXY", "off".to_string()),
+        ("GOTOOLCHAIN", toolchain.to_string()),
+    ];
+    if workspace_off {
+        env.push(("GOWORK", "off".into()));
+    }
+    env
+}
+
+/// A Go version, such as 1.26.10, 1.26rc1, or the language version 1.26, as a key that sorts them as
+/// go does: 1.26 before 1.26beta1 before 1.26rc1 before 1.26.0.
+fn go_version_key(version: &str) -> Option<(u32, u32, u32, u32)> {
+    let re = Regex::new(r"^(\d+)(?:\.(\d+))?(?:\.(\d+)|(beta|rc)(\d+))?$").unwrap();
+    let m = re.captures(version)?;
+    let n = |i: usize| m.get(i).map_or(Some(0), |x| x.as_str().parse().ok());
+    let (major, minor) = (n(1)?, n(2)?);
+    Some(match (m.get(3), m.get(4).map(|x| x.as_str())) {
+        (Some(_), _) => (major, minor, 3, n(3)?),
+        (None, Some("rc")) => (major, minor, 2, n(5)?),
+        (None, Some(_)) => (major, minor, 1, n(5)?),
+        (None, None) => (major, minor, 0, 0),
+    })
+}
+
+/// The version a go.mod or go.work's line that starts with word gives, such as 1.26.10 for
+/// `toolchain go1.26.10`, or None for none or `toolchain default`.
+fn go_line(text: &str, word: &str) -> Option<String> {
+    text.lines().find_map(|line| {
+        let mut words = line.split("//").next()?.split_whitespace();
+        if words.next()? != word {
+            return None;
+        }
+        let value = words.next()?;
+        let value = if word == "toolchain" {
+            value.strip_prefix("go")?
+        } else {
+            value
+        };
+        go_version_key(value).map(|_| value.to_string())
+    })
+}
+
+/// The Go the code governed by file, a go.mod or go.work, runs with: GOTOOLCHAIN=local when the Go on
+/// this Mac is the one it asks for, else the toolchain it asks for when go finds it without a download,
+/// or else MissingGo. The code asks for exactly the Go its file's toolchain line names, or else the
+/// repository's .go-version, but never older than its go line; with neither, any Go at least as new as
+/// its go line serves, as go itself decides. A newer Go than the one asked for can fail the tests,
+/// as Go 1.27's unicode tables fail a package that checks them against Go 1.26's.
+fn toolchain_for(
+    go: &Path,
+    file: &Path,
+    local: &str,
+    limit: &Limit,
+) -> std::result::Result<std::result::Result<String, MissingGo>, TimeLimit> {
+    let text = fs::read_to_string(file).unwrap_or_default();
+    let is_work = file.file_name().is_some_and(|n| n == "go.work");
+    let floor = go_line(&text, "go");
+    let pinned = go_line(&text, "toolchain")
+        .map(|v| {
+            (
+                v,
+                if is_work {
+                    "its go.work's toolchain line"
+                } else {
+                    "its go.mod's toolchain line"
+                },
+            )
+        })
+        .or_else(|| {
+            for folder in file.parent()?.ancestors() {
+                if let Ok(text) = fs::read_to_string(folder.join(".go-version")) {
+                    let v = text.trim().trim_start_matches("go").to_string();
+                    return go_version_key(&v).map(|_| (v, "the repository's .go-version"));
+                }
+                if folder.join(".git").exists() {
+                    break;
+                }
+            }
+            None
+        });
+    let local_key = go_version_key(local);
+    let (wanted, source, exact) = match (pinned, floor) {
+        (Some((pin, _)), Some(floor)) if go_version_key(&floor) > go_version_key(&pin) => (
+            floor,
+            if is_work {
+                "its go.work's go line"
+            } else {
+                "its go.mod's go line"
+            },
+            true,
+        ),
+        (Some((pin, source)), _) => (pin, source, true),
+        (None, Some(floor)) => (
+            floor,
+            if is_work {
+                "its go.work's go line"
+            } else {
+                "its go.mod's go line"
+            },
+            false,
+        ),
+        (None, None) => return Ok(Ok("local".into())),
+    };
+    let wanted_key = go_version_key(&wanted);
+    let serves = if exact {
+        // A language version, such as 1.26, takes any 1.26 release.
+        wanted_key == local_key
+            || wanted_key
+                .zip(local_key)
+                .is_some_and(|(w, l)| w.2 == 0 && w.3 == 0 && (w.0, w.1) == (l.0, l.1) && l.2 == 3)
+    } else {
+        local_key.is_some() && local_key >= wanted_key
+    };
+    if serves {
+        return Ok(Ok("local".into()));
+    }
+    let name = format!("go{wanted}");
+    let probe = [("GOPROXY", "off"), ("GOTOOLCHAIN", name.as_str())];
+    let (code, out, _) = limit.run(
+        go,
+        &["env".to_string(), "GOVERSION".into()],
+        file.parent().unwrap_or(Path::new("/")),
+        &probe,
+    )?;
+    Ok(
+        if code == 0 && out.split_whitespace().next() == Some(name.as_str()) {
+            Ok(name)
+        } else {
+            Err(MissingGo {
+                wanted,
+                have: local.to_string(),
+                source,
+            })
+        },
+    )
 }
 
 /// The GoRoot of folder, or None when no go.work or go.mod is above it. When go env GOWORK names a
@@ -378,52 +552,67 @@ fn go_root(
         let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
         limit.run(go, &args, folder, &GO_OFFLINE)
     };
-    let (_, out, _) = go_run(&["env", "GOWORK"])?;
-    let work = out.trim();
-    if work.is_empty() || work == "off" {
-        return Ok(module.map(|folder| GoRoot {
+    let (_, out, _) = go_run(&["env", "GOWORK", "GOVERSION"])?;
+    let mut lines = out.lines();
+    let work = lines.next().unwrap_or("").trim().to_string();
+    let local = lines
+        .next()
+        .and_then(|l| l.split_whitespace().next())
+        .unwrap_or("")
+        .trim_start_matches("go")
+        .to_string();
+    let root = |folder: PathBuf,
+                file: PathBuf,
+                workspace_off: bool|
+     -> std::result::Result<Option<GoRoot>, TimeLimit> {
+        Ok(Some(GoRoot {
             folder,
-            workspace_off: false,
-        }));
+            workspace_off,
+            toolchain: toolchain_for(go, &file, &local, limit)?,
+        }))
+    };
+    if work.is_empty() || work == "off" {
+        return match module {
+            Some(folder) => root(folder.clone(), folder.join("go.mod"), false),
+            None => Ok(None),
+        };
     }
-    let workspace = GoRoot {
-        folder: Path::new(work)
-            .parent()
-            .unwrap_or(Path::new("/"))
-            .to_path_buf(),
-        workspace_off: false,
-    };
+    let work_folder = Path::new(&work)
+        .parent()
+        .unwrap_or(Path::new("/"))
+        .to_path_buf();
     let Some(module) = module else {
-        return Ok(Some(workspace));
+        return root(work_folder, PathBuf::from(&work), false);
     };
-    let (code, out, _) = go_run(&["work", "edit", "-json", work])?;
+    let (code, out, _) = go_run(&["work", "edit", "-json", &work])?;
     let used = serde_json::from_str::<Value>(&out).unwrap_or_default();
     let module_path = real(&module);
     let lists = |u: &Value| {
         u["DiskPath"]
             .as_str()
-            .is_some_and(|p| real(&workspace.folder.join(p)) == module_path)
+            .is_some_and(|p| real(&work_folder.join(p)) == module_path)
     };
-    Ok(Some(
-        if code != 0 || used["Use"].as_array().into_iter().flatten().any(lists) {
-            workspace
-        } else {
-            GoRoot {
-                folder: module,
-                workspace_off: true,
-            }
-        },
-    ))
+    if code != 0 || used["Use"].as_array().into_iter().flatten().any(lists) {
+        root(work_folder, PathBuf::from(&work), false)
+    } else {
+        root(module.clone(), module.join("go.mod"), true)
+    }
 }
 
 /// What go runs with in folder, for a step that runs it there: its GoRoot's env, or GO_OFFLINE alone when
-/// no go.work or go.mod is above it.
+/// no go.work or go.mod is above it; or the Go the folder's code asks for and this Mac lacks.
 pub fn go_env_in(
     go: &Path,
     folder: &Path,
     limit: &Limit,
-) -> std::result::Result<Vec<(&'static str, &'static str)>, TimeLimit> {
-    Ok(go_root(go, folder, limit)?.map_or(GO_OFFLINE.to_vec(), |root| root.env()))
+) -> std::result::Result<std::result::Result<GoEnv, MissingGo>, TimeLimit> {
+    Ok(match go_root(go, folder, limit)? {
+        None => Ok(go_env("local", false)),
+        Some(root) => match &root.toolchain {
+            Ok(_) => Ok(root.env()),
+            Err(missing) => Err(missing.clone()),
+        },
+    })
 }
 
 /// What the test-gaps step measures of the changed Go lines: go test runs the changed packages' own
@@ -443,7 +632,7 @@ fn go_coverage(head: &Path, changed: &Changed, limit: &Limit, seconds: f64) -> P
     };
     let go_run = |root: &GoRoot, args: &[&str]| {
         let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
-        limit.run(&go, &args, &root.folder, &root.env())
+        limit.run(&go, &args, &root.folder, &pairs(&root.env()))
     };
     let folders: Vec<(String, PathBuf)> = changed
         .iter()
@@ -472,6 +661,13 @@ fn go_coverage(head: &Path, changed: &Changed, limit: &Limit, seconds: f64) -> P
             }
         }
         for (root, members) in &roots {
+            if let Err(missing) = &root.toolchain {
+                let subject = match relative(&root.folder, head).as_str() {
+                    "." => "The Go code at the repository's root".to_string(),
+                    folder => format!("The Go code in {folder}"),
+                };
+                return Ok(Some(missed(&tools, missing.needs(&subject))));
+            }
             let pattern = |folder: &PathBuf| {
                 if *folder == root.folder {
                     ".".to_string()
@@ -545,7 +741,7 @@ fn go_coverage(head: &Path, changed: &Changed, limit: &Limit, seconds: f64) -> P
                 vec!["test".into(), "-json".into(), "-count=1".into(), coverpkg];
             args.push(format!("-coverprofile={}", profile_path.display()));
             args.extend(tested.iter().cloned());
-            let (code, out, err) = limit.run(&go, &args, &root.folder, &root.env())?;
+            let (code, out, err) = limit.run(&go, &args, &root.folder, &pairs(&root.env()))?;
             let profile = fsx::read_text(&profile_path).unwrap_or_default();
             let events = json_lines(&out);
             if events.is_empty() && code != 0 {
@@ -1205,15 +1401,21 @@ pub fn mutation_within(run: &Path, seconds: f64) -> Result<()> {
                 limit_text(seconds)
             );
             let go_env = match go_env_in(&go, &head.join(folder), &limit) {
-                Ok(env) => env,
+                Ok(Ok(env)) => env,
+                Ok(Err(missing)) => {
+                    problems.push(format!(
+                        "Whooper did not run gremlins in {place}. {}",
+                        missing.needs("Its Go code")
+                    ));
+                    continue;
+                }
                 Err(TimeLimit) => {
                     problems.push(late);
                     continue;
                 }
             };
-            let env: Vec<(&str, &str)> = go_env
-                .iter()
-                .copied()
+            let env: Vec<(&str, &str)> = pairs(&go_env)
+                .into_iter()
                 .chain(git_env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
                 .collect();
             let report = scratch.path().join(format!("{i}.json"));
@@ -1471,6 +1673,21 @@ mod tests {
             "routes/\\[id\\]/page.tsx"
         );
         assert_eq!(normalize("a/./b/../c"), "a/c");
+    }
+
+    #[test]
+    fn go_versions_sort_as_go_sorts_them_and_go_mod_lines_give_them() {
+        let key = |v| go_version_key(v).unwrap();
+        assert!(key("1.26") < key("1.26beta1"));
+        assert!(key("1.26beta1") < key("1.26rc1"));
+        assert!(key("1.26rc1") < key("1.26.0"));
+        assert!(key("1.26.2") < key("1.26.10"));
+        assert!(key("1.26.10") < key("1.27.2"));
+        assert_eq!(go_version_key("1.26.x"), None);
+        let text = "module m\n\ngo 1.26.10 // the floor\n\ntoolchain go1.27.2\n";
+        assert_eq!(go_line(text, "go").as_deref(), Some("1.26.10"));
+        assert_eq!(go_line(text, "toolchain").as_deref(), Some("1.27.2"));
+        assert_eq!(go_line("module m\ntoolchain default\n", "toolchain"), None);
     }
 
     #[test]

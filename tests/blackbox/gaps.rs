@@ -1,7 +1,7 @@
 //! Black-box tests of whooper step test-gaps and whooper step mutation on a throwaway origin's PR: Go
-//! coverage with a failing, crashing, or unbuildable test, without go, and at the time limit; Vitest
-//! with the Vitest page/ installs, Jest as a fake, and packages Whooper cannot measure; and gremlins as
-//! a fake.
+//! coverage with a failing, crashing, or unbuildable test, without go, at the time limit, and with the Go
+//! a module names, found or missing, through a fake go; Vitest with the Vitest page/ installs, Jest as a
+//! fake, and packages Whooper cannot measure; and gremlins as a fake.
 
 use std::fs;
 use std::os::unix::fs::symlink;
@@ -251,6 +251,67 @@ fn the_go_tests_stop_at_the_steps_time_limit_and_leave_no_test_running() {
         json!({"measured": false, "reason": "The tests ran past Whooper's 15-second limit.", "lines": []})
     );
     assert_stopped(&pid);
+}
+
+/// GAPS' go.mod with a toolchain line that names Go 1.21.5.
+const GO_MOD_1_21_5: &str = "module example.com/gaps\n\ngo 1.21\n\ntoolchain go1.21.5\n";
+
+#[test]
+fn the_go_tests_run_with_the_go_the_module_names_when_go_has_it_without_a_download() {
+    let w = Whooper::new();
+    let calls = w.fake_go("1.99.1", &["go1.21.5"]);
+    let run = w.run_dir(
+        &over(GAPS, &[("go.mod", GO_MOD_1_21_5)]),
+        &over(&gaps_pr(), &[("go.mod", GO_MOD_1_21_5)]),
+    );
+    let gaps = gaps(&w, &run, None, &[]).unwrap();
+    assert_eq!(
+        pick(&gaps, &["measured", "reason", "tool", "lines"]),
+        json!({"measured": true, "reason": null,
+               "tool": GO_TOOL.replace("GOTOOLCHAIN=local", "GOTOOLCHAIN=go1.21.5"),
+               "lines": [{"path": "calc/calc.go", "line": 7, "status": "not_run"}]})
+    );
+    let calls = fs::read_to_string(calls).unwrap();
+    assert!(calls.contains("go1.21.5 env GOVERSION\n"), "{calls}");
+    assert!(
+        calls.contains("go1.21.5 test -json -count=1 -coverpkg=./app,./calc -coverprofile="),
+        "{calls}"
+    );
+    assert!(!calls.contains("local test"), "{calls}");
+}
+
+#[test]
+fn nothing_is_measured_when_go_lacks_the_go_the_repository_names_and_the_reason_says_how_to_get_it()
+{
+    let w = Whooper::new();
+    let calls = w.fake_go("1.99.1", &[]);
+    let mut base = GAPS.to_vec();
+    base.push((".go-version", "1.21.5\n"));
+    let mut head = gaps_pr();
+    head.push((".go-version", "1.21.5\n"));
+    let run = w.run_dir(&base, &head);
+    assert_eq!(
+        gaps(&w, &run, None, &[]).unwrap(),
+        json!({"measured": false,
+               "reason": "The Go code at the repository's root needs Go 1.21.5, as the repository's .go-version says, and this Mac has Go 1.99.1 but not Go 1.21.5, which Whooper does not download; `GOTOOLCHAIN=go1.21.5 go version` downloads it once.",
+               "tool": "go test", "lines": [],
+               "summary": {"changed_lines": 0, "run": 0, "not_run": 0}, "limits": [OTHER_LANGUAGE]})
+    );
+    let calls = fs::read_to_string(calls).unwrap();
+    assert!(!calls.contains(" test "), "{calls}");
+}
+
+#[test]
+fn a_toolchain_line_that_names_the_local_go_runs_it_without_asking_go_for_another() {
+    let w = Whooper::new();
+    let calls = w.fake_go("1.21.5", &[]);
+    let run = w.run_dir(
+        &over(GAPS, &[("go.mod", GO_MOD_1_21_5)]),
+        &over(&gaps_pr(), &[("go.mod", GO_MOD_1_21_5)]),
+    );
+    assert_eq!(gaps(&w, &run, None, &[]).unwrap()["tool"], GO_TOOL);
+    let calls = fs::read_to_string(calls).unwrap();
+    assert!(!calls.contains("env GOVERSION\n"), "{calls}");
 }
 
 #[test]
@@ -761,6 +822,50 @@ fn mutation_keeps_lines_the_diff_adds_one_change_a_line_and_7_lines_a_file_survi
     let rest = &lines[2..];
     assert_eq!(rest[..3], ["unleash", "--diff", merge_base.as_str()]);
     assert_eq!(rest[5..], ["--workers", "2", "--timeout-coefficient", "10"]);
+}
+
+#[test]
+fn gremlins_runs_with_the_go_the_module_names_or_says_why_it_did_not_run() {
+    let mod_file = "module example.com/mut\n\ngo 1.21\n\ntoolchain go1.21.5\n";
+    for cached in [&["go1.21.5"][..], &[]] {
+        let w = Whooper::new();
+        w.fake_go("1.99.1", cached);
+        let run = w.run_dir(
+            &over(MUT, &[("go.mod", mod_file)]),
+            &over(&mut_pr(), &[("go.mod", mod_file)]),
+        );
+        // The test-gaps step would need the toolchain too, so the file stands for what it measured.
+        fs::write(
+            run.join("test_gaps.json"),
+            json!({"measured": true, "reason": null, "tool": "go test", "lines": [],
+                   "summary": {"changed_lines": 4, "run": 4, "not_run": 0}, "limits": []})
+            .to_string(),
+        )
+        .unwrap();
+        let seen = w.root().join("gremlins-toolchain");
+        let env = gremlins_env(
+            &w,
+            Some(&format!("echo \"$GOTOOLCHAIN\" > '{}'", seen.display())),
+        );
+        let gaps = mutation(&w, &run, None, &env);
+        if cached.is_empty() {
+            assert!(!seen.exists());
+            assert_eq!(
+                gaps["limits"].as_array().unwrap().last().unwrap(),
+                "Whooper did not run gremlins in calc. Its Go code needs Go 1.21.5, as its go.mod's toolchain line says, and this Mac has Go 1.99.1 but not Go 1.21.5, which Whooper does not download; `GOTOOLCHAIN=go1.21.5 go version` downloads it once."
+            );
+        } else {
+            assert_eq!(fs::read_to_string(&seen).unwrap(), "go1.21.5\n");
+            assert!(
+                gaps["tool"]
+                    .as_str()
+                    .unwrap()
+                    .contains("(cd calc && GOPROXY=off GOTOOLCHAIN=go1.21.5 gremlins unleash"),
+                "{}",
+                gaps["tool"]
+            );
+        }
+    }
 }
 
 #[test]
