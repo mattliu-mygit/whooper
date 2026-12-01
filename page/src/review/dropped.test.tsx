@@ -142,6 +142,30 @@ describe("a candidate comment the review left out", () => {
     expect(submitBar()).toHaveTextContent("1 included · 0 left out · 2 left out by Whooper");
   }, 30_000);
 
+  it("counts as no draft comment at its place until the user includes or leaves it out, so the place still offers its suggested comment and Comment here", async () => {
+    const { retryOverview } = await import("../fixtures");
+    const overview = retryOverview();
+    overview.places[1].suggested_comment = { body: "**question:** Why five attempts?", line: 2 };
+    const host = openReview(RUN, { findings: findings(), overview });
+    await walkthrough();
+    press("j");
+    expect(await within(panel()).findByRole("region", { name: "Draft comment on client.rs:2" }, SLOW)).toHaveTextContent("left out by Whooper");
+    expect(await within(panel()).findByRole("region", { name: "Suggested comment on client.rs:2" }, SLOW)).toBeInTheDocument();
+    expect(within(panel()).getByRole("button", { name: "Comment here" })).toBeInTheDocument();
+
+    host.changeFromElsewhere(RUN, "include", "d1");
+    await waitFor(() => expect(within(panel()).queryByRole("region", { name: /^Suggested comment on/ })).toBeNull(), SLOW);
+    expect(within(panel()).queryByRole("button", { name: "Comment here" })).toBeNull();
+    // Left out by the user, it is the user's draft, and still counts.
+    host.changeFromElsewhere(RUN, "leave-out", "d1");
+    await waitFor(
+      () => expect(within(panel()).getByRole("region", { name: "Draft comment on client.rs:2" }).querySelector(".w-thread-meta")?.textContent).toMatch(/· left out$/),
+      SLOW,
+    );
+    expect(within(panel()).queryByRole("region", { name: /^Suggested comment on/ })).toBeNull();
+    expect(within(panel()).queryByRole("button", { name: "Comment here" })).toBeNull();
+  }, 30_000);
+
   it("is found with ⌘F by its reason, under its line in the layer and among the other draft comments", async () => {
     renderReview();
     await walkthrough();

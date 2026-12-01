@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, For, onSettled, Show, snapshot,
 import { Button, CheckIcon, ChevronsLeftIcon, ChevronsRightIcon, CloseIcon, Diff, excerptFile, IconButton, Markdown, parsePatchFiles, type DiffLineAnnotation, type DiffMark, type FileDiffMetadata, type LineRange } from "@prompting-time/ui";
 import type { JSX } from "@solidjs/web";
 import type { LineRange as CodeRange, Finding, Overview, Review } from "../protocol";
-import { draftFindings, type PageStore } from "../store";
+import { draftFindings, leftOutByWhooper, type PageStore } from "../store";
 import { DraftThread } from "../DraftThread";
 import { createCodeRegions } from "../CodeRegions";
 import { createMoreLines, MoreLinesBar } from "../MoreLines";
@@ -152,7 +152,8 @@ function PlaceCode(props: { store: PageStore; id: string; entry: PlaceEntry; fil
 }
 
 /**
- * "Comment here" on a place with no draft comment: an editor for a draft comment on the place's last
+ * "Comment here" on a place with no draft comment, an untouched candidate the review left out counting
+ * as none: an editor for a draft comment on the place's last
  * line, which ⌘↵ saves through `whooper draft add` and Esc or Cancel drops. What the user typed
  * stays through re-reads until then. A submitted or replaced review has no button.
  */
@@ -557,10 +558,15 @@ export function Walkthrough(props: Props) {
    * IDs, so a re-read that changes a comment keeps its card and any edit in it. */
   const placeDrafts = createMemo(() => new Map(places().map((entry): [string, string[]] => [entry.place.id, findings().filter((finding) => atPlace(finding, entry.place)).map((finding) => finding.id)])));
   const draftsAt = (id: string) => placeDrafts().get(id) ?? [];
+  /** The candidates the review left out that the user hasn't included or left out since. Each shows at
+   * its place, but counts as no draft comment there until the user includes or leaves it out. */
+  const untouched = createMemo(() => new Set(leftOutByWhooper(review())));
+  /** How many draft comments sit on a place's lines, leaving out the untouched candidates. */
+  const draftCount = (id: string) => draftsAt(id).filter((finding) => !untouched().has(finding)).length;
   /** Whether Places to look offers place's suggested comment: it has one, no draft comment sits on its
    * lines, the user didn't dismiss it, and the review takes changes. */
   const suggests = (place: Place) =>
-    place.suggested_comment !== undefined && draftsAt(place.id).length === 0 && !review().drafts.dismissed?.includes(place.id) && !props.store.locked();
+    place.suggested_comment !== undefined && draftCount(place.id) === 0 && !review().drafts.dismissed?.includes(place.id) && !props.store.locked();
   /** The draft comments at no place to look, which show after Places to look. */
   const otherDrafts = createSameMemo(() => findings().filter((finding) => !places().some((entry) => atPlace(finding, entry.place))).map((finding) => finding.id));
   const selectedIndex = () => Math.min(Math.max(current(), 0), places().length - 1);
@@ -925,7 +931,7 @@ export function Walkthrough(props: Props) {
                             <span>{entry.place.title}</span>
                             <span class="walk-count">
                               {rangeText(entry.place)}
-                              {draftsAt(entry.place.id).length > 0 ? ` · ${plural(draftsAt(entry.place.id).length, "draft comment")}` : ""}
+                              {draftCount(entry.place.id) > 0 ? ` · ${plural(draftCount(entry.place.id), "draft comment")}` : ""}
                             </span>
                           </span>
                         </button>
@@ -966,7 +972,7 @@ export function Walkthrough(props: Props) {
                               store={props.store}
                               place={place()}
                               side={sideOf(place())}
-                              hasDrafts={draftsAt(id).length > 0}
+                              hasDrafts={draftCount(id) > 0}
                               onSaved={() => document.getElementById(`place-panel-${runId}`)?.focus()}
                             />
                           </>
