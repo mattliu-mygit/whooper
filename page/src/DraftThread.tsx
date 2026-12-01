@@ -121,8 +121,12 @@ export function DraftThread(props: { store: PageStore; findingId: string }) {
     <Show when={finding()}>
       {(f) => {
         const own = () => f().kind === "comment";
-        // Who wrote it: Whooper, the user, or Whooper's agent in an Ask answer the user added.
-        const who = () => (addedComment(store.state.review!, props.findingId)?.origin === "ask" ? "From Ask" : "You");
+        // Who wrote it: Whooper, the user, or Whooper's agent in an Ask answer or a place's suggested
+        // comment the user added.
+        const who = () => {
+          const origin = addedComment(store.state.review!, props.findingId)?.origin;
+          return origin === "ask" ? "From Ask" : origin === "place" ? `Suggested by ${TITLE}` : "You";
+        };
         const meta = () => (own() ? `${who()} · draft comment` : `${TITLE}'s draft comment · ${kindLabel(f().kind)}`);
         return (
           <section

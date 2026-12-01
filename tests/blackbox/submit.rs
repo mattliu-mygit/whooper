@@ -1411,6 +1411,74 @@ fn an_answer_added_from_an_ask_posts_with_the_vetted_marker_even_edited_and_the_
     );
 }
 
+/// Writes overview.json in the run with place p1 on orders.go's lines 40–42, which suggests a
+/// comment, and place p2, which suggests none.
+fn write_overview_with_a_suggestion(s: &Submit) {
+    let place = |id: &str| {
+        json!({"id": id, "title": "Bad JSON returns 500", "does": "d", "risk": "r", "check": "c",
+            "evidence": {"kind": "read", "detail": "Read Create."},
+            "path": "services/orders/internal/api/orders.go", "start_line": 40, "end_line": 42})
+    };
+    let mut p1 = place("p1");
+    p1["suggested_comment"] = json!({"body": "**question:** Could this return 400?", "line": 41});
+    let overview = json!({"summary": "s", "verdict_reason": "v", "before_after": [], "places": [p1, place("p2")],
+        "layers": [], "flow": null, "checked": [], "not_checked": []});
+    fs::write(s.run.join("overview.json"), overview.to_string()).unwrap();
+}
+
+#[test]
+fn a_places_suggested_comment_added_as_a_draft_posts_with_the_vetted_marker_and_a_dismissal_is_kept()
+ {
+    let s = Submit::new();
+    s.leave_all_out();
+    write_overview_with_a_suggestion(&s);
+    let orders = "services/orders/internal/api/orders.go";
+    let text = "**question:** Could this return 400?";
+    let drafts = s.draft(&["add", orders, "RIGHT", "41", text, "--from-place", "p1"]);
+    assert_eq!(
+        drafts["comments"],
+        json!([{"id": "you-1", "path": orders, "line": 41, "side": "RIGHT", "text": text, "origin": "place", "place": "p1"}])
+    );
+    s.draft(&["dismiss", "p1"]);
+    let drafts = s.draft(&["dismiss", "p1"]);
+    assert_eq!(drafts["dismissed"], json!(["p1"]));
+    for (change, why) in [
+        (
+            &["add", orders, "RIGHT", "40", "x", "--from-place", "p2"][..],
+            "no place p2 with a suggested comment",
+        ),
+        (
+            &["add", orders, "RIGHT", "40", "x", "--from-place", "p9"],
+            "no place p9 with a suggested comment",
+        ),
+        (&["dismiss", "p2"], "no place p2 with a suggested comment"),
+        (
+            &[
+                "add",
+                orders,
+                "RIGHT",
+                "40",
+                "x",
+                "--from-place",
+                "p1",
+                "--from-ask",
+                "1",
+            ],
+            "usage",
+        ),
+        (&["dismiss"], "usage"),
+    ] {
+        let mut args = vec!["draft", RUN_ID];
+        args.extend(change);
+        let out = s.w.run(&args);
+        assert_eq!(code(&out), Some(1), "{change:?}");
+        assert!(err(&out).contains(why), "{change:?}: {}", err(&out));
+    }
+    let result = s.submit(&[]);
+    assert_eq!(code(&result), Some(0), "{}", err(&result));
+    assert_eq!(bodies(&s.posted()[0]), [format!("{VETTED}{text}")]);
+}
+
 #[test]
 fn a_comment_saved_before_comments_had_an_origin_posts_as_the_users() {
     let s = Submit::new();

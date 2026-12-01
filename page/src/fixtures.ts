@@ -246,6 +246,7 @@ export function retryOverview(): Overview {
       {
         id: "p1",
         title: "The delay doubles without a cap",
+        context: "The upload client asks `RetryPolicy` how long to wait before it retries a failed upload.",
         does: "Waits twice as long before each retry of an upload.",
         risk: "After 20 attempts the delay is hours.",
         check: "Does `delay` stop growing before the upload's timeout?",

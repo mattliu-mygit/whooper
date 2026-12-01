@@ -154,7 +154,7 @@ export function draftFindings(review: Review): Finding[] {
       line: c.line,
       side: c.side,
       in_diff: true,
-      title: c.origin === "ask" ? "From Ask" : "Your comment",
+      title: c.origin === "ask" ? "From Ask" : c.origin === "place" ? "Suggested comment" : "Your comment",
       draft: c.text,
       kind: "comment",
     }),
@@ -843,6 +843,8 @@ export function createPageStore(link: HostLink) {
       if (change.op === "add") args.push(change.path, change.side, String(change.line));
       if ("text" in change) args.push(change.text);
       if (change.op === "add" && change.fromAsk !== undefined) args.push("--from-ask", String(change.fromAsk));
+      if (change.op === "add" && change.fromPlace !== undefined) args.push("--from-place", change.fromPlace);
+      if (change.op === "dismiss") args.push(change.place);
       const drafts = (await call("draft", args)) as Drafts;
       setDrafts(id, drafts);
       return drafts;
@@ -994,7 +996,7 @@ export function createPageStore(link: HostLink) {
       const id = runId();
       const comment = state.review ? addedComment(state.review, finding) : undefined;
       const drafts = (await call("draft", [id, "remove", finding])) as Drafts;
-      const what = comment?.origin === "ask" ? "The Ask answer" : "Your draft comment";
+      const what = comment?.origin === "ask" ? "The Ask answer" : comment?.origin === "place" ? "The suggested comment" : "Your draft comment";
       const said = `Discarded. ${what}${comment ? ` on ${comment.path.split("/").pop()}:${comment.line}` : ""} is out of the review.`;
       setState((s) => {
         if (s.review?.run_id !== id) return;

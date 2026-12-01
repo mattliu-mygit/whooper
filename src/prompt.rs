@@ -590,9 +590,10 @@ notes = "notes.md"
         }
     }
 
-    /// A place shows what the PR does there, what could go wrong, and what to check, so the review
-    /// prompt asks for each field the schema has for a place but the reason older runs wrote, and the
-    /// summary places the PR in its stack.
+    /// A place says what that part of the system is, what the PR changes there, what could go wrong,
+    /// and what to check, and may suggest a comment, so the review prompt asks for each field the
+    /// schema has for a place but the reason older runs wrote, and the summary places the PR in its
+    /// stack.
     #[test]
     fn the_review_prompt_asks_for_each_field_of_a_place() {
         let dir = tempfile::tempdir().unwrap();
@@ -605,9 +606,20 @@ notes = "notes.md"
         let fields = schema["properties"]["places"]["items"]["properties"]
             .as_object()
             .unwrap();
-        for key in ["does", "risk", "check"] {
+        for key in ["context", "does", "risk", "check", "suggested_comment"] {
             assert!(fields.contains_key(key), "{key}");
         }
+        for key in fields["suggested_comment"]["properties"]
+            .as_object()
+            .unwrap()
+            .keys()
+        {
+            assert!(
+                text.contains(&format!("`{key}`")),
+                "suggested_comment.{key}"
+            );
+        }
+        assert!(text.contains("about 60 to 110 words"));
         for key in fields.keys().filter(|key| *key != "reason") {
             if !["path", "start_line", "end_line"].contains(&key.as_str()) {
                 assert!(text.contains(&format!("`{key}`")), "{key}");

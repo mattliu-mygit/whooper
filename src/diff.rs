@@ -417,8 +417,38 @@ fn check_place(
     Ok(Some(trim_reason((start, end), None, &reached, &[shown])))
 }
 
+/// Checks a place's suggested comment against its schema and the place's lines, start to end, as
+/// Whooper keeps them: Err with why Whooper leaves the suggestion out, which keeps the place.
+fn check_suggestion(
+    suggestion: &Value,
+    schema: &Value,
+    at: &str,
+    (start, end): (i64, i64),
+) -> Result<(), String> {
+    crate::schema::check(suggestion, schema, at)?;
+    if suggestion["body"]
+        .as_str()
+        .is_some_and(|body| body.trim().is_empty())
+    {
+        return Err(format!("{at}.body is blank"));
+    }
+    if let Some(line) = suggestion["line"].as_i64()
+        && !(start..=end).contains(&line)
+    {
+        let place = if start == end {
+            format!("line {start}")
+        } else {
+            format!("lines {}", lines(&(start, end)))
+        };
+        return Err(format!("its line {line} is outside the place's {place}"));
+    }
+    Ok(())
+}
+
 /// The places of an overview Whooper keeps, at most `most` of them, each trimmed to the first change
-/// its lines reach (check_place), with each it left out or trimmed added to problems.
+/// its lines reach (check_place), with each it left out or trimmed added to problems. A kept place's
+/// suggested comment is checked after the trim, against the lines it keeps (check_suggestion), so a
+/// bad one costs only itself.
 fn check_places(
     places: Vec<Value>,
     schema: &Value,
@@ -430,6 +460,9 @@ fn check_places(
     for (i, mut place) in places.into_iter().enumerate() {
         let at = format!("places[{i}]");
         let title = place["title"].as_str().map(String::from);
+        let suggestion = place
+            .as_object_mut()
+            .and_then(|fields| fields.remove("suggested_comment"));
         let checked = if kept.len() == most {
             Err(format!(
                 "{most} places come before it, the most the walkthrough shows"
@@ -441,6 +474,20 @@ fn check_places(
             Ok(trimmed) => {
                 if let Some(reason) = trimmed {
                     problems.push(problem("trimmed", "place", &at, title.as_deref(), reason));
+                }
+                if let Some(suggestion) = suggestion {
+                    let at = format!("{at}.suggested_comment");
+                    let schema = &schema["properties"]["suggested_comment"];
+                    match check_suggestion(&suggestion, schema, &at, span_of(&place)) {
+                        Ok(()) => place["suggested_comment"] = suggestion,
+                        Err(reason) => problems.push(problem(
+                            "left out",
+                            "suggested comment",
+                            &at,
+                            title.as_deref(),
+                            reason,
+                        )),
+                    }
                 }
                 kept.push(place);
             }
@@ -547,7 +594,8 @@ fn check_layers(
 /// keeps the rest, so one bad place costs only that place: a before-and-after row, checked or
 /// not-checked line, or flow that does not fit its schema; a place that does not, that lacks does,
 /// risk, and check or an older run's reason, that comes after the fifth, or whose lines are outside
-/// the diff's changes; a layer that does not fit without its ranges; a layer range that does not fit,
+/// the diff's changes; a place's suggested comment that does not fit, is blank, or names a line
+/// outside the place's; a layer that does not fit without its ranges; a layer range that does not fit,
 /// names a file an earlier layer holds, or is outside the diff's changes; a layer left with no range.
 /// Lines that reach past their change are trimmed to it: a place keeps those in the first change they
 /// reach, and a layer range splits into one range per change. A file the patch shows lines of that no
@@ -864,11 +912,13 @@ mod tests {
             "before_after": [{"label": "API callers", "before": "GET /v1/runs returns at most 100 runs.",
                               "after": "It returns up to 500 runs and a next_cursor."}],
             "places": [{"id": "p1", "title": "Runs with equal timestamps",
+                        "context": "GET /v1/runs lists a project's runs for the export button.",
                         "does": "Pages an export of runs by a cursor.",
                         "risk": "Two runs made in the same millisecond: the second page skips one.",
                         "check": "Does Page's ORDER BY match the cursor's fields?",
                         "evidence": {"kind": "ran", "detail": "TestPage at head and base"},
-                        "path": "api/runs.go", "start_line": 41, "end_line": 47}],
+                        "path": "api/runs.go", "start_line": 41, "end_line": 47,
+                        "suggested_comment": {"body": "**question:** Could two runs share a created_at here?", "line": 44}}],
             "layers": [
                 {"id": "l1", "title": "The cursor", "intent": "A cursor type, and List and Page take it.", "read_hint": "read",
                  "ranges": [{"path": "api/cursor.go", "start_line": 1, "end_line": 3},
@@ -900,12 +950,29 @@ mod tests {
         assert!(kept(overview()));
         // The caps on a place's words only catch runaway text, and count characters, not bytes.
         let mut at_caps = overview();
-        at_caps["places"][0]["title"] = json!("é".repeat(120));
-        for key in ["does", "risk", "check", "reason"] {
-            at_caps["places"][0][key] = json!("é".repeat(500));
+        at_caps["places"][0]["title"] = json!("é".repeat(200));
+        for key in ["context", "does", "risk", "check"] {
+            at_caps["places"][0][key] = json!("é".repeat(1000));
         }
+        at_caps["places"][0]["reason"] = json!("é".repeat(500));
         at_caps["places"][0]["evidence"]["detail"] = json!("é".repeat(500));
+        at_caps["places"][0]["suggested_comment"]["body"] = json!("é".repeat(3000));
         assert!(kept(at_caps));
+        // A place needs no context or suggested comment, and a suggestion without a line goes on the
+        // place's last line.
+        let mut bare = overview();
+        let place = bare["places"][0].as_object_mut().unwrap();
+        place.remove("context");
+        place["suggested_comment"]
+            .as_object_mut()
+            .unwrap()
+            .remove("line");
+        assert!(kept(bare.clone()));
+        bare["places"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("suggested_comment");
+        assert!(kept(bare));
         // A run from before does, risk, and check wrote one reason for each place.
         let mut older = overview();
         let place = older["places"][0].as_object_mut().unwrap();
@@ -1028,10 +1095,14 @@ mod tests {
             ),
             // A place across two hunks keeps the lines of the first; one outside every hunk goes.
             (
-                |o| o["places"][0]["start_line"] = json!(15),
+                |o| {
+                    o["places"][0]["start_line"] = json!(15);
+                    o["places"][0]["suggested_comment"] = json!({"body": "Why?"});
+                },
                 |o| {
                     o["places"][0]["start_line"] = json!(15);
                     o["places"][0]["end_line"] = json!(17);
+                    o["places"][0]["suggested_comment"] = json!({"body": "Why?"});
                 },
                 vec![problem("trimmed", "place", "places[0]", place,
                     "its lines 15–47 span 2 changes in the diff (10–17 and 41–47), so the walkthrough shows 15–17".into())],
@@ -1056,14 +1127,57 @@ mod tests {
                 vec![left_out("place", "places[5]", place, "5 places come before it, the most the walkthrough shows")],
             ),
             (
-                |o| o["places"][0]["title"] = json!("a".repeat(121)),
+                |o| o["places"][0]["title"] = json!("a".repeat(201)),
                 |o| o["places"] = json!([]),
-                vec![left_out("place", "places[0]", Some(&"a".repeat(121)), "places[0].title is longer than 120 characters")],
+                vec![left_out("place", "places[0]", Some(&"a".repeat(201)), "places[0].title is longer than 200 characters")],
             ),
             (
-                |o| o["places"][0]["risk"] = json!("a".repeat(501)),
+                |o| o["places"][0]["risk"] = json!("a".repeat(1001)),
                 |o| o["places"] = json!([]),
-                vec![left_out("place", "places[0]", place, "places[0].risk is longer than 500 characters")],
+                vec![left_out("place", "places[0]", place, "places[0].risk is longer than 1000 characters")],
+            ),
+            // A bad suggested comment is left out and its place kept.
+            (
+                |o| o["places"][0]["suggested_comment"]["line"] = json!(48),
+                |o| {
+                    o["places"][0].as_object_mut().unwrap().remove("suggested_comment");
+                },
+                vec![left_out("suggested comment", "places[0].suggested_comment", place,
+                    "its line 48 is outside the place's lines 41–47")],
+            ),
+            (
+                |o| o["places"][0]["suggested_comment"]["body"] = json!(" \n "),
+                |o| {
+                    o["places"][0].as_object_mut().unwrap().remove("suggested_comment");
+                },
+                vec![left_out("suggested comment", "places[0].suggested_comment", place,
+                    "places[0].suggested_comment.body is blank")],
+            ),
+            (
+                |o| o["places"][0]["suggested_comment"] = json!({"text": "Why?"}),
+                |o| {
+                    o["places"][0].as_object_mut().unwrap().remove("suggested_comment");
+                },
+                vec![left_out("suggested comment", "places[0].suggested_comment", place,
+                    "places[0].suggested_comment lacks body")],
+            ),
+            // The suggestion is checked against the lines the trim keeps.
+            (
+                |o| {
+                    o["places"][0]["start_line"] = json!(15);
+                    o["places"][0]["suggested_comment"]["line"] = json!(44);
+                },
+                |o| {
+                    o["places"][0]["start_line"] = json!(15);
+                    o["places"][0]["end_line"] = json!(17);
+                    o["places"][0].as_object_mut().unwrap().remove("suggested_comment");
+                },
+                vec![
+                    problem("trimmed", "place", "places[0]", place,
+                        "its lines 15–47 span 2 changes in the diff (10–17 and 41–47), so the walkthrough shows 15–17".into()),
+                    left_out("suggested comment", "places[0].suggested_comment", place,
+                        "its line 44 is outside the place's lines 15–17"),
+                ],
             ),
             (
                 |o| {
@@ -1311,6 +1425,10 @@ mod tests {
         fs::remove_file(&file).unwrap();
         let mut across = overview();
         across["places"][0]["start_line"] = json!(15);
+        across["places"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("suggested_comment");
         let aside = run.path().join("overview.invalid.json");
         fs::write(
             &aside,

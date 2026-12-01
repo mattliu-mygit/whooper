@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show, snapshot, untrack } from "solid-js";
-import { Button, CheckIcon, ChevronsLeftIcon, ChevronsRightIcon, CloseIcon, Diff, IconButton, parsePatchFiles, type DiffLineAnnotation, type DiffMark, type FileDiffMetadata, type LineRange } from "@prompting-time/ui";
+import { Button, CheckIcon, ChevronsLeftIcon, ChevronsRightIcon, CloseIcon, Diff, IconButton, Markdown, parsePatchFiles, type DiffLineAnnotation, type DiffMark, type FileDiffMetadata, type LineRange } from "@prompting-time/ui";
 import type { JSX } from "@solidjs/web";
 import type { LineRange as CodeRange, Finding, Overview, Review } from "../protocol";
 import { draftFindings, type PageStore } from "../store";
@@ -202,6 +202,65 @@ function CommentHere(props: { store: PageStore; place: Place; side: Finding["sid
         <FeedbackLine feedback={feedback} held={false} />
       </div>
     </Show>
+  );
+}
+
+/**
+ * A place's suggested comment, under its code in Places to look: what the review's agent would send
+ * the author about these lines. Add as draft adds it on its line with `whooper draft add
+ * --from-place`, where it shows as a draft comment card with Leave out, Edit, and Discard and posts
+ * marked "AI comment (vetted)"; Dismiss hides it for this review with `whooper draft dismiss`. The
+ * walkthrough shows it only while the place has no draft comment, the user hasn't dismissed it, and
+ * the review takes changes. Once either button saves, the Submit and decision bars say what it did.
+ */
+function SuggestedComment(props: { store: PageStore; place: Place; side: Finding["side"]; onAdded(id: string): void }) {
+  const feedback = createFeedback();
+  const suggestion = () => props.place.suggested_comment!;
+  const line = () => suggestion().line ?? props.place.end_line;
+  const at = () => `${props.place.path.split("/").at(-1)}:${line()}`;
+  async function change(add: boolean) {
+    if (feedback.busy()) return;
+    const place = untrack(() => props.place);
+    const where = untrack(at);
+    const runId = props.store.state.review!.run_id;
+    let said: string | null = null;
+    let id: string | undefined;
+    await feedback.run(add ? "Adding the draft comment…" : "Dismissing the suggestion…", async () => {
+      if (add) {
+        const drafts = await props.store.changeDraft({
+          op: "add",
+          path: place.path,
+          side: untrack(() => props.side),
+          line: untrack(line),
+          text: place.suggested_comment!.body,
+          fromPlace: place.id,
+        });
+        id = drafts.comments?.at(-1)?.id;
+        said = `Added the suggested comment on ${where} as a draft. It goes out only when you submit the review.`;
+      } else {
+        await props.store.changeDraft({ op: "dismiss", place: place.id });
+        said = `Dismissed the suggested comment on ${where}.`;
+      }
+      return {};
+    });
+    if (!said) return;
+    props.store.sayDrafts(runId, said);
+    if (id) props.onAdded(id);
+  }
+  return (
+    <section class="w-thread place-suggestion" aria-label={`Suggested comment on ${at()}`}>
+      <div class="w-thread-head">
+        <p class="w-thread-meta">Suggested comment · {at()}</p>
+        <div class="w-thread-buttons">
+          <Button variant="primary" disabled={feedback.pending()} onClick={() => void change(true)}>Add as draft</Button>
+          <Button disabled={feedback.pending()} onClick={() => void change(false)}>Dismiss</Button>
+        </div>
+      </div>
+      <div class="w-thread-body">
+        <Markdown content={suggestion().body} />
+      </div>
+      <FeedbackLine feedback={feedback} held={false} />
+    </section>
   );
 }
 
@@ -460,6 +519,10 @@ export function Walkthrough(props: Props) {
    * IDs, so a re-read that changes a comment keeps its card and any edit in it. */
   const placeDrafts = createMemo(() => new Map(places().map((entry): [string, string[]] => [entry.place.id, findings().filter((finding) => atPlace(finding, entry.place)).map((finding) => finding.id)])));
   const draftsAt = (id: string) => placeDrafts().get(id) ?? [];
+  /** Whether Places to look offers place's suggested comment: it has one, no draft comment sits on its
+   * lines, the user didn't dismiss it, and the review takes changes. */
+  const suggests = (place: Place) =>
+    place.suggested_comment !== undefined && draftsAt(place.id).length === 0 && !review().drafts.dismissed?.includes(place.id) && !props.store.locked();
   /** The draft comments at no place to look, which show after Places to look. */
   const otherDrafts = createSameMemo(() => findings().filter((finding) => !places().some((entry) => atPlace(finding, entry.place))).map((finding) => finding.id));
   const selectedIndex = () => Math.min(Math.max(current(), 0), places().length - 1);
@@ -486,6 +549,7 @@ export function Walkthrough(props: Props) {
           `${EVIDENCE[place.evidence.kind]} · ${plain(place.evidence.detail)}`,
           ...excerptLines(codeFile(place), [{ start: place.start_line, end: place.end_line }]),
           ...drafts(draftsAt(place.id)),
+          ...(suggests(place) ? [plain(place.suggested_comment!.body)] : []),
         ],
         reveal: () => select(index),
       }];
@@ -764,6 +828,14 @@ export function Walkthrough(props: Props) {
                               onOpenInDiff={() => props.onOpenInDiff({ path: place().path, start: place().start_line, end: place().end_line })}
                             />
                             <For each={draftsAt(id)}>{(finding) => <DraftThread store={props.store} findingId={finding} />}</For>
+                            <Show when={suggests(place())}>
+                              <SuggestedComment
+                                store={props.store}
+                                place={place()}
+                                side={sideOf(place())}
+                                onAdded={(draft) => requestAnimationFrame(() => document.getElementById(`place-panel-${runId}`)?.querySelector<HTMLElement>(`[data-draft-id="${draft}"]`)?.focus())}
+                              />
+                            </Show>
                             <CommentHere
                               store={props.store}
                               place={place()}
