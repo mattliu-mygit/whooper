@@ -1,0 +1,208 @@
+//! whooper ask-read: the reads an ask's agent may make beyond the review's record, each of which writes
+//! nothing on GitHub and nothing in the repo's clone but a fetched PR head. An ask's agent may run this
+//! and gh's PR read commands, and no other command (src/agent.rs).
+//!
+//! - `github <endpoint> [flags]` reads any GitHub REST endpoint with the user's gh login, always as a
+//!   GET, so it cannot post, edit, or delete.
+//! - `pr <owner/repo> <n>` fetches PR n's head into Whooper's clone of the repo and prints its commit.
+//! - `git <owner/repo> <subcommand> [args]` runs one of git's read commands in that clone.
+
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+
+use crate::config;
+use crate::fsx::{Exit, Result};
+use crate::proc;
+
+fn die(message: impl Into<String>) -> Exit {
+    Exit::new(1, format!("whooper-ask-read: {}", message.into()))
+}
+
+const USAGE: &str = "usage: whooper ask-read github <endpoint> [--jq <expr>] [--paginate] [--slurp] [--include] [-f <key>=<value>]..., whooper ask-read pr <owner/repo> <n>, or whooper ask-read git <owner/repo> <log|show|diff|grep|ls-tree|blame|merge-base|rev-parse> [args]";
+
+/// The git commands `git` runs, each of which only reads the repository.
+const GIT_READS: [&str; 8] = [
+    "log",
+    "show",
+    "diff",
+    "grep",
+    "ls-tree",
+    "blame",
+    "merge-base",
+    "rev-parse",
+];
+
+/// Options of those commands that write a file, run a program, or read a file outside the clone, which
+/// `git` refuses, each as the start of a long option. A denylist, as of git 2.50: an option a newer git
+/// adds that writes or runs something needs adding here.
+const GIT_REFUSED: [&str; 8] = [
+    "--output",
+    "--open-files-in-pager",
+    "--ext-diff",
+    "--textconv",
+    "--no-index",
+    "--orderfile",
+    "--contents",
+    "--ignore-revs-file",
+];
+
+/// gh api's options that `github` passes on, each of which only shapes the read or its output: those
+/// that take a value, then those that take none. -f and --raw-field add query parameters to a GET.
+const GH_VALUE_FLAGS: [&str; 4] = ["-q", "--jq", "-f", "--raw-field"];
+const GH_FLAGS: [&str; 4] = ["--paginate", "--slurp", "-i", "--include"];
+
+/// whooper ask-read <github|pr|git> ...: see the module's comment.
+pub fn ask_read(args: &[String]) -> Result<()> {
+    proc::catch_signals();
+    match args.split_first() {
+        Some((action, rest)) if action == "github" => github(rest),
+        Some((action, [repo, n])) if action == "pr" => pr(repo, n),
+        Some((action, [repo, sub, rest @ ..])) if action == "git" => git(repo, sub, rest),
+        _ => Err(die(USAGE)),
+    }
+}
+
+/// gh api --method GET <endpoint> with the options GH_VALUE_FLAGS and GH_FLAGS name; refuses any other
+/// option, a second endpoint, graphql, whose queries gh sends as a POST that could hold a mutation, and
+/// a full URL, which could send the login to another host.
+fn github(args: &[String]) -> Result<()> {
+    let mut endpoint = None;
+    let mut passed: Vec<&str> = vec![];
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        let name = arg.split_once('=').map_or(arg.as_str(), |(n, _)| n);
+        if GH_VALUE_FLAGS.contains(&arg.as_str()) {
+            let value = rest
+                .next()
+                .ok_or_else(|| die(format!("{arg} needs a value")))?;
+            passed.extend([arg.as_str(), value.as_str()]);
+        } else if arg.starts_with("--") && GH_VALUE_FLAGS.contains(&name)
+            || GH_FLAGS.contains(&arg.as_str())
+        {
+            passed.push(arg);
+        } else if arg.starts_with('-') {
+            return Err(die(format!(
+                "{arg} is not an option ask-read passes to gh api, which reads with GET only; it takes --jq, --paginate, --slurp, --include, and -f <key>=<value> for query parameters"
+            )));
+        } else if endpoint.replace(arg.as_str()).is_some() {
+            return Err(die(format!("one endpoint at a time: {USAGE}")));
+        }
+    }
+    let Some(endpoint) = endpoint else {
+        return Err(die(USAGE));
+    };
+    if endpoint.trim_matches('/') == "graphql" || endpoint.contains("://") {
+        return Err(die(format!(
+            "{endpoint} is not a REST path such as repos/<owner>/<repo>/pulls/<n>; ask-read reads only GitHub's REST API, with GET"
+        )));
+    }
+    let status = Command::new("gh")
+        .args(["api", "--method", "GET", endpoint])
+        .args(passed)
+        .stdin(Stdio::null())
+        .status()
+        .map_err(|e| die(format!("could not start gh: {e}")))?;
+    exit_like(status)
+}
+
+/// The clone of repo that reviews check out from, which must exist.
+fn clone_of(repo: &str) -> Result<PathBuf> {
+    let valid = repo.split_once('/').is_some_and(|(owner, name)| {
+        [owner, name].iter().all(|part| {
+            !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+        })
+    });
+    let clone = config::repo_clone(repo);
+    if !valid || !clone.join(".git").is_dir() {
+        return Err(die(format!(
+            "Whooper has no clone of {repo}: it keeps one only of each repo it reviews; read the PR with gh pr diff, or files with whooper ask-read github repos/{repo}/contents/<path>?ref=<commit>"
+        )));
+    }
+    Ok(clone)
+}
+
+fn git_in(clone: &std::path::Path) -> Command {
+    let mut command = Command::new("git");
+    command
+        .arg("-C")
+        .arg(clone)
+        .arg("--no-pager")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_EXTERNAL_DIFF")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(Stdio::null());
+    command
+}
+
+/// Fetches PR n's head into the clone as refs/whooper/ask/pr-<n>, under the clone's flock as a review
+/// fetches, and prints its commit. whooper clean deletes the ref, as it does every ref under
+/// refs/whooper/ that no running review owns; the commit stays readable until git's gc drops it.
+fn pr(repo: &str, n: &str) -> Result<()> {
+    if n.is_empty() || n.len() > 9 || !n.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(die(format!("{n} is not a PR number")));
+    }
+    let clone = clone_of(repo)?;
+    let target = format!("refs/whooper/ask/pr-{n}");
+    let _held = crate::lock::wait_exclusive(&clone.join(".git"))?;
+    let fetched = git_in(&clone)
+        .args(["fetch", "--quiet", "--no-write-fetch-head", "origin"])
+        .arg(format!("+refs/pull/{n}/head:{target}"))
+        .status()?;
+    proc::check()?;
+    if !fetched.success() {
+        return Err(die(format!(
+            "git fetch could not fetch {repo}#{n}'s head; see its error above"
+        )));
+    }
+    let head = git_in(&clone)
+        .args(["rev-parse", &target])
+        .stderr(Stdio::null())
+        .output()?;
+    let sha = String::from_utf8_lossy(&head.stdout).trim().to_string();
+    println!("{sha}");
+    Ok(())
+}
+
+/// git <sub> [args] in repo's clone, for sub one of GIT_READS, refusing GIT_REFUSED's options, -O, which
+/// reads a file or for grep runs a program, and for grep -f, which reads patterns from a file. It holds
+/// the clone's flock, as a review does from its fetch through its checkouts, since reading a file the
+/// blob-less clone lacks fetches it.
+fn git(repo: &str, sub: &str, args: &[String]) -> Result<()> {
+    if !GIT_READS.contains(&sub) {
+        return Err(die(format!(
+            "git {sub} is not one of the read commands ask-read runs: {}",
+            GIT_READS.join(", ")
+        )));
+    }
+    for arg in args {
+        let short = arg.strip_prefix('-').filter(|s| !s.starts_with('-'));
+        let refused = GIT_REFUSED.iter().any(|o| arg.starts_with(o))
+            || short
+                .is_some_and(|s| s.starts_with('O') || (sub == "grep" && s.contains(['f', 'O'])))
+            || (sub == "grep" && (arg == "--file" || arg.starts_with("--file=")));
+        if refused {
+            return Err(die(format!(
+                "git {sub} {arg} could write a file, run a program, or read outside the clone, so ask-read refuses it"
+            )));
+        }
+    }
+    let clone = clone_of(repo)?;
+    let _held = crate::lock::wait_exclusive(&clone.join(".git"))?;
+    let status = git_in(&clone).arg(sub).args(args).status()?;
+    exit_like(status)
+}
+
+/// Succeeds when status did, else fails with its exit code and no message, since the command printed
+/// its own error.
+fn exit_like(status: std::process::ExitStatus) -> Result<()> {
+    proc::check()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(Exit::new(proc::code(status), ""))
+    }
+}

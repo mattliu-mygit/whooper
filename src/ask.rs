@@ -58,7 +58,9 @@ const ASKING_AT_MOST: i64 = 24 * 60 * 60;
 /// prints the saved record instead of the answer. A review a live whooper review still runs gets no
 /// ask. A review stopped before it wrote run.json left failure.txt and recorded no agent, so
 /// without [jobs] ask the config's review agent answers about it. The new run may read the review's
-/// record and write nothing but its answer, has no GitHub login, and has every Slack write denied.
+/// record, read any PR with gh's PR read commands and whooper ask-read, which never write to GitHub,
+/// and read the web; it writes nothing but its answer and has every Slack write denied. The prompt
+/// ends with the PR's stack as GitHub has it when the ask starts.
 /// A run that passes [ask] timeout_minutes is stopped with everything it started, and its record
 /// says failed; its number is not used again.
 pub fn ask(args: &[String]) -> Result<()> {
@@ -307,7 +309,8 @@ pub fn ask(args: &[String]) -> Result<()> {
             partial.clone(),
         )
     });
-    let outcome = run_ask(&whooper, &agent, &run, &asks, n, &answer, &prefix);
+    let question = record["question"].as_str().unwrap_or_default().to_string();
+    let outcome = run_ask(&whooper, &agent, &run, &asks, n, &question, &answer);
     if let Some(streaming) = streaming {
         streaming.stop();
     }
@@ -358,21 +361,38 @@ pub fn ask(args: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// Runs ask n's agent on its prompt, asks/<n>.prompt.md, and returns its answer, trimmed, or why it
-/// gave none.
+/// Runs ask n's agent on its prompt, asks/<n>.prompt.md, with the PR's stack added before its question,
+/// and returns its answer, trimmed, or why it gave none.
 fn run_ask(
     whooper: &Whooper,
     agent: &str,
     run: &Path,
     asks: &Path,
     n: u64,
+    question: &str,
     answer: &Path,
-    prefix: &Path,
 ) -> Result<String> {
+    let prefix = &asks.join(n.to_string());
     let minutes = whooper.limits.ask;
+    // The stack goes in once the record says asking, and before the question, which ends the prompt
+    // (prompt::ask_facts). Reading it takes a GitHub read for each step of the stack: 21 s for a
+    // stack of 40 in example-org/widgets (2026-12-01). Each ask reads it again; should asks about
+    // long stacks feel slow, keep the read for the run's next asks.
+    let prompt = asks.join(format!("{n}.prompt.md"));
+    let text = fs::read_to_string(&prompt)?;
+    let last = format!("\n## The question\n\n{question}\n");
+    let at = text.strip_suffix(&last).map_or(text.len(), str::len);
+    let text = format!(
+        "{}{}{}",
+        &text[..at],
+        crate::prompt::ask_stack(run),
+        &text[at..]
+    );
+    fsx::write_file(&prompt, &text, false)?;
+    // The agent reads GitHub with the user's gh login, through only the commands that read
+    // (src/agent.rs).
     let env = vec![
-        ("GH_TOKEN".to_string(), "disabled".to_string()),
-        ("GIT_SSH_COMMAND".into(), "false".into()),
+        ("GIT_SSH_COMMAND".to_string(), "false".to_string()),
         ("GIT_TERMINAL_PROMPT".into(), "0".into()),
         ("WHOOPER_RUN".into(), run.display().to_string()),
     ];
@@ -380,7 +400,7 @@ fn run_ask(
         whooper,
         agent,
         &crate::agent::Job::Ask {
-            prompt: &asks.join(format!("{n}.prompt.md")),
+            prompt: &prompt,
             answer,
             prefix,
             run,

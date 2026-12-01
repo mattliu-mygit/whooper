@@ -7,7 +7,8 @@
 //!   findings.json itself.
 //! - A poll's prompt holds the ask channel's posts, so the run gets no tools: Slack text it reads cannot
 //!   make it do anything.
-//! - An ask may only read files, the review's record among them, and writes nothing but its answer.
+//! - An ask may read files, the review's record among them, any PR with gh's PR read commands and
+//!   whooper ask-read, and the web, and writes nothing but its answer.
 //! - A request's resolution may only run gh pr list, gh pr view, and gh search prs, which read GitHub
 //!   with the user's login, and writes nothing but its answer.
 //!
@@ -32,6 +33,9 @@ use crate::proc::{self, Ended};
 const CLAUDE_SLACK_WRITES: &str = "mcp__claude_ai_Slack__slack_add_reaction mcp__claude_ai_Slack__slack_create_canvas mcp__claude_ai_Slack__slack_update_canvas mcp__claude_ai_Slack__slack_schedule_message mcp__claude_ai_Slack__slack_send_message_draft";
 /// The gh commands a request's resolution may run, each of which only reads.
 const GH_READS: [&str; 3] = ["gh pr list", "gh pr view", "gh search prs"];
+/// The gh commands an ask may run, each of which only reads a PR; whooper ask-read makes its other
+/// reads (src/ask_read.rs).
+const GH_ASK_READS: [&str; 4] = ["gh pr view", "gh pr diff", "gh pr list", "gh pr checks"];
 /// Every tool of the two Slack servers Devin can load.
 const DEVIN_SLACK: [&str; 2] = ["mcp__slack-remote__*", "mcp__slack__*"];
 
@@ -232,10 +236,19 @@ pub fn run(
                 ..
             },
         ) => {
-            // The run starts in an empty folder, so no project's settings or CLAUDE.md files load, and its
-            // only tools read and search files or load skills; dontAsk denies any call that would wait for
-            // an approval.
+            // The run starts in an empty folder, with only the project settings of that folder, of which
+            // it has none, so no allow rule of the user's settings approves a command, and no CLAUDE.md,
+            // hook, or MCP server loads. The folder's .claude/skills links to the user's skills, which
+            // load as the folder's own. dontAsk denies any call that would wait for an approval, so the
+            // shell runs only the commands allowed by name, which read, and the file tools read only the
+            // folder, the run directory, and the skills. git is denied by name, since its read-only
+            // forms need no approval and could fetch into the clone without its lock: whooper ask-read
+            // runs git there.
             let folder = work.insert(tempfile::tempdir()?).path();
+            let skills = home().join(".claude/skills");
+            fs::create_dir(folder.join(".claude"))?;
+            std::os::unix::fs::symlink(&skills, folder.join(".claude/skills"))?;
+            let ask_read = format!("Bash({} ask-read *)", fsx::me()?.display());
             command = Command::new("claude");
             command
                 .current_dir(folder)
@@ -247,15 +260,19 @@ pub fn run(
                     &whooper.agent_required("claude", "review_model")?,
                 ])
                 .args([
+                    "--setting-sources",
+                    "project",
+                    "--strict-mcp-config",
                     "--tools",
-                    "Read,Grep,Glob,Skill",
-                    "--permission-mode",
-                    "dontAsk",
-                    "--add-dir",
+                    "Read,Grep,Glob,Skill,Bash,WebFetch,WebSearch",
+                    "--allowedTools",
                 ])
+                .args(GH_ASK_READS.map(|c| format!("Bash({c} *)")))
+                .args([ask_read.as_str(), "WebFetch", "WebSearch"])
+                .args(["--disallowedTools", "Bash(git *)", CLAUDE_SLACK_WRITES])
+                .args(["--permission-mode", "dontAsk", "--add-dir"])
                 .arg(run)
-                .arg(home().join(".claude/skills"))
-                .args(["--disallowedTools", CLAUDE_SLACK_WRITES])
+                .arg(&skills)
                 // Partial messages put the answer in the transcript as it is written, which whooper
                 // ask copies to asks/<n>.partial.md for the page.
                 .args([
@@ -391,12 +408,18 @@ pub fn run(
         }
         ("devin", Job::Ask { prompt, prefix, .. }) => {
             // None of the user's allow rules, any of which could approve a command or a write outside
-            // its folder, and the shell and every Slack tool denied.
+            // its folder; only gh's PR read commands, whooper ask-read, and web fetches allowed; and git,
+            // as for Claude, and every Slack tool denied. Anything else needs an approval nobody gives.
             let config = with_suffix(prefix, ".devin-config.json");
-            let deny: Vec<&str> = std::iter::once("exec").chain(DEVIN_SLACK).collect();
-            fsx::write_file(&config, &fsx::pretty(&devin_config(true, &deny)), false)?;
+            let deny: Vec<&str> = std::iter::once("Exec(git)").chain(DEVIN_SLACK).collect();
+            let mut settings = devin_config(true, &deny);
+            let mut allowed: Vec<String> = GH_ASK_READS.map(|c| format!("Exec({c})")).to_vec();
+            allowed.push(format!("Exec({} ask-read)", fsx::me()?.display()));
+            allowed.push("Fetch(https://*/*)".into());
+            settings["permissions"]["allow"] = json!(allowed);
+            fsx::write_file(&config, &fsx::pretty(&settings), false)?;
             let text = format!(
-                "{}\nThis run rejects shell commands: read files with your file-reading and search tools, and write your answer to answer.md in the working directory with your file-writing tool. Write no other file.\n",
+                "{}\nThis run allows only the commands above: read files with your file-reading and search tools, and write your answer to answer.md in the working directory with your file-writing tool. Write no other file.\n",
                 fs::read_to_string(prompt)?
             );
             let folder = work.insert(tempfile::tempdir()?).path();
