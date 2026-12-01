@@ -849,6 +849,7 @@ impl Review {
                 crate::stack::FILE
             );
         }
+        let stack_fetched = fetch_stack(&core, &run, pr.as_i64().unwrap_or_default())?;
 
         // The setup script gets the run's paths and changed files, may append KEY=value lines for the
         // run's environment to WHOOPER_SETUP_ENV, and prints what the run can use for the prompt. The list
@@ -943,13 +944,22 @@ impl Review {
             _ => String::new(),
         };
         let text = format!(
-            "{}\n## This run\n\n- Pull request: https://github.com/{repo}/pull/{pr}, base {base_ref}. Why it is {}'s work: {}{forced}\n- Head: {head_sha}, checked out in {}, the working directory.\n- Merge base: {merge_base}, checked out in {}.\n- Run directory: {}. Write log.md and overview.json there.\n- github.json: {github}\n- Repository setup: {setup}{gaps}{stack}{stack_map}\n",
+            "{}\n## This run\n\n- Pull request: https://github.com/{repo}/pull/{pr}, base {base_ref}. Why it is {}'s work: {}{forced}\n- Head: {head_sha}, checked out in {}, the working directory.\n- Merge base: {merge_base}, checked out in {}.\n- Run directory: {}. Write log.md and overview.json there.\n- github.json: {github}\n- Repository setup: {setup}{gaps}{stack}{stack_map}\n{}",
             prompt::review(&self.whooper, &repo, &agent_name)?,
             self.whooper.login,
             str_of(&self.item, "reason").unwrap_or(""),
             head.display(),
             base.display(),
             run.display(),
+            prompt::review_stack(
+                &self.whooper,
+                &agent_name,
+                &run,
+                &repo,
+                pr.as_i64().unwrap_or_default(),
+                &head_sha,
+                stack_fetched,
+            )?,
             stack = crate::request::prompt_lines(&self.item),
         );
         fs::write(run.join("prompt.md"), text)?;
@@ -963,6 +973,7 @@ impl Review {
                 prompt: &run.join("prompt.md"),
                 run: &run,
                 base: &base,
+                work: &work,
             },
             Duration::from_secs(minutes as u64 * 60),
             Some(&head),
@@ -1179,6 +1190,42 @@ impl Review {
         let _ = &self.item_path;
         lock::release(&self.lock);
     }
+}
+
+/// Fetches the heads of the other PRs of the stack saved in run into the clone at core, as
+/// refs/whooper/ask/pr-<n>, the refs whooper ask-read pr fetches into and whooper clean deletes, so the
+/// review reads them with whooper ask-read git without a checkout of each. The clone is blob-less, so
+/// this fetches only their commits and trees. Returns whether it fetched any; a fetch that fails says
+/// so and the review goes on, its agent fetching each head it reads with ask-read pr.
+fn fetch_stack(core: &Path, run: &Path, pr: i64) -> Result<bool> {
+    let refspecs: Vec<String> = crate::stack::read(run)
+        .and_then(|s| s["prs"].as_array().cloned())
+        .unwrap_or_default()
+        .iter()
+        .filter(|p| p["pr"].as_i64() != Some(pr))
+        .filter_map(|p| {
+            let (sha, n) = (p["head_sha"].as_str()?, p["pr"].as_i64()?);
+            (sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()))
+                .then(|| format!("+{sha}:refs/whooper/ask/pr-{n}"))
+        })
+        .collect();
+    if refspecs.is_empty() {
+        return Ok(false);
+    }
+    let _held = lock::wait_exclusive(&core.join(".git"))?;
+    let fetched = git(core)
+        .args(["fetch", "--quiet", "--no-write-fetch-head", "origin"])
+        .args(&refspecs)
+        .stdin(Stdio::null())
+        .stderr(to_stderr())
+        .status()?;
+    proc::check()?;
+    if !fetched.success() {
+        eprintln!(
+            "whooper-review: couldn't fetch the heads of the stack's other PRs, so the run fetches each it reads with ask-read pr"
+        );
+    }
+    Ok(fetched.success())
 }
 
 fn remove_any(path: &Path) -> std::io::Result<()> {

@@ -174,6 +174,106 @@ pub fn review(whooper: &Whooper, repo: &str, agent: &str) -> Result<String> {
     fill(&template("review")?, &values)
 }
 
+/// The stack section of a review's prompt, prompts/review-stack.md filled in from the stack.json saved
+/// in run: each PR with its head commit, the commands that read them, and what to do with a finding
+/// that something is missing, which a later PR may add. Empty for a PR alone or without a stack.json.
+/// head is the commit the review reads; fetched says the other PRs' heads are in Whooper's clone.
+pub fn review_stack(
+    whooper: &Whooper,
+    agent: &str,
+    run: &Path,
+    repo: &str,
+    pr: i64,
+    head: &str,
+    fetched: bool,
+) -> Result<String> {
+    let prs: Vec<Value> = crate::stack::read(run)
+        .and_then(|s| s["prs"].as_array().cloned())
+        .unwrap_or_default();
+    let at = prs.iter().position(|p| p["pr"].as_i64() == Some(pr));
+    let Some(at) = at.filter(|_| prs.len() > 1) else {
+        return Ok(String::new());
+    };
+    let short = |sha: &str| sha[..sha.len().min(12)].to_string();
+    let list: Vec<String> = prs
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let sha = p["head_sha"].as_str().unwrap_or_default();
+            format!(
+                "{}. #{} “{}”, head {}, {}{}",
+                i + 1,
+                p["pr"],
+                p["title"].as_str().unwrap_or_default().trim(),
+                if sha.is_empty() {
+                    "commit unknown".to_string()
+                } else {
+                    format!("`{}`", short(sha))
+                },
+                p["state"].as_str().unwrap_or_default(),
+                if i == at { " ← this PR" } else { "" },
+            )
+        })
+        .collect();
+    let later: Vec<String> = prs[at + 1..]
+        .iter()
+        .map(|p| format!("#{}", p["pr"]))
+        .collect();
+    let later_rule = if later.is_empty() {
+        "No PR in the stack builds on this one, so a gap this PR leaves is not filled later in the stack.".to_string()
+    } else {
+        let (n, names) = (later.len(), later.join(", "));
+        let (them, one, none, said) = if n == 1 {
+            (
+                format!("the later PR in the stack ({names})"),
+                format!("When {names} adds it"),
+                "When it doesn't",
+                format!("The later PR in the stack ({names}) doesn't add it."),
+            )
+        } else {
+            (
+                format!("the {n} later PRs in the stack ({names})"),
+                "When one of them adds it".to_string(),
+                "When none does",
+                format!("None of the {n} later PRs in the stack ({names}) add it."),
+            )
+        };
+        format!(
+            "Before you write a finding that says something is missing, not handled, or left for later, search {them} for it. {one}, don't return the finding: put it in `dropped`, with a reason that names that PR and file, such as \"{} adds it in `src/routes.py`\". {none}, say so in the finding's draft: \"{said}\"",
+            later[0]
+        )
+    };
+    let mut values = names(whooper)?;
+    values.insert("shell", wording(agent)["shell"].clone());
+    // A review's Claude has Read but not Grep or Glob, which Claude Code 2.1.314 leaves out unless
+    // --tools names them, so it searches a checkout with grep in its shell.
+    values.insert(
+        "file_tools",
+        if agent == "devin" {
+            "your file-reading and search tools"
+        } else {
+            "Read, and `grep -rn` in Bash"
+        }
+        .into(),
+    );
+    values.insert("position", (at + 1).to_string());
+    values.insert("size", prs.len().to_string());
+    values.insert("stack_list", list.join("\n"));
+    values.insert("repo", repo.to_string());
+    values.insert("head", short(head));
+    values.insert(
+        "fetched",
+        if fetched {
+            "which holds each head above."
+        } else {
+            "which may lack the heads above: Whooper could not fetch them, so run `ask-read pr` on a PR first, which fetches its head."
+        }
+        .into(),
+    );
+    values.insert("later_rule", later_rule);
+    fill(&template("review-stack")?, &values)
+}
+
 /// An ask run's prompt: prompts/ask.md filled in, then the record files and the question (ask_facts).
 pub fn ask(
     whooper: &Whooper,
@@ -766,8 +866,9 @@ notes = "notes.md"
         }
         for entry in fs::read_dir(config::root().join("prompts")).unwrap() {
             let path = entry.unwrap().path();
-            // writing.md and places.md are parts the other prompts include.
-            if !["writing.md", "places.md"].contains(&path.file_name().unwrap().to_str().unwrap()) {
+            // writing.md, places.md, and review-stack.md are parts the other prompts include.
+            let part = ["writing.md", "places.md", "review-stack.md"];
+            if !part.contains(&path.file_name().unwrap().to_str().unwrap()) {
                 let text = fs::read_to_string(&path).unwrap();
                 assert!(text.contains("{{how_to_write}}"), "{}", path.display());
             }
