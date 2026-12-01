@@ -1,5 +1,5 @@
 import { createFakeHost } from "../src/fakeHost";
-import { longFlow, manyReviews, ownStack, RETRY_RUN, retryOverview, stackedReviews, wrapFlow } from "../src/fixtures";
+import { HUNKS_PATCH, longFlow, manyReviews, ownStack, RETRY_RUN, retryOverview, stackedReviews, wrapFlow } from "../src/fixtures";
 
 // Shows the page as Prompting Time will: in an iframe sandboxed to scripts only, so the page has an
 // opaque origin and talks to this window through postMessage alone, here with the fake host. As in
@@ -11,6 +11,9 @@ import { longFlow, manyReviews, ownStack, RETRY_RUN, retryOverview, stackedRevie
 // the retry review calls with long names and labels, to see each stay in its box, and ?flow=wrap calls
 // whose labels are whole sentences, to see each wrap instead of being cut. ?answer=table answers
 // every question in the Ask panel with a table and inline code, to see that neither breaks its words.
+// ?patch=hunks gives review 101 a changed file with three hunks far apart, to see Show more lines
+// between and around them, and ?lines=gone refuses to read those lines, as for a review whose commit
+// the local clone no longer has.
 const frame = document.createElement("iframe");
 frame.title = "Whooper";
 frame.sandbox.add("allow-scripts");
@@ -34,8 +37,15 @@ const host = createFakeHost((message) => frame.contentWindow?.postMessage(messag
   confirmSubmit: (text) => window.confirm(text),
   openUrl: (url) => window.open(url, "_blank", "noopener"),
   openOnReady: query.get("route") ?? (query.has("review") ? `/reviews/${query.get("review")}` : "/"),
-  shown: flow ? { [RETRY_RUN]: { overview: { ...retryOverview(), flow } } } : undefined,
+  shown: {
+    ...(flow ? { [RETRY_RUN]: { overview: { ...retryOverview(), flow } } } : {}),
+    ...(query.get("patch") === "hunks" ? { "20310727T010246Z-101": { diff: HUNKS_PATCH } } : {}),
+  },
   status: ({ many: manyReviews, stacks: stackedReviews, stack: ownStack } as Record<string, (() => ReturnType<typeof manyReviews>) | undefined>)[query.get("reviews") ?? ""]?.(),
+  refuse: (action, args) =>
+    query.get("lines") === "gone" && action === "show-review" && args.includes("--file")
+      ? `whooper-show: can't load more lines: commit ${args[0] === "20310727T010246Z-101" ? "4012ccf3a9d1" : "5e8f1a2b3c4d"} is not in the local copy of example-org/widgets`
+      : null,
   answer: query.get("answer") === "table" ? () => TABLE_ANSWER : undefined,
   wait: (action) => ((query.get("slow") ?? "").split(",").includes(action) ? new Promise((resolve) => setTimeout(resolve, 60_000)) : undefined),
 });

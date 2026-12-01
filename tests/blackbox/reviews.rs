@@ -1573,7 +1573,7 @@ fn show_refuses_an_unknown_run() {
             (
                 Some(1),
                 String::new(),
-                "usage: whooper show <run-id> [--asks]\n".into()
+                "usage: whooper show <run-id> [--asks | --file <path> [--side head|base] [--lines <first>-<last>]]\n".into()
             )
         );
     }

@@ -1589,3 +1589,47 @@ ul {
 .stack-member-reason {
   color: var(--s-text);
 }
+
+/* Show more lines: a quiet row above, between, or below a file's code, with buttons that show 20 more
+   lines or every hidden one. Neutral colors only; hover only restyles. */
+.more-lines {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-space-4) var(--s-space-12);
+  padding: var(--s-space-4) var(--s-space-12);
+  border-block: var(--s-border-thin) solid var(--s-border);
+  background: color-mix(in oklch, var(--s-text) 4%, transparent);
+  font-family: var(--s-code-font-family);
+  font-size: var(--s-size-xs);
+}
+
+.more-lines-button {
+  min-block-size: var(--s-control-height-sm);
+  padding: 0 var(--s-space-4);
+  border: 0;
+  border-radius: var(--s-radius-sm);
+  background: none;
+  color: var(--s-text-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.more-lines-button:hover:not([aria-disabled="true"]) {
+  color: var(--s-text);
+  background: color-mix(in oklch, var(--s-text) 8%, transparent);
+}
+
+.more-lines-button:focus-visible {
+  outline: var(--s-focus-ring-width) solid var(--s-focus-ring-color);
+  outline-offset: var(--s-focus-ring-offset);
+}
+
+.more-lines-button[aria-disabled="true"] {
+  cursor: progress;
+  opacity: 0.6;
+}
+
+.more-lines-error {
+  color: var(--s-text-muted);
+}

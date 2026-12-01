@@ -1887,6 +1887,129 @@ fn co_change_at(
     value
 }
 
+/// The most bytes of a file whooper show --file reads. The page asks for a screenful of lines at a
+/// time, and git hands over the whole file, so a larger file, such as generated data, is refused.
+const MAX_SHOWN_FILE: usize = 4 << 20;
+
+/// whooper show <run-id> --file <path>: lines of a file the review's diff changes, at the PR's head
+/// commit, or with base at the merge base, for the page's Show more lines around a change. It reads
+/// them from the git objects of the repo's clone, which outlive the review's checkouts, so a review
+/// whose commits a later fetch or gc kept still shows them. path must be one of diff.patch's files,
+/// named as at that side (a renamed file's old path at base), which also keeps a path such as
+/// ../../etc/passwd from reading anything else. lines is "<first>-<last>", inclusive and counted from
+/// 1, such as "40-59", and past the file's end it prints what the file has; without it, every line.
+/// Prints the path, side, commit, the first and last line printed, the file's line count (total), and
+/// the lines, without their line endings.
+pub fn show_lines(
+    state: &Path,
+    run_id: &str,
+    path: &str,
+    base: bool,
+    lines: Option<&str>,
+) -> Result<Value> {
+    let run = state.join("runs").join(run_id);
+    if parse_run_id(run_id).is_none() || !run.is_dir() {
+        fail!(
+            "whooper-show: no run {run_id} in {}",
+            state.join("runs").display()
+        )
+    }
+    let (first, last) = match lines {
+        None => (1, usize::MAX),
+        Some(text) => match text
+            .split_once('-')
+            .and_then(|(a, b)| Some((a.parse::<usize>().ok()?, b.parse::<usize>().ok()?)))
+        {
+            Some((a, b)) if a >= 1 && b >= a => (a, b),
+            _ => fail!("whooper-show: --lines takes <first>-<last>, such as 40-59, not {text}"),
+        },
+    };
+    let side = if base { "base" } else { "head" };
+    let patch = fsx::read_text(&run.join("diff.patch")).unwrap_or_default();
+    let changed = diff::diff_files(&patch).iter().any(|f| {
+        if base {
+            f.old.as_deref() == Some(path)
+        } else {
+            f.path == path
+        }
+    });
+    if !changed {
+        fail!("whooper-show: {path} is not a file the review's diff changes, at its {side}")
+    }
+    let item = read_object(&run.join("run.json")).unwrap_or_default();
+    let repo = str_of(&item, "repo");
+    let commit = str_of(&item, if base { "merge_base" } else { "head_sha" });
+    let (Some(repo), Some(commit)) = (repo, commit) else {
+        fail!("whooper-show: can't load more lines: the review saved no {side} commit")
+    };
+    let short = &commit[..commit.len().min(12)];
+    if diff::read_clone_bytes(repo, &["cat-file", "-e", &format!("{commit}^{{commit}}")]).is_none()
+    {
+        fail!(
+            "whooper-show: can't load more lines: commit {short} is not in the local copy of {repo}"
+        )
+    }
+    // The blob's name comes from the commit's trees, which a blob-less clone has, so a path missing
+    // from the commit and a file whose contents the clone lacks say different things.
+    let Some(blob) = diff::read_clone_bytes(
+        repo,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("{commit}:{path}"),
+        ],
+    )
+    .map(|out| String::from_utf8_lossy(&out).trim().to_string()) else {
+        fail!("whooper-show: {path} is not in commit {short}")
+    };
+    let size = diff::read_clone_bytes(repo, &["cat-file", "-s", &blob])
+        .and_then(|out| String::from_utf8_lossy(&out).trim().parse::<usize>().ok());
+    match size {
+        None => fail!(
+            "whooper-show: can't load more lines: {path} at {short} is not in the local copy of {repo}"
+        ),
+        Some(size) if size > MAX_SHOWN_FILE => {
+            fail!(
+                "whooper-show: {path} at {short} has {size} bytes, more than the {MAX_SHOWN_FILE} it shows"
+            )
+        }
+        Some(_) => {}
+    }
+    let Some(bytes) = diff::read_clone_bytes(repo, &["cat-file", "blob", &blob]) else {
+        fail!(
+            "whooper-show: can't load more lines: {path} at {short} is not in the local copy of {repo}"
+        )
+    };
+    // git's own test for a binary file: a NUL byte in its first 8,000.
+    if bytes[..bytes.len().min(8000)].contains(&0) {
+        fail!("whooper-show: {path} at {short} is a binary file")
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    let all: Vec<&str> = text
+        .strip_suffix('\n')
+        .unwrap_or(&text)
+        .split('\n')
+        .map(|line| line.strip_suffix('\r').unwrap_or(line))
+        .collect();
+    let total = if text.is_empty() { 0 } else { all.len() };
+    let end = last.min(total);
+    let shown: &[&str] = if first <= end {
+        &all[first - 1..end]
+    } else {
+        &[]
+    };
+    Ok(json!({
+        "path": path,
+        "side": side,
+        "commit": commit,
+        "start": first,
+        "end": end.max(first - 1),
+        "total": total,
+        "lines": shown,
+    }))
+}
+
 /// The asks of one review run, as whooper show lists them, for the page to read many times a second
 /// while an ask's answer streams in, without the rest of the review, which takes a second to read.
 pub fn show_asks(state: &Path, run_id: &str) -> Result<Value> {

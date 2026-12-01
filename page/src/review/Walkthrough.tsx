@@ -4,6 +4,8 @@ import type { JSX } from "@solidjs/web";
 import type { LineRange as CodeRange, Finding, Overview, Review } from "../protocol";
 import { draftFindings, type PageStore } from "../store";
 import { DraftThread } from "../DraftThread";
+import { createMoreLines, MoreLinesBar } from "../MoreLines";
+import { excerptWindows } from "../lineWindows";
 import { createFeedback, FeedbackLine } from "../feedback";
 import { Inline, plural, TITLE } from "../text";
 import { createNarrowFold } from "../narrowFold";
@@ -57,7 +59,16 @@ type PlaceEntry = { place: Place; number: number };
 type LayerFile = { path: string; file: FileDiffMetadata | null; ranges: LineRange[]; places: PlaceEntry[] };
 type LayerEntry = { layer: Layer; number: number; files: LayerFile[] };
 /** A draft comment carries only its ID: its card reads what it says and whether it is included from the store. */
-type Note = { kind: "place"; entry: PlaceEntry } | { kind: "draft"; id: string } | { kind: "call"; text: string };
+type Note = { kind: "place"; entry: PlaceEntry } | { kind: "draft"; id: string } | { kind: "call"; text: string } | { kind: "more"; from: number };
+
+/** A stable key for a note under a line of the code, which keeps its card through the diff's rebuilds. */
+const noteKey = (annotation: DiffLineAnnotation<Note>) => {
+  const note = annotation.metadata;
+  if (note.kind === "place") return `place:${note.entry.place.id}`;
+  if (note.kind === "call") return `call:${annotation.lineNumber}:${note.text}`;
+  if (note.kind === "more") return `more:${note.from}`;
+  return `draft:${note.id}`;
+};
 
 const HINT: Record<Layer["read_hint"], string> = { read: "read closely", skim: "skim", skip: "skip" };
 const EVIDENCE: Record<Place["evidence"]["kind"], string> = { ran: "Ran it", read: "Read, not run", searched: "Searched the repo" };
@@ -71,18 +82,43 @@ const fileAt = (files: readonly FileDiffMetadata[], path: string) => files.find(
  * look: from places.patch, which has the 3 lines around a place even where diff.patch's hunk ends, or
  * from diff.patch for a review from before Whooper saved it.
  */
-function PlaceCode(props: { id: string; entry: PlaceEntry; file: FileDiffMetadata | null; onOpenInDiff(): void }) {
+function PlaceCode(props: { store: PageStore; id: string; entry: PlaceEntry; file: FileDiffMetadata | null; context: number; onOpenInDiff(): void }) {
   const place = () => props.entry.place;
   const lines = () => [{ start: place().start_line, end: place().end_line }];
   const marks = (): DiffMark[] => [{ id: place().id, label: String(props.entry.number), start: place().start_line, end: place().end_line }];
+  let box: HTMLDivElement | undefined;
+  const more = createMoreLines({
+    store: props.store,
+    path: () => place().path,
+    file: () => props.file,
+    start: (file) => excerptWindows(file, lines()),
+    // The same props.context for the life of the code: its file comes from one patch.
+    context: untrack(() => props.context),
+    root: () => box,
+  });
+  const between = createSameMemo(() => more.between().map((gap): DiffLineAnnotation<number> => ({ side: "additions", lineNumber: gap.from - 1, metadata: gap.from })));
   return (
-    <div class="place-code" id={props.id} data-path={place().path}>
+    <div class="place-code" id={props.id} data-path={place().path} tabindex="-1" ref={(element: HTMLDivElement) => { box = element; }}>
       <p class="place-code-head">
         <code>{place().path}:{place().start_line}{place().end_line > place().start_line ? `–${place().end_line}` : ""}</code>
         <button type="button" class="walk-link" onClick={() => props.onOpenInDiff()}>Open in Diff</button>
       </p>
       <Show when={props.file} fallback={<p class="walk-note">{place().path} isn't in the review's diff.</p>}>
-        {(file) => <Diff file={file()} layout="unified" excerpt={lines()} marks={marks()} />}
+        {(file) => (
+          <>
+            <Show when={more.top()}>{(gap) => <MoreLinesBar more={more} gap={gap()} />}</Show>
+            <Diff<number>
+              file={more.file() ?? file()}
+              layout="unified"
+              excerpt={more.file() ? more.windows() : lines()}
+              marks={marks()}
+              annotations={between()}
+              annotationKey={(annotation) => `more:${annotation.metadata}`}
+              renderAnnotation={(annotation) => <Show when={more.gapAt(untrack(annotation).metadata)}>{(gap) => <MoreLinesBar more={more} gap={gap()} />}</Show>}
+            />
+            <Show when={more.bottom()}>{(gap) => <MoreLinesBar more={more} gap={gap()} />}</Show>
+          </>
+        )}
       </Show>
     </div>
   );
@@ -495,27 +531,46 @@ export function Walkthrough(props: Props) {
       const open = openPlace();
       const note = open ? placeNotes().get(open) : undefined;
       const call = callNote();
-      return [...draftNotes(), ...(note ? [note] : []), ...(call ? [call] : [])];
+      return [...draftNotes(), ...(note ? [note] : []), ...(call ? [call] : []), ...moreNotes()];
     };
+    let box: HTMLDivElement | undefined;
+    const more = createMoreLines({
+      store: props.store,
+      path: () => fileProps.file.path,
+      file: () => fileProps.file.file,
+      start: (file) => excerptWindows(file, fileProps.file.ranges),
+      context: 3,
+      root: () => box,
+    });
+    // A bar of hidden lines between two excerpts sits under the last line above it.
+    const moreNotes = createSameMemo(() => more.between().map((gap): DiffLineAnnotation<Note> => ({ side: "additions", lineNumber: gap.from - 1, metadata: { kind: "more", from: gap.from } })));
     const targeted = createMemo(() => {
       const now = target();
       return now && now.path === fileProps.file.path && fileProps.file.ranges.some((range) => now.range.start <= range.end + 3 && now.range.end >= range.start - 3) ? now : null;
     });
     return (
-      <div class="walk-file" data-path={fileProps.file.path} data-target={targeted() ? "" : undefined}>
+      <div class="walk-file" data-path={fileProps.file.path} data-target={targeted() ? "" : undefined} tabindex="-1" ref={(element: HTMLDivElement) => { box = element; }}>
         <Show when={fileProps.file.file} fallback={<p class="walk-note">{fileProps.file.path} isn't in the review's diff.</p>}>
           {(file) => (
-            <Diff<Note>
-              file={file()}
-              layout="unified"
-              excerpt={fileProps.file.ranges}
-              marks={marks()}
-              onMark={toggleMark}
-              target={targeted()?.range ?? null}
-              annotations={annotations()}
-              annotationKey={(annotation) => (annotation.metadata.kind === "place" ? `place:${annotation.metadata.entry.place.id}` : annotation.metadata.kind === "call" ? `call:${annotation.lineNumber}:${annotation.metadata.text}` : `draft:${annotation.metadata.id}`)}
-              renderAnnotation={(annotation) => <NoteCard store={props.store} note={annotation().metadata} gapsOf={gapsOf} onClose={() => setOpenPlace(null)} onCloseCall={() => setOpenCall(null)} />}
-            />
+            <>
+              <Show when={more.top()}>{(gap) => <MoreLinesBar more={more} gap={gap()} />}</Show>
+              <Diff<Note>
+                file={more.file() ?? file()}
+                layout="unified"
+                excerpt={more.file() ? more.windows() : fileProps.file.ranges}
+                marks={marks()}
+                onMark={toggleMark}
+                target={targeted()?.range ?? null}
+                annotations={annotations()}
+                annotationKey={(annotation) => noteKey(annotation)}
+                renderAnnotation={(annotation) => {
+                  const note = untrack(annotation).metadata;
+                  if (note.kind === "more") return <Show when={more.gapAt(note.from)}>{(gap) => <MoreLinesBar more={more} gap={gap()} />}</Show>;
+                  return <NoteCard store={props.store} note={annotation().metadata} gapsOf={gapsOf} onClose={() => setOpenPlace(null)} onCloseCall={() => setOpenCall(null)} />;
+                }}
+              />
+              <Show when={more.bottom()}>{(gap) => <MoreLinesBar more={more} gap={gap()} />}</Show>
+            </>
           )}
         </Show>
       </div>
@@ -663,6 +718,8 @@ export function Walkthrough(props: Props) {
                             <p class="place-evidence">{EVIDENCE[place().evidence.kind]} · <Inline text={place().evidence.detail} /></p>
                             <Show when={gapsOf(id)}>{(gaps) => <PlaceGaps gaps={gaps()} />}</Show>
                             <PlaceCode
+                              store={props.store}
+                              context={fileAt(placesPatchFiles(), place().path) ? 6 : 3}
                               id={`place-code-${runId}-${entry().number}`}
                               entry={entry()}
                               file={codeFile(place())}

@@ -1,6 +1,7 @@
 import manifest from "../../prompting-time-plugin.json";
 import settingsSchema from "../../schemas/settings.json";
 import * as fixtures from "./fixtures";
+import type { FileDiffMetadata } from "@prompting-time/ui";
 import { readPatch, showsLine } from "./patch";
 import {
   CallError,
@@ -11,6 +12,7 @@ import {
   type Ask,
   type BatchResults,
   type Drafts,
+  type FileLines,
   type FindingsResult,
   type HostMessage,
   type HostUpdate,
@@ -57,6 +59,9 @@ export interface FakeHostOptions {
   /** Top-level fields of what show-review prints, by run ID, that replace the fixture's, as a test's
    * variation of a review, such as one without connections. */
   shown?: Record<string, Partial<Shown>>;
+  /** The lines of path at run runId's head, which whooper show --file prints from; without it, the
+   * patch's lines and invented ones between them. */
+  fileLines?: (runId: string, path: string) => string[];
   /** Top-level fields of what status prints that replace the fixture's, as a test's variation of the
    * status, such as an older Whooper's without rounds_by_day. Its reviews and items are every review
    * whooper-reviews lists; status, as Whooper's, lists at most 50 items. */
@@ -505,6 +510,20 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     };
   }
 
+  /** whooper show <run-id> --file <path> --side head --lines <first>-<last>: lines of a file the
+   * run's patch changes, at its head: options.fileLines's, or else the patch's own lines in its hunks
+   * and an invented line between them, to 40 lines past the last hunk, with whooper show's refusals. */
+  function fileLines(runId: string, rest: string[]): FileLines {
+    const [, path, , side, , range] = rest;
+    const shown = show(runId);
+    const file = readPatch(shown.diff ?? "").files.find((f) => f.path === path);
+    if (!file || side !== "head") throw new CallError(`whooper-show: ${path} is not a file the review's diff changes, at its ${side}`);
+    const [start, end] = (range ?? "").split("-").map(Number);
+    if (!(start >= 1 && end >= start)) throw new CallError(`whooper-show: --lines takes <first>-<last>, such as 40-59, not ${range}`);
+    const all = options.fileLines?.(runId, path) ?? inventedLines(file.diff);
+    return { path, side: "head", commit: shown.head_sha ?? "", start, end: Math.max(Math.min(end, all.length), start - 1), total: all.length, lines: all.slice(start - 1, end) };
+  }
+
   /** change_drafts in lib/whooper.py: one change, with its refusals; no change prints the drafts. */
   function draft(runId: string, op?: string, ...rest: string[]): Drafts {
     const current = draftsOf(runId);
@@ -758,6 +777,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       case "reviews":
         return reviewList(args);
       case "show-review":
+        if (rest[0] === "--file") return fileLines(runId, rest);
         return rest[0] === "--asks" ? { run_id: runId, asks: show(runId).asks } : show(runId);
       case "details": {
         // As whooper details reads the PR now: its pending checks have passed since, and a PR read
@@ -958,4 +978,22 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       draft(runId, op, ...rest);
     },
   };
+}
+
+/** A head file for a patch file: its hunks' new lines where they are, an invented line elsewhere, and
+ * 40 lines after the last hunk, unless it ends fewer than 3 unchanged lines after its last change, at
+ * the file's end. */
+export function inventedLines(file: FileDiffMetadata): string[] {
+  const last = file.hunks.at(-1);
+  const tail = last?.hunkContent.at(-1);
+  const total = last ? last.additionStart + last.additionCount - 1 + (tail?.type === "context" && tail.lines >= 3 ? 40 : 0) : 0;
+  const lines = Array.from({ length: total }, (_, index) => `// line ${index + 1} of ${file.name.split("/").at(-1)}, unchanged`);
+  for (const hunk of file.hunks) {
+    let line = hunk.additionStart;
+    for (const part of hunk.hunkContent) {
+      const count = part.type === "context" ? part.lines : part.additions;
+      for (let i = 0; i < count; i++) lines[line++ - 1] = (file.additionLines[part.additionLineIndex + i] ?? "").replace(/\r?\n$/, "");
+    }
+  }
+  return lines;
 }

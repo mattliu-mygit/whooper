@@ -47,6 +47,9 @@
 //   show-review <run-id> --asks
 //                              bin/whooper-show --asks: only the review's asks, for an answer
 //                              that streams in
+//   show-review <run-id> --file <path> --side head --lines <first>-<last>
+//                              bin/whooper show --file: lines of a changed file at the review's head
+//                              commit, read from the repo's clone, for Show more lines; a FileLines
 //   draft <run-id> [<op> [<finding>] [<text>]], draft <run-id> add <path> <side> <line> <text>
 //   [--from-ask <ask-id>], draft <run-id> remove <id>
 //                              bin/whooper-draft: changes the drafts and prints them; add puts a
@@ -424,6 +427,18 @@ export interface PrDetails {
   requested_reviewers: string[];
   /** The checks GitHub's status rollup lists, the first 100 of `total`, and the rollup's state. */
   checks: { state: string | null; total: number; items: PrCheck[] };
+}
+
+/** What whooper show --file prints: lines start to end of path at the review's head (or merge base),
+ * without line endings, and how many lines the file has. Past the file's end, lines is empty. */
+export interface FileLines {
+  path: string;
+  side: "head" | "base";
+  commit: string;
+  start: number;
+  end: number;
+  total: number;
+  lines: string[];
 }
 
 /** The line whooper-submit opens an AI-written comment with, a finding's or an Ask answer's, and the
