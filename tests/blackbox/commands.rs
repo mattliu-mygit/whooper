@@ -426,3 +426,79 @@ fn select_starts_what_the_user_asked_for_then_github_requests_then_the_recheck_l
         ]
     );
 }
+
+#[test]
+fn check_overview_prints_each_part_whooper_would_change_and_fails_until_none_is_left() {
+    let w = Whooper::new();
+    let run = w.root().join("run");
+    fs::create_dir_all(&run).unwrap();
+    // Two hunks of app.go: lines 1 to 3 and 10 to 12 in the head.
+    fs::write(
+        run.join("diff.patch"),
+        "diff --git a/app.go b/app.go\n--- a/app.go\n+++ b/app.go\n@@ -1,2 +1,3 @@\n a\n+b\n c\n@@ -9,2 +10,3 @@\n x\n+y\n z\n",
+    )
+    .unwrap();
+    let mut overview = json!({"summary": "s", "verdict_reason": "v", "before_after": [], "flow": null,
+        "checked": [], "not_checked": [],
+        "places": [{"id": "p1", "title": "The new lines", "does": "d", "risk": "r", "check": "c",
+                    "evidence": {"kind": "read", "detail": "Read app.go."}, "path": "app.go", "start_line": 2, "end_line": 11}],
+        "layers": [{"id": "l1", "title": "App", "intent": "i", "read_hint": "read",
+                    "ranges": [{"path": "app.go", "start_line": 1, "end_line": 12}]}]});
+    let write =
+        |overview: &Value| fs::write(run.join("overview.json"), overview.to_string()).unwrap();
+    let check = |path: &std::path::Path| w.run(&["check-overview", &path.to_string_lossy()]);
+    write(&overview);
+    let out = check(&run);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "Whooper would change 2 parts of the overview. Fix each in the file, then run this again:\n\
+         - places[0] (place “The new lines”): its lines 2–11 span 2 changes in the diff (1–3 and 10–12), so the walkthrough shows 2–3. Whooper trimmed it.\n\
+         - layers[0].ranges[0] (layer range “App”): its lines 1–12 of app.go span 2 changes in the diff (1–3 and 10–12), so the walkthrough shows 1–3 and 10–12. Whooper split it.\n"
+    );
+    // With lines inside one hunk each, it passes, given the file or its run directory; it changes
+    // nothing in the run directory.
+    overview["places"][0]["end_line"] = json!(3);
+    overview["layers"][0]["ranges"] = json!([{"path": "app.go", "start_line": 1, "end_line": 3},
+                                             {"path": "app.go", "start_line": 10, "end_line": 12}]);
+    write(&overview);
+    for path in [run.clone(), run.join("overview.json")] {
+        let out = check(&path);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            "The overview keeps every rule.\n"
+        );
+    }
+    let mut names: Vec<_> = fs::read_dir(&run)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["diff.patch", "overview.json"]);
+    // An overview Whooper would drop whole says why.
+    overview.as_object_mut().unwrap().remove("layers");
+    write(&overview);
+    let out = check(&run);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "Whooper would drop the whole overview: overview lacks layers. Fix it, then run this again.\n"
+    );
+    fs::write(run.join("overview.json"), r#"{"summary": "s""#).unwrap();
+    let out = check(&run);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&out.stdout)
+            .starts_with("Whooper would drop the whole overview: overview.json is not JSON: ")
+    );
+    // Without the overview, or without the diff beside it, it says what is missing.
+    fs::remove_file(run.join("overview.json")).unwrap();
+    let out = check(&run);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).starts_with("whooper-check-overview: no "));
+}

@@ -39,6 +39,14 @@ const confirmed = (confirmSubmit: Mock) => {
 /** What the list says once the retry review's approval posted. */
 const APPROVED = "Approved example-org/widgets#131.";
 const NOTHING_TO_SUBMIT = "Add a comment or a message to submit a comment review";
+/** A place Whooper trimmed to the first change its lines reach, as whooper-show lists it. */
+const TRIMMED = {
+  action: "trimmed",
+  item: "place",
+  at: "places[1]",
+  title: "Existing callers",
+  reason: "its lines 82–98 span 2 changes in the diff (60–88 and 92–98), so the walkthrough shows 82–88",
+};
 const OUTSIDE_THE_CHANGE = "Some included comments sit on lines outside this PR's change. Leave them out or make the point in the review's message.";
 
 describe("a review's walkthrough", () => {
@@ -581,6 +589,38 @@ describe("a review's walkthrough", () => {
     expect(screen.queryByRole("group", { name: "Show the review as" })).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Verdict" })).not.toBeInTheDocument();
     expect(screen.getByRole("note")).toHaveTextContent("New commits since this review");
+  }, 30_000);
+
+  it("says why on the diff when Whooper dropped the whole overview", async () => {
+    renderReview({ overview: null, overview_dropped: "overview lacks layers" });
+    expect(await screen.findByRole("region", { name: "Submit review" }, SLOW)).toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "Walkthrough" })).not.toBeInTheDocument();
+    expect(screen.getByText("Whooper dropped this review's overview, so it has no walkthrough: overview lacks layers.")).toBeInTheDocument();
+  }, 30_000);
+
+  it("says in one quiet line under the verdict what Whooper left out or trimmed of the overview, and a click lists each part with why", async () => {
+    renderReview({ overview_problems: [TRIMMED] });
+    await walkthrough();
+    const verdict = document.querySelector<HTMLElement>('[data-part="verdict"]')!;
+    const line = within(verdict).getByText("Whooper trimmed 1 place: its lines 82–98 span 2 changes in the diff (60–88 and 92–98), so the walkthrough shows 82–88.");
+    const detail = within(verdict).getByText("Place “Existing callers”: its lines 82–98 span 2 changes in the diff (60–88 and 92–98), so the walkthrough shows 82–88. Whooper trimmed it.");
+    expect(detail).not.toBeVisible();
+    fireEvent.click(line);
+    expect(detail).toBeVisible();
+  }, 30_000);
+
+  it("counts each kind of part Whooper left out or trimmed when there is more than one", async () => {
+    const range = (at: string) => ({ action: "left out", item: "layer range", at, title: "Client", reason: "src/client.rs is already in the layer “Policy”, and each file goes in one layer" });
+    renderReview({ overview_problems: [range("layers[1].ranges[0]"), TRIMMED, range("layers[1].ranges[1]")] });
+    await walkthrough();
+    expect(document.querySelector(".walk-problems summary")).toHaveTextContent("Whooper left out 2 layer ranges and trimmed 1 place.");
+    expect(document.querySelectorAll(".walk-problems li")).toHaveLength(3);
+  }, 30_000);
+
+  it("says nothing of problems when Whooper kept every part of the overview", async () => {
+    renderReview();
+    await walkthrough();
+    expect(document.querySelector(".walk-problems")).toBeNull();
   }, 30_000);
 
   it("tints a failed review's first section red, as the verdict banner would be", async () => {

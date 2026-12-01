@@ -16,6 +16,7 @@ import { DecideBar } from "./DecideBar";
 import { ExamplesLine } from "./Examples";
 import { FlowDiagram } from "./FlowDiagram";
 import type { ReviewMemory } from "./memory";
+import { OverviewProblems } from "./OverviewProblems";
 import { PlaceText } from "./PlaceText";
 import { DescriptionText, FoldSection } from "./Sections";
 import { gapsAt, PlaceGaps, TestGapsBlock, type PlaceGapLines } from "./TestGaps";
@@ -666,7 +667,10 @@ export function Walkthrough(props: Props) {
           }}
         >
           <div class="walk-column">
-            <div data-part="verdict">{props.top}</div>
+            <div data-part="verdict">
+              {props.top}
+              <OverviewProblems problems={review().overview_problems} />
+            </div>
             <FoldSection
               part="description"
               runId={runId}

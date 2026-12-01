@@ -158,6 +158,10 @@ pub fn review(whooper: &Whooper, repo: &str, agent: &str) -> Result<String> {
         schemas.join("overview.json").display().to_string(),
     );
     values.insert(
+        "check_overview",
+        format!("{} check-overview", crate::fsx::me()?.display()),
+    );
+    values.insert(
         "examples_schema",
         schemas.join("examples-request.json").display().to_string(),
     );
@@ -611,6 +615,12 @@ notes = "notes.md"
         }
         assert!(!text.contains("`reason`: one sentence"));
         assert!(text.contains("for a PR in a stack what the PRs below and above it do"));
+        // The run can check its overview before it returns, with this program.
+        let check = format!(
+            "`{} check-overview <run directory>`",
+            crate::fsx::me().unwrap().display()
+        );
+        assert!(text.contains(&check), "{check}");
     }
 
     #[test]

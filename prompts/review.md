@@ -96,8 +96,11 @@ main thing you could not check. The full lists go in the overview's `checked` an
 Before you return, also write `overview.json` in the run directory: the overview of the PR that
 {{user_name}} reads before the diff to understand it and to know where to look. Write it after your
 probes, so it can cite them, as JSON that fits the JSON Schema in `{{overview_schema}}`. It is a file
-of its own, not part of your findings. Whooper checks it against the diff and drops an overview that
-breaks a rule here, and the review goes on without it.
+of its own, not part of your findings. Whooper checks it against the diff when you return: it leaves
+out each place, layer range, or other part that breaks a rule here, trims lines that reach past
+their hunk, and drops the whole overview when it is not JSON or its top level does not fit the
+schema. Before you return, run `{{check_overview}} <run directory>`, which runs the same check and
+prints each problem it finds; fix each in `overview.json` and run it again until it prints none.
 
 - `summary`: two or three short sentences that orient a reader who doesn't know the PR, with no
   implementation detail. Say what the PR is for, as an outcome a user or the product sees. Say where
