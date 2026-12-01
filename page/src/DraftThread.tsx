@@ -2,6 +2,7 @@ import { createMemo, createSignal, createUniqueId, Show } from "solid-js";
 import { Button, Markdown } from "@prompting-time/ui";
 import { createFeedback, FeedbackLine, type Said } from "./feedback";
 import { addedComment, draftFindings, droppedComment, whyLeftOut, type PageStore } from "./store";
+import { ChangedTag, changedSince } from "./SinceImpact";
 import { commentLabel, kindLabel, TITLE } from "./text";
 
 /** The event a draft card opens its editor on, which the Comment box sends to a card on its line. */
@@ -188,6 +189,10 @@ export function DraftThread(props: { store: PageStore; findingId: string }) {
             <div class="w-thread-head">
               <p class="w-thread-meta">
                 {meta()} · {place()} · {inclusion()}
+                <Show when={changedSince(store.state.review, "drafts", props.findingId)}>
+                  {" "}
+                  <ChangedTag />
+                </Show>
               </p>
               <Show when={folded()}>
                 <span class="w-thread-summary">{own() ? text() : f().title}</span>

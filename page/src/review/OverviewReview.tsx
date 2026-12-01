@@ -1,6 +1,7 @@
-import { createEffect, Match, Show, snapshot, Switch, untrack } from "solid-js";
+import { createEffect, createSignal, Match, Show, snapshot, Switch, untrack } from "solid-js";
 import type { Overview, Review } from "../protocol";
 import { ReviewScreen, type DiffLines } from "../Review";
+import type { SinceTarget } from "../SinceImpact";
 import type { PageStore } from "../store";
 import { ConnectionsView } from "./Connections";
 import { ExamplesView } from "./Examples";
@@ -42,7 +43,14 @@ export function OverviewReview(props: {
     },
   );
   const removed = () => !store.earlier() && store.entry()?.removed_by_user === true;
-  const top = () => <ReviewTop store={store} memory={props.memory} views={props.views} look={props.look} />;
+  // What a count of the new-commits line asked to show, which the walkthrough shows, opening first
+  // in place of the Diff or a view in full.
+  const [jump, setJump] = createSignal<SinceTarget | null>(null);
+  const onJump = (target: SinceTarget) => {
+    if (props.mode !== "walkthrough") props.onMode("walkthrough");
+    setJump({ ...target });
+  };
+  const top = () => <ReviewTop store={store} memory={props.memory} views={props.views} look={props.look} onJump={onJump} />;
   const back = () => props.onMode("walkthrough");
   // The lines Open in Diff asked for, which the Diff takes as it opens, so the Diff opened later from
   // the header opens where it would anyway.
@@ -68,6 +76,8 @@ export function OverviewReview(props: {
             props.onMode("diff");
           }}
           onOpenView={(id) => props.onMode(id)}
+          jump={jump()}
+          onJumped={() => setJump(null)}
         />
         <Switch>
           {/* Plain copies of the store's data, which the views read in keyed lists and the diff's callbacks. */}

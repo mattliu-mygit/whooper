@@ -73,6 +73,10 @@ export interface FakeHostOptions {
   settings?: Record<string, unknown>;
   /** The runs whose PRs the fake sync finds merged, which it skips with the reason merged. */
   syncMerged?: string[];
+  /** What the page's check of run `runId`'s PR head (sync --run) finds: fields of what show-review
+   * prints from then on, such as a since_impact, or null for a check that reads no PR, as for an
+   * earlier review. Without it, every check reads no PR. */
+  checkHead?: (runId: string) => Partial<Shown> | null;
   /** The error a call of action with args fails with instead of running, as whooper-rerun's when gh
    * can't reach GitHub; null runs it. For skip, remove, and retry it is asked for each run, with the
    * run ID first, as for a call that names one run. */
@@ -306,6 +310,8 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
   /** What the page's Refresh read of each run's PR, which replaces the fixture's pr_details. */
   const readDetails = new Map<string, PrDetails>();
   let lastSync: WhooperStatus["sync"] | undefined;
+  /** What each run's check of its PR head found, which show-review prints from then on. */
+  const headFound = new Map<string, Partial<Shown>>();
   let paused = false;
   /** The reviews whooper request queued, by owner/repo#n, which the fake never starts. */
   const requested = new Map<string, QueuedRequest>();
@@ -564,6 +570,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       ...(rewritten.has(runId) ? { overview: structuredClone(rewritten.get(runId)!) } : {}),
       ...(rewrites.has(runId) ? { places_rewrite: structuredClone(rewrites.get(runId)!) } : {}),
       ...(readDetails.has(runId) ? { pr_details: structuredClone(readDetails.get(runId)!) } : {}),
+      ...structuredClone(headFound.get(runId)),
     };
   }
 
@@ -1012,6 +1019,15 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       case "request":
         return request(args);
       case "sync": {
+        if (runId === "--run") {
+          // As whooper sync --run: what it found shows in the review from then on.
+          const id = rest[0];
+          const found = options.checkHead?.(id) ?? null;
+          if (!found) return { run_id: id, checked: false, why: "not the newest review of its PR in the lists", entry: null };
+          headFound.set(id, found);
+          changed(["sync/last.json"]);
+          return { run_id: id, checked: true, why: null, entry: {} };
+        }
         // As whooper-sync does, it skips the merged PRs' reviews that are not skipped yet, and says so.
         const merged = (options.syncMerged ?? []).filter((id) => !skipped.has(id));
         for (const id of merged) {

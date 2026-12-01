@@ -32,6 +32,7 @@ mod rewrite;
 mod round;
 mod schema;
 mod select;
+mod since;
 mod stack;
 mod status;
 mod submit;
@@ -157,7 +158,11 @@ enum Command {
     Restart,
     /// Reads whether each listed review's PR is open, merged, or closed, and whether it has new
     /// commits, and skips the reviews of merged PRs. Reads GitHub; posts nothing.
-    Sync,
+    Sync {
+        /// Reads only this review's PR, now, as the page does when it opens the review.
+        #[arg(long)]
+        run: Option<String>,
+    },
     /// Runs one round now: fetch, poll, select, and a review of each selected item. Posts nothing.
     Round {
         /// Reviews only what the user queued, with no poll, as whooper run does once the user queues a review.
@@ -339,9 +344,9 @@ fn run(cli: Cli) -> Result<()> {
             proc::catch_signals();
             return details::command(&config::state_dir(), &run_id);
         }
-        Command::Sync => {
+        Command::Sync { run } => {
             proc::catch_signals();
-            return sync::command(&config::Whooper::load()?);
+            return sync::command(&config::Whooper::load()?, run.as_deref());
         }
         Command::Select => {
             let whooper = config::Whooper::load()?;

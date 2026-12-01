@@ -12,6 +12,7 @@ import {
   type Drafts,
   type DroppedComment,
   type FileLines,
+  type HeadCheck,
   type DraftChange,
   type Finding,
   type Review,
@@ -140,6 +141,7 @@ function reviewOf(shown: Shown): Review | null {
     overview_dropped: shown.overview_dropped ?? null,
     dropped_problems: shown.dropped_problems ?? [],
     commits_since_review: shown.commits_since_review,
+    since_impact: shown.since_impact ?? null,
     co_change: shown.co_change,
     connections: shown.connections,
     test_gaps: shown.test_gaps,
@@ -278,6 +280,10 @@ export const READS_AT_ONCE = 6;
 /** How long the page waits for Prompting Time to answer an open_file: a Prompting Time from before
  * open_file drops the message and never answers. One that knows it answers in well under a second. */
 export const OPEN_FILE_WAIT_MS = 5_000;
+/** How long after the page's check of a review's PR head another may start, as the review opens again
+ * or the page gets the focus back. */
+export const HEAD_CHECK_MS = 60_000;
+
 /** How long the page gathers changed files after the first one it hears of before it reads again.
  * While reviews run, Prompting Time says files changed every 250 ms or so, and a read of the status
  * can take seconds. */
@@ -501,6 +507,46 @@ export function createPageStore(link: HostLink) {
     }
     await readReview(id);
   }
+
+  // The page's own checks of a review's PR head (whooper sync --run): when each run's last check
+  // started, which spaces them out, the runs one runs for now, and when each run's last check that read
+  // GitHub ended, which the new-commits line says as "checked just now".
+  const headTried = new Map<string, number>();
+  const headChecking = new Set<string>();
+  const [headChecked, setHeadChecked] = createSignal<Readonly<Record<string, number>>>({});
+
+  /**
+   * Reads run `id`'s PR head from GitHub now with whooper sync --run, which saves it as a sync would and
+   * fetches a moved head, so the review's new-commits line and what the commits change are as of now,
+   * not of the last sync, up to 15 minutes old. One check of a run runs at a time, and another starts
+   * only HEAD_CHECK_MS after the last started. It holds no button; once it read GitHub, the status and
+   * the review are read again. A failure, or a check that did not read GitHub, as for an earlier
+   * review of the PR, shows nothing.
+   */
+  async function checkHead(id: string, now = Date.now()) {
+    const tried = headTried.get(id);
+    if (openRun() !== id || headChecking.has(id) || (tried !== undefined && now - tried < HEAD_CHECK_MS)) return;
+    headTried.set(id, now);
+    headChecking.add(id);
+    try {
+      // A read of GitHub, so it takes its turn with the page's reads.
+      const checked = (await readCall("sync", ["--run", id])) as HeadCheck | null;
+      if (!checked?.checked || disposed) return;
+      setHeadChecked((all) => ({ ...all, [id]: Date.now() }));
+      void readStatus();
+      if (openRun() === id) await readReview(id);
+    } catch {
+      // The next sync reads the head anyway.
+    } finally {
+      headChecking.delete(id);
+    }
+  }
+  // Coming back to the page checks the open review's head again, once HEAD_CHECK_MS passed.
+  const onFocus = () => {
+    const id = openRun();
+    if (id) void checkHead(id);
+  };
+  window.addEventListener("focus", onFocus);
 
   /** Reads the open review, again once it shows, when it waits while the user types (whenNotTyping);
    * what arrives after the user opened another route is dropped. A review whose PR details Whooper
@@ -741,7 +787,9 @@ export function createPageStore(link: HostLink) {
     });
     const id = openRun();
     readLists();
-    if (id) void readReview(id);
+    // The check of the PR's head waits for the review's read, so opening many reviews in a row checks
+    // only the one still open once its read ends.
+    if (id) void readReview(id).then(() => checkHead(id));
   }
 
   /** Reads again what the files bear on: the lists always, and the open review when one of its run's
@@ -1186,8 +1234,13 @@ export function createPageStore(link: HostLink) {
         if (s.review?.run_id === id) s.draftsSaid = said;
       });
     },
+    /** When the page's last check of run `id`'s PR head that read GitHub ended, in ms since the epoch,
+     * or null before one. */
+    headCheckedAt: (id: string): number | null => headChecked()[id] ?? null,
+    checkHead,
     dispose: () => {
       disposed = true;
+      window.removeEventListener("focus", onFocus);
       stop();
       stopWatchingTyping();
       clearTimeout(release);

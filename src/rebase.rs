@@ -81,7 +81,7 @@ pub fn candidate(state: &Path, item: &Object) -> Option<Move> {
 
 /// git in clone, without an external diff tool or context lines from the environment, as
 /// whooper-review runs it; what it printed, or its error output.
-fn git(clone: &Path, args: &[&str]) -> std::result::Result<String, String> {
+pub(crate) fn git(clone: &Path, args: &[&str]) -> std::result::Result<String, String> {
     let out = Command::new("git")
         .arg("-C")
         .arg(clone)
@@ -153,12 +153,20 @@ fn changes(repo: &str, moves: &[&Move]) -> Result<Changes> {
         }
     }
     // One git call deletes every ref the fetch wrote.
-    let deletes: String = (0..moves.len())
-        .flat_map(|i| ["head", "base"].map(|end| format!("delete {}\n", refs(i, end))))
-        .collect();
+    delete_refs(
+        &clone,
+        (0..moves.len()).flat_map(|i| ["head", "base"].map(|end| refs(i, end))),
+    );
+    Ok(fetched.map(|_| found))
+}
+
+/// Deletes refs from clone with one git call, as after a fetch into them; a ref that is not there is
+/// left as it is.
+pub(crate) fn delete_refs(clone: &Path, refs: impl IntoIterator<Item = String>) {
+    let deletes: String = refs.into_iter().map(|r| format!("delete {r}\n")).collect();
     if let Ok(mut child) = Command::new("git")
         .arg("-C")
-        .arg(&clone)
+        .arg(clone)
         .args(["update-ref", "--stdin"])
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -170,7 +178,6 @@ fn changes(repo: &str, moves: &[&Move]) -> Result<Changes> {
         }
         let _ = child.wait();
     }
-    Ok(fetched.map(|_| found))
 }
 
 /// Carries move's review forward to its new head, whose merge base is base and change patch: saves

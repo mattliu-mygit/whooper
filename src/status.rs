@@ -486,6 +486,36 @@ fn polled_heads(state: &Path, requested: &Requested) -> Heads {
     heads
 }
 
+/// The PR entries of a sync's last.json.
+fn synced_entries(last: Option<&Object>) -> impl Iterator<Item = &Object> {
+    last.and_then(|l| l.get("prs"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_object)
+}
+
+/// Adds to heads each PR's head as the last sync, or a later check of that one PR, read it: one more
+/// head Whooper knows, dated by when the check read it (the entry's checked_at), else when the sync
+/// ended.
+fn note_synced(heads: &mut Heads, last: Option<&Object>) {
+    let time = |text: Option<&str>| text.and_then(fsx::parse_time).map(|t| t.as_second() as f64);
+    let ended = time(last.and_then(|l| str_of(l, "ended_at"))).unwrap_or(0.0);
+    for entry in synced_entries(last) {
+        if let (Some(repo), Some(pr), Some(head)) = (
+            str_of(entry, "repo"),
+            entry["pr"].as_i64(),
+            str_of(entry, "head_sha"),
+        ) {
+            let when = time(str_of(entry, "checked_at")).unwrap_or(ended);
+            let key = (repo.to_string(), pr);
+            if heads.get(&key).is_none_or(|(w, _)| when >= *w) {
+                heads.insert(key, (when, head.to_string()));
+            }
+        }
+    }
+}
+
 /// The newest poll output, <state>/poll/<UTC start time>.json, whose names sort by time.
 pub fn newest_poll(poll: &Path) -> Option<PathBuf> {
     static POLL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9].*Z\.json$").unwrap());
@@ -710,31 +740,13 @@ impl<'a> Reader<'a> {
         let requested = requested_heads(state);
         let mut polled = polled_heads(state, &requested);
         let mut synced = HashMap::new();
-        let when = last
-            .as_ref()
-            .and_then(|l| str_of(l, "ended_at"))
-            .and_then(fsx::parse_time)
-            .map_or(0.0, |t| t.as_second() as f64);
-        for entry in last
-            .as_ref()
-            .and_then(|l| l.get("prs"))
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_object)
-        {
+        for entry in synced_entries(last.as_ref()) {
             let (Some(repo), Some(pr)) = (str_of(entry, "repo"), entry["pr"].as_i64()) else {
                 continue;
             };
-            let key = (repo.to_string(), pr);
-            // The sync's head is one more head Whooper knows, dated by when the sync ended.
-            if let Some(head) = str_of(entry, "head_sha")
-                && polled.get(&key).is_none_or(|(w, _)| when >= *w)
-            {
-                polled.insert(key.clone(), (when, head.to_string()));
-            }
-            synced.insert(key, entry.clone());
+            synced.insert((repo.to_string(), pr), entry.clone());
         }
+        note_synced(&mut polled, last.as_ref());
         let branches = last
             .as_ref()
             .and_then(|l| l.get("branches"))
@@ -2196,6 +2208,32 @@ pub fn show_asks(state: &Path, run_id: &str) -> Result<Value> {
     Ok(json!({"run_id": run_id, "asks": asks}))
 }
 
+/// The review's draft comments that sit on a line, as since::impact reads them: findings.json's
+/// findings and the left-out candidates whooper show keeps but those the user discarded, then the
+/// comments the user added, each with its ID, path, side, and line.
+fn line_drafts(findings: Option<&Value>, drafts: Option<&Value>) -> Vec<Value> {
+    let discarded: Vec<&Value> = drafts
+        .and_then(|d| d["discarded"].as_array())
+        .into_iter()
+        .flatten()
+        .collect();
+    let list = |v: Option<&Value>, key: &str| -> Vec<Value> {
+        v.and_then(|v| v[key].as_array())
+            .cloned()
+            .unwrap_or_default()
+    };
+    list(findings, "findings")
+        .into_iter()
+        .chain(
+            list(findings, "dropped")
+                .into_iter()
+                .filter(|d| !discarded.contains(&&d["id"])),
+        )
+        .chain(list(drafts, "comments"))
+        .filter(|d| d["line"].is_i64())
+        .collect()
+}
+
 pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
     let run = state.join("runs").join(run_id);
     let Some((started, pr)) = parse_run_id(run_id).filter(|_| run.is_dir()) else {
@@ -2227,9 +2265,12 @@ pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
         .as_ref()
         .and_then(|i| str_of(i, "head_sha"))
         .map(String::from);
+    // The PR's newest head as whooper-status gives it, the last sync's among the heads Whooper knows.
+    let mut heads = polled_heads(state, &requested_heads(state));
+    note_synced(&mut heads, crate::sync::last(state).as_ref());
     let newest = repo.as_ref().and_then(|r| {
         pr_head(
-            &polled_heads(state, &requested_heads(state)),
+            &heads,
             &recorded_heads(&records_folder(state, r, pr)),
             r,
             pr,
@@ -2276,6 +2317,19 @@ pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
         dropped_problems.extend(crate::carried::problems(&run));
         result
     });
+    let drafts = review
+        .findings
+        .as_ref()
+        .and_then(|_| submit::read_drafts(&run).ok());
+    // What the commits since the review change of it, by since.json at the PR's newest head.
+    let since_impact = crate::since::impact(
+        &run,
+        head.as_deref(),
+        newest.as_deref(),
+        &files,
+        &overview,
+        &line_drafts(findings.as_ref(), drafts.as_ref()),
+    );
     let asks: Vec<Value> = crate::ask::ask_files(&run)
         .iter()
         .filter_map(|p| crate::ask::read_ask(p))
@@ -2311,7 +2365,7 @@ pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
         "outcome": review.outcome,
         "findings": findings,
         "safe_to_approve": review.safe,
-        "drafts": if review.findings.is_some() { submit::read_drafts(&run).ok() } else { None },
+        "drafts": drafts,
         "diff": patch,
         "failure": text("failure.txt"),
         "failure_log": failure_log(&run),
@@ -2319,7 +2373,7 @@ pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
         "submitted": review.posted,
         "cause": review.cause,
         "head_sha": head,
-        "rebased": rebased_at_head(&run, findings.as_ref(), review.findings.as_ref().and_then(|_| submit::read_drafts(&run).ok()).as_ref()),
+        "rebased": rebased_at_head(&run, findings.as_ref(), drafts.as_ref()),
         "skipped_by_user": review.skipped,
         "removed_by_user": review.removed,
         "overview": overview,
@@ -2330,6 +2384,7 @@ pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
         // For a follow-up, the comments it checks with their links and replies (follow-up.json).
         "follow_up": crate::follow_up::read(&run),
         "commits_since_review": since,
+        "since_impact": since_impact,
         "co_change": co_change_at(repo.as_deref(), merge_base.as_deref(), started, &paths),
         "connections": after("connections.json"),
         "test_gaps": after("test_gaps.json"),

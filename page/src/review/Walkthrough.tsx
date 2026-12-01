@@ -4,6 +4,7 @@ import type { JSX } from "@solidjs/web";
 import type { LineRange as CodeRange, Finding, Overview, Review } from "../protocol";
 import { draftFindings, leftOutByWhooper, type PageStore } from "../store";
 import { DraftThread } from "../DraftThread";
+import { ChangedTag, changedSince, type SinceTarget } from "../SinceImpact";
 import { createCodeRegions } from "../CodeRegions";
 import { createMoreLines, MoreLinesBar } from "../MoreLines";
 import { excerptWindows } from "../lineWindows";
@@ -60,6 +61,10 @@ type Props = {
   onOpenInDiff(lines: DiffLines): void;
   /** Shows view `id` in full in the walkthrough's place. */
   onOpenView(id: FullViewId): void;
+  /** What a count of the new-commits line asked to show, a place, draft comment, or layer, until the
+   * walkthrough shows it and calls onJumped. */
+  jump?: SinceTarget | null;
+  onJumped?(): void;
 };
 
 /** A place to look with its number, as the list, the navigator, and the gutter call it. */
@@ -481,6 +486,43 @@ export function Walkthrough(props: Props) {
     if (focused) document.getElementById(`place-tab-${runId}-${index + 1}`)?.focus();
     requestAnimationFrame(() => document.getElementById(`place-panel-${runId}`)?.scrollIntoView?.({ block: "nearest" }));
   }
+  /** Shows what a count of the new-commits line asked for: a place selected in Places to look; a
+   * layer unfolded and scrolled to; a draft comment's place selected, or the layer that holds it
+   * unfolded, and its card scrolled to and focused. */
+  function showJump(target: SinceTarget) {
+    if (target.kind === "place") {
+      select(untrack(places).findIndex((entry) => entry.place.id === target.id));
+      return;
+    }
+    if (target.kind === "layer") {
+      reopen(target.id, true);
+      requestAnimationFrame(() => scroller?.querySelector<HTMLElement>(`[data-layer="${target.id}"]`)?.scrollIntoView?.({ block: "start" }));
+      return;
+    }
+    const at = untrack(places).findIndex((entry) => untrack(() => draftsAt(entry.place.id)).includes(target.id));
+    if (at >= 0) select(at);
+    else {
+      const finding = untrack(findings).find((f) => f.id === target.id);
+      const holder = finding && untrack(() => holderAt(finding.path, finding.line));
+      const home = holder && untrack(layers).find((entry) => entry.files.includes(holder));
+      if (home) reopen(home.layer.id, true);
+    }
+    requestAnimationFrame(() => {
+      const card = scroller?.querySelector<HTMLElement>(`[data-draft-id="${CSS.escape(target.id)}"]`);
+      card?.scrollIntoView?.({ block: "center" });
+      card?.focus({ preventScroll: true });
+    });
+  }
+  createEffect(
+    () => props.jump ?? null,
+    (target) => {
+      if (!target) return;
+      untrack(() => {
+        showJump(target);
+        props.onJumped?.();
+      });
+    },
+  );
   /** j and k: the next or previous place in Places to look, wrapping at the ends. */
   const step = (by: number) => {
     const count = untrack(places).length;
@@ -952,6 +994,9 @@ export function Walkthrough(props: Props) {
                               {rangeText(entry.place)}
                               {draftCount(entry.place.id) > 0 ? ` · ${plural(draftCount(entry.place.id), "draft comment")}` : ""}
                             </span>
+                            <Show when={changedSince(review(), "places", entry.place.id)}>
+                              <ChangedTag />
+                            </Show>
                           </span>
                         </button>
                       )}
@@ -966,7 +1011,13 @@ export function Walkthrough(props: Props) {
                         return (
                           <>
                             <p class="walk-eyebrow">Place {entry().number} of {places().length} · {rangeText(place())}</p>
-                            <p class="place-title">{place().title}</p>
+                            <p class="place-title">
+                              {place().title}
+                              <Show when={changedSince(review(), "places", id)}>
+                                {" "}
+                                <ChangedTag />
+                              </Show>
+                            </p>
                             <PlaceText place={place()} whole />
                             <p class="place-evidence">{EVIDENCE[place().evidence.kind]} · <Inline text={place().evidence.detail} /></p>
                             <Show when={gapsOf(id)}>{(gaps) => <PlaceGaps gaps={gaps()} />}</Show>
