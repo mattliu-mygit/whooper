@@ -7,7 +7,15 @@ export const TITLE = manifest.title;
 
 /** The Conventional Comments word for a finding's kind, as whooper-submit labels a comment without one. */
 export function kindLabel(kind: Finding["kind"]): string {
-  return { caller_visible_bug: "issue", ci_failure: "issue", nit: "nit", question: "question", other: "suggestion", comment: "comment" }[kind];
+  return { caller_visible_bug: "issue", ci_failure: "issue", nit: "nit", question: "question", other: "suggestion", comment: "comment", dropped: "suggestion" }[kind];
+}
+
+/** The Conventional Comments label that opens a comment, such as question for "**question:** Why?",
+ * lowercased, with nitpick read as nit, as label_of in src/submit.rs reads it; null for a comment that
+ * opens with none. */
+export function commentLabel(text: string): string | null {
+  const label = /^\*\*([A-Za-z]+)(?: \([^)]*\))?:\*\*/.exec(text.trim())?.[1].toLowerCase() ?? null;
+  return label === "nitpick" ? "nit" : label;
 }
 
 export function verdictText(verdict: Verdict): string {

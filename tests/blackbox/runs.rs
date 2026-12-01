@@ -309,6 +309,41 @@ fn findings_that_do_not_fit_move_aside_and_an_overview_in_findings_moves_to_over
     assert!(run.join("overview.invalid.json").exists());
 }
 
+/// A left-out candidate that breaks the schema is skipped on its own and never fails the run, as
+/// one bad part of an overview never drops the rest.
+#[test]
+fn a_bad_left_out_candidate_is_skipped_and_the_review_still_finishes() {
+    let w = Whooper::new();
+    let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
+    w.fake_claude("");
+    let good = json!({"id": "d1", "path": "a.txt", "line": 1, "side": "RIGHT", "title": "Maybe rename",
+        "body": "**nit:** The name could be clearer.", "reason": "The README already explains it."});
+    let no_reason = json!({"id": "d2", "path": "a.txt", "side": "RIGHT", "title": "No reason",
+        "body": "**question:** Why?"});
+    fs::write(
+        w.fakes.join("result.json"),
+        json!({"type": "result", "subtype": "success", "structured_output": {
+            "status": "reviewed", "skip_reason": "", "findings": [], "dropped": [good, no_reason],
+            "approval": {"verdict": "approve_once_ci_passes", "reason": "Read the diff."}}})
+        .to_string(),
+    )
+    .unwrap();
+    let (out, run) = review(&w, &item);
+    assert_eq!(out.status.code(), Some(0), "{}", err(&out));
+    assert!(
+        err(&out).contains("skipped the left-out comment at dropped[1]: dropped[1] lacks reason"),
+        "{}",
+        err(&out)
+    );
+    assert!(!run.join("findings.invalid.json").exists());
+    let run_id = run.file_name().unwrap().to_str().unwrap();
+    let shown: Value = serde_json::from_str(&w.ok(&["show", run_id])).unwrap();
+    assert_eq!(shown["outcome"], "reviewed");
+    assert_eq!(shown["findings"]["dropped"][0]["id"], "d1");
+    assert_eq!(shown["findings"]["dropped"].as_array().unwrap().len(), 1);
+    assert_eq!(shown["dropped_problems"][0]["at"], "dropped[1]");
+}
+
 #[test]
 fn a_review_refuses_a_pr_a_live_review_holds_and_takes_over_a_stale_lock() {
     let w = Whooper::new();

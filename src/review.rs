@@ -14,7 +14,8 @@
 //! says. Then the repo's setup script, if the config names one, prepares anything else the run
 //! needs, the connections step starts beside the rest, and the test-gaps step saves test_gaps.json. The
 //! run itself has no GitHub login, and its agent denies the Slack writes, so it can post nothing. Its
-//! findings.json must fit schemas/findings.json, and a run that passes [review] timeout_minutes is
+//! findings.json must fit schemas/findings.json, but for its dropped list, whose candidates that don't
+//! fit are skipped one by one (submit::dropped_comments), and a run that passes [review] timeout_minutes is
 //! stopped. Once the run ends: its overview is checked (overview.json, or overview.invalid.json with
 //! why when Whooper drops all of it), the review waits for the connections step, and the examples and mutation steps run. Whatever
 //! each step finds, and even if it fails, the review goes on as it would without its file.
@@ -1027,10 +1028,13 @@ impl Review {
             )));
         }
         let schema_path = config::root().join("schemas/findings.json");
-        let fits = match fsx::read_json(&findings) {
-            Some(value) => {
-                crate::schema::check(&value, &crate::status::findings_schema()?, "the value")
-            }
+        let written = fsx::read_json(&findings);
+        let fits = match &written {
+            Some(value) => crate::status::check_findings(
+                value,
+                &crate::status::findings_schema()?,
+                "the value",
+            ),
             None => Err("it is not JSON".to_string()),
         };
         if let Err(e) = fits {
@@ -1043,6 +1047,16 @@ impl Review {
             return Err(die(
                 "the review run's findings.json does not fit the schema",
             ));
+        }
+        // A left-out candidate that breaks the schema is skipped, not a failed run; whooper show lists
+        // each as dropped_problems.
+        let (_, problems) = crate::submit::dropped_comments(written.as_ref().unwrap());
+        for p in &problems {
+            eprintln!(
+                "whooper-review: skipped the left-out comment at {}: {}",
+                p["at"].as_str().unwrap_or_default(),
+                p["reason"].as_str().unwrap_or_default()
+            );
         }
         if !run.join("log.md").is_file() {
             eprintln!("whooper-review: the run wrote no log.md");

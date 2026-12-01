@@ -1,7 +1,7 @@
 import { createSignal, For, Show, untrack } from "solid-js";
 import { Button, ChevronDownIcon, ChevronRightIcon, CloseIcon, IconButton, StatusDot, type Status } from "@prompting-time/ui";
 import type { CommitSinceReview, Review, Shown, StatusReview } from "../protocol";
-import type { PageStore } from "../store";
+import { includedDropped, safeToApprove, type PageStore } from "../store";
 import { plural, shortDate, shortSha, submittedText, unsafeReasons, verdictText, whenText } from "../text";
 import type { LastLook, ReviewMemory } from "./memory";
 import { viewHasData, viewName, type ReviewViews } from "./views";
@@ -25,10 +25,13 @@ export function verdictTone(shown: Pick<Shown, "outcome" | "safe_to_approve">): 
 export function VerdictBanner(props: { review: Review; shown: Shown; entry: StatusReview | null; number: number }) {
   const findings = () => props.review.findings;
   const skipped = () => findings().status === "skipped";
+  // A candidate the review left out that the user included counts as a finding of its label.
+  const safe = () => safeToApprove(props.shown, props.review);
+  const tone = () => verdictTone({ outcome: props.shown.outcome, safe_to_approve: safe() });
   const words = () => {
     const verdict = findings().approval.verdict;
-    if (verdict === "approve_once_ci_passes" && !props.shown.safe_to_approve)
-      return capital(`${verdictText(verdict)} · ${unsafeReasons(skipped(), findings().findings.map((finding) => finding.kind).filter((kind) => kind !== "nit"))}`);
+    const kinds = [...findings().findings, ...includedDropped(props.review)].map((finding) => finding.kind).filter((kind) => kind !== "nit");
+    if (verdict === "approve_once_ci_passes" && !safe()) return capital(`${verdictText(verdict)} · ${unsafeReasons(skipped(), kinds)}`);
     return capital(skipped() ? "skipped, look first" : verdictText(verdict));
   };
   const reason = () => props.review.overview?.verdict_reason || findings().approval.reason;
@@ -42,9 +45,9 @@ export function VerdictBanner(props: { review: Review; shown: Shown; entry: Stat
       .filter(Boolean)
       .join(" · ");
   return (
-    <section class="verdict-banner" data-tone={verdictTone(props.shown)} aria-label="Verdict">
+    <section class="verdict-banner" data-tone={tone()} aria-label="Verdict">
       <p class="verdict-banner-head">
-        <StatusDot status={verdictTone(props.shown)} />
+        <StatusDot status={tone()} />
         <span class="verdict-banner-words">{words()}</span>
         <span class="verdict-banner-meta">{meta()}</span>
       </p>

@@ -12,6 +12,7 @@ import { createDecision, SubmitRefusal } from "./decision";
 import type { Finding, Review } from "./protocol";
 import { draftFindings, type PageStore } from "./store";
 import { provideHidden } from "./review/find";
+import { OverviewProblems } from "./review/OverviewProblems";
 import { draftText, drawnLines } from "./review/findText";
 import { TITLE, verdictText } from "./text";
 
@@ -106,6 +107,10 @@ export function ReviewScreen(props: { store: PageStore; top?: JSX.Element; openA
             {TITLE} dropped this review's overview, so it has no walkthrough: {why()}.
           </p>
         )}
+      </Show>
+      {/* Each candidate the review left out that Whooper skipped, as it broke the schema; the walkthrough says it too. */}
+      <Show when={!props.top}>
+        <OverviewProblems problems={review().dropped_problems} />
       </Show>
       <div class="w-body" data-rail={fit.folded() ? "" : undefined}>
         <Show

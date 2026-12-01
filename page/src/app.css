@@ -287,6 +287,14 @@ ul {
   font-size: var(--s-size-xs);
 }
 
+/* Why the review left a candidate out: one quiet line under its header, folded or not. */
+.w-thread-why {
+  margin: 0;
+  color: var(--s-text-muted);
+  font-size: var(--s-size-xs);
+  overflow-wrap: anywhere;
+}
+
 .w-thread-body {
   min-inline-size: 0;
   overflow-wrap: anywhere;

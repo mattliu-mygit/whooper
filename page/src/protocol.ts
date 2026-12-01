@@ -388,6 +388,9 @@ export interface Shown {
   overview_problems?: OverviewProblem[];
   /** Why Whooper dropped the whole overview, when it did; left out by an older Whooper. */
   overview_dropped?: string | null;
+  /** Each candidate in findings.json's dropped that Whooper skipped, and why; left out by an older
+   * Whooper. */
+  dropped_problems?: OverviewProblem[];
   commits_since_review: CommitSinceReview[] | null;
   co_change: CoChange[];
   connections: Connections | null;
@@ -516,8 +519,27 @@ export interface Finding {
   in_diff: boolean;
   title: string;
   draft: string;
-  /** comment for a comment the user added (Drafts' comments), which findings.json never holds. */
-  kind: "caller_visible_bug" | "ci_failure" | "nit" | "question" | "other" | "comment";
+  /** comment for a comment the user added (Drafts' comments), and dropped for a candidate the review
+   * left out (FindingsResult's dropped), which findings.json's findings never hold. */
+  kind: "caller_visible_bug" | "ci_failure" | "nit" | "question" | "other" | "comment" | "dropped";
+}
+
+/** A candidate comment the review considered and left out, from findings.json's dropped as
+ * whooper-show keeps it: the page shows it as a draft comment that starts left out, with why. */
+export interface DroppedComment {
+  /** d1, d2, and so on. */
+  id: string;
+  path: string;
+  /** Absent when the point is about no line of the diff. */
+  line?: number;
+  side: "LEFT" | "RIGHT";
+  /** Whether the line is inside a hunk of the PR's diff, which whooper-show adds; false without a line. */
+  in_diff: boolean;
+  title: string;
+  /** The comment as it would post, opened with its Conventional Comments label. */
+  body: string;
+  /** Why the review left it out, in plain words. */
+  reason: string;
 }
 
 /** findings.json, which fits schemas/findings.json. */
@@ -526,6 +548,9 @@ export interface FindingsResult {
   skip_reason: string;
   approval: { verdict: Verdict; reason: string };
   findings: Finding[];
+  /** The candidates the review left out that Whooper keeps; absent for a review from before Whooper
+   * read them. */
+  dropped?: DroppedComment[];
 }
 
 /** What `bin/whooper-draft <run_id>` prints: the review's event and message, and per finding ID
@@ -541,6 +566,9 @@ export interface Drafts {
   /** The IDs of the places to look whose suggested comment the user dismissed, `whooper draft
    * dismiss`; absent before the first. */
   dismissed?: string[];
+  /** The IDs of the candidates the review left out that the user discarded, `whooper draft remove`,
+   * which the page no longer shows and which never post; absent before the first. */
+  discarded?: string[];
 }
 
 /** A comment added on a line of the diff, from a selection or an answer. */
@@ -750,6 +778,8 @@ export interface Review {
   overview_problems: OverviewProblem[];
   /** Why Whooper dropped the whole overview, which the Diff says; null when it didn't. */
   overview_dropped: string | null;
+  /** Each candidate the review left out that Whooper skipped, as it broke the schema, and why. */
+  dropped_problems: OverviewProblem[];
   commits_since_review: CommitSinceReview[] | null;
   /** At most 5, highest ratio first. */
   co_change: CoChange[];

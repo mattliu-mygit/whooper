@@ -43,6 +43,24 @@
           "observed": { "type": "string", "description": "Not used; leave it out." }
         }
       }
+    },
+    "dropped": {
+      "type": "array",
+      "description": "The candidate comments the review considered and left out, each with why. The user sees each as a draft comment that starts left out. Whooper checks each on its own and skips one that does not fit, so a bad one never fails the run.",
+      "items": {
+        "type": "object",
+        "required": ["id", "path", "side", "title", "body", "reason"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "minLength": 1, "description": "d1, d2, ..., the numbers the log gives them." },
+          "path": { "type": "string", "minLength": 1, "description": "Repository-relative path of the file the comment would go on." },
+          "line": { "type": "integer", "minimum": 1, "description": "The line it would go on, inside a hunk of the diff; leave it out when the point is about no line of the diff." },
+          "side": { "enum": ["LEFT", "RIGHT"], "description": "RIGHT for a line of the head, LEFT for a deleted line." },
+          "title": { "type": "string", "minLength": 1, "description": "One line saying what the comment would point out." },
+          "body": { "type": "string", "minLength": 1, "maxLength": 3000, "description": "The comment as the user would post it, opened with its Conventional Comments label, such as **question:**." },
+          "reason": { "type": "string", "minLength": 1, "description": "Why the review left it out, in plain words, such as \"the test at line 40 already covers this\"." }
+        }
+      }
     }
   }
 }

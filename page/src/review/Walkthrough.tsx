@@ -762,6 +762,7 @@ export function Walkthrough(props: Props) {
             <div data-part="verdict">
               {props.top}
               <OverviewProblems problems={review().overview_problems} />
+              <OverviewProblems problems={review().dropped_problems} />
             </div>
             <FoldSection
               part="description"

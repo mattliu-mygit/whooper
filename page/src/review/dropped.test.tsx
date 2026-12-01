@@ -1,0 +1,168 @@
+import { screen, waitFor, within } from "@testing-library/dom";
+import { describe, expect, it, vi, type Mock } from "vitest";
+import { RETRY_RUN } from "../fixtures";
+import type { DroppedComment, FindingsResult, OverviewProblem } from "../protocol";
+import { enabled, fireEvent, openReview, press, SLOW, walkthrough } from "../test/review";
+
+// The candidate comments the review left out (findings.json's dropped), on the retry review: a safe
+// run whose one finding is a nit, so its drafts start as an approval of that nit.
+
+const RUN = RETRY_RUN;
+/** A question at place 2's lines, a comment with no label on a line no place holds, and a nit on no line. */
+const DROPPED: DroppedComment[] = [
+  {
+    id: "d1",
+    path: "src/client.rs",
+    line: 2,
+    side: "RIGHT",
+    in_diff: true,
+    title: "Five attempts could be a setting",
+    body: "**question:** Should five attempts be a setting?",
+    reason: "The PR's description says the uploads team chose five.",
+  },
+  { id: "d2", path: "src/retry.rs", line: 3, side: "RIGHT", in_diff: true, title: "Derive Debug", body: "`RetryPolicy` could derive `Debug`.", reason: "No caller prints it." },
+  { id: "d3", path: "src/client.rs", side: "RIGHT", in_diff: false, title: "Old loop", body: "**nit:** The old loop is gone.", reason: "It's on no line of the diff." },
+];
+const findings = (): FindingsResult => ({
+  status: "reviewed",
+  skip_reason: "",
+  approval: { verdict: "approve_once_ci_passes", reason: "Small and tested." },
+  findings: [{ id: "1", path: "src/retry.rs", line: 7, side: "RIGHT", in_diff: true, title: "The delay overflows", draft: "**nit:** `2u64.pow` overflows after 64 attempts.", kind: "nit" }],
+  dropped: structuredClone(DROPPED),
+});
+const SKIPPED: OverviewProblem = { action: "couldn't read", item: "left-out comment", at: "dropped[3]", title: "No reason", reason: "dropped[3] lacks reason" };
+
+const renderReview = (options: Parameters<typeof openReview>[2] = {}) => openReview(RUN, { findings: findings(), dropped_problems: [SKIPPED] }, options);
+const panel = () => screen.getByRole("tabpanel");
+/** A draft comment's card outside Places to look: under its line, or among the other draft comments. */
+const card = (place: string) =>
+  waitFor(() => {
+    const found = screen.getAllByRole("region", { name: `Draft comment on ${place}` }).find((element) => !element.closest('[data-part="places"]'));
+    if (!found) throw new Error(`no card for ${place} yet`);
+    return found;
+  }, SLOW);
+const headButtons = (element: HTMLElement) => [...element.querySelectorAll(".w-thread-head button")].map((button) => button.textContent);
+const changes = (host: ReturnType<typeof renderReview>) => host.calls("draft").filter((args) => args.length > 1);
+const submitBar = () => screen.getByRole("region", { name: "Submit review" });
+const toDiff = async () => {
+  fireEvent.click(screen.getByRole("button", { name: "Diff" }));
+  return card("retry.rs:3");
+};
+const confirmed = (confirmSubmit: Mock) => {
+  const shown = confirmSubmit.mock.calls[0][0] as string;
+  return JSON.parse(shown.slice(shown.indexOf("{")));
+};
+
+describe("a candidate comment the review left out", () => {
+  it("shows as a draft comment that starts left out by Whooper, with why, at its place, among the others, and in the counts", async () => {
+    renderReview();
+    await walkthrough();
+    press("j");
+    const atPlace = await within(panel()).findByRole("region", { name: "Draft comment on client.rs:2" }, SLOW);
+    expect(atPlace).toHaveTextContent("Whooper's draft comment · question · client.rs:2 · left out by Whooper");
+    expect(atPlace).toHaveTextContent("Left out by Whooper: The PR's description says the uploads team chose five.");
+    expect(atPlace).toHaveTextContent("Five attempts could be a setting");
+    expect(atPlace).toHaveClass("w-thread-folded");
+    expect(headButtons(atPlace)).toEqual(["Include", "Discard"]);
+    // The one with no label is a suggestion, and the one on no line names only its file.
+    const others = await screen.findByRole("region", { name: /^Other draft comments/ }, SLOW);
+    expect(within(others).getByRole("region", { name: "Draft comment on retry.rs:3" })).toHaveTextContent("Whooper's draft comment · suggestion · retry.rs:3 · left out by Whooper");
+    expect(within(others).getByRole("region", { name: "Draft comment on client.rs" })).toHaveTextContent("Left out by Whooper: It's on no line of the diff.");
+    expect(screen.getByRole("button", { name: /^Decide / })).toHaveTextContent("1 included · 0 left out · 3 left out by Whooper");
+    // What Whooper skipped of the list, as it says what it left out of the overview.
+    expect(screen.getByText("Whooper couldn't read 1 left-out comment: dropped[3] lacks reason.")).toBeInTheDocument();
+
+    await toDiff();
+    expect(submitBar()).toHaveTextContent("1 included · 0 left out · 3 left out by Whooper");
+  }, 30_000);
+
+  it("includes one, which shows its comment and posts it with the vetted line once edited, and leaving it out again is the user's", async () => {
+    const confirmSubmit = vi.fn().mockResolvedValue(true);
+    const host = renderReview({ confirmSubmit });
+    await walkthrough();
+    const d2 = await toDiff();
+    fireEvent.click(within(d2).getByRole("button", { name: "Include" }));
+    await waitFor(() => expect(d2).toHaveTextContent("Whooper's draft comment · suggestion · retry.rs:3 · included"));
+    expect(within(d2).getByText("RetryPolicy", { selector: "code" })).toBeInTheDocument();
+    await waitFor(() => expect(submitBar()).toHaveTextContent("2 included · 0 left out · 2 left out by Whooper"));
+    expect(headButtons(d2)).toEqual(["Leave out", "Edit", "Discard"]);
+
+    fireEvent.click(await enabled(() => within(d2).getByRole("button", { name: "Leave out" })));
+    await waitFor(() => expect(d2).toHaveTextContent("retry.rs:3 · left out"));
+    expect(d2.querySelector(".w-thread-meta")?.textContent).toMatch(/· left out$/);
+    await waitFor(() => expect(submitBar()).toHaveTextContent("1 included · 1 left out · 2 left out by Whooper"));
+
+    fireEvent.click(await enabled(() => within(d2).getByRole("button", { name: "Include" })));
+    fireEvent.click(await enabled(() => within(d2).getByRole("button", { name: "Edit" })));
+    fireEvent.input(within(d2).getByRole("textbox", { name: "Comment" }), { target: { value: "**nit:** Derive `Debug`." } });
+    fireEvent.click(within(d2).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(d2).toHaveTextContent("Whooper's draft comment · nit · retry.rs:3 · included"));
+    expect(changes(host)).toEqual([
+      [RUN, "include", "d2"],
+      [RUN, "leave-out", "d2"],
+      [RUN, "include", "d2"],
+      [RUN, "text", "d2", "**nit:** Derive `Debug`."],
+    ]);
+    // A nit leaves the run safe to approve, so the approval posts it with the finding.
+    fireEvent.click(await enabled(() => within(submitBar()).getByRole("button", { name: "Submit review" })));
+    await waitFor(() => expect(confirmSubmit).toHaveBeenCalled(), SLOW);
+    expect(confirmed(confirmSubmit).comments).toEqual([
+      { path: "src/retry.rs", line: 7, side: "RIGHT", body: "AI comment (vetted)\n\n**nit:** `2u64.pow` overflows after 64 attempts." },
+      { path: "src/retry.rs", line: 3, side: "RIGHT", body: "AI comment (vetted)\n\n**nit:** Derive `Debug`." },
+    ]);
+  }, 30_000);
+
+  it("makes an approval unsafe once included as a question, as a question finding does", async () => {
+    const host = renderReview();
+    await walkthrough();
+    expect(screen.getByRole("region", { name: "Verdict" })).toHaveTextContent("Approve once CI passes");
+    host.changeFromElsewhere(RUN, "include", "d1");
+    await waitFor(() => expect(screen.getByRole("region", { name: "Verdict" })).toHaveTextContent("Approve once CI passes · has a question"));
+    await toDiff();
+    const bar = submitBar();
+    expect(within(bar).getByRole("radio", { name: "Approve" })).toBeChecked();
+    fireEvent.click(await enabled(() => within(bar).getByRole("button", { name: "Submit review" })));
+    expect(await within(bar).findByText(/Whooper flagged a question on this PR: Five attempts could be a setting/)).toBeInTheDocument();
+    expect(within(bar).getByText(/Approve anyway, or post as a comment\?/)).toBeInTheDocument();
+    expect(host.calls("submit")).toEqual([]);
+    // Left out again, it argues for nothing.
+    host.changeFromElsewhere(RUN, "leave-out", "d1");
+    await waitFor(() => expect(bar).toHaveTextContent("1 included · 1 left out · 2 left out by Whooper"));
+    expect(screen.queryByText("has a question", { exact: false })).not.toBeInTheDocument();
+  }, 30_000);
+
+  it("Discard takes it out of the review through whooper draft remove", async () => {
+    const host = renderReview();
+    await walkthrough();
+    const d2 = await toDiff();
+    fireEvent.click(within(d2).getByRole("button", { name: "Discard" }));
+    expect(await screen.findByText("Discarded. The comment Whooper left out on retry.rs:3 is out of the review.")).toHaveAttribute("role", "status");
+    expect(screen.queryByRole("region", { name: "Draft comment on retry.rs:3" })).not.toBeInTheDocument();
+    expect(changes(host)).toEqual([[RUN, "remove", "d2"]]);
+    expect(submitBar()).toHaveTextContent("1 included · 0 left out · 2 left out by Whooper");
+  }, 30_000);
+
+  it("is found with ⌘F by its reason, under its line in the layer and among the other draft comments", async () => {
+    renderReview();
+    await walkthrough();
+    await card("retry.rs:3");
+    fireEvent.keyDown(document.body, { key: "f", metaKey: true });
+    const find = screen.getByRole("search", { name: "Find in this review" });
+    fireEvent.input(within(find).getByRole("textbox", { name: "Find in this review" }), { target: { value: "No caller prints it" } });
+    await waitFor(() => expect(within(find).getByRole("status").textContent).toMatch(/^1 of 2/), SLOW);
+    expect(document.querySelector("[data-find-current]")?.closest(".w-thread")).toHaveAttribute("data-draft-id", "d2");
+  }, 30_000);
+});
+
+describe("a review from before Whooper read the candidates it left out", () => {
+  it("shows its drafts and counts as before", async () => {
+    const { dropped: _, ...old } = findings();
+    openReview(RUN, { findings: old });
+    await walkthrough();
+    fireEvent.click(screen.getByRole("button", { name: "Diff" }));
+    await card("retry.rs:7");
+    expect(submitBar()).toHaveTextContent("1 included · 0 left out");
+    expect(submitBar()).not.toHaveTextContent("by Whooper");
+    expect(screen.queryByText(/couldn't read/)).not.toBeInTheDocument();
+  }, 30_000);
+});

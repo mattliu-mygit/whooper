@@ -192,8 +192,62 @@ pub fn read_valid_findings(run: &Path, command: &str) -> Result<Value> {
         )
     };
     let result: Value = serde_json::from_slice(&bytes).map_err(|e| unfit(e.to_string()))?;
-    crate::schema::check(&result, &findings_schema()?, "findings.json").map_err(unfit)?;
+    crate::status::check_findings(&result, &findings_schema()?, "findings.json").map_err(unfit)?;
     Ok(result)
+}
+
+/// The candidate comments the review left out, from findings.json's dropped list (result), that
+/// Whooper keeps, each as the run wrote it, and one problem for each other, as the page lists it:
+/// what Whooper did, the kind of item, where the run wrote it, as dropped[2], its title, and why, in
+/// words that follow "Whooper couldn't read 1 left-out comment: ". A candidate is skipped when it
+/// does not fit the schema's item for the list, or when an earlier finding or candidate has its ID.
+/// None of this fails the run: a review without the list, from before Whooper read it, has no
+/// candidates and no problems.
+pub fn dropped_comments(result: &Value) -> (Vec<Value>, Vec<Value>) {
+    let problem = |at: String, title: Option<&str>, reason: String| {
+        let item = "left-out comment";
+        json!({"action": "couldn't read", "item": item, "at": at, "title": title, "reason": reason})
+    };
+    let list = match result.get("dropped") {
+        None => return (vec![], vec![]),
+        Some(Value::Array(list)) => list,
+        Some(_) => {
+            let reason = "dropped is not a list".to_string();
+            return (vec![], vec![problem("dropped".into(), None, reason)]);
+        }
+    };
+    let item = match findings_schema() {
+        Ok(schema) => schema["properties"]["dropped"]["items"].clone(),
+        Err(e) => {
+            let reason = format!("schemas/findings.json cannot be read: {}", e.message);
+            return (vec![], vec![problem("dropped".into(), None, reason)]);
+        }
+    };
+    let mut ids: Vec<&str> = result["findings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|f| f["id"].as_str())
+        .collect();
+    let (mut kept, mut problems) = (vec![], vec![]);
+    for (i, d) in list.iter().enumerate() {
+        let at = format!("dropped[{i}]");
+        let checked = crate::schema::check(d, &item, &at).and_then(|()| {
+            let id = d["id"].as_str().unwrap_or_default();
+            if ids.contains(&id) {
+                return Err(format!(
+                    "its ID {id} is taken by an earlier finding or comment"
+                ));
+            }
+            ids.push(id);
+            Ok(())
+        });
+        match checked {
+            Ok(()) => kept.push(d.clone()),
+            Err(reason) => problems.push(problem(at, d["title"].as_str(), reason)),
+        }
+    }
+    (kept, problems)
 }
 
 /// The user's choices for a review run, from drafts.json: the review's event, APPROVE or COMMENT, its
@@ -201,7 +255,8 @@ pub fn read_valid_findings(run: &Path, command: &str) -> Result<Value> {
 /// changes anything, every finding on a line of the diff starts included, and the review starts as an
 /// approval when run_concerns finds nothing against the run, else as a comment. A finding the drafts
 /// don't name is left out; the page says why: its line is outside the diff, where GitHub takes no
-/// comment.
+/// comment. A candidate the review left out (dropped_comments) starts left out too, and the page says
+/// the review left it out, and why.
 pub fn read_drafts(run: &Path) -> Result<Value> {
     if let Some(drafts) = fsx::read_json(&run.join("drafts.json")) {
         return Ok(drafts);
@@ -230,7 +285,10 @@ pub fn read_drafts(run: &Path) -> Result<Value> {
 }
 
 /// What argues against approving the PR: a review that failed, with failure.txt's reason; a review
-/// the run skipped; a verdict other than approve_once_ci_passes; and each finding that is not a nit.
+/// the run skipped; a verdict other than approve_once_ci_passes; each finding that is not a nit; and
+/// each candidate the review left out that the user included, whose comment, as it would post, is not
+/// a nit. A candidate that stays left out never posts, so it argues for nothing. It reads drafts.json
+/// itself, not read_drafts, whose first drafts call this; without the file nothing is included yet.
 pub fn run_concerns(run: &Path, result: &Value) -> Vec<String> {
     let mut concerns = Vec::new();
     if let Some(text) = fsx::read_text(&run.join("failure.txt")) {
@@ -266,8 +324,52 @@ pub fn run_concerns(run: &Path, result: &Value) -> Vec<String> {
             ));
         }
     }
+    let drafts = fsx::read_json(&run.join("drafts.json")).unwrap_or(Value::Null);
+    for d in dropped_comments(result).0 {
+        let id = d["id"].as_str().unwrap_or_default();
+        let choice = &drafts["findings"][id];
+        if choice["included"] != true {
+            continue;
+        }
+        let text = choice["text"]
+            .as_str()
+            .or(d["body"].as_str())
+            .unwrap_or_default();
+        let label = label_of(text).unwrap_or_else(|| "suggestion".into());
+        if label != "nit" {
+            concerns.push(format!(
+                "left-out comment {id}, which you included, is a {label}: {} ({})",
+                d["title"].as_str().unwrap_or_default(),
+                spot(&d)
+            ));
+        }
+    }
     concerns
 }
+
+/// Where a comment goes, as path:line, or the path alone for a left-out candidate on no line.
+fn spot(f: &Value) -> String {
+    let path = f["path"].as_str().unwrap_or_default();
+    match f["line"].as_i64() {
+        Some(line) => format!("{path}:{line}"),
+        None => path.to_string(),
+    }
+}
+
+/// The Conventional Comments label that opens a comment's text, such as **question:** or
+/// **nit (non-blocking):**, lowercased, with nitpick read as nit; None when it opens with none.
+fn label_of(text: &str) -> Option<String> {
+    let label = LABEL.captures(text.trim())?[1].to_lowercase();
+    Some(if label == "nitpick" {
+        "nit".into()
+    } else {
+        label
+    })
+}
+
+/// A Conventional Comments label at the start of a comment: **question:**, **nit (non-blocking):**.
+static LABEL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\*\*([A-Za-z]+)(?: \([^)]*\))?:\*\*").unwrap());
 
 /// whooper-draft: prints a run's drafts, or makes one change to them and prints the result.
 pub fn draft(state: &Path, args: &[String]) -> Result<()> {
@@ -332,10 +434,16 @@ fn change_drafts(run: &Path, change: &str, args: &[String]) -> Result<Value> {
     let _lock = fsx::folder_lock(run)?;
     let mut drafts = read_drafts(run)?;
     let findings: Value = serde_json::from_slice(&fs::read(run.join("findings.json"))?)?;
+    let dropped: Vec<Value> = dropped_comments(&findings)
+        .0
+        .into_iter()
+        .filter(|d| !discarded(&drafts, d))
+        .collect();
     let mut ids: Vec<String> = findings["findings"]
         .as_array()
         .into_iter()
         .flatten()
+        .chain(&dropped)
         .chain(added_comments(&drafts))
         .filter_map(|f| f["id"].as_str().map(String::from))
         .collect();
@@ -348,6 +456,9 @@ fn change_drafts(run: &Path, change: &str, args: &[String]) -> Result<Value> {
             };
             let id = add_comment(run, &mut drafts, &ids, args, origin)?;
             ids.push(id);
+        }
+        "remove" if dropped.iter().any(|d| d["id"] == args[0]) => {
+            discard_dropped(&mut drafts, &args[0])
         }
         "remove" => remove_comment(&mut drafts, &findings, &args[0])?,
         "dismiss" => {
@@ -393,6 +504,25 @@ fn change_drafts(run: &Path, change: &str, args: &[String]) -> Result<Value> {
 /// ask, each with its ID, path, line, side, and text, in the order added.
 fn added_comments(drafts: &Value) -> impl Iterator<Item = &Value> {
     drafts["comments"].as_array().into_iter().flatten()
+}
+
+/// Whether the user discarded d, a candidate the review left out, with whooper draft remove.
+fn discarded(drafts: &Value, d: &Value) -> bool {
+    drafts["discarded"]
+        .as_array()
+        .is_some_and(|ids| ids.contains(&d["id"]))
+}
+
+/// Discards the candidate id the review left out: drafts lists it under discarded, which the page
+/// no longer shows and which never posts, and forgets its choice and edited text.
+fn discard_dropped(drafts: &mut Value, id: &str) {
+    match drafts["discarded"].as_array_mut() {
+        Some(ids) => ids.push(json!(id)),
+        None => drafts["discarded"] = json!([id]),
+    }
+    if let Some(choices) = drafts["findings"].as_object_mut() {
+        choices.remove(id);
+    }
 }
 
 /// Who wrote an added comment: the user; the review's agent in its answer to ask n, which the user
@@ -523,15 +653,18 @@ fn add_comment(
 }
 
 /// The comments whooper-submit posts, as (finding, body) pairs in findings.json's order, then the
-/// comments the user added in the order added: one for each the drafts include. A finding's body is
-/// VETTED, a blank line, and the user's text or else the finding's draft, opened with its Conventional
-/// Comments label, or its kind's when it has none. An added comment posts as written, with VETTED and a
-/// blank line first when it came from an answer to an ask or a place's suggested comment, and with no
-/// marker when the user wrote it, which is what one without an origin is.
-fn review_comments(findings: &Value, drafts: &Value) -> Vec<(Value, String)> {
-    let label = Regex::new(r"^\*\*[A-Za-z]+(?: \([^)]*\))?:\*\*").unwrap();
+/// candidates the review left out (dropped_comments) in theirs, then the comments the user added in
+/// the order added: one for each the drafts include. A finding's or candidate's body is VETTED, a blank
+/// line, and the user's text or else the finding's draft or the candidate's body, opened with its
+/// Conventional Comments label, or else a finding's kind's, or **suggestion:** for a candidate. An
+/// added comment posts as written, with VETTED and a blank line first when it came from an answer to
+/// an ask or a place's suggested comment, and with no marker when the user wrote it, which is what one
+/// without an origin is.
+fn review_comments(result: &Value, drafts: &Value) -> Vec<(Value, String)> {
     let mut comments = Vec::new();
-    for f in findings.as_array().into_iter().flatten() {
+    let dropped = dropped_comments(result).0;
+    let findings = result["findings"].as_array().into_iter().flatten();
+    for f in findings.chain(&dropped) {
         let choice = &drafts["findings"][f["id"].as_str().unwrap_or_default()];
         if choice["included"] != true {
             continue;
@@ -539,10 +672,11 @@ fn review_comments(findings: &Value, drafts: &Value) -> Vec<(Value, String)> {
         let mut text = choice["text"]
             .as_str()
             .or(f["draft"].as_str())
+            .or(f["body"].as_str())
             .unwrap_or_default()
             .trim()
             .to_string();
-        if !label.is_match(&text) {
+        if label_of(&text).is_none() {
             let kind = match f["kind"].as_str() {
                 Some("caller_visible_bug" | "ci_failure") => "**issue:**",
                 Some("nit") => "**nit:**",
@@ -614,7 +748,7 @@ fn review_to_submit(state: &Path, run: &Path) -> Result<ToSubmit> {
     }
     let result = read_valid_findings(run, "submit")?;
     let drafts = read_drafts(run)?;
-    let comments = review_comments(&result["findings"], &drafts);
+    let comments = review_comments(&result, &drafts);
     let files =
         crate::diff::diff_files(&fsx::read_text(&run.join("diff.patch")).unwrap_or_default());
     let outside: Vec<&Value> = comments
@@ -627,11 +761,10 @@ fn review_to_submit(state: &Path, run: &Path) -> Result<ToSubmit> {
             .iter()
             .map(|f| {
                 format!(
-                    "  finding {}: {} ({}:{})\n",
+                    "  finding {}: {} ({})\n",
                     f["id"].as_str().unwrap_or_default(),
                     f["title"].as_str().unwrap_or_default(),
-                    f["path"].as_str().unwrap_or_default(),
-                    f["line"]
+                    spot(f)
                 )
             })
             .collect();

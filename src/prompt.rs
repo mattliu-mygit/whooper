@@ -741,6 +741,26 @@ notes = "notes.md"
         }
     }
 
+    /// The candidates the review left out reach the user as left-out draft comments, so the prompt
+    /// asks for the list and each field the schema gives a candidate.
+    #[test]
+    fn the_review_prompt_asks_for_each_field_of_a_left_out_candidate() {
+        let dir = tempfile::tempdir().unwrap();
+        let w = whooper(dir.path());
+        let text = review(&w, "example-org/example-repo", "claude").unwrap();
+        let schema: serde_json::Value = serde_json::from_str(
+            &fs::read_to_string(config::root().join("schemas").join("findings.json")).unwrap(),
+        )
+        .unwrap();
+        let fields = schema["properties"]["dropped"]["items"]["properties"]
+            .as_object()
+            .unwrap();
+        for key in std::iter::once("dropped").chain(fields.keys().map(String::as_str)) {
+            assert!(text.contains(&format!("`{key}`")), "{key}");
+        }
+        assert!(!text.contains("go in the log, not in the findings"));
+    }
+
     #[test]
     fn the_review_prompt_names_each_agents_tools() {
         let dir = tempfile::tempdir().unwrap();

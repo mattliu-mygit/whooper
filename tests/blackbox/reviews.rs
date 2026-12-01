@@ -983,7 +983,7 @@ fn show_prints_a_finished_review() {
             "safe_to_approve": false, "drafts": {"event": "COMMENT", "message": "", "findings": {"1": {"included": true}}},
             "diff": DIFF, "failure": null, "failure_log": null, "asks": [], "submitted": null, "cause": null, "head_sha": "h1",
             "rebased": null, "skipped_by_user": false, "removed_by_user": false, "overview": null, "overview_problems": [],
-            "overview_dropped": null, "commits_since_review": null, "co_change": [], "connections": null, "test_gaps": null, "examples": null, "places_patch": null,
+            "overview_dropped": null, "dropped_problems": [], "commits_since_review": null, "co_change": [], "connections": null, "test_gaps": null, "examples": null, "places_patch": null,
             "description": "", "description_html": null, "description_images": [], "pr_details": null, "stack": null})
     );
     let drafts: Value =
@@ -995,8 +995,8 @@ fn show_prints_a_finished_review() {
 fn show_prints_a_review_that_failed_stopped_early_or_still_runs() {
     let r = Reviews::new();
     let nothing = json!({"findings": null, "safe_to_approve": false, "drafts": null, "failure_log": null, "asks": [], "submitted": null, "rebased": null,
-        "overview": null, "overview_problems": [], "overview_dropped": null, "commits_since_review": null, "co_change": [], "connections": null, "test_gaps": null,
-        "examples": null, "places_patch": null, "description": "", "description_html": null, "description_images": [], "pr_details": null, "stack": null});
+        "overview": null, "overview_problems": [], "overview_dropped": null, "dropped_problems": [], "commits_since_review": null, "co_change": [], "connections": null,
+        "test_gaps": null, "examples": null, "places_patch": null, "description": "", "description_html": null, "description_images": [], "pr_details": null, "stack": null});
     let with = |extra: Value| {
         let mut v = nothing.clone();
         for (k, x) in extra.as_object().unwrap() {

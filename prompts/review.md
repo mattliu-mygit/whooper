@@ -62,7 +62,8 @@ for this run, including the commits and paths, are at the end of this prompt.
 ## Findings
 
 Return the findings the skills would offer {{user_name}}. Finding nothing is a valid
-result. Candidates you dropped or cleared go in the log, not in the findings.
+result. Candidates you dropped or cleared go in `dropped`, not in the findings: {{user_name}} sees
+each as a draft comment that starts left out, with why, and can still post it.
 
 For each finding:
 - `path`, `line`, `side`: where the comment goes. `side` is RIGHT for a line of the head and LEFT
@@ -78,6 +79,18 @@ For each finding:
 - `kind`: `caller_visible_bug` (a caller gets a different response, status, or message than at the
   merge base, a panic, or a request that runs twice), `ci_failure` (a test or check fails in CI),
   `nit`, `question`, or `other`. A nit also gets a `nit_kind`.
+
+For each candidate in `dropped`:
+- `id`: d1, d2, ..., as the log numbers it.
+- `path`, `side`, `line`: where the comment would go, as for a finding. Leave out `line` when the
+  point is about no line inside a hunk.
+- `title`: one line saying what the comment would point out.
+- `body`: the comment as {{user_name}} would post it, under the rules for a finding's `draft`, but
+  opened with its Conventional Comments label, such as `**question:**` or `**nit:**`.
+- `reason`: why you left it out, in plain words {{user_name}} can check, such as "the test at line 40
+  already covers this" or "`user` can't be null here: `load` returns an error first".
+
+Whooper skips a candidate that does not fit the schema, and the run still counts.
 
 ## Approval
 
@@ -223,7 +236,8 @@ Before you return, write `log.md` in the run directory. A later session must be 
 every finding from the log alone, without redoing the review. It holds:
 - the PR, the head and merge-base commits, and what the change does, in two or three sentences;
 - for each finding, the evidence: the probe commands and the output that matters;
-- the candidates you dropped or cleared, numbered d1, d2, ..., each with its reason;
+- the candidates you dropped or cleared, numbered d1, d2, ... as in `dropped`, each with its reason
+  in a line, and the probe or search behind the reason when there was one;
 - what you ran, and what you could not run and why.
 
 {{answer}}
