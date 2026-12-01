@@ -63,7 +63,7 @@ pub fn recheck_path(state: &Path, item: &Object) -> PathBuf {
 /// Puts a run's work item on the recheck list at head, replacing the list's item for the PR, under the
 /// list folder's lock, which select holds from its read of the list to its deletes.
 pub fn list_again(state: &Path, item: &Object, head: &str) -> Result<()> {
-    put_on_list(state, item, head, true).map(|_| ())
+    put_on_list(state, item, head, |_| true).map(|_| ())
 }
 
 /// Puts a failed review's work item on the recheck list at its own head unless the list holds its PR
@@ -74,11 +74,31 @@ pub fn list_failed(state: &Path, item: &Object) -> Result<bool> {
         state,
         item,
         str_of(item, "head_sha").unwrap_or_default(),
-        false,
+        |_| false,
     )
 }
 
-fn put_on_list(state: &Path, item: &Object, head: &str, replace: bool) -> Result<bool> {
+/// Puts a follow-up review's work item (crate::follow_up) on the recheck list at its own head, unless
+/// the list holds another item for its PR: one at that head, or one of another kind, whose review
+/// comes anyway. A follow-up at an older head gives way, as that head is no longer the PR's. Returns
+/// whether it listed the item.
+pub fn list_follow_up(state: &Path, item: &Object) -> Result<bool> {
+    let head = str_of(item, "head_sha").unwrap_or_default();
+    put_on_list(state, item, head, |listed| {
+        listed.is_none_or(|l| {
+            l.get("kind") == item.get("kind") && str_of(l, "head_sha") != Some(head)
+        })
+    })
+}
+
+/// Writes item at head as the list's item for its PR, when the list holds none or replace says to
+/// replace the one it holds, given it, or None when it cannot be read. Returns whether it wrote.
+fn put_on_list(
+    state: &Path,
+    item: &Object,
+    head: &str,
+    replace: impl FnOnce(Option<&Object>) -> bool,
+) -> Result<bool> {
     let path = recheck_path(state, item);
     let folder = path.parent().unwrap();
     fs::create_dir_all(folder)?;
@@ -91,6 +111,10 @@ fn put_on_list(state: &Path, item: &Object, head: &str, replace: bool) -> Result
     // A request's place in its stack, which only requests carry.
     if let Some(stack) = item.get("stack").filter(|v| !v.is_null()) {
         work.insert("stack".into(), stack.clone());
+    }
+    // The review a follow-up checks, which holds at any later head too.
+    if let Some(review) = item.get("follow_up").filter(|v| !v.is_null()) {
+        work.insert("follow_up".into(), review.clone());
     }
     // The parent's head a request reviews against, and Review anyway's full review, hold for the head
     // they were asked at, so new commits drop them: after a restack the PR's new head may not descend
@@ -106,7 +130,7 @@ fn put_on_list(state: &Path, item: &Object, head: &str, replace: bool) -> Result
     }
     work.insert("head_sha".into(), json!(head));
     let _lock = fsx::folder_lock(folder)?;
-    if !replace && path.exists() {
+    if path.exists() && !replace(read_object(&path).as_ref()) {
         return Ok(false);
     }
     fsx::write_file(&path, &serde_json::to_string(&work)?, false)?;

@@ -19,7 +19,7 @@ pub const MAX_RECHECKS_PER_DAY: usize = 3;
 /// Whether item asks again for a review the user removed: the newest run of its PR is marked removed,
 /// and item has that run's head and kind and no Slack ask but the run's own. A GitHub request reads the
 /// same in every poll while it stands, so it is no new request, and neither is a post the poll reads
-/// again. A new post, new commits, or another kind is new.
+/// again. A new post, new commits, or another kind is new, but for a follow-up, which a removal ends.
 fn removed_request(state: &Path, item: &Object) -> bool {
     let Some((run, ran)) = newest_run(
         state,
@@ -30,6 +30,10 @@ fn removed_request(state: &Path, item: &Object) -> bool {
     };
     if !run.join(REMOVED_BY_USER).exists() {
         return false;
+    }
+    // A follow-up checks the comments of the review the user removed, or of one before it.
+    if str_of(item, "kind") == Some(crate::follow_up::KIND) {
+        return true;
     }
     ran.get("head_sha") == item.get("head_sha")
         && ran.get("kind") == item.get("kind")

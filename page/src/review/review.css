@@ -2624,3 +2624,31 @@ button.walk-stack-box:focus-visible {
   margin: 0;
   font-size: var(--s-size-xs);
 }
+
+/* Your comments: what became of each comment the user posted, at the top of a follow-up's walkthrough. */
+.walk-your-comments {
+  display: grid;
+  gap: var(--s-space-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.walk-your-comments p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.walk-comment-status {
+  font-weight: 600;
+}
+
+.walk-your-comments li[data-status="open"] .walk-comment-status,
+.walk-your-comments li[data-status="unchecked"] .walk-comment-status {
+  color: var(--s-warning);
+}
+
+.walk-comment-evidence {
+  font-size: var(--s-size-sm);
+  color: var(--s-text-secondary);
+}

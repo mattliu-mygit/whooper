@@ -2,8 +2,11 @@
 //! closed the PR and whether it has new commits since the review, with a few batched GraphQL reads.
 //! It skips the review of a merged PR, and of a closed one when [sync] skip_closed is on, as
 //! whooper-skip does but with the reason in the mark, so Undo skip undoes it. It starts no review and
-//! posts nothing. It saves what it found in <state>/sync/last.json, which whooper-status reads, with
-//! each PR's base and head branches, from which whooper-status finds the stacks among the lists' PRs.
+//! posts nothing. When the PR's newest review is one the user posted as a comment and the new commits
+//! change the PR's code, not a rebase that changes none, it puts a follow-up review of the new head on
+//! the recheck list for the next round (src/follow_up.rs). It saves what it found in
+//! <state>/sync/last.json, which whooper-status reads, with each PR's base and head branches, from
+//! which whooper-status finds the stacks among the lists' PRs.
 //! The same reads bring each PR's details for the review page's PR tab, its description, labels, and
 //! reviewers, which it saves in the newest review's run folder (src/details.rs). The list of CI checks
 //! takes GitHub far longer to answer, so a second set of smaller reads asks for it only for the PRs
@@ -820,6 +823,16 @@ pub fn sync(state: &Path, settings: &SyncSettings) -> Result<Value> {
     }
     save_details(&mut reads, read_prs)?;
     check_rebases(state, &before, &moved, &mut prs)?;
+    let mut follow_ups = 0;
+    for (i, target, found) in &moved {
+        if prs[*i]["outcome"] == "new_commits"
+            && prs[*i]["code_change"] == true
+            && crate::follow_up::queue(state, &target.run, &found.head, &found.base_ref)?
+        {
+            prs[*i]["follow_up_queued"] = json!(true);
+            follow_ups += 1;
+        }
+    }
     if reads.stop.is_none() {
         save_stacks(&open_now, &branches)?;
     }
@@ -859,6 +872,12 @@ pub fn sync(state: &Path, settings: &SyncSettings) -> Result<Value> {
             .first()
             .cloned()
             .unwrap_or_else(|| "GitHub returned none of the pull requests".into())
+    } else if follow_ups > 0 {
+        format!(
+            "{}, {} queued",
+            message(&counts),
+            fsx::plural(follow_ups, "follow-up", "follow-ups")
+        )
     } else {
         message(&counts)
     };

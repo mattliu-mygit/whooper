@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use crate::config::{self, Whooper, table};
 use crate::fail;
-use crate::fsx::{Result, read_json, read_text};
+use crate::fsx::{self, Result, read_json, read_text};
 
 /// Replaces each {{name}} in a prompt template. A placeholder with no value is an error, so a prompt
 /// never reaches a run half filled.
@@ -272,6 +272,99 @@ pub fn review_stack(
     );
     values.insert("later_rule", later_rule);
     fill(&template("review-stack")?, &values)
+}
+
+/// text with "> " before each line, as Markdown quotes it.
+fn quoted(text: &str) -> String {
+    text.trim_end()
+        .lines()
+        .map(|line| format!("> {line}").trim_end().to_string())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The follow-up section of a review's prompt, prompts/review-follow-up.md filled in from the
+/// follow-up.json saved in run (crate::follow_up): the review the user posted, each of its comments
+/// with an ID and its thread's replies, and how follow-up.patch holds what changed since.
+pub fn review_follow_up(whooper: &Whooper, run: &Path) -> Result<String> {
+    let Some(saved) = crate::follow_up::read(run) else {
+        return Ok(String::new());
+    };
+    let short = |key: &str| {
+        let sha = saved.get(key).and_then(Value::as_str).unwrap_or_default();
+        sha[..sha.len().min(12)].to_string()
+    };
+    let (reviewed, head) = (short("reviewed_head"), short("head_sha"));
+    let comments: Vec<Value> = saved
+        .get("comments")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut listed: Vec<String> = comments
+        .iter()
+        .map(|c| {
+            let link = c["url"]
+                .as_str()
+                .map(|u| format!(" ([on GitHub]({u}))"))
+                .unwrap_or_default();
+            let mut text = format!(
+                "#### {}: `{}` line {} at `{reviewed}`{link}\n\n{}",
+                c["id"].as_str().unwrap_or_default(),
+                c["path"].as_str().unwrap_or_default(),
+                c["line"],
+                quoted(c["body"].as_str().unwrap_or_default())
+            );
+            let replies = c["replies"].as_array().cloned().unwrap_or_default();
+            if replies.is_empty() {
+                text.push_str("\n\nNo replies in its thread.");
+            } else {
+                text.push_str("\n\nReplies in its thread, oldest first:\n");
+                for r in replies {
+                    let body = quoted(r["body"].as_str().unwrap_or_default()).replace('\n', "\n  ");
+                    text.push_str(&format!(
+                        "\n- @{}, {}:\n  {body}",
+                        r["author"].as_str().unwrap_or("ghost"),
+                        r["created_at"].as_str().unwrap_or_default()
+                    ));
+                }
+            }
+            text
+        })
+        .collect();
+    if comments.is_empty() {
+        listed.push("The review posted no comment on a line, only its message.".into());
+    }
+    if saved.get("threads_read") != Some(&Value::Bool(true)) {
+        listed.push("Whooper couldn't find the posted review in `github.json`, so the comments above come from what Whooper posted, with no replies: look for their threads in `github.json`.".into());
+    }
+    let message = saved
+        .get("message")
+        .and_then(Value::as_str)
+        .filter(|m| !m.trim().is_empty())
+        .map(|m| format!(" Its message said:\n\n{}", quoted(m)))
+        .unwrap_or_default();
+    let patch = run.join(crate::follow_up::PATCH).display().to_string();
+    let since = match saved.get("since").and_then(Value::as_str) {
+        Some("same_base") => format!(
+            "`{patch}` holds `git diff {reviewed} {head}`: everything the author changed since `{reviewed}`, on the same base."
+        ),
+        Some("replayed") => format!(
+            "The PR's base moved since `{reviewed}`, by a rebase or a merge of the base branch. `{patch}` holds what the author changed in the PR itself: Whooper replayed the PR's change at `{reviewed}` onto the new merge base and diffed that with the head, which leaves out what the base brought."
+        ),
+        Some("base_changes") => format!(
+            "The PR's base moved since `{reviewed}`, and the PR's change there does not replay onto the new base without conflicts, so `{patch}` holds the plain `git diff {reviewed} {head}`, with the base's changes too. A change it shows that `git diff <merge base> HEAD` does not is the base's, not the author's."
+        ),
+        _ => format!(
+            "Whooper could not read `{reviewed}` from the repository, so there is no follow-up.patch. Tell what changed from the comments' lines and the PR's whole diff."
+        ),
+    };
+    let mut values = names(whooper)?;
+    values.insert("reviewed_head", reviewed);
+    values.insert("count", fsx::plural(comments.len(), "comment", "comments"));
+    values.insert("message", message);
+    values.insert("comments", listed.join("\n\n"));
+    values.insert("since", since);
+    fill(&template("review-follow-up")?, &values)
 }
 
 /// An ask run's prompt: prompts/ask.md filled in, then the record files and the question (ask_facts).
@@ -806,8 +899,14 @@ notes = "notes.md"
         }
         for entry in fs::read_dir(config::root().join("prompts")).unwrap() {
             let path = entry.unwrap().path();
-            // writing.md, places.md, and review-stack.md are parts the other prompts include.
-            let part = ["writing.md", "places.md", "review-stack.md"];
+            // writing.md, places.md, and the review's stack and follow-up sections are parts the other
+            // prompts include.
+            let part = [
+                "writing.md",
+                "places.md",
+                "review-stack.md",
+                "review-follow-up.md",
+            ];
             if !part.contains(&path.file_name().unwrap().to_str().unwrap()) {
                 let text = fs::read_to_string(&path).unwrap();
                 assert!(text.contains("{{how_to_write}}"), "{}", path.display());

@@ -2,8 +2,9 @@
 //!
 //! A round syncs (src/sync.rs), fetches, polls, and selects, then reviews the selected items, up to
 //! [review] parallel at once, or fewer (parallel_for), starting them in the order select chose them, and runs [schedule] notify
-//! as <notify> <title> <message> when a review finishes or fails, unless whooper skip stopped it. When a
-//! review stops at a cause that stops every review, such as a setup script that cannot reach Docker,
+//! as <notify> <title> <message> when a review finishes or fails, unless whooper skip stopped it; a
+//! finished follow-up (src/follow_up.rs) says so, with how many of the user's comments were addressed.
+//! When a review stops at a cause that stops every review, such as a setup script that cannot reach Docker,
 //! the round starts none of its remaining reviews: each waits, with that cause, and goes on the recheck
 //! list, while the reviews already running go on to their end. Only one round runs at a time: it holds
 //! <state>/round.lock, whose round.json holds when the round started and the PRs it reviews now. When
@@ -563,11 +564,22 @@ pub fn round(user: bool) -> Result<()> {
                         .chars()
                         .take(200)
                         .collect();
+                    // A follow-up says so, with how many of the user's comments the author addressed.
+                    let follow_up =
+                        crate::follow_up::read(run).map(|_| crate::follow_up::addressed(run));
+                    let (title, addressed) = match follow_up {
+                        Some(Some((done, total))) => (
+                            format!("Whooper followed up on {pr}"),
+                            format!("{done} of {total} of your comments addressed. "),
+                        ),
+                        Some(None) => (format!("Whooper followed up on {pr}"), String::new()),
+                        None => (format!("Whooper reviewed {pr}"), String::new()),
+                    };
                     notify(
                         &whooper,
-                        &format!("Whooper reviewed {pr}"),
+                        &title,
                         &format!(
-                            "{}, {} finding(s). {reason}",
+                            "{addressed}{}, {} finding(s). {reason}",
                             findings["approval"]["verdict"]
                                 .as_str()
                                 .unwrap_or("")

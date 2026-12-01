@@ -335,7 +335,11 @@ fn check_ready(whooper: &Whooper, run: &Path, run_id: &str) -> Result<(String, V
         )));
     };
     let patch = fsx::read_text(&run.join("diff.patch")).unwrap_or_default();
-    if let Err(reason) = crate::diff::check_overview(overview.clone(), &patch) {
+    if let Err(reason) = crate::diff::check_overview(
+        overview.clone(),
+        &patch,
+        crate::follow_up::ids(run).as_ref(),
+    ) {
         return Err(die(format!(
             "Whooper drops the overview of {run_id}, so it shows no places: {reason}"
         )));
@@ -436,7 +440,9 @@ fn rewrite(
     let mut new = overview.clone();
     new["places"] = Value::Array(places);
     // A last check of the whole overview, which the checks of each place should make certain.
-    if let Err(reason) = crate::diff::check_overview(new.clone(), patch) {
+    if let Err(reason) =
+        crate::diff::check_overview(new.clone(), patch, crate::follow_up::ids(run).as_ref())
+    {
         return Err(die(format!(
             "the rewritten overview would be dropped, so the places are as they were: {reason}"
         )));

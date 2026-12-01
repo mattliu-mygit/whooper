@@ -13,6 +13,7 @@ query($owner: String!, $name: String!, $number: Int!) {
       reviews(first: 100) {
         totalCount
         nodes {
+          databaseId
           author { login }
           state
           submittedAt
@@ -22,6 +23,7 @@ query($owner: String!, $name: String!, $number: Int!) {
             totalCount
             nodes {
               databaseId
+              url
               replyTo { databaseId }
               author { login }
               createdAt

@@ -898,7 +898,9 @@ them. It then:
   gives the review as `new_commits` and its item's line as `3 new commits since review`. It starts
   no review: Rerun does, as before. When the PR's change at the new head is the one the review read,
   as after a rebase that changed no code, it carries the review forward to that head instead
-  ([No-op rebases](#no-op-rebases)), with the outcome `rebased`;
+  ([No-op rebases](#no-op-rebases)), with the outcome `rebased`. When the change differs and you
+  posted that review as a comment, it puts a follow-up of the new head on the recheck list for the
+  next round ([Follow-up reviews](#follow-up-reviews));
 - saves each PR it read's description, with its images, labels, branches, reviewers, and CI checks
   in its newest review's run folder ([PR details](#pr-details)). The description and the rest come
   from the same reads, but listing a PR's checks takes GitHub about 0.4 seconds, so the checks'
@@ -913,14 +915,16 @@ It leaves alone a review that is still running or that whooper-submit posted. It
 your gh login and changes nothing there. It prints what it saved in `<state>/sync/last.json`:
 `started_at` and `ended_at`; `result`, `done`, `partial` when some PRs could not be read, or
 `failed` when none could, as when gh is signed out or GitHub's rate limit is used up, which also
-exits 1 with the reason; `message`, such as `82 merged and skipped, 2 closed, 1 with new commits`;
+exits 1 with the reason; `message`, such as `82 merged and skipped, 2 closed, 1 with new commits`,
+with `, 1 follow-up queued` after it when it queued one;
 `asked`, how many PRs it asked about; `calls`, its GitHub reads; `counts` per outcome; `rate_limit`,
 GitHub's GraphQL limit after the last read, with the points the sync cost; `errors`; and `prs`, one
 entry per PR with its `state`, `head_sha`, `reviewed_head`, `new_commits`, `outcome`
 (`skipped_merged`, `skipped_closed`, `merged` or `closed` when it left the review alone,
 `reopened`, `new_commits`, `rebased`, `open`, `error`, or `not_asked`), `code_change`, for a PR with
 new commits, whether its change differs from the reviewed one (true), is the same (false), or git could
-not tell (null), and `error`; and `branches`, each PR's
+not tell (null), `follow_up_queued`, true when this sync put a follow-up of the PR on the recheck
+list, and `error`; and `branches`, each PR's
 `state`, `base_ref`, `head_ref`, and `fork` (its head branch is in a fork), by `owner/repo#123`, as
 this sync read them, else as an earlier sync did, while the PR has a run, so a removed PR and one no
 longer asked about keep theirs. A sync stops before its next read when the rate limit has fewer than
@@ -1187,8 +1191,8 @@ A finished review that wrote an overview opens on its walkthrough instead, and t
 Walkthrough | Diff switches to the diff above. The verdict banner comes first, green when the run
 is safe to approve, orange when it needs a look, red on a failed or waiting review's screen, then
 "Changes since you last looked", one folded line with the commits since the review, which × hides
-for that version of the pull request, with Undo. The walkthrough then reads top to bottom: the PR's
-description; when the overview says them, "Undo" (easy, moderate, or hard, and why) and "Can
+for that version of the pull request, with Undo. The walkthrough then reads top to bottom: for a
+follow-up, Your comments ([Follow-up reviews](#follow-up-reviews)); the PR's description; when the overview says them, "Undo" (easy, moderate, or hard, and why) and "Can
 break"; for a PR in a stack, the stack map, each PR of `stack.json` as a box with its number and
 label, the PRs below in plain boxes, this PR with a heavy border and "This PR", and the PRs above
 dashed and grey, in one column per area when the overview gives each PR an area and otherwise in one
@@ -1309,8 +1313,12 @@ posts only. Only PRs in the configured GitHub orgs count. Each item is one PR an
   the last 8 hours, and only while the user has not reviewed it. Such an untagged ask gets a full
   review whatever the PR's size, as any other item does.
 
+- **follow_up**: whooper-sync found that the author changed the PR's code after the user posted its
+  newest review as a comment ([Follow-up reviews](#follow-up-reviews)). Only the recheck list holds
+  this kind.
+
 Whooper does not re-check a PR the user already reviewed: a request by name after the user reviewed,
-or an ask about such a PR, makes no work item.
+or an ask about such a PR, makes no work item. A follow-up comes from the sync, not the poll.
 
 When whooper-review or whooper-submit finds that a PR's head moved since its review, it posts
 nothing and puts the PR on the recheck list. The next round's whooper-select adds it to the work at
@@ -1330,6 +1338,54 @@ whooper-select lists the work in the order a round starts it: first what you ask
 request --queue`, Rerun, and Review anyway), each request's stack bottom first; then GitHub review
 requests that name you; then the rest of the recheck list, such as new commits and failed reviews'
 retries; then Slack asks. Within each group the order stays as the poll and the list gave it.
+
+### Follow-up reviews
+
+After you post a review with comments and the author pushes fixes, GitHub no longer asks you for a
+review, so no poll brings the PR back. A follow-up does: when whooper-sync finds that an open PR has
+new commits since its newest review, that you posted that review with whooper-submit as a comment,
+not an approval, and that the PR's own change at the new head differs from the one the review read
+(the comparison of [No-op rebases](#no-op-rebases)), it puts a work item of kind `follow_up` on the
+recheck list: at the new head, with `source` `follow_up` and `follow_up` naming the posted review's
+run and the head you posted it on. The next round reviews it, inside the `[schedule]` hours and not
+while paused, as it does the rest of the list, and the limit of 3 a day holds it. A rebase or a
+merge of the base branch that changes none of the PR's code gets no follow-up, nor does a review you
+approved, did not post, skipped, or removed, a merged or closed PR, or a head that already has a
+follow-up's record, listed or done. The list keeps another item of the PR, whose review comes anyway;
+a follow-up of an older head gives way to the new one. Removing the review takes its follow-up off the
+list. For example, you comment on line 16 of #12 at head `abc1234`; the author pushes `def5678`, which
+changes that line; the next sync logs `1 with new commits, 1 follow-up queued`, and the next round
+reviews `def5678` as a follow-up.
+
+Before its run starts, the follow-up's review saves `follow-up.json` in its run folder: the posted
+review's comments, c1, c2, ..., in the order you posted them, each with its file and line, its link on
+GitHub, and the replies in its thread, oldest first, from the conversation it reads into
+`github.json`, and the review's message. When GitHub's conversation lacks the posted review, the
+comments come from `submit.json`, without links or replies. It also saves `follow-up.patch`, what the
+author changed since the head you commented on: `git diff` from that head to the new one when the
+PR's merge base did not move, and when it moved, as after a rebase, the diff from your head's change
+replayed onto the new merge base (`git merge-tree`) to the new head, which leaves out what the base
+brought. When that replay conflicts, the patch is the plain diff, which holds the base's changes too,
+and the prompt says so. `prompts/review-follow-up.md` shows the agent each comment and reply as data
+and asks it to say of each whether it is `fixed`, with the file and line at the new head,
+`answered` in its thread, quoting the reply, or still `open`, in the overview's `follow_up`; and to
+report new findings only on what changed since. Whooper leaves out an entry of `follow_up` that does
+not fit `schemas/overview.json`, names no comment of `follow-up.json`, or names one twice, and all of
+`follow_up` in a review that is no follow-up.
+
+The walkthrough of a follow-up opens with Your comments, under the verdict and above the
+description: `3 of 4 addressed`, the follow-up's summary, and each comment with its status word,
+Fixed, Answered, Still open, or Not checked for one the overview says nothing of, what it asked, the
+evidence, and a link to its thread on GitHub. Its row in the lists says `follow-up · 3 of 4
+addressed`, and its notification, when `[schedule] notify` names a script, is titled `Whooper followed
+up on <repo>#<pr>` and starts with `3 of 4 of your comments addressed.` Other reviews show none of
+this. whooper-status gives each review `follow_up`: null for a review that is no follow-up, else
+`addressed` and `total`, or `{}` while it runs or before its overview says; whooper-show gives
+`follow_up`, what `follow-up.json` holds, or null.
+
+Whooper follows up only on the newest review, so after a follow-up you read but did not post, the
+author's next push gets none; Rerun reviews it. A follow-up checks the comments of the one review it
+follows up on, not those of earlier ones.
 
 ### No-op rebases
 
@@ -1881,7 +1937,8 @@ the recheck list while the commands above write to it.
   `skipped-by-user` is the empty file whooper-skip leaves when you skip the review, and
   `removed-by-user` the one whooper-remove leaves when you remove it. `rebased.json` and
   `rebased.patch` say a rebase that changed no code carried the review forward to a newer head
-  ([No-op rebases](#no-op-rebases)).
+  ([No-op rebases](#no-op-rebases)). A follow-up's run holds `follow-up.json`, the comments it
+  checks, and `follow-up.patch`, what changed since you commented ([Follow-up reviews](#follow-up-reviews)).
   `run.json`'s `worktrees` names the review's worktrees, `head` and `base`, in its checkout folder,
   where the next review to take the folder checks out its own commits ([Disk use](#disk-use)). The run of a review that waits
   holds only `run.json`, the work item with the run ID and the agent `[jobs] review` names, and

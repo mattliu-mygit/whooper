@@ -16,6 +16,7 @@ mod details;
 mod diffs;
 mod examples;
 mod fetch;
+mod follow_ups;
 mod gaps;
 mod lines;
 mod locks;

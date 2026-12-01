@@ -267,6 +267,7 @@ const SUMMARY_FILES: &[&str] = &[
     SKIPPED_BY_USER,
     REMOVED_BY_USER,
     crate::rebase::REBASED,
+    crate::follow_up::FILE,
 ];
 
 /// The modification time of path in whole Unix seconds, or None when it cannot be read.
@@ -312,10 +313,23 @@ fn summarize(run: &Path, schema: &Value) -> Value {
         "changed_files": changed_files,
         "ended_at": modified_unix(&run.join("failure.txt")).or_else(|| modified_unix(&run.join("findings.json"))),
         "rebased": rebased(run),
+        "follow_up": follow_up_counts(run),
         // Whether the overview's places are from before does, risk, and check, which whooper
         // rewrite-places rewrites in plain words.
         "old_places": fsx::read_json(&run.join("overview.json")).is_some_and(|o| crate::rewrite::old_places(&o)),
     })
+}
+
+/// For a follow-up review, how many of the comments it checks the overview Whooper keeps says were
+/// fixed or answered, and how many there are, as {addressed, total}, or {} before it says; else null.
+fn follow_up_counts(run: &Path) -> Value {
+    if crate::follow_up::read(run).is_none() {
+        return Value::Null;
+    }
+    crate::follow_up::addressed(run).map_or(
+        json!({}),
+        |(done, total)| json!({"addressed": done, "total": total}),
+    )
 }
 
 /// Why the review's verdict is what it is, as the review page's verdict banner says it: the reason in
@@ -1156,6 +1170,12 @@ impl<'a> Reader<'a> {
             "pr_state": pr_state,
             "new_commits": new_commits,
             "rebased": summary["rebased"],
+            // A follow-up's counts of the comments it checks, {} until its overview says; else null.
+            "follow_up": if item.and_then(|i| str_of(i, "kind")) == Some(crate::follow_up::KIND) {
+                summary.get("follow_up").filter(|f| f.is_object()).cloned().unwrap_or(json!({}))
+            } else {
+                Value::Null
+            },
             "old_places": ended_review("old_places") == true,
             "rerun_queued_at": rerun_at.map(|at| local_time(at as i64)),
             "rerun_runs_now": runs_now,
@@ -1633,6 +1653,15 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
     let mut detail = vec![name];
     if let Some(author) = review["author"].as_str() {
         detail.push(format!("@{author}"));
+    }
+    // A follow-up of the user's posted comments says so, with how many the author addressed.
+    if let Some(counts) = review.get("follow_up").and_then(Value::as_object) {
+        let count = |key: &str| counts.get(key).and_then(Value::as_u64);
+        let words = count("addressed").zip(count("total"));
+        detail.push(match words {
+            Some((done, total)) => format!("follow-up · {done} of {total} addressed"),
+            None => "follow-up".into(),
+        });
     }
     detail.push(standing);
     // A rerun reviews the PR's head as it is now, so the commits since this review need no word.
@@ -2292,6 +2321,8 @@ pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
         "overview_dropped": dropped,
         "dropped_problems": dropped_problems,
         "stack": crate::stack::read(&run),
+        // For a follow-up, the comments it checks with their links and replies (follow-up.json).
+        "follow_up": crate::follow_up::read(&run),
         "commits_since_review": since,
         "co_change": co_change_at(repo.as_deref(), merge_base.as_deref(), started, &paths),
         "connections": after("connections.json"),
