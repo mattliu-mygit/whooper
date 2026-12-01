@@ -26,7 +26,9 @@ use crate::diff::{diff_files, json_lines};
 use crate::fsx::{self, Result, limit_text, listed, plural, read_object};
 use crate::proc;
 
-pub const SECONDS: f64 = 120.0;
+/// The step runs beside the review's run, so a limit the run outlasts holds no review up; at 120 s, 6
+/// of 14 reviews run 3 at once on 2026-11-30 stopped at the limit.
+pub const SECONDS: f64 = 300.0;
 const MAX_NODES: usize = 40;
 /// TypeScript's runs end once this share of the step's limit has passed, so name search keeps the rest
 /// for the files TypeScript did not answer.

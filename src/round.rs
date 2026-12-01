@@ -1,7 +1,7 @@
 //! whooper round and whooper run.
 //!
 //! A round syncs (src/sync.rs), fetches, polls, and selects, then reviews the selected items, up to
-//! [review] parallel at once, starting them in the order select chose them, and runs [schedule] notify
+//! [review] parallel at once, or fewer (parallel_for), starting them in the order select chose them, and runs [schedule] notify
 //! as <notify> <title> <message> when a review finishes or fails, unless whooper skip stopped it. When a
 //! review stops at a cause that stops every review, such as a setup script that cannot reach Docker,
 //! the round starts none of its remaining reviews: each waits, with that cause, and goes on the recheck
@@ -87,6 +87,39 @@ fn start_review(file: &Path, index: usize, done: mpsc::Sender<Finished>) -> Resu
         });
     });
     Ok(())
+}
+
+/// How many reviews a round runs at once while the user's own request or a busy Mac holds it lower.
+const LIGHT_PARALLEL: usize = 2;
+
+/// How many reviews may run while item waits to start, with why when that is fewer than [review]
+/// parallel: at most LIGHT_PARALLEL when the user asked for item's review (crate::select::asked_by_user),
+/// so it shares the Mac with fewer reviews and ends sooner, or when the 1-minute load average is above
+/// [review] busy_load_per_cpu times the CPU cores, since then reviews running at once slow each other
+/// down, and the connections step's language servers run out of time.
+fn parallel_for(whooper: &Whooper, state: &Path, item: &Object) -> (usize, Option<String>) {
+    let parallel = whooper.limits.parallel;
+    if parallel <= LIGHT_PARALLEL {
+        return (parallel, None);
+    }
+    let status = read_object(&work::record_path(state, item));
+    let status = status.as_ref().and_then(|r| str_of(r, "status"));
+    if crate::select::asked_by_user(item, status) {
+        return (LIGHT_PARALLEL, Some("you asked for this review".into()));
+    }
+    let mut load = [0.0f64; 1];
+    let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let busy = whooper.limits.busy_load_per_cpu * cpus as f64;
+    if unsafe { libc::getloadavg(load.as_mut_ptr(), 1) } == 1 && load[0] > busy {
+        return (
+            LIGHT_PARALLEL,
+            Some(format!(
+                "the 1-minute load average is {:.1}, above {busy:.1} for {cpus} CPU cores",
+                load[0]
+            )),
+        );
+    }
+    (parallel, None)
 }
 
 fn local_clock() -> String {
@@ -202,13 +235,27 @@ pub fn round() -> Result<()> {
         let mut running: BTreeMap<usize, String> = BTreeMap::new();
         let (done, finished) = mpsc::channel::<Finished>();
         let mut next = 0;
+        // The item whose start the round said it holds back, so it says so once.
+        let mut held: Option<usize> = None;
         loop {
-            // Reviews start in the order select chose them, while fewer than [review] parallel run. Once
-            // one stopped at a cause that stops every review, the rest wait; those running go on.
-            while next < selected_items.len()
-                && !proc::stopping()
-                && (blocked.is_some() || running.len() < whooper.limits.parallel)
-            {
+            // Reviews start in the order select chose them, while fewer than parallel_for run. Once one
+            // stopped at a cause that stops every review, the rest wait; those running go on.
+            while next < selected_items.len() && !proc::stopping() {
+                if blocked.is_none() {
+                    let (limit, why) = parallel_for(&whooper, &state, &selected_items[next]);
+                    if running.len() >= limit {
+                        if let Some(why) = why.filter(|_| held != Some(next)) {
+                            let item = &selected_items[next];
+                            println!(
+                                "--- {}#{} waits until fewer than {limit} reviews run: {why}",
+                                str_of(item, "repo").unwrap_or(""),
+                                item["pr"]
+                            );
+                            held = Some(next);
+                        }
+                        break;
+                    }
+                }
                 let index = next;
                 next += 1;
                 let item = &selected_items[index];

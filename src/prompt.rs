@@ -496,6 +496,7 @@ notes = "notes.md"
                 review: 45,
                 ask: 10.0,
                 parallel: 3,
+                busy_load_per_cpu: 1.5,
             },
             state: dir.join("state"),
             login: "sam-example".into(),

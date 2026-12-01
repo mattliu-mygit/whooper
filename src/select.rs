@@ -181,12 +181,18 @@ pub fn select_work(
     })
 }
 
+/// Whether the user asked for item's review: its source is a whooper request, or its record, whose
+/// status is status, says retry, as whooper rerun, Review anyway, and a request write it.
+pub fn asked_by_user(item: &Object, status: Option<&str>) -> bool {
+    str_of(item, "source") == Some("request") || status == Some("retry")
+}
+
 /// Where an item goes in the order a round starts its work: 0 for what the user asked for, a whooper
 /// request or a record that says retry (whooper rerun, Review anyway, or a request at this head); 1 for
 /// a GitHub review request the poll lists; 2 for the rest of the recheck list; 3 for the poll's Slack
 /// asks and anything else.
 fn queue_class(item: &Object, from_list: bool, status: Option<&str>) -> u8 {
-    if str_of(item, "source") == Some("request") || status == Some("retry") {
+    if asked_by_user(item, status) {
         0
     } else if !from_list && str_of(item, "source") == Some("github_request") {
         1

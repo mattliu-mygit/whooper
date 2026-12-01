@@ -9,11 +9,12 @@
 //! holds only what people could read before that time, for replaying a past review. The diff between
 //! the two commits stays as diff.patch after the worktrees go, a plain patch whatever the user's git
 //! config says. Then the repo's setup script, if the config names one, prepares anything else the run
-//! needs, and the test-gaps step saves test_gaps.json. The run itself has no GitHub login, and its agent
-//! denies the Slack writes, so it can post nothing. Its findings.json must fit schemas/findings.json,
-//! and a run that passes [review] timeout_minutes is stopped. Once the run ends: its overview is checked
-//! (overview.json, or overview.invalid.json with why), and the connections, examples, and mutation steps
-//! run. Whatever each step finds, and even if it fails, the review goes on as it would without its file.
+//! needs, the connections step starts beside the rest, and the test-gaps step saves test_gaps.json. The
+//! run itself has no GitHub login, and its agent denies the Slack writes, so it can post nothing. Its
+//! findings.json must fit schemas/findings.json, and a run that passes [review] timeout_minutes is
+//! stopped. Once the run ends: its overview is checked (overview.json, or overview.invalid.json with
+//! why), the review waits for the connections step, and the examples and mutation steps run. Whatever
+//! each step finds, and even if it fails, the review goes on as it would without its file.
 //! A review that ends with findings that fit marks its <state>/prs record done, or stale when the PR's
 //! head moved during the review, which also puts the PR on the recheck list.
 //!
@@ -406,6 +407,25 @@ struct Review {
     failure_detail: Option<(String, String)>,
     /// The environment of the setup and teardown scripts, the steps, and the run, once set.
     env: Vec<(String, String)>,
+    /// The connections step while it runs beside the test-gaps step and the run.
+    beside: Option<Beside>,
+}
+
+/// A step that runs beside the review in a thread of its own: the thread, and the flag that stops the
+/// step, as the review's cleanup does when the review stops before the step ends.
+struct Beside {
+    thread: std::thread::JoinHandle<()>,
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Beside {
+    /// Waits for the step to end, first stopping it with its whole tree when stop.
+    fn end(self, stop: bool) {
+        if stop {
+            self.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        let _ = self.thread.join();
+    }
 }
 
 /// A die: the reason the review stopped, which failure.txt keeps once the run directory exists.
@@ -492,6 +512,7 @@ pub fn review(item_path: &Path, as_of: Option<&str>) -> Result<()> {
         step_log: None,
         failure_detail: None,
         env: vec![],
+        beside: None,
     };
     let result = review.go(as_of);
     review.cleanup(result)
@@ -558,31 +579,70 @@ impl Review {
         }
     }
 
-    /// Runs whooper step <name> on the run, which saves one file for the review screen and stops at a
-    /// time limit of its own, in a session of its own, with the run's environment, since a step may run
-    /// the PR's tests. Whatever it finds, and even if it fails, the review goes on.
-    fn run_step(&self, name: &str, what: &str) -> Result<()> {
-        // The connections step starts gopls or TypeScript on the whole repository, a language server
-        // that can take gigabytes on a large one, so of the reviews a round runs at once at most
-        // LANGUAGE_SERVERS run it at a time, the rest waiting before the step's time limit starts.
-        let _slot = if name == "connections" {
-            Some(lock::wait_slot(
-                &self.whooper.state,
-                "connections",
-                LANGUAGE_SERVERS,
-            )?)
-        } else {
-            None
-        };
+    /// whooper step <name> on the run, which saves one file for the review screen and stops at a time
+    /// limit of its own, with the run's environment, since a step may run the PR's tests.
+    fn step_command(&self, name: &str) -> Result<Command> {
         let mut command = Command::new(crate::fsx::me()?);
         command
             .args(["step", name])
             .arg(&self.run)
             .envs(sealed(&self.run))
             .stdout(to_stderr());
-        if self.run_script(command)? != 0 {
+        Ok(command)
+    }
+
+    /// Runs a step (step_command) in a session of its own and waits for it. Whatever it finds, and even
+    /// if it fails, the review goes on.
+    fn run_step(&self, name: &str, what: &str) -> Result<()> {
+        if self.run_script(self.step_command(name)?)? != 0 {
             eprintln!("whooper-review: the {name} step failed, so the review has no {what}");
         }
+        Ok(())
+    }
+
+    /// Starts the connections step beside the review, in a thread of its own, as soon as the setup
+    /// script has run: it reads only diff.patch and the worktrees, and reads the committed text of a file
+    /// the run edits, so it can run while the test-gaps step and the run do, and the review waits for it
+    /// only once the run ends, before the mutation step, which changes the head's worktree. The step
+    /// starts gopls or TypeScript on the whole repository, a language server that can take gigabytes on a
+    /// large one, so of the reviews a round runs at once at most LANGUAGE_SERVERS run it at a time, the
+    /// rest waiting before the step's time limit starts.
+    fn start_connections(&mut self) -> Result<()> {
+        let mut command = self.step_command("connections")?;
+        command
+            .envs(self.env.iter().map(|(k, v)| (k, v)))
+            .stdin(Stdio::null());
+        let state = self.whooper.state.clone();
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop = cancel.clone();
+        let thread = std::thread::spawn(move || {
+            let Ok(_slot) = lock::wait_slot(&state, "connections", LANGUAGE_SERVERS, &stop) else {
+                return;
+            };
+            if stop.load(std::sync::atomic::Ordering::SeqCst) {
+                return;
+            }
+            let Ok(mut child) = proc::spawn(&mut command) else {
+                eprintln!(
+                    "whooper-review: the connections step did not start, so the review has no connections.json"
+                );
+                return;
+            };
+            let group = child.id() as i32;
+            let ended = proc::wait_ticking(&mut child, None, false, &mut || {
+                if stop.load(std::sync::atomic::Ordering::SeqCst) {
+                    proc::stop_tree(group);
+                }
+            });
+            if !stop.load(std::sync::atomic::Ordering::SeqCst)
+                && matches!(ended, Ended::Exited(code) if code != 0)
+            {
+                eprintln!(
+                    "whooper-review: the connections step failed, so the review has no connections.json"
+                );
+            }
+        });
+        self.beside = Some(Beside { thread, cancel });
         Ok(())
     }
 
@@ -811,6 +871,7 @@ impl Review {
         }
         self.step = "review".into();
         self.step_log = None;
+        self.start_connections()?;
 
         // Before the run starts, while the head's worktree holds the head as committed. The run may change
         // test_gaps.json, so a copy outside the run directory replaces it once the run ends.
@@ -887,8 +948,10 @@ impl Review {
                 }
             );
         }
+        if let Some(beside) = self.beside.take() {
+            beside.end(false);
+        }
         proc::check()?;
-        self.run_step("connections", "connections.json")?;
         self.run_step("examples", "examples.json")?;
         self.run_step("mutation", "survived or caught lines in test_gaps.json")?;
 
@@ -999,7 +1062,11 @@ impl Review {
         result
     }
 
-    fn finish(self) {
+    fn finish(mut self) {
+        // A review that stopped before its connections step ended stops the step before its worktrees go.
+        if let Some(beside) = self.beside.take() {
+            beside.end(true);
+        }
         // From now on a signal stops only the teardown script, so it cannot cut the cleanup short.
         proc::clear();
         if let Some(teardown) = &self.repo.teardown

@@ -26,6 +26,9 @@ pub const ASK_TIMEOUT_MINUTES: i64 = 10;
 /// its steps start language servers and test runs.
 pub const REVIEW_PARALLEL: i64 = 3;
 pub const MAX_REVIEW_PARALLEL: i64 = 8;
+/// The 1-minute load average per CPU core above which a round starts at most LIGHT_PARALLEL reviews at
+/// once, when the config's [review] leaves out busy_load_per_cpu.
+pub const BUSY_LOAD_PER_CPU: f64 = 1.5;
 /// How often whooper run syncs the reviews' PRs with GitHub when the config's [sync] leaves out
 /// interval_minutes.
 pub const SYNC_INTERVAL_MINUTES: i64 = 15;
@@ -200,6 +203,7 @@ pub struct Limits {
     pub review: i64,
     pub ask: f64,
     pub parallel: usize,
+    pub busy_load_per_cpu: f64,
 }
 
 /// An integer, not a float or a bool, as the whole-number settings take.
@@ -208,8 +212,8 @@ fn whole(value: Option<&Value>) -> Option<i64> {
 }
 
 /// Fails unless config's [jobs] names an agent with a launcher for each of JOBS, and each of [poll],
-/// [review], and [ask] timeout_minutes is a time limit its command can use, and [review] parallel a
-/// whole number from 1 to MAX_REVIEW_PARALLEL. Other keys in [jobs], such
+/// [review], and [ask] timeout_minutes is a time limit its command can use, [review] parallel a
+/// whole number from 1 to MAX_REVIEW_PARALLEL, and [review] busy_load_per_cpu a number, 0 or more. Other keys in [jobs], such
 /// as the summary job Whooper no longer runs, are ignored. A whole-number setting typed as a float,
 /// such as 45.0, is refused: the page sends whole numbers, so only a hand edit writes one.
 pub fn check(values: &Object) -> Result<Limits> {
@@ -275,12 +279,24 @@ pub fn check(values: &Object) -> Result<Limits> {
             config_path().display()
         )
     };
+    let busy = match table(values, "review").get("busy_load_per_cpu") {
+        None => Some(BUSY_LOAD_PER_CPU),
+        Some(v) if v.is_number() => v.as_f64(),
+        Some(_) => None,
+    };
+    let Some(busy_load_per_cpu) = busy.filter(|&n| n >= 0.0) else {
+        fail!(
+            "whooper: [review] busy_load_per_cpu takes a number, 0 or more; see {}",
+            config_path().display()
+        )
+    };
     read_sync(values)?;
     Ok(Limits {
         poll,
         review,
         ask,
         parallel: parallel as usize,
+        busy_load_per_cpu,
     })
 }
 
