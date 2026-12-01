@@ -576,12 +576,29 @@ it stopped the review, then `log.md`, `findings.json`, `overview.json`, `overvie
 `drafts.json`, `submit.json`, and earlier asks. For a review that did not finish,
 whose `findings.json` is missing or holds no findings Whooper can read, such as an empty file, it
 also names the review agent's `stderr.log` and `stdout.log`, which may say why, and
-`findings.invalid.json`, the findings that did not fit the schema. The review's own worktrees go back
-to its commits as committed, for the next review to reuse ([Disk use](#disk-use)), so before the run
-starts, whooper ask checks out every file of the PR at its head and at its merge base, read-only, in
-`~/.cache/whooper/ask-trees/<owner>-<repo>/<commit>/`, and the prompt names both folders under "The
-code on disk"; the run reads and searches them with its file tools. A commit already checked out
-there is reused; a new one takes about 10 s for example-org/widgets, while whooper ask reads the stack.
+`findings.invalid.json`, the findings that did not fit the schema.
+
+The run works as in a normal Claude Code or Devin session at the PR's head: it may build, run the
+tests, write a test, break a line to see whether a test fails, and run scripts, and its answer says
+each command it ran and the result. Before it starts, whooper ask gives the conversation a workspace:
+the PR's head and merge base as git worktrees of the repo's clone in
+`~/.cache/whooper/checkouts/<owner>-<repo>/ask-<n>/head` and `base`, beside the reviews' checkout
+folders ([Disk use](#disk-use)). The run starts in `head`, and the prompt names both under "Your
+workspace". A repo has 2 such folders. Each belongs to one conversation, so a follow-up finds the
+folder as the last ask left it, with the agent's edits, builds, and services; a new conversation
+takes a folder no conversation holds, or else the one whose conversation was used least recently,
+and checks its commits out over what is there, discarding changes and removing untracked and
+ignored files, which takes under a second, or about 5 s for example-org/widgets when the folder is new.
+While two asks run, a third waits for one to end. When a test needs the services the repo's setup
+script starts, such as databases, the run starts them with `ask-setup`, which runs the setup script
+for the workspace with the variables a review's gets, `WHOOPER_RUN_ID` being `ask-<run-id>-<n>`
+for conversation n, passes on what it prints, and says how to load the `KEY=value` lines it leaves
+in `setup.env` in the folder; `ask-setup teardown` stops them. Whooper runs the teardown script when
+you stop an ask, when the folder goes to another conversation, and when the conversation's last ask
+ended 30 minutes ago, which whooper-run checks each minute and each new ask checks as it starts.
+Programs the run starts keep temporary files in `asks/<n>.tmp/`, deleted when the ask ends, and
+build Go in the reviews' Go build cache. When run.json names no head or merge base, or git cannot
+check them out, the prompt says why and the run reads code with `whooper ask-read pr`.
 
 When the record does not settle a question, the run reads further: any PR, in the stack or not,
 reviewed or not, with `gh pr view`, `gh pr diff`, `gh pr list`, and `gh pr checks`; any GitHub REST
@@ -1590,28 +1607,34 @@ needs an approval nobody gives. A poll run that passes `[poll] timeout_minutes` 
 stopped with everything it started, or kept from starting when the limit passes before it starts,
 and the cursor stays put, so the next poll reads the same posts.
 slackdump only reads. Review runs have no GitHub
-login, but for `whooper ask-read`'s reads, and every Slack write denied. An ask run reads GitHub with your gh login, through commands
-that only read, and writes nothing except its answer ([Ask about a review](#ask-about-a-review)).
-Claude gets its Read, Grep, Glob, Skill, Bash, WebFetch, and WebSearch tools, runs in `dontAsk`
-mode, which denies any call that would wait for an approval, and allows by name only `gh pr view`,
-`gh pr diff`, `gh pr list`, `gh pr checks`, `whooper ask-read`, and the web tools; git is denied by
-name, since its read-only forms need no approval, and so are the Slack writes. Its shell has
-`ask-read`, a script that runs `whooper ask-read`, first on its PATH, so the prompt's commands are
-short and match the allow rule `Bash(ask-read *)` as written; an agent that once wrote `W=<path to
-whooper>; $W ask-read ...` was denied, since a rule matches the command's text, not what a variable
-expands to. The prompt asks for one command per shell call, with no variables, `;`, or `&&`, and,
-should a call be denied anyway, to say which and go on another way. It starts in an empty folder
-whose `.claude/skills` links to `~/.claude/skills`, with `--setting-sources project` and
-`--strict-mcp-config`, so no allow rule of your settings approves another command and no CLAUDE.md,
-hook, or MCP server loads; its file tools, and Claude Code's own read-only commands such as `cat`
-and `grep`, read only that folder, the run directory, your skills, and `~/.cache/whooper/ask-trees`:
-a read elsewhere, such as of `~/.ssh`, waits for an approval, which `dontAsk` denies. A command's
-output redirect counts as a file write, which `dontAsk` denies. Devin
-starts in an empty directory in accept-edits mode, where it reads any file but writes only there,
-with your Devin config minus its allow rules, plus allow rules for the same gh commands, `whooper
-ask-read`, and web fetches, and deny rules for git and every Slack tool. Neither CLI's rules are a
-sandbox: they match the command text the agent writes, which Claude splits at `&&`, `;`, and pipes
-before matching; whether Devin does is not documented.
+login, but for `whooper ask-read`'s reads, and every Slack write denied. An ask run works in its workspace as a review does, but reads
+GitHub with your gh login, so it is denied every command that writes there
+([Ask about a review](#ask-about-a-review)). Claude runs as a review does, in `auto` mode with no
+permission prompts, where Claude Code's classifier approves what it finds safe, with every tool,
+and starts in the workspace's `head`, with the run directory, your skills,
+`~/.cache/whooper/ask-trees`, and the workspace added. Its deny rules win over any allow rule: gh's
+commands that write (`gh pr comment`, `review`, `merge`, `edit`, `create`, `close`, and the like,
+`gh issue` and `gh release` writes, and more), `gh api` and `gh auth`, since `whooper ask-read
+github` makes the GET reads and `gh auth token` prints your login, `gh pr checkout`, `git push`,
+`git remote`, edits of the files of the review's record and of `asks/`, and the Slack writes. It
+loads `--setting-sources project`, the PR's own settings, and `--strict-mcp-config`, so no allow
+rule or hook of your settings, such as a `PermissionRequest` hook, approves what auto mode would
+not, and no MCP server loads; your skills load from a folder whose `.claude/skills` links to
+`~/.claude/skills`. Devin runs as a review does, in dangerous mode with your Devin config, plus deny
+rules for the same commands and every Slack tool, which hold in dangerous mode. Both shells have
+`ask-read` and `ask-setup` first on their PATH, and git settings in the environment that turn every
+`https://`, `ssh://`, and `git@` push URL into one git cannot push to, so `git push` fails however
+it is written. Neither CLI's rules are a sandbox: they match the command text the agent writes, so
+a command that reaches GitHub another way, such as through `sh -c` or `curl` with a token, passes
+them, and auto mode's classifier, Devin's own judgment, and the prompt are the other guards; a file
+the shell writes outside the workspace is not blocked by a rule either.
+whooper rewrite-places's run only reads: Claude gets its Read, Grep, Glob, Skill, Bash, WebFetch, and
+WebSearch tools in `dontAsk` mode, which denies any call that would wait for an approval, with only
+`gh pr view`, `gh pr diff`, `gh pr list`, `gh pr checks`, `whooper ask-read`, and the web tools
+allowed by name, git and the Slack writes denied, from an empty folder with `--setting-sources
+project` and `--strict-mcp-config`; Devin starts in an empty directory in accept-edits mode with
+your Devin config minus its allow rules, plus allow rules for the same commands and deny rules for
+git and every Slack tool.
 Only whooper-submit writes to GitHub, with the user's own login: the one review the user chose in a
 run's `drafts.json`, and an approval of a run that is not safe to approve only after the user looked and
 passed `--approve-anyway`.
@@ -1681,6 +1704,9 @@ clone no longer knows, is checked out anew. A review that ends cleans its worktr
 a folder no review holds keeps no file a review made, such as installed dependencies. A review killed
 before then, as by a stop's SIGKILL, leaves its worktrees as they were, and the next review to take
 the folder cleans them.
+
+Asks have checkout folders of their own beside the reviews', `ask-0` and `ask-1`, each kept for one
+conversation and reset for the next ([Ask about a review](#ask-about-a-review)).
 
 A review also removes its `tmp/`, every other folder its agent made in the run folder, and its
 `refs/whooper/<run-id>/` refs in the repo's clone when it ends; the run folder keeps its files and

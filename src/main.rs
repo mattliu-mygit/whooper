@@ -6,6 +6,7 @@ mod agent;
 mod ask;
 mod ask_read;
 mod ask_trees;
+mod ask_workspace;
 mod cache;
 mod checkouts;
 mod clean;
@@ -183,6 +184,14 @@ enum Command {
         #[arg(allow_hyphen_values = true, num_args = 0.., trailing_var_arg = true)]
         args: Vec<String>,
     },
+    /// For an ask's agent: runs the repo's setup script for the ask's checkout folder, which
+    /// WHOOPER_ASK_WORKSPACE names, and prints how to use the variables it leaves; teardown runs the
+    /// teardown script.
+    #[command(name = "ask-setup")]
+    AskSetup {
+        #[arg(allow_hyphen_values = true, num_args = 0.., trailing_var_arg = true)]
+        args: Vec<String>,
+    },
     /// Checks a review's overview.json, given it or its run directory, against the diff.patch beside
     /// it, as Whooper will once the review ends, and prints each part it would leave out or change;
     /// fails when it finds any. Reads only.
@@ -295,6 +304,7 @@ fn run(cli: Cli) -> Result<()> {
         Command::Round { user } => return round::round(user),
         Command::Ask { args } => return ask::ask(&args),
         Command::AskRead { args } => return ask_read::ask_read(&args),
+        Command::AskSetup { args } => return ask_workspace::ask_setup(&args),
         Command::RewritePlaces { args } => return rewrite::rewrite_places(&args),
         Command::CheckOverview { path } => return diff::check_command(&path),
         Command::Review { item, as_of, .. } => {

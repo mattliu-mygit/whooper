@@ -12,6 +12,9 @@
 # Whatever this prints on stdout goes into the review prompt's facts, so say what the run can use.
 # A non-zero exit stops the review. The teardown script runs afterwards either way. The run directory
 # keeps everything this prints as setup.log, and failure.txt quotes its last lines when it fails.
+# An ask's agent runs it too, with ask-setup, for its workspace: then WHOOPER_RUN_ID is
+# ask-<run-id>-<n> for conversation n, WHOOPER_RUN the reviewed run's directory, what it prints goes
+# to the agent, and the teardown script runs once the conversation ends.
 # On macOS, #!/usr/bin/env bash is /bin/bash 3.2 when /usr/bin comes first in PATH, as in the PATH
 # Prompting Time starts Whooper with, and its source reads nothing from source <(...).
 #
