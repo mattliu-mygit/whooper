@@ -569,6 +569,19 @@ notes = "notes.md"
         }
     }
 
+    /// Agents copy the style of the text they read, so the prompts and schemas keep
+    /// prompts/writing.md's rule against em dashes too.
+    #[test]
+    fn prompts_and_schemas_have_no_em_dashes() {
+        for dir in ["prompts", "schemas"] {
+            for entry in fs::read_dir(config::root().join(dir)).unwrap() {
+                let path = entry.unwrap().path();
+                let text = fs::read_to_string(&path).unwrap();
+                assert!(!text.contains('\u{2014}'), "{}", path.display());
+            }
+        }
+    }
+
     #[test]
     fn the_review_prompt_names_each_agents_tools() {
         let dir = tempfile::tempdir().unwrap();
