@@ -66,6 +66,9 @@ pub struct Selection {
 /// its PR, since the poll carries the head the PR has now, once its record is done or has failed
 /// MAX_FAILURES times, once its PR is merged or closed (closed maps such PRs' URLs to their state, from
 /// the fetch's look), or once the removal of its review drops it.
+///
+/// The work comes in the order a round starts it (queue_class): what the user asked for first, then
+/// GitHub review requests, then the rest of the recheck list, then Slack asks.
 pub fn select_work(
     state: &Path,
     items: &[Object],
@@ -168,14 +171,67 @@ pub fn select_work(
         }
         match reason {
             Some(reason) => drops.push((item.clone(), reason)),
-            None => work.push(item.clone()),
+            None => work.push((queue_class(item, from_list, status), item.clone())),
         }
     }
     Ok(Selection {
-        work,
+        work: queue_order(work),
         drops,
         finished,
     })
+}
+
+/// Where an item goes in the order a round starts its work: 0 for what the user asked for, a whooper
+/// request or a record that says retry (whooper rerun, Review anyway, or a request at this head); 1 for
+/// a GitHub review request the poll lists; 2 for the rest of the recheck list; 3 for the poll's Slack
+/// asks and anything else.
+fn queue_class(item: &Object, from_list: bool, status: Option<&str>) -> u8 {
+    if str_of(item, "source") == Some("request") || status == Some("retry") {
+        0
+    } else if !from_list && str_of(item, "source") == Some("github_request") {
+        1
+    } else if from_list {
+        2
+    } else {
+        3
+    }
+}
+
+/// The work in queue_class's order, keeping the order select read the items in within a class, except
+/// that the PRs of one request's stack start bottom first, together where the stack's first PR was:
+/// the recheck list holds them by PR number.
+fn queue_order(work: Vec<(u8, Object)>) -> Vec<Object> {
+    let stack_of = |item: &Object| {
+        item.get("stack")
+            .and_then(|s| s["prs"].as_array())
+            .map(|prs| {
+                prs.iter()
+                    .map(|p| (p["repo"].clone(), p["pr"].clone()))
+                    .collect::<Vec<_>>()
+            })
+    };
+    let mut keyed: Vec<((u8, usize, i64), Object)> = work
+        .iter()
+        .enumerate()
+        .map(|(i, (class, item))| {
+            let stack = stack_of(item);
+            let group = stack
+                .as_ref()
+                .and_then(|s| {
+                    work[..i]
+                        .iter()
+                        .position(|(c, other)| c == class && stack_of(other).as_ref() == Some(s))
+                })
+                .unwrap_or(i);
+            let position = item
+                .get("stack")
+                .and_then(|s| s["position"].as_i64())
+                .unwrap_or(0);
+            ((*class, group, position), item.clone())
+        })
+        .collect();
+    keyed.sort_by_key(|(key, _)| *key);
+    keyed.into_iter().map(|(_, item)| item).collect()
 }
 
 /// How many reviews of item's PR and kind at other heads than item's started on now's local day.

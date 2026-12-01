@@ -358,3 +358,71 @@ fn each_agents_cli_is_needed_only_when_a_job_runs_on_it_and_the_page_speaks_the_
         manifest["page"]["protocol"]
     )));
 }
+
+#[test]
+fn select_starts_what_the_user_asked_for_then_github_requests_then_the_recheck_list_then_slack() {
+    let w = Whooper::new();
+    let head = |n: i64| format!("{n:0>40}");
+    let item = |pr: i64, source: &str| {
+        let mut item = work_item("sample-org/plain-repo", pr, &head(pr));
+        item["source"] = json!(source);
+        item
+    };
+    // The poll's items, in the poll's order: two Slack asks, two GitHub requests, and a Slack ask of a
+    // PR the user reran, whose record says retry.
+    let (ask1, request2, ask3, request4, rerun8) = (
+        item(1, "slack_ask"),
+        item(2, "github_request"),
+        item(3, "slack_ask"),
+        item(4, "github_request"),
+        item(8, "slack_ask"),
+    );
+    poll_output(
+        &w,
+        vec![
+            ask1.clone(),
+            request2.clone(),
+            ask3.clone(),
+            rerun8.clone(),
+            request4.clone(),
+        ],
+    );
+    let record = w.state.join("prs/sample-org-plain-repo-8");
+    fs::create_dir_all(&record).unwrap();
+    fs::write(
+        record.join(format!("{}.first_review.json", head(8))),
+        r#"{"status": "retry", "failures": 0, "started_at": "2031-07-27T01:00:00+00:00"}"#,
+    )
+    .unwrap();
+    // The recheck list: a whooper request's stack of #6 then #5, which the list holds by number, and
+    // a failed Slack ask's retry.
+    let stack = json!({"size": 2, "prs": [{"repo": "sample-org/plain-repo", "pr": 6},
+                                          {"repo": "sample-org/plain-repo", "pr": 5}]});
+    let in_stack = |pr: i64, position: i64| {
+        let mut item = item(pr, "request");
+        item["stack"] = stack.clone();
+        item["stack"]["position"] = json!(position);
+        item
+    };
+    let (top5, bottom6, retry7) = (in_stack(5, 2), in_stack(6, 1), item(7, "slack_ask"));
+    fs::create_dir_all(w.state.join("rechecks")).unwrap();
+    for listed in [&top5, &bottom6, &retry7] {
+        fs::write(
+            w.state.join(format!(
+                "rechecks/sample-org-plain-repo-{}.json",
+                listed["pr"]
+            )),
+            listed.to_string(),
+        )
+        .unwrap();
+    }
+    let (work, _) = selected(&w);
+    let prs: Vec<&Value> = work.iter().map(|i| &i["pr"]).collect();
+    assert_eq!(prs, [8, 6, 5, 2, 4, 7, 1, 3]);
+    assert_eq!(
+        work,
+        [
+            rerun8, bottom6, top5, request2, request4, retry7, ask1, ask3
+        ]
+    );
+}

@@ -957,6 +957,11 @@ at a cause that stops every review, unless the list holds the PR already. Once y
 newest review, whooper-select takes the PR off the list and leaves it out of the work until a new
 request for it comes in ([Remove a review](#remove-a-review)).
 
+whooper-select lists the work in the order a round starts it: first what you asked for (`bin/whooper
+request --queue`, Rerun, and Review anyway), each request's stack bottom first; then GitHub review
+requests that name you; then the rest of the recheck list, such as new commits and failed reviews'
+retries; then Slack asks. Within each group the order stays as the poll and the list gave it.
+
 ### No-op rebases
 
 Many new heads are rebases that change none of the PR's code. When whooper-select would start a review
