@@ -89,7 +89,7 @@ describe("selecting text in a review", () => {
       answer: (question) => `Answer to ${question}`,
     });
     await walkthrough();
-    expect(screen.getByRole("button", { name: "Ask about this PR · A" })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("button", { name: "Ask · PR · A" })).toHaveAttribute("aria-expanded", "false");
     await select(summaryText(), 0, 23);
     press("a");
     expect(bar()).toBeNull();
@@ -126,7 +126,7 @@ describe("selecting text in a review", () => {
     const host = openReview(RUN, { asks: [earlier] }, { answer: (question) => `Answer to ${question}` });
     await walkthrough();
     // A click on the rail opens the panel without a selection, on a new question about the whole PR.
-    fireEvent.click(screen.getByRole("button", { name: "Ask about this PR · A" }));
+    fireEvent.click(screen.getByRole("button", { name: "Ask · PR · A" }));
     expect(askBox()).toHaveAttribute("placeholder", "Ask about this PR");
     expect(panel()).toHaveTextContent("Other conversations · 1");
     typeQuestion("Who calls ValidateName?");
@@ -156,10 +156,10 @@ describe("selecting text in a review", () => {
 
     // Opened again, the review lists every conversation whooper-show reads from its asks.
     host.open("/");
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Ask about this PR · A" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Ask · PR · A" })).toBeNull());
     host.open(`/reviews/${RUN}`);
     await walkthrough();
-    fireEvent.click(await screen.findByRole("button", { name: "Ask about this PR · A" }, SLOW));
+    fireEvent.click(await screen.findByRole("button", { name: "Ask · PR · A" }, SLOW));
     expect(panel()).toHaveTextContent("Other conversations · 2");
   }, 30_000);
 
@@ -336,7 +336,7 @@ describe("resizing the Ask panel", () => {
 });
 
 describe("an ask the user leaves", () => {
-  const rail = () => screen.getByRole("button", { name: "Ask about this PR · A" });
+  const rail = () => screen.getByRole("button", { name: "Ask · PR · A" });
   const answered: Ask = { id: 1, thread: 1, question: "Is the pattern right?", finding: null, quote: null, from: null, answer: "It allows a--b.", status: "answered" };
 
   it("shows a question still being answered when the review opens, then its answer once whooper ask saves it", async () => {
@@ -370,7 +370,7 @@ describe("an ask the user leaves", () => {
     expect(within(panel()!).getByRole("status")).toHaveTextContent(/^Asking…/);
 
     host.open("/");
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Ask about this PR · A" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Ask · PR · A" })).toBeNull());
     host.open(`/reviews/${RUN}`);
     await walkthrough();
     await waitFor(() => expect(panel()).toHaveTextContent("Who calls ValidateName?"));

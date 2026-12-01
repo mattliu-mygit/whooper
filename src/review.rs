@@ -7,7 +7,9 @@
 //! user's login everything the run reads: the head and merge-base commits, checked out as the worktrees
 //! head/ and base/ of a checkout folder the review holds alone and later reviews reuse
 //! (src/checkouts.rs), which run.json records as worktrees, and the PR's conversation as github.json,
-//! which with --as-of holds only what people could read before that time, for replaying a past review.
+//! which with --as-of holds only what people could read before that time, for replaying a past review,
+//! and for the page the PR's labels, branches, reviewers, and CI checks as they are now
+//! (src/details.rs).
 //! The diff between the two commits stays as diff.patch, a plain patch whatever the user's git config
 //! says. Then the repo's setup script, if the config names one, prepares anything else the run
 //! needs, the connections step starts beside the rest, and the test-gaps step saves test_gaps.json. The
@@ -814,6 +816,14 @@ impl Review {
                 "missing, because the GitHub fetch failed".into()
             }
         };
+        // The page's PR tab: the PR's labels, branches, reviewers, and CI checks as they are now.
+        match crate::details::fetch(&repo, pr.as_i64().unwrap_or_default())? {
+            Ok(details) => crate::details::save(&run, &details)?,
+            Err(why) => eprintln!(
+                "whooper-review: couldn't read the PR's details for the page, so the run has no {}: {why}",
+                crate::details::FILE
+            ),
+        }
 
         // The setup script gets the run's paths and changed files, may append KEY=value lines for the
         // run's environment to WHOOPER_SETUP_ENV, and prints what the run can use for the prompt. The list

@@ -465,6 +465,30 @@ ul {
   flex: 1;
 }
 
+/* The PR's title, the review's heading, on one line with its link, author, and size after it; a long
+   title ends in an ellipsis before them. The header sits above the part of the page that scrolls, so
+   the title stays in view in the walkthrough and the Diff. */
+.w-review-title {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-space-8);
+  min-inline-size: 0;
+}
+
+.w-review-title h1 {
+  min-inline-size: 0;
+  overflow: hidden;
+  font-size: var(--s-size-base);
+  font-weight: var(--s-weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.w-review-title .w-meta {
+  flex: none;
+  white-space: nowrap;
+}
+
 .w-pr-link {
   font-size: var(--s-size-xs);
   white-space: nowrap;

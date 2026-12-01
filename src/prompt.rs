@@ -190,7 +190,7 @@ pub struct AskContext<'a> {
 
 /// The files of a review's record an ask may read, each with what it holds, in the order the prompt
 /// lists them.
-const ASK_RECORD: [(&str, &str); 19] = [
+const ASK_RECORD: [(&str, &str); 20] = [
     (
         "failure.txt",
         "the reason whooper-review gave for stopping the review before it finished",
@@ -238,6 +238,10 @@ const ASK_RECORD: [(&str, &str); 19] = [
     (
         "github.json",
         "the PR's title, body, reviews, and comments, as the review read them",
+    ),
+    (
+        crate::details::FILE,
+        "the PR's description, labels, branches, reviewers, and CI checks on its head, as Whooper last read them",
     ),
     (
         "transcript.jsonl",

@@ -107,6 +107,7 @@ fn the_prompt_names_the_question_the_finding_and_each_record_file() {
         "connections.json",
         "test_gaps.json",
         "examples.json",
+        "pr-details.json",
     ] {
         fs::write(a.run.join(name), "{}").unwrap();
     }
@@ -128,6 +129,7 @@ fn the_prompt_names_the_question_the_finding_and_each_record_file() {
         "test_gaps.json",
         "examples.json",
         "github.json",
+        "pr-details.json",
         "transcript.jsonl",
         "run.json",
         "prompt.md",

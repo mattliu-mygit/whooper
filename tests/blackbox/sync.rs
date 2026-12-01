@@ -632,3 +632,34 @@ fn before_any_sync_the_lists_take_the_stack_a_request_read() {
         ]
     );
 }
+
+#[test]
+fn a_sync_saves_each_prs_details_for_the_pr_tab_from_the_same_read() {
+    let s = Sync::new([11, 12]);
+    let mut data = json!({"rateLimit": {"limit": 5000, "remaining": 4900, "resetAt": "2031-07-27T02:00:00Z", "cost": 1}});
+    for (i, label) in ["backend", "docs"].iter().enumerate() {
+        data[format!("p{i}")] = json!({"pullRequest": {"state": "OPEN", "headRefOid": reviewed(),
+            "baseRefName": "main", "headRefName": format!("sam/{label}"), "isCrossRepository": false,
+            "commits": {"nodes": [{"commit": {"oid": reviewed()}}]},
+            "body": format!("About {label}."), "labels": {"nodes": [{"name": label}]},
+            "checksAt": {"nodes": [{"commit": {"oid": reviewed(), "statusCheckRollup": {"state": "SUCCESS",
+                "contexts": {"totalCount": 1, "nodes": [{"__typename": "StatusContext", "context": "ci/build",
+                "state": "SUCCESS", "targetUrl": null, "description": null}]}}}}]}}});
+    }
+    s.raw(1, &json!({"data": data}).to_string(), "", 0);
+    s.sync();
+    let calls = s.calls();
+    assert_eq!(calls.len(), 1);
+    assert!(calls[0].contains("statusCheckRollup"), "{}", calls[0]);
+    for (pr, label) in [(11, "backend"), (12, "docs")] {
+        let details = read_json(
+            &s.w.state
+                .join("runs")
+                .join(run_id(pr))
+                .join("pr-details.json"),
+        );
+        assert_eq!(details["labels"], json!([label]));
+        assert_eq!(details["body"], format!("About {label}."));
+        assert_eq!(details["checks"]["items"][0]["state"], "passed");
+    }
+}

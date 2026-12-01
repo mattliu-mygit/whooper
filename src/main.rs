@@ -9,6 +9,7 @@ mod checkouts;
 mod clean;
 mod config;
 mod connections;
+mod details;
 mod diff;
 mod examples;
 mod fsx;
@@ -56,6 +57,9 @@ enum Command {
         #[arg(long)]
         asks: bool,
     },
+    /// Reads the review's PR description, labels, branches, reviewers, and CI checks from GitHub
+    /// now, saves them in its run folder, and prints them as JSON. Posts nothing.
+    Details { run_id: String },
     /// Prints a review's drafts, or changes them: include, leave-out, text, add, remove, approve, comment, message.
     Draft {
         #[arg(allow_hyphen_values = true, num_args = 0..)]
@@ -276,6 +280,11 @@ fn run(cli: Cli) -> Result<()> {
             println!("{}", fsx::pretty(&printed));
             return Ok(());
         }
+        Command::Details { run_id } => {
+            config::load_checked()?;
+            proc::catch_signals();
+            return details::command(&config::state_dir(), &run_id);
+        }
         Command::Sync => {
             proc::catch_signals();
             return sync::command(&config::Whooper::load()?);
@@ -379,6 +388,7 @@ fn usage(command: &str) -> Option<&'static str> {
     Some(match command {
         "status" => "usage: whooper status",
         "show" => "usage: whooper show <run-id> [--asks]",
+        "details" => "usage: whooper details <run-id>",
         "draft" => submit::DRAFT_USAGE,
         "submit" => {
             "whooper-submit: usage: whooper submit <run-id> [--print] [--allow-mentions] [--approve-anyway] [--expect <fingerprint>]"

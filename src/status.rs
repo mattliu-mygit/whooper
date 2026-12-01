@@ -1972,6 +1972,17 @@ pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
         .iter()
         .filter_map(|p| crate::ask::read_ask(p))
         .collect();
+    // The PR tab's description: the body as the last read of the PR's details found it, else as the
+    // review's github.json holds it.
+    let mut details = read_object(&run.join(crate::details::FILE));
+    let saved_body = details.as_mut().and_then(|d| d.remove("body"));
+    let description = saved_body
+        .or_else(|| {
+            read_object(&run.join("github.json"))
+                .and_then(|g| g.get("pr").map(|pr| pr["body"].clone()))
+        })
+        .filter(Value::is_string)
+        .unwrap_or(Value::Null);
     let after = |name: &str| {
         if ended {
             read_object(&run.join(name))
@@ -2007,6 +2018,8 @@ pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
         "test_gaps": after("test_gaps.json"),
         "examples": after("examples.json"),
         "places_patch": if ended { text("places.patch") } else { None },
+        "description": description,
+        "pr_details": details,
     }))
 }
 

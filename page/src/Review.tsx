@@ -49,8 +49,6 @@ export function ReviewScreen(props: { store: PageStore; top?: JSX.Element; openA
   const findingsIn = (path: string) => findings().filter((f) => f.path === path);
   // Comments whose file the patch does not have, which no file of the diff can show.
   const elsewhere = () => findings().filter((f) => !files().some((file) => file.path === f.path));
-  const additions = () => files().reduce((sum, f) => sum + f.additions, 0);
-  const deletions = () => files().reduce((sum, f) => sum + f.deletions, 0);
   // Too narrow for the list beside the diff, as when the Ask panel opens in a small window, the list
   // folds to a rail that a click unfolds.
   const fit = createNarrowFold(NARROW_REVIEW_REM);
@@ -75,14 +73,10 @@ export function ReviewScreen(props: { store: PageStore; top?: JSX.Element; openA
   return (
     <div class="w-review" ref={fit.observe}>
       <header class="w-header">
-        <div class="w-title">
-          <h1>{review().title ?? `${review().repo}#${review().pr}`}</h1>
-          <p class="w-meta">
-            {review().repo}#{review().pr}
-            {review().author ? ` · ${review().author}` : ""} · +{additions()} −{deletions()} · Whooper suggests:{" "}
-            {verdictText(review().findings.approval.verdict)}
-          </p>
-        </div>
+        {/* The PR's title, link, author, and size head the review's header (ReviewHeader's TitleRow). */}
+        <p class="w-meta w-title">
+          <Show when={!props.top}>Whooper suggests: {verdictText(review().findings.approval.verdict)}</Show>
+        </p>
         <div class="w-segmented" role="group" aria-label="Diff layout">
           <Button aria-pressed={layout() === "split" ? "true" : "false"} onClick={() => setLayout("split")}>
             Split

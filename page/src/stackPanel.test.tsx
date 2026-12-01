@@ -118,7 +118,7 @@ describe("a stack's panel", () => {
     expect(panel()).toBeNull();
     click(chip);
     // One panel at the right at a time: the Ask panel closes the stack's, and the stack's the Ask panel.
-    click(screen.getByRole("button", { name: /^Ask about this PR/ }));
+    click(screen.getByRole("button", { name: "Ask · PR · A" }));
     expect(panel()).toBeNull();
     expect(screen.getByRole("complementary", { name: "Ask about this PR" })).toBeInTheDocument();
     click(chip);

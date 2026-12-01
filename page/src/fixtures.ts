@@ -1,4 +1,4 @@
-import type { Cause, Connections, Drafts, Dot, Examples, FindingsResult, Overview, RequestedPr, Shown, StatusItem, StatusReview, TestGaps, WhooperStatus } from "./protocol";
+import type { Cause, Connections, Drafts, Dot, Examples, FindingsResult, Overview, PrDetails, RequestedPr, Shown, StatusItem, StatusReview, TestGaps, WhooperStatus } from "./protocol";
 import { plural } from "./text";
 
 // Invented reviews for the fake host: made-up repos, people, and code, never a real PR.
@@ -23,7 +23,7 @@ export interface RunRecord {
   asks: Shown["asks"];
   /** What whooper-show adds for a review that wrote an overview, and its other views; each part left out
    * prints as missing (null, or [] for co_change). */
-  extras?: Partial<Pick<Shown, "overview" | "commits_since_review" | "co_change" | "connections" | "test_gaps" | "examples" | "places_patch">>;
+  extras?: Partial<Pick<Shown, "overview" | "commits_since_review" | "co_change" | "connections" | "test_gaps" | "examples" | "places_patch" | "description" | "pr_details">>;
 }
 
 const PATCH_101 = `diff --git a/internal/cacheconfig/config.go b/internal/cacheconfig/config.go
@@ -541,6 +541,46 @@ export function nameExamples(): Examples {
 }
 
 /** The retry review, which wrote an overview, and the name review, which also saved its connections, test gaps, and examples. */
+/** The retry PR's description, in Markdown, as its author wrote it. */
+export const RETRY_DESCRIPTION = [
+  "## Why",
+  "",
+  "Uploads gave up after **3** quick tries, so a short outage lost the file.",
+  "",
+  "## What",
+  "",
+  "- Adds `RetryPolicy`, which waits twice as long before each try.",
+  "- The client tries 5 times.",
+  "",
+  "Fixes #118.",
+].join("\n");
+
+/** What Whooper last read of the retry PR for the PR tab: one failed check, one pending, two passed,
+ * and one skipped, on the head after the reviewed one. */
+export function retryPrDetails(): PrDetails {
+  const run = (n: number) => `https://github.com/example-org/widgets/actions/runs/${n}`;
+  return {
+    fetched_at: "2031-07-27T17:05:00-07:00",
+    head_sha: "cccc2222dddd",
+    labels: ["backend", "needs-qa"],
+    base_ref: "main",
+    head_ref: "sam/upload-retry",
+    reviewers: [{ login: "ana", state: "approved" }, { login: "lee", state: "changes_requested" }],
+    requested_reviewers: ["example-org/storage"],
+    checks: {
+      state: "failure",
+      total: 5,
+      items: [
+        { name: "build", workflow: "CI", state: "passed", url: run(1), summary: null },
+        { name: "test", workflow: "CI", state: "failed", url: run(2), summary: "1 test failed\nretry::tests::delay_is_capped: assertion failed: delay(64) < Duration::from_secs(600)" },
+        { name: "lint", workflow: "CI", state: "pending", url: run(3), summary: null },
+        { name: "ci/coverage", workflow: null, state: "passed", url: "https://coverage.example/widgets/131", summary: null },
+        { name: "deploy-preview", workflow: "Preview", state: "skipped", url: null, summary: null },
+      ],
+    },
+  };
+}
+
 export const RETRY_RUN = "20310727T020000Z-131";
 export const NAME_RUN = "20310727T021000Z-133";
 
@@ -570,6 +610,8 @@ export function reviewRecords(): RunRecord[] {
           { sha: "cccc2222dddd", title: "docs: retries", author: "sam", at: "2031-07-27T17:00:00-07:00", files: ["README.md"] },
         ],
         co_change: [{ path: "src/server.rs", partner: "src/client.rs", ratio: 0.8, commits: 10 }],
+        description: RETRY_DESCRIPTION,
+        pr_details: retryPrDetails(),
       },
     },
     {
@@ -583,7 +625,7 @@ export function reviewRecords(): RunRecord[] {
       findings: NAME_FINDINGS,
       patch: NAME_PATCH,
       ...NOTHING_ELSE,
-      extras: { overview: nameOverview(), commits_since_review: [], connections: nameConnections(), test_gaps: nameTestGaps(), examples: nameExamples(), places_patch: NAME_PLACES_PATCH },
+      extras: { description: "Projects check their names before they get a bucket.", overview: nameOverview(), commits_since_review: [], connections: nameConnections(), test_gaps: nameTestGaps(), examples: nameExamples(), places_patch: NAME_PLACES_PATCH },
     },
     {
       run_id: "20310727T010246Z-101",
