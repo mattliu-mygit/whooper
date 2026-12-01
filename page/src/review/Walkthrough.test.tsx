@@ -176,6 +176,45 @@ describe("a review's walkthrough", () => {
     expect(within(layer).getByRole("button", { name: "Layer 1 read · undo" })).toBeInTheDocument();
   }, 30_000);
 
+  it("shows a file that two layers hold in each, counts it once, marks each layer read on its own, and shows its draft comment and a place's reason once", async () => {
+    const { retryOverview } = await import("../fixtures");
+    const overview = retryOverview();
+    // Layer 3 shows src/retry.rs's lines 6–8 again, which layer 1 shows too, with the draft comment on line 7 and place 1's lines.
+    overview.layers.push({ id: "l3", title: "The delay, again", intent: "The delay, read with its caller.", read_hint: "read", ranges: [{ path: "src/retry.rs", start_line: 6, end_line: 8 }] });
+    renderReview({ overview });
+    const nav = await walkthrough();
+    const layer = (n: number) => screen.getByRole("region", { name: new RegExp(`^Layer ${n}: `) });
+    const navHeading = () => [...nav.querySelectorAll(".walk-nav-heading")].find((heading) => heading.textContent!.startsWith("Layers"));
+    // Each file counts once in the section's title; each layer counts the files it shows.
+    fireEvent.click(sectionFold("layers"));
+    expect(sectionFold("layers")).toHaveTextContent(/^The change, layer by layer 2 files in 3 layers · 0 read$/);
+    fireEvent.click(sectionFold("layers"));
+    expect(navHeading()).toHaveTextContent("Layers 0 of 3 read");
+    expect(within(nav).getByRole("button", { name: /^3 · The delay, again/ })).toHaveTextContent("1 file");
+    // Both layers draw the file's code, and the draft comment on line 7 shows once, in layer 1.
+    await waitFor(() => {
+      for (const n of [1, 3]) expect(layer(n).querySelector("diffs-container")?.shadowRoot?.querySelector("[data-line]")).toBeTruthy();
+    }, SLOW);
+    await draftCard("retry.rs:7");
+    const cards = () => screen.getAllByRole("region", { name: "Draft comment on retry.rs:7" }).filter((found) => !found.closest('[data-part="places"]'));
+    expect(cards()).toHaveLength(1);
+    expect(layer(1)).toContainElement(cards()[0]);
+    // Place 1's reason opens once, in layer 1, though layer 3 shows its lines too.
+    fireEvent.click(within(nav).getByRole("button", { name: /^1The delay doubles/ }));
+    await waitFor(() => expect(layer(1).querySelector(".place-card")).not.toBeNull(), SLOW);
+    expect(document.querySelectorAll(".walk-layers .place-card")).toHaveLength(1);
+    // Marking layer 3 read folds only layer 3.
+    fireEvent.click(within(layer(3)).getByRole("button", { name: "Mark layer 3 read" }));
+    expect(within(layer(3)).getByRole("button", { expanded: false })).toHaveTextContent("1 file · read");
+    expect(layer(1)).not.toHaveAttribute("data-folded");
+    expect(navHeading()).toHaveTextContent("Layers 1 of 3 read");
+    expect(screen.getByRole("button", { name: "Layer 1 read" })).toHaveAttribute("aria-pressed", "false");
+    expect(cards()).toHaveLength(1);
+    // The Diff lists each file once.
+    fireEvent.click(screen.getByRole("button", { name: "Diff" }));
+    expect(screen.getAllByRole("button", { name: /retry\.rs/ })).toHaveLength(1);
+  }, 30_000);
+
   it("starts a layer Whooper says to skip folded", async () => {
     const { retryOverview } = await import("../fixtures");
     const overview = retryOverview();
@@ -611,7 +650,7 @@ describe("a review's walkthrough", () => {
   }, 30_000);
 
   it("counts each kind of part Whooper left out or trimmed when there is more than one", async () => {
-    const range = (at: string) => ({ action: "left out", item: "layer range", at, title: "Client", reason: "src/client.rs is already in the layer “Policy”, and each file goes in one layer" });
+    const range = (at: string) => ({ action: "left out", item: "layer range", at, title: "Client", reason: "it names src/other.rs, which the diff does not change" });
     renderReview({ overview_problems: [range("layers[1].ranges[0]"), TRIMMED, range("layers[1].ranges[1]")] });
     await walkthrough();
     expect(document.querySelector(".walk-problems summary")).toHaveTextContent("Whooper left out 2 layer ranges and trimmed 1 place.");

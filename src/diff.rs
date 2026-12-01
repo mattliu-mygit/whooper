@@ -501,9 +501,9 @@ fn check_places(
 
 /// The layers of an overview Whooper keeps, with each it left out, each range it left out, trimmed,
 /// or split into one range per change, and each file of files that no kept layer holds added to
-/// problems. A layer is checked without its ranges first, so a bad range leaves out only itself. Each
-/// file goes in the first layer whose ranges name it, and its ranges in a later layer are left out;
-/// a layer left with no range goes too.
+/// problems. A layer is checked without its ranges first, so a bad range leaves out only itself, and a
+/// layer left with no range goes too. A file may be in several layers, as when one step of the change
+/// is a file's new type and a later step its callers, even with the same lines in each.
 fn check_layers(
     layers: Vec<Value>,
     schema: &Value,
@@ -512,8 +512,8 @@ fn check_layers(
     problems: &mut Vec<Value>,
 ) -> Vec<Value> {
     let range_schema = &schema["properties"]["ranges"]["items"];
-    // The layer each file is in: its index and title.
-    let mut holders: HashMap<String, (usize, String)> = HashMap::new();
+    // The files some kept layer holds.
+    let mut held: HashSet<String> = HashSet::new();
     let mut kept = Vec::new();
     for (i, mut layer) in layers.into_iter().enumerate() {
         let at = format!("layers[{i}]");
@@ -532,14 +532,8 @@ fn check_layers(
             let at = format!("{at}.ranges[{j}]");
             let path = range["path"].as_str().unwrap_or_default();
             let (start, end) = span_of(range);
-            let checked = crate::schema::check(range, range_schema, &at).and_then(|()| {
-                if let Some((_, holder)) = holders.get(path).filter(|(n, _)| *n != i) {
-                    return Err(format!(
-                        "{path} is already in the layer “{holder}”, and each file goes in one layer"
-                    ));
-                }
-                reached(spans, path, start, end)
-            });
+            let checked = crate::schema::check(range, range_schema, &at)
+                .and_then(|()| reached(spans, path, start, end));
             let reached = match checked {
                 Ok(reached) => reached,
                 Err(reason) => {
@@ -558,9 +552,7 @@ fn check_layers(
                     trim_reason((start, end), Some(path), &reached, &shown),
                 ));
             }
-            holders
-                .entry(path.to_string())
-                .or_insert_with(|| (i, title.clone().unwrap_or_default()));
+            held.insert(path.to_string());
             fitting.extend(
                 shown
                     .iter()
@@ -576,7 +568,7 @@ fn check_layers(
         kept.push(layer);
     }
     for f in files.iter().filter(|f| !f.spans.is_empty()) {
-        if !holders.contains_key(&f.path) {
+        if !held.contains(&f.path) {
             problems.push(problem(
                 "found no layer for",
                 "file",
@@ -981,6 +973,16 @@ mod tests {
         }
         place.insert("reason".into(), json!("Page orders by created_at only."));
         assert!(kept(older));
+        // A file may be in several layers, even with the same lines in each.
+        let mut twice = overview();
+        let ranges = twice["layers"][1]["ranges"].as_array_mut().unwrap();
+        ranges.push(range("api/cursor.go", 1, 3));
+        ranges.push(range("api/runs.go", 41, 44));
+        twice["layers"][2]["ranges"]
+            .as_array_mut()
+            .unwrap()
+            .push(range("api/runs.go", 41, 47));
+        assert!(kept(twice));
         // A PR that changes no flow between components has none.
         let mut no_flow = overview();
         no_flow["flow"] = Value::Null;
@@ -1056,12 +1058,6 @@ mod tests {
                     left_out("layer", "layers[1]", old, "none of its ranges is left once those above are left out"),
                     no_layer("api/old.go"),
                 ],
-            ),
-            (
-                |o| o["layers"][1]["ranges"].as_array_mut().unwrap().push(range("api/cursor.go", 1, 3)),
-                |_| {},
-                vec![left_out("layer range", "layers[1].ranges[1]", old,
-                    "api/cursor.go is already in the layer “The cursor”, and each file goes in one layer")],
             ),
             (
                 |o| {

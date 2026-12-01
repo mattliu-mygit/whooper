@@ -589,7 +589,7 @@ export interface Overview {
      * place's last line, which Places to look offers to add as a draft. */
     suggested_comment?: { body: string; line?: number };
   })[];
-  /** The change in reading order: each file diff.patch shows lines of is in exactly one layer. */
+  /** The change in reading order: each file diff.patch shows lines of is in at least one layer, and may be in several. */
   layers: { id: string; title: string; intent: string; read_hint: "read" | "skim" | "skip"; ranges: LineRange[] }[];
   flow: {
     title: string;

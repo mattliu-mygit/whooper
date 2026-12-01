@@ -62,7 +62,7 @@
     },
     "layers": {
       "type": "array",
-      "description": "The change in reading order. Each file the diff shows lines of is in exactly one layer.",
+      "description": "The change in reading order. Each file the diff shows lines of is in at least one layer, and may be in several when parts of it belong to different steps.",
       "items": {
         "type": "object",
         "required": ["id", "title", "intent", "read_hint", "ranges"],
