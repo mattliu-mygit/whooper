@@ -59,10 +59,11 @@ const ASKING_AT_MOST: i64 = 24 * 60 * 60;
 /// the answer. whooper ask <run-id> --stop <n> [--json] stops ask n while its agent answers
 /// (stop_ask). A review a live whooper review still runs gets no ask. A review stopped before it
 /// wrote run.json left failure.txt and recorded no agent, so without [jobs] ask the config's review
-/// agent answers about it. The new run may read the review's record, read any PR with gh's PR read
-/// commands and whooper ask-read, which never write to GitHub, and read the web; it writes nothing
-/// but its answer and has every Slack write denied. The prompt ends with the PR's stack as GitHub
-/// has it when the ask starts.
+/// agent answers about it. The new run may read the review's record, read-only checkouts of the
+/// review's head and merge base, which the ask makes before it starts (src/ask_trees.rs), read any PR
+/// with gh's PR read commands and whooper ask-read, which never write to GitHub, and read the web; it
+/// writes nothing but its answer and has every Slack write denied. The prompt ends with the folders of
+/// those checkouts and the PR's stack as GitHub has it when the ask starts.
 /// A run that passes [ask] timeout_minutes is stopped with everything it started, and its record
 /// says failed; its number is not used again.
 pub fn ask(args: &[String]) -> Result<()> {
@@ -557,7 +558,8 @@ fn child_groups(pid: i64) -> Vec<i32> {
     groups
 }
 
-/// Runs ask n's agent on its prompt, asks/<n>.prompt.md, with the PR's stack added before its question,
+/// Runs ask n's agent on its prompt, asks/<n>.prompt.md, with the folders the review's commits are checked
+/// out in and the PR's stack added before its question,
 /// and returns its answer, trimmed, or why it gave none.
 fn run_ask(
     whooper: &Whooper,
@@ -578,12 +580,14 @@ fn run_ask(
     let text = fs::read_to_string(&prompt)?;
     let last = format!("\n## The question\n\n{question}\n");
     let at = text.strip_suffix(&last).map_or(text.len(), str::len);
-    let text = format!(
-        "{}{}{}",
-        &text[..at],
-        crate::prompt::ask_stack(run),
-        &text[at..]
-    );
+    // The review's head and merge base are checked out, about 10 s each for example-org/widgets when new, while
+    // the stack is read.
+    let (code, stack) = std::thread::scope(|scope| {
+        let code = scope.spawn(|| crate::prompt::ask_code(run));
+        let stack = crate::prompt::ask_stack(run);
+        (code.join().unwrap_or_default(), stack)
+    });
+    let text = format!("{}{code}{stack}{}", &text[..at], &text[at..]);
     fsx::write_file(&prompt, &text, false)?;
     // The agent reads GitHub with the user's gh login, through only the commands that read
     // (src/agent.rs).

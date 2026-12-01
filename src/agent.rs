@@ -7,8 +7,9 @@
 //!   findings.json itself.
 //! - A poll's prompt holds the ask channel's posts, so the run gets no tools: Slack text it reads cannot
 //!   make it do anything.
-//! - An ask may read files, the review's record among them, any PR with gh's PR read commands and
-//!   whooper ask-read, and the web, and writes nothing but its answer.
+//! - An ask may read the review's record, read-only checkouts of the review's commits and of any PR's
+//!   head (src/ask_trees.rs), any PR with gh's PR read commands and whooper ask-read, and the web, and
+//!   writes nothing but its answer.
 //! - A request's resolution may only run gh pr list, gh pr view, and gh search prs, which read GitHub
 //!   with the user's login, and writes nothing but its answer.
 //!
@@ -240,18 +241,42 @@ pub fn run(
             // it has none, so no allow rule of the user's settings approves a command, and no CLAUDE.md,
             // hook, or MCP server loads. The folder's .claude/skills links to the user's skills, which
             // load as the folder's own. dontAsk denies any call that would wait for an approval, so the
-            // shell runs only the commands allowed by name, which read, and the file tools read only the
-            // folder, the run directory, and the skills. git is denied by name, since its read-only
+            // shell runs only the commands allowed by name, which read, and Claude Code's own read-only
+            // commands, such as cat and grep, inside the folders below; and the file tools read only the
+            // folder, the run directory, the skills, and the asks' read-only checkouts (src/ask_trees.rs).
+            // A read anywhere else, such as ~/.ssh, waits for an approval, which dontAsk denies (seen with
+            // Claude Code 2.1.314 on 2026-12-01). git is denied by name, since its read-only
             // forms need no approval and could fetch into the clone without its lock: whooper ask-read
             // runs git there.
             let folder = work.insert(tempfile::tempdir()?).path();
             let skills = home().join(".claude/skills");
             fs::create_dir(folder.join(".claude"))?;
             std::os::unix::fs::symlink(&skills, folder.join(".claude/skills"))?;
-            let ask_read = format!("Bash({} ask-read *)", fsx::me()?.display());
+            // ask-read on the shell's PATH runs whooper ask-read, so the agent's command is short and
+            // matches the allow rule as written: an agent that wrote `W=<path>; $W ask-read ...` instead
+            // was denied, since a rule matches the command's text, not what a variable expands to.
+            let me = fsx::me()?;
+            let bin = folder.join("bin");
+            fs::create_dir(&bin)?;
+            let quoted = me.display().to_string().replace('\'', "'\\''");
+            fs::write(
+                bin.join("ask-read"),
+                format!("#!/bin/sh\nexec '{quoted}' ask-read \"$@\"\n"),
+            )?;
+            fs::set_permissions(
+                bin.join("ask-read"),
+                std::os::unix::fs::PermissionsExt::from_mode(0o755),
+            )?;
+            let path = std::env::var_os("PATH").unwrap_or_default();
+            let mut paths = vec![bin];
+            paths.extend(std::env::split_paths(&path));
+            let ask_read = format!("Bash({} ask-read *)", me.display());
+            let trees = crate::ask_trees::dir();
+            fs::create_dir_all(&trees)?;
             command = Command::new("claude");
             command
                 .current_dir(folder)
+                .env("PATH", std::env::join_paths(paths)?)
                 .env("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1")
                 .arg("-p")
                 .arg(fs::read_to_string(prompt)?)
@@ -268,11 +293,12 @@ pub fn run(
                     "--allowedTools",
                 ])
                 .args(GH_ASK_READS.map(|c| format!("Bash({c} *)")))
-                .args([ask_read.as_str(), "WebFetch", "WebSearch"])
+                .args(["Bash(ask-read *)", &ask_read, "WebFetch", "WebSearch"])
                 .args(["--disallowedTools", "Bash(git *)", CLAUDE_SLACK_WRITES])
                 .args(["--permission-mode", "dontAsk", "--add-dir"])
                 .arg(run)
                 .arg(&skills)
+                .arg(&trees)
                 // Partial messages put the answer in the transcript as it is written, which whooper
                 // ask copies to asks/<n>.partial.md for the page.
                 .args([

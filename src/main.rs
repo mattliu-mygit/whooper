@@ -5,6 +5,7 @@
 mod agent;
 mod ask;
 mod ask_read;
+mod ask_trees;
 mod cache;
 mod checkouts;
 mod clean;

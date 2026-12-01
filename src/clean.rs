@@ -25,8 +25,8 @@
 //! `go clean -cache` would delete with the rest.
 //!
 //! whooper clean prints what a sweep would remove, with sizes, and the sizes of the caches and the run
-//! folders; whooper clean --yes removes it, and trims the Go build cache when it holds more than the
-//! cap. It deletes no run folder: those are the review history.
+//! folders; whooper clean --yes removes it, trims the Go build cache when it holds more than the cap,
+//! and deletes the asks' checkouts not used in the last hour (src/ask_trees.rs). It deletes no run folder: those are the review history.
 
 use std::collections::HashSet;
 use std::fs;
@@ -405,6 +405,23 @@ pub fn clean(yes: bool) -> Result<()> {
             fsx::plural(folders, "checkout folder", "checkout folders")
         );
     }
+    let trees = crate::ask_trees::dir();
+    let what = if yes {
+        let trimmed = crate::ask_trees::trim(0);
+        format!(
+            "; deleted those not used in the last hour, {} of {}",
+            size(trimmed.before - trimmed.after),
+            size(trimmed.before)
+        )
+    } else {
+        "; whooper clean --yes deletes those not used in the last hour".into()
+    };
+    println!(
+        "  {:>8}  {}, read-only checkouts of the commits asks read, which a new one trims to {}{what}",
+        size(disk_usage(&trees)),
+        shown(&trees),
+        size(crate::ask_trees::CAP)
+    );
     let go_cache = whooper.go_cache();
     let cap = go_cache_cap(&whooper);
     let trim = trim_go_cache(state, &go_cache, cap, yes);

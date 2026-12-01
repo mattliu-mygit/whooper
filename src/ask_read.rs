@@ -4,7 +4,8 @@
 //!
 //! - `github <endpoint> [flags]` reads any GitHub REST endpoint with the user's gh login, always as a
 //!   GET, so it cannot post, edit, or delete.
-//! - `pr <owner/repo> <n>` fetches PR n's head into Whooper's clone of the repo and prints its commit.
+//! - `pr <owner/repo> <n>` fetches PR n's head into Whooper's clone of the repo, checks its files out
+//!   read-only in a folder of their own (src/ask_trees.rs), and prints its commit and that folder.
 //! - `git <owner/repo> <subcommand> [args]` runs one of git's read commands in that clone.
 
 use std::path::PathBuf;
@@ -18,7 +19,7 @@ fn die(message: impl Into<String>) -> Exit {
     Exit::new(1, format!("whooper-ask-read: {}", message.into()))
 }
 
-const USAGE: &str = "usage: whooper ask-read github <endpoint> [--jq <expr>] [--paginate] [--slurp] [--include] [-f <key>=<value>]..., whooper ask-read pr <owner/repo> <n>, or whooper ask-read git <owner/repo> <log|show|diff|grep|ls-tree|blame|merge-base|rev-parse> [args]";
+const USAGE: &str = "usage: whooper ask-read github <endpoint> [--jq <expr>] [--paginate] [--slurp] [--include] [-f <key>=<value>]..., whooper ask-read pr <owner/repo> <n>, which prints the head's commit and the folder its files are checked out in, or whooper ask-read git <owner/repo> <log|show|diff|grep|ls-tree|blame|merge-base|rev-parse> [args]";
 
 /// The git commands `git` runs, each of which only reads the repository.
 const GIT_READS: [&str; 8] = [
@@ -106,7 +107,7 @@ fn github(args: &[String]) -> Result<()> {
 }
 
 /// The clone of repo that reviews check out from, which must exist.
-fn clone_of(repo: &str) -> Result<PathBuf> {
+pub(crate) fn clone_of(repo: &str) -> Result<PathBuf> {
     let valid = repo.split_once('/').is_some_and(|(owner, name)| {
         [owner, name].iter().all(|part| {
             !part.is_empty()
@@ -124,7 +125,7 @@ fn clone_of(repo: &str) -> Result<PathBuf> {
     Ok(clone)
 }
 
-fn git_in(clone: &std::path::Path) -> Command {
+pub(crate) fn git_in(clone: &std::path::Path) -> Command {
     let mut command = Command::new("git");
     command
         .arg("-C")
@@ -139,24 +140,27 @@ fn git_in(clone: &std::path::Path) -> Command {
 }
 
 /// Fetches PR n's head into the clone as refs/whooper/ask/pr-<n>, under the clone's flock as a review
-/// fetches, and prints its commit. whooper clean deletes the ref, as it does every ref under
-/// refs/whooper/ that no running review owns; the commit stays readable until git's gc drops it.
+/// fetches, checks it out read-only (ask_trees::checkout), and prints its commit, then the checkout's
+/// folder. whooper clean deletes the ref, as it does every ref under refs/whooper/ that no running
+/// review owns; the commit stays readable until git's gc drops it.
 fn pr(repo: &str, n: &str) -> Result<()> {
     if n.is_empty() || n.len() > 9 || !n.bytes().all(|b| b.is_ascii_digit()) {
         return Err(die(format!("{n} is not a PR number")));
     }
     let clone = clone_of(repo)?;
     let target = format!("refs/whooper/ask/pr-{n}");
-    let _held = crate::lock::wait_exclusive(&clone.join(".git"))?;
-    let fetched = git_in(&clone)
-        .args(["fetch", "--quiet", "--no-write-fetch-head", "origin"])
-        .arg(format!("+refs/pull/{n}/head:{target}"))
-        .status()?;
-    proc::check()?;
-    if !fetched.success() {
-        return Err(die(format!(
-            "git fetch could not fetch {repo}#{n}'s head; see its error above"
-        )));
+    {
+        let _held = crate::lock::wait_exclusive(&clone.join(".git"))?;
+        let fetched = git_in(&clone)
+            .args(["fetch", "--quiet", "--no-write-fetch-head", "origin"])
+            .arg(format!("+refs/pull/{n}/head:{target}"))
+            .status()?;
+        proc::check()?;
+        if !fetched.success() {
+            return Err(die(format!(
+                "git fetch could not fetch {repo}#{n}'s head; see its error above"
+            )));
+        }
     }
     let head = git_in(&clone)
         .args(["rev-parse", &target])
@@ -164,6 +168,14 @@ fn pr(repo: &str, n: &str) -> Result<()> {
         .output()?;
     let sha = String::from_utf8_lossy(&head.stdout).trim().to_string();
     println!("{sha}");
+    // The commit, printed first, stays usable with git below should the checkout fail.
+    let (tree, _) = crate::ask_trees::checkout(repo, &clone, &sha).map_err(|e| {
+        die(format!(
+            "{}; read its files with whooper ask-read git {repo} show {sha}:<path> instead",
+            e.message.trim_start_matches("whooper-ask-read: ")
+        ))
+    })?;
+    println!("{}", tree.display());
     Ok(())
 }
 

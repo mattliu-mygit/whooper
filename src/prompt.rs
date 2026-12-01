@@ -179,9 +179,23 @@ pub fn ask(
 ) -> Result<String> {
     let mut values = common(whooper)?;
     values.insert("skill_tool", wording(agent)["skill_tool"].clone());
+    // Claude's shell has ask-read on its PATH (src/agent.rs); Devin's runs whooper by its path.
     values.insert(
         "ask_read",
-        format!("{} ask-read", crate::fsx::me()?.display()),
+        if agent == "claude" {
+            "ask-read".into()
+        } else {
+            format!("{} ask-read", crate::fsx::me()?.display())
+        },
+    );
+    values.insert(
+        "file_tools",
+        if agent == "devin" {
+            "your file-reading and search tools"
+        } else {
+            "Read, Grep, and Glob"
+        }
+        .into(),
     );
     values.insert(
         "web_tools",
@@ -474,6 +488,48 @@ pub fn ask_facts(run: &Path, question: &str, context: &AskContext) -> Result<Str
         question.to_string(),
     ]);
     Ok(lines.join("\n") + "\n")
+}
+
+/// The section an ask's prompt gives before the stack: the folders the review's head and merge base are
+/// checked out in, read-only, for the agent's file tools (ask_trees::checkout), or why one is not.
+/// Nothing for a review stopped before it wrote run.json, which names no commit.
+pub fn ask_code(run: &Path) -> String {
+    let Some(ran) = read_json(&run.join("run.json")) else {
+        return String::new();
+    };
+    let Some(repo) = ran["repo"].as_str() else {
+        return String::new();
+    };
+    let mut lines = vec![
+        String::new(),
+        "## The code on disk".into(),
+        String::new(),
+        format!(
+            "Every file of {repo} at the review's two commits, checked out read-only for your file tools, so you can read and search the code itself; the review's own checkouts are gone or changed since:"
+        ),
+    ];
+    for (what, key) in [
+        ("the PR's head", "head_sha"),
+        (
+            "the merge base, where the PR's branch leaves its base branch",
+            "merge_base",
+        ),
+    ] {
+        let Some(commit) = ran[key].as_str().filter(|c| !c.is_empty()) else {
+            continue;
+        };
+        let short = &commit[..commit.len().min(12)];
+        let checked_out = crate::ask_read::clone_of(repo)
+            .and_then(|clone| crate::ask_trees::checkout(repo, &clone, commit));
+        lines.push(match checked_out {
+            Ok((tree, _)) => format!("- {what}, commit `{short}`: `{}`", tree.display()),
+            Err(e) => format!(
+                "- {what}, commit `{short}`: not checked out ({})",
+                e.message.trim_start_matches("whooper-ask-read: ").trim()
+            ),
+        });
+    }
+    lines.join("\n") + "\n"
 }
 
 /// The section an ask's prompt ends with: the stack of the review's PR as GitHub has it now, bottom
