@@ -72,7 +72,7 @@ fn a_sync_queues_one_follow_up_for_each_new_head_once_the_code_changed_after_a_p
         json!({"kind": "follow_up", "repo": REPO, "pr": 12, "head_sha": second, "base_ref": "main",
                "source": "follow_up", "slack": null,
                "reason": "The author pushed code changes after you posted your review's comments, so this run follows up on them.",
-               "follow_up": {"run_id": RUN_ID, "head_sha": first}})
+               "follow_up": {"run_id": RUN_ID, "head_sha": first, "since_head": first}})
     );
 
     // A later sync finds the same head listed and lists nothing again.
@@ -110,6 +110,7 @@ fn a_sync_queues_one_follow_up_for_each_new_head_once_the_code_changed_after_a_p
 
     // Removing the review it follows up on takes the follow-up off the list.
     fs::write(run.join("removed-by-user"), "").unwrap();
+    r.poll(&[]);
     let (work, said) = r.select();
     assert!(work.is_empty(), "{said}");
     assert!(said.contains("removed by the user"), "{said}");
@@ -343,4 +344,145 @@ esac"#,
         detail.contains(" · follow-up · 1 of 1 addressed · "),
         "{detail}"
     );
+}
+
+/// The run of a follow-up the user did not post, of PR 12 at head, after the review RUN_ID.
+const FOLLOW_UP_ID: &str = "20310727T020246Z-12";
+
+/// changed_pr with its review posted as a comment and an unposted follow-up of it at the second head;
+/// the author then changes line 3, to the head it returns last.
+fn chained_pr() -> (Rebases, PathBuf, PathBuf, String, String, String) {
+    let (r, run, first, second) = changed_pr();
+    posted(&run, &first, "COMMENT");
+    let mut item = r.item(12, &second, "main");
+    item["kind"] = json!("follow_up");
+    item["follow_up"] = json!({"run_id": RUN_ID, "head_sha": first});
+    let follow = r.review(FOLLOW_UP_ID, &item, "main", "a.txt", 16);
+    let at_second = r.git(&["show", &format!("{second}:a.txt")]);
+    let third = r.commit(
+        "pr-12",
+        &[(
+            "a.txt",
+            &format!("{}\n", at_second.replace("line 3\n", "line three\n")),
+        )],
+        "change line 3",
+    );
+    (r, run, follow, first, second, third)
+}
+
+#[test]
+fn after_a_follow_up_the_user_did_not_post_the_next_code_change_gets_one_since_that_follow_up() {
+    let (r, _, _, first, second, third) = chained_pr();
+    on_github(&r, "OPEN", &third);
+    let synced = sync(&r);
+    assert_eq!(synced["prs"][0]["follow_up_queued"], true, "{synced}");
+    // The comments come from the posted review, and the diff starts at the follow-up's head.
+    assert_eq!(
+        listed(&r).unwrap()["follow_up"],
+        json!({"run_id": RUN_ID, "head_sha": first, "since_head": second})
+    );
+
+    // The follow-up's review checks the posted comment, and its patch holds only the change since the
+    // unposted follow-up.
+    r.w.fake_claude("");
+    r.w.fake(
+        "gh",
+        r#"case "$*" in
+  *conversation.graphql*) cat "${0%/*}/conversation.json" ;;
+  *) echo "fake gh: unexpected call: gh $*" >&2; exit 1 ;;
+esac"#,
+    );
+    fs::write(
+        r.w.fakes.join("conversation.json"),
+        conversation().to_string(),
+    )
+    .unwrap();
+    let item_path = r.w.root().join("item.json");
+    fs::write(&item_path, listed(&r).unwrap().to_string()).unwrap();
+    let out = r.w.run(&["review", item_path.to_str().unwrap()]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+    let saved = read_json(&run.join("follow-up.json"));
+    assert_eq!(
+        (
+            &saved["run_id"],
+            &saved["reviewed_head"],
+            &saved["since_head"],
+            &saved["since"]
+        ),
+        (
+            &json!(RUN_ID),
+            &json!(first),
+            &json!(second),
+            &json!("same_base")
+        )
+    );
+    assert_eq!(
+        saved["comments"][0]["url"],
+        format!("https://github.com/{REPO}/pull/12#discussion_r70")
+    );
+    let patch = fs::read_to_string(run.join("follow-up.patch")).unwrap();
+    assert!(patch.contains("-line 3\n+line three\n"), "{patch}");
+    assert!(!patch.contains("explained"), "{patch}");
+    let prompt = fs::read_to_string(run.join("prompt.md")).unwrap();
+    for line in [
+        format!(
+            "Sam reviewed this PR at head `{}` and posted 1 comment on GitHub.",
+            &first[..12]
+        ),
+        format!(
+            "Whooper reviewed the PR again at `{0}`, and Sam did not post that review, so this run reviews only what changed since `{0}`",
+            &second[..12]
+        ),
+        format!("holds `git diff {} {}`", &second[..12], &third[..12]),
+        format!("2. Review only what changed since `{}`", &second[..12]),
+    ] {
+        assert!(prompt.contains(&line), "{line}\n---\n{prompt}");
+    }
+}
+
+#[test]
+fn no_chained_follow_up_after_a_later_approval_or_once_the_user_skipped_or_removed_a_review() {
+    let (r, _, follow, _, second, third) = chained_pr();
+    posted(&follow, &second, "APPROVE");
+    on_github(&r, "OPEN", &third);
+    let synced = sync(&r);
+    assert_eq!(synced["prs"][0]["code_change"], true, "{synced}");
+    assert_eq!(listed(&r), None, "{synced}");
+
+    // Skipping the unposted follow-up also stops them, as removing the posted review does.
+    let (r, run, follow, ..) = chained_pr();
+    let third = r.git(&["rev-parse", "pr-12"]);
+    on_github(&r, "OPEN", &third);
+    fs::write(follow.join("skipped-by-user"), "").unwrap();
+    assert_eq!(sync(&r)["prs"][0]["follow_up_queued"], Value::Null);
+    assert_eq!(listed(&r), None);
+    fs::remove_file(follow.join("skipped-by-user")).unwrap();
+    fs::write(run.join("removed-by-user"), "").unwrap();
+    let synced = sync(&r);
+    assert_eq!(
+        (
+            &synced["prs"][0]["code_change"],
+            &synced["prs"][0]["follow_up_queued"]
+        ),
+        (&json!(true), &Value::Null)
+    );
+    assert_eq!(listed(&r), None);
+
+    // Removing the posted review takes a listed follow-up off the list, though the newest is the
+    // follow-up the user did not post.
+    let (r, run, ..) = chained_pr();
+    let third = r.git(&["rev-parse", "pr-12"]);
+    on_github(&r, "OPEN", &third);
+    assert_eq!(sync(&r)["prs"][0]["follow_up_queued"], true);
+    fs::write(run.join("removed-by-user"), "").unwrap();
+    r.poll(&[]);
+    let (work, said) = r.select();
+    assert!(work.is_empty(), "{said}");
+    assert!(said.contains("removed by the user"), "{said}");
+    assert_eq!(listed(&r), None);
 }

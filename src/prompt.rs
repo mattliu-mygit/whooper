@@ -294,7 +294,13 @@ pub fn review_follow_up(whooper: &Whooper, run: &Path) -> Result<String> {
         let sha = saved.get(key).and_then(Value::as_str).unwrap_or_default();
         sha[..sha.len().min(12)].to_string()
     };
-    let (reviewed, head) = (short("reviewed_head"), short("head_sha"));
+    // since_head, where follow-up.patch starts, is the posted head, or a later one the PR's newest
+    // review read, as a follow-up the user did not post.
+    let (reviewed, since_head, head) = (
+        short("reviewed_head"),
+        short("since_head"),
+        short("head_sha"),
+    );
     let comments: Vec<Value> = saved
         .get("comments")
         .and_then(Value::as_array)
@@ -346,20 +352,30 @@ pub fn review_follow_up(whooper: &Whooper, run: &Path) -> Result<String> {
     let patch = run.join(crate::follow_up::PATCH).display().to_string();
     let since = match saved.get("since").and_then(Value::as_str) {
         Some("same_base") => format!(
-            "`{patch}` holds `git diff {reviewed} {head}`: everything the author changed since `{reviewed}`, on the same base."
+            "`{patch}` holds `git diff {since_head} {head}`: everything the author changed since `{since_head}`, on the same base."
         ),
         Some("replayed") => format!(
-            "The PR's base moved since `{reviewed}`, by a rebase or a merge of the base branch. `{patch}` holds what the author changed in the PR itself: Whooper replayed the PR's change at `{reviewed}` onto the new merge base and diffed that with the head, which leaves out what the base brought."
+            "The PR's base moved since `{since_head}`, by a rebase or a merge of the base branch. `{patch}` holds what the author changed in the PR itself: Whooper replayed the PR's change at `{since_head}` onto the new merge base and diffed that with the head, which leaves out what the base brought."
         ),
         Some("base_changes") => format!(
-            "The PR's base moved since `{reviewed}`, and the PR's change there does not replay onto the new base without conflicts, so `{patch}` holds the plain `git diff {reviewed} {head}`, with the base's changes too. A change it shows that `git diff <merge base> HEAD` does not is the base's, not the author's."
+            "The PR's base moved since `{since_head}`, and the PR's change there does not replay onto the new base without conflicts, so `{patch}` holds the plain `git diff {since_head} {head}`, with the base's changes too. A change it shows that `git diff <merge base> HEAD` does not is the base's, not the author's."
         ),
         _ => format!(
-            "Whooper could not read `{reviewed}` from the repository, so there is no follow-up.patch. Tell what changed from the comments' lines and the PR's whole diff."
+            "Whooper could not read `{since_head}` from the repository, so there is no follow-up.patch. Tell what changed from the comments' lines and the PR's whole diff."
         ),
     };
     let mut values = names(whooper)?;
+    let again = if since_head == reviewed {
+        String::new()
+    } else {
+        format!(
+            " Whooper reviewed the PR again at `{since_head}`, and {} did not post that review, so this run reviews only what changed since `{since_head}`; check each comment against the code at the head all the same.",
+            values["user_name"]
+        )
+    };
     values.insert("reviewed_head", reviewed);
+    values.insert("since_head", since_head);
+    values.insert("again", again);
     values.insert("count", fsx::plural(comments.len(), "comment", "comments"));
     values.insert("message", message);
     values.insert("comments", listed.join("\n\n"));

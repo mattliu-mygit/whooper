@@ -926,9 +926,9 @@ them. It then:
   gives the review as `new_commits` and its item's line as `3 new commits since review`. It starts
   no review: Rerun does, as before. When the PR's change at the new head is the one the review read,
   as after a rebase that changed no code, it carries the review forward to that head instead
-  ([No-op rebases](#no-op-rebases)), with the outcome `rebased`. When the change differs and you
-  posted that review as a comment, it puts a follow-up of the new head on the recheck list for the
-  next round ([Follow-up reviews](#follow-up-reviews));
+  ([No-op rebases](#no-op-rebases)), with the outcome `rebased`. When the change differs and
+  the newest review you posted of the PR is a comment, it puts a follow-up of the new head on the
+  recheck list for the next round ([Follow-up reviews](#follow-up-reviews));
 - saves each PR it read's description, with its images, labels, branches, reviewers, and CI checks
   in its newest review's run folder ([PR details](#pr-details)). The description and the rest come
   from the same reads, but listing a PR's checks takes GitHub about 0.4 seconds, so the checks'
@@ -1343,8 +1343,8 @@ posts only. Only PRs in the configured GitHub orgs count. Each item is one PR an
   the last 8 hours, and only while the user has not reviewed it. Such an untagged ask gets a full
   review whatever the PR's size, as any other item does.
 
-- **follow_up**: whooper-sync found that the author changed the PR's code after the user posted its
-  newest review as a comment ([Follow-up reviews](#follow-up-reviews)). Only the recheck list holds
+- **follow_up**: whooper-sync found that the author changed the PR's code after the newest review
+  the user posted was a comment ([Follow-up reviews](#follow-up-reviews)). Only the recheck list holds
   this kind.
 
 Whooper does not re-check a PR the user already reviewed: a request by name after the user reviewed,
@@ -1373,28 +1373,34 @@ retries; then Slack asks. Within each group the order stays as the poll and the 
 
 After you post a review with comments and the author pushes fixes, GitHub no longer asks you for a
 review, so no poll brings the PR back. A follow-up does: when whooper-sync finds that an open PR has
-new commits since its newest review, that you posted that review with whooper-submit as a comment,
-not an approval, and that the PR's own change at the new head differs from the one the review read
-(the comparison of [No-op rebases](#no-op-rebases)), it puts a work item of kind `follow_up` on the
-recheck list: at the new head, with `source` `follow_up` and `follow_up` naming the posted review's
-run and the head you posted it on. The next round reviews it, inside the `[schedule]` hours and not
+new commits since its newest review, that the newest review of the PR you posted with whooper-submit
+is a comment, not an approval, and that the PR's own change at the new head differs from the one the
+newest review read (the comparison of [No-op rebases](#no-op-rebases)), it puts a work item of kind
+`follow_up` on the recheck list: at the new head, with `source` `follow_up` and `follow_up` naming the
+posted review's run, the head you posted it on, and `since_head`, the head the PR's newest review
+applies to, where the follow-up's diff starts. The newest review is the posted one, or a follow-up of
+it you read but did not post. The next round reviews it, inside the `[schedule]` hours and not
 while paused, as it does the rest of the list, and the limit of 3 a day holds it. A rebase or a
-merge of the base branch that changes none of the PR's code gets no follow-up, nor does a review you
-approved, did not post, skipped, or removed, a merged or closed PR, or a head that already has a
-follow-up's record, listed or done. The list keeps another item of the PR, whose review comes anyway;
-a follow-up of an older head gives way to the new one. Removing the review takes its follow-up off the
-list. For example, you comment on line 16 of #12 at head `abc1234`; the author pushes `def5678`, which
-changes that line; the next sync logs `1 with new commits, 1 follow-up queued`, and the next round
-reviews `def5678` as a follow-up.
+merge of the base branch that changes none of the PR's code gets no follow-up, nor does a PR whose
+newest posted review is an approval, such as one you posted after the comment, a PR none of whose
+reviews you posted, a posted review or newest review you skipped or removed, a merged or closed PR,
+or a head that already has a follow-up's record, listed or done. The list keeps another item of the
+PR, whose review comes anyway; a follow-up of an older head gives way to the new one. Removing the
+posted review, or the newest one, takes its follow-up off the list. For example, you comment on line
+16 of #12 at head `abc1234`; the author pushes `def5678`, which changes that line; the next sync logs
+`1 with new commits, 1 follow-up queued`, and the next round reviews `def5678` as a follow-up. You
+read that follow-up but don't post it; the author pushes `0123abc`, which changes line 3; the next
+round follows up on your line 16 comment again, at `0123abc`, and its diff holds only line 3's
+change, since `def5678`.
 
 Before its run starts, the follow-up's review saves `follow-up.json` in its run folder: the posted
 review's comments, c1, c2, ..., in the order you posted them, each with its file and line, its link on
 GitHub, and the replies in its thread, oldest first, from the conversation it reads into
 `github.json`, and the review's message. When GitHub's conversation lacks the posted review, the
 comments come from `submit.json`, without links or replies. It also saves `follow-up.patch`, what the
-author changed since the head you commented on: `git diff` from that head to the new one when the
-PR's merge base did not move, and when it moved, as after a rebase, the diff from your head's change
-replayed onto the new merge base (`git merge-tree`) to the new head, which leaves out what the base
+author changed since `since_head`, the head you commented on or the one a follow-up you did not post
+read: `git diff` from that head to the new one when the PR's merge base did not move, and when it
+moved, as after a rebase, the diff from that head's change replayed onto the new merge base (`git merge-tree`) to the new head, which leaves out what the base
 brought. When that replay conflicts, the patch is the plain diff, which holds the base's changes too,
 and the prompt says so. `prompts/review-follow-up.md` shows the agent each comment and reply as data
 and asks it to say of each whether it is `fixed`, with the file and line at the new head,
@@ -1413,9 +1419,10 @@ this. whooper-status gives each review `follow_up`: null for a review that is no
 `addressed` and `total`, or `{}` while it runs or before its overview says; whooper-show gives
 `follow_up`, what `follow-up.json` holds, or null.
 
-Whooper follows up only on the newest review, so after a follow-up you read but did not post, the
-author's next push gets none; Rerun reviews it. A follow-up checks the comments of the one review it
-follows up on, not those of earlier ones.
+A follow-up checks the comments of the newest review you posted as a comment, not those of earlier
+ones. When `since_head` is not the head you posted on, the prompt says that Whooper reviewed the PR
+again there and you did not post that review, and asks the agent to review only what changed since
+while it checks each comment against the code at the new head.
 
 ### No-op rebases
 
