@@ -617,6 +617,7 @@ pub fn ask_facts(run: &Path, question: &str, context: &AskContext) -> Result<Str
     if let Some(id) = finding {
         lines.extend(finding_section(run, &result, id)?);
     }
+    lines.extend(drafts_section(run, None, finding, context.from));
     if let Some(quote) = context.quote {
         lines.extend([
             String::new(),
@@ -675,13 +676,17 @@ pub fn ask_facts(run: &Path, question: &str, context: &AskContext) -> Result<Str
 /// A follow-up's prompt for the session its conversation's earlier asks ran in, which has the
 /// instructions, the record's files, the quote, the workspace, and the stack from the conversation's
 /// first prompt: the finding the question is about, the record's files that changed since asked_at, a
-/// Unix time in milliseconds, such as drafts.json once the user edited a draft, and the question.
+/// Unix time in milliseconds, such as drafts.json once the user edited a draft, the draft comments
+/// that changed since `drafts`, the session's last ask's draft_comments, with their text, and the
+/// question. context names the finding, and where the conversation's quote sits.
 pub fn ask_resumed(
     run: &Path,
     question: &str,
-    finding: Option<&str>,
+    context: &AskContext,
     asked_at: i64,
+    drafts: Option<&Value>,
 ) -> Result<String> {
+    let finding = context.finding;
     let mut lines: Vec<String> = vec![
         "## A follow-up".into(),
         String::new(),
@@ -710,6 +715,12 @@ pub fn ask_resumed(
     if let Some(id) = finding {
         lines.extend(finding_section(run, &read_findings(run), id)?);
     }
+    lines.extend(drafts_section(
+        run,
+        Some(drafts.unwrap_or(&Value::Null)),
+        finding,
+        context.from,
+    ));
     lines.extend([
         String::new(),
         "## The question".into(),
@@ -717,6 +728,155 @@ pub fn ask_resumed(
         question.to_string(),
     ]);
     Ok(lines.join("\n") + "\n")
+}
+
+/// The review's draft comments as the user has them now (submit::draft_comments), or None for a
+/// review whose findings.json Whooper cannot read.
+pub fn draft_comments(run: &Path) -> Option<Value> {
+    let result = read_findings(run)?;
+    let drafts = crate::submit::read_drafts(run).ok()?;
+    Some(Value::Object(crate::submit::draft_comments(
+        &result, &drafts,
+    )))
+}
+
+/// The most bytes of draft comments' text an ask's prompt quotes. The drafts past it are listed by ID
+/// only, for the agent to read in drafts.json. 8000 bytes is about 2000 tokens, against the 3 or 4
+/// drafts a user edits between two questions; raise it if answers miss drafts listed by ID only.
+const DRAFTS_QUOTED: usize = 8000;
+
+/// The section of an ask's prompt that quotes the draft comments the user changed, with what changed:
+/// since `since`, the draft_comments of the session's last ask, for a follow-up that resumes it, where
+/// a session saved before Whooper kept them is Some(Null); else, for a whole prompt, since the review
+/// wrote them. It quotes the drafts the question is about whether or not they changed: the finding's,
+/// and those on the line `from` names, such as "Draft comment on orders.go:88". Nothing for a review
+/// with no draft comments, or when none changed and the question is about none.
+fn drafts_section(
+    run: &Path,
+    since: Option<&Value>,
+    finding: Option<&str>,
+    from: Option<&str>,
+) -> Vec<String> {
+    let (Some(result), Ok(drafts)) = (read_findings(run), crate::submit::read_drafts(run)) else {
+        return vec![];
+    };
+    let now = crate::submit::draft_comments(&result, &drafts);
+    let before = match since {
+        Some(Value::Object(before)) => before.clone(),
+        _ => crate::submit::first_drafts(run)
+            .map(|d| crate::submit::draft_comments(&result, &d))
+            .unwrap_or_default(),
+    };
+    let at = from.and_then(|f| f.strip_prefix("Draft comment on "));
+    let named = |id: &str, c: &Value| finding == Some(id) || at.is_some_and(|at| c["at"] == at);
+    // What changed in each draft: added, discarded, included or left out, and edited.
+    let changes = |id: &str, c: &Value| -> Vec<&str> {
+        let Some(old) = before.get(id) else {
+            return vec!["added"];
+        };
+        let mut changed = vec![];
+        if old["included"] != c["included"] {
+            changed.push(if c["included"] == true {
+                "included"
+            } else {
+                "left out"
+            });
+        }
+        if old["text"] != c["text"] {
+            changed.push("edited");
+        }
+        changed
+    };
+    let mut shown: Vec<(&String, &Value, Vec<&str>)> = now
+        .iter()
+        .map(|(id, c)| (id, c, changes(id, c)))
+        .filter(|(id, c, changed)| !changed.is_empty() || named(id, c))
+        .collect();
+    // The drafts the question is about come first, so the cap never leaves them out.
+    shown.sort_by_key(|(id, c, _)| !named(id, c));
+    let discarded: Vec<String> = before
+        .iter()
+        .filter(|(id, _)| !now.contains_key(*id))
+        .map(|(id, old)| format!("{id} on {}", old["at"].as_str().unwrap_or_default()))
+        .collect();
+    if shown.is_empty() && discarded.is_empty() {
+        return vec![];
+    }
+    let mut lines = vec![
+        String::new(),
+        "## The user's draft comments".into(),
+        String::new(),
+        format!(
+            "The user changed these draft comments {}, or the question is about them. The text quoted is each one's text in drafts.json now, which replaces the text findings.json gives and anything drafts.json said before; judge this text, not the review's original.",
+            if since.is_some() {
+                "since your last answer started"
+            } else {
+                "from what the review wrote"
+            }
+        ),
+    ];
+    let mut room = DRAFTS_QUOTED;
+    let mut rest = vec![];
+    for (id, c, changed) in shown {
+        let text = c["text"].as_str().unwrap_or_default().trim();
+        let what = if changed.is_empty() {
+            "unchanged".to_string()
+        } else {
+            changed.join(", ")
+        };
+        // A draft the question is about is quoted even past the cap, cut to what room is left.
+        let quoted = if text.len() <= room {
+            text
+        } else if named(id, c) {
+            let end = (0..=room).rev().find(|&i| text.is_char_boundary(i));
+            &text[..end.unwrap_or(0)]
+        } else {
+            rest.push(format!("{id} ({what})"));
+            continue;
+        };
+        room -= quoted.len();
+        lines.extend([
+            String::new(),
+            format!(
+                "### Draft comment {id} on {}: {what}",
+                c["at"].as_str().unwrap_or_default()
+            ),
+            String::new(),
+            if c["included"] == true {
+                "Included: it posts with the review. Its text now:".into()
+            } else {
+                "Left out: it does not post. Its text now:".into()
+            },
+            String::new(),
+        ]);
+        lines.extend(
+            quoted
+                .lines()
+                .map(|l| format!("> {l}").trim_end().to_string()),
+        );
+        if quoted.len() < text.len() {
+            lines.push("> [cut here; drafts.json has the rest]".into());
+        }
+    }
+    if !discarded.is_empty() {
+        lines.extend([
+            String::new(),
+            format!(
+                "Discarded, so they no longer post: {}.",
+                discarded.join(", ")
+            ),
+        ]);
+    }
+    if !rest.is_empty() {
+        lines.extend([
+            String::new(),
+            format!(
+                "Also changed, not quoted to keep this prompt short; read their text in drafts.json: {}.",
+                rest.join(", ")
+            ),
+        ]);
+    }
+    lines
 }
 
 /// The section of an ask's prompt that names the finding id the question is about, from result, the

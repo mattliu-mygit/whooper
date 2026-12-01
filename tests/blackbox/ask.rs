@@ -2081,3 +2081,128 @@ echo "{\"session_id\": \"${session:-devin-$n}\", \"steps\": []}" > "$export""#,
     assert_eq!(removed(), "rm devin-1 --force\n");
     assert_eq!(resumed(&a.recorded("args.3")), None);
 }
+
+/// Writes the run's drafts.json: finding or comment ID to its choice, and the comments the user added.
+fn write_drafts(a: &Ask, findings: Value, comments: Value) {
+    let drafts =
+        json!({"event": "COMMENT", "message": "", "findings": findings, "comments": comments});
+    fs::write(a.run.join("drafts.json"), drafts.to_string()).unwrap();
+}
+
+/// The section of an ask's prompt that quotes the user's draft comments, or "" when it has none.
+fn drafts_section(prompt: &str) -> String {
+    let Some(at) = prompt.find("\n## The user's draft comments\n") else {
+        return String::new();
+    };
+    let rest = &prompt[at + 1..];
+    let end = rest[3..].find("\n## ").map_or(rest.len(), |e| e + 4);
+    rest[..end].to_string()
+}
+
+#[test]
+fn a_resumed_session_is_told_the_text_of_each_draft_the_user_changed_since_its_last_answer() {
+    let a = Ask::new();
+    a.on_a_clone();
+    session_claude(&a);
+    let added = |text: &str| json!([{"id": "you-1", "path": "README.md", "line": 5, "side": "RIGHT", "text": text, "origin": "user"}]);
+    write_drafts(&a, json!({"1": {"included": true}}), json!([]));
+    let follow_up = |question: &str, more: &[&str]| {
+        let mut args = vec![RUN_ID, question, "--thread", "1"];
+        args.extend(more);
+        let out = a.ask(&args);
+        assert_eq!(text(&out).0, Some(0), "{}", text(&out).2);
+    };
+
+    // The first ask's whole prompt quotes finding 1, which the user included where the review left it
+    // out, since diff.patch holds no README.md.
+    assert_eq!(text(&a.ask(&[RUN_ID, QUESTION])).0, Some(0));
+    let section = drafts_section(&a.prompt(1));
+    assert!(
+        section.contains("changed these draft comments from what the review wrote"),
+        "{section}"
+    );
+    assert!(
+        section.contains("\n### Draft comment 1 on README.md:3: included\n\nIncluded: it posts with the review. Its text now:\n\n> **nit:** Line 3 has a zero-width space.\n"),
+        "{section}"
+    );
+    assert!(!section.contains("Draft comment 2"), "{section}");
+
+    // The user edits finding 1's draft, includes finding 2, and adds a comment; the follow-up's prompt
+    // quotes each one's text now, with what changed.
+    write_drafts(
+        &a,
+        json!({"1": {"included": true, "text": "**question:** Is the 500\non purpose?"},
+               "2": {"included": true}, "you-1": {"included": true}}),
+        added("Why here?"),
+    );
+    follow_up("And now?", &[]);
+    assert_eq!(resumed(&a.recorded("args.2")), Some("s-1".into()));
+    let section = drafts_section(&a.prompt(2));
+    assert!(
+        section.contains("changed these draft comments since your last answer started"),
+        "{section}"
+    );
+    for quoted in [
+        "\n### Draft comment 1 on README.md:3: edited\n\nIncluded: it posts with the review. Its text now:\n\n> **question:** Is the 500\n> on purpose?\n",
+        "\n### Draft comment 2 on README.md:3: included\n",
+        "\n### Draft comment you-1 on README.md:5: added\n\nIncluded: it posts with the review. Its text now:\n\n> Why here?\n",
+    ] {
+        assert!(section.contains(quoted), "{quoted} in {section}");
+    }
+
+    // The user leaves finding 1 out and discards the added comment; finding 2, unchanged, is not quoted.
+    write_drafts(
+        &a,
+        json!({"1": {"included": false, "text": "**question:** Is the 500\non purpose?"},
+               "2": {"included": true}}),
+        json!([]),
+    );
+    follow_up("And then?", &[]);
+    let section = drafts_section(&a.prompt(3));
+    assert!(
+        section.contains(
+            "\n### Draft comment 1 on README.md:3: left out\n\nLeft out: it does not post."
+        ),
+        "{section}"
+    );
+    assert!(
+        section.contains("\nDiscarded, so they no longer post: you-1 on README.md:5.\n"),
+        "{section}"
+    );
+    assert!(!section.contains("Draft comment 2"), "{section}");
+
+    // Nothing changed since, so a follow-up gets no section, unless it is about a draft, whose text
+    // it then always quotes.
+    follow_up("Anything else?", &[]);
+    assert_eq!(drafts_section(&a.prompt(4)), "");
+    follow_up("About this one?", &["--finding", "2"]);
+    assert!(
+        drafts_section(&a.prompt(5)).contains("\n### Draft comment 2 on README.md:3: unchanged\n"),
+        "{}",
+        a.prompt(5)
+    );
+
+    // Past 8000 bytes of text the rest are listed by ID; the draft the question is about comes first.
+    let long = |c: &str| c.repeat(5000);
+    write_drafts(
+        &a,
+        json!({"1": {"included": false, "text": long("a")}, "2": {"included": true, "text": long("b")}}),
+        json!([]),
+    );
+    follow_up("Long ones?", &["--finding", "2"]);
+    let section = drafts_section(&a.prompt(6));
+    assert!(
+        section.contains("\n### Draft comment 2 on README.md:3: edited\n"),
+        "{section}"
+    );
+    assert!(
+        section.contains(&format!("\n> {}\n", long("b"))),
+        "{section}"
+    );
+    assert!(!section.contains("Draft comment 1 "), "{section}");
+    assert!(
+        section.contains("\nAlso changed, not quoted to keep this prompt short; read their text in drafts.json: 1 (edited).\n"),
+        "{section}"
+    );
+    assert!(section.len() < 6000, "{}", section.len());
+}
