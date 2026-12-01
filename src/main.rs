@@ -159,7 +159,7 @@ enum Command {
         #[arg(long, hide = true)]
         user: bool,
     },
-    /// Answers a question about a review: <run-id> <question> [--finding <finding-id>] [--quote <text> [--from <where>]] [--thread <n>] [--json], or asks an interrupted or failed one again: <run-id> --retry <n> [--json].
+    /// Answers a question about a review: <run-id> <question> [--finding <finding-id>] [--quote <text> [--from <where>]] [--thread <n>] [--json], or asks an interrupted, stopped, or failed one again: <run-id> --retry <n> [--json], or stops one that runs: <run-id> --stop <n> [--json].
     Ask {
         #[arg(allow_hyphen_values = true, num_args = 0..)]
         args: Vec<String>,
