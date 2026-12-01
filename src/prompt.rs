@@ -389,6 +389,67 @@ pub fn review_follow_up(whooper: &Whooper, run: &Path) -> Result<String> {
     fill(&template("review-follow-up")?, &values)
 }
 
+/// The section of a review's prompt that lists the user's drafts from the PR's previous review that
+/// the review carries in, prompts/review-carried.md filled in from carry (crate::carried): each draft
+/// with its ID, where it was, whether the user included it, who wrote it, and its text, and the
+/// previous review's head and merge base, with merge_base, this review's.
+pub fn review_carried(
+    whooper: &Whooper,
+    carry: &crate::carried::Carry,
+    merge_base: &str,
+) -> Result<String> {
+    let short = |sha: &str| sha[..sha.len().min(12)].to_string();
+    let (old_head, old_base) = (short(&carry.old_head), short(&carry.old_base));
+    let mut values = names(whooper)?;
+    let user = values["user_name"].clone();
+    let listed: Vec<String> = carry
+        .drafts
+        .iter()
+        .map(|d| {
+            let path = d["path"].as_str().unwrap_or_default();
+            let at = match (d["line"].as_i64(), d["side"].as_str()) {
+                (None, _) => format!("`{path}`, on no line"),
+                (Some(line), Some("LEFT")) => {
+                    format!("`{path}` deleted line {line}, counted at `{old_base}`")
+                }
+                (Some(line), _) => format!("`{path}` line {line} at `{old_head}`"),
+            };
+            let chosen = if d["included"] == true {
+                "included"
+            } else {
+                "left out"
+            };
+            let who = match d["origin"].as_str() {
+                Some("finding") => "The previous review drafted it".to_string(),
+                Some("ask") => format!("{user} added it from an answer to a question"),
+                Some("place") => format!("{user} added it from a place's suggested comment"),
+                _ => format!("{user} wrote it"),
+            };
+            format!(
+                "#### {}: {at}, {chosen}\n\n{who}.\n\n{}",
+                d["id"].as_str().unwrap_or_default(),
+                quoted(d["text"].as_str().unwrap_or_default())
+            )
+        })
+        .collect();
+    let base_moved = if carry.old_base == merge_base {
+        String::new()
+    } else {
+        format!(
+            " The merge base moved since, from `{old_base}` to `{}`, so a deleted line's draft counts its line at `{old_base}`.",
+            short(merge_base)
+        )
+    };
+    values.insert("old_head", old_head);
+    values.insert(
+        "count",
+        fsx::plural(carry.drafts.len(), "draft comment", "draft comments"),
+    );
+    values.insert("drafts", listed.join("\n\n"));
+    values.insert("base_moved", base_moved);
+    fill(&template("review-carried")?, &values)
+}
+
 /// An ask run's prompt: prompts/ask.md filled in, then the record files and the question (ask_facts).
 pub fn ask(
     whooper: &Whooper,
@@ -1179,13 +1240,14 @@ notes = "notes.md"
         }
         for entry in fs::read_dir(config::root().join("prompts")).unwrap() {
             let path = entry.unwrap().path();
-            // writing.md, places.md, and the review's stack and follow-up sections are parts the other
-            // prompts include.
+            // writing.md, places.md, and the review's stack, follow-up, and carried-drafts sections are
+            // parts the other prompts include.
             let part = [
                 "writing.md",
                 "places.md",
                 "review-stack.md",
                 "review-follow-up.md",
+                "review-carried.md",
             ];
             if !part.contains(&path.file_name().unwrap().to_str().unwrap()) {
                 let text = fs::read_to_string(&path).unwrap();

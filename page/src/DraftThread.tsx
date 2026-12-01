@@ -1,7 +1,7 @@
 import { createMemo, createSignal, createUniqueId, Show } from "solid-js";
 import { Button, Markdown } from "@prompting-time/ui";
 import { createFeedback, FeedbackLine, type Said } from "./feedback";
-import { addedComment, draftFindings, droppedComment, type PageStore } from "./store";
+import { addedComment, draftFindings, droppedComment, whyLeftOut, type PageStore } from "./store";
 import { commentLabel, kindLabel, TITLE } from "./text";
 
 /** The event a draft card opens its editor on, which the Comment box sends to a card on its line. */
@@ -29,7 +29,11 @@ const LONG_LINES = 12;
  * for as long as the card lives, which the diff keeps across its rebuilds; when the comment's text
  * changes elsewhere meanwhile, the editor says "Changed elsewhere" with Reload, which takes the new
  * text. To ask about the comment, the user selects its text, which the Ask panel quotes with the
- * comment's line (selection.ts). The card opens its editor on EDIT_DRAFT, as the Comment box's "Edit it
+ * comment's line (selection.ts). A draft carried in from the PR's previous review is the user's, and
+ * its meta says "from your previous review"; when the review said to check it, or Whooper moved it by
+ * line, a quiet line under the meta says so, and one Whooper started left out, as fixed or with its
+ * line gone, shows whole with "Left out by Whooper:" and why, as a left-out candidate does. The card
+ * opens its editor on EDIT_DRAFT, as the Comment box's "Edit it
  * instead" sends it, and the box focuses a card it added through its data-draft-id and its Edit button's data-draft-edit.
  */
 export function DraftThread(props: { store: PageStore; findingId: string }) {
@@ -121,12 +125,23 @@ export function DraftThread(props: { store: PageStore; findingId: string }) {
     const review = store.state.review;
     return review ? droppedComment(review, props.findingId) : undefined;
   });
+  // The draft carried in from the PR's previous review, when the card is one.
+  const carried = () => {
+    const review = store.state.review;
+    return review ? addedComment(review, props.findingId)?.carried : undefined;
+  };
+  // Why Whooper started it left out, until the user includes or leaves it out.
+  const why = createMemo(() => {
+    const review = store.state.review;
+    return review ? whyLeftOut(review, props.findingId) : undefined;
+  });
   /** Whether the comment goes out, and why one is left out that the user didn't leave out: the review
-   * left it out, or GitHub takes no comment on its line, so Whooper starts it left out
-   * (submit::read_drafts). The user's own choice is "left out" and the drafts then name it. */
+   * left it out or said a carried draft is fixed, a carried draft's line is gone, or GitHub takes no
+   * comment on its line, so Whooper starts it left out (submit::read_drafts). The user's own choice is
+   * "left out" and the drafts then name it. */
   const inclusion = () => {
     if (included()) return "included";
-    if (dropped() && choice() === undefined) return `left out by ${TITLE}`;
+    if (why() !== undefined) return `left out by ${TITLE}`;
     if (finding()?.in_diff === false) return "left out: line isn't in the PR's diff";
     return "left out";
   };
@@ -135,7 +150,7 @@ export function DraftThread(props: { store: PageStore; findingId: string }) {
   const describedBy = () => (locked() ? lockedId : undefined);
   // Whether the card is a candidate the review left out that the user hasn't included or left out:
   // it shows whole, not folded to one line, since the user hasn't read it yet.
-  const leftOutByWhooper = () => !included() && !editing() && dropped() !== undefined && choice() === undefined;
+  const leftOutByWhooper = () => !included() && !editing() && why() !== undefined;
   const folded = () => !included() && !editing() && !leftOutByWhooper();
   const bodyId = createUniqueId();
   const long = () => text().split("\n").length > LONG_LINES;
@@ -147,12 +162,17 @@ export function DraftThread(props: { store: PageStore; findingId: string }) {
         const own = () => f().kind === "comment";
         // Who wrote it: Whooper, the user, or Whooper's agent in an Ask answer or a place's suggested
         // comment the user added.
+        const added = () => addedComment(store.state.review!, props.findingId);
         const who = () => {
-          const origin = addedComment(store.state.review!, props.findingId)?.origin;
+          const origin = added()?.origin;
           return origin === "ask" ? "From Ask" : origin === "place" ? `Suggested by ${TITLE}` : "You";
         };
-        const label = () => (f().kind === "dropped" ? (commentLabel(text()) ?? "suggestion") : kindLabel(f().kind));
-        const meta = () => (own() ? `${who()} · draft comment` : `${TITLE}'s draft comment · ${label()}`);
+        // A comment carried from a finding of the previous review is Whooper's, labeled as it posts.
+        const fromFinding = () => added()?.origin === "finding";
+        const label = () =>
+          f().kind === "dropped" || fromFinding() ? (commentLabel(text()) ?? kindLabel(added()?.kind ?? "other")) : kindLabel(f().kind);
+        const meta = () =>
+          (own() && !fromFinding() ? `${who()} · draft comment` : `${TITLE}'s draft comment · ${label()}`) + (carried() ? " · from your previous review" : "");
         return (
           <section
             class={folded() ? "w-thread w-thread-folded" : leftOutByWhooper() ? "w-thread w-thread-left-out" : "w-thread"}
@@ -201,12 +221,15 @@ export function DraftThread(props: { store: PageStore; findingId: string }) {
             <Show when={leftOutByWhooper()}>
               <p class="w-thread-title">{f().title}</p>
             </Show>
-            <Show when={dropped()}>
-              {(d) => (
+            <Show when={why()}>
+              {(reason) => (
                 <p class="w-hint w-thread-why">
-                  Left out by {TITLE}: {d().reason}
+                  Left out by {TITLE}: {reason()}
                 </p>
               )}
+            </Show>
+            <Show when={carried()?.note}>
+              {(note) => <p class="w-hint w-thread-note">{note()}</p>}
             </Show>
             {/* The comment as it would post; a long one cut to about 3 lines, which the find bar opens
                 through its Show all, as it opens the PR's description. */}

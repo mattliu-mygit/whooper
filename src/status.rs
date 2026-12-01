@@ -183,8 +183,9 @@ pub fn findings_schema() -> Result<Value> {
 }
 
 /// Ok when a review's findings.json, value, fits schema, and otherwise where it first breaks it, with
-/// place naming the value. Its dropped list is left out of the check: submit::dropped_comments checks
-/// each candidate there on its own and skips one that breaks the schema, so a bad candidate never
+/// place naming the value. Its dropped and carried lists are left out of the check:
+/// submit::dropped_comments checks each candidate there on its own and skips one that breaks the
+/// schema, and carried::finish moves a draft by line when its entry breaks it, so a bad item never
 /// fails the run.
 pub fn check_findings(
     value: &Value,
@@ -194,6 +195,7 @@ pub fn check_findings(
     let mut value = value.clone();
     if let Some(result) = value.as_object_mut() {
         result.remove("dropped");
+        result.remove("carried");
     }
     crate::schema::check(&value, schema, place)
 }
@@ -268,6 +270,7 @@ const SUMMARY_FILES: &[&str] = &[
     REMOVED_BY_USER,
     crate::rebase::REBASED,
     crate::follow_up::FILE,
+    crate::carried::FILE,
 ];
 
 /// The modification time of path in whole Unix seconds, or None when it cannot be read.
@@ -2268,6 +2271,9 @@ pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
             result["dropped"] = Value::Array(kept);
             dropped_problems = problems;
         }
+        // The entries of the run's carried that Whooper moved drafts by line instead of; carried.json
+        // holds why.
+        dropped_problems.extend(crate::carried::problems(&run));
         result
     });
     let asks: Vec<Value> = crate::ask::ask_files(&run)

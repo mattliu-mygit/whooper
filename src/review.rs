@@ -19,6 +19,9 @@
 //! stopped. Once the run ends: its overview is checked (overview.json, or overview.invalid.json with
 //! why when Whooper drops all of it), the review waits for the connections step, and the examples and mutation steps run. Whatever
 //! each step finds, and even if it fails, the review goes on as it would without its file.
+//! When an earlier review of the PR holds drafts the user changed and did not submit, the review
+//! carries them in: the prompt lists them, and once the run ends their text, placed where the agent's
+//! findings.json says or moved by line, starts the new review's drafts (src/carried.rs).
 //! A review that ends with findings that fit marks its <state>/prs record done, or stale when the PR's
 //! head moved during the review, which also puts the PR on the recheck list.
 //!
@@ -450,6 +453,8 @@ struct Review {
     beside: Option<Beside>,
     /// The checkout folder the review holds, once it took one (src/checkouts.rs).
     slot: Option<checkouts::Slot>,
+    /// The user's drafts from the PR's previous review that the review carries in (src/carried.rs).
+    carry: Option<crate::carried::Carry>,
 }
 
 /// A step that runs beside the review in a thread of its own: the thread, and the flag that stops the
@@ -555,6 +560,7 @@ pub fn review(item_path: &Path, as_of: Option<&str>) -> Result<()> {
         env: vec![],
         beside: None,
         slot: None,
+        carry: None,
     };
     let result = review.go(as_of);
     review.cleanup(result)
@@ -788,6 +794,12 @@ impl Review {
                     &merge_base,
                 )
             });
+        // The user's drafts from the PR's previous review, with how their files' lines moved since. A
+        // replay of a past review carries none: they are from after it.
+        if as_of.is_none() {
+            self.carry =
+                crate::carried::prepare(&state, &core, &run, &self.item, &head_sha, &merge_base);
+        }
         drop(clone_lock);
         let patch =
             checked(
@@ -902,6 +914,10 @@ impl Review {
             }
             None => String::new(),
         };
+        let carried = match &self.carry {
+            Some(carry) => prompt::review_carried(&self.whooper, carry, &merge_base)?,
+            None => String::new(),
+        };
 
         // The setup script gets the run's paths and changed files, may append KEY=value lines for the
         // run's environment to WHOOPER_SETUP_ENV, and prints what the run can use for the prompt.
@@ -981,7 +997,7 @@ impl Review {
             _ => String::new(),
         };
         let text = format!(
-            "{}\n## This run\n\n- Pull request: https://github.com/{repo}/pull/{pr}, base {base_ref}. Why it is {}'s work: {}{forced}\n- Head: {head_sha}, checked out in {}, the working directory.\n- Merge base: {merge_base}, checked out in {}.\n- Run directory: {}. Write log.md and overview.json there.\n- github.json: {github}\n- Repository setup: {setup}{gaps}{stack}{stack_map}\n{}{follow_up}",
+            "{}\n## This run\n\n- Pull request: https://github.com/{repo}/pull/{pr}, base {base_ref}. Why it is {}'s work: {}{forced}\n- Head: {head_sha}, checked out in {}, the working directory.\n- Merge base: {merge_base}, checked out in {}.\n- Run directory: {}. Write log.md and overview.json there.\n- github.json: {github}\n- Repository setup: {setup}{gaps}{stack}{stack_map}\n{}{follow_up}{carried}",
             prompt::review(&self.whooper, &repo, &agent_name)?,
             self.whooper.login,
             str_of(&self.item, "reason").unwrap_or(""),
@@ -1106,6 +1122,19 @@ impl Review {
                 p["reason"].as_str().unwrap_or_default()
             );
         }
+        if let Some(carry) = &self.carry {
+            match crate::carried::finish(carry, &run, written.as_ref().unwrap()) {
+                Ok(n) => eprintln!(
+                    "whooper-review: carried in {} from review {}",
+                    fsx::plural(n, "draft comment", "draft comments"),
+                    fsx::name_of(&carry.source)
+                ),
+                Err(e) => eprintln!(
+                    "whooper-review: couldn't save the drafts carried from review {}: {e}",
+                    fsx::name_of(&carry.source)
+                ),
+            }
+        }
         if !run.join("log.md").is_file() {
             eprintln!("whooper-review: the run wrote no log.md");
         }
@@ -1209,7 +1238,10 @@ impl Review {
             checkouts::clean(core, &slot.head());
             checkouts::clean(core, &slot.base());
         }
-        for tree in ["head", "base", crate::follow_up::REF] {
+        for tree in ["head", "base", crate::follow_up::REF]
+            .into_iter()
+            .chain(crate::carried::REFS)
+        {
             let _ = git(core)
                 .args([
                     "update-ref",

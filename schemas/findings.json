@@ -61,6 +61,24 @@
           "reason": { "type": "string", "minLength": 1, "description": "Why the review left it out, in plain words, such as \"the test at line 40 already covers this\"." }
         }
       }
+    },
+    "carried": {
+      "type": "array",
+      "description": "Only when the prompt lists the user's drafts from the previous review: where each goes now and whether it still applies, one entry per draft. Whooper copies each draft's text itself, checks each entry on its own, and moves a draft without an entry it keeps by line, so a bad entry never fails the run.",
+      "items": {
+        "type": "object",
+        "required": ["from", "status", "path", "side"],
+        "additionalProperties": false,
+        "properties": {
+          "from": { "type": "string", "minLength": 1, "description": "The draft's ID, as the prompt lists it." },
+          "status": { "enum": ["still_applies", "check_nearby", "fixed"] },
+          "path": { "type": "string", "minLength": 1, "description": "Repository-relative path of the file the draft goes on now." },
+          "side": { "enum": ["LEFT", "RIGHT"], "description": "RIGHT for a line of the head, LEFT for a deleted line." },
+          "line": { "type": "integer", "minimum": 1, "description": "The line the draft goes on now, inside a hunk of the diff; required unless fixed." },
+          "note": { "type": "string", "minLength": 1, "maxLength": 200, "description": "For check_nearby: what changed near it, such as \"lines 40–48 changed\"." },
+          "reason": { "type": "string", "minLength": 1, "maxLength": 500, "description": "For fixed: \"Fixed in <short commit>: <what changed>\", such as \"Fixed in a1b2c3d: the nil check was added\"." }
+        }
+      }
     }
   }
 }

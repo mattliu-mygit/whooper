@@ -624,19 +624,40 @@ export interface Drafts {
   discarded?: string[];
 }
 
-/** A comment added on a line of the diff, from a selection or an answer. */
+/** A comment added on a line of the diff, from a selection or an answer, or carried in from the PR's
+ * previous review (src/carried.rs). */
 export interface AddedComment {
   id: string;
   path: string;
-  line: number;
+  /** null only for a carried comment whose line is gone. */
+  line: number | null;
   side: "LEFT" | "RIGHT";
   text: string;
   /** Who wrote it: the user, the review's agent in its answer to ask `ask`, or the review's agent as
    * the suggested comment of place to look `place`; submit marks the agent's "AI comment (vetted)".
-   * Absent, from before comments had an origin, it is the user's. */
-  origin?: "user" | "ask" | "place";
+   * Absent, from before comments had an origin, it is the user's. `finding` is a carried comment that
+   * was a finding or left-out candidate of the previous review, which posts as that finding would. */
+  origin?: "user" | "ask" | "place" | "finding";
   ask?: number;
   place?: string;
+  /** For origin finding: the finding's kind, which labels a text without a label, and its title. */
+  kind?: Finding["kind"];
+  title?: string;
+  /** Where a carried comment came from, and how this review placed it. */
+  carried?: Carried;
+}
+
+/** Where a draft carried in from the PR's previous review came from: that review's run and draft ID;
+ * whether it still applies, may need a look (check_nearby), is fixed, or lost its line, all but the
+ * last as the review said, or by line when Whooper moved it by line; the quiet note the card shows,
+ * such as "Check this still applies: lines 40–48 changed"; and, for one Whooper starts left out, why. */
+export interface Carried {
+  run_id: string;
+  id: string;
+  status: "still_applies" | "check_nearby" | "fixed" | "line_gone";
+  how: "review" | "line";
+  note?: string;
+  reason?: string;
 }
 
 /** Lines inside one hunk of a file of diff.patch, counted in the head, or for a deleted file at the

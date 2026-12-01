@@ -1,7 +1,7 @@
 import { createSignal, For, Show, untrack } from "solid-js";
 import { Button, ChevronDownIcon, ChevronRightIcon, CloseIcon, IconButton, StatusDot, type Status } from "@prompting-time/ui";
 import type { CommitSinceReview, Review, Shown, StatusReview } from "../protocol";
-import { includedDropped, safeToApprove, type PageStore } from "../store";
+import { countedDrafts, safeToApprove, type PageStore } from "../store";
 import { plural, shortDate, shortSha, submittedText, unsafeReasons, verdictText, whenText } from "../text";
 import type { LastLook, ReviewMemory } from "./memory";
 import { viewHasData, viewName, type ReviewViews } from "./views";
@@ -30,7 +30,7 @@ export function VerdictBanner(props: { review: Review; shown: Shown; entry: Stat
   const tone = () => verdictTone({ outcome: props.shown.outcome, safe_to_approve: safe() });
   const words = () => {
     const verdict = findings().approval.verdict;
-    const kinds = [...findings().findings, ...includedDropped(props.review)].map((finding) => finding.kind).filter((kind) => kind !== "nit");
+    const kinds = [...findings().findings, ...countedDrafts(props.review)].map((finding) => finding.kind).filter((kind) => kind !== "nit");
     if (verdict === "approve_once_ci_passes" && !safe()) return capital(`${verdictText(verdict)} · ${unsafeReasons(skipped(), kinds)}`);
     return capital(skipped() ? "skipped, look first" : verdictText(verdict));
   };

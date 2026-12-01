@@ -2,7 +2,7 @@ import { createSignal, For, Show } from "solid-js";
 import { Button } from "@prompting-time/ui";
 import { CallError } from "./protocol";
 import type { Review } from "./protocol";
-import { draftFindings, includedDropped, leftOutByWhooper, safeToApprove, type PageStore } from "./store";
+import { countedDrafts, draftFindings, leftOutByWhooper, safeToApprove, type PageStore } from "./store";
 import { concernWords, isConcern, TITLE } from "./text";
 
 /** whooper-submit's exit code when the review approves a run that is not safe to approve. */
@@ -29,14 +29,14 @@ interface Refusal {
 
 /**
  * Why Whooper judges the open review not safe to approve, as run_concerns in src/submit.rs does: it
- * flagged findings other than nits, the user included a candidate it left out that is no nit, it
- * didn't read the whole change, or its verdict says to look first. A run with one question says
+ * flagged findings other than nits, the user included a candidate it left out or a comment carried
+ * from a finding of the previous review that is no nit, it didn't read the whole change, or its verdict says to look first. A run with one question says
  * "Whooper flagged a question on this PR: Does retry hold the lock?"; one with several names each
  * title on its own line. The user approves anyway or posts the review as a comment.
  */
 function notSafe(review: Review): Refusal {
   const findings = review.findings;
-  const flagged = [...findings.findings, ...includedDropped(review)].filter((f) => isConcern(f.kind));
+  const flagged = [...findings.findings, ...countedDrafts(review)].filter((f) => isConcern(f.kind));
   const sentences = findings.status === "skipped" ? ["Whooper didn't read the whole change."] : [];
   const words = concernWords(flagged.map((f) => f.kind));
   if (flagged.length === 1) sentences.push(`Whooper flagged ${words} on this PR: ${flagged[0].title}`);
