@@ -16,6 +16,7 @@ import type { Dot, ListedReview, ListStack, QueuedRequest, StatusItem, StatusRev
 import type { Outcome, PageStore, Span } from "./store";
 import { createFeedback, FeedbackLine, LineView } from "./feedback";
 import { RequestReview } from "./RequestReview";
+import { findKey } from "./review/find";
 import type { StackList, StackPanelState } from "./StackPanel";
 import { TabHeader } from "./TabHeader";
 import { plural, shortDate, sizeWords, startedText, startOf, startWords } from "./text";
@@ -629,11 +630,24 @@ function Loaded(props: { store: PageStore; children: unknown }) {
   );
 }
 
+/** The list's search box, which ⌘F (Ctrl+F elsewhere) focuses, its text selected, as the review's find bar opens. */
 function SearchBox(props: { label: string; value: string; onInput: (value: string) => void }) {
+  let input!: HTMLInputElement;
+  onSettled(() => {
+    const keys = (event: KeyboardEvent) => {
+      if (!findKey(event) || event.shiftKey || event.key.toLowerCase() !== "f") return;
+      event.preventDefault();
+      input.focus();
+      input.select();
+    };
+    document.addEventListener("keydown", keys, true);
+    return () => document.removeEventListener("keydown", keys, true);
+  });
   return (
     <label class="w-search">
       <SearchIcon />
       <input
+        ref={(element: HTMLInputElement) => (input = element)}
         class="pt-input"
         type="search"
         aria-label={props.label}

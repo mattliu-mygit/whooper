@@ -5,8 +5,9 @@
 // it once reloaded, and that in a narrow window a long line scrolled right stays scrolled once the
 // scroll ends and after the page reads the review again, as it does when Prompting Time says files
 // changed, and that typing in a draft comment's editor keeps its text and caret while running reviews
-// change their files and a terminal adds comments to the same file, and that the walkthrough's What
-// Whooper checked and didn't opens and folds from the keyboard. Run `npx playwright install webkit`
+// change their files and a terminal adds comments to the same file, that the walkthrough's What
+// Whooper checked and didn't opens and folds from the keyboard, and that ⌘F finds in the walkthrough
+// and in a Diff file it opens, painting CSS highlights inside the diff's shadow root. Run `npx playwright install webkit`
 // once, then `npm run check:webkit`.
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { createServer } from "node:http";
@@ -262,6 +263,72 @@ async function main() {
     await typing.frame.getByText("From a terminal 2").first().waitFor();
     if ((await editor.inputValue()) !== text) throw new Error("The editor lost its text once the terminal's comments showed.");
     console.log("ok: typing in a draft comment keeps its text and caret while files change, and what changed shows once the focus leaves");
+
+    // Find in the review: ⌘F reaches the page in its sandboxed iframe, and the matches take CSS
+    // highlights, in the page and inside the diff's shadow roots, where the match in a file the Diff
+    // doesn't show opens that file and paints its line.
+    const find = await open();
+    await find.tab.goto(`${origin}/host/index.html?review=${WALKTHROUGH_RUN}`);
+    await find.frame.getByRole("navigation", { name: "Walkthrough" }).waitFor();
+    await find.frame.getByRole("heading", { name: "What this PR does" }).click();
+    await find.tab.keyboard.press("Meta+f");
+    const findBox = find.frame.getByRole("textbox", { name: "Find in this review" });
+    await findBox.waitFor();
+    if (!(await findBox.evaluate((box) => box === document.activeElement))) throw new Error("⌘F opened the find bar without the focus in its box.");
+    await find.tab.keyboard.type("policy");
+    const findCount = find.frame.getByRole("search", { name: "Find in this review" }).getByRole("status");
+    await find.until("the find bar counts the walkthrough's matches", async () => /^1 of \d+$/.test(await findCount.textContent()));
+    const painted = () =>
+      find.pageFrame().evaluate(() => ({
+        api: typeof CSS.highlights?.get === "function",
+        all: CSS.highlights?.get("whooper-find")?.size ?? 0,
+        current: CSS.highlights?.get("whooper-find-current")?.size ?? 0,
+        marked: document.querySelectorAll("[data-find-hit], [data-find-current]").length,
+      }));
+    const walkPaint = await painted();
+    if (!walkPaint.api || walkPaint.current !== 1 || walkPaint.all < 2 || walkPaint.marked !== 0)
+      throw new Error(`The walkthrough's matches did not take CSS highlights: ${JSON.stringify(walkPaint)}.`);
+    await find.frame.getByRole("button", { name: "Diff", exact: true }).click();
+    await find.until("the Diff draws its file", () => find.pageFrame().evaluate(() => (document.querySelector("diffs-container")?.shadowRoot?.querySelectorAll("[data-line]").length ?? 0) > 0));
+    await findBox.fill("try_once(body)");
+    await find.until("the find opens client.rs, the file with the match", async () =>
+      (await find.frame.getByRole("button", { name: /client\.rs/ }).getAttribute("aria-current")) === "true",
+    );
+    // The current match's line inside the shadow root, and its box on the screen.
+    const line = async () =>
+      find.pageFrame().evaluate(() => {
+        for (const host of document.querySelectorAll("diffs-container")) {
+          const root = host.shadowRoot;
+          const rows = [...(root?.querySelectorAll("[data-line]") ?? [])];
+          const row = rows.find((candidate) => candidate.textContent.includes("try_once(body)"));
+          if (!row) continue;
+          // Another line of code, which the find doesn't paint, to tell the highlight from other changes.
+          const other = rows.find((candidate) => candidate !== row && candidate.textContent.trim() !== "");
+          const styled = root.adoptedStyleSheets.some((sheet) => [...sheet.cssRules].some((rule) => rule.cssText.includes("whooper-find-current")));
+          const rect = (element) => {
+            const box = element.getBoundingClientRect();
+            return { x: box.x, y: box.y, width: box.width, height: box.height };
+          };
+          return { styled, box: rect(row), other: rect(other) };
+        }
+        return null;
+      });
+    // The shadow root takes the highlights' rules once the find bar reads the drawn line.
+    await find.until("the match's line draws, its shadow root styled for the highlights", async () => (await line())?.styled === true && /^1 of 1$/.test(await findCount.textContent()));
+    const drawnLine = await line();
+    const diffPaint = await painted();
+    if (diffPaint.current !== 1 || diffPaint.marked !== 0) throw new Error(`The Diff's match did not take a CSS highlight: ${JSON.stringify(diffPaint)}.`);
+    await find.tab.waitForTimeout(300);
+    const frameBox = await (await find.pageFrame().frameElement()).boundingBox();
+    const clipOf = (box) => ({ x: frameBox.x + box.x, y: frameBox.y + box.y, width: box.width, height: box.height });
+    const lit = await find.tab.screenshot({ clip: clipOf(drawnLine.box) });
+    const control = await find.tab.screenshot({ clip: clipOf(drawnLine.other) });
+    await findBox.press("Escape");
+    await find.tab.waitForTimeout(300);
+    if (!control.equals(await find.tab.screenshot({ clip: clipOf(drawnLine.other) }))) throw new Error("A line without a match changed when the find bar closed.");
+    if (lit.equals(await find.tab.screenshot({ clip: clipOf(drawnLine.box) }))) throw new Error("The find highlight did not paint the diff's line.");
+    if ((await painted()).current !== 0) throw new Error("Esc left the find highlights on.");
+    console.log("ok: ⌘F finds in the walkthrough and in a file the Diff doesn't show, with CSS highlights painted inside the diff's shadow root");
   } finally {
     await browser.close();
     server.close();
