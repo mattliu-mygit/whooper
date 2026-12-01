@@ -43,23 +43,24 @@ fn die(message: impl Into<String>) -> Exit {
 const ASKING_AT_MOST: i64 = 24 * 60 * 60;
 
 /// whooper ask <run-id> <question> [--finding <finding-id>] [--quote <text> [--from <where>]]
-/// [--thread <n>] [--json], or whooper ask <run-id> --retry <n> [--json]: answers a question about a
-/// review run with a new run of the agent that did the review, prints the answer, and saves the
-/// conversation's turn as asks/<n>.json in the run's directory. It writes that record before the agent
-/// starts, with status asking and its own process ID, and rewrites it with status answered and the
-/// answer, or failed and why, when the run ends, so an ask the user leaves still saves its answer. An
-/// ask stopped by a signal, or killed, leaves the record asking, which whooper show reports as
-/// interrupted once the process is gone. --retry <n> asks such an interrupted or failed ask again, in
-/// place: the same number, question, quote, and conversation. --quote is text the user selected in the
-/// review, and --from where it sits, such as a section's name or path:line; the prompt quotes both.
-/// --thread <n> asks a follow-up in the conversation ask n started: the prompt carries that
-/// conversation's quote and every question and answer so far, since each ask is a new run with no
-/// session to resume. --json prints the saved record instead of the answer. A review a live whooper
-/// review still runs gets no ask. A review stopped before it wrote run.json left failure.txt and
-/// recorded no agent, so the config's review agent answers about it. The new run may read the review's
-/// record and write nothing but its answer, has no GitHub login, and has every Slack write denied. A
-/// run that passes [ask] timeout_minutes is stopped with everything it started, and its record says
-/// failed; its number is not used again.
+/// [--thread <n>] [--json], or whooper ask <run-id> --retry <n> [--json]: answers a question about
+/// a review run with a new run of the agent the config's [jobs] ask names, or else of the agent
+/// that did the review, prints the answer, and saves the conversation's turn as asks/<n>.json in
+/// the run's directory. It writes that record before the agent starts, with status asking and its
+/// own process ID, and rewrites it with status answered and the answer, or failed and why, when the
+/// run ends, so an ask the user leaves still saves its answer. An ask stopped by a signal, or
+/// killed, leaves the record asking, which whooper show reports as interrupted once the process is
+/// gone. --retry <n> asks such an interrupted or failed ask again, in place: the same number,
+/// question, quote, and conversation. --quote is text the user selected in the review, and --from
+/// where it sits, such as a section's name or path:line; the prompt quotes both. --thread <n> asks
+/// a follow-up in the conversation ask n started: the prompt carries that conversation's quote and
+/// every question and answer so far, since each ask is a new run with no session to resume. --json
+/// prints the saved record instead of the answer. A review a live whooper review still runs gets no
+/// ask. A review stopped before it wrote run.json left failure.txt and recorded no agent, so
+/// without [jobs] ask the config's review agent answers about it. The new run may read the review's
+/// record and write nothing but its answer, has no GitHub login, and has every Slack write denied.
+/// A run that passes [ask] timeout_minutes is stopped with everything it started, and its record
+/// says failed; its number is not used again.
 pub fn ask(args: &[String]) -> Result<()> {
     let usage = || {
         die(
@@ -117,7 +118,7 @@ pub fn ask(args: &[String]) -> Result<()> {
     }
     let state = whooper.state.clone();
     let run = crate::status::run_dir(&state, &run_id, "whooper-ask")?;
-    let agent = match fsx::read_object(&run.join("run.json")) {
+    let reviewed_by = match fsx::read_object(&run.join("run.json")) {
         Some(ran) => {
             let lock = state.join("locks").join(format!(
                 "{}-{}",
@@ -142,6 +143,9 @@ pub fn ask(args: &[String]) -> Result<()> {
             )));
         }
     };
+    // [jobs] ask answers every ask, a follow-up or retry too, even in a conversation another agent
+    // started: each ask is a new run whose prompt carries the conversation so far.
+    let agent = whooper.ask_agent().unwrap_or(reviewed_by);
     if !AGENTS.contains(&agent.as_str()) {
         return Err(die(format!(
             "{} ran on {agent}, which Whooper cannot run",

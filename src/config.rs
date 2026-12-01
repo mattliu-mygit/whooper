@@ -14,6 +14,9 @@ use crate::fsx::{self, Object, Result, joined};
 
 /// The jobs Whooper runs, each on the agent the config's [jobs] names for it.
 pub const JOBS: [&str; 2] = ["review", "poll"];
+/// The jobs [jobs] may name an agent for, and runs on another agent without: whooper ask answers on
+/// the agent that did the review unless [jobs] ask names one.
+pub const OPTIONAL_JOBS: [&str; 1] = ["ask"];
 /// The agents with a launcher for every job, in src/agent.rs.
 pub const AGENTS: [&str; 2] = ["claude", "devin"];
 pub const DAYS: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
@@ -217,7 +220,8 @@ fn whole(value: Option<&Value>) -> Option<i64> {
     value.filter(|v| v.is_i64()).and_then(Value::as_i64)
 }
 
-/// Fails unless config's [jobs] names an agent with a launcher for each of JOBS, and each of [poll],
+/// Fails unless config's [jobs] names an agent with a launcher for each of JOBS, and for each of
+/// OPTIONAL_JOBS it names, and each of [poll],
 /// [review], and [ask] timeout_minutes is a time limit its command can use, [review] parallel a
 /// whole number from 1 to MAX_REVIEW_PARALLEL, [review] busy_load_per_cpu a number, 0 or more,
 /// [review] go_cache a folder's path, and [review] go_cache_gb a number above 0. Other keys in [jobs], such
@@ -237,7 +241,11 @@ pub fn check(values: &Object) -> Result<Limits> {
             config_path().display()
         );
     }
-    for job in JOBS {
+    for job in JOBS
+        .into_iter()
+        .chain(OPTIONAL_JOBS)
+        .filter(|job| jobs.contains_key(*job))
+    {
         let agent = &jobs[job];
         if !agent.as_str().is_some_and(|a| AGENTS.contains(&a)) {
             let shown = match agent {
@@ -664,6 +672,15 @@ impl Whooper {
         required(&self.values, section, key).map(str::to_string)
     }
 
+    /// The agent the config's [jobs] ask names, which answers every ask, or None when the agent that
+    /// did the review answers.
+    pub fn ask_agent(&self) -> Option<String> {
+        table(&self.values, "jobs")
+            .get("ask")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    }
+
     /// The agent the config's [jobs] names for job, review or poll; check made sure it has one.
     pub fn agent(&self, job: &str) -> String {
         table(&self.values, "jobs")
@@ -858,10 +875,13 @@ mod tests {
     #[test]
     fn each_job_offers_the_agents_whooper_can_run_it_on() {
         let jobs = &settings_schema().unwrap()["properties"]["jobs"]["properties"];
-        for job in JOBS {
+        for job in JOBS.into_iter().chain(OPTIONAL_JOBS) {
             assert_eq!(jobs[job]["enum"], json!(AGENTS), "{job}");
         }
-        assert_eq!(jobs.as_object().unwrap().len(), JOBS.len());
+        assert_eq!(
+            jobs.as_object().unwrap().len(),
+            JOBS.len() + OPTIONAL_JOBS.len()
+        );
     }
 
     #[test]

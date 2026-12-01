@@ -31,7 +31,8 @@ name search. A package's TypeScript 7, which has no JavaScript API, gets name se
    GitHub orgs, the Slack workspace and channels, the bots on both sides, the agent each job runs
    on and each agent's models, the skills a review loads, and one table per repo. `[jobs]` must name
    an agent for each of `review` and `poll`: without one, Whooper's commands refuse to
-   run and name the job.
+   run and name the job. `[jobs] ask` is optional and names the agent that answers every question
+   asked about a review ([Ask about a review](#ask-about-a-review)).
 2. For each repo, optionally copy `examples/setup.example.sh`, `teardown.example.sh`, and
    `repo-notes.example.md` next to the config and name them in the repo's table. Setup prepares
    what a review needs beyond the two checkouts, such as dependencies or a database; teardown
@@ -540,10 +541,15 @@ once removes each review ([Act on several reviews](#act-on-several-reviews)).
 `bin/whooper ask <run-id> '<question>' [--finding <finding-id>] [--quote <text> [--from <where>]]
 [--thread <n>] [--json]` answers a question about a review run, such as "Why is it bad to have invisible characters?", or "Why did this review fail?" about one
 that did not finish, and prints the answer. The page's Ask panel runs it with the text you
-selected and where it sits, such as a draft comment's file and line. A new run of the agent that did the review answers, with the review's skills, since Whooper
-ends each review's session. A review whooper-review stopped before it wrote `run.json`, such as
-when the fetch failed or the skills could not be hashed, recorded no agent, so the agent
-`[jobs] review` names answers about it; an empty or unreadable `run.json` counts as none. Its
+selected and where it sits, such as a draft comment's file and line. A new run of the agent
+`[jobs] ask` names answers, with the review's skills, since Whooper ends each review's session.
+Without `[jobs] ask`, the agent that did the review answers. A review whooper-review stopped before
+it wrote `run.json`, such as when the fetch failed or the skills could not be hashed, recorded no
+agent, so without `[jobs] ask` the agent `[jobs] review` names answers about it; an empty or
+unreadable `run.json` counts as none. `[jobs] ask` answers follow-ups and retries too, even in a
+conversation another agent started, since each ask is a new run whose prompt carries the
+conversation; each ask's record names the agent that answered it. Set `ask = "claude"` to have
+answers stream while reviews run on Devin. Its
 prompt, `prompts/ask.md` filled in, names the question, the finding, and the path of each file of
 the review's record the run directory has: first `failure.txt`, the reason whooper-review gave when
 it stopped the review, then `log.md`, `findings.json`, `overview.json`, `overview.invalid.json`,
@@ -594,7 +600,8 @@ which takes milliseconds where the whole review takes about a second. The page r
 an open review's `asks/<n>.partial.md` changes, at once, even while you type in a box, and shows the
 answer so far above "Asking…", about every half second: whooper ask's 200 ms, then the 250 ms Prompting
 Time gathers changes for. A Devin ask writes its answer to a file at the end, so it shows "Asking…" until
-the answer comes, as before; Devin's CLI prints no stream it could read in print mode.
+the answer comes, as before; Devin's CLI prints no stream it could read in print mode once the run
+calls a tool. `[jobs] ask = "claude"` streams the answers about Devin's reviews too.
 
 `bin/whooper ask <run-id> --retry <n> [--json]` asks an interrupted or failed ask again in place: it
 rewrites `asks/<n>.json` as `asking`, with the same number, thread, question, quote, and finding,

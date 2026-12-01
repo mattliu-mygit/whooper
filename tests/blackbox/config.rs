@@ -123,6 +123,23 @@ fn a_config_without_each_of_the_two_jobs_fails_naming_the_missing_one() {
 }
 
 #[test]
+fn jobs_ask_is_optional_and_takes_only_an_agent_whooper_can_run() {
+    let w = Whooper::new();
+    // Left out, settings get leaves it out too: the agent that did each review answers its asks.
+    w.ok(&["settings", "set", r#"{"jobs": {"ask": "devin"}}"#]);
+    assert_eq!(
+        settings(&w)["jobs"],
+        json!({"review": "claude", "poll": "claude", "ask": "devin"})
+    );
+    w.set_config("ask = \"devin\"", "ask = \"gpt\"");
+    assert_eq!(
+        refused(&w, &["status"]),
+        "whooper: [jobs] ask names 'gpt', which has no agents/gpt/ask"
+    );
+    assert!(refused(&w, &["settings", "set", r#"{"jobs": {"ask": "gpt"}}"#]).contains("\"gpt\""));
+}
+
+#[test]
 fn a_config_that_still_names_the_removed_summary_job_loads() {
     // Whooper ran a Slack summary job until it was removed; a config written for it keeps working.
     let w = Whooper::new();
