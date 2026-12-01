@@ -576,15 +576,19 @@ it stopped the review, then `log.md`, `findings.json`, `overview.json`, `overvie
 `drafts.json`, `submit.json`, and earlier asks. For a review that did not finish,
 whose `findings.json` is missing or holds no findings Whooper can read, such as an empty file, it
 also names the review agent's `stderr.log` and `stdout.log`, which may say why, and
-`findings.invalid.json`, the findings that did not fit the schema. The PR's code is gone by then,
-since the review's worktrees go back to its commits as committed, for the next review to reuse
-([Disk use](#disk-use)), so the run starts from the record, where `diff.patch` holds the PR's change.
+`findings.invalid.json`, the findings that did not fit the schema. The review's own worktrees go back
+to its commits as committed, for the next review to reuse ([Disk use](#disk-use)), so before the run
+starts, whooper ask checks out every file of the PR at its head and at its merge base, read-only, in
+`~/.cache/whooper/ask-trees/<owner>-<repo>/<commit>/`, and the prompt names both folders under "The
+code on disk"; the run reads and searches them with its file tools. A commit already checked out
+there is reused; a new one takes about 10 s for wandb/core, while whooper ask reads the stack.
 
 When the record does not settle a question, the run reads further: any PR, in the stack or not,
 reviewed or not, with `gh pr view`, `gh pr diff`, `gh pr list`, and `gh pr checks`; any GitHub REST
 endpoint with `whooper ask-read github <endpoint>`, which always sends a GET; the code at any PR's
 head with `whooper ask-read pr <owner/repo> <n>`, which fetches the head into Whooper's clone of a
-repo it reviews, under the clone's lock, as `refs/whooper/ask/pr-<n>` and prints its commit, and
+repo it reviews, under the clone's lock, as `refs/whooper/ask/pr-<n>`, checks it out read-only in
+`ask-trees` as above, and prints its commit and that folder, and
 `whooper ask-read git <owner/repo> <log|show|diff|grep|ls-tree|blame|merge-base|rev-parse> ...`,
 which runs git there and refuses options that write a file, run a program, or read outside the
 clone, such as `--output`, `--ext-diff`, `--no-index`, and grep's `-O` and `-f`; and the web. The
@@ -1531,11 +1535,18 @@ that only read, and writes nothing except its answer ([Ask about a review](#ask-
 Claude gets its Read, Grep, Glob, Skill, Bash, WebFetch, and WebSearch tools, runs in `dontAsk`
 mode, which denies any call that would wait for an approval, and allows by name only `gh pr view`,
 `gh pr diff`, `gh pr list`, `gh pr checks`, `whooper ask-read`, and the web tools; git is denied by
-name, since its read-only forms need no approval, and so are the Slack writes. It starts in an
-empty folder whose `.claude/skills` links to `~/.claude/skills`, with `--setting-sources project`
-and `--strict-mcp-config`, so no allow rule of your settings approves another command and no
-CLAUDE.md, hook, or MCP server loads; its file tools read only that folder, the run directory, and
-your skills. A command's output redirect counts as a file write, which `dontAsk` denies. Devin
+name, since its read-only forms need no approval, and so are the Slack writes. Its shell has
+`ask-read`, a script that runs `whooper ask-read`, first on its PATH, so the prompt's commands are
+short and match the allow rule `Bash(ask-read *)` as written; an agent that once wrote `W=<path to
+whooper>; $W ask-read ...` was denied, since a rule matches the command's text, not what a variable
+expands to. The prompt asks for one command per shell call, with no variables, `;`, or `&&`, and,
+should a call be denied anyway, to say which and go on another way. It starts in an empty folder
+whose `.claude/skills` links to `~/.claude/skills`, with `--setting-sources project` and
+`--strict-mcp-config`, so no allow rule of your settings approves another command and no CLAUDE.md,
+hook, or MCP server loads; its file tools, and Claude Code's own read-only commands such as `cat`
+and `grep`, read only that folder, the run directory, your skills, and `~/.cache/whooper/ask-trees`:
+a read elsewhere, such as of `~/.ssh`, waits for an approval, which `dontAsk` denies. A command's
+output redirect counts as a file write, which `dontAsk` denies. Devin
 starts in an empty directory in accept-edits mode, where it reads any file but writes only there,
 with your Devin config minus its allow rules, plus allow rules for the same gh commands, `whooper
 ask-read`, and web fetches, and deny rules for git and every Slack tool. Neither CLI's rules are a
@@ -1647,8 +1658,11 @@ every file's size each time, about a second for 20 GB.
 
 `bin/whooper clean` lists what killed reviews left, with each folder's size, and prints the sizes
 of the caches, the checkout folders included, of the run folders, and of the five largest run folders; `bin/whooper clean --yes`
-removes those folders, refs, and worktree entries, and trims the Go build cache as a round does. It
-deletes no run folder, since those are the review history. For example:
+removes those folders, refs, and worktree entries, trims the Go build cache as a round does, and
+deletes the asks' read-only checkouts in `~/.cache/whooper/ask-trees` not used in the last hour. A new
+checkout already deletes the least recently used ones once they all take more than 5 GB, about 15 of
+wandb/core's, keeping those used in the last hour, which an ask may still read. It deletes no run
+folder, since those are the review history. For example:
 
 ```
 Would remove 4 folders of reviews that no longer run, 5.2 GB:
@@ -1662,6 +1676,7 @@ Caches in ~/.cache/whooper:
     1.0 MB  ~/.cache/whooper/derived, saved values; whooper cache clear deletes them
     649 MB  ~/.cache/whooper/repos/wandb-core, the repo's clone
     5.0 GB  ~/.cache/whooper/checkouts/wandb-core, 3 checkout folders of the repo's head and merge base, which later reviews reuse
+    1.3 GB  ~/.cache/whooper/ask-trees, read-only checkouts of the commits asks read, which a new one trims to 5.0 GB; whooper clean --yes deletes those not used in the last hour
     4.2 GB  ~/.cache/whooper/go-build, the reviews' Go build cache, which a round trims to 3/4 of [review] go_cache_gb = 20 once above it
 
 Run folders in ~/.local/state/whooper/runs: 285, 5.4 GB; 0 last changed more than 30 days ago, 0 KB. They are the review history; whooper clean deletes none.

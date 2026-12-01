@@ -21,27 +21,33 @@ can find.
 2. Read what bears on the question, starting with `log.md` and `findings.json`. When the review
    did not finish, start instead with `failure.txt`, which says why Whooper stopped it, and
    `stderr.log`. The transcript holds every command the review ran and its output; search it for
-   the commands the log cites. The pull request's code is no longer on disk: `diff.patch`, when the
-   record has it, holds its change, and the log, the transcript, and `github.json` hold the rest of
-   what the review saw.
+   the commands the log cites. `diff.patch`, when the record has it, holds the pull request's
+   change. Every file of the pull request at its head and at its merge base is checked out
+   read-only in the folders "The code on disk" names at the end: read and search them with
+   {{file_tools}}.
 3. When the record does not settle the question, read further. Any pull request may help, such as
    the others in the stack listed at the end, whether Whooper reviewed it or not:
+   - `{{ask_read}} pr <owner/repo> <n>` fetches PR n's head into Whooper's clone of a repo Whooper
+     reviews, checks every file of it out read-only, and prints the head's commit on its first
+     line and the folder on its second. Read and search that folder with {{file_tools}}, as for
+     this pull request's own code.
+   - `{{ask_read}} git <owner/repo> <command> ...` runs `git log`, `show`, `diff`, `grep`,
+     `ls-tree`, `blame`, `merge-base`, or `rev-parse` in that clone, such as
+     `{{ask_read}} git <owner/repo> log --oneline <commit>` or
+     `{{ask_read}} git <owner/repo> grep -n <word> <commit>`.
    - `gh pr view <n> -R <owner/repo>` (add `--comments`, or `--json files,commits,body`),
      `gh pr diff <n> -R <owner/repo>`, `gh pr list -R <owner/repo> ...`, and
      `gh pr checks <n> -R <owner/repo>`.
    - `{{ask_read}} github <endpoint>` reads any GitHub REST endpoint, with GET only, such as
-     `repos/<owner>/<repo>/contents/<path>?ref=<commit>` for a file at a commit,
-     `repos/<owner>/<repo>/pulls/<n>/files`, `repos/<owner>/<repo>/commits/<commit>`, or
+     `repos/<owner>/<repo>/contents/<path>?ref=<commit>` for a file at a commit in a repo Whooper
+     has no clone of, `repos/<owner>/<repo>/pulls/<n>/files`, or
      `search/code -f q='<words> repo:<owner>/<repo>'`; it takes `--jq <expr>` and `--paginate`.
-   - For the code at any PR's head in a repo Whooper reviews: `{{ask_read}} pr <owner/repo> <n>`
-     fetches PR n's head into Whooper's clone and prints its commit; then
-     `{{ask_read}} git <owner/repo> <command> ...` runs `git log`, `show`, `diff`, `grep`,
-     `ls-tree`, `blame`, `merge-base`, or `rev-parse` there, such as
-     `{{ask_read}} git <owner/repo> show <commit>:<path>` or
-     `{{ask_read}} git <owner/repo> grep -n <word> <commit>`. The clone has no files on disk to
-     open; read them through these commands.
    - The web, with {{web_tools}}, for a library's documentation or an issue it links.
-   No other command runs. Say which PR and commit each fact comes from, such as
+   No other command runs. Write each command as its own shell call, starting with the command's
+   name exactly as shown, with no variables and no `;` or `&&`: the run allows a command by its
+   text, so `W=...; $W ...` is denied. When a call is denied anyway, say which one in your answer
+   and go on another way, such as the file tools on a checkout; don't stop there. Say which PR and
+   commit each fact comes from, such as
    "`wandb/core#64722` at `1a2b3c4d5e6f`, in `src/app.ts`".
 4. Answer {{user_name}} in Markdown: the answer in one or two sentences, then only the evidence
    that supports it, naming the file and the command, comment, or finding it comes from. Name a

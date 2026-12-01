@@ -446,6 +446,21 @@ impl std::ops::DerefMut for Holder {
     }
 }
 
+impl Drop for Whooper {
+    /// Gives back write permission on the asks' read-only checkouts, without which TempDir could not
+    /// delete them.
+    fn drop(&mut self) {
+        let trees = self.root().join("cache/whooper/ask-trees");
+        if trees.exists() {
+            let _ = Command::new("chmod")
+                .arg("-R")
+                .arg("u+w")
+                .arg(&trees)
+                .status();
+        }
+    }
+}
+
 impl Drop for Holder {
     fn drop(&mut self) {
         let _ = self.0.kill();

@@ -183,8 +183,11 @@ fn clean_lists_what_killed_reviews_left_and_removes_it_only_with_yes() {
         listed.contains("Would remove 4 folders of reviews that no longer run"),
         "{listed}"
     );
-    assert!(!listed.contains("asks"), "{listed}");
-    assert!(!listed.contains("description"), "{listed}");
+    assert!(!listed.contains("20300101T000000Z-12/asks"), "{listed}");
+    assert!(
+        !listed.contains("20300101T000000Z-12/description"),
+        "{listed}"
+    );
     for tree in ["head", "base", "tfcache", "tmp"] {
         assert!(
             listed.contains(&format!("20300101T000000Z-12/{tree}")),

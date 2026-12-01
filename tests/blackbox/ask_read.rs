@@ -1,8 +1,11 @@
 //! Black-box tests of whooper ask-read, the reads an ask's agent may make beyond the review's record:
-//! GitHub's REST API with GET only, a PR's head fetched into the cache's clone, and git's read commands
-//! there. gh is a fake that records its arguments.
+//! GitHub's REST API with GET only, a PR's head fetched into the cache's clone and checked out
+//! read-only, and git's read commands there. gh is a fake that records its arguments.
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use crate::common::*;
 
@@ -86,7 +89,11 @@ fn pr_fetches_a_prs_head_into_the_clone_and_git_reads_it_there() {
     let head = w.git(&origin, &["rev-parse", "pr-12"]);
     w.git(&origin, &["update-ref", "refs/pull/12/head", &head]);
     w.git(&origin, &["branch", "-D", "pr-12"]);
-    assert_eq!(w.ok(&["ask-read", "pr", REPO, "12"]), format!("{head}\n"));
+    let tree = trees(&w).join(&head);
+    assert_eq!(
+        w.ok(&["ask-read", "pr", REPO, "12"]),
+        format!("{head}\n{}\n", tree.display())
+    );
     let clone = w.root().join("cache/whooper/repos/sample-org-plain-repo");
     assert_eq!(
         w.git(&clone, &["rev-parse", "refs/whooper/ask/pr-12"]),
@@ -160,4 +167,116 @@ fn git_refuses_commands_and_options_that_write_run_a_program_or_read_outside_the
         refused(&w, &all, "so ask-read refuses it");
     }
     assert!(!out.exists());
+}
+
+fn trees(w: &Whooper) -> PathBuf {
+    w.root()
+        .join("cache/whooper/ask-trees/sample-org-plain-repo")
+}
+
+/// Sets path's modification time, which marks when an ask checkout was last used, without write
+/// permission, as its owner may.
+fn last_used(path: &Path, when: SystemTime) {
+    fs::File::open(path).unwrap().set_modified(when).unwrap();
+}
+
+fn modified(path: &Path) -> SystemTime {
+    fs::metadata(path).unwrap().modified().unwrap()
+}
+
+/// Each file's and folder's mode under path, path included, that has a write bit.
+fn writable(path: &Path) -> Vec<PathBuf> {
+    let mut found = vec![];
+    if fs::metadata(path).unwrap().permissions().mode() & 0o222 != 0 {
+        found.push(path.to_path_buf());
+    }
+    if path.is_dir() {
+        for entry in fs::read_dir(path).unwrap() {
+            found.extend(writable(&entry.unwrap().path()));
+        }
+    }
+    found
+}
+
+#[test]
+fn pr_checks_a_head_out_read_only_once_per_commit_and_leaves_the_clone_as_it_was() {
+    let w = Whooper::new();
+    w.pull_request(
+        &[("a.txt", "one\n"), ("src/b.txt", "b\n")],
+        &[("a.txt", "one\ntwo\n"), ("src/b.txt", "b\n")],
+    );
+    let origin = w.root().join("origin");
+    let head = w.git(&origin, &["rev-parse", "pr-12"]);
+    w.git(&origin, &["update-ref", "refs/pull/12/head", &head]);
+    let clone = w.root().join("cache/whooper/repos/sample-org-plain-repo");
+    let worktrees = w.git(&clone, &["worktree", "list", "--porcelain"]);
+    let tree = trees(&w).join(&head);
+    assert_eq!(
+        w.ok(&["ask-read", "pr", REPO, "12"]),
+        format!("{head}\n{}\n", tree.display())
+    );
+    // Every file at the head, without .git, and nothing in the folder can be written.
+    assert_eq!(
+        fs::read_to_string(tree.join("a.txt")).unwrap(),
+        "one\ntwo\n"
+    );
+    assert_eq!(fs::read_to_string(tree.join("src/b.txt")).unwrap(), "b\n");
+    assert!(!tree.join(".git").exists());
+    assert_eq!(writable(&tree), Vec::<PathBuf>::new());
+    assert!(fs::write(tree.join("new.txt"), "x").is_err());
+    // The clone's worktrees and index stay as they were, and no partial checkout is left.
+    assert_eq!(
+        w.git(&clone, &["worktree", "list", "--porcelain"]),
+        worktrees
+    );
+    assert!(!clone.join(".git/index").exists());
+    assert_eq!(fs::read_dir(trees(&w)).unwrap().count(), 1);
+    // A second read of the same head reuses the checkout and marks it used now.
+    let hour_ago = SystemTime::now() - Duration::from_secs(3600);
+    last_used(&tree, hour_ago);
+    let inode = |p: &Path| std::os::unix::fs::MetadataExt::ino(&fs::metadata(p).unwrap());
+    let before = inode(&tree.join("a.txt"));
+    assert_eq!(
+        w.ok(&["ask-read", "pr", REPO, "12"]),
+        format!("{head}\n{}\n", tree.display())
+    );
+    assert_eq!(inode(&tree.join("a.txt")), before);
+    assert!(modified(&tree) > hour_ago + Duration::from_secs(60));
+}
+
+#[test]
+fn clean_deletes_the_ask_checkouts_not_used_in_the_last_hour_only_with_yes() {
+    let w = Whooper::new();
+    w.pull_request(&[("a.txt", "one\n")], &[("a.txt", "two\n")]);
+    let origin = w.root().join("origin");
+    let head = w.git(&origin, &["rev-parse", "pr-12"]);
+    let base = w.git(&origin, &["rev-parse", "main"]);
+    w.git(&origin, &["update-ref", "refs/pull/12/head", &head]);
+    w.git(&origin, &["update-ref", "refs/pull/11/head", &base]);
+    w.ok(&["ask-read", "pr", REPO, "12"]);
+    w.ok(&["ask-read", "pr", REPO, "11"]);
+    let (fresh, old) = (trees(&w).join(&head), trees(&w).join(&base));
+    // A checkout a kill cut off, read-only like the rest.
+    let cut = trees(&w).join(format!(".{base}.99999"));
+    fs::create_dir_all(cut.join("src")).unwrap();
+    fs::write(cut.join("src/x.txt"), "x").unwrap();
+    for path in [cut.join("src"), cut.clone()] {
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o555)).unwrap();
+    }
+    let two_hours_ago = SystemTime::now() - Duration::from_secs(2 * 3600);
+    last_used(&old, two_hours_ago);
+    last_used(&cut, two_hours_ago);
+    let listed = w.ok(&["clean"]);
+    assert!(
+        listed.contains("ask-trees, read-only checkouts of the commits asks read, which a new one trims to 5.0 GB; whooper clean --yes deletes those not used in the last hour"),
+        "{listed}"
+    );
+    assert!(old.is_dir() && cut.is_dir());
+    let removed = w.ok(&["clean", "--yes"]);
+    assert!(
+        removed.contains("; deleted those not used in the last hour"),
+        "{removed}"
+    );
+    assert!(!old.exists() && !cut.exists());
+    assert_eq!(fs::read_to_string(fresh.join("a.txt")).unwrap(), "two\n");
 }

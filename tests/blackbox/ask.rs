@@ -39,6 +39,8 @@ pwd > "$fakes/cwd"
 ls -A > "$fakes/files"
 readlink .claude/skills > "$fakes/skills"
 env > "$fakes/env"
+command -v ask-read > "$fakes/ask-read-path"
+ask-read > "$fakes/ask-read-out" 2>&1
 answer=$(cat "$fakes/answer")
 printf '{"type": "result", "subtype": "success", "result": "%s"}\n' "$answer""#,
         );
@@ -117,6 +119,7 @@ fn assert_claude_ask_args(args: &[String]) {
             "Bash(gh pr diff *)".into(),
             "Bash(gh pr list *)".into(),
             "Bash(gh pr checks *)".into(),
+            "Bash(ask-read *)".into(),
             format!("Bash({} ask-read *)", whooper.display()),
             "WebFetch".into(),
             "WebSearch".into(),
@@ -225,10 +228,29 @@ fn the_claude_ask_run_may_read_prs_and_the_web_and_run_no_other_command() {
         args[add + 2],
         a.w.home.join(".claude/skills").display().to_string()
     );
+    // The file tools read the asks' read-only checkouts too.
+    let trees = a.w.root().join("cache/whooper/ask-trees");
+    assert_eq!(args[add + 3], trees.display().to_string());
+    assert!(trees.is_dir());
     assert!(args.contains(&"--no-session-persistence".to_string()));
-    // It runs in an empty folder whose only file links to the user's skills, so no project's settings
-    // load and the skills load as the folder's own.
-    assert_eq!(a.recorded("files"), [".claude"]);
+    // It runs in an empty folder whose only files link to the user's skills, so no project's settings
+    // load and the skills load as the folder's own, and hold ask-read, first on the shell's PATH, which
+    // runs whooper ask-read.
+    assert_eq!(a.recorded("files"), [".claude", "bin"]);
+    // The folder is gone once the ask ends, and pwd names it by /private/var where PATH has /var.
+    let cwd = a.recorded("cwd")[0].clone();
+    let folder = cwd.rsplit('/').next().unwrap();
+    let found = a.recorded("ask-read-path")[0].clone();
+    assert!(
+        found.ends_with(&format!("/{folder}/bin/ask-read")),
+        "{found} {cwd}"
+    );
+    assert!(
+        a.recorded("ask-read-out")[0]
+            .starts_with("whooper-ask-read: usage: whooper ask-read github"),
+        "{:?}",
+        a.recorded("ask-read-out")
+    );
     assert_eq!(
         a.recorded("skills"),
         [a.w.home.join(".claude/skills").display().to_string()]
@@ -1400,13 +1422,22 @@ fn the_prompt_lists_the_prs_stack_before_the_question_and_says_what_else_the_age
     let whooper = fs::canonicalize(env!("CARGO_BIN_EXE_whooper")).unwrap();
     for want in [
         "`gh pr diff <n> -R <owner/repo>`".to_string(),
-        format!("`{} ask-read pr <owner/repo> <n>`", whooper.display()),
-        format!("`{} ask-read github <endpoint>`", whooper.display()),
+        "`ask-read pr <owner/repo> <n>`".into(),
+        "`ask-read github <endpoint>`".into(),
+        "read and search them with\n   Read, Grep, and Glob".into(),
         "with WebSearch and WebFetch".into(),
-        "Say which PR and commit each fact comes from".into(),
+        "with no variables and no `;` or `&&`".into(),
+        "When a call is denied anyway, say which one in your answer\n   and go on another way"
+            .into(),
+        "Say which PR and\n   commit each fact comes from".into(),
     ] {
         assert!(prompt.contains(&want), "{want}");
     }
+    assert!(!prompt.contains(&format!("{} ask-read", whooper.display())));
+    // Whooper has no clone of the review's repo, so neither commit is checked out, and the prompt says
+    // why, before the stack.
+    assert!(prompt.contains("\n## The code on disk\n\nEvery file of example-org/example-repo at the review's two commits, checked out read-only for your file tools, so you can read and search the code itself; the review's own checkouts are gone or changed since:\n- the PR's head, commit `h1`: not checked out (Whooper has no clone of example-org/example-repo:"), "{prompt}");
+    assert!(prompt.find("## The code on disk") < prompt.find("## The pull request's stack"));
     assert!(!prompt.contains("This run has no GitHub login"));
     // A PR in no stack.
     fake_github(&a.w);
@@ -1656,4 +1687,40 @@ while :; do sleep 0.05; done"#,
         (&shown[0]["status"], &shown[0]["partial"], &shown[0]["pid"]),
         (&json!("stopped"), &json!("Half an answer"), &Value::Null)
     );
+}
+
+#[test]
+fn an_ask_checks_the_reviews_head_and_merge_base_out_read_only_and_names_them_in_the_prompt() {
+    let a = Ask::new();
+    let (_, base) =
+        a.w.pull_request(&[("a.txt", "one\n")], &[("a.txt", "one\ntwo\n")]);
+    let head = a.w.git(&a.w.root().join("origin"), &["rev-parse", "pr-12"]);
+    fs::write(
+        a.run.join("run.json"),
+        json!({"repo": "sample-org/plain-repo", "pr": 12, "head_sha": head,
+               "merge_base": base, "run_id": RUN_ID, "agent": "claude"})
+        .to_string(),
+    )
+    .unwrap();
+    assert_eq!(text(&a.ask(&[RUN_ID, QUESTION])).0, Some(0));
+    let trees =
+        a.w.root()
+            .join("cache/whooper/ask-trees/sample-org-plain-repo");
+    let want = format!(
+        "- the PR's head, commit `{}`: `{}`\n- the merge base, where the PR's branch leaves its base branch, commit `{}`: `{}`\n",
+        &head[..12],
+        trees.join(&head).display(),
+        &base[..12],
+        trees.join(&base).display()
+    );
+    assert!(a.prompt(1).contains(&want), "{}", a.prompt(1));
+    assert_eq!(
+        fs::read_to_string(trees.join(&head).join("a.txt")).unwrap(),
+        "one\ntwo\n"
+    );
+    assert_eq!(
+        fs::read_to_string(trees.join(&base).join("a.txt")).unwrap(),
+        "one\n"
+    );
+    assert!(fs::write(trees.join(&head).join("a.txt"), "x").is_err());
 }
