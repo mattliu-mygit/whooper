@@ -246,6 +246,7 @@ const SUMMARY_FILES: &[&str] = &[
     "github.json",
     "diff.patch",
     "overview.json",
+    "overview.invalid.json",
     SKIPPED_BY_USER,
     REMOVED_BY_USER,
     crate::rebase::REBASED,
@@ -306,7 +307,7 @@ fn verdict_reason(run: &Path, findings: Option<&Value>) -> Value {
     };
     let patch = fsx::read_text(&run.join("diff.patch")).unwrap_or_default();
     let kept = match diff::read_overview(run, &patch) {
-        (Some(overview), None) => overview["verdict_reason"]
+        diff::Overview::Kept { overview, .. } => overview["verdict_reason"]
             .as_str()
             .filter(|r| !r.is_empty())
             .map(Value::from),
@@ -2041,11 +2042,14 @@ pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
     let text = |name: &str| fsx::read_text(&run.join(name));
     let patch = text("diff.patch");
     let ended = review.outcome != "running";
-    let (overview, dropped) = if ended {
-        diff::read_overview(&run, patch.as_deref().unwrap_or(""))
-    } else {
-        (None, None)
-    };
+    // The overview without the parts Whooper left out, and what it left out or trimmed; or why it
+    // dropped all of it.
+    let (overview, problems, dropped) =
+        match ended.then(|| diff::read_overview(&run, patch.as_deref().unwrap_or(""))) {
+            Some(diff::Overview::Kept { overview, problems }) => (overview, problems, Value::Null),
+            Some(diff::Overview::Dropped { reason, .. }) => (Value::Null, vec![], json!(reason)),
+            _ => (Value::Null, vec![], Value::Null),
+        };
     let item = review.item.clone();
     let repo = item
         .as_ref()
@@ -2134,7 +2138,9 @@ pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
         "rebased": rebased_at_head(&run, findings.as_ref(), review.findings.as_ref().and_then(|_| submit::read_drafts(&run).ok()).as_ref()),
         "skipped_by_user": review.skipped,
         "removed_by_user": review.removed,
-        "overview": if dropped.is_some() { Value::Null } else { overview.unwrap_or(Value::Null) },
+        "overview": overview,
+        "overview_problems": problems,
+        "overview_dropped": dropped,
         "commits_since_review": since,
         "co_change": co_change_at(repo.as_deref(), merge_base.as_deref(), started, &paths),
         "connections": after("connections.json"),

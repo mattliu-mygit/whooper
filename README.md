@@ -237,9 +237,18 @@ bin/whooper show <run-id> --file <path> [--side head|base] [--lines 40-59]   # l
 whooper-show prints the run's `run.json`, the PR's title and author, its outcome, `findings.json`,
 the drafts whooper-draft prints for it, `diff.patch`, `failure.txt`, each of whooper-ask's answers in
 number order, and the review whooper-submit posted. `overview` is the overview the run wrote in
-`overview.json` ([How a review run works](#how-a-review-run-works)), null while the review runs and
-when the file is missing, cannot be read, or breaks a rule whooper-review checks it against, as for a
-review stopped before whooper-review checked it. It reads files only: the run directory, the review
+`overview.json` ([How a review run works](#how-a-review-run-works)), without the parts that break a
+rule and with lines that reach past their hunk trimmed, checked again at each read, as for a review
+stopped before whooper-review checked it. `overview_problems` lists each part Whooper left out,
+trimmed, or split, or each file it found no layer for, with `action`, `item` (such as `place` or
+`layer range`), `at` (where the run wrote it, such as `places[3]`), `title` (the part's, its layer's
+for a layer range, or the file's path), and `reason`, in words that follow "Whooper <action> 1
+<item>: ", such as "its lines 82–98 span 2 changes in the diff (60–88 and 92–98), so the walkthrough
+shows 82–88". `overview` is null while the review runs, when the file is missing, and when Whooper
+drops all of it, because it cannot be read, is not JSON, or its top level does not fit
+`schemas/overview.json`; `overview_dropped` then says why, and is null otherwise. Without
+`overview.json`, whooper-show checks the overview in `overview.invalid.json` again, so a review from
+before Whooper kept the rest of an overview shows all but its bad part. It reads files only: the run directory, the review
 locks, the files that name the PR's newest head, which whooper-status reads too, and the repo's
 clone. It refuses a run ID that names no run directory. Reviews kept no `diff.patch` before
 whooper-review saved one, and for such a run whooper-show has git rebuild the diff from the repo's
@@ -978,7 +987,11 @@ the selected one, the first until j and k or a click select another (the list st
 narrow window): its reason, evidence, its lines with the 3 around them and Open in Diff, its draft
 comments with their actions, or Comment here, which adds a draft comment on its last line, and Next;
 then the draft comments at no place to look; the calls before and after; what Whooper checked and didn't, and the files that usually
-change with these; then the change layer by layer, each folded once you mark it read. The decision
+change with these; then the change layer by layer, each folded once you mark it read. When Whooper
+left out or trimmed part of the overview, one quiet line under the verdict says so, such as
+"Whooper trimmed 1 place: its lines 82–98 span 2 changes in the diff (60–88 and 92–98), so the
+walkthrough shows 82–88.", and a click lists each part with why. A finished review whose overview
+Whooper dropped whole opens on its diff with a line saying so and why. The decision
 waits as Decide… in the corner until you click it or reach the end, and offers Comment or Approve,
 the review's message, and Submit review, with the same refusals as the diff's bar. In both bars the
 message saves with whooper-draft when its box loses focus, and Submit review saves it first, so
@@ -1203,12 +1216,23 @@ first appears. The run leaves
 run directory, which says what the PR does and where to look first, for the review screen: a
 summary, why the verdict, each change a caller sees before and after, at most 5 places to read
 closely with how the run knows, the change in reading order as layers, at most one flow of calls,
-and what the run checked and did not. As soon as the run ends, whooper-review checks it against
-`diff.patch`: it fits `schemas/overview.json`, each place's lines and each layer range lie inside one
-hunk of a file the diff changes, counted in the head, or for a deleted file at the merge base, and
-each file the diff shows lines of is in exactly one layer; a file whose diff shows no lines, such as
-a binary file, is in none. An `overview.json` that cannot be read, is not JSON, or breaks a rule
-moves to `overview.invalid.json`, with why there and on whooper-review's error output. A run that
+and what the run checked and did not. Whooper checks it against `diff.patch` part by part: each part
+fits `schemas/overview.json`, a place has `does`, `risk`, and `check` or an older run's `reason`,
+each place's lines and each layer range lie inside one hunk of a file the diff changes, counted in
+the head, or for a deleted file at the merge base, and each file the diff shows lines of is in
+exactly one layer; a file whose diff shows no lines, such as a binary file, is in none. A part that
+breaks a rule is left out and the rest kept, so one bad place costs only that place: a place, layer,
+layer range, before-and-after row, checked line, or the calls before and after. Lines that reach
+past their hunk are trimmed: a place keeps the lines in the first hunk they reach, and a layer
+range splits into one range per hunk. A file's ranges in a layer after the first that holds it are
+left out. Before it returns, the run checks its own overview with `bin/whooper check-overview <run
+directory>`, which reads `overview.json` and `diff.patch` there, prints each part Whooper would
+leave out or change, such as "places[3] (place “Existing callers”): its lines 82–98 span 2 changes
+in the diff (60–88 and 92–98), so the walkthrough shows 82–88. Whooper trimmed it.", and exits 1
+until none is left. Only an `overview.json` that cannot be read, is not JSON, or whose top level does
+not fit the schema, such as one without `layers`, is dropped whole: as soon as the run ends,
+whooper-review moves it to `overview.invalid.json`, with why there and on whooper-review's error
+output. A run that
 writes its overview inside `findings.json` instead, where `schemas/findings.json` has no room for
 it, would fail the review, so whooper-review first moves that overview from `findings.json` to
 `overview.json`, which it then checks, or discards it when the run wrote `overview.json` too, and

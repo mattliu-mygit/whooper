@@ -132,6 +132,8 @@ function reviewOf(shown: Shown): Review | null {
     drafts: shown.drafts,
     patch: shown.diff ?? "",
     overview: shown.overview,
+    overview_problems: shown.overview_problems ?? [],
+    overview_dropped: shown.overview_dropped ?? null,
     commits_since_review: shown.commits_since_review,
     co_change: shown.co_change,
     connections: shown.connections,

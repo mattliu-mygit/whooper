@@ -265,122 +265,468 @@ pub fn remap_line(
     Some(line - old_start + new_start)
 }
 
-/// Checks the overview a review run wrote against patch: it fits schemas/overview.json; each place
-/// has does, risk, and check, or an older run's reason; each place's lines and each layer range lie
-/// inside one hunk of a file the patch changes; and each file the patch shows lines of is in exactly
-/// one layer.
-fn check_overview(overview: &Value, patch: &str) -> Result<(), String> {
+/// What read_overview finds of the overview a review run wrote.
+#[derive(Debug, PartialEq)]
+pub enum Overview {
+    /// The run wrote none.
+    Missing,
+    /// Whooper keeps it: the overview without the parts check_overview left out and with the lines it
+    /// trimmed, and each change it made (problem), in the order it found them.
+    Kept {
+        overview: Value,
+        problems: Vec<Value>,
+    },
+    /// Whooper drops all of it: why, and what the run wrote: its JSON, its text when it is not JSON, or
+    /// null when it cannot be read.
+    Dropped { reason: String, written: Value },
+}
+
+/// One change check_overview made to an overview, for whooper show, the page, and whooper
+/// check-overview: what it did ("left out", "trimmed", "split", or "found no layer for"), to which
+/// kind of part, where the run wrote it, as places[3], the part's title, its layer's for a layer
+/// range, or a file's path, and why, in words that follow "Whooper <action> 1 <item>: ".
+fn problem(action: &str, item: &str, at: &str, title: Option<&str>, reason: String) -> Value {
+    json!({"action": action, "item": item, "at": at, "title": title, "reason": reason})
+}
+
+/// A part's lines as a reader names them: "its lines 82–98", or "its line 82".
+fn its_lines(span: &(i64, i64)) -> String {
+    if span.0 == span.1 {
+        format!("its line {}", span.0)
+    } else {
+        format!("its lines {}", lines(span))
+    }
+}
+
+/// Lines as a reader counts them: "82–98", or "82" for one line.
+fn lines(&(start, end): &(i64, i64)) -> String {
+    if start == end {
+        start.to_string()
+    } else {
+        format!("{start}–{end}")
+    }
+}
+
+/// Spans of lines in words: "60–88", "60–88 and 92–98", or "1–3, 7, and 9–12".
+fn lines_list(spans: &[(i64, i64)]) -> String {
+    let words: Vec<String> = spans.iter().map(lines).collect();
+    match words.as_slice() {
+        [one] => one.clone(),
+        [first, second] => format!("{first} and {second}"),
+        [rest @ .., last] => format!("{}, and {last}", rest.join(", ")),
+        [] => String::new(),
+    }
+}
+
+/// Each file's changes in a patch, as each hunk's first and last line, by the file's path.
+type Spans<'a> = HashMap<&'a str, &'a Vec<(i64, i64)>>;
+
+/// The changes, each hunk's first and last line, that lines start to end of path reach, of those
+/// patch shows in each file (spans); Err with why when they reach none.
+fn reached(spans: &Spans, path: &str, start: i64, end: i64) -> Result<Vec<(i64, i64)>, String> {
+    let Some(spans) = spans.get(path) else {
+        return Err(format!("it names {path}, which the diff does not change"));
+    };
+    if start > end {
+        return Err(format!(
+            "its lines of {path} run backward, from {start} to {end}"
+        ));
+    }
+    let reached: Vec<(i64, i64)> = spans
+        .iter()
+        .copied()
+        .filter(|&(first, last)| first <= end && start <= last)
+        .collect();
+    if reached.is_empty() {
+        return Err(format!(
+            "{} of {path} {} outside every change the diff shows in that file",
+            its_lines(&(start, end)),
+            if start == end { "is" } else { "are" }
+        ));
+    }
+    Ok(reached)
+}
+
+/// The part of lines start to end inside change.
+fn clamp((first, last): (i64, i64), start: i64, end: i64) -> (i64, i64) {
+    (first.max(start), last.min(end))
+}
+
+/// Why lines start to end, of path when it is named, show only as shown: they cross the gap between
+/// the changes they reach, or run past the one change they reach.
+fn trim_reason(
+    (start, end): (i64, i64),
+    path: Option<&str>,
+    reached: &[(i64, i64)],
+    shown: &[(i64, i64)],
+) -> String {
+    let how = if reached.len() > 1 {
+        format!(
+            "span {} changes in the diff ({})",
+            reached.len(),
+            lines_list(reached)
+        )
+    } else {
+        format!("reach past the diff's change at {}", lines_list(reached))
+    };
+    format!(
+        "{}{} {how}, so the walkthrough shows {}",
+        its_lines(&(start, end)),
+        path.map(|p| format!(" of {p}")).unwrap_or_default(),
+        lines_list(shown)
+    )
+}
+
+/// The lines a place or a layer range names.
+fn span_of(part: &Value) -> (i64, i64) {
+    (
+        part["start_line"].as_i64().unwrap_or(0),
+        part["end_line"].as_i64().unwrap_or(0),
+    )
+}
+
+/// Checks one place against its schema and the diff: Err with why Whooper leaves it out, or Ok with
+/// why it trimmed the place's lines to the first change they reach, when it did. A place shows one
+/// run of lines, so lines that span two changes keep those of the first.
+fn check_place(
+    place: &mut Value,
+    schema: &Value,
+    at: &str,
+    spans: &Spans,
+) -> Result<Option<String>, String> {
+    crate::schema::check(place, schema, at)?;
+    // A place says what it does, what could go wrong, and what to check; a run from before those
+    // three wrote one reason instead. Checked here, as a schema anyOf's error names no field.
+    let has = |key: &str| place.get(key).is_some();
+    if !has("reason") && !["does", "risk", "check"].into_iter().all(has) {
+        return Err("it needs does, risk, and check, or a reason".into());
+    }
+    let (start, end) = span_of(place);
+    let reached = reached(
+        spans,
+        place["path"].as_str().unwrap_or_default(),
+        start,
+        end,
+    )?;
+    let shown = clamp(reached[0], start, end);
+    if shown == (start, end) {
+        return Ok(None);
+    }
+    place["start_line"] = json!(shown.0);
+    place["end_line"] = json!(shown.1);
+    Ok(Some(trim_reason((start, end), None, &reached, &[shown])))
+}
+
+/// The places of an overview Whooper keeps, at most `most` of them, each trimmed to the first change
+/// its lines reach (check_place), with each it left out or trimmed added to problems.
+fn check_places(
+    places: Vec<Value>,
+    schema: &Value,
+    most: usize,
+    spans: &Spans,
+    problems: &mut Vec<Value>,
+) -> Vec<Value> {
+    let mut kept = Vec::new();
+    for (i, mut place) in places.into_iter().enumerate() {
+        let at = format!("places[{i}]");
+        let title = place["title"].as_str().map(String::from);
+        let checked = if kept.len() == most {
+            Err(format!(
+                "{most} places come before it, the most the walkthrough shows"
+            ))
+        } else {
+            check_place(&mut place, schema, &at, spans)
+        };
+        match checked {
+            Ok(trimmed) => {
+                if let Some(reason) = trimmed {
+                    problems.push(problem("trimmed", "place", &at, title.as_deref(), reason));
+                }
+                kept.push(place);
+            }
+            Err(reason) => {
+                problems.push(problem("left out", "place", &at, title.as_deref(), reason))
+            }
+        }
+    }
+    kept
+}
+
+/// The layers of an overview Whooper keeps, with each it left out, each range it left out, trimmed,
+/// or split into one range per change, and each file of files that no kept layer holds added to
+/// problems. A layer is checked without its ranges first, so a bad range leaves out only itself. Each
+/// file goes in the first layer whose ranges name it, and its ranges in a later layer are left out;
+/// a layer left with no range goes too.
+fn check_layers(
+    layers: Vec<Value>,
+    schema: &Value,
+    files: &[FileDiff],
+    spans: &Spans,
+    problems: &mut Vec<Value>,
+) -> Vec<Value> {
+    let range_schema = &schema["properties"]["ranges"]["items"];
+    // The layer each file is in: its index and title.
+    let mut holders: HashMap<String, (usize, String)> = HashMap::new();
+    let mut kept = Vec::new();
+    for (i, mut layer) in layers.into_iter().enumerate() {
+        let at = format!("layers[{i}]");
+        let title = layer["title"].as_str().map(String::from);
+        let ranges = match layer.get_mut("ranges") {
+            Some(ranges) if ranges.is_array() => std::mem::replace(ranges, json!([])),
+            _ => Value::Null,
+        };
+        if let Err(reason) = crate::schema::check(&layer, schema, &at) {
+            problems.push(problem("left out", "layer", &at, title.as_deref(), reason));
+            continue;
+        }
+        let ranges = ranges.as_array().map(Vec::as_slice).unwrap_or_default();
+        let mut fitting = Vec::new();
+        for (j, range) in ranges.iter().enumerate() {
+            let at = format!("{at}.ranges[{j}]");
+            let path = range["path"].as_str().unwrap_or_default();
+            let (start, end) = span_of(range);
+            let checked = crate::schema::check(range, range_schema, &at).and_then(|()| {
+                if let Some((_, holder)) = holders.get(path).filter(|(n, _)| *n != i) {
+                    return Err(format!(
+                        "{path} is already in the layer “{holder}”, and each file goes in one layer"
+                    ));
+                }
+                reached(spans, path, start, end)
+            });
+            let reached = match checked {
+                Ok(reached) => reached,
+                Err(reason) => {
+                    let title = title.as_deref();
+                    problems.push(problem("left out", "layer range", &at, title, reason));
+                    continue;
+                }
+            };
+            let shown: Vec<(i64, i64)> = reached.iter().map(|&c| clamp(c, start, end)).collect();
+            if shown != [(start, end)] {
+                problems.push(problem(
+                    if shown.len() > 1 { "split" } else { "trimmed" },
+                    "layer range",
+                    &at,
+                    title.as_deref(),
+                    trim_reason((start, end), Some(path), &reached, &shown),
+                ));
+            }
+            holders
+                .entry(path.to_string())
+                .or_insert_with(|| (i, title.clone().unwrap_or_default()));
+            fitting.extend(
+                shown
+                    .iter()
+                    .map(|&(s, e)| json!({"path": path, "start_line": s, "end_line": e})),
+            );
+        }
+        if !ranges.is_empty() && fitting.is_empty() {
+            let reason = "none of its ranges is left once those above are left out".to_string();
+            problems.push(problem("left out", "layer", &at, title.as_deref(), reason));
+            continue;
+        }
+        layer["ranges"] = Value::Array(fitting);
+        kept.push(layer);
+    }
+    for f in files.iter().filter(|f| !f.spans.is_empty()) {
+        if !holders.contains_key(&f.path) {
+            problems.push(problem(
+                "found no layer for",
+                "file",
+                "layers",
+                Some(&f.path),
+                format!("{} is in no layer, so only the Diff shows it", f.path),
+            ));
+        }
+    }
+    kept
+}
+
+/// Checks the overview a review run wrote against patch, part by part, as prompts/review.md's overview
+/// section and schemas/overview.json set its rules. Whooper leaves out a part that breaks a rule and
+/// keeps the rest, so one bad place costs only that place: a before-and-after row, checked or
+/// not-checked line, or flow that does not fit its schema; a place that does not, that lacks does,
+/// risk, and check or an older run's reason, that comes after the fifth, or whose lines are outside
+/// the diff's changes; a layer that does not fit without its ranges; a layer range that does not fit,
+/// names a file an earlier layer holds, or is outside the diff's changes; a layer left with no range.
+/// Lines that reach past their change are trimmed to it: a place keeps those in the first change they
+/// reach, and a layer range splits into one range per change. A file the patch shows lines of that no
+/// layer holds is listed too. Err, which drops the whole overview, only when what remains does not fit
+/// the schema: it is not an object, or a top-level field is missing, unexpected, or of the wrong type.
+pub fn check_overview(mut overview: Value, patch: &str) -> Result<(Value, Vec<Value>), String> {
     let schema: Value =
         fs::read_to_string(crate::config::root().join("schemas").join("overview.json"))
             .ok()
             .and_then(|t| serde_json::from_str(&t).ok())
             .ok_or("schemas/overview.json cannot be read")?;
-    crate::schema::check(overview, &schema, "overview")?;
-    // A place says what it does, what could go wrong, and what to check; a run from before those
-    // three wrote one reason instead. Checked here, as a schema anyOf's error names no field.
-    for (i, place) in overview["places"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .enumerate()
-    {
-        let has = |key: &str| place.get(key).is_some();
-        if !has("reason") && !["does", "risk", "check"].into_iter().all(has) {
-            return Err(format!(
-                "overview.places[{i}] needs does, risk, and check, or a reason"
-            ));
-        }
-    }
+    let items = |key: &str| &schema["properties"][key]["items"];
     let files = diff_files(patch);
-    let hunks: HashMap<&str, &Vec<(i64, i64)>> =
-        files.iter().map(|f| (f.path.as_str(), &f.spans)).collect();
-    let mut ranges = Vec::new();
-    for (i, place) in overview["places"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .enumerate()
+    let spans: Spans = files.iter().map(|f| (f.path.as_str(), &f.spans)).collect();
+    let mut problems = Vec::new();
+
+    for (key, item, title) in [
+        ("before_after", "before-and-after row", "label"),
+        ("checked", "checked line", ""),
+        ("not_checked", "not-checked line", ""),
+    ] {
+        if let Some(list) = overview.get_mut(key).and_then(Value::as_array_mut) {
+            let mut i = 0;
+            list.retain(|part| {
+                let at = format!("{key}[{i}]");
+                i += 1;
+                let fits = crate::schema::check(part, items(key), &at);
+                if let Err(reason) = &fits {
+                    let title = part.get(title).and_then(Value::as_str);
+                    problems.push(problem("left out", item, &at, title, reason.clone()));
+                }
+                fits.is_ok()
+            });
+        }
+    }
+
+    if let Some(flow) = overview.get_mut("flow").filter(|flow| !flow.is_null())
+        && let Err(reason) = crate::schema::check(flow, &schema["properties"]["flow"], "flow")
     {
-        ranges.push((format!("overview.places[{i}]"), place));
+        let title = flow["title"].as_str().map(String::from);
+        problems.push(problem(
+            "left out",
+            "call diagram",
+            "flow",
+            title.as_deref(),
+            reason,
+        ));
+        *flow = Value::Null;
     }
-    let layers = overview["layers"].as_array().cloned().unwrap_or_default();
-    for (i, layer) in layers.iter().enumerate() {
-        for (j, r) in layer["ranges"].as_array().into_iter().flatten().enumerate() {
-            ranges.push((format!("overview.layers[{i}].ranges[{j}]"), r));
-        }
-    }
-    for (place, r) in ranges {
-        let path = r["path"].as_str().unwrap_or_default();
-        let (start, end) = (
-            r["start_line"].as_i64().unwrap_or(0),
-            r["end_line"].as_i64().unwrap_or(0),
+
+    if let Some(places) = overview.get_mut("places").and_then(Value::as_array_mut) {
+        let most = schema["properties"]["places"]["maxItems"]
+            .as_u64()
+            .unwrap_or(5) as usize;
+        *places = check_places(
+            std::mem::take(places),
+            items("places"),
+            most,
+            &spans,
+            &mut problems,
         );
-        let Some(spans) = hunks.get(path) else {
-            return Err(format!(
-                "{place} names {path}, which the diff does not change"
-            ));
-        };
-        if !spans
-            .iter()
-            .any(|&(first, last)| first <= start && start <= end && end <= last)
-        {
-            return Err(format!(
-                "{place}, lines {start} to {end} of {path}, is not inside one hunk of the diff"
-            ));
-        }
     }
-    for f in &files {
-        let named: Vec<String> = layers
-            .iter()
-            .enumerate()
-            .filter(|(_, layer)| {
-                layer["ranges"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .any(|r| r["path"] == f.path.as_str())
-            })
-            .map(|(i, _)| format!("overview.layers[{i}]"))
-            .collect();
-        if !f.spans.is_empty() && named.len() != 1 {
-            let which = if named.is_empty() {
-                "no layer".to_string()
-            } else {
-                named.join(" and ")
-            };
-            return Err(format!("{} is in {which}", f.path));
-        }
+    if let Some(layers) = overview.get_mut("layers").and_then(Value::as_array_mut) {
+        *layers = check_layers(
+            std::mem::take(layers),
+            items("layers"),
+            &files,
+            &spans,
+            &mut problems,
+        );
     }
-    Ok(())
+
+    crate::schema::check(&overview, &schema, "overview")?;
+    Ok((overview, problems))
 }
 
-/// The overview the review run in run wrote in overview.json, with why Whooper drops it, or with None
-/// when it keeps every rule check_overview checks. A file that is not JSON gives its text, and one
-/// that cannot be read gives None. Without the file, both are None.
-pub fn read_overview(run: &Path, patch: &str) -> (Option<Value>, Option<String>) {
-    let bytes = match fs::read(run.join("overview.json")) {
+/// The JSON in the file at path: None without the file, else Err with why Whooper cannot use it and
+/// what it held: its text when it is not JSON, or null when it cannot be read.
+fn read_written(path: &Path) -> Option<Result<Value, (String, Value)>> {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (None, None),
-        Err(e) => return (None, Some(format!("overview.json cannot be read: {e}"))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(e) => return Some(Err((format!("{name} cannot be read: {e}"), Value::Null))),
     };
     let Ok(text) = String::from_utf8(bytes) else {
-        return (
-            None,
-            Some("overview.json cannot be read: it is not UTF-8".into()),
-        );
+        return Some(Err((
+            format!("{name} cannot be read: it is not UTF-8"),
+            Value::Null,
+        )));
     };
-    let overview: Value = match serde_json::from_str(&text) {
-        Ok(v) => v,
-        Err(e) => {
-            return (
-                Some(json!(text)),
-                Some(format!("overview.json is not JSON: {e}")),
-            );
+    Some(serde_json::from_str(&text).map_err(|e| (format!("{name} is not JSON: {e}"), json!(text))))
+}
+
+/// The overview the review run in run wrote in overview.json, as Whooper shows it (check_overview).
+/// Without that file, the overview whooper-review moved aside to overview.invalid.json, as it did with
+/// a whole overview for one bad part before Whooper kept the rest, checked again by today's rules.
+pub fn read_overview(run: &Path, patch: &str) -> Overview {
+    let written = match read_written(&run.join("overview.json")) {
+        Some(Ok(written)) => written,
+        Some(Err((reason, written))) => return Overview::Dropped { reason, written },
+        None => match read_written(&run.join("overview.invalid.json")) {
+            Some(Ok(aside)) if aside["overview"].is_object() => aside["overview"].clone(),
+            Some(Ok(aside)) => {
+                return Overview::Dropped {
+                    reason: aside["reason"].as_str().unwrap_or_default().to_string(),
+                    written: aside["overview"].clone(),
+                };
+            }
+            _ => return Overview::Missing,
+        },
+    };
+    match check_overview(written.clone(), patch) {
+        Ok((overview, problems)) => Overview::Kept { overview, problems },
+        Err(reason) => Overview::Dropped { reason, written },
+    }
+}
+
+/// One change check_overview made, as whooper check-overview prints it.
+fn problem_words(problem: &Value) -> String {
+    let text = |key: &str| problem[key].as_str().unwrap_or_default();
+    let named = match problem["title"].as_str() {
+        Some(title) => format!("{} “{title}”", text("item")),
+        None => text("item").to_string(),
+    };
+    format!(
+        "{} ({named}): {}. Whooper {} it.",
+        text("at"),
+        text("reason"),
+        text("action")
+    )
+}
+
+/// whooper check-overview <path>: checks the overview.json at path, or in the run directory path
+/// names, against the diff.patch beside it, as Whooper does once the review ends, and prints each
+/// part it would leave out or change, in words; fails when it finds any. Reads only.
+pub fn check_command(path: &Path) -> crate::fsx::Result<()> {
+    let file = if path.is_dir() {
+        path.join("overview.json")
+    } else {
+        path.to_path_buf()
+    };
+    let Some(written) = read_written(&file) else {
+        crate::fail!("whooper-check-overview: no {}", file.display())
+    };
+    let folder = file.parent().unwrap_or(Path::new("."));
+    let Some(patch) = crate::fsx::read_text(&folder.join("diff.patch")) else {
+        crate::fail!(
+            "whooper-check-overview: no diff.patch in {}, which the overview is checked against",
+            folder.display()
+        )
+    };
+    let checked = written
+        .map_err(|(reason, _)| reason)
+        .and_then(|written| check_overview(written, &patch));
+    match checked {
+        Ok((_, problems)) if problems.is_empty() => {
+            println!("The overview keeps every rule.");
+            Ok(())
         }
-    };
-    match check_overview(&overview, patch) {
-        Ok(()) => (Some(overview), None),
-        Err(e) => (Some(overview), Some(e)),
+        Ok((_, problems)) => {
+            println!(
+                "Whooper would change {} of the overview. Fix each in the file, then run this again:",
+                crate::fsx::plural(problems.len(), "part", "parts")
+            );
+            for p in &problems {
+                println!("- {}", problem_words(p));
+            }
+            Err(crate::fsx::Exit::new(1, ""))
+        }
+        Err(reason) => {
+            println!(
+                "Whooper would drop the whole overview: {reason}. Fix it, then run this again."
+            );
+            Err(crate::fsx::Exit::new(1, ""))
+        }
     }
 }
 
@@ -550,7 +896,8 @@ mod tests {
 
     #[test]
     fn an_overview_that_keeps_every_rule_passes() {
-        check_overview(&overview(), PATCH).unwrap();
+        let kept = |value: Value| check_overview(value.clone(), PATCH) == Ok((value, vec![]));
+        assert!(kept(overview()));
         // The caps on a place's words only catch runaway text, and count characters, not bytes.
         let mut at_caps = overview();
         at_caps["places"][0]["title"] = json!("é".repeat(120));
@@ -558,7 +905,7 @@ mod tests {
             at_caps["places"][0][key] = json!("é".repeat(500));
         }
         at_caps["places"][0]["evidence"]["detail"] = json!("é".repeat(500));
-        check_overview(&at_caps, PATCH).unwrap();
+        assert!(kept(at_caps));
         // A run from before does, risk, and check wrote one reason for each place.
         let mut older = overview();
         let place = older["places"][0].as_object_mut().unwrap();
@@ -566,131 +913,237 @@ mod tests {
             place.remove(key);
         }
         place.insert("reason".into(), json!("Page orders by created_at only."));
-        check_overview(&older, PATCH).unwrap();
+        assert!(kept(older));
         // A PR that changes no flow between components has none.
         let mut no_flow = overview();
         no_flow["flow"] = Value::Null;
-        check_overview(&no_flow, PATCH).unwrap();
+        assert!(kept(no_flow));
+    }
+
+    fn left_out(item: &str, at: &str, title: Option<&str>, reason: &str) -> Value {
+        problem("left out", item, at, title, reason.into())
     }
 
     #[test]
-    fn each_break_of_an_overview_is_caught_and_named() {
+    fn a_part_that_breaks_a_rule_is_left_out_or_trimmed_and_the_rest_kept() {
         type Change = fn(&mut Value);
-        let cases: Vec<(Change, &str)> = vec![
+        let place = Some("Runs with equal timestamps");
+        let (cursor, old, docs) = (Some("The cursor"), Some("The old paging"), Some("Docs"));
+        let no_layer = |path: &str| {
+            problem(
+                "found no layer for",
+                "file",
+                "layers",
+                Some(path),
+                format!("{path} is in no layer, so only the Diff shows it"),
+            )
+        };
+        // Each case: what the run wrote differently, what Whooper keeps of overview() instead, and why.
+        let cases: Vec<(Change, Change, Vec<Value>)> = vec![
             (
                 |o| o["layers"][0]["ranges"][1] = range("api/runs.go", 20, 22),
-                "overview.layers[0].ranges[1], lines 20 to 22 of api/runs.go, is not inside one hunk of the diff",
+                |o| {
+                    o["layers"][0]["ranges"].as_array_mut().unwrap().remove(1);
+                },
+                vec![left_out("layer range", "layers[0].ranges[1]", cursor,
+                    "its lines 20–22 of api/runs.go are outside every change the diff shows in that file")],
             ),
+            // A layer range across two hunks splits into one range per hunk.
             (
                 |o| o["layers"][0]["ranges"][1] = range("api/runs.go", 12, 45),
-                "overview.layers[0].ranges[1], lines 12 to 45 of api/runs.go, is not inside one hunk of the diff",
+                |o| {
+                    let ranges = o["layers"][0]["ranges"].as_array_mut().unwrap();
+                    ranges.splice(1..2, [range("api/runs.go", 12, 17), range("api/runs.go", 41, 45)]);
+                },
+                vec![problem("split", "layer range", "layers[0].ranges[1]", cursor,
+                    "its lines 12–45 of api/runs.go span 2 changes in the diff (10–17 and 41–47), so the walkthrough shows 12–17 and 41–45".into())],
             ),
             (
                 |o| o["layers"][0]["ranges"][1] = range("api/runs.go", 14, 12),
-                "overview.layers[0].ranges[1], lines 14 to 12 of api/runs.go, is not inside one hunk of the diff",
+                |o| {
+                    o["layers"][0]["ranges"].as_array_mut().unwrap().remove(1);
+                },
+                vec![left_out("layer range", "layers[0].ranges[1]", cursor,
+                    "its lines of api/runs.go run backward, from 14 to 12")],
             ),
             (
                 |o| o["layers"][1]["ranges"][0]["end_line"] = json!(3),
-                "overview.layers[1].ranges[0], lines 1 to 3 of api/old.go, is not inside one hunk of the diff",
+                |_| {},
+                vec![problem("trimmed", "layer range", "layers[1].ranges[0]", old,
+                    "its lines 1–3 of api/old.go reach past the diff's change at 1–2, so the walkthrough shows 1–2".into())],
+            ),
+            (
+                |o| o["layers"][2]["ranges"].as_array_mut().unwrap().push(range("web/logo.png", 1, 1)),
+                |_| {},
+                vec![left_out("layer range", "layers[2].ranges[2]", docs,
+                    "its line 1 of web/logo.png is outside every change the diff shows in that file")],
+            ),
+            // A layer left with no range goes too, and its file is in no layer.
+            (
+                |o| o["layers"][1]["ranges"][0]["path"] = json!("api/other.go"),
+                |o| {
+                    o["layers"].as_array_mut().unwrap().remove(1);
+                },
+                vec![
+                    left_out("layer range", "layers[1].ranges[0]", old, "it names api/other.go, which the diff does not change"),
+                    left_out("layer", "layers[1]", old, "none of its ranges is left once those above are left out"),
+                    no_layer("api/old.go"),
+                ],
+            ),
+            (
+                |o| o["layers"][1]["ranges"].as_array_mut().unwrap().push(range("api/cursor.go", 1, 3)),
+                |_| {},
+                vec![left_out("layer range", "layers[1].ranges[1]", old,
+                    "api/cursor.go is already in the layer “The cursor”, and each file goes in one layer")],
             ),
             (
                 |o| {
-                    o["layers"][2]["ranges"].as_array_mut().unwrap().push(range(
-                        "web/logo.png",
-                        1,
-                        1,
-                    ))
+                    o["layers"].as_array_mut().unwrap().pop();
                 },
-                "overview.layers[2].ranges[2], lines 1 to 1 of web/logo.png, is not inside one hunk of the diff",
+                |o| {
+                    o["layers"].as_array_mut().unwrap().pop();
+                },
+                vec![no_layer("docs/café.md"), no_layer("docs/read me.md")],
+            ),
+            (
+                |o| o["layers"][1] = json!("The old paging"),
+                |o| {
+                    o["layers"].as_array_mut().unwrap().remove(1);
+                },
+                vec![
+                    left_out("layer", "layers[1]", None, "layers[1] is not of type object"),
+                    no_layer("api/old.go"),
+                ],
+            ),
+            (
+                |o| o["layers"][0]["read_hint"] = json!("deep"),
+                |o| {
+                    o["layers"].as_array_mut().unwrap().remove(0);
+                },
+                vec![
+                    left_out("layer", "layers[0]", cursor, r#"layers[0].read_hint is "deep", not one of ["read","skim","skip"]"#),
+                    no_layer("api/runs.go"),
+                    no_layer("api/cursor.go"),
+                ],
+            ),
+            // A place across two hunks keeps the lines of the first; one outside every hunk goes.
+            (
+                |o| o["places"][0]["start_line"] = json!(15),
+                |o| {
+                    o["places"][0]["start_line"] = json!(15);
+                    o["places"][0]["end_line"] = json!(17);
+                },
+                vec![problem("trimmed", "place", "places[0]", place,
+                    "its lines 15–47 span 2 changes in the diff (10–17 and 41–47), so the walkthrough shows 15–17".into())],
             ),
             (
                 |o| {
                     o["places"][0]["start_line"] = json!(30);
                     o["places"][0]["end_line"] = json!(31);
                 },
-                "overview.places[0], lines 30 to 31 of api/runs.go, is not inside one hunk of the diff",
+                |o| o["places"] = json!([]),
+                vec![left_out("place", "places[0]", place,
+                    "its lines 30–31 of api/runs.go are outside every change the diff shows in that file")],
             ),
             (
                 |o| o["places"][0]["path"] = json!("api/other.go"),
-                "overview.places[0] names api/other.go, which the diff does not change",
-            ),
-            (
-                |o| {
-                    o["layers"].as_array_mut().unwrap().pop();
-                },
-                "docs/café.md is in no layer",
-            ),
-            (
-                |o| {
-                    o["layers"][1]["ranges"].as_array_mut().unwrap().push(range(
-                        "api/cursor.go",
-                        1,
-                        3,
-                    ))
-                },
-                "api/cursor.go is in overview.layers[0] and overview.layers[1]",
+                |o| o["places"] = json!([]),
+                vec![left_out("place", "places[0]", place, "it names api/other.go, which the diff does not change")],
             ),
             (
                 |o| o["places"] = json!(vec![o["places"][0].clone(); 6]),
-                "overview.places has more than 5 items",
+                |o| o["places"] = json!(vec![o["places"][0].clone(); 5]),
+                vec![left_out("place", "places[5]", place, "5 places come before it, the most the walkthrough shows")],
             ),
             (
                 |o| o["places"][0]["title"] = json!("a".repeat(121)),
-                "overview.places[0].title is longer than 120 characters",
-            ),
-            (
-                |o| o["places"][0]["reason"] = json!("a".repeat(501)),
-                "overview.places[0].reason is longer than 500 characters",
+                |o| o["places"] = json!([]),
+                vec![left_out("place", "places[0]", Some(&"a".repeat(121)), "places[0].title is longer than 120 characters")],
             ),
             (
                 |o| o["places"][0]["risk"] = json!("a".repeat(501)),
-                "overview.places[0].risk is longer than 500 characters",
+                |o| o["places"] = json!([]),
+                vec![left_out("place", "places[0]", place, "places[0].risk is longer than 500 characters")],
             ),
             (
                 |o| {
                     o["places"][0].as_object_mut().unwrap().remove("check");
                 },
-                "overview.places[0] needs does, risk, and check, or a reason",
-            ),
-            (
-                |o| o["places"][0]["evidence"]["detail"] = json!("a".repeat(501)),
-                "overview.places[0].evidence.detail is longer than 500 characters",
-            ),
-            (
-                |o| o["flow"] = json!([o["flow"], o["flow"]]),
-                "overview.flow is not of type null or object",
+                |o| o["places"] = json!([]),
+                vec![left_out("place", "places[0]", place, "it needs does, risk, and check, or a reason")],
             ),
             (
                 |o| o["places"][0]["evidence"]["kind"] = json!("guessed"),
-                r#"overview.places[0].evidence.kind is "guessed", not one of ["ran","read","searched"]"#,
-            ),
-            (
-                |o| o["layers"][0]["read_hint"] = json!("deep"),
-                r#"overview.layers[0].read_hint is "deep", not one of ["read","skim","skip"]"#,
-            ),
-            (
-                |o| o["flow"]["calls"][0]["status"] = json!("moved"),
-                r#"overview.flow.calls[0].status is "moved", not one of ["same","added","removed","changed"]"#,
-            ),
-            (
-                |o| o["flow"]["calls"][0]["line"] = json!(0),
-                "overview.flow.calls[0].line is below 1",
+                |o| o["places"] = json!([]),
+                vec![left_out("place", "places[0]", place,
+                    r#"places[0].evidence.kind is "guessed", not one of ["ran","read","searched"]"#)],
             ),
             (
                 |o| o["places"][0]["start_line"] = json!("41"),
-                "overview.places[0].start_line is not of type integer",
+                |o| o["places"] = json!([]),
+                vec![left_out("place", "places[0]", place, "places[0].start_line is not of type integer")],
             ),
+            (
+                |o| o["flow"]["calls"][0]["status"] = json!("moved"),
+                |o| o["flow"] = Value::Null,
+                vec![left_out("call diagram", "flow", Some("Paging an export"),
+                    r#"flow.calls[0].status is "moved", not one of ["same","added","removed","changed"]"#)],
+            ),
+            (
+                |o| o["flow"] = json!([o["flow"], o["flow"]]),
+                |o| o["flow"] = Value::Null,
+                vec![left_out("call diagram", "flow", None, "flow is not of type null or object")],
+            ),
+            (
+                |o| o["checked"] = json!([3, "Ran TestPage at head and base."]),
+                |_| {},
+                vec![left_out("checked line", "checked[0]", None, "checked[0] is not of type string")],
+            ),
+            (
+                |o| {
+                    o["before_after"][0].as_object_mut().unwrap().remove("after");
+                },
+                |o| o["before_after"] = json!([]),
+                vec![left_out("before-and-after row", "before_after[0]", Some("API callers"), "before_after[0] lacks after")],
+            ),
+        ];
+        for (n, (change, keep, problems)) in cases.into_iter().enumerate() {
+            let (mut written, mut kept) = (overview(), overview());
+            change(&mut written);
+            keep(&mut kept);
+            assert_eq!(
+                check_overview(written, PATCH),
+                Ok((kept, problems)),
+                "case {n}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_a_broken_top_level_drops_the_whole_overview() {
+        type Change = fn(&mut Value);
+        let cases: Vec<(Change, &str)> = vec![
             (
                 |o| {
                     o.as_object_mut().unwrap().remove("not_checked");
                 },
                 "overview lacks not_checked",
             ),
+            (
+                |o| o["summary"] = json!(3),
+                "overview.summary is not of type string",
+            ),
+            (
+                |o| o["places"] = json!({}),
+                "overview.places is not of type array",
+            ),
+            (|o| o["extra"] = json!(1), "overview has unexpected extra"),
+            (|o| *o = json!([]), "overview is not of type object"),
         ];
         for (change, reason) in cases {
             let mut value = overview();
             change(&mut value);
-            assert_eq!(check_overview(&value, PATCH), Err(reason.to_string()));
+            assert_eq!(check_overview(value, PATCH), Err(reason.to_string()));
         }
     }
 
@@ -825,26 +1278,73 @@ mod tests {
     }
 
     #[test]
-    fn read_overview_keeps_a_fitting_overview_and_says_why_it_drops_any_other() {
+    fn read_overview_keeps_what_fits_and_says_why_it_drops_the_rest() {
         let run = tempfile::tempdir().unwrap();
-        assert_eq!(read_overview(run.path(), PATCH), (None, None));
-        fs::write(run.path().join("overview.json"), overview().to_string()).unwrap();
-        assert_eq!(read_overview(run.path(), PATCH), (Some(overview()), None));
-        fs::write(
-            run.path().join("overview.json"),
-            r#"{"summary": "Pages GET"#,
-        )
-        .unwrap();
-        let (held, why) = read_overview(run.path(), PATCH);
-        assert_eq!(held, Some(json!(r#"{"summary": "Pages GET"#)));
-        assert!(why.unwrap().starts_with("overview.json is not JSON: "));
-        fs::write(run.path().join("overview.json"), b"\xff\xfe{}").unwrap();
+        let file = run.path().join("overview.json");
+        assert_eq!(read_overview(run.path(), PATCH), Overview::Missing);
+        fs::write(&file, overview().to_string()).unwrap();
+        let kept = Overview::Kept {
+            overview: overview(),
+            problems: vec![],
+        };
+        assert_eq!(read_overview(run.path(), PATCH), kept);
+        fs::write(&file, r#"{"summary": "Pages GET"#).unwrap();
+        let Overview::Dropped { reason, written } = read_overview(run.path(), PATCH) else {
+            panic!("kept an overview that is not JSON")
+        };
+        assert!(
+            reason.starts_with("overview.json is not JSON: "),
+            "{reason}"
+        );
+        assert_eq!(written, json!(r#"{"summary": "Pages GET"#));
+        fs::write(&file, b"\xff\xfe{}").unwrap();
         assert_eq!(
             read_overview(run.path(), PATCH),
+            Overview::Dropped {
+                reason: "overview.json cannot be read: it is not UTF-8".into(),
+                written: Value::Null
+            }
+        );
+        // Without overview.json, an older review's overview.invalid.json is checked again: one whose
+        // only fault was a place across two hunks keeps the rest, and one that was not JSON stays
+        // dropped for the reason it gave.
+        fs::remove_file(&file).unwrap();
+        let mut across = overview();
+        across["places"][0]["start_line"] = json!(15);
+        let aside = run.path().join("overview.invalid.json");
+        fs::write(
+            &aside,
+            json!({"reason": "overview.places[0] ... is not inside one hunk of the diff", "overview": across})
+                .to_string(),
+        )
+        .unwrap();
+        let Overview::Kept {
+            overview: shown,
+            problems,
+        } = read_overview(run.path(), PATCH)
+        else {
+            panic!("dropped an overview with one bad place")
+        };
+        assert_eq!(
             (
-                None,
-                Some("overview.json cannot be read: it is not UTF-8".into())
-            )
+                &shown["places"][0]["start_line"],
+                &shown["places"][0]["end_line"]
+            ),
+            (&json!(15), &json!(17))
+        );
+        assert_eq!(problems.len(), 1);
+        fs::write(
+            &aside,
+            json!({"reason": "overview.json is not JSON: EOF", "overview": "{\"summary"})
+                .to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            read_overview(run.path(), PATCH),
+            Overview::Dropped {
+                reason: "overview.json is not JSON: EOF".into(),
+                written: json!("{\"summary")
+            }
         );
     }
 

@@ -497,6 +497,8 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       skipped_by_user: skipped.has(runId),
       removed_by_user: removed.has(runId),
       overview: null,
+      overview_problems: [],
+      overview_dropped: null,
       commits_since_review: null,
       co_change: [],
       connections: null,

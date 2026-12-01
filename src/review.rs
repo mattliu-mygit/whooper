@@ -16,7 +16,7 @@
 //! run itself has no GitHub login, and its agent denies the Slack writes, so it can post nothing. Its
 //! findings.json must fit schemas/findings.json, and a run that passes [review] timeout_minutes is
 //! stopped. Once the run ends: its overview is checked (overview.json, or overview.invalid.json with
-//! why), the review waits for the connections step, and the examples and mutation steps run. Whatever
+//! why when Whooper drops all of it), the review waits for the connections step, and the examples and mutation steps run. Whatever
 //! each step finds, and even if it fails, the review goes on as it would without its file.
 //! A review that ends with findings that fit marks its <state>/prs record done, or stale when the PR's
 //! head moved during the review, which also puts the PR on the recheck list.
@@ -293,9 +293,10 @@ fn python_iso(text: &str, _: jiff::Timestamp) -> String {
 }
 
 /// Moves an overview the run wrote inside findings.json, which the schema has no room for, to
-/// overview.json, unless the run wrote that file too, and then moves an overview.json that cannot be
-/// read, is not JSON, or breaks a rule of prompts/review.md's overview aside to overview.invalid.json,
-/// with why there and on the error output.
+/// overview.json, unless the run wrote that file too, and then moves an overview.json that Whooper
+/// drops whole, as one that cannot be read, is not JSON, or lacks a top-level field, aside to
+/// overview.invalid.json, with why there and on the error output (diff::check_overview). An overview
+/// Whooper keeps stays as the run wrote it; each read leaves out or trims its bad parts again.
 fn check_overview(run: &Path) -> Result<()> {
     let path = run.join("findings.json");
     if let Some(mut findings) = read_object(&path)
@@ -318,16 +319,25 @@ fn check_overview(run: &Path) -> Result<()> {
             ),
         }
     }
+    if !run.join("overview.json").exists() {
+        return Ok(());
+    }
     let patch = fsx::read_text(&run.join("diff.patch")).unwrap_or_default();
-    let (overview, dropped) = crate::diff::read_overview(run, &patch);
-    if let Some(reason) = dropped {
-        fsx::write_file(
-            &run.join("overview.invalid.json"),
-            &fsx::pretty(&json!({"reason": reason, "overview": overview})),
-            false,
-        )?;
-        fs::remove_file(run.join("overview.json"))?;
-        eprintln!("whooper-review: dropped the run's overview: {reason}");
+    match crate::diff::read_overview(run, &patch) {
+        crate::diff::Overview::Dropped { reason, written } => {
+            fsx::write_file(
+                &run.join("overview.invalid.json"),
+                &fsx::pretty(&json!({"reason": reason, "overview": written})),
+                false,
+            )?;
+            fs::remove_file(run.join("overview.json"))?;
+            eprintln!("whooper-review: dropped the run's overview: {reason}");
+        }
+        crate::diff::Overview::Kept { problems, .. } if !problems.is_empty() => eprintln!(
+            "whooper-review: kept the run's overview but left out or trimmed {}, which whooper show lists as overview_problems",
+            fsx::plural(problems.len(), "part", "parts")
+        ),
+        _ => {}
     }
     Ok(())
 }
@@ -1482,7 +1492,7 @@ mod tests {
     }
 
     #[test]
-    fn check_overview_keeps_a_fitting_overview_and_moves_any_other_aside() {
+    fn check_overview_keeps_an_overview_with_bad_parts_and_moves_a_broken_one_aside() {
         let run = tempfile::tempdir().unwrap();
         let run = run.path();
         let patch = "diff --git a/app.go b/app.go\n--- a/app.go\n+++ b/app.go\n@@ -1,1 +1,2 @@\n one\n+two\n";
@@ -1501,24 +1511,35 @@ mod tests {
             "layers": [{"id": "l1", "title": "t", "intent": "i", "read_hint": "read",
                         "ranges": [{"path": "app.go", "start_line": 1, "end_line": 2}]}],
             "flow": null, "checked": [], "not_checked": []});
-        fs::write(run.join("overview.json"), kept.to_string()).unwrap();
-        check_overview(run).unwrap();
-        assert_eq!(
-            fs::read_to_string(run.join("overview.json")).unwrap(),
-            kept.to_string()
-        );
-        assert!(!run.join("overview.invalid.json").exists());
-        // An overview.json that breaks a rule, is not JSON, or cannot be read moves to
-        // overview.invalid.json with why and what it held; findings.json stays as it was.
+        // An overview Whooper keeps stays as the run wrote it, a bad part and all, which each read
+        // leaves out or trims again (diff::read_overview).
+        let mut trimmed = kept.clone();
+        trimmed["layers"][0]["ranges"][0]["end_line"] = json!(3);
+        for overview in [&kept, &trimmed] {
+            fs::write(run.join("overview.json"), overview.to_string()).unwrap();
+            check_overview(run).unwrap();
+            assert_eq!(
+                fs::read_to_string(run.join("overview.json")).unwrap(),
+                overview.to_string()
+            );
+            assert!(!run.join("overview.invalid.json").exists());
+        }
+        // An overview.json Whooper drops whole, as one without a top-level field, or one that is not
+        // JSON or cannot be read, moves to overview.invalid.json with why and what it held;
+        // findings.json stays as it was.
         let mut broken = kept.clone();
-        broken["layers"][0]["ranges"][0]["end_line"] = json!(3);
+        broken.as_object_mut().unwrap().remove("layers");
         for (content, reason, held) in [
             (
                 broken.to_string().into_bytes(),
-                "overview.layers[0].ranges[0], lines 1 to 3 of app.go, is not inside one hunk of the diff".to_string(),
+                "overview lacks layers".to_string(),
                 broken.clone(),
             ),
-            (b"\xff\xfe{}".to_vec(), "overview.json cannot be read: it is not UTF-8".to_string(), Value::Null),
+            (
+                b"\xff\xfe{}".to_vec(),
+                "overview.json cannot be read: it is not UTF-8".to_string(),
+                Value::Null,
+            ),
         ] {
             fs::write(run.join("overview.json"), content).unwrap();
             check_overview(run).unwrap();
@@ -1527,7 +1548,10 @@ mod tests {
                 fsx::read_json(&run.join("overview.invalid.json")).unwrap(),
                 json!({"reason": reason, "overview": held})
             );
-            assert_eq!(fs::read_to_string(run.join("findings.json")).unwrap(), findings);
+            assert_eq!(
+                fs::read_to_string(run.join("findings.json")).unwrap(),
+                findings
+            );
         }
         fs::write(run.join("overview.json"), r#"{"summary": "Pages GET"#).unwrap();
         check_overview(run).unwrap();

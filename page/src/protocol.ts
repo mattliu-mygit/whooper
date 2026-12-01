@@ -384,6 +384,10 @@ export interface Shown {
   skipped_by_user: boolean;
   removed_by_user: boolean;
   overview: Overview | null;
+  /** Each part of overview.json Whooper left out or trimmed; left out by an older Whooper. */
+  overview_problems?: OverviewProblem[];
+  /** Why Whooper dropped the whole overview, when it did; left out by an older Whooper. */
+  overview_dropped?: string | null;
   commits_since_review: CommitSinceReview[] | null;
   co_change: CoChange[];
   connections: Connections | null;
@@ -540,8 +544,23 @@ export interface LineRange {
   end_line: number;
 }
 
-/** The overview a review wrote in overview.json (schemas/overview.json), which whooper-review checked
- * against diff.patch. */
+/** One part of overview.json that Whooper left out, trimmed, or split because it broke a rule, or a
+ * file it found no layer for. `reason` follows "Whooper <action> 1 <item>: ", as in "Whooper trimmed
+ * 1 place: its lines 82–98 span 2 changes in the diff (60–88 and 92–98), so the walkthrough shows
+ * 82–88". */
+export interface OverviewProblem {
+  action: string;
+  /** Such as place, layer, layer range, or file. */
+  item: string;
+  /** Where the run wrote it, such as places[3]. */
+  at: string;
+  /** The part's title, its layer's for a layer range, or a file's path. */
+  title: string | null;
+  reason: string;
+}
+
+/** The overview a review wrote in overview.json (schemas/overview.json), as Whooper keeps it: without
+ * the parts that broke a rule checked against diff.patch, which overview_problems lists. */
 export interface Overview {
   summary: string;
   verdict_reason: string;
@@ -676,9 +695,13 @@ export interface Review {
   drafts: Drafts;
   /** diff.patch: the PR's change, git diff <merge base> HEAD. */
   patch: string;
-  /** The overview is null when the review wrote none that passed its checks, and the commits since are
-   * null when Whooper cannot tell. */
+  /** The overview is null when the review wrote none or Whooper dropped all of it, and the commits
+   * since are null when Whooper cannot tell. */
   overview: Overview | null;
+  /** Each part of the overview Whooper left out or trimmed, which the walkthrough lists. */
+  overview_problems: OverviewProblem[];
+  /** Why Whooper dropped the whole overview, which the Diff says; null when it didn't. */
+  overview_dropped: string | null;
   commits_since_review: CommitSinceReview[] | null;
   /** At most 5, highest ratio first. */
   co_change: CoChange[];

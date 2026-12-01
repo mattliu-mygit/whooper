@@ -158,6 +158,10 @@ enum Command {
         #[arg(allow_hyphen_values = true, num_args = 0..)]
         args: Vec<String>,
     },
+    /// Checks a review's overview.json, given it or its run directory, against the diff.patch beside
+    /// it, as Whooper will once the review ends, and prints each part it would leave out or change;
+    /// fails when it finds any. Reads only.
+    CheckOverview { path: std::path::PathBuf },
     /// Deletes Whooper's caches, which only save time: cache clear.
     Cache { action: String },
     /// Lists the checkouts that reviews which no longer run left, with sizes, and the sizes of the
@@ -265,6 +269,7 @@ fn run(cli: Cli) -> Result<()> {
         }
         Command::Round { user } => return round::round(user),
         Command::Ask { args } => return ask::ask(&args),
+        Command::CheckOverview { path } => return diff::check_command(&path),
         Command::Review { item, as_of, .. } => {
             proc::catch_signals();
             return review::review(&item, as_of.as_deref());
@@ -425,6 +430,7 @@ fn usage(command: &str) -> Option<&'static str> {
         "settings" => "usage: whooper settings get | set <json>",
         "sync" => "usage: whooper sync",
         "cache" => "usage: whooper cache clear",
+        "check-overview" => "usage: whooper check-overview <overview.json or run directory>",
         "clean" => "usage: whooper clean [--yes]",
         "request" => {
             "usage: whooper request <PR links, owner/repo#123, #123, or a description> [--queue] [--pick <owner/repo#123>]..."

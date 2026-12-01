@@ -13,7 +13,7 @@ import type { Finding, Review } from "./protocol";
 import { draftFindings, type PageStore } from "./store";
 import { provideHidden } from "./review/find";
 import { draftText, drawnLines } from "./review/findText";
-import { verdictText } from "./text";
+import { TITLE, verdictText } from "./text";
 
 /** Lines of a file the Diff opens at, scrolled into view and highlighted, such as a place to look's. */
 export type DiffLines = { path: string; start: number; end: number };
@@ -98,6 +98,14 @@ export function ReviewScreen(props: { store: PageStore; top?: JSX.Element; openA
         }
       >
         {props.top}
+      </Show>
+      {/* A review whose overview Whooper dropped whole opens here, not on a walkthrough: say why. */}
+      <Show when={props.top ? null : review().overview_dropped}>
+        {(why) => (
+          <p class="w-hint" role="note">
+            {TITLE} dropped this review's overview, so it has no walkthrough: {why()}.
+          </p>
+        )}
       </Show>
       <div class="w-body" data-rail={fit.folded() ? "" : undefined}>
         <Show

@@ -982,8 +982,8 @@ fn show_prints_a_finished_review() {
             "outcome": "reviewed", "findings": findings_json("look_first", findings, ""),
             "safe_to_approve": false, "drafts": {"event": "COMMENT", "message": "", "findings": {"1": {"included": true}}},
             "diff": DIFF, "failure": null, "failure_log": null, "asks": [], "submitted": null, "cause": null, "head_sha": "h1",
-            "rebased": null, "skipped_by_user": false, "removed_by_user": false, "overview": null, "commits_since_review": null,
-            "co_change": [], "connections": null, "test_gaps": null, "examples": null, "places_patch": null,
+            "rebased": null, "skipped_by_user": false, "removed_by_user": false, "overview": null, "overview_problems": [],
+            "overview_dropped": null, "commits_since_review": null, "co_change": [], "connections": null, "test_gaps": null, "examples": null, "places_patch": null,
             "description": "", "pr_details": null})
     );
     let drafts: Value =
@@ -995,7 +995,7 @@ fn show_prints_a_finished_review() {
 fn show_prints_a_review_that_failed_stopped_early_or_still_runs() {
     let r = Reviews::new();
     let nothing = json!({"findings": null, "safe_to_approve": false, "drafts": null, "failure_log": null, "asks": [], "submitted": null, "rebased": null,
-        "overview": null, "commits_since_review": null, "co_change": [], "connections": null, "test_gaps": null,
+        "overview": null, "overview_problems": [], "overview_dropped": null, "commits_since_review": null, "co_change": [], "connections": null, "test_gaps": null,
         "examples": null, "places_patch": null, "description": "", "pr_details": null});
     let with = |extra: Value| {
         let mut v = nothing.clone();
@@ -1109,22 +1109,73 @@ fn show_gives_the_overview_connections_test_gaps_examples_and_places_patch_once_
     // A connections.json that is not JSON shows none.
     r.write(&run, "connections.json", r#"{"nodes": ["#, 19);
     assert!(r.shown(&run)["connections"].is_null());
-    // An overview.json that breaks a rule, as an interrupted review can leave, is no overview; one that
-    // keeps every rule still comes, though the review failed.
+    // An overview.json with a bad part, as an interrupted review can leave, comes without that part,
+    // with what Whooper left out or trimmed and why; one without a top-level field or that is not JSON
+    // is no overview, with why; one that keeps every rule still comes, though the review failed.
     let interrupted = r.stopped(2 * HOUR, 13, "unknown");
+    let mut bad_place = kept.clone();
+    bad_place["places"] = json!([{"id": "p1", "title": "The old name", "does": "d", "risk": "r", "check": "c",
+        "evidence": {"kind": "read", "detail": "Read the README."}, "path": "README.md", "start_line": 7, "end_line": 9}]);
     let mut no_layers = kept.clone();
-    no_layers["layers"] = json!([]);
-    for (content, shown) in [
-        (no_layers.to_string(), Value::Null),
-        (r#"{"summary": "Renames"#.to_string(), Value::Null),
-        (kept.to_string(), kept.clone()),
+    no_layers.as_object_mut().unwrap().remove("layers");
+    for (content, shown, problems, dropped) in [
+        (
+            bad_place.to_string(),
+            kept.clone(),
+            json!([{"action": "left out", "item": "place", "at": "places[0]", "title": "The old name",
+                    "reason": "its lines 7–9 of README.md are outside every change the diff shows in that file"}]),
+            Value::Null,
+        ),
+        (
+            no_layers.to_string(),
+            Value::Null,
+            json!([]),
+            json!("overview lacks layers"),
+        ),
+        (kept.to_string(), kept.clone(), json!([]), Value::Null),
     ] {
         r.write(&interrupted, "overview.json", &content, 1);
         assert_eq!(
-            keys(&r.shown(&interrupted), &["outcome", "overview"]),
-            json!({"outcome": "failed", "overview": shown})
+            keys(
+                &r.shown(&interrupted),
+                &[
+                    "outcome",
+                    "overview",
+                    "overview_problems",
+                    "overview_dropped"
+                ]
+            ),
+            json!({"outcome": "failed", "overview": shown, "overview_problems": problems, "overview_dropped": dropped})
         );
     }
+    r.write(&interrupted, "overview.json", r#"{"summary": "Renames"#, 1);
+    assert!(
+        r.shown(&interrupted)["overview_dropped"]
+            .as_str()
+            .unwrap()
+            .starts_with("overview.json is not JSON: ")
+    );
+    // A review from before Whooper kept the rest of an overview moved one with a bad place aside
+    // whole; Whooper checks it again by today's rules and shows the rest.
+    let older = r.stopped(3 * HOUR, 15, "unknown");
+    r.write(
+        &older,
+        "overview.invalid.json",
+        &json!({"reason": "overview.places[0], lines 7 to 9 of README.md, is not inside one hunk of the diff",
+                "overview": bad_place}).to_string(),
+        1,
+    );
+    assert_eq!(
+        keys(&r.shown(&older), &["overview", "overview_dropped"]),
+        json!({"overview": kept, "overview_dropped": null})
+    );
+    assert_eq!(
+        r.shown(&older)["overview_problems"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
     // While the review runs, the run may still change each file.
     let running = r.run(5 * MIN, 14);
     r.fetched(&running);
@@ -1170,8 +1221,8 @@ fn status_gives_the_verdict_reason_the_review_page_shows() {
                     "ranges": [{"path": "README.md", "start_line": 3, "end_line": 3}]}]});
     r.write(&run, "overview.json", &kept.to_string(), 21);
     assert_eq!(reason(), json!("Only a word changes."));
-    // An overview Whooper drops, as one with no layers, gives the approval reason again.
-    kept["layers"] = json!([]);
+    // An overview Whooper drops, as one without layers, gives the approval reason again.
+    kept.as_object_mut().unwrap().remove("layers");
     r.write(&run, "overview.json", &kept.to_string(), 22);
     assert_eq!(reason(), json!("Ran the orders tests."));
     // A review that runs has none yet.

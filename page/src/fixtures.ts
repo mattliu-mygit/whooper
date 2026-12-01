@@ -23,7 +23,7 @@ export interface RunRecord {
   asks: Shown["asks"];
   /** What whooper-show adds for a review that wrote an overview, and its other views; each part left out
    * prints as missing (null, or [] for co_change). */
-  extras?: Partial<Pick<Shown, "overview" | "commits_since_review" | "co_change" | "connections" | "test_gaps" | "examples" | "places_patch" | "description" | "pr_details">>;
+  extras?: Partial<Pick<Shown, "overview" | "overview_problems" | "overview_dropped" | "commits_since_review" | "co_change" | "connections" | "test_gaps" | "examples" | "places_patch" | "description" | "pr_details">>;
 }
 
 const PATCH_101 = `diff --git a/internal/cacheconfig/config.go b/internal/cacheconfig/config.go
