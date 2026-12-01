@@ -2206,3 +2206,93 @@ fn a_resumed_session_is_told_the_text_of_each_draft_the_user_changed_since_its_l
     );
     assert!(section.len() < 6000, "{}", section.len());
 }
+
+/// A codex that records each call's arguments as args.<call> and its working directory as
+/// cwd.<call>, prints the thread.started event of the session it resumes, or of a new one,
+/// codex-<call>, and a step, and writes the file answer where -o says; codex delete --force records
+/// what it deletes.
+fn session_codex(a: &Ask) {
+    a.w.fake(
+        "codex",
+        r#"fakes="${0%/*}"
+if [ "$1" = delete ]; then echo "$@" >> "$fakes/deleted"; exit 0; fi
+n=$(($(cat "$fakes/calls" 2>/dev/null || echo 0) + 1))
+echo "$n" > "$fakes/calls"
+printf '%s\n' "$@" > "$fakes/args.$n"
+pwd > "$fakes/cwd.$n"
+session= prev= out= rest=
+for arg in "$@"; do
+  if [ "$prev" = -o ]; then out="$arg"; fi
+  if [ "$rest" = 1 ] && [ "$2" = resume ] && [ -z "$session" ]; then session="$arg"; fi
+  if [ "$arg" = -- ]; then rest=1; fi
+  prev="$arg"
+done
+printf '{"type":"thread.started","thread_id":"%s"}\n' "${session:-codex-$n}"
+echo '{"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"/bin/zsh -lc '"'"'cat diff.patch'"'"'"}}'
+cp "$fakes/answer" "$out""#,
+    );
+}
+
+/// The session a codex call resumed: the argument after `--` of codex exec resume.
+fn codex_resumed(args: &[String]) -> Option<String> {
+    (args[1] == "resume").then(|| args[args.iter().position(|a| a == "--").unwrap() + 1].clone())
+}
+
+#[test]
+fn the_codex_ask_run_runs_with_full_access_and_its_conversation_resumes_one_session() {
+    let a = Ask::new();
+    let folder = a.on_a_clone().join("ask-0");
+    a.w.set_config("[jobs]\n", "[jobs]\nask = \"codex\"\n");
+    session_codex(&a);
+    let deleted = || fs::read_to_string(a.w.fakes.join("deleted")).unwrap_or_default();
+
+    let out = a.ask(&[RUN_ID, QUESTION]);
+    assert_eq!(
+        text(&out),
+        (
+            Some(0),
+            "They hide a change from the reader.\n".into(),
+            String::new()
+        )
+    );
+    let args = a.recorded("args.1");
+    assert_eq!(&args[..2], ["exec", "--json"]);
+    assert!(args.contains(&"--dangerously-bypass-approvals-and-sandbox".to_string()));
+    assert!(!args.contains(&"--sandbox".to_string()));
+    assert!(!args.contains(&"--ephemeral".to_string()));
+    assert_eq!(codex_resumed(&args), None);
+    // It starts in the conversation's checkout of the head, with the folders it may use added.
+    assert_eq!(
+        fs::canonicalize(&a.recorded("cwd.1")[0]).unwrap(),
+        fs::canonicalize(folder.join("head")).unwrap()
+    );
+    assert!(
+        args.windows(2)
+            .any(|p| p[0] == "--add-dir" && p[1] == a.run.to_str().unwrap())
+    );
+    let prompt_at = args.iter().position(|a| a == "--").unwrap() + 1;
+    assert!(a.prompt(1).starts_with(&args[prompt_at]));
+    assert_eq!(read_json(&a.run.join("asks/1.json"))["agent"], "codex");
+    assert_eq!(
+        read_json(&folder.join("ask.json"))["session"]["id"],
+        "codex-1"
+    );
+
+    // A follow-up resumes the session with only its question, and the session stays.
+    assert_eq!(
+        text(&a.ask(&[RUN_ID, "And then?", "--thread", "1"])).0,
+        Some(0)
+    );
+    let args = a.recorded("args.2");
+    assert_eq!(&args[..3], ["exec", "resume", "--json"]);
+    assert_eq!(codex_resumed(&args), Some("codex-1".into()));
+    assert!(!args.contains(&"--add-dir".to_string()));
+    assert!(a.prompt(2).starts_with("## A follow-up\n"));
+    assert_eq!(deleted(), "");
+
+    // Once the conversation ends, its session goes.
+    a.age(&folder);
+    assert_eq!(text(&a.ask(&[RUN_ID, "Another?"])).0, Some(0));
+    assert_eq!(deleted(), "delete --force codex-1\n");
+    assert_eq!(codex_resumed(&a.recorded("args.3")), None);
+}

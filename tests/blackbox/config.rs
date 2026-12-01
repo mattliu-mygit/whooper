@@ -78,7 +78,11 @@ fn the_example_config_loads_with_every_value_whooper_reads() {
     let mut get = w.command(&["settings", "get"]);
     get.env("WHOOPER_CONFIG", &example);
     let got: Value = serde_json::from_slice(&get.output().unwrap().stdout).unwrap();
-    assert_eq!(got["jobs"], json!({"review": "devin", "poll": "devin"}));
+    assert_eq!(got["ai"]["use"], "Devin");
+    assert_eq!(
+        got["runs_on"],
+        json!({"review": "devin", "ask": "devin", "poll": "devin", "rewrite_places": "devin"})
+    );
     assert_eq!(got["ask"]["timeout_minutes"], 30);
     assert_eq!(got["schedule"]["notify"], "notify.sh");
     assert!(config.exists());
@@ -93,16 +97,20 @@ fn settings_get_fills_in_whoopers_defaults() {
         json!({
             "schedule": {"interval_minutes": 15, "start": "10:00", "end": "18:00", "days": ["mon", "tue", "wed", "thu", "fri"]},
             "poll": {"timeout_minutes": 10},
-            "jobs": {"review": "claude", "poll": "claude"},
+            "ai": {"use": "Claude Code", "advanced": {"review": "Claude Code", "ask": SAME, "poll": "Claude Code", "rewrite_places": SAME}},
             "agents": {"claude": {"review_model": "review-model", "poll_model": "poll-model", "budget_usd": 15},
                        "devin": {"review_model": "devin-review-model", "poll_model": "devin-poll-model"}},
             "review": {"timeout_minutes": 45, "parallel": 3, "skills": ["review-skill", "language-skill"]},
             "ask": {"timeout_minutes": 30},
             "sync": {"interval_minutes": 15, "skip_closed": true},
             "github": {"team_requests": false, "teams": []},
+            "runs_on": {"review": "claude", "ask": "claude", "poll": "claude", "rewrite_places": "claude"},
         })
     );
 }
+
+/// What the settings form shows for a job that runs on the AI above.
+const SAME: &str = "Same as above";
 
 #[test]
 fn team_requests_take_a_switch_and_a_list_of_org_slash_team() {
@@ -152,42 +160,101 @@ fn team_requests_take_a_switch_and_a_list_of_org_slash_team() {
 }
 
 #[test]
-fn a_config_without_each_of_the_two_jobs_fails_naming_the_missing_one() {
+fn a_config_without_ai_or_jobs_runs_every_job_on_claude_code() {
     let w = Whooper::new();
-    for (missing, text) in [
-        ("review", CONFIG.replacen("review = \"claude\"\n", "", 1)),
-        ("poll", CONFIG.replacen("poll = \"claude\"\n", "", 1)),
-        (
-            "review or poll",
-            CONFIG.replacen("[jobs]\nreview = \"claude\"\npoll = \"claude\"\n", "", 1),
-        ),
-    ] {
-        use_config(&w, &text);
-        assert_eq!(
-            refused(&w, &["status"]),
-            format!(
-                "whooper: [jobs] names no agent for {missing}; each of review and poll names the agent it runs on{}",
-                see(&w)
-            )
-        );
-    }
+    use_config(
+        &w,
+        &CONFIG.replacen("[jobs]\nreview = \"claude\"\npoll = \"claude\"\n", "", 1),
+    );
+    w.ok(&["status"]);
+    let got = settings(&w);
+    assert_eq!(
+        got["ai"],
+        json!({"use": "Claude Code", "advanced": {"review": SAME, "ask": SAME, "poll": SAME, "rewrite_places": SAME}})
+    );
+    assert_eq!(
+        got["runs_on"],
+        json!({"review": "claude", "ask": "claude", "poll": "claude", "rewrite_places": "claude"})
+    );
 }
 
 #[test]
-fn jobs_ask_is_optional_and_takes_only_an_agent_whooper_can_run() {
+fn a_jobs_ai_is_optional_and_takes_only_an_ai_whooper_can_run() {
     let w = Whooper::new();
-    // Left out, settings get leaves it out too: the agent that did each review answers its asks.
-    w.ok(&["settings", "set", r#"{"jobs": {"ask": "devin"}}"#]);
-    assert_eq!(
-        settings(&w)["jobs"],
-        json!({"review": "claude", "poll": "claude", "ask": "devin"})
+    w.ok(&[
+        "settings",
+        "set",
+        r#"{"ai": {"advanced": {"ask": "Devin"}}}"#,
+    ]);
+    assert!(
+        config_text(&w)
+            .contains("[jobs]\nreview = \"claude\"\npoll = \"claude\"\nask = \"devin\"\n")
     );
+    assert_eq!(settings(&w)["ai"]["advanced"]["ask"], "Devin");
+    assert_eq!(settings(&w)["runs_on"]["ask"], "devin");
     w.set_config("ask = \"devin\"", "ask = \"gpt\"");
     assert_eq!(
         refused(&w, &["status"]),
-        "whooper: [jobs] ask names 'gpt', which has no agents/gpt/ask"
+        format!(
+            "whooper: [jobs] ask names 'gpt', which Whooper cannot run; it takes claude, devin, or codex{}",
+            see(&w)
+        )
     );
-    assert!(refused(&w, &["settings", "set", r#"{"jobs": {"ask": "gpt"}}"#]).contains("\"gpt\""));
+    w.set_config("ask = \"gpt\"", "ask = \"devin\"");
+    assert!(
+        refused(
+            &w,
+            &["settings", "set", r#"{"ai": {"advanced": {"ask": "gpt"}}}"#]
+        )
+        .contains("\"gpt\"")
+    );
+    // Same as above takes the job's line out, so the job runs on the AI above.
+    w.ok(&[
+        "settings",
+        "set",
+        r#"{"ai": {"advanced": {"ask": "Same as above"}}}"#,
+    ]);
+    assert!(!config_text(&w).contains("ask = "));
+    assert_eq!(settings(&w)["ai"]["advanced"]["ask"], SAME);
+}
+
+#[test]
+fn choosing_the_ai_in_a_config_from_before_ai_keeps_each_job_on_the_ai_the_form_showed() {
+    // The user's config before ai: reviews and polls on Devin, asks on Claude, and so rewrites of
+    // places on Claude too, which the form shows.
+    let w = Whooper::new();
+    let before = CONFIG.replacen(
+        "[jobs]\nreview = \"claude\"\npoll = \"claude\"\n",
+        "[jobs]\nreview = \"devin\"\npoll = \"devin\"\nask = \"claude\"\n",
+        1,
+    );
+    use_config(&w, &before);
+    assert_eq!(
+        settings(&w)["ai"],
+        json!({"use": "Devin", "advanced": {"review": "Devin", "ask": "Claude Code", "poll": "Devin", "rewrite_places": "Claude Code"}})
+    );
+    w.ok(&["settings", "set", r#"{"ai": {"use": "Codex CLI"}}"#]);
+    let text = config_text(&w);
+    assert!(text.starts_with("ai = \"codex\"\n"), "{text}");
+    assert!(text.contains("[jobs]\nreview = \"devin\"\npoll = \"devin\"\nask = \"claude\"\nrewrite_places = \"claude\"\n"), "{text}");
+    assert_eq!(
+        settings(&w)["runs_on"],
+        json!({"review": "devin", "ask": "claude", "poll": "devin", "rewrite_places": "claude"})
+    );
+    // Same as above for reviews and polls moves them to the AI above.
+    w.ok(&[
+        "settings",
+        "set",
+        r#"{"ai": {"advanced": {"review": "Same as above", "poll": "Same as above"}}}"#,
+    ]);
+    assert_eq!(
+        settings(&w)["ai"],
+        json!({"use": "Codex CLI", "advanced": {"review": SAME, "ask": "Claude Code", "poll": SAME, "rewrite_places": "Claude Code"}})
+    );
+    assert_eq!(
+        settings(&w)["runs_on"],
+        json!({"review": "codex", "ask": "claude", "poll": "codex", "rewrite_places": "claude"})
+    );
 }
 
 #[test]
@@ -199,10 +266,7 @@ fn a_config_that_still_names_the_removed_summary_job_loads() {
         "poll = \"claude\"\nsummary = \"claude\"\n",
     );
     w.ok(&["status"]);
-    assert_eq!(
-        settings(&w)["jobs"],
-        json!({"review": "claude", "poll": "claude"})
-    );
+    assert_eq!(settings(&w)["runs_on"]["poll"], "claude");
 }
 
 #[test]
@@ -275,38 +339,6 @@ fn the_limits_a_config_sets_are_the_ones_settings_reads() {
     );
     assert_eq!(settings(&w)["poll"]["timeout_minutes"], 7);
     assert_eq!(settings(&w)["ask"]["timeout_minutes"], 2.5);
-}
-
-#[test]
-fn set_refuses_a_save_that_leaves_a_job_without_an_agent() {
-    let w = Whooper::new();
-    let broken = example().replacen("poll = \"devin\"\n", "", 1);
-    use_config(&w, &broken);
-    assert_eq!(
-        refused(
-            &w,
-            &[
-                "settings",
-                "set",
-                r#"{"schedule": {"interval_minutes": 30}}"#
-            ]
-        ),
-        format!(
-            "whooper: [jobs] names no agent for poll; each of review and poll names the agent it runs on{}",
-            see(&w)
-        )
-    );
-    assert_eq!(config_text(&w), broken);
-    // A save that gives the job an agent goes through.
-    w.ok(&[
-        "settings",
-        "set",
-        r#"{"schedule": {"interval_minutes": 30}, "jobs": {"poll": "claude"}}"#,
-    ]);
-    assert_eq!(
-        settings(&w)["jobs"],
-        json!({"review": "devin", "poll": "claude"})
-    );
 }
 
 #[test]
@@ -615,7 +647,8 @@ fn bad_values_are_rejected_and_leave_the_file_unchanged() {
             "unexpected slack",
         ),
         (r#"{"schedule": {"days": ["mon", "tues"]}}"#, "\"tues\""),
-        (r#"{"jobs": {"review": "nobody"}}"#, "\"nobody\""),
+        (r#"{"ai": {"use": "nobody"}}"#, "\"nobody\""),
+        (r#"{"jobs": {"review": "claude"}}"#, "unexpected jobs"),
         (
             r#"{"schedule": {"start": "18:00", "end": "10:00"}}"#,
             "an end after its start",
@@ -640,8 +673,8 @@ fn bad_values_are_rejected_and_leave_the_file_unchanged() {
 fn set_runs_the_jobs_check_on_the_config_as_it_would_be_saved() {
     let w = Whooper::new();
     let broken = example().replacen(
-        "[jobs]\nreview = \"devin\"",
-        "[jobs]\nreview = \"nobody\"",
+        "ai = \"devin\"",
+        "ai = \"devin\"\n\n[jobs]\nreview = \"nobody\"",
         1,
     );
     use_config(&w, &broken);
@@ -654,17 +687,17 @@ fn set_runs_the_jobs_check_on_the_config_as_it_would_be_saved() {
                 r#"{"schedule": {"interval_minutes": 30}}"#
             ]
         )
-        .contains("agents/nobody/review")
+        .contains("[jobs] review names 'nobody', which Whooper cannot run")
     );
     assert_eq!(config_text(&w), broken);
-    w.ok(&["settings", "set", r#"{"jobs": {"review": "claude"}}"#]);
+    w.ok(&[
+        "settings",
+        "set",
+        r#"{"ai": {"advanced": {"review": "Claude Code"}}}"#,
+    ]);
     assert_eq!(
         config_text(&w),
-        example().replacen(
-            "[jobs]\nreview = \"devin\"",
-            "[jobs]\nreview = \"claude\"",
-            1
-        )
+        broken.replacen("review = \"nobody\"", "review = \"claude\"", 1)
     );
 }
 

@@ -382,7 +382,7 @@ export interface Rebased {
 export interface Shown {
   run_id: string;
   /** run.json, or null when whooper-review stopped before it wrote the file. */
-  run: { repo: string; pr: number; head_sha?: string } | null;
+  run: { repo: string; pr: number; head_sha?: string; agent?: string } | null;
   title: string | null;
   author: string | null;
   outcome: "running" | "waiting" | "reviewed" | "failed";
@@ -551,6 +551,8 @@ export interface Ask {
   error?: string | null;
   /** When it started, in UTC; a retry starts it again. */
   started_at?: string;
+  /** The AI that answers it, such as codex; left out by an older Whooper. */
+  agent?: string;
 }
 
 export type AskStatus = "asking" | "answered" | "failed" | "interrupted" | "stopped";
@@ -870,6 +872,8 @@ export interface Review {
   places_patch: string | null;
   /** The rewrite of the places in plain words, while it runs and after; null when never asked for. */
   places_rewrite: PlacesRewrite | null;
+  /** The AI that ran the review, run.json's agent, such as codex; null or left out when it has none. */
+  agent?: string | null;
 }
 
 /** places-rewrite.json, as whooper show reads it: whooper rewrite-places's rewrite of a review's

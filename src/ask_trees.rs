@@ -3,7 +3,7 @@
 //! and folder. whooper ask checks out the review's head and merge base before its agent starts, and
 //! whooper ask-read pr checks out the head of any PR the agent names; the agent reads them with Read,
 //! Grep, and Glob, as Claude's asks and reviews are given the whole ask-trees folder with --add-dir
-//! (src/agent.rs). A review's agent checks out the other PRs of its stack with ask-read pr too.
+//! (src/agent/). A review's agent checks out the other PRs of its stack with ask-read pr too.
 //! A checkout holds files only, no .git: git reads go through whooper ask-read git.
 //!
 //! An ask reuses a commit's checkout, which sets its folder's modification time, the time it was last

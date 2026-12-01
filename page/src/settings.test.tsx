@@ -34,7 +34,8 @@ describe("the Settings tab", () => {
     expect(field("Start")).toHaveValue("10:00");
     expect(field("Mon")).toBeChecked();
     expect(field("Sat")).not.toBeChecked();
-    expect(field("Review agent")).toHaveValue("claude");
+    expect(field("AI")).toHaveValue("Claude Code");
+    expect(field("Reviews", "Advanced")).toHaveValue("Same as above");
     expect(field("Review model", "Devin")).toHaveValue("claude-opus-4-high");
     expect(field("Review skills")).toHaveValue("code-review");
     expect(field("Reviews at once")).toHaveValue(3);
@@ -101,35 +102,39 @@ describe("the Settings tab", () => {
   it("saves only the changed settings with save-settings, reads them again, and says when they apply", async () => {
     const host = await openSettings();
     fireEvent.input(field("Poll every"), "30");
-    fireEvent.change(field("Review agent"), { target: { value: "devin" } });
+    fireEvent.change(field("AI"), { target: { value: "Codex CLI" } });
+    fireEvent.change(field("Ask", "Advanced"), { target: { value: "Claude Code" } });
     fireEvent.input(field("Review skills"), "code-review\nsecurity\n");
     fireEvent.click(save());
     const note = await screen.findByText(/^Saved\./);
     expect(host.calls("save-settings")).toEqual([
-      [JSON.stringify({ schedule: { interval_minutes: 30 }, jobs: { review: "devin" }, review: { skills: ["code-review", "security"] } })],
+      [JSON.stringify({ ai: { use: "Codex CLI", advanced: { ask: "Claude Code" } }, schedule: { interval_minutes: 30 }, review: { skills: ["code-review", "security"] } })],
     ]);
-    expect(note.textContent).toMatch(/^Saved\. The round already set for .+ still starts then; the new schedule times the rounds after it\. Each poll and review that starts from now on uses the new settings; one already running keeps the old ones\.$/);
+    expect(note.textContent).toMatch(
+      /^Saved\. The round already set for .+ still starts then; the new schedule times the rounds after it\. Each poll and review that starts from now on uses the new settings; one already running keeps the old ones\. Each review, question, poll, and rewrite that starts from now on runs on the AI you chose; one already running keeps its AI\.$/,
+    );
     expect(host.calls("get-settings")).toEqual([[], []]);
     expect(field("Poll every")).toHaveValue(30);
-    expect(field("Review agent")).toHaveValue("devin");
+    expect(field("AI")).toHaveValue("Codex CLI");
+    expect(field("Ask", "Advanced")).toHaveValue("Claude Code");
     expect(save()).toBeDisabled();
   });
 
   it("keeps each choice shown as edits redraw its options, and drops Not set once a choice is made", async () => {
     const settings = fixtures.settings();
-    settings.jobs = { review: "devin" };
+    settings.ai = { use: "Devin", advanced: { review: "Codex CLI" } };
     await openSettings(settings);
-    const options = (name: string) => [...field(name).querySelectorAll("option")].map((option) => option.textContent);
-    expect(field("Review agent")).toHaveValue("devin");
-    expect(field("Poll agent")).toHaveValue("");
-    expect(options("Poll agent")).toEqual(["Not set", "Claude", "Devin"]);
+    const options = (name: string) => [...field(name, "Advanced").querySelectorAll("option")].map((option) => option.textContent);
+    expect(field("Reviews", "Advanced")).toHaveValue("Codex CLI");
+    expect(field("Slack poll", "Advanced")).toHaveValue("");
+    expect(options("Slack poll")).toEqual(["Not set", "Same as above", "Claude Code", "Devin", "Codex CLI"]);
     fireEvent.input(field("Poll every"), "30");
-    expect(field("Review agent")).toHaveValue("devin");
-    expect(field("Poll agent")).toHaveValue("");
-    fireEvent.change(field("Poll agent"), { target: { value: "devin" } });
-    expect(options("Poll agent")).toEqual(["Claude", "Devin"]);
-    expect(field("Poll agent")).toHaveValue("devin");
-    expect(field("Review agent")).toHaveValue("devin");
+    expect(field("Reviews", "Advanced")).toHaveValue("Codex CLI");
+    expect(field("Slack poll", "Advanced")).toHaveValue("");
+    fireEvent.change(field("Slack poll", "Advanced"), { target: { value: "Devin" } });
+    expect(options("Slack poll")).toEqual(["Same as above", "Claude Code", "Devin", "Codex CLI"]);
+    expect(field("Slack poll", "Advanced")).toHaveValue("Devin");
+    expect(field("Reviews", "Advanced")).toHaveValue("Codex CLI");
   });
 
   it("takes 1 to 8 reviews at once, and saves only that change", async () => {

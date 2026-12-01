@@ -277,7 +277,7 @@ fn the_manifest_names_only_bin_whooper_and_files_in_the_checkout() {
         .iter()
         .map(|p| p["command"].as_str().unwrap())
         .collect();
-    assert_eq!(commands, ["gh", "slackdump", "claude", "devin"]);
+    assert_eq!(commands, ["gh", "slackdump", "claude", "devin", "codex"]);
 }
 
 #[test]
@@ -345,12 +345,18 @@ fn each_agents_cli_is_needed_only_when_a_job_runs_on_it_and_the_page_speaks_the_
         .collect();
     assert_eq!(
         conditional,
-        ["claude", "devin"]
-            .map(|a| json!([a, {"setting": "jobs", "value": a}]))
+        ["claude", "devin", "codex"]
+            .map(|a| json!([a, {"setting": "runs_on", "value": a}]))
             .to_vec()
     );
-    let settings = read_json(&root.join("schemas/settings.json"));
-    assert!(settings["properties"].get("jobs").is_some());
+    // settings get prints runs_on, the CLI each job runs on, which the manifest's only_when reads.
+    let w = Whooper::new();
+    w.set_config("poll = \"claude\"", "poll = \"codex\"");
+    let settings: Value = serde_json::from_str(&w.ok(&["settings", "get"])).unwrap();
+    assert_eq!(
+        settings["runs_on"],
+        json!({"review": "claude", "ask": "claude", "poll": "codex", "rewrite_places": "claude"})
+    );
     assert!(root.join("page/index.html").exists());
     let protocol = fs::read_to_string(root.join("page/src/protocol.ts")).unwrap();
     assert!(protocol.contains(&format!(

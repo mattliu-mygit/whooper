@@ -22,6 +22,15 @@ export function verdictText(verdict: Verdict): string {
   return verdict === "approve_once_ci_passes" ? "approve once CI passes" : "look first";
 }
 
+/** The AI CLIs by the names whooper records them by, as the settings name them. */
+const AI_NAMES: Record<string, string> = { claude: "Claude Code", devin: "Devin", codex: "Codex CLI" };
+
+/** "AI: Codex CLI", the small label that says which AI ran a review or answers an ask; null for a
+ * record from before Whooper saved its AI. */
+export function aiLabel(name: string | null | undefined): string | null {
+  return name ? `AI: ${AI_NAMES[name] ?? name}` : null;
+}
+
 /** A commit as the review header shows it: its first 7 characters. */
 export function shortSha(sha: string | null): string | null {
   return sha ? sha.slice(0, 7) : null;

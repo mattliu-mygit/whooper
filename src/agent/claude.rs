@@ -1,0 +1,376 @@
+//! Claude Code (`claude -p`): each job's arguments, its stream-json transcript, and its sessions.
+//!
+//! Every run prints stream-json to <prefix>.transcript.jsonl, or the run directory's transcript.jsonl
+//! for a review. A review and a poll return their JSON as the result's structured output, which
+//! --json-schema checks; an ask, a Read run, and a resolution return their answer as the result's text.
+
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+use serde_json::Value;
+
+use super::{
+    ASK_TOOLS, Event, GH_ASK_READS, GH_READS, Job, Start, answered, file, home, stream, tools_path,
+    with_suffix,
+};
+use crate::fsx::{self, Result};
+use crate::proc::Ended;
+
+/// The Slack tools of Claude's Slack connector that write, which every run is denied.
+const SLACK_WRITES: &str = "mcp__claude_ai_Slack__slack_add_reaction mcp__claude_ai_Slack__slack_create_canvas mcp__claude_ai_Slack__slack_update_canvas mcp__claude_ai_Slack__slack_schedule_message mcp__claude_ai_Slack__slack_send_message_draft";
+
+pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
+    let whooper = s.whooper;
+    let model = |key: &str| whooper.agent_required("claude", key);
+    let mut command = Command::new("claude");
+    match *job {
+        Job::Review {
+            prompt,
+            run,
+            base,
+            work: review_work,
+        } => {
+            s.path = Some(tools_path(review_work, s.env, &["ask-read"])?);
+            let trees = crate::ask_trees::dir();
+            fs::create_dir_all(&trees)?;
+            command
+                .env("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1")
+                .arg("-p")
+                .arg(fs::read_to_string(prompt)?)
+                .args(["--model", &model("review_model")?])
+                .args(["--permission-mode", "auto", "--permission-prompts", "none"]);
+            // With no [agents.claude] budget_usd, the run has no spending limit.
+            if let Some(budget) = whooper.agent_setting("claude", "budget_usd") {
+                command.args(["--max-budget-usd", &budget]);
+            }
+            // The run starts in the head's worktree, and may write there, in the run directory, and in
+            // the merge base's worktree, outside the run directory (src/checkouts.rs). It reads other
+            // PRs of the stack as an ask does: whooper ask-read, allowed by name, and the read-only
+            // checkouts ask-read pr makes (src/ask_trees.rs).
+            command
+                .arg("--add-dir")
+                .arg(run)
+                .arg("--add-dir")
+                .arg(base)
+                .arg("--add-dir")
+                .arg(&trees)
+                .args([
+                    "--allowedTools",
+                    "Bash(ask-read *)",
+                    &format!("Bash({} ask-read *)", fsx::me()?.display()),
+                ])
+                .args(["--disallowedTools", SLACK_WRITES])
+                .arg("--json-schema")
+                .arg(fs::read_to_string(s.schemas.join("findings.json"))?)
+                .args([
+                    "--no-session-persistence",
+                    "--output-format",
+                    "stream-json",
+                    "--verbose",
+                ])
+                .stdout(file(&run.join("transcript.jsonl"))?)
+                .stderr(file(&run.join("stderr.log"))?);
+        }
+        Job::Poll { prompt, prefix, .. } => {
+            command
+                .env("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1")
+                .env("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1")
+                .arg("-p")
+                .arg(fs::read_to_string(prompt)?)
+                .args(["--model", &model("poll_model")?])
+                .args([
+                    "--setting-sources",
+                    "user",
+                    "--strict-mcp-config",
+                    "--tools",
+                    "",
+                    "--disable-slash-commands",
+                    "--no-session-persistence",
+                    "--json-schema",
+                ])
+                .arg(fs::read_to_string(s.schemas.join("slack-asks.json"))?)
+                .args(["--output-format", "stream-json", "--verbose"])
+                .stdout(file(&with_suffix(prefix, ".transcript.jsonl"))?);
+        }
+        Job::Ask {
+            prompt,
+            prefix,
+            run,
+            workspace,
+            resume,
+            ..
+        } => {
+            // Full access, like the user's own session: bypassPermissions approves every call, and the
+            // user's settings, hooks, skills, and MCP servers load as in their own session, so the run
+            // can also post to GitHub, push, and write to Slack; only the prompt tells it not to unless
+            // the user asks. It starts in its workspace, the folder an ask holds
+            // (src/ask_workspace.rs), and the run directory, the tools folder (tools_path), and the
+            // asks' read-only checkouts are added folders so it knows of them. Auto memory stays off, as
+            // for every run, so an ask writes no notes for its checkout's path.
+            let folder = s.empty_folder()?;
+            s.path = Some(tools_path(&folder, s.env, &ASK_TOOLS)?);
+            let trees = crate::ask_trees::dir();
+            fs::create_dir_all(&trees)?;
+            command
+                .current_dir(workspace.map_or(folder.clone(), |w| w.join("head")))
+                .env("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1")
+                .arg("-p")
+                .arg(fs::read_to_string(prompt)?)
+                .args(["--model", &model("review_model")?])
+                .args(["--permission-mode", "bypassPermissions", "--add-dir"])
+                .arg(run)
+                .arg(&folder)
+                .arg(&trees);
+            if let Some(workspace) = workspace {
+                command.arg(workspace);
+            }
+            // The session is kept, so the conversation's next ask resumes it with only its question,
+            // and the agent keeps what it read and the skills it loaded.
+            if let Some(id) = resume {
+                command.args(["--resume", id]);
+            }
+            // Partial messages put the answer in the transcript as it is written, which whooper ask
+            // copies to asks/<n>.partial.md for the page.
+            command
+                .args([
+                    "--output-format",
+                    "stream-json",
+                    "--include-partial-messages",
+                    "--verbose",
+                ])
+                .stdout(file(&with_suffix(prefix, ".transcript.jsonl"))?)
+                .stderr(file(&with_suffix(prefix, ".stderr.log"))?);
+        }
+        Job::Read {
+            prompt,
+            prefix,
+            run,
+            ..
+        } => {
+            // The run starts in an empty folder, with only the project settings of that folder, of which
+            // it has none, so no allow rule of the user's settings approves a command, and no CLAUDE.md,
+            // hook, or MCP server loads. The folder's .claude/skills links to the user's skills, which
+            // load as the folder's own. dontAsk denies any call that would wait for an approval, so the
+            // shell runs only the commands allowed by name, which read, and Claude Code's own read-only
+            // commands, such as cat and grep, inside the folders below; and the file tools read only the
+            // folder, the run directory, the skills, and the asks' read-only checkouts (src/ask_trees.rs).
+            // A read anywhere else, such as ~/.ssh, waits for an approval, which dontAsk denies (seen with
+            // Claude Code 2.1.314 on 2026-12-01). git is denied by name, since its read-only
+            // forms need no approval and could fetch into the clone without its lock: whooper ask-read
+            // runs git there.
+            let folder = s.empty_folder()?;
+            let skills = home().join(".claude/skills");
+            fs::create_dir(folder.join(".claude"))?;
+            std::os::unix::fs::symlink(&skills, folder.join(".claude/skills"))?;
+            s.path = Some(tools_path(&folder, s.env, &["ask-read"])?);
+            let ask_read = format!("Bash({} ask-read *)", fsx::me()?.display());
+            let trees = crate::ask_trees::dir();
+            fs::create_dir_all(&trees)?;
+            command
+                .current_dir(&folder)
+                .env("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1")
+                .arg("-p")
+                .arg(fs::read_to_string(prompt)?)
+                .args(["--model", &model("review_model")?])
+                .args([
+                    "--setting-sources",
+                    "project",
+                    "--strict-mcp-config",
+                    "--tools",
+                    "Read,Grep,Glob,Skill,Bash,WebFetch,WebSearch",
+                    "--allowedTools",
+                ])
+                .args(GH_ASK_READS.map(|c| format!("Bash({c} *)")))
+                .args(["Bash(ask-read *)", &ask_read, "WebFetch", "WebSearch"])
+                .args(["--disallowedTools", "Bash(git *)", SLACK_WRITES])
+                .args(["--permission-mode", "dontAsk", "--add-dir"])
+                .arg(run)
+                .arg(&skills)
+                .arg(&trees)
+                // Partial messages put the answer in the transcript as it is written, which whooper
+                // ask copies to asks/<n>.partial.md for the page.
+                .args([
+                    "--no-session-persistence",
+                    "--output-format",
+                    "stream-json",
+                    "--include-partial-messages",
+                    "--verbose",
+                ])
+                .stdout(file(&with_suffix(prefix, ".transcript.jsonl"))?)
+                .stderr(file(&with_suffix(prefix, ".stderr.log"))?);
+        }
+        Job::Resolve { prompt, prefix, .. } => {
+            // An empty folder, no MCP servers, and only the shell, which dontAsk limits to the gh commands
+            // allowed by name, which only read. Project settings alone load, of which the empty folder
+            // has none, so no allow rule of the user's settings approves another command, as Devin's
+            // resolution clears the user's allow.
+            let folder = s.empty_folder()?;
+            command
+                .current_dir(&folder)
+                .env("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1")
+                .arg("-p")
+                .arg(fs::read_to_string(prompt)?)
+                .args(["--model", &model("review_model")?])
+                .args([
+                    "--setting-sources",
+                    "project",
+                    "--strict-mcp-config",
+                    "--tools",
+                    "Bash",
+                    "--allowedTools",
+                ])
+                .args(GH_READS.map(|c| format!("Bash({c}:*)")))
+                .args([
+                    "--permission-mode",
+                    "dontAsk",
+                    "--disallowedTools",
+                    SLACK_WRITES,
+                    "--no-session-persistence",
+                    "--output-format",
+                    "stream-json",
+                    "--verbose",
+                ])
+                .stdout(file(&with_suffix(prefix, ".transcript.jsonl"))?)
+                .stderr(file(&with_suffix(prefix, ".stderr.log"))?);
+        }
+    }
+    Ok(command)
+}
+
+/// The results of a Claude transcript that succeeded.
+fn successes(lines: &[Value]) -> impl Iterator<Item = &Value> {
+    lines
+        .iter()
+        .filter(|l| l["type"] == "result" && l["subtype"] == "success")
+}
+
+/// A number as jq prints one: whole numbers without a fraction.
+fn jq_number(value: &Value) -> String {
+    match value.as_f64() {
+        Some(n) => fsx::number(n),
+        None => "null".into(),
+    }
+}
+
+/// Saves what a run that exited with status returned: a review's findings.json, from its structured
+/// output, or another job's answer.
+pub(super) fn finish(_: &Start, job: &Job, status: i32) -> Result<Ended> {
+    match *job {
+        Job::Review { run, .. } => {
+            let lines = stream(&run.join("transcript.jsonl"));
+            let outputs: Vec<String> = successes(&lines)
+                .filter(|l| !l["structured_output"].is_null())
+                .map(|l| l["structured_output"].to_string() + "\n")
+                .collect();
+            if outputs.is_empty() {
+                let _ = fs::remove_file(run.join("findings.json"));
+            } else {
+                fs::write(run.join("findings.json"), outputs.concat())?;
+            }
+            for l in lines.iter().filter(|l| l["type"] == "result") {
+                let minutes = l["duration_ms"].as_f64().map(|m| (m / 60000.0).floor());
+                eprintln!(
+                    "whooper-review: ${} in {} minutes, {} turns",
+                    jq_number(&l["total_cost_usd"]),
+                    minutes.map(fsx::number).unwrap_or("null".into()),
+                    jq_number(&l["num_turns"])
+                );
+            }
+            Ok(Ended::Exited(status))
+        }
+        Job::Poll { answer, prefix, .. } => {
+            let lines = stream(&with_suffix(prefix, ".transcript.jsonl"));
+            let outputs: Vec<String> = successes(&lines)
+                .filter(|l| !l["structured_output"].is_null())
+                .map(|l| l["structured_output"].to_string() + "\n")
+                .collect();
+            if status == 0 {
+                fs::write(answer, outputs.concat())?;
+            }
+            Ok(answered(status, !outputs.is_empty()))
+        }
+        Job::Ask { answer, prefix, .. }
+        | Job::Read { answer, prefix, .. }
+        | Job::Resolve { answer, prefix, .. } => {
+            let lines = stream(&with_suffix(prefix, ".transcript.jsonl"));
+            let outputs: Vec<String> = successes(&lines)
+                .filter_map(|l| l["result"].as_str().map(|r| r.to_string() + "\n"))
+                .collect();
+            if status == 0 {
+                fs::write(answer, outputs.concat())?;
+            }
+            Ok(answered(status, !outputs.is_empty()))
+        }
+    }
+}
+
+/// The session_id of the init line of an ask's transcript. None when --resume named a session the
+/// CLI no longer has: Claude then prints only an error result (seen on 2026-12-01).
+pub(super) fn session(prefix: &Path) -> Option<String> {
+    stream(&with_suffix(prefix, ".transcript.jsonl"))
+        .into_iter()
+        .find(|l| l["type"] == "system" && l["subtype"] == "init")
+        .and_then(|l| l["session_id"].as_str().map(str::to_string))
+}
+
+/// Claude Code has no command that deletes a session, and deletes its sessions itself once they are
+/// older than its cleanupPeriodDays setting, 30 days by default.
+pub(super) fn forget(_: &str) {}
+
+/// What one stream-json line says the run itself did, not a subagent it started. With partial
+/// messages, Claude Code prints each content block of a message as its own assistant line once the
+/// block ends, and a tool call's input only there in full; the text comes as stream events.
+pub(super) fn events(line: &Value) -> Vec<Event> {
+    if !line["parent_tool_use_id"].is_null() {
+        return Vec::new();
+    }
+    if line["type"] == "assistant" {
+        return line["message"]["content"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|call| call["type"] == "tool_use")
+            .map(|call| Event::Tool {
+                name: call["name"].as_str().unwrap_or_default().to_string(),
+                input: call["input"].clone(),
+            })
+            .collect();
+    }
+    if line["type"] != "stream_event" {
+        return Vec::new();
+    }
+    let event = &line["event"];
+    match event["type"].as_str() {
+        Some("message_start") => vec![Event::Message],
+        Some("content_block_delta") if event["delta"]["type"] == "text_delta" => vec![Event::Text(
+            event["delta"]["text"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
+        )],
+        _ => Vec::new(),
+    }
+}
+
+/// How the prompts name Claude Code's tools, limits, and way of returning the findings.
+pub(super) fn wording() -> Vec<(&'static str, String)> {
+    vec![
+        ("shell", "Bash".into()),
+        ("skill_tool", "the Skill tool".into()),
+        (
+            "output_limit",
+            "the transcript keeps only a 2 KB preview of an output over 30,000 characters".into(),
+        ),
+        ("probe_rule", String::new()),
+        (
+            "answer",
+            "Return the findings as your structured output, in the JSON format this run requires."
+                .into(),
+        ),
+        // A review's Claude has Read but not Grep or Glob, which Claude Code 2.1.314 leaves out unless
+        // --tools names them, so it searches a checkout with grep in its shell.
+        ("file_tools", "Read, and `grep -rn` in Bash".into()),
+        ("web_tools", "WebSearch and WebFetch".into()),
+    ]
+}

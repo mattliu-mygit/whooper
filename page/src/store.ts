@@ -146,6 +146,7 @@ function reviewOf(shown: Shown): Review | null {
     examples: shown.examples,
     places_patch: shown.places_patch ?? null,
     places_rewrite: shown.places_rewrite ?? null,
+    agent: shown.run.agent ?? null,
   };
 }
 

@@ -1,0 +1,359 @@
+//! The AI CLIs Whooper's jobs run on, Claude Code, Devin, and Codex CLI, with one adapter file each
+//! (claude.rs, devin.rs, codex.rs) that holds everything that differs between them: the CLI's
+//! arguments for each job and what the job may do, how the answer and transcript are kept, what the
+//! transcript says the run does as it goes, its sessions, and how the prompts name its tools. A new CLI
+//! is a new adapter file and a new arm of Agent.
+//!
+//! What each job may do, on every CLI as far as it can say so:
+//!
+//! - A review starts in the PR's head worktree with no GitHub login and loads what a normal session
+//!   there loads, with every Slack write denied, so the run can post nothing. It reads the other PRs
+//!   of its stack as an ask does, with whooper ask-read and its read-only checkouts. Claude returns
+//!   the findings as its structured output, checked against schemas/findings.json; Devin and Codex
+//!   write findings.json themselves.
+//! - A poll's prompt holds the ask channel's posts, so the run gets no tools, or none that can change
+//!   anything: Slack text it reads cannot make it do anything.
+//! - An ask runs with full access, like the user's own session: in a writable checkout of the PR's
+//!   head and merge base that its conversation keeps (src/ask_workspace.rs), with every permission
+//!   check bypassed, the user's own settings and MCP servers, and the user's gh login, so it can also
+//!   post to GitHub, push, and write to Slack. Only the prompt tells it not to unless the user asks in
+//!   the conversation. It reads any PR's head from read-only checkouts with whooper ask-read
+//!   (src/ask_trees.rs). A conversation's asks run in one session, which each follow-up resumes, and
+//!   which goes once the conversation lets its checkout folder go (src/ask_workspace.rs).
+//! - A run that only reads a review's record, as whooper rewrite-places's, may read the record,
+//!   read-only checkouts of any PR's head, any PR with gh's PR read commands and whooper ask-read, and
+//!   the web, and writes nothing but its answer.
+//! - A request's resolution may only run gh pr list, gh pr view, and gh search prs, which read GitHub
+//!   with the user's login, and writes nothing but its answer.
+//!
+//! Each CLI runs in a session of its own (proc::spawn), so a time limit or a stop ends it with
+//! everything it started.
+
+mod claude;
+mod codex;
+mod devin;
+
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+
+use crate::config::{self, Whooper};
+use crate::fsx::{self, Result};
+use crate::proc::{self, Ended};
+
+/// The gh commands a request's resolution may run, each of which only reads.
+const GH_READS: [&str; 3] = ["gh pr list", "gh pr view", "gh search prs"];
+/// The commands an ask's agent runs by their short names (tools_path): whooper ask-read and whooper
+/// ask-setup.
+const ASK_TOOLS: [&str; 2] = ["ask-read", "ask-setup"];
+/// The gh commands a Read run may run, each of which only reads a PR; whooper ask-read makes its other
+/// reads (src/ask_read.rs).
+const GH_ASK_READS: [&str; 4] = ["gh pr view", "gh pr diff", "gh pr list", "gh pr checks"];
+
+/// An AI CLI Whooper runs jobs on. The config and the records name each by `name`, and the settings
+/// form by `label`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Agent {
+    Claude,
+    Devin,
+    Codex,
+}
+
+impl Agent {
+    pub const ALL: [Agent; 3] = [Agent::Claude, Agent::Devin, Agent::Codex];
+
+    /// The name the config and the records use, which is also the CLI's command.
+    pub fn name(self) -> &'static str {
+        match self {
+            Agent::Claude => "claude",
+            Agent::Devin => "devin",
+            Agent::Codex => "codex",
+        }
+    }
+
+    /// The name the settings form shows.
+    pub fn label(self) -> &'static str {
+        match self {
+            Agent::Claude => "Claude Code",
+            Agent::Devin => "Devin",
+            Agent::Codex => "Codex CLI",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Agent> {
+        Agent::ALL.into_iter().find(|a| a.name() == name)
+    }
+
+    pub fn from_label(label: &str) -> Option<Agent> {
+        Agent::ALL.into_iter().find(|a| a.label() == label)
+    }
+}
+
+/// The names of every agent, for messages: "claude, devin, or codex".
+pub fn names() -> String {
+    let names: Vec<&str> = Agent::ALL.map(Agent::name).to_vec();
+    fsx::joined(&names, "or")
+}
+
+/// What a job runs, with its files.
+pub enum Job<'a> {
+    /// A review: the prompt file, the run directory, the merge base's worktree, and the review's work
+    /// folder, which goes with its lock, where its ask-read script goes; it starts in the head's
+    /// worktree.
+    Review {
+        prompt: &'a Path,
+        run: &'a Path,
+        base: &'a Path,
+        work: &'a Path,
+    },
+    /// A poll's judgment: the prompt file, the answer file, and the prefix of its record files.
+    Poll {
+        prompt: &'a Path,
+        answer: &'a Path,
+        prefix: &'a Path,
+    },
+    /// A request's resolution: which PRs a description names, read with gh's read-only PR commands:
+    /// the prompt file, the answer file, and the prefix of its record files.
+    Resolve {
+        prompt: &'a Path,
+        answer: &'a Path,
+        prefix: &'a Path,
+    },
+    /// An ask: the prompt file, the answer file, the prefix of its record files, the review's run
+    /// directory, the checkout folder it works in, when it has one (src/ask_workspace.rs), and the
+    /// session of its conversation it resumes, when it has one (ask_session).
+    Ask {
+        prompt: &'a Path,
+        answer: &'a Path,
+        prefix: &'a Path,
+        run: &'a Path,
+        workspace: Option<&'a Path>,
+        resume: Option<&'a str>,
+    },
+    /// A run that only reads a review's record, as whooper rewrite-places's: the prompt file, the
+    /// answer file, the prefix of its record files, and the review's run directory. It may read what an
+    /// ask read before asks got a workspace, and writes nothing but its answer.
+    Read {
+        prompt: &'a Path,
+        answer: &'a Path,
+        prefix: &'a Path,
+        run: &'a Path,
+    },
+}
+
+fn with_suffix(prefix: &Path, suffix: &str) -> PathBuf {
+    PathBuf::from(format!("{}{suffix}", prefix.display()))
+}
+
+fn file(path: &Path) -> Result<fs::File> {
+    Ok(fs::File::create(path)?)
+}
+
+fn home() -> PathBuf {
+    PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+}
+
+/// The JSON lines of a JSON-lines transcript.
+fn stream(path: &Path) -> Vec<Value> {
+    crate::diff::json_lines(&fsx::read_text(path).unwrap_or_default())
+}
+
+/// How a run that exited with status ended: its status, or 1 when it exited 0 without an answer.
+fn answered(status: i32, ok: bool) -> Ended {
+    Ended::Exited(if status != 0 {
+        status
+    } else if ok {
+        0
+    } else {
+        1
+    })
+}
+
+/// What an adapter gets to start a job, and what it leaves for run and its finish.
+struct Start<'a> {
+    whooper: &'a Whooper,
+    /// What the caller adds to the run's environment.
+    env: &'a [(String, String)],
+    /// Whooper's schemas/ folder.
+    schemas: PathBuf,
+    /// The empty folder of a run that starts in one (empty_folder), deleted once run returns.
+    work: Option<tempfile::TempDir>,
+    /// The PATH of a run that runs ask-read by its short name (tools_path), set after env, which may
+    /// set a PATH of its own, as a repo's setup script may for a review.
+    path: Option<OsString>,
+    started: Instant,
+}
+
+impl Start<'_> {
+    /// A new empty folder of the run's own. Polls, resolutions, and Read runs start in one, and asks
+    /// keep their tools there. A review gets none: its ask-read script goes in its work folder, which
+    /// a review a SIGKILL cuts short leaves for the next review of the PR to delete.
+    fn empty_folder(&mut self) -> Result<PathBuf> {
+        Ok(self.work.insert(tempfile::tempdir()?).path().to_path_buf())
+    }
+}
+
+/// What a line of a run's transcript says the run did, for the steps and the answer so far that
+/// whooper ask and whooper rewrite-places show as the run goes (src/ask.rs).
+#[derive(Debug, PartialEq)]
+pub enum Event {
+    /// A new message of the run's own starts, whose text replaces the last one's.
+    Message,
+    /// More text of the current message.
+    Text(String),
+    /// A tool call, by Claude Code's name of the tool, such as Read or Bash, with its input as Claude
+    /// Code gives it, such as {"command": "gh pr view 1"}.
+    Tool { name: String, input: Value },
+}
+
+/// The agent name names, or a failure for one Whooper cannot run, which the config's check rules out.
+fn agent(name: &str) -> Result<Agent> {
+    match Agent::from_name(name) {
+        Some(agent) => Ok(agent),
+        None => crate::fail!("whooper: no agent {name}"),
+    }
+}
+
+/// Runs job on agent within limit, in folder, with env added to the environment, and returns how the
+/// run ended: its exit code, which fails when the run left no answer, or that it passed its limit or a
+/// signal stopped this command, which leave the run's files as they are.
+pub fn run(
+    whooper: &Whooper,
+    agent_name: &str,
+    job: &Job,
+    limit: Duration,
+    folder: Option<&Path>,
+    env: &[(String, String)],
+) -> Result<Ended> {
+    let agent = agent(agent_name)?;
+    let mut s = Start {
+        whooper,
+        env,
+        schemas: config::root().join("schemas"),
+        work: None,
+        path: None,
+        started: Instant::now(),
+    };
+    let mut command = match agent {
+        Agent::Claude => claude::command(&mut s, job)?,
+        Agent::Devin => devin::command(&mut s, job)?,
+        Agent::Codex => codex::command(&mut s, job)?,
+    };
+    if let Some(folder) = folder {
+        command.current_dir(folder);
+    }
+    for (key, value) in env {
+        command.env(key, value);
+    }
+    if let Some(path) = &s.path {
+        command.env("PATH", path);
+    }
+    command.stdin(Stdio::null());
+    let mut child = match proc::spawn(&mut command) {
+        Ok(child) => child,
+        Err(e) => {
+            eprintln!("whooper: could not start {agent_name}: {e}");
+            return Ok(Ended::Exited(127));
+        }
+    };
+    let ended = proc::wait(&mut child, Some(limit));
+    let Ended::Exited(status) = ended else {
+        return Ok(ended);
+    };
+    match agent {
+        Agent::Claude => claude::finish(&s, job, status),
+        Agent::Devin => devin::finish(&s, job, status),
+        Agent::Codex => codex::finish(&s, job, status),
+    }
+}
+
+/// The session an ask's run started or resumed, which the next ask of its conversation resumes. None
+/// when the run started none, as when it was asked to resume a session the CLI no longer has.
+pub fn ask_session(agent: &str, prefix: &Path) -> Option<String> {
+    match Agent::from_name(agent)? {
+        Agent::Claude => claude::session(prefix),
+        Agent::Devin => devin::session(prefix),
+        Agent::Codex => codex::session(prefix),
+    }
+}
+
+/// Deletes an agent's session no ask resumes any more, so runs don't fill the CLI's session list,
+/// where the CLI can delete one.
+pub fn forget_session(agent: &str, id: &str) {
+    match Agent::from_name(agent) {
+        Some(Agent::Claude) => claude::forget(id),
+        Some(Agent::Devin) => devin::forget(id),
+        Some(Agent::Codex) => codex::forget(id),
+        None => {}
+    }
+}
+
+/// Whether the agent's transcript, <prefix>.transcript.jsonl, says what the run does as it goes, which
+/// whooper ask and whooper rewrite-places then show (events).
+pub fn streams(agent: &str) -> bool {
+    matches!(Agent::from_name(agent), Some(Agent::Claude | Agent::Codex))
+}
+
+/// What one line of the agent's transcript says the run did.
+pub fn events(agent: &str, line: &Value) -> Vec<Event> {
+    match Agent::from_name(agent) {
+        Some(Agent::Claude) => claude::events(line),
+        Some(Agent::Devin) => devin::events(line),
+        Some(Agent::Codex) => codex::events(line),
+        None => Vec::new(),
+    }
+}
+
+/// How the prompts name an agent's tools, limits, and way of returning the findings, by key: shell,
+/// skill_tool, output_limit, probe_rule, answer, file_tools, and web_tools.
+pub fn wording(agent: &str) -> BTreeMap<&'static str, String> {
+    let findings = config::root().join("schemas").join("findings.json");
+    match Agent::from_name(agent).unwrap_or(Agent::Claude) {
+        Agent::Claude => claude::wording(),
+        Agent::Devin => devin::wording(&findings),
+        Agent::Codex => codex::wording(&findings),
+    }
+    .into_iter()
+    .collect()
+}
+
+/// Writes a script in folder/bin for each of tools, such as ask-read, that runs whooper <tool>, and
+/// returns a PATH with that bin first and then env's PATH, or this process's when env sets none, so an
+/// agent's command is the short `ask-read ...` its allow rule matches: an ask's agent that wrote
+/// `W=<path>; $W ask-read ...` instead was denied, since a rule matches the command's text, not what a
+/// variable expands to. A review's programs get GH_TOKEN=disabled (review::sealed), which would fail
+/// ask-read's reads, so the script drops that value and ask-read reads GitHub with the user's gh login,
+/// through only its reads.
+fn tools_path(
+    folder: &Path,
+    env: &[(String, String)],
+    tools: &[&str],
+) -> Result<std::ffi::OsString> {
+    let bin = folder.join("bin");
+    fs::create_dir_all(&bin)?;
+    let quoted = fsx::me()?.display().to_string().replace('\'', "'\\''");
+    for tool in tools {
+        fs::write(
+            bin.join(tool),
+            format!(
+                "#!/bin/sh\nif [ \"$GH_TOKEN\" = disabled ]; then unset GH_TOKEN; fi\nexec '{quoted}' {tool} \"$@\"\n"
+            ),
+        )?;
+        fs::set_permissions(
+            bin.join(tool),
+            std::os::unix::fs::PermissionsExt::from_mode(0o755),
+        )?;
+    }
+    let path = match env.iter().rev().find(|(key, _)| key == "PATH") {
+        Some((_, value)) => value.into(),
+        None => std::env::var_os("PATH").unwrap_or_default(),
+    };
+    let mut paths = vec![bin];
+    paths.extend(std::env::split_paths(&path));
+    Ok(std::env::join_paths(paths)?)
+}

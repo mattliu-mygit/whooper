@@ -2,6 +2,10 @@
 # path) and replace every value. Everything that identifies you, your company, or your repos lives
 # here, not in the code.
 
+# The AI every job runs on: "claude" (Claude Code), "devin" (Devin), or "codex" (Codex CLI). Each
+# needs its command installed and signed in. Left out, every job runs on Claude Code.
+ai = "devin"
+
 [user]
 name = "Sam"                       # how prompts refer to you, as in "the comment as Sam would post it"
 github_login = "sam-example"
@@ -24,15 +28,13 @@ user_id = "U0000000000"            # your member ID: profile, "...", Copy member
 ask_channel = "C0000000001"        # where teammates ask you for reviews
 slackdump_workspace = "example"    # the poll's slackdump login: slackdump workspace new <name>
 
-# The agent each job runs on, required for both: "claude" (Claude Code) or "devin" (Devin).
-[jobs]
-review = "devin"
-poll = "devin"
-# The agent that answers your questions about a review, with its review_model; the agent that did
-# the review answers when ask is left out. Claude streams its answer as it writes; Devin does not.
+# Optional: run one job on another AI than the one ai names. The jobs are review, ask (answers your
+# questions about a review, with the AI's review_model), poll (reads the Slack ask channel), and
+# rewrite_places. Claude and Codex show what they do as they go; Devin shows its answer once done.
+# [jobs]
 # ask = "claude"
 
-# Each agent's settings. Model names are the agent's own: Devin's names add the effort level.
+# Each AI's settings. Model names are the AI's own: Devin's names add the effort level.
 [agents.claude]
 review_model = "claude-opus-5-5"
 poll_model = "claude-haiku-5-5"
@@ -41,6 +43,12 @@ poll_model = "claude-haiku-5-5"
 [agents.devin]
 review_model = "claude-opus-5-5-high"
 poll_model = "claude-sonnet-5-5-low"
+
+# Codex needs no models here: left out, it uses the model of ~/.codex/config.toml, or for polls,
+# request lookups, and rewriting places, which load none of that config, Codex's default model.
+# [agents.codex]
+# review_model = "gpt-5.6-sol"
+# poll_model = "gpt-5.6-luna"
 
 [poll]
 timeout_minutes = 10               # whooper-poll stops a poll run that runs longer, on any agent
