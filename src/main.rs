@@ -4,6 +4,7 @@
 
 mod agent;
 mod ask;
+mod ask_read;
 mod cache;
 mod checkouts;
 mod clean;
@@ -162,6 +163,15 @@ enum Command {
         #[arg(allow_hyphen_values = true, num_args = 0..)]
         args: Vec<String>,
     },
+    /// Reads for an ask's agent, which writes nothing on GitHub: github <endpoint> [flags], any GitHub
+    /// REST endpoint with GET; pr <owner/repo> <n>, which fetches PR n's head into Whooper's clone and
+    /// prints its commit; or git <owner/repo> <log|show|diff|grep|ls-tree|blame|merge-base|rev-parse>
+    /// [args] in that clone.
+    #[command(name = "ask-read")]
+    AskRead {
+        #[arg(allow_hyphen_values = true, num_args = 0.., trailing_var_arg = true)]
+        args: Vec<String>,
+    },
     /// Checks a review's overview.json, given it or its run directory, against the diff.patch beside
     /// it, as Whooper will once the review ends, and prints each part it would leave out or change;
     /// fails when it finds any. Reads only.
@@ -273,6 +283,7 @@ fn run(cli: Cli) -> Result<()> {
         }
         Command::Round { user } => return round::round(user),
         Command::Ask { args } => return ask::ask(&args),
+        Command::AskRead { args } => return ask_read::ask_read(&args),
         Command::CheckOverview { path } => return diff::check_command(&path),
         Command::Review { item, as_of, .. } => {
             proc::catch_signals();

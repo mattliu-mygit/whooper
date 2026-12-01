@@ -14,7 +14,7 @@ const REPO: &str = "example-org/example-repo";
 /// github/head and github/base list the open PRs of each head and base branch, a / in a branch's name
 /// as %. Each read goes to github/reads.log. A query with no lookup it knows fails, as for a review's
 /// conversation read.
-fn fake_github(w: &Whooper) {
+pub fn fake_github(w: &Whooper) {
     w.fake(
         "gh",
         r#"dir="${0%/*}/github"
@@ -47,7 +47,7 @@ printf '%s\n' "$out}}""#,
     );
 }
 
-struct Pr<'a> {
+pub struct Pr<'a> {
     number: i64,
     head: &'a str,
     base: &'a str,
@@ -60,7 +60,7 @@ fn head_of(number: i64) -> String {
 }
 
 /// Puts each PR of repo in the fake GitHub, by alice, titled "Change <n>", with main as the trunk.
-fn github(w: &Whooper, repo: &str, prs: &[Pr]) {
+pub fn github(w: &Whooper, repo: &str, prs: &[Pr]) {
     let dir = w.fakes.join("github");
     let dashed = repo.replace('/', "-");
     for pr in prs {
@@ -85,7 +85,7 @@ fn github(w: &Whooper, repo: &str, prs: &[Pr]) {
     }
 }
 
-fn open<'a>(number: i64, head: &'a str, base: &'a str) -> Pr<'a> {
+pub fn open<'a>(number: i64, head: &'a str, base: &'a str) -> Pr<'a> {
     Pr {
         number,
         head,

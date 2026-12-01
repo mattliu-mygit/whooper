@@ -560,7 +560,19 @@ whose `findings.json` is missing or holds no findings Whooper can read, such as 
 also names the review agent's `stderr.log` and `stdout.log`, which may say why, and
 `findings.invalid.json`, the findings that did not fit the schema. The PR's code is gone by then,
 since the review's worktrees go back to its commits as committed, for the next review to reuse
-([Disk use](#disk-use)), so the run answers from the record, where `diff.patch` holds the PR's change. [Approvals](#approvals) says what the run may do.
+([Disk use](#disk-use)), so the run starts from the record, where `diff.patch` holds the PR's change.
+
+When the record does not settle a question, the run reads further: any PR, in the stack or not,
+reviewed or not, with `gh pr view`, `gh pr diff`, `gh pr list`, and `gh pr checks`; any GitHub REST
+endpoint with `whooper ask-read github <endpoint>`, which always sends a GET; the code at any PR's
+head with `whooper ask-read pr <owner/repo> <n>`, which fetches the head into Whooper's clone of a
+repo it reviews, under the clone's lock, as `refs/whooper/ask/pr-<n>` and prints its commit, and
+`whooper ask-read git <owner/repo> <log|show|diff|grep|ls-tree|blame|merge-base|rev-parse> ...`,
+which runs git there and refuses options that write a file, run a program, or read outside the
+clone, such as `--output`, `--ext-diff`, `--no-index`, and grep's `-O` and `-f`; and the web. The
+prompt ends with the PR's stack, bottom first, which whooper ask reads from GitHub as the ask starts,
+as `whooper request` reads one, and asks the run to say which PR and commit each fact came from.
+[Approvals](#approvals) says what the run may do.
 
 `--quote` is text you selected in the review and `--from` where it sits, such as `What this PR
 does` or `src/api.go:42`; the prompt quotes both. `--thread <n>` asks a follow-up in the
@@ -1396,13 +1408,21 @@ needs an approval nobody gives. A poll run that passes `[poll] timeout_minutes` 
 stopped with everything it started, or kept from starting when the limit passes before it starts,
 and the cursor stays put, so the next poll reads the same posts.
 slackdump only reads. Review runs have no GitHub
-login and every Slack write denied. An ask run
-has no GitHub login either, and reads files but writes nothing except its answer. Claude gets only
-its Read, Grep, Glob, and Skill tools, can read the run directory and `~/.claude/skills`, runs in
-`dontAsk` mode, which denies any call that would wait for an approval, and has the Slack writes
-denied by name. Devin starts in an empty directory in accept-edits mode, where it reads any file but
-writes only there, with your Devin config minus its allow rules and plus deny rules for the shell
-and every Slack tool.
+login and every Slack write denied. An ask run reads GitHub with your gh login, through commands
+that only read, and writes nothing except its answer ([Ask about a review](#ask-about-a-review)).
+Claude gets its Read, Grep, Glob, Skill, Bash, WebFetch, and WebSearch tools, runs in `dontAsk`
+mode, which denies any call that would wait for an approval, and allows by name only `gh pr view`,
+`gh pr diff`, `gh pr list`, `gh pr checks`, `whooper ask-read`, and the web tools; git is denied by
+name, since its read-only forms need no approval, and so are the Slack writes. It starts in an
+empty folder whose `.claude/skills` links to `~/.claude/skills`, with `--setting-sources project`
+and `--strict-mcp-config`, so no allow rule of your settings approves another command and no
+CLAUDE.md, hook, or MCP server loads; its file tools read only that folder, the run directory, and
+your skills. A command's output redirect counts as a file write, which `dontAsk` denies. Devin
+starts in an empty directory in accept-edits mode, where it reads any file but writes only there,
+with your Devin config minus its allow rules, plus allow rules for the same gh commands, `whooper
+ask-read`, and web fetches, and deny rules for git and every Slack tool. Neither CLI's rules are a
+sandbox: they match the command text the agent writes, which Claude splits at `&&`, `;`, and pipes
+before matching; whether Devin does is not documented.
 Only whooper-submit writes to GitHub, with the user's own login: the one review the user chose in a
 run's `drafts.json`, and an approval of a run that is not safe to approve only after the user looked and
 passed `--approve-anyway`.

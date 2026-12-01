@@ -444,6 +444,37 @@ fn stacks(found: &Found, parents: &HashMap<Ref, Parent>, seeds: &[Ref]) -> Vec<V
     all
 }
 
+/// Each PR of stack, bottom first, as a work item's stack lists it.
+fn stack_entries(stack: &[Ref], found: &Found, parents: &HashMap<Ref, Parent>) -> Vec<Value> {
+    stack
+        .iter()
+        .map(|r| {
+            let pr = found.get(r).unwrap();
+            json!({"repo": pr.repo, "pr": pr.number, "title": pr.title, "author": pr.author,
+                   "head_ref": pr.head_ref, "base_ref": pr.base_ref, "head_sha": pr.head_sha,
+                   "state": pr.state, "parent": parents.get(r).map(|p| p.of.name()),
+                   "additions": pr.additions, "deletions": pr.deletions, "changed_files": pr.changed_files})
+        })
+        .collect()
+}
+
+/// The stack of repo's PR pr as GitHub has it now, bottom first, each PR as a work item's stack lists
+/// it, with notes on what the read could not find; no PRs when the PR is in no stack of two or more.
+pub fn stack_of(repo: &str, pr: i64) -> Result<(Vec<Value>, Vec<String>)> {
+    let seed = Ref {
+        repo: repo.to_string(),
+        pr,
+    };
+    let found = expand(std::slice::from_ref(&seed))?;
+    let parents = parents(&found);
+    let entries = stacks(&found, &parents, std::slice::from_ref(&seed))
+        .into_iter()
+        .find(|s| s.contains(&seed) && s.len() > 1)
+        .map(|s| stack_entries(&s, &found, &parents))
+        .unwrap_or_default();
+    Ok((entries, found.notes))
+}
+
 /// The PRs of stack whose parent is r, as owner/repo#123.
 fn children_of(stack: &[Ref], parents: &HashMap<Ref, Parent>, r: &Ref) -> Vec<String> {
     stack
@@ -593,16 +624,7 @@ pub fn request(whooper: &Whooper, text: &str, queue: bool, picks: &[String]) -> 
     let mut started: Vec<(usize, Object)> = vec![];
     let mut refused: Vec<String> = vec![];
     for (index, stack) in stacks.iter().enumerate() {
-        let entries: Vec<Value> = stack
-            .iter()
-            .map(|r| {
-                let pr = found.get(r).unwrap();
-                json!({"repo": pr.repo, "pr": pr.number, "title": pr.title, "author": pr.author,
-                       "head_ref": pr.head_ref, "base_ref": pr.base_ref, "head_sha": pr.head_sha,
-                       "state": pr.state, "parent": parents.get(r).map(|p| p.of.name()),
-                       "additions": pr.additions, "deletions": pr.deletions, "changed_files": pr.changed_files})
-            })
-            .collect();
+        let entries = stack_entries(stack, &found, &parents);
         for (at, r) in stack.iter().enumerate() {
             let pr = found.get(r).unwrap();
             let parent = parents.get(r);
