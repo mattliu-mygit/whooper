@@ -16,7 +16,7 @@ import { anchorText, readSelection, withQuote, type Anchor, type Rect, type Sele
  * or the conversation ask `id` started, where the next question follows up. */
 type Current = { kind: "new"; quote: { text: string; from: string } | null } | { kind: "thread"; id: number };
 
-/** The Ask panel's tabs: Ask, the conversation with the review's agent, and PR, what GitHub says of
+/** The Ask panel's tabs: Ask, the conversation with Whooper's ask agent, and PR, what GitHub says of
  * the pull request (PrTab). */
 export type PanelTab = "ask" | "pr";
 
@@ -571,7 +571,7 @@ function otherLabel(thread: Ask[]): string {
  * or the whole review. */
 type About = { quote: string; from: string } | { thread: number } | null;
 
-/** The Ask panel at the review's right: a conversation with the review's agent about this PR, which
+/** The Ask panel at the review's right: a conversation with Whooper's ask agent about this PR, which
  * folds to a rail, and which its left edge resizes. */
 export function AskPanel(props: { ask: AskState; width?: AskWidth }) {
   const store = props.ask.store;

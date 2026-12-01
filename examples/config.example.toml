@@ -24,6 +24,9 @@ slackdump_workspace = "example"    # the poll's slackdump login: slackdump works
 [jobs]
 review = "devin"
 poll = "devin"
+# The agent that answers your questions about a review, with its review_model; the agent that did
+# the review answers when ask is left out. Claude streams its answer as it writes; Devin does not.
+# ask = "claude"
 
 # Each agent's settings. Model names are the agent's own: Devin's names add the effort level.
 [agents.claude]

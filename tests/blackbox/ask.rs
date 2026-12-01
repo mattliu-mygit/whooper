@@ -1192,6 +1192,55 @@ fn a_claude_ask_streams_its_answer_so_far_and_the_answer_is_the_last_messages_de
 }
 
 #[test]
+fn jobs_ask_answers_a_devin_review_on_claude_which_streams_even_in_a_devin_conversation() {
+    let a = Ask::new();
+    let mut ran = read_json(&a.run.join("run.json"));
+    ran["agent"] = json!("devin");
+    fs::write(a.run.join("run.json"), ran.to_string()).unwrap();
+    a.w.fake(
+        "devin",
+        r#"fakes="${0%/*}"
+if [ "$1" = rm ]; then exit 0; fi
+while [ $# -gt 1 ]; do case "$1" in --export) export="$2" ;; esac; shift; done
+cp "$fakes/answer" answer.md
+echo '{"session_id": "s", "steps": []}' > "$export""#,
+    );
+    // Without [jobs] ask, the agent that did the review answers.
+    let first = a.ask(&[RUN_ID, QUESTION]);
+    assert_eq!(first.status.code(), Some(0), "{}", text(&first).2);
+    assert_eq!(read_json(&a.run.join("asks/1.json"))["agent"], "devin");
+    assert!(!a.w.fakes.join("args").exists());
+    // With it, Claude answers the follow-up, with only its file-reading tools, and streams.
+    a.w.set_config(
+        "poll = \"claude\"\n",
+        "poll = \"claude\"\nask = \"claude\"\n",
+    );
+    streaming_claude(&a);
+    let child = a.start(&[RUN_ID, "And before this PR?", "--thread", "1"]);
+    let seen = a.partials_until(2, &DELTAS.concat());
+    assert!(seen.len() >= 3, "{seen:?}");
+    let args = a.recorded("args");
+    let after = |flag: &str| args[args.iter().position(|a| a == flag).unwrap() + 1].clone();
+    assert_eq!(after("--tools"), "Read,Grep,Glob,Skill");
+    assert_eq!(after("--permission-mode"), "dontAsk");
+    assert_eq!(after("--model"), "review-model");
+    assert!(after("--disallowedTools").contains("mcp__claude_ai_Slack__slack_send_message_draft"));
+    assert!(args.contains(&"--include-partial-messages".to_string()));
+    fs::write(a.w.fakes.join("go"), "").unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out).2);
+    let saved = read_json(&a.run.join("asks/2.json"));
+    assert_eq!(
+        (&saved["agent"], &saved["thread"], &saved["status"]),
+        (&json!("claude"), &json!(1), &json!("answered"))
+    );
+    assert!(
+        a.prompt(2)
+            .contains("### Answer 1\n\nThey hide a change from the reader.\n")
+    );
+}
+
+#[test]
 fn an_ask_killed_mid_answer_keeps_its_answer_so_far_until_retry_answers_it() {
     let a = Ask::new();
     streaming_claude(&a);

@@ -59,7 +59,8 @@
       "additionalProperties": false,
       "properties": {
         "review": { "title": "Review agent", "enum": ["claude", "devin"] },
-        "poll": { "title": "Poll agent", "description": "Reads the ask channel's posts and picks the review asks.", "enum": ["claude", "devin"] }
+        "poll": { "title": "Poll agent", "description": "Reads the ask channel's posts and picks the review asks.", "enum": ["claude", "devin"] },
+        "ask": { "title": "Ask agent", "description": "Answers your questions about a review, with its review model. Left out, the agent that did the review answers. Claude streams its answer as it writes; Devin does not.", "enum": ["claude", "devin"] }
       }
     },
     "agents": {
