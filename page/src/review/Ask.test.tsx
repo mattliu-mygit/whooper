@@ -8,7 +8,7 @@ import { ASK_WIDTH, askWidth } from "./askWidth";
 import { enabled, fireEvent, follows, openReview, press, SLOW, walkthrough } from "../test/review";
 
 const RUN = NAME_RUN;
-const WHAT = "What this PR does";
+const WHAT = "Description";
 
 function gate() {
   let open!: () => void;
@@ -30,8 +30,8 @@ async function select(node: Node, start: number, end: number) {
   flush();
 }
 
-/** The first text node of "What this PR does", "Projects check their names before they get a bucket, instead of ". */
-const summaryText = () => document.createTreeWalker(screen.getByRole("region", { name: WHAT }).querySelector("p")!, NodeFilter.SHOW_TEXT).nextNode()!;
+/** The first text node of the PR's description, "Projects check their names before they get a bucket.". */
+const descriptionText = () => document.createTreeWalker(screen.getByRole("region", { name: WHAT }).querySelector("p")!, NodeFilter.SHOW_TEXT).nextNode()!;
 
 /** Selects the text of a line of the diff inside Pierre's shadow DOM. jsdom keeps no selection there,
  * so getComposedRanges, which WebKit and recent Chromium have, stands in with a range over it. */
@@ -68,7 +68,7 @@ describe("selecting text in a review", () => {
     openReview(RUN);
     await walkthrough();
     expect(bar()).toBeNull();
-    await select(summaryText(), 0, 23);
+    await select(descriptionText(), 0, 23);
     expect(bar()).toBeInTheDocument();
     expect(within(bar()!).getByRole("button", { name: "Ask A" })).toBeInTheDocument();
     expect(within(bar()!).getByRole("button", { name: "Comment C" })).toBeInTheDocument();
@@ -90,7 +90,7 @@ describe("selecting text in a review", () => {
     });
     await walkthrough();
     expect(screen.getByRole("button", { name: "Ask · PR · A" })).toHaveAttribute("aria-expanded", "false");
-    await select(summaryText(), 0, 23);
+    await select(descriptionText(), 0, 23);
     press("a");
     expect(bar()).toBeNull();
     expect(panel()).toHaveTextContent(`Selected in ${WHAT}`);
@@ -166,7 +166,7 @@ describe("selecting text in a review", () => {
   it("comments on selected prose in the review's message, quoting it", async () => {
     const host = openReview(RUN);
     await walkthrough();
-    await select(summaryText(), 0, 23);
+    await select(descriptionText(), 0, 23);
     press("c");
     const box = screen.getByRole("dialog", { name: "Add to the review's message" });
     expect(box).toHaveTextContent(`quoting ${WHAT}`);

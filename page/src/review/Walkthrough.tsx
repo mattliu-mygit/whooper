@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show, snapshot, untrack } from "solid-js";
-import { Button, CheckIcon, ChevronDownIcon, ChevronRightIcon, ChevronsLeftIcon, ChevronsRightIcon, CloseIcon, Diff, IconButton, parsePatchFiles, type DiffLineAnnotation, type DiffMark, type FileDiffMetadata, type LineRange } from "@prompting-time/ui";
+import { Button, CheckIcon, ChevronsLeftIcon, ChevronsRightIcon, CloseIcon, Diff, IconButton, parsePatchFiles, type DiffLineAnnotation, type DiffMark, type FileDiffMetadata, type LineRange } from "@prompting-time/ui";
 import type { JSX } from "@solidjs/web";
 import type { LineRange as CodeRange, Finding, Overview, Review } from "../protocol";
 import { draftFindings, type PageStore } from "../store";
@@ -17,6 +17,7 @@ import { ExamplesLine } from "./Examples";
 import { FlowDiagram } from "./FlowDiagram";
 import type { ReviewMemory } from "./memory";
 import { PlaceText } from "./PlaceText";
+import { DescriptionText, FoldSection } from "./Sections";
 import { gapsAt, PlaceGaps, TestGapsBlock, type PlaceGapLines } from "./TestGaps";
 import { viewHasData, viewName, type FullViewId, type ReviewViews } from "./views";
 import { provideHidden } from "./find";
@@ -250,24 +251,26 @@ function NoteCard(props: { store: PageStore; note: Note; gapsOf(id: string): Pla
 }
 
 /**
- * A review's walkthrough, Whooper's overview of the change read top to bottom: what the pull
- * request does, before and after; the places to look, a list beside the selected place, the first
- * until j, k, or a click selects another, with its reason, evidence, its lines, and its draft comments
- * or Comment here, then the draft comments at no place; the calls before and after; what Whooper
+ * A review's walkthrough, Whooper's overview of the change read top to bottom: the PR's description
+ * as its author wrote it; Whooper's summary of what the PR does, before and after; the places to
+ * look, a list beside the selected place, the first until j, k, or a click selects another, with
+ * its reason, evidence, its lines, and its draft comments or Comment here, then the draft comments at no place; the calls before and after; what Whooper
  * checked and didn't; then the change layer by layer, each with its line excerpts and a read check
  * that folds it. A navigator on the left lists the parts, layers, and places, and folds to a rail,
  * on its own while the walkthrough is too narrow for it beside the column, as with the Ask panel open.
  * Each view's summary sits where its question comes up, when the view is on and has data: the
- * inputs whose result changed under What this PR does; each place's changed lines no test ran and
+ * inputs whose result changed in Whooper's summary; each place's changed lines no test ran and
  * changes no test noticed under it, and the rest after the places; how the changed code connects
  * where the layers start. Each of those three has a button that shows its view in full in the
- * walkthrough's place. The decision waits in the corner until you click it or reach the end.
+ * walkthrough's place. Each section folds behind its title and stays open or folded for every
+ * review while the page stays loaded; j and k open Places to look, and opening a layer opens the
+ * layers. The decision waits in the corner until you click it or reach the end.
  */
 export function Walkthrough(props: Props) {
   const review = () => props.store.state.review as Review & { overview: Overview };
   const runId = untrack(() => review().run_id);
   const memory = props.memory;
-  const { readLayers, decided, navCollapsed, setNavCollapsed, checksOpen, setChecksOpen } = memory;
+  const { readLayers, decided, navCollapsed, setNavCollapsed, sectionOpen, setSectionOpen } = memory;
   // Too narrow for the navigator beside a readable column, as when the Ask panel opens in a small
   // window, the navigator folds to its rail; the fold the user chose stays as it was.
   const fit = createNarrowFold(NARROW_WALKTHROUGH_REM);
@@ -338,7 +341,11 @@ export function Walkthrough(props: Props) {
 
   const isRead = (id: string) => read().has(id);
   const folded = (layer: Layer) => (isRead(layer.id) || layer.read_hint === "skip") && !reopened().has(layer.id);
-  const reopen = (id: string, open: boolean) => setReopened((now) => (open ? new Set([...now, id]) : new Set([...now].filter((item) => item !== id))));
+  /** Opens layer `id`, and the layers' section with it, or folds the layer again. */
+  const reopen = (id: string, open: boolean) => {
+    if (open) setSectionOpen("layers", true);
+    setReopened((now) => (open ? new Set([...now, id]) : new Set([...now].filter((item) => item !== id))));
+  };
   function toggleRead(id: string) {
     setReadValue((now) => {
       const next = new Set(now);
@@ -370,6 +377,7 @@ export function Walkthrough(props: Props) {
    * list moves to the newly selected one. */
   function select(index: number) {
     if (!untrack(places)[index]) return;
+    setSectionOpen("places", true);
     const focused = document.activeElement?.closest?.(`[data-places="${runId}"] [role="tab"]`);
     setCurrent(index);
     if (focused) document.getElementById(`place-tab-${runId}-${index + 1}`)?.focus();
@@ -456,9 +464,9 @@ export function Walkthrough(props: Props) {
   const selectedIndex = () => Math.min(Math.max(current(), 0), places().length - 1);
   const selected = () => places()[selectedIndex()] ?? null;
   const nextPlace = () => places()[(selectedIndex() + 1) % places().length];
-  // For the find bar: each place to look not selected, sorted before or after the selected one, What
-  // Whooper checked and didn't while folded, and each folded layer's words, code, and draft comments; a
-  // match in one selects the place, opens the checks, or unfolds the layer.
+  // For the find bar: each place to look not selected, sorted before or after the selected one, and
+  // each folded layer's words, code, and draft comments; a match in one selects the place or unfolds
+  // the layer. A folded section's body stays drawn, hidden, and the find bar reads it itself.
   provideHidden(() => {
     if (!props.active) return [];
     const drafts = (ids: readonly string[]) => ids.flatMap((id) => findings().filter((finding) => finding.id === id).map((finding) => draftText(review(), finding)));
@@ -491,27 +499,26 @@ export function Walkthrough(props: Props) {
         reveal: () => reopen(entry.layer.id, true),
       }];
     });
-    const hiddenChecks = checksOpen()
-      ? []
-      : [{
-          at: scroller?.querySelector('[data-part="checked"] h3'),
-          edge: "end" as const,
-          texts: ["Checked", ...overview().checked.map(plain), "Didn't check", ...overview().not_checked.map(plain)],
-          reveal: () => setChecksOpen(true),
-        }];
-    return [...hiddenPlaces, ...hiddenChecks, ...hiddenLayers];
+    return [...hiddenPlaces, ...hiddenLayers];
   });
   /** Narrower than the list beside a place's code, the list stacks above the selected place. */
   const stack = createNarrowFold(NARROW_PLACES_REM);
   // The same entries while they read the same, so a new read of the review keeps the navigator's buttons, and the focus on one.
   const parts = createSameMemo(() => [
     { id: "verdict", name: "Verdict" },
-    { id: "what", name: "What this PR does" },
+    { id: "description", name: "Description" },
+    { id: "summary", name: `${TITLE}'s summary` },
     { id: "places", name: "Places to look", count: places().length },
     ...(showCalls() ? [{ id: "calls", name: viewName("calls") }] : []),
     { id: "checked", name: `What ${TITLE} checked` },
     ...(connections() ? [{ id: "connections", name: viewName("connections") }] : []),
   ]);
+  /** The PR's description as its author wrote it, which the walkthrough opens with. */
+  const description = () => props.store.state.shown?.description?.trim() || null;
+  const descriptionCount = () => {
+    const text = description();
+    return text ? plural(text.split(/\s+/).length, "word") : "none";
+  };
   const fileCount = () => new Set(layers().flatMap((entry) => entry.files.map((file) => file.path))).size;
   /** One file of a layer: its excerpts, with the places' marks, the open place's reason, and Whooper's draft comments. */
   function LayerFileView(fileProps: { file: LayerFile }) {
@@ -660,8 +667,29 @@ export function Walkthrough(props: Props) {
         >
           <div class="walk-column">
             <div data-part="verdict">{props.top}</div>
-            <section class="walk-section walk-prose" data-part="what" aria-labelledby={`what-${runId}`}>
-              <h3 id={`what-${runId}`}>What this PR does</h3>
+            <FoldSection
+              part="description"
+              runId={runId}
+              title="Description"
+              count={descriptionCount()}
+              open={sectionOpen("description")}
+              onToggle={(open) => setSectionOpen("description", open)}
+              class="walk-prose"
+            >
+              <Show when={description()} fallback={<p class="walk-muted">No description.</p>}>
+                {(text) => <DescriptionText text={text()} id={`description-text-${runId}`} />}
+              </Show>
+            </FoldSection>
+            <FoldSection
+              part="summary"
+              runId={runId}
+              title={`${TITLE}'s summary`}
+              foldedNote={plain(overview().summary)}
+              open={sectionOpen("summary")}
+              onToggle={(open) => setSectionOpen("summary", open)}
+              class="walk-prose"
+              unfolded={<Show when={examples()}>{(found) => <ExamplesLine examples={found()} onOpen={(button) => openView("inputs", button)} />}</Show>}
+            >
               <p><Inline text={overview().summary} /></p>
               <Show when={overview().before_after.length > 0}>
                 <div class="walk-table-box">
@@ -675,10 +703,16 @@ export function Walkthrough(props: Props) {
                   </table>
                 </div>
               </Show>
-              <Show when={examples()}>{(found) => <ExamplesLine examples={found()} onOpen={(button) => openView("inputs", button)} />}</Show>
-            </section>
-            <section class="walk-section" data-part="places" aria-labelledby={`places-${runId}`}>
-              <h3 id={`places-${runId}`}>Places to look <span class="walk-count">{places().length} · j and k step through them</span></h3>
+            </FoldSection>
+            <FoldSection
+              part="places"
+              runId={runId}
+              title="Places to look"
+              count={String(places().length)}
+              openNote={places().length > 1 ? "j and k step through them" : undefined}
+              open={sectionOpen("places")}
+              onToggle={(open) => setSectionOpen("places", open)}
+            >
               <Show when={places().length > 0} fallback={<p class="walk-muted">{TITLE} named no places to look.</p>}>
                 <div class="places-step" ref={stack.observe} data-places={runId} data-stacked={stack.narrow() ? "" : undefined}>
                   <div class="places-list" role="tablist" aria-orientation="vertical" aria-label="Places to look">
@@ -757,39 +791,46 @@ export function Walkthrough(props: Props) {
                   </div>
                 )}
               </Show>
-            </section>
+            </FoldSection>
             <Show when={otherDrafts().length > 0}>
-              <section class="walk-section walk-prose" data-part="other-drafts" aria-labelledby={`other-drafts-${runId}`}>
-                <h3 id={`other-drafts-${runId}`}>Other draft comments <span class="walk-count">{otherDrafts().length} · at no place to look</span></h3>
+              <FoldSection
+                part="other-drafts"
+                runId={runId}
+                title="Other draft comments"
+                count={`${otherDrafts().length} · at no place to look`}
+                open={sectionOpen("other-drafts")}
+                onToggle={(open) => setSectionOpen("other-drafts", open)}
+                class="walk-prose"
+              >
                 <For each={otherDrafts()}>{(finding) => <DraftThread store={props.store} findingId={finding} />}</For>
-              </section>
+              </FoldSection>
             </Show>
             <Show when={showCalls() ? overview().flow : null}>
               {(flow) => (
-                <section class="walk-section walk-view" data-part="calls" aria-labelledby={`calls-${runId}`}>
-                  <h3 id={`calls-${runId}`}>{viewName("calls")} <span class="walk-count">{flow().title} · click a call to see its line below</span></h3>
+                <FoldSection
+                  part="calls"
+                  runId={runId}
+                  title={viewName("calls")}
+                  count={flow().title}
+                  openNote="click a call to see its line below"
+                  open={sectionOpen("calls")}
+                  onToggle={(open) => setSectionOpen("calls", open)}
+                  class="walk-view"
+                >
                   <FlowDiagram flow={flow()} onOpen={openLine} />
-                </section>
+                </FoldSection>
               )}
             </Show>
-            <section class="walk-section walk-prose" data-part="checked" aria-labelledby={`checked-${runId}`}>
-              {/* Folded until the user opens it; open or folded, it stays so for every review until the page reloads. */}
-              <h3>
-                <button
-                  type="button"
-                  class="walk-fold"
-                  aria-expanded={checksOpen() ? "true" : "false"}
-                  aria-controls={`checked-list-${runId}`}
-                  onClick={() => setChecksOpen(!checksOpen())}
-                >
-                  {checksOpen() ? <ChevronDownIcon /> : <ChevronRightIcon />}
-                  <span id={`checked-${runId}`}>What {TITLE} checked and didn't</span>{" "}
-                  <span class="walk-count">
-                    Checked {plural(overview().checked.length, "thing")} · {overview().not_checked.length} not checked
-                  </span>
-                </button>
-              </h3>
-              <div class="walk-checks" id={`checked-list-${runId}`} hidden={!checksOpen()}>
+            <FoldSection
+              part="checked"
+              runId={runId}
+              title={`What ${TITLE} checked and didn't`}
+              count={`Checked ${plural(overview().checked.length, "thing")} · ${overview().not_checked.length} not checked`}
+              open={sectionOpen("checked")}
+              onToggle={(open) => setSectionOpen("checked", open)}
+              class="walk-prose"
+            >
+              <div class="walk-checks">
                 <div>
                   <h4>Checked</h4>
                   <ul><For each={overview().checked}>{(item) => <li><CheckIcon /><span><Inline text={item} /></span></li>}</For></ul>
@@ -799,53 +840,69 @@ export function Walkthrough(props: Props) {
                   <ul data-kind="not"><For each={overview().not_checked}>{(item) => <li><span aria-hidden="true">–</span><span><Inline text={item} /></span></li>}</For></ul>
                 </div>
               </div>
-              <Show when={showCoChange()}>
-                <div class="walk-view-summary" aria-label={viewName("co-change")}>
-                  <h4>{viewName("co-change")}</h4>
-                  <p>In git history, {plural(review().co_change.length, "file")} usually {review().co_change.length === 1 ? "changes" : "change"} with this PR's files, but this PR leaves {review().co_change.length === 1 ? "it" : "them"} alone:</p>
-                  <ul>
-                    <For each={review().co_change}>
-                      {(item) => <li><code>{item.path}</code> <span class="walk-muted">changed with {item.partner.split("/").at(-1)} in {Math.round(item.ratio * 100)}% of {plural(item.commits, "commit")}</span></li>}
-                    </For>
-                  </ul>
-                </div>
-              </Show>
-            </section>
-            <p class="walk-divider"><span>The change, layer by layer</span><span class="walk-muted">{plural(fileCount(), "file")} in {plural(layers().length, "layer")}</span></p>
-            <Show when={connections()}>
-              {(map) => (
-                <ConnectionsSummary connections={map()} headingId={`connections-${runId}`} onOpen={(button) => openView("connections", button)} />
-              )}
+            </FoldSection>
+            <Show when={showCoChange()}>
+              <FoldSection
+                part="co-change"
+                runId={runId}
+                title={viewName("co-change")}
+                count={plural(review().co_change.length, "file")}
+                open={sectionOpen("co-change")}
+                onToggle={(open) => setSectionOpen("co-change", open)}
+                class="walk-prose"
+              >
+                <p>In git history, {plural(review().co_change.length, "file")} usually {review().co_change.length === 1 ? "changes" : "change"} with this PR's files, but this PR leaves {review().co_change.length === 1 ? "it" : "them"} alone:</p>
+                <ul class="walk-co-change">
+                  <For each={review().co_change}>
+                    {(item) => <li><code>{item.path}</code> <span class="walk-muted">changed with {item.partner.split("/").at(-1)} in {Math.round(item.ratio * 100)}% of {plural(item.commits, "commit")}</span></li>}
+                  </For>
+                </ul>
+              </FoldSection>
             </Show>
-            <For each={layers()}>
-              {(entry) => (
-                <section class="walk-layer" data-layer={entry.layer.id} data-folded={folded(entry.layer) ? "" : undefined} aria-label={`Layer ${entry.number}: ${entry.layer.title}`}>
-                  <Show
-                    when={!folded(entry.layer)}
-                    fallback={
-                      <button type="button" class="walk-folded" aria-expanded="false" onClick={() => reopen(entry.layer.id, true)}>
-                        <Show when={isRead(entry.layer.id)}><span class="walk-folded-check"><CheckIcon /></span></Show>
-                        <span class="walk-eyebrow">Layer {entry.number} of {layers().length}</span>
-                        <span class="walk-folded-title">{entry.layer.title}</span>
-                        <span class="walk-muted">{plural(entry.files.length, "file")} · {isRead(entry.layer.id) ? "read" : HINT[entry.layer.read_hint]}</span>
-                      </button>
-                    }
-                  >
-                    <header class="walk-layer-head walk-prose">
-                      <p class="walk-eyebrow">Layer {entry.number} of {layers().length} · {HINT[entry.layer.read_hint]}</p>
-                      <h3>{entry.layer.title}</h3>
-                      <p><Inline text={entry.layer.intent} /></p>
-                    </header>
-                    <For each={entry.files}>{(file) => <LayerFileView file={file} />}</For>
-                    <div class="walk-layer-end walk-prose">
-                      <button type="button" class="pt-button" onClick={() => toggleRead(entry.layer.id)}>
-                        {isRead(entry.layer.id) ? `Layer ${entry.number} read · undo` : `Mark layer ${entry.number} read`}
-                      </button>
-                    </div>
-                  </Show>
-                </section>
-              )}
-            </For>
+            <FoldSection
+              part="layers"
+              runId={runId}
+              title="The change, layer by layer"
+              count={`${plural(fileCount(), "file")} in ${plural(layers().length, "layer")} · ${layers().filter((entry) => isRead(entry.layer.id)).length} read`}
+              open={sectionOpen("layers")}
+              onToggle={(open) => setSectionOpen("layers", open)}
+              bodyClass="walk-layers"
+            >
+              <Show when={connections()}>
+                {(map) => (
+                  <ConnectionsSummary connections={map()} headingId={`connections-${runId}`} onOpen={(button) => openView("connections", button)} />
+                )}
+              </Show>
+              <For each={layers()}>
+                {(entry) => (
+                  <section class="walk-layer" data-layer={entry.layer.id} data-folded={folded(entry.layer) ? "" : undefined} aria-label={`Layer ${entry.number}: ${entry.layer.title}`}>
+                    <Show
+                      when={!folded(entry.layer)}
+                      fallback={
+                        <button type="button" class="walk-folded" aria-expanded="false" onClick={() => reopen(entry.layer.id, true)}>
+                          <Show when={isRead(entry.layer.id)}><span class="walk-folded-check"><CheckIcon /></span></Show>
+                          <span class="walk-eyebrow">Layer {entry.number} of {layers().length}</span>
+                          <span class="walk-folded-title">{entry.layer.title}</span>
+                          <span class="walk-muted">{plural(entry.files.length, "file")} · {isRead(entry.layer.id) ? "read" : HINT[entry.layer.read_hint]}</span>
+                        </button>
+                      }
+                    >
+                      <header class="walk-layer-head walk-prose">
+                        <p class="walk-eyebrow">Layer {entry.number} of {layers().length} · {HINT[entry.layer.read_hint]}</p>
+                        <h3>{entry.layer.title}</h3>
+                        <p><Inline text={entry.layer.intent} /></p>
+                      </header>
+                      <For each={entry.files}>{(file) => <LayerFileView file={file} />}</For>
+                      <div class="walk-layer-end walk-prose">
+                        <button type="button" class="pt-button" onClick={() => toggleRead(entry.layer.id)}>
+                          {isRead(entry.layer.id) ? `Layer ${entry.number} read · undo` : `Mark layer ${entry.number} read`}
+                        </button>
+                      </div>
+                    </Show>
+                  </section>
+                )}
+              </For>
+            </FoldSection>
           </div>
         </div>
         <Show when={props.canDecide}>

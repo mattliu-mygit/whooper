@@ -455,7 +455,7 @@ export interface Ask {
   thread: number;
   question: string;
   finding: string | null;
-  /** Text the user selected in the review, and where it sits, such as "What this PR does" or
+  /** Text the user selected in the review, and where it sits, such as "Description" or
    * "src/api.go:42"; absent or null for a question about nothing selected. A follow-up has none of its
    * own: its conversation's first ask holds it. */
   quote?: string | null;

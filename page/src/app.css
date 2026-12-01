@@ -18,6 +18,11 @@ ul {
   list-style: none;
 }
 
+/* Markdown, such as a PR's description or an Ask answer, keeps its bullets. */
+.pt-markdown ul {
+  list-style: disc;
+}
+
 .w-hint {
   color: var(--s-text-muted);
   font-size: var(--s-size-xs);

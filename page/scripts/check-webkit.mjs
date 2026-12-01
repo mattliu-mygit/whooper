@@ -5,8 +5,8 @@
 // it once reloaded, and that in a narrow window a long line scrolled right stays scrolled once the
 // scroll ends and after the page reads the review again, as it does when Prompting Time says files
 // changed, and that typing in a draft comment's editor keeps its text and caret while running reviews
-// change their files and a terminal adds comments to the same file, that the walkthrough's What
-// Whooper checked and didn't opens and folds from the keyboard, and that ⌘F finds in the walkthrough
+// change their files and a terminal adds comments to the same file, that each of the walkthrough's
+// sections opens and folds from the keyboard, and that ⌘F finds in the walkthrough
 // and in a Diff file it opens, painting CSS highlights inside the diff's shadow root. Run `npx playwright install webkit`
 // once, then `npm run check:webkit`.
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
@@ -192,16 +192,24 @@ async function main() {
       throw new Error("The walkthrough drew its code anew when the page read the review again, which scrolls a long line back to its start.");
     console.log("ok: the walkthrough keeps its code as drawn when the page reads the review again");
 
-    // What Whooper checked and didn't starts folded, taking no room, and Enter and Space on its title open and fold it.
-    const fold = walk.frame.getByRole("button", { name: /^What Whooper checked and didn't/ });
-    const listHeight = () => fold.evaluate((button) => document.getElementById(button.getAttribute("aria-controls")).getBoundingClientRect().height);
-    if ((await fold.getAttribute("aria-expanded")) !== "false" || (await listHeight()) !== 0) throw new Error("What Whooper checked and didn't did not start folded.");
-    await fold.focus();
-    await fold.press("Enter");
-    if ((await fold.getAttribute("aria-expanded")) !== "true" || !((await listHeight()) > 0)) throw new Error("Enter on What Whooper checked and didn't did not open it.");
-    await fold.press(" ");
-    if ((await fold.getAttribute("aria-expanded")) !== "false" || (await listHeight()) !== 0) throw new Error("Space on What Whooper checked and didn't did not fold it.");
-    console.log("ok: What Whooper checked and didn't starts folded, and Enter and Space open and fold it");
+    // Every section folds behind its title: What Whooper checked and didn't and Whooper's summary start
+    // folded, taking no room, the rest open; Enter and Space on each title open and fold it.
+    const parts = await walk.frame.locator("[data-part] > h3 > button").evaluateAll((buttons) => buttons.map((button) => button.closest("[data-part]").getAttribute("data-part")));
+    if (parts.join(" ") !== "description summary places calls checked co-change layers") throw new Error(`The walkthrough's sections are ${parts.join(", ")}.`);
+    for (const part of parts) {
+      const fold = walk.frame.locator(`[data-part="${part}"] > h3 > button`);
+      const bodyHeight = () => fold.evaluate((button) => document.getElementById(button.getAttribute("aria-controls")).getBoundingClientRect().height);
+      const startsOpen = part !== "checked" && part !== "summary";
+      const isOpen = async () => (await fold.getAttribute("aria-expanded")) === "true" && (await bodyHeight()) > 0;
+      const isFolded = async () => (await fold.getAttribute("aria-expanded")) === "false" && (await bodyHeight()) === 0;
+      if (!(await (startsOpen ? isOpen() : isFolded()))) throw new Error(`The ${part} section did not start ${startsOpen ? "open" : "folded"}.`);
+      await fold.focus();
+      await fold.press("Enter");
+      if (!(await (startsOpen ? isFolded() : isOpen()))) throw new Error(`Enter on the ${part} section's title did not ${startsOpen ? "fold" : "open"} it.`);
+      await fold.press(" ");
+      if (!(await (startsOpen ? isOpen() : isFolded()))) throw new Error(`Space on the ${part} section's title did not ${startsOpen ? "open" : "fold"} it again.`);
+    }
+    console.log("ok: every section folds behind its title, the checks and Whooper's summary folded at first, and Enter and Space open and fold each");
 
     // Typing in a draft comment's editor while running reviews rewrite their logs, which the page
     // reads nothing again for, and a terminal adds comments on the same file, which draws it again
@@ -270,7 +278,7 @@ async function main() {
     const find = await open();
     await find.tab.goto(`${origin}/host/index.html?review=${WALKTHROUGH_RUN}`);
     await find.frame.getByRole("navigation", { name: "Walkthrough" }).waitFor();
-    await find.frame.getByRole("heading", { name: "What this PR does" }).click();
+    await find.frame.getByRole("region", { name: "Verdict" }).click();
     await find.tab.keyboard.press("Meta+f");
     const findBox = find.frame.getByRole("textbox", { name: "Find in this review" });
     await findBox.waitFor();

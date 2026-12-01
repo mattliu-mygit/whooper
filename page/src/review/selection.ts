@@ -10,7 +10,7 @@ export interface Selected {
 }
 
 /** Where an anchor sits, as the Ask panel and the ask's prompt say it: "orders.go:88", "orders.go:88
- * (a removed line)", or the part's name, such as "What this PR does". */
+ * (a removed line)", or the part's name, such as "Description". */
 export function anchorText(anchor: Anchor): string {
   if (anchor.kind === "prose") return anchor.from;
   return `${anchor.path}:${anchor.line}${anchor.side === "LEFT" ? " (a removed line)" : ""}`;
@@ -47,8 +47,8 @@ function draftOf(node: Node): { card: Element; path: string; side: "LEFT" | "RIG
   return { card, path: card.getAttribute("data-draft-path") ?? "", side, line: Number(card.getAttribute("data-draft-line")) };
 }
 
-/** The name of the part of the review node sits in: its nearest labelled section, such as "What this
- * PR does", "Layer 2: The handler", or "Draft comment on orders.go:88", or else "the review". */
+/** The name of the part of the review node sits in: its nearest labelled section, such as
+ * "Description", "Layer 2: The handler", or "Draft comment on orders.go:88", or else "the review". */
 function partOf(node: Node): string {
   const part = closest(node, (element) => element.matches("section[aria-labelledby], section[aria-label], article[aria-label]"));
   if (!part) return "the review";

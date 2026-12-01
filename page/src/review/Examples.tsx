@@ -18,7 +18,7 @@ const changed = (row: ExampleRow) => row.status === "different" && row.label ===
 const statusWord = (row: ExampleRow) => (row.label !== "ran_base_and_head" && (row.status === "same" || row.status === "different") ? null : STATUS[row.status]);
 
 /**
- * Example inputs, before and after, in one line under What this PR does: the inputs whose result
+ * Example inputs, before and after, in one line in Whooper's summary: the inputs whose result
  * changed between the base and the head, by function, or that none did, and Open all inputs, which
  * shows every input's table in the walkthrough's place.
  */
