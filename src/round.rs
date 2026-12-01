@@ -668,6 +668,22 @@ pub fn round(user: bool) -> Result<()> {
     }
 }
 
+/// How often whooper run looks for asks' checkout folders whose conversation went idle.
+const ASK_LOOK: Duration = Duration::from_secs(60);
+
+/// Lets go the asks' checkout folders whose conversation went idle, with their setup scripts' services
+/// (ask_workspace::free_idle), once ASK_LOOK passed since the last look. A teardown script it runs
+/// holds up whooper run's loop while it runs, a few seconds for a docker rm.
+fn free_idle_asks(looked: &mut Option<std::time::Instant>) {
+    if looked.is_some_and(|l| l.elapsed() < ASK_LOOK) || proc::stopping() {
+        return;
+    }
+    *looked = Some(std::time::Instant::now());
+    if let Ok(whooper) = Whooper::load() {
+        crate::ask_workspace::free_idle(&whooper);
+    }
+}
+
 /// How often whooper run looks whether a sync is due.
 const SYNC_LOOK: Duration = Duration::from_secs(2);
 
@@ -828,6 +844,7 @@ pub fn run() -> Result<()> {
         round_started: 0,
         looked: None,
     };
+    let mut asks_looked: Option<std::time::Instant> = None;
     let outcome = (|| -> Result<()> {
         // What reviews killed with an earlier whooper run left; the reviews of a round this process
         // started before it restarted in place go on, and keep their files.
@@ -851,6 +868,7 @@ pub fn run() -> Result<()> {
                     let how = proc::wait_pid_ticking(pid, &mut || {
                         syncs.tick();
                         restart_if_asked(&state);
+                        free_idle_asks(&mut asks_looked);
                     });
                     if how == Ended::Stopped {
                         return Err(proc::stopped());
@@ -892,6 +910,7 @@ pub fn run() -> Result<()> {
                 proc::check()?;
                 syncs.tick();
                 restart_if_asked(&state);
+                free_idle_asks(&mut asks_looked);
                 if user_round_due(&state) {
                     user = true;
                     break;
@@ -909,6 +928,7 @@ pub fn run() -> Result<()> {
                 let mut tick = || {
                     syncs.tick();
                     restart_if_asked(&state);
+                    free_idle_asks(&mut asks_looked);
                 };
                 if proc::wait_ticking(&mut round, None, false, &mut tick) == Ended::Stopped {
                     return Err(proc::stopped());
@@ -936,6 +956,7 @@ pub fn run() -> Result<()> {
                 let mut tick = || {
                     syncs.tick();
                     restart_if_asked(&state);
+                    free_idle_asks(&mut asks_looked);
                 };
                 if proc::wait_ticking(&mut round, None, false, &mut tick) == Ended::Stopped {
                     return Err(proc::stopped());

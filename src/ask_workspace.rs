@@ -1,0 +1,398 @@
+//! The writable checkouts an ask's agent works in, so it can run the PR's tests, break a line to see a
+//! test fail, and run scripts, as in a normal session at the PR's head: the PR's head and merge base as
+//! git worktrees head/ and base/ of the repo's clone, in <cache>/checkouts/<owner>-<repo>/ask-<n>/,
+//! beside the review's checkout folders (src/checkouts.rs), whose put and clean they reuse.
+//!
+//! A repo has at most SLOTS of them. Each belongs to one conversation, the asks that share a thread,
+//! from the first ask that takes it until it goes IDLE unused or another conversation needs a folder
+//! and every one is taken; ask.json in the folder names the conversation, when its last ask ended,
+//! and the setup script's variables once ask-setup ran it. A follow-up in the same conversation gets
+//! the folder as its last ask left it, with the agent's edits, builds, and databases; a new
+//! conversation takes a folder no conversation holds, or else the one its conversation used least
+//! recently, runs the old conversation's teardown script when its setup ran, and checks its commits
+//! out over what is there, discarding changes and removing untracked and ignored files.
+//!
+//! While an ask runs, it holds its folder by an exclusive flock, which goes with its process, so a
+//! killed ask leaves the folder to its conversation and to the next ask. The agent starts the repo's
+//! setup script itself with ask-setup when a test needs its services, such as databases, since most
+//! questions need none and the script can take minutes. Whooper runs the teardown script when the user
+//! stops an ask, when the folder goes to another conversation, and when whooper run, or the next ask,
+//! finds the folder IDLE unused (free_idle).
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use crate::config::Whooper;
+use crate::fsx::{self, Exit, Result};
+use crate::lock::{self, Flock};
+use crate::proc::{self, Ended};
+
+/// How many conversations of one repo have a checkout folder at once. Each holds two worktrees, about
+/// 840 MB for wandb/core, and possibly its setup script's databases. A constant; make it a setting
+/// should the user keep more conversations going at once and see their follow-ups lose their folder.
+pub const SLOTS: usize = 2;
+
+/// How long a conversation keeps its folder, and its databases running, after its last ask ended.
+pub const IDLE: Duration = Duration::from_secs(30 * 60);
+
+/// How long a teardown script may run before Whooper stops it.
+const TEARDOWN_LIMIT: Duration = Duration::from_secs(5 * 60);
+
+/// The file in a folder that names the conversation it belongs to.
+const RECORD: &str = "ask.json";
+
+/// The environment variable that names an ask's folder for the commands its agent runs, such as
+/// ask-setup.
+pub const ENV: &str = "WHOOPER_ASK_WORKSPACE";
+
+/// A checkout folder an ask holds while its agent runs.
+pub struct Workspace {
+    /// The folder, with no symbolic link in its path.
+    pub folder: PathBuf,
+    _flock: Flock,
+}
+
+impl Workspace {
+    pub fn head(&self) -> PathBuf {
+        self.folder.join("head")
+    }
+
+    pub fn base(&self) -> PathBuf {
+        self.folder.join("base")
+    }
+
+    /// The file ask-setup leaves the setup script's KEY=value lines in.
+    pub fn setup_env(&self) -> PathBuf {
+        self.folder.join("setup.env")
+    }
+
+    /// Records that the conversation's ask ended now, which starts its IDLE time, and lets the folder go.
+    pub fn done(self) {
+        if let Some(mut record) = fsx::read_json(&self.folder.join(RECORD)) {
+            record["used_at"] = json!(jiff::Timestamp::now().as_second());
+            let _ = fsx::write_file(&self.folder.join(RECORD), &fsx::pretty(&record), false);
+        }
+    }
+
+    /// Runs the teardown script when ask-setup ran the setup script, as when the user stops an ask:
+    /// the conversation keeps its folder, with the agent's changes, and a later ask runs ask-setup again.
+    pub fn tear_down(&self, whooper: &Whooper) {
+        tear_down(whooper, &self.folder);
+    }
+}
+
+/// The checkout folders of repo, ask-0 to ask-<SLOTS - 1>.
+fn slots(repo: &str) -> Vec<PathBuf> {
+    let top = crate::checkouts::checkouts_dir().join(repo.replace('/', "-"));
+    (0..SLOTS).map(|n| top.join(format!("ask-{n}"))).collect()
+}
+
+/// The conversation an ask belongs to: its review's run and its thread, the number of the ask that
+/// started it.
+fn conversation(run_id: &str, thread: u64) -> String {
+    format!("{run_id}/{thread}")
+}
+
+/// Takes the checkout folder of the conversation thread of run run_id about repo, with head and
+/// merge_base checked out in it: the conversation's own folder as its last ask left it, or another,
+/// made ready for it. Waits while every folder is held by a running ask, as when the user asks a third
+/// question at once with SLOTS 2; a stop ends the wait.
+pub fn take(
+    whooper: &Whooper,
+    repo: &str,
+    run: &Path,
+    run_id: &str,
+    thread: u64,
+    head: &str,
+    merge_base: &str,
+) -> Result<Workspace> {
+    free_idle(whooper);
+    let owner = conversation(run_id, thread);
+    let folders = slots(repo);
+    for folder in &folders {
+        fs::create_dir_all(folder)?;
+    }
+    loop {
+        let owned_by = |folder: &Path| {
+            fsx::read_json(&folder.join(RECORD))
+                .and_then(|r| r["conversation"].as_str().map(str::to_string))
+        };
+        if let Some(folder) = folders
+            .iter()
+            .find(|f| owned_by(f).as_deref() == Some(&owner))
+        {
+            // Another ask of the conversation, such as a retry while the first still runs, holds it
+            // until it ends.
+            if let Some(flock) = lock::try_exclusive(folder)? {
+                return Ok(Workspace {
+                    folder: fs::canonicalize(folder)?,
+                    _flock: flock,
+                });
+            }
+        } else {
+            // A folder no conversation holds first, then the one whose conversation used it least
+            // recently.
+            let mut order: Vec<(i64, &PathBuf)> = folders
+                .iter()
+                .map(|f| {
+                    let used = fsx::read_json(&f.join(RECORD))
+                        .map_or(i64::MIN, |r| r["used_at"].as_i64().unwrap_or(0));
+                    (used, f)
+                })
+                .collect();
+            order.sort();
+            for (_, folder) in order {
+                if let Some(flock) = lock::try_exclusive(folder)? {
+                    let workspace = Workspace {
+                        folder: fs::canonicalize(folder)?,
+                        _flock: flock,
+                    };
+                    prepare(whooper, &workspace, repo, run, &owner, head, merge_base)?;
+                    return Ok(workspace);
+                }
+            }
+        }
+        proc::check()?;
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// Makes the folder ready for a new conversation: the old one's teardown script, when its setup ran,
+/// then the commits checked out over what is there, under the clone's flock, as a review's checkouts.
+fn prepare(
+    whooper: &Whooper,
+    workspace: &Workspace,
+    repo: &str,
+    run: &Path,
+    owner: &str,
+    head: &str,
+    merge_base: &str,
+) -> Result<()> {
+    let folder = &workspace.folder;
+    tear_down(whooper, folder);
+    let _ = fs::remove_file(folder.join(RECORD));
+    let clone = whooper.repo(repo)?.clone;
+    {
+        let _held = lock::wait_exclusive(&clone.join(".git"))?;
+        crate::checkouts::put(&clone, &workspace.head(), head)?;
+        crate::checkouts::put(&clone, &workspace.base(), merge_base)?;
+    }
+    for name in ["setup.env", "changed.txt", "setup.log", "teardown.log"] {
+        let _ = fs::remove_file(folder.join(name));
+    }
+    let record = json!({
+        "conversation": owner,
+        "repo": repo,
+        "run": run,
+        "head_sha": head,
+        "merge_base": merge_base,
+        "used_at": jiff::Timestamp::now().as_second(),
+        "setup": null,
+    });
+    fsx::write_file(&folder.join(RECORD), &fsx::pretty(&record), false)?;
+    Ok(())
+}
+
+/// Runs the repo's teardown script with the variables the setup script ran with, when ask-setup ran
+/// it in folder, and records that it no longer did. What it prints goes to teardown.log in folder; a
+/// failure is only reported there.
+fn tear_down(whooper: &Whooper, folder: &Path) {
+    let Some(mut record) = fsx::read_json(&folder.join(RECORD)) else {
+        return;
+    };
+    let Some(env) = record["setup"]["env"].as_object().cloned() else {
+        return;
+    };
+    let script = record["repo"]
+        .as_str()
+        .and_then(|repo| whooper.repo(repo).ok())
+        .and_then(|r| r.teardown);
+    if let Some(script) = script
+        && let Ok(log) = fs::File::create(folder.join("teardown.log"))
+        && let Ok(err) = log.try_clone()
+    {
+        let mut command = Command::new(&script);
+        command
+            .envs(env.iter().map(|(k, v)| (k, v.as_str().unwrap_or_default())))
+            .stdin(Stdio::null())
+            .stdout(log)
+            .stderr(err);
+        if let Ok(mut child) = proc::spawn(&mut command) {
+            // A stop does not cut the teardown short: it removes what the setup script started.
+            proc::wait_with(&mut child, Some(TEARDOWN_LIMIT), true);
+        }
+    }
+    record["setup"] = Value::Null;
+    let _ = fsx::write_file(&folder.join(RECORD), &fsx::pretty(&record), false);
+}
+
+/// Lets go every folder of every repo whose conversation's last ask ended more than IDLE ago and that
+/// no ask holds: runs its teardown script when its setup ran, and forgets the conversation, so the
+/// folder holds no service and goes to the next conversation first. The worktrees stay as they are
+/// until the next conversation checks out its commits over them.
+pub fn free_idle(whooper: &Whooper) {
+    let now = jiff::Timestamp::now().as_second();
+    for top in fsx::entries(&crate::checkouts::checkouts_dir()) {
+        for folder in fsx::entries(&top) {
+            if !fsx::name_of(&folder).starts_with("ask-") {
+                continue;
+            }
+            let Some(record) = fsx::read_json(&folder.join(RECORD)) else {
+                continue;
+            };
+            let used = record["used_at"].as_i64().unwrap_or(0);
+            if now - used < IDLE.as_secs() as i64 {
+                continue;
+            }
+            if let Ok(Some(_held)) = lock::try_exclusive(&folder) {
+                tear_down(whooper, &folder);
+                let _ = fs::remove_file(folder.join(RECORD));
+            }
+        }
+    }
+}
+
+/// whooper ask-setup [teardown]: runs the repo's setup script for the ask's checkout folder, which the
+/// agent's environment names in WHOOPER_ASK_WORKSPACE, with the variables a review's setup script gets:
+/// WHOOPER_RUN_ID, unique to the conversation, for naming containers, WHOOPER_RUN, the review's run
+/// directory, WHOOPER_HEAD and WHOOPER_BASE, the folder's worktrees, WHOOPER_CHANGED, and
+/// WHOOPER_SETUP_ENV, setup.env in the folder, where the script leaves KEY=value lines for the
+/// commands that use its services. It passes on what the script prints, then says how to use those
+/// lines, and exits with the script's code. A setup that ran already in the conversation only says so.
+/// teardown runs the teardown script now. The folder records the variables before the script runs, so
+/// the teardown script runs later even for a setup that failed halfway.
+pub fn ask_setup(args: &[String]) -> Result<()> {
+    let die = |message: String| Exit::new(1, format!("whooper-ask-setup: {message}"));
+    let folder = std::env::var_os(ENV)
+        .map(PathBuf::from)
+        .filter(|f| f.join(RECORD).is_file())
+        .ok_or_else(|| {
+            die(format!(
+                "{ENV} names no ask checkout folder; only an ask's agent runs this"
+            ))
+        })?;
+    let teardown = match args {
+        [] => false,
+        [word] if word == "teardown" => true,
+        _ => return Err(die("usage: ask-setup [teardown]".into())),
+    };
+    proc::catch_signals();
+    let whooper = Whooper::load()?;
+    let path = folder.join(RECORD);
+    let mut record = fsx::read_json(&path).unwrap_or_default();
+    let env_file = folder.join("setup.env");
+    let how = format!(
+        "Run each command that uses them with the lines loaded, such as: set -a; . '{}'; set +a; go test ./...",
+        env_file.display()
+    );
+    if teardown {
+        if record["setup"].is_null() {
+            println!(
+                "The setup script has not run in this workspace, so there is nothing to tear down."
+            );
+        } else {
+            tear_down(&whooper, &folder);
+            print!(
+                "{}",
+                fsx::read_text(&folder.join("teardown.log")).unwrap_or_default()
+            );
+            println!("Ran the teardown script.");
+        }
+        return Ok(());
+    }
+    if !record["setup"].is_null() {
+        println!(
+            "The setup script already ran in this workspace; its lines are in {}:\n{}\n{how}",
+            env_file.display(),
+            fsx::read_text(&env_file).unwrap_or_default().trim_end()
+        );
+        return Ok(());
+    }
+    let text = |key: &str| record[key].as_str().unwrap_or_default().to_string();
+    let repo = text("repo");
+    let Some(script) = whooper.repo(&repo)?.setup else {
+        println!("{repo} has no setup script in Whooper's config, so there is nothing to start.");
+        return Ok(());
+    };
+    let clone = whooper.repo(&repo)?.clone;
+    let changed = crate::review::changed_files(&clone, &text("merge_base"), &text("head_sha"))?;
+    fs::write(folder.join("changed.txt"), changed)?;
+    fs::write(&env_file, "")?;
+    let shown = |p: PathBuf| p.display().to_string();
+    let env = json!({
+        // Names the conversation's containers apart from every review's and every other conversation's.
+        "WHOOPER_RUN_ID": format!("ask-{}", text("conversation").replace('/', "-")),
+        "WHOOPER_RUN": text("run"),
+        "WHOOPER_HEAD": shown(folder.join("head")),
+        "WHOOPER_BASE": shown(folder.join("base")),
+        "WHOOPER_CHANGED": shown(folder.join("changed.txt")),
+        "WHOOPER_SETUP_ENV": shown(env_file.clone()),
+        "GOCACHE": shown(whooper.go_cache()),
+    });
+    record["setup"] = json!({"env": env});
+    fsx::write_file(&path, &fsx::pretty(&record), false)?;
+    let mut command = Command::new(&script);
+    command
+        .envs(
+            env.as_object()
+                .into_iter()
+                .flatten()
+                .map(|(k, v)| (k, v.as_str().unwrap_or_default())),
+        )
+        .stdin(Stdio::null());
+    let mut child = proc::spawn(&mut command)?;
+    let code = match proc::wait(&mut child, None) {
+        Ended::Exited(code) => code,
+        _ => return Err(proc::stopped()),
+    };
+    if code != 0 {
+        return Err(Exit::new(
+            code,
+            format!(
+                "whooper-ask-setup: {} failed with exit code {code}; see its output above. ask-setup teardown removes what it started.",
+                script.display()
+            ),
+        ));
+    }
+    let lines = fsx::read_text(&env_file).unwrap_or_default();
+    if lines.trim().is_empty() {
+        println!("The setup script ran and left no variables.");
+    } else {
+        println!(
+            "The setup script ran. Its lines are in {}:\n{}\n{how}",
+            env_file.display(),
+            lines.trim_end()
+        );
+    }
+    Ok(())
+}
+
+/// The section an ask's prompt gives before the stack: the folder the agent works in, or why it has
+/// none.
+pub fn prompt_section(taken: &std::result::Result<Workspace, String>, has_setup: bool) -> String {
+    let mut lines = vec![String::new(), "## Your workspace".into(), String::new()];
+    match taken {
+        Ok(workspace) => {
+            lines.push(format!(
+                "Your working directory, `{}`, is a git worktree of Whooper's clone at the PR's head, and `{}` one at its merge base. Both are yours for this conversation: build, run the tests, add a test, break a line to see a test fail, and run scripts there. Your changes stay for this conversation's follow-ups and are discarded once it ends.",
+                workspace.head().display(),
+                workspace.base().display()
+            ));
+            if has_setup {
+                lines.push(String::new());
+                lines.push(format!(
+                    "When a test needs the services the repository's setup script starts, such as databases, run `ask-setup` once. It runs the setup script for this workspace, prints what it started, and leaves the variables those services need in `{}`. Whooper stops the services once the conversation ends; `ask-setup teardown` stops them sooner.",
+                    workspace.setup_env().display()
+                ));
+            }
+        }
+        Err(why) => lines.push(format!(
+            "Whooper could not check the PR out for you, so you have no workspace: {why}. Read the code with `ask-read pr` instead."
+        )),
+    }
+    lines.join("\n") + "\n"
+}

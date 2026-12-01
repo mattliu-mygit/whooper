@@ -399,7 +399,7 @@ pub fn clean(yes: bool) -> Result<()> {
             .filter(|f| f.is_dir())
             .count();
         println!(
-            "  {:>8}  {}, {} of the repo's head and merge base, which later reviews reuse",
+            "  {:>8}  {}, {} of the repo's head and merge base, which later reviews and asks reuse",
             size(disk_usage(&repo)),
             shown(&repo),
             fsx::plural(folders, "checkout folder", "checkout folders")

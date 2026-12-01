@@ -94,40 +94,56 @@ printf '{"type": "result", "subtype": "success", "result": "%s"}\n' "$answer""#,
     }
 }
 
-/// Checks a Claude ask run's arguments: the file tools, the shell, and the web tools, with only gh's PR
-/// read commands, whooper ask-read, and the web allowed, git and every Slack write denied, and no
-/// settings but its empty folder's, so no allow rule of the user's approves another command.
-fn assert_claude_ask_args(args: &[String]) {
+/// Checks a Claude ask run's arguments: auto mode with no permission prompts, as a review runs, and
+/// every tool; GitHub writes, gh api, git push, git remote, edits of the review's record, and the Slack
+/// writes denied; and no settings but the project's, so no allow rule or hook of the user's approves
+/// what auto mode would not.
+fn assert_claude_ask_args(args: &[String], run: &std::path::Path) {
     let after = |flag: &str| args[args.iter().position(|a| a == flag).unwrap() + 1].clone();
     let between = |from: &str, to: &str| {
         let start = args.iter().position(|a| a == from).unwrap() + 1;
         let end = args.iter().position(|a| a == to).unwrap();
         args[start..end].to_vec()
     };
-    assert_eq!(
-        after("--tools"),
-        "Read,Grep,Glob,Skill,Bash,WebFetch,WebSearch"
-    );
-    assert_eq!(after("--permission-mode"), "dontAsk");
+    assert_eq!(after("--permission-mode"), "auto");
+    assert_eq!(after("--permission-prompts"), "none");
     assert_eq!(after("--setting-sources"), "project");
     assert!(args.contains(&"--strict-mcp-config".to_string()));
-    let whooper = fs::canonicalize(env!("CARGO_BIN_EXE_whooper")).unwrap();
-    assert_eq!(
-        between("--allowedTools", "--disallowedTools"),
-        [
-            "Bash(gh pr view *)".to_string(),
-            "Bash(gh pr diff *)".into(),
-            "Bash(gh pr list *)".into(),
-            "Bash(gh pr checks *)".into(),
-            "Bash(ask-read *)".into(),
-            format!("Bash({} ask-read *)", whooper.display()),
-            "WebFetch".into(),
-            "WebSearch".into(),
-        ]
+    for gone in ["--tools", "--allowedTools", "dontAsk"] {
+        assert!(!args.contains(&gone.to_string()), "{gone}");
+    }
+    // No rule names a folder of the run directory, which would deny the ask's scratch folder in asks/.
+    assert!(!args.iter().any(|a| a.ends_with("/*)")), "{args:?}");
+    let denied = between("--disallowedTools", "--add-dir");
+    let record = fs::canonicalize(run).unwrap();
+    for want in [
+        "Bash(gh pr comment*)".to_string(),
+        "Bash(gh pr review*)".into(),
+        "Bash(gh pr merge*)".into(),
+        "Bash(gh pr edit*)".into(),
+        "Bash(gh pr create*)".into(),
+        "Bash(gh pr close*)".into(),
+        "Bash(gh issue comment*)".into(),
+        "Bash(gh release create*)".into(),
+        "Bash(gh api*)".into(),
+        "Bash(gh auth*)".into(),
+        "Bash(git push*)".into(),
+        "Bash(git remote*)".into(),
+        format!("Edit(/{}/*.json)", record.display()),
+        format!("Edit(/{}/*.patch)", record.display()),
+        format!("Edit(/{}/asks/*.json)", record.display()),
+        format!("Edit(/{}/asks/*.md)", record.display()),
+    ] {
+        assert!(denied.contains(&want), "{want} not in {denied:?}");
+    }
+    assert!(
+        denied
+            .last()
+            .unwrap()
+            .contains("mcp__claude_ai_Slack__slack_send_message_draft")
     );
-    let denied = between("--disallowedTools", "--permission-mode");
-    assert_eq!(denied[0], "Bash(git *)");
-    assert!(denied[1].contains("mcp__claude_ai_Slack__slack_send_message_draft"));
+    // gh's reads stay allowed.
+    assert!(!denied.iter().any(|d| d.starts_with("Bash(gh pr view")));
 }
 
 fn text(o: &Output) -> (Option<i32>, String, String) {
@@ -206,7 +222,7 @@ fn the_prompt_names_the_question_the_finding_and_each_record_file() {
 }
 
 #[test]
-fn the_claude_ask_run_may_read_prs_and_the_web_and_run_no_other_command() {
+fn the_claude_ask_run_runs_like_a_review_with_github_writes_denied() {
     let a = Ask::new();
     let out = a.ask(&[RUN_ID, QUESTION]);
     assert_eq!(
@@ -218,28 +234,29 @@ fn the_claude_ask_run_may_read_prs_and_the_web_and_run_no_other_command() {
         )
     );
     let args = a.recorded("args");
-    assert_claude_ask_args(&args);
+    assert_claude_ask_args(&args, &a.run);
     let add = args.iter().position(|a| a == "--add-dir").unwrap();
     assert_eq!(
         fs::canonicalize(&args[add + 1]).unwrap(),
         fs::canonicalize(&a.run).unwrap()
     );
-    assert_eq!(
-        args[add + 2],
-        a.w.home.join(".claude/skills").display().to_string()
-    );
-    // The file tools read the asks' read-only checkouts too.
-    let trees = a.w.root().join("cache/whooper/ask-trees");
-    assert_eq!(args[add + 3], trees.display().to_string());
-    assert!(trees.is_dir());
-    assert!(args.contains(&"--no-session-persistence".to_string()));
-    // It runs in an empty folder whose only files link to the user's skills, so no project's settings
-    // load and the skills load as the folder's own, and hold ask-read, first on the shell's PATH, which
-    // runs whooper ask-read.
-    assert_eq!(a.recorded("files"), [".claude", "bin"]);
-    // The folder is gone once the ask ends, and pwd names it by /private/var where PATH has /var.
+    // The tools folder, whose .claude/skills links to the user's skills, then the skills, then the asks'
+    // read-only checkouts; with no workspace, as for a review whose repo Whooper has no clone of, no
+    // more.
     let cwd = a.recorded("cwd")[0].clone();
     let folder = cwd.rsplit('/').next().unwrap();
+    assert!(args[add + 2].ends_with(&format!("/{folder}")), "{args:?}");
+    assert_eq!(
+        args[add + 3],
+        a.w.home.join(".claude/skills").display().to_string()
+    );
+    let trees = a.w.root().join("cache/whooper/ask-trees");
+    assert_eq!(args[add + 4], trees.display().to_string());
+    assert_eq!(args[add + 5], "--no-session-persistence");
+    assert!(trees.is_dir());
+    // Without a workspace it starts in the tools folder, which holds ask-read and ask-setup, first on
+    // the shell's PATH.
+    assert_eq!(a.recorded("files"), [".claude", "bin"]);
     let found = a.recorded("ask-read-path")[0].clone();
     assert!(
         found.ends_with(&format!("/{folder}/bin/ask-read")),
@@ -255,8 +272,27 @@ fn the_claude_ask_run_may_read_prs_and_the_web_and_run_no_other_command() {
         a.recorded("skills"),
         [a.w.home.join(".claude/skills").display().to_string()]
     );
-    // gh reads GitHub with the user's login.
-    assert!(!a.recorded("env").iter().any(|l| l.starts_with("GH_TOKEN=")));
+    let env = a.recorded("env");
+    // gh reads GitHub with the user's login; git push fails whatever the command's text; and temporary
+    // files go to the ask's scratch folder, gone once it ends.
+    assert!(!env.iter().any(|l| l.starts_with("GH_TOKEN=")));
+    for want in [
+        "GIT_CONFIG_COUNT=3",
+        "GIT_CONFIG_KEY_0=url.whooper-asks-do-not-push://.pushInsteadOf",
+        "GIT_CONFIG_VALUE_0=https://",
+        "GIT_CONFIG_VALUE_1=ssh://",
+        "GIT_CONFIG_VALUE_2=git@",
+        "GIT_SSH_COMMAND=false",
+    ] {
+        assert!(env.contains(&want.to_string()), "{want}");
+    }
+    let tmp = a.run.join("asks/1.tmp");
+    assert!(
+        env.contains(&format!("TMPDIR={}", tmp.display())),
+        "{env:?}"
+    );
+    assert!(!tmp.exists());
+    assert!(!env.iter().any(|l| l.starts_with("WHOOPER_ASK_WORKSPACE=")));
     let saved = read_json(&a.run.join("asks/1.json"));
     assert_eq!(
         (
@@ -442,7 +478,7 @@ fn a_review_has_no_spending_limit_unless_the_config_sets_one() {
 }
 
 #[test]
-fn the_devin_ask_run_starts_read_only_in_an_empty_directory() {
+fn the_devin_ask_run_runs_in_dangerous_mode_like_a_review_with_github_writes_denied() {
     let a = Ask::new();
     let mut ran = read_json(&a.run.join("run.json"));
     ran["agent"] = json!("devin");
@@ -491,7 +527,7 @@ echo '{"session_id": "session-7", "steps": []}' > "$export""#,
     let args = a.recorded("args");
     let after = |flag: &str| args[args.iter().position(|a| a == flag).unwrap() + 1].clone();
     let prefix = a.run.join("asks/1");
-    assert_eq!(after("--permission-mode"), "accept-edits");
+    assert_eq!(after("--permission-mode"), "dangerous");
     assert_eq!(after("--model"), "devin-review-model");
     for (flag, suffix) in [
         ("--config", ".devin-config.json"),
@@ -504,22 +540,13 @@ echo '{"session_id": "session-7", "steps": []}' > "$export""#,
                 .join(format!("1{suffix}"))
         );
     }
-    // The user's config without its allow rules, which could approve a command or a write outside the
-    // working directory; with only gh's PR read commands, whooper ask-read, and web fetches allowed; and
-    // with git and Slack denied.
+    // The user's config, as a review gets it, with deny rules for GitHub's writes, git push and remote
+    // changes, and Slack, which hold in dangerous mode.
     let used = read_json(&a.w.fakes.join("config.json"));
     assert_eq!(used["agent"], json!({"model": "user-model"}));
-    let whooper = fs::canonicalize(env!("CARGO_BIN_EXE_whooper")).unwrap();
     assert_eq!(
         used["permissions"]["allow"],
-        json!([
-            "Exec(gh pr view)",
-            "Exec(gh pr diff)",
-            "Exec(gh pr list)",
-            "Exec(gh pr checks)",
-            format!("Exec({} ask-read)", whooper.display()),
-            "Fetch(https://*/*)"
-        ])
+        json!(["Exec(git)", "Write(/**)"])
     );
     let denied: Vec<&str> = used["permissions"]["deny"]
         .as_array()
@@ -527,7 +554,19 @@ echo '{"session_id": "session-7", "steps": []}' > "$export""#,
         .iter()
         .map(|d| d.as_str().unwrap())
         .collect();
-    assert_eq!(denied[..2], ["Exec(rm)", "Exec(git)"]);
+    assert_eq!(
+        denied[..3],
+        ["Exec(rm)", "Exec(gh pr comment)", "Exec(gh pr review)"]
+    );
+    for want in [
+        "Exec(gh pr merge)",
+        "Exec(gh api)",
+        "Exec(gh auth)",
+        "Exec(git push)",
+        "Exec(git remote)",
+    ] {
+        assert!(denied.contains(&want), "{want}");
+    }
     assert!(
         denied.iter().any(|d| d.starts_with("mcp__slack")),
         "{denied:?}"
@@ -539,14 +578,19 @@ echo '{"session_id": "session-7", "steps": []}' > "$export""#,
         .collect();
     assert!(!env.contains(&"ACP_BACKEND".to_string()));
     assert!(!env.contains(&"WINDSURF_EXT_HOST_PID".to_string()));
-    // It starts in an empty directory, not the run's, with only its prompt, which asks for the answer
-    // in answer.md through the file-writing tool.
+    // Without a workspace, as for a review whose repo Whooper has no clone of, it starts in its own
+    // folder, with its prompt, which asks for the answer in answer.md there, and its tools.
     let cwd = &a.recorded("cwd")[0];
     assert!(!cwd.contains(a.run.to_str().unwrap()));
-    assert_eq!(a.recorded("files"), ["prompt.md"]);
+    assert_eq!(a.recorded("files"), ["bin", "prompt.md"]);
     let prompt = fs::read_to_string(a.w.fakes.join("prompt")).unwrap();
     assert!(prompt.starts_with(&a.prompt(1)));
-    assert!(prompt.contains("answer.md in the working directory with your file-writing tool"));
+    let folder = cwd.rsplit('/').next().unwrap();
+    assert!(
+        prompt.contains(&format!("/{folder}/answer.md with your file-writing tool")),
+        "{prompt}"
+    );
+    assert!(prompt.contains("`ask-read pr <owner/repo> <n>`"));
     assert_eq!(a.recorded("removed"), ["rm session-7 --force"]);
     assert_eq!(read_json(&a.run.join("asks/1.json"))["agent"], "devin");
     // Devin's run has no answer so far to stream: its answer is a file it writes at the end.
@@ -1316,7 +1360,7 @@ echo '{"session_id": "s", "steps": []}' > "$export""#,
     assert!(seen.len() >= 3, "{seen:?}");
     let args = a.recorded("args");
     let after = |flag: &str| args[args.iter().position(|a| a == flag).unwrap() + 1].clone();
-    assert_claude_ask_args(&args);
+    assert_claude_ask_args(&args, &a.run);
     assert_eq!(after("--model"), "review-model");
     assert!(args.contains(&"--include-partial-messages".to_string()));
     fs::write(a.w.fakes.join("go"), "").unwrap();
@@ -1419,25 +1463,23 @@ fn the_prompt_lists_the_prs_stack_before_the_question_and_says_what_else_the_age
     let prompt = a.prompt(1);
     assert!(prompt.contains("## The pull request's stack\n\nWhooper could not read the PR's stack from GitHub (whooper-request: gh api graphql failed)."), "{prompt}");
     assert!(prompt.ends_with(&format!("\n## The question\n\n{QUESTION}\n")));
-    let whooper = fs::canonicalize(env!("CARGO_BIN_EXE_whooper")).unwrap();
     for want in [
-        "`gh pr diff <n> -R <owner/repo>`".to_string(),
-        "`ask-read pr <owner/repo> <n>`".into(),
-        "`ask-read github <endpoint>`".into(),
-        "read and search them with\n   Read, Grep, and Glob".into(),
-        "with WebSearch and WebFetch".into(),
-        "with no variables and no `;` or `&&`".into(),
-        "When a call is denied anyway, say which one in your answer\n   and go on another way"
-            .into(),
-        "Say which PR and\n   commit each fact comes from".into(),
+        "`gh pr diff <n> -R <owner/repo>`",
+        "`ask-read pr <owner/repo> <n>`",
+        "`ask-read github <endpoint>`",
+        "with WebSearch and WebFetch",
+        "break a line\n   (a mutation) to see whether a test fails",
+        "say the command and its result",
+        "denies gh's commands that write, `gh api`, `git push`, and `git remote`",
+        "When a call is denied, say which one in your answer and go on another way",
+        "Say which PR and\n   commit each fact comes from",
     ] {
-        assert!(prompt.contains(&want), "{want}");
+        assert!(prompt.contains(want), "{want}");
     }
-    assert!(!prompt.contains(&format!("{} ask-read", whooper.display())));
-    // Whooper has no clone of the review's repo, so neither commit is checked out, and the prompt says
-    // why, before the stack.
-    assert!(prompt.contains("\n## The code on disk\n\nEvery file of example-org/example-repo at the review's two commits, checked out read-only for your file tools, so you can read and search the code itself; the review's own checkouts are gone or changed since:\n- the PR's head, commit `h1`: not checked out (Whooper has no clone of example-org/example-repo:"), "{prompt}");
-    assert!(prompt.find("## The code on disk") < prompt.find("## The pull request's stack"));
+    // The review's run.json names no merge base, so the ask has no workspace, and the prompt says why,
+    // before the stack.
+    assert!(prompt.contains("\n## Your workspace\n\nWhooper could not check the PR out for you, so you have no workspace: the review's run.json names no repo, head, or merge base. Read the code with `ask-read pr` instead.\n"), "{prompt}");
+    assert!(prompt.find("## Your workspace") < prompt.find("## The pull request's stack"));
     assert!(!prompt.contains("This run has no GitHub login"));
     // A PR in no stack.
     fake_github(&a.w);
@@ -1689,38 +1731,221 @@ while :; do sleep 0.05; done"#,
     );
 }
 
+impl Ask {
+    /// Points the review's run.json at PR 12 of sample-org/plain-repo, which adds a line to a.txt, and
+    /// returns the folder of the repo's asks' checkout folders.
+    fn on_a_clone(&self) -> PathBuf {
+        let (_, base) = self
+            .w
+            .pull_request(&[("a.txt", "one\n")], &[("a.txt", "one\ntwo\n")]);
+        let head = self
+            .w
+            .git(&self.w.root().join("origin"), &["rev-parse", "pr-12"]);
+        fs::write(
+            self.run.join("run.json"),
+            json!({"repo": "sample-org/plain-repo", "pr": 12, "head_sha": head,
+                   "merge_base": base, "run_id": RUN_ID, "agent": "claude"})
+            .to_string(),
+        )
+        .unwrap();
+        self.w
+            .root()
+            .join("cache/whooper/checkouts/sample-org-plain-repo")
+    }
+
+    /// Makes the conversation that holds folder look as if its last ask ended long ago.
+    fn age(&self, folder: &std::path::Path) {
+        let path = folder.join("ask.json");
+        let mut record = read_json(&path);
+        record["used_at"] = json!(0);
+        fs::write(path, record.to_string()).unwrap();
+    }
+}
+
+/// A claude that records what its working directory holds, edits a.txt there, adds new.txt, tries a
+/// git push, and answers.
+fn editing_claude(a: &Ask) {
+    a.w.fake(
+        "claude",
+        r#"fakes="${0%/*}"
+pwd > "$fakes/cwd"
+cat a.txt > "$fakes/before"
+ls -A > "$fakes/files"
+cat ../base/a.txt > "$fakes/base"
+env > "$fakes/env"
+echo changed >> a.txt
+echo scratch > new.txt
+git push https://example.invalid/repo HEAD:refs/heads/x > "$fakes/push" 2>&1
+printf '{"type": "result", "subtype": "success", "result": "%s"}\n' "Checked.""#,
+    );
+}
+
 #[test]
-fn an_ask_checks_the_reviews_head_and_merge_base_out_read_only_and_names_them_in_the_prompt() {
+fn an_ask_works_in_a_checkout_its_conversation_keeps_and_a_new_conversation_gets_it_clean() {
     let a = Ask::new();
-    let (_, base) =
-        a.w.pull_request(&[("a.txt", "one\n")], &[("a.txt", "one\ntwo\n")]);
-    let head = a.w.git(&a.w.root().join("origin"), &["rev-parse", "pr-12"]);
-    fs::write(
-        a.run.join("run.json"),
-        json!({"repo": "sample-org/plain-repo", "pr": 12, "head_sha": head,
-               "merge_base": base, "run_id": RUN_ID, "agent": "claude"})
-        .to_string(),
-    )
-    .unwrap();
+    let top = a.on_a_clone();
+    editing_claude(&a);
+    let (first, second) = (top.join("ask-0"), top.join("ask-1"));
+    let ran_in = |folder: &PathBuf, before: &str| {
+        assert_eq!(
+            a.recorded("cwd"),
+            [folder.join("head").display().to_string()]
+        );
+        assert_eq!(
+            fs::read_to_string(a.w.fakes.join("before")).unwrap(),
+            before
+        );
+        assert_eq!(fs::read_to_string(a.w.fakes.join("base")).unwrap(), "one\n");
+    };
+
     assert_eq!(text(&a.ask(&[RUN_ID, QUESTION])).0, Some(0));
-    let trees =
-        a.w.root()
-            .join("cache/whooper/ask-trees/sample-org-plain-repo");
-    let want = format!(
-        "- the PR's head, commit `{}`: `{}`\n- the merge base, where the PR's branch leaves its base branch, commit `{}`: `{}`\n",
-        &head[..12],
-        trees.join(&head).display(),
-        &base[..12],
-        trees.join(&base).display()
+    ran_in(&first, "one\ntwo\n");
+    assert!(a.prompt(1).contains(&format!(
+        "\n## Your workspace\n\nYour working directory, `{}`, is a git worktree of Whooper's clone at the PR's head, and `{}` one at its merge base.",
+        first.join("head").display(),
+        first.join("base").display()
+    )), "{}", a.prompt(1));
+    // The repo has no setup script, so the prompt says nothing of ask-setup.
+    assert!(!a.prompt(1).contains("run `ask-setup` once"));
+    let env = a.recorded("env");
+    assert!(
+        env.contains(&format!("WHOOPER_ASK_WORKSPACE={}", first.display())),
+        "{env:?}"
     );
-    assert!(a.prompt(1).contains(&want), "{}", a.prompt(1));
+    // git push fails by the run's environment, before it reaches the network.
+    let push = fs::read_to_string(a.w.fakes.join("push")).unwrap();
+    assert!(push.contains("whooper-asks-do-not-push"), "{push}");
     assert_eq!(
-        fs::read_to_string(trees.join(&head).join("a.txt")).unwrap(),
-        "one\ntwo\n"
+        read_json(&first.join("ask.json"))["conversation"],
+        format!("{RUN_ID}/1")
+    );
+
+    // A follow-up gets the folder as the conversation left it.
+    assert_eq!(
+        text(&a.ask(&[RUN_ID, "And then?", "--thread", "1"])).0,
+        Some(0)
+    );
+    ran_in(&first, "one\ntwo\nchanged\n");
+    assert!(a.recorded("files").contains(&"new.txt".to_string()));
+
+    // A new conversation gets a folder no conversation holds, checked out clean.
+    assert_eq!(text(&a.ask(&[RUN_ID, "Another question?"])).0, Some(0));
+    ran_in(&second, "one\ntwo\n");
+
+    // With both held, the next takes the one used least recently, and checks its commits out over the
+    // old conversation's changes, removing its new files.
+    a.age(&first);
+    assert_eq!(text(&a.ask(&[RUN_ID, "A fourth question?"])).0, Some(0));
+    ran_in(&first, "one\ntwo\n");
+    assert!(!a.recorded("files").contains(&"new.txt".to_string()));
+    assert_eq!(
+        read_json(&first.join("ask.json"))["conversation"],
+        format!("{RUN_ID}/4")
+    );
+    // The first conversation's follow-up now takes the folder the fourth did not.
+    a.age(&second);
+    assert_eq!(
+        text(&a.ask(&[RUN_ID, "Still there?", "--thread", "1"])).0,
+        Some(0)
+    );
+    ran_in(&second, "one\ntwo\n");
+}
+
+#[test]
+fn ask_setup_runs_the_setup_script_once_and_teardown_runs_on_stop_and_once_idle() {
+    let a = Ask::new();
+    let top = a.on_a_clone();
+    let folder = top.join("ask-0");
+    let log = a.w.root().join("scripts.log");
+    a.w.set_config(
+        "[repos.\"sample-org/plain-repo\"]\n",
+        "[repos.\"sample-org/plain-repo\"]\nsetup = \"setup.sh\"\nteardown = \"teardown.sh\"\n",
+    );
+    script(
+        &a.w.config.with_file_name("setup.sh"),
+        &format!(
+            "echo \"setup $WHOOPER_RUN_ID $WHOOPER_HEAD $(cat \"$WHOOPER_CHANGED\")\" >> '{}'\necho DB_URL=postgres://x >> \"$WHOOPER_SETUP_ENV\"\necho 'Databases: one.'",
+            log.display()
+        ),
+    );
+    script(
+        &a.w.config.with_file_name("teardown.sh"),
+        &format!("echo \"teardown $WHOOPER_RUN_ID\" >> '{}'", log.display()),
+    );
+    let logged = || fs::read_to_string(&log).unwrap_or_default();
+    a.w.fake(
+        "claude",
+        r#"fakes="${0%/*}"
+ask-setup > "$fakes/setup" 2>&1
+ask-setup > "$fakes/again" 2>&1
+printf '{"type": "result", "subtype": "success", "result": "%s"}\n' "Checked.""#,
+    );
+    assert_eq!(text(&a.ask(&[RUN_ID, QUESTION])).0, Some(0));
+    assert_eq!(
+        logged(),
+        format!(
+            "setup ask-{RUN_ID}-1 {} a.txt\n",
+            folder.join("head").display()
+        )
+    );
+    let setup = fs::read_to_string(a.w.fakes.join("setup")).unwrap();
+    let env_file = folder.join("setup.env");
+    assert!(setup.contains("Databases: one."), "{setup}");
+    assert!(setup.contains(&format!("DB_URL=postgres://x\nRun each command that uses them with the lines loaded, such as: set -a; . '{}'; set +a; go test ./...", env_file.display())), "{setup}");
+    let again = fs::read_to_string(a.w.fakes.join("again")).unwrap();
+    assert!(
+        again.starts_with("The setup script already ran in this workspace"),
+        "{again}"
+    );
+    assert!(a.prompt(1).contains("run `ask-setup` once"));
+
+    // A new conversation finds the first one idle, so the first's services stop and its folder is free.
+    a.age(&folder);
+    a.w.fake(
+        "claude",
+        r#"printf '{"type": "result", "subtype": "success", "result": "%s"}\n' "Checked.""#,
+    );
+    assert_eq!(text(&a.ask(&[RUN_ID, "Another?"])).0, Some(0));
+    assert_eq!(
+        logged().lines().last().unwrap(),
+        format!("teardown ask-{RUN_ID}-1")
     );
     assert_eq!(
-        fs::read_to_string(trees.join(&base).join("a.txt")).unwrap(),
-        "one\n"
+        read_json(&folder.join("ask.json"))["conversation"],
+        format!("{RUN_ID}/2")
     );
-    assert!(fs::write(trees.join(&head).join("a.txt"), "x").is_err());
+
+    // Stop ends the agent with what it started, then stops the services ask-setup started.
+    a.w.fake(
+        "claude",
+        r#"fakes="${0%/*}"
+ask-setup > "$fakes/setup" 2>&1
+sleep 60 &
+echo $! > "$fakes/test.pid"
+wait"#,
+    );
+    let child = a.start(&[RUN_ID, "Run the tests?", "--thread", "2"]);
+    wait_for("the setup script", || {
+        logged().contains(&format!("setup ask-{RUN_ID}-2"))
+    });
+    wait_for("the test's pid", || a.w.fakes.join("test.pid").exists());
+    let test: i32 = fs::read_to_string(a.w.fakes.join("test.pid"))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let out = a.ask(&[RUN_ID, "--stop", "3"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out).2);
+    child.wait_with_output().unwrap();
+    assert!(ends_within(test, 5));
+    assert_eq!(
+        logged().lines().last().unwrap(),
+        format!("teardown ask-{RUN_ID}-2")
+    );
+    // The conversation keeps its folder, now with no services running.
+    let record = read_json(&folder.join("ask.json"));
+    assert_eq!(
+        (&record["conversation"], &record["setup"]),
+        (&json!(format!("{RUN_ID}/2")), &Value::Null)
+    );
 }

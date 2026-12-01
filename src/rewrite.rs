@@ -378,7 +378,7 @@ fn rewrite(
             PathBuf::from(format!("{}.transcript.jsonl", prefix.display())),
             work.path().join("partial.md"),
             run.join(format!("{PREFIX}.steps.txt")),
-            run.to_path_buf(),
+            vec![run.to_path_buf()],
         )
     });
     let env = vec![
@@ -390,7 +390,7 @@ fn rewrite(
     let ended = crate::agent::run(
         whooper,
         agent,
-        &crate::agent::Job::Ask {
+        &crate::agent::Job::Read {
             prompt: &prompt,
             answer: &answer,
             prefix: &prefix,

@@ -59,11 +59,13 @@ const ASKING_AT_MOST: i64 = 24 * 60 * 60;
 /// the answer. whooper ask <run-id> --stop <n> [--json] stops ask n while its agent answers
 /// (stop_ask). A review a live whooper review still runs gets no ask. A review stopped before it
 /// wrote run.json left failure.txt and recorded no agent, so without [jobs] ask the config's review
-/// agent answers about it. The new run may read the review's record, read-only checkouts of the
-/// review's head and merge base, which the ask makes before it starts (src/ask_trees.rs), read any PR
-/// with gh's PR read commands and whooper ask-read, which never write to GitHub, and read the web; it
-/// writes nothing but its answer and has every Slack write denied. The prompt ends with the folders of
-/// those checkouts and the PR's stack as GitHub has it when the ask starts.
+/// agent answers about it. The new run works as a review's does, in a writable checkout of the review's
+/// head and merge base that its conversation keeps for its follow-ups (src/ask_workspace.rs), where it
+/// may build, run tests and scripts, and edit; it reads GitHub with the user's login, any PR's code
+/// with whooper ask-read, and the web, and every GitHub write, git push, git remote change, and Slack
+/// write is denied (src/agent.rs). The prompt ends with the checkout's folders and the PR's stack as
+/// GitHub has it when the ask starts. A stopped ask runs the repo's teardown script when the agent
+/// ran the setup script with ask-setup.
 /// A run that passes [ask] timeout_minutes is stopped with everything it started, and its record
 /// says failed; its number is not used again.
 pub fn ask(args: &[String]) -> Result<()> {
@@ -252,6 +254,8 @@ pub fn ask(args: &[String]) -> Result<()> {
                     let _ = fs::remove_file(old_file);
                 }
             }
+            // The scratch folder a killed run left.
+            let _ = fs::remove_dir_all(scratch(&asks, n));
             let record = asking(
                 n,
                 thread,
@@ -321,24 +325,27 @@ pub fn ask(args: &[String]) -> Result<()> {
             (n, record)
         }
     };
-    let prefix = asks.join(n.to_string());
     let answer = work.path().join("answer.md");
     let partial = asks.join(format!("{n}.partial.md"));
     let steps = asks.join(format!("{n}.steps.txt"));
-    // Claude's transcript streams the answer as it is written; Devin's has it only at the end.
-    let streaming = (agent == "claude").then(|| {
-        Streaming::start(
-            PathBuf::from(format!("{}.transcript.jsonl", prefix.display())),
-            partial.clone(),
-            steps.clone(),
-            run.clone(),
-        )
-    });
     let question = record["question"].as_str().unwrap_or_default().to_string();
-    let outcome = run_ask(&whooper, &agent, &run, &asks, n, &question, &answer);
-    if let Some(streaming) = streaming {
-        streaming.stop();
-    }
+    let thread = record["thread"].as_u64().unwrap_or(n);
+    let mut workspace = None;
+    let outcome = run_ask(
+        &whooper,
+        &agent,
+        &AskRun {
+            run: &run,
+            run_id: &run_id,
+            asks: &asks,
+            n,
+            thread,
+            question: &question,
+            answer: &answer,
+        },
+        &mut workspace,
+    );
+    let _ = fs::remove_dir_all(scratch(&asks, n));
     // whooper ask --stop leaves asks/<n>.stop before it sends the signal, so this ask was stopped by the
     // user rather than by Prompting Time quitting.
     let marker = asks.join(format!("{n}.stop"));
@@ -391,6 +398,15 @@ pub fn ask(args: &[String]) -> Result<()> {
         false,
     )?;
     let _ = fs::remove_file(&marker);
+    // After the record, which whooper ask --stop waits for: a stopped ask stops the services ask-setup
+    // started; its conversation keeps the folder, with the agent's changes, for a retry or follow-up.
+    if let Some(workspace) = workspace {
+        if matches!(&outcome, Err(e) if e.code == proc::stopped().code) {
+            proc::clear();
+            workspace.tear_down(&whooper);
+        }
+        workspace.done();
+    }
     if stopped_by_user {
         return Err(die(format!(
             "ask {n} was stopped; --retry {n} asks it again"
@@ -558,18 +574,41 @@ pub(crate) fn child_groups(pid: i64) -> Vec<i32> {
     groups
 }
 
-/// Runs ask n's agent on its prompt, asks/<n>.prompt.md, with the folders the review's commits are checked
-/// out in and the PR's stack added before its question,
-/// and returns its answer, trimmed, or why it gave none.
+/// The ask a run_ask call answers: the review's run directory and ID, its asks/ folder, the ask's
+/// number and its conversation's, its question, and the file its answer goes to.
+struct AskRun<'a> {
+    run: &'a Path,
+    run_id: &'a str,
+    asks: &'a Path,
+    n: u64,
+    thread: u64,
+    question: &'a str,
+    answer: &'a Path,
+}
+
+/// The scratch folder of ask n, asks/<n>.tmp/, the agent's TMPDIR, which goes when the ask ends.
+fn scratch(asks: &Path, n: u64) -> PathBuf {
+    asks.join(format!("{n}.tmp"))
+}
+
+/// Runs ask n's agent on its prompt, asks/<n>.prompt.md, with its workspace (src/ask_workspace.rs),
+/// which it leaves in workspace for the caller to let go, and the PR's stack added before its
+/// question, and returns its answer, trimmed, or why it gave none. A Claude run's answer so far and
+/// steps stream to asks/<n>.partial.md and asks/<n>.steps.txt meanwhile.
 fn run_ask(
     whooper: &Whooper,
     agent: &str,
-    run: &Path,
-    asks: &Path,
-    n: u64,
-    question: &str,
-    answer: &Path,
+    ask: &AskRun,
+    workspace: &mut Option<crate::ask_workspace::Workspace>,
 ) -> Result<String> {
+    let AskRun {
+        run,
+        asks,
+        n,
+        question,
+        answer,
+        ..
+    } = *ask;
     let prefix = &asks.join(n.to_string());
     let minutes = whooper.limits.ask;
     // The stack goes in once the record says asking, and before the question, which ends the prompt
@@ -580,22 +619,55 @@ fn run_ask(
     let text = fs::read_to_string(&prompt)?;
     let last = format!("\n## The question\n\n{question}\n");
     let at = text.strip_suffix(&last).map_or(text.len(), str::len);
-    // The review's head and merge base are checked out, about 10 s each for wandb/core when new, while
-    // the stack is read.
-    let (code, stack) = std::thread::scope(|scope| {
-        let code = scope.spawn(|| crate::prompt::ask_code(run));
-        let stack = crate::prompt::ask_stack(run);
-        (code.join().unwrap_or_default(), stack)
-    });
+    // The workspace is taken before the stack is read, not beside it: a program another thread starts
+    // meanwhile would hold a copy of each folder's flock from its fork to its exec, so a folder the take
+    // tried and let go, or one free_idle let go, would look held for that moment, and the take would
+    // pass it over (seen under load in the tests). Taking a folder takes under a second but for a new
+    // worktree, about 5 s for wandb/core, or a teardown script.
+    let taken = take_workspace(whooper, ask);
+    if taken.is_err() && proc::stopping() {
+        return Err(proc::stopped());
+    }
+    let stack = crate::prompt::ask_stack(run);
+    let has_setup = fsx::read_json(&run.join("run.json"))
+        .and_then(|r| r["repo"].as_str().map(str::to_string))
+        .and_then(|repo| whooper.repo(&repo).ok())
+        .is_some_and(|r| r.setup.is_some());
+    let code = crate::ask_workspace::prompt_section(&taken, has_setup);
     let text = format!("{}{code}{stack}{}", &text[..at], &text[at..]);
     fsx::write_file(&prompt, &text, false)?;
-    // The agent reads GitHub with the user's gh login, through only the commands that read
-    // (src/agent.rs).
-    let env = vec![
+    *workspace = taken.ok();
+    let scratch = scratch(asks, n);
+    fs::create_dir_all(&scratch)?;
+    // The agent reads GitHub with the user's gh login, and every GitHub write is denied by name
+    // (src/agent.rs). Programs it starts keep their temporary files in the ask's scratch folder, and
+    // Go builds in the reviews' Go build cache, which rounds trim.
+    let mut env = vec![
         ("GIT_SSH_COMMAND".to_string(), "false".to_string()),
         ("GIT_TERMINAL_PROMPT".into(), "0".into()),
         ("WHOOPER_RUN".into(), run.display().to_string()),
+        ("TMPDIR".into(), scratch.display().to_string()),
+        ("GOCACHE".into(), whooper.go_cache().display().to_string()),
     ];
+    env.extend(crate::agent::ask_git_env());
+    if let Some(w) = workspace {
+        env.push((
+            crate::ask_workspace::ENV.into(),
+            w.folder.display().to_string(),
+        ));
+    }
+    let roots: Vec<PathBuf> = std::iter::once(run.to_path_buf())
+        .chain(workspace.as_ref().map(|w| w.folder.clone()))
+        .collect();
+    // Claude's transcript streams the answer as it is written; Devin's has it only at the end.
+    let streaming = (agent == "claude").then(|| {
+        Streaming::start(
+            PathBuf::from(format!("{}.transcript.jsonl", prefix.display())),
+            asks.join(format!("{n}.partial.md")),
+            asks.join(format!("{n}.steps.txt")),
+            roots,
+        )
+    });
     let ended = crate::agent::run(
         whooper,
         agent,
@@ -604,12 +676,16 @@ fn run_ask(
             answer,
             prefix,
             run,
+            workspace: workspace.as_ref().map(|w| w.folder.as_path()),
         },
         Duration::from_secs_f64(minutes * 60.0),
         None,
         &env,
-    )?;
-    let code = match ended {
+    );
+    if let Some(streaming) = streaming {
+        streaming.stop();
+    }
+    let code = match ended? {
         Ended::Stopped => return Err(proc::stopped()),
         Ended::TimedOut => {
             return Err(die(format!(
@@ -628,6 +704,30 @@ fn run_ask(
         )));
     }
     Ok(text.trim().to_string())
+}
+
+/// The checkout folder of the ask's conversation (ask_workspace::take), for the review's head and
+/// merge base, or why it has none, for the prompt.
+fn take_workspace(
+    whooper: &Whooper,
+    ask: &AskRun,
+) -> std::result::Result<crate::ask_workspace::Workspace, String> {
+    let ran = fsx::read_json(&ask.run.join("run.json")).unwrap_or_default();
+    let text = |key: &str| ran[key].as_str().filter(|t| !t.is_empty());
+    let (Some(repo), Some(head), Some(base)) = (text("repo"), text("head_sha"), text("merge_base"))
+    else {
+        return Err("the review's run.json names no repo, head, or merge base".into());
+    };
+    crate::ask_workspace::take(whooper, repo, ask.run, ask.run_id, ask.thread, head, base).map_err(
+        |e| {
+            let message = e.message.trim_start_matches("whooper: ").trim();
+            if message.is_empty() {
+                format!("git could not check out {head} and {base}; see the ask's error output")
+            } else {
+                message.to_string()
+            }
+        },
+    )
 }
 
 fn now() -> String {
@@ -737,9 +837,9 @@ struct AnswerSoFar {
 }
 
 impl AnswerSoFar {
-    /// Takes in bytes the transcript gained, and says whether the text changed. run is the review's
-    /// record, which the steps name files in.
-    fn take(&mut self, bytes: &[u8], run: &Path) -> bool {
+    /// Takes in bytes the transcript gained, and says whether the text changed. roots are the review's
+    /// record and the ask's workspace, which the steps name files in by their paths there.
+    fn take(&mut self, bytes: &[u8], roots: &[PathBuf]) -> bool {
         self.rest.extend_from_slice(bytes);
         let Some(end) = self.rest.iter().rposition(|&b| b == b'\n') else {
             return false;
@@ -762,7 +862,7 @@ impl AnswerSoFar {
                         self.steps.push(step(
                             call["name"].as_str().unwrap_or_default(),
                             &call["input"],
-                            run,
+                            roots,
                         ));
                     }
                 }
@@ -789,13 +889,14 @@ impl AnswerSoFar {
 }
 
 /// One line that says what a tool call does, such as "Reading diff.patch" for Read of
-/// <run>/diff.patch, or "Running gh pr view 64722" for Bash; a file outside run is named by its
-/// path, and another tool by its name.
-fn step(tool: &str, input: &Value, run: &Path) -> String {
+/// <run>/diff.patch, "Editing head/api.go" for Edit of <workspace>/head/api.go, or "Running gh pr
+/// view 64722" for Bash; a file outside roots is named by its path, and another tool by its name.
+fn step(tool: &str, input: &Value, roots: &[PathBuf]) -> String {
     let arg = |key: &str| {
         let text = input[key].as_str().unwrap_or_default();
-        let text = Path::new(text)
-            .strip_prefix(run)
+        let text = roots
+            .iter()
+            .find_map(|root| Path::new(text).strip_prefix(root).ok())
             .map_or(text.into(), |p| p.display().to_string());
         let line = text.lines().next().unwrap_or_default();
         // A long command or pattern shows its start, which says what it is.
@@ -810,6 +911,8 @@ fn step(tool: &str, input: &Value, run: &Path) -> String {
     };
     match tool {
         "Read" => format!("Reading {}", arg("file_path")),
+        "Edit" | "MultiEdit" => format!("Editing {}", arg("file_path")),
+        "Write" => format!("Writing {}", arg("file_path")),
         "Grep" => format!("Searching for {}{}", arg("pattern"), within()),
         "Glob" => format!("Finding files named {}{}", arg("pattern"), within()),
         "Skill" => format!("Loading the {} skill", arg("skill")),
@@ -840,13 +943,13 @@ pub(crate) struct Streaming {
 impl Streaming {
     /// Starts reading transcript as it grows, and rewriting partial with the answer so far and steps
     /// with the steps so far, at most every PARTIAL_EVERY. A new message's text replaces the last
-    /// message's only once it has some, so the answer so far never goes blank. run is the review's
-    /// record, which the steps name files in.
+    /// message's only once it has some, so the answer so far never goes blank. roots are the folders
+    /// the steps name files in by their paths there (AnswerSoFar::take).
     pub(crate) fn start(
         transcript: PathBuf,
         partial: PathBuf,
         steps: PathBuf,
-        run: PathBuf,
+        roots: Vec<PathBuf>,
     ) -> Streaming {
         use std::io::{Read, Seek, SeekFrom};
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -865,7 +968,7 @@ impl Streaming {
                         && file.read_to_end(&mut bytes).is_ok()
                     {
                         read += bytes.len() as u64;
-                        answer.take(&bytes, &run);
+                        answer.take(&bytes, &roots);
                     }
                 }
                 let due = last_look || last.elapsed() >= PARTIAL_EVERY;
@@ -909,8 +1012,14 @@ mod tests {
             + "\n"
     }
 
-    fn run() -> &'static Path {
-        Path::new("/state/runs/r1")
+    fn run() -> &'static [PathBuf] {
+        static ROOTS: std::sync::LazyLock<Vec<PathBuf>> = std::sync::LazyLock::new(|| {
+            vec![
+                PathBuf::from("/state/runs/r1"),
+                PathBuf::from("/cache/checkouts/o-r/ask-0"),
+            ]
+        });
+        &ROOTS
     }
 
     fn start() -> String {
@@ -979,6 +1088,8 @@ mod tests {
             + &call(Value::Null, "Glob", json!({"pattern": "**/*.go"}))
             + &call(Value::Null, "Read", json!({"file_path": "/Users/me/notes.md"}))
             + &call(Value::Null, "mcp__github__get_pr", json!({}))
+            + &call(Value::Null, "Edit", json!({"file_path": "/cache/checkouts/o-r/ask-0/head/api.go"}))
+            + &call(Value::Null, "Write", json!({"file_path": "/state/runs/r1/asks/1.tmp/x.go"}))
             + &call(Value::Null, "Bash", json!({"command": "x".repeat(STEP_CHARS + 5)}));
         // The steps don't change the answer so far.
         assert!(!answer.take(lines.as_bytes(), run()));
@@ -993,6 +1104,8 @@ mod tests {
                 "Finding files named **/*.go",
                 "Reading /Users/me/notes.md",
                 "Using get_pr",
+                "Editing head/api.go",
+                "Writing asks/1.tmp/x.go",
                 &format!("Running {}…", "x".repeat(STEP_CHARS)),
             ]
         );

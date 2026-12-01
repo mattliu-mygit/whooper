@@ -146,6 +146,27 @@ fn checked(command: &mut Command) -> Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
+/// The files the PR changes, one path a line, as the setup and teardown scripts get them in
+/// WHOOPER_CHANGED: git diff --name-only between merge_base and head in core, the repo's clone, with
+/// those of diff.patch's settings that change which files git lists.
+pub fn changed_files(core: &Path, merge_base: &str, head: &str) -> Result<String> {
+    checked(
+        git(core)
+            .args([
+                "-c",
+                "core.quotePath=true",
+                "-c",
+                "diff.ignoreSubmodules=none",
+                "diff",
+                "--name-only",
+                "--find-renames",
+                "-l1000",
+                "-O/dev/null",
+            ])
+            .args([merge_base, head]),
+    )
+}
+
 /// A content hash of every skill folder's files by relative path and content, so a finding traces to the
 /// skill text behind it. The same files give the same value wherever they sit.
 pub fn skill_hashes(skills: &Path) -> Result<Object> {
@@ -852,23 +873,8 @@ impl Review {
         let stack_fetched = fetch_stack(&core, &run, pr.as_i64().unwrap_or_default())?;
 
         // The setup script gets the run's paths and changed files, may append KEY=value lines for the
-        // run's environment to WHOOPER_SETUP_ENV, and prints what the run can use for the prompt. The list
-        // of changed files takes those of diff.patch's settings that change which files git lists.
-        let changed = checked(
-            git(&core)
-                .args([
-                    "-c",
-                    "core.quotePath=true",
-                    "-c",
-                    "diff.ignoreSubmodules=none",
-                    "diff",
-                    "--name-only",
-                    "--find-renames",
-                    "-l1000",
-                    "-O/dev/null",
-                ])
-                .args([&merge_base, &head_sha]),
-        )?;
+        // run's environment to WHOOPER_SETUP_ENV, and prints what the run can use for the prompt.
+        let changed = changed_files(&core, &merge_base, &head_sha)?;
         fs::write(work.join("changed.txt"), changed)?;
         fs::write(work.join("setup.env"), "")?;
         let shown = |p: PathBuf| p.display().to_string();
