@@ -9,6 +9,8 @@ import { createSameMemo } from "./same";
 import { createDecision, SubmitRefusal } from "./decision";
 import type { Finding, Review } from "./protocol";
 import { draftFindings, type PageStore } from "./store";
+import { provideHidden } from "./review/find";
+import { draftText, drawnLines } from "./review/findText";
 import { verdictText } from "./text";
 
 /** Lines of a file the Diff opens at, scrolled into view and highlighted, such as a place to look's. */
@@ -52,6 +54,23 @@ export function ReviewScreen(props: { store: PageStore; top?: JSX.Element; openA
   // Too narrow for the list beside the diff, as when the Ask panel opens in a small window, the list
   // folds to a rail that a click unfolds.
   const fit = createNarrowFold(NARROW_REVIEW_REM);
+  let pane: HTMLDivElement | undefined;
+  // For the find bar: the files the Diff doesn't show, their path, lines, and draft comments, before or
+  // after the one it shows, as the list orders them; a match in one opens its file.
+  provideHidden(() => {
+    const all = files();
+    const at = all.findIndex((f) => f.path === file()?.path);
+    return all.flatMap((f, index) =>
+      index === at
+        ? []
+        : [{
+            at: pane,
+            edge: index < at ? ("start" as const) : ("end" as const),
+            texts: [f.path, ...drawnLines(f.diff, layout()), ...findingsIn(f.path).map((finding) => draftText(review(), finding))],
+            reveal: () => setChosen(f.path),
+          }],
+    );
+  });
 
   return (
     <div class="w-review" ref={fit.observe}>
@@ -98,7 +117,7 @@ export function ReviewScreen(props: { store: PageStore; top?: JSX.Element; openA
         >
           <FileList files={files()} selected={file()?.path} findingsIn={findingsIn} onSelect={setChosen} onFold={fit.narrow() ? fit.close : undefined} />
         </Show>
-        <div class="w-files-pane">
+        <div class="w-files-pane" ref={(element: HTMLDivElement) => (pane = element)}>
           <Show when={read().problem}>{(problem) => <DiffProblem problem={problem()} patch={review().patch} />}</Show>
           <Show when={elsewhere().length > 0}>
             <section class="w-card" aria-label="Comments on files outside the diff">

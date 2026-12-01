@@ -440,6 +440,8 @@ ul {
 }
 
 .w-page-body {
+  /* For the find bar, which sits over its top right. */
+  position: relative;
   flex: 1;
   min-block-size: 0;
   overflow: auto;

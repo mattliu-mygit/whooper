@@ -1,16 +1,19 @@
-import { createEffect, createSignal, Match, Show, Switch, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, Match, Show, Switch, untrack } from "solid-js";
 import { CausesTab } from "./Causes";
 import { FailedReview, NotReviewed, RunningReview } from "./FailedReview";
 import { ReviewScreen } from "./Review";
 import { ReviewHeader } from "./ReviewHeader";
 import { createListFilters, PastTab, ReviewsTab, waitingCount } from "./Reviews";
 import { AskPanel, createAsk, SelectionBar } from "./review/Ask";
+import { createFind, FindBar, FindScope, type OtherView } from "./review/find";
+import { countIn, diffTexts, walkthroughTexts } from "./review/findText";
 import { createReviewMemory, type LastLook } from "./review/memory";
 import { OverviewReview, type ReviewMode } from "./review/OverviewReview";
 import { createReviewViews } from "./review/views";
 import { SettingsTab } from "./Settings";
 import { createStackPanel, StackPanel } from "./StackPanel";
 import { Sidebar, type Tab } from "./Sidebar";
+import type { Review } from "./protocol";
 import type { PageStore } from "./store";
 import { TITLE } from "./text";
 
@@ -27,6 +30,7 @@ import { TITLE } from "./text";
  * the review. A click on the rail unfolds them with the review still open, and « at their top folds
  * them again; each review opens folded, and a list's route, as Back to the list opens, shows the tabs,
  * unless a stack's panel shows, which folds them too.
+ * ⌘F opens a review's find bar (FindBar), which counts the other of Walkthrough and Diff too.
  * What the page remembers about the reviews, and the views turned off, last as long as the page.
  * A stack's panel shows at the right of the list or the review, and stays open as the user opens one
  * review of the stack after another; only one of it and a review's Ask panel shows at a time.
@@ -132,7 +136,21 @@ export function App(props: { store: PageStore }) {
                 // The open review's place in its stack, as its list finds it, for the header's Stack chip.
                 const stack = () => store.state.listed?.reviews.find((r) => r.run_id === runId)?.stack ?? null;
                 let content: HTMLDivElement | undefined;
+                let body: HTMLDivElement | undefined;
+                const find = createFind();
+                // The other of Walkthrough and Diff, which the find bar counts matches in: their text read
+                // from the review, only while the bar shows a query (lazy).
+                const toDiff = () => mode() === "walkthrough";
+                const otherTexts = createMemo(() => {
+                  const shown = store.state.review as Review;
+                  return toDiff() ? diffTexts(shown) : walkthroughTexts(shown);
+                }, { lazy: true });
+                const otherView = (): OtherView | null =>
+                  withOverview() && (mode() === "walkthrough" || mode() === "diff")
+                    ? { name: toDiff() ? "Diff" : "Walkthrough", count: (pattern) => countIn(otherTexts(), pattern), show: () => setMode(toDiff() ? "diff" : "walkthrough") }
+                    : null;
                 return (
+                <FindScope value={find}>
                 <div class="w-page">
                   <ReviewHeader
                     store={store}
@@ -148,7 +166,7 @@ export function App(props: { store: PageStore }) {
                         : undefined
                     }
                   />
-                  <div class="w-page-body" data-ask={reviewed() ? "" : undefined}>
+                  <div class="w-page-body" data-ask={reviewed() ? "" : undefined} ref={(element: HTMLDivElement) => (body = element)}>
                     <div class="w-page-content" ref={(element: HTMLDivElement) => (content = element)}>
                       <Show
                         when={store.state.shown?.run_id === runId ? store.state.shown : null}
@@ -187,8 +205,10 @@ export function App(props: { store: PageStore }) {
                       <AskPanel ask={ask} />
                       <SelectionBar ask={ask} root={() => content} />
                     </Show>
+                    <FindBar find={find} root={() => body} other={otherView} />
                   </div>
                 </div>
+                </FindScope>
                 );
               }}
             </Match>

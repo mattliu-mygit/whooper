@@ -491,6 +491,8 @@ export function createPageStore(link: HostLink) {
   function typing() {
     // A box keeps the focus in the page while the user works in Prompting Time's window.
     const box = document.hasFocus() ? document.activeElement : null;
+    // The find bar sits over the page, so drawing a read can't move it, and its matches follow the read.
+    if (box instanceof HTMLElement && box.closest("[data-find-bar]")) return false;
     if (box instanceof HTMLElement && box.isContentEditable) return true;
     const typed = box instanceof HTMLTextAreaElement || (box instanceof HTMLInputElement && TEXT_INPUTS.has(box.type));
     return typed && (composing || box.value !== "");

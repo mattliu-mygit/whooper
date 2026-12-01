@@ -1926,3 +1926,83 @@ body.ask-resizing {
 .call-card code {
   overflow-wrap: anywhere;
 }
+
+/* Find in the review (⌘F): a bar over the review's top right, which neither moves the page nor
+ * scrolls with it, and its matches, which take no color of their own: the current one inverted,
+ * the rest a gray wash. find.tsx gives the diff's shadow roots the same rules. */
+:root {
+  --w-find-match: color-mix(in oklch, var(--s-text) 24%, transparent);
+  --w-find-current: var(--s-text);
+  --w-find-current-text: var(--s-background);
+}
+
+.w-find {
+  position: absolute;
+  grid-area: 1 / 1;
+  inset-block-start: var(--s-space-8);
+  inset-inline-end: var(--s-space-16);
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: var(--s-space-4);
+  padding: var(--s-space-4) var(--s-space-4) var(--s-space-4) var(--s-space-12);
+  border: var(--s-border-thin) var(--s-border-style) var(--s-border);
+  border-radius: var(--s-radius-popover);
+  background: var(--s-surface-elevated);
+  box-shadow: var(--s-shadow-dropdown);
+}
+
+.w-find > svg {
+  flex: none;
+  inline-size: 14px;
+  block-size: 14px;
+  color: var(--s-text-muted);
+}
+
+.w-find-input {
+  inline-size: 14rem;
+  min-inline-size: 0;
+  padding: var(--s-space-4);
+  border: 0;
+  background: transparent;
+  color: var(--s-text);
+  font: inherit;
+  outline: none;
+}
+
+.w-find-count {
+  min-inline-size: 5.5em;
+  color: var(--s-text-muted);
+  font-size: var(--s-size-xs);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+  white-space: nowrap;
+}
+
+.w-find-other {
+  font-size: var(--s-size-xs);
+  white-space: nowrap;
+}
+
+.w-find-previous svg {
+  transform: rotate(180deg);
+}
+
+::highlight(whooper-find) {
+  background-color: var(--w-find-match);
+}
+
+::highlight(whooper-find-current) {
+  background-color: var(--w-find-current);
+  color: var(--w-find-current-text);
+}
+
+/* Where the browser has no CSS Custom Highlight API: the element holding each match. */
+[data-find-hit] {
+  background-color: var(--w-find-match);
+}
+
+[data-find-current] {
+  background-color: var(--w-find-current);
+  color: var(--w-find-current-text);
+}

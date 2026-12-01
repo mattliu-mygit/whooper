@@ -17,6 +17,8 @@ import type { ReviewMemory } from "./memory";
 import { PlaceText } from "./PlaceText";
 import { gapsAt, PlaceGaps, TestGapsBlock, type PlaceGapLines } from "./TestGaps";
 import { viewHasData, viewName, type FullViewId, type ReviewViews } from "./views";
+import { provideHidden } from "./find";
+import { draftText, excerptLines, placeTexts, plain } from "./findText";
 
 /** The walkthrough's width, in rem, below which its navigator folds to its rail: the navigator's 16rem
  * beside a 36rem column, about the 70 characters of prose the column holds. */
@@ -418,6 +420,51 @@ export function Walkthrough(props: Props) {
   const selectedIndex = () => Math.min(Math.max(current(), 0), places().length - 1);
   const selected = () => places()[selectedIndex()] ?? null;
   const nextPlace = () => places()[(selectedIndex() + 1) % places().length];
+  // For the find bar: each place to look not selected, sorted before or after the selected one, What
+  // Whooper checked and didn't while folded, and each folded layer's words, code, and draft comments; a
+  // match in one selects the place, opens the checks, or unfolds the layer.
+  provideHidden(() => {
+    if (!props.active) return [];
+    const drafts = (ids: readonly string[]) => ids.flatMap((id) => findings().filter((finding) => finding.id === id).map((finding) => draftText(review(), finding)));
+    const panel = document.getElementById(`place-panel-${runId}`);
+    const at = selectedIndex();
+    const hiddenPlaces = places().flatMap((entry) => {
+      const index = entry.number - 1;
+      if (index === at) return [];
+      const place = entry.place;
+      return [{
+        at: panel,
+        edge: index < at ? ("start" as const) : ("end" as const),
+        texts: [
+          place.title,
+          ...placeTexts(place),
+          `${EVIDENCE[place.evidence.kind]} · ${plain(place.evidence.detail)}`,
+          ...excerptLines(codeFile(place), [{ start: place.start_line, end: place.end_line }]),
+          ...drafts(draftsAt(place.id)),
+        ],
+        reveal: () => select(index),
+      }];
+    });
+    const hiddenLayers = layers().flatMap((entry) => {
+      if (!folded(entry.layer)) return [];
+      const ids = findings().filter((finding) => entry.files.some((file) => finding.path === file.path && file.ranges.some((range) => finding.line >= range.start && finding.line <= range.end))).map((finding) => finding.id);
+      return [{
+        at: scroller?.querySelector(`[data-layer="${entry.layer.id}"]`),
+        edge: "end" as const,
+        texts: [plain(entry.layer.intent), ...entry.files.flatMap((file) => excerptLines(file.file, file.ranges)), ...drafts(ids)],
+        reveal: () => reopen(entry.layer.id, true),
+      }];
+    });
+    const hiddenChecks = checksOpen()
+      ? []
+      : [{
+          at: scroller?.querySelector('[data-part="checked"] h3'),
+          edge: "end" as const,
+          texts: ["Checked", ...overview().checked.map(plain), "Didn't check", ...overview().not_checked.map(plain)],
+          reveal: () => setChecksOpen(true),
+        }];
+    return [...hiddenPlaces, ...hiddenChecks, ...hiddenLayers];
+  });
   /** Narrower than the list beside a place's code, the list stacks above the selected place. */
   const stack = createNarrowFold(NARROW_PLACES_REM);
   // The same entries while they read the same, so a new read of the review keeps the navigator's buttons, and the focus on one.

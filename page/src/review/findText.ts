@@ -1,0 +1,103 @@
+import { excerptFile, parsePatchFiles, type FileDiffMetadata, type LineRange } from "@prompting-time/ui";
+import { readPatch } from "../patch";
+import type { Finding, Overview, Review } from "../protocol";
+import { draftFindings } from "../store";
+
+/**
+ * The text the find bar looks for in what the page holds but doesn't draw, such as a file the Diff
+ * doesn't show or a folded layer, written as the page draws it, one line or paragraph per string:
+ * a match in it then counts as one the user would see, and stays the same match once it shows.
+ */
+
+/** query as a pattern that finds it anywhere, in any case; null for an empty query. */
+export function findPattern(query: string): RegExp | null {
+  return query === "" ? null : new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu");
+}
+
+/** How many times pattern occurs in texts. */
+export function countIn(texts: readonly string[], pattern: RegExp | null): number {
+  if (!pattern) return 0;
+  return texts.reduce((sum, text) => sum + (text.match(pattern)?.length ?? 0), 0);
+}
+
+/** Text with `code` spans, or a comment's Markdown, as the page draws it, without the marks. */
+export const plain = (text: string) => text.replace(/\*\*|__|`/g, "").replace(/^\s*(?:[-*>]|#+)\s+/gm, "");
+
+/** The lines of a patch file as Pierre draws them: side by side, each column's lines in turn, or in one column. */
+export function drawnLines(file: FileDiffMetadata, layout: "split" | "unified"): string[] {
+  const line = (text: string | undefined) => (text ?? "").replace(/\r?\n$/, "");
+  if (layout === "split") return [...file.deletionLines, ...file.additionLines].map(line);
+  return file.hunks.flatMap((hunk) =>
+    hunk.hunkContent.flatMap((part) => {
+      const old = file.deletionLines.slice(part.deletionLineIndex, part.deletionLineIndex + (part.type === "context" ? 0 : part.deletions));
+      const added = file.additionLines.slice(part.additionLineIndex, part.additionLineIndex + (part.type === "context" ? part.lines : part.additions));
+      return [...old, ...added].map(line);
+    }),
+  );
+}
+
+/** The lines a walkthrough draws of a file for ranges: each with up to three lines around it. */
+export const excerptLines = (file: FileDiffMetadata | null, ranges: readonly LineRange[]) => {
+  const excerpt = file ? excerptFile(file, ranges) : null;
+  return excerpt ? drawnLines(excerpt, "unified") : [];
+};
+
+/** What a place to look says as PlaceText draws it: what it does, its risk, and what to check, or an older review's line on the code and its reason. */
+export function placeTexts(place: Overview["places"][number]): string[] {
+  const { does, risk, check } = place;
+  if (does !== undefined && risk !== undefined && check !== undefined) return [plain(does), `Risk ${plain(risk)}`, `Check ${plain(check)}`];
+  return [...(place.context ? [plain(place.context)] : []), plain(place.reason ?? "")];
+}
+
+/** A draft comment's words as its card shows them: what the user chose to send, or what Whooper wrote. */
+export const draftText = (review: Review, finding: Finding) => plain(review.drafts.findings[finding.id]?.text ?? finding.draft);
+
+/** What the Diff draws of each file: its path, its lines side by side, and its draft comments. */
+export function diffTexts(review: Review): string[] {
+  const drafts = draftFindings(review);
+  return [
+    ...readPatch(review.patch).files.flatMap((file) => [file.path, ...drawnLines(file.diff, "split")]),
+    ...drafts.map((finding) => draftText(review, finding)),
+  ];
+}
+
+/** What the walkthrough draws: what the PR does, every place to look with its code, the draft
+ * comments, what Whooper checked, and every layer with its code, folded or not. */
+export function walkthroughTexts(review: Review): string[] {
+  const overview = review.overview;
+  if (!overview) return [];
+  // A patch that doesn't parse has no text to find; the Diff says why it can't show it.
+  const files = (patch: string | null) => {
+    try {
+      return patch ? parsePatchFiles(patch).flatMap((parsed) => parsed.files) : [];
+    } catch {
+      return [];
+    }
+  };
+  const patchFiles = files(review.patch);
+  const placesFiles = files(review.places_patch);
+  const fileAt = (list: FileDiffMetadata[], path: string) => list.find((file) => file.name === path || file.prevName === path) ?? null;
+  return [
+    plain(overview.summary),
+    ...overview.before_after.flatMap((row) => [row.label, plain(row.before), plain(row.after)]),
+    ...overview.places.flatMap((place) => [
+      place.title,
+      ...placeTexts(place),
+      plain(place.evidence.detail),
+      ...excerptLines(fileAt(placesFiles, place.path) ?? fileAt(patchFiles, place.path), [{ start: place.start_line, end: place.end_line }]),
+    ]),
+    ...draftFindings(review).map((finding) => draftText(review, finding)),
+    ...overview.checked.map(plain),
+    ...overview.not_checked.map(plain),
+    ...overview.layers.flatMap((layer) => [
+      layer.title,
+      plain(layer.intent),
+      ...[...new Set(layer.ranges.map((range) => range.path))].flatMap((path) =>
+        excerptLines(
+          fileAt(patchFiles, path),
+          layer.ranges.filter((range) => range.path === path).map((range) => ({ start: range.start_line, end: range.end_line })),
+        ),
+      ),
+    ]),
+  ];
+}
