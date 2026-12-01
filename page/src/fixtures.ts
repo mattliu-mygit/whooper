@@ -284,6 +284,25 @@ export function longFlow(): NonNullable<Overview["flow"]> {
 }
 
 /**
+ * Calls whose labels are whole sentences, as a review's flow may give them, to see each wrap onto as
+ * many lines as it needs instead of being cut: the dev host shows them with ?flow=wrap.
+ */
+export function wrapFlow(): NonNullable<Overview["flow"]> {
+  return {
+    title: "Running the migration tests",
+    input: "go test ./internal/migrate/... against a fresh database",
+    calls: [
+      { from: "test main", to: "containers", label: "start MySQL and ClickHouse once for the whole suite and share them across every package", status: "changed", old_label: "start one ClickHouse container for each test package", path: "src/client.rs", line: 3 },
+      { from: "test main", to: "migrate", label: "rewrite each CREATE TABLE that used ReplicatedMergeTree to MergeTree, then run it on the single node", status: "removed", old_label: null, path: null, line: null },
+      { from: "migrate", to: "ClickHouse", label: "SHOW CREATE TABLE for each table the migration touched, compared column by column", status: "changed", old_label: "SHOW CREATE TABLE for every table in the database", path: "src/retry.rs", line: 7 },
+      { from: "migrate", to: "migrate", label: "add the production comment above ENGINE for replicated tables, so the schema matches production", status: "changed", old_label: "add a comment above ENGINE", path: "src/retry.rs", line: 6 },
+      { from: "ClickHouse", to: "migrate", label: "createTableStatementWithReplicatedEngineSettingsAndKeeperPath(table)", status: "added", old_label: null, path: null, line: null },
+      { from: "migrate", to: "test main", label: "ok", status: "same", old_label: null, path: null, line: null },
+    ],
+  };
+}
+
+/**
  * An invented patch in the shape git writes for a review's diff.patch: four changed Go files in one
  * folder, each with git's 12-digit index line and one hunk whose header names the function, as in a
  * review whose Diff once showed nothing.
