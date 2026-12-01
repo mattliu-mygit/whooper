@@ -38,7 +38,7 @@ fn die(message: impl Into<String>) -> Exit {
 
 /// How long an ask's record may say it is being answered before whooper show calls it interrupted
 /// even while its process ID names a live whooper ask: a process that died and whose ID another ask
-/// took since would otherwise keep it "asking". An ask stops itself at [ask] timeout_minutes, 10 by
+/// took since would otherwise keep it "asking". An ask stops itself at [ask] timeout_minutes, 30 by
 /// default; a limit set above a day would need this raised.
 const ASKING_AT_MOST: i64 = 24 * 60 * 60;
 
@@ -61,10 +61,10 @@ const ASKING_AT_MOST: i64 = 24 * 60 * 60;
 /// wrote run.json left failure.txt and recorded no agent, so without [jobs] ask the config's review
 /// agent answers about it. The new run works as a review's does, in a writable checkout of the review's
 /// head and merge base that its conversation keeps for its follow-ups (src/ask_workspace.rs), where it
-/// may build, run tests and scripts, and edit; it reads GitHub with the user's login, any PR's code
-/// with whooper ask-read, and the web, and every GitHub write, git push, git remote change, and Slack
-/// write is denied (src/agent.rs). The prompt ends with the checkout's folders and the PR's stack as
-/// GitHub has it when the ask starts. A stopped ask runs the repo's teardown script when the agent
+/// may build, run tests and scripts, and edit; it reads any PR's code with whooper ask-read. It runs
+/// with full access, like the user's own session, so it can also post to GitHub, push, and write to
+/// Slack; only the prompt tells it not to unless the user asks (src/agent.rs). The prompt ends with
+/// the checkout's folders and the PR's stack as GitHub has it when the ask starts. A stopped ask runs the repo's teardown script when the agent
 /// ran the setup script with ask-setup.
 /// A run that passes [ask] timeout_minutes is stopped with everything it started, and its record
 /// says failed; its number is not used again.
@@ -639,17 +639,15 @@ fn run_ask(
     *workspace = taken.ok();
     let scratch = scratch(asks, n);
     fs::create_dir_all(&scratch)?;
-    // The agent reads GitHub with the user's gh login, and every GitHub write is denied by name
-    // (src/agent.rs). Programs it starts keep their temporary files in the ask's scratch folder, and
-    // Go builds in the reviews' Go build cache, which rounds trim.
+    // The agent has full access (src/agent.rs) and uses the user's gh login and git credentials.
+    // Programs it starts keep their temporary files in the ask's scratch folder, and Go builds in the
+    // reviews' Go build cache, which rounds trim.
     let mut env = vec![
-        ("GIT_SSH_COMMAND".to_string(), "false".to_string()),
-        ("GIT_TERMINAL_PROMPT".into(), "0".into()),
+        ("GIT_TERMINAL_PROMPT".to_string(), "0".to_string()),
         ("WHOOPER_RUN".into(), run.display().to_string()),
         ("TMPDIR".into(), scratch.display().to_string()),
         ("GOCACHE".into(), whooper.go_cache().display().to_string()),
     ];
-    env.extend(crate::agent::ask_git_env());
     if let Some(w) = workspace {
         env.push((
             crate::ask_workspace::ENV.into(),

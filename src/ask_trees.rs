@@ -31,7 +31,7 @@ pub fn dir() -> PathBuf {
 pub const CAP: u64 = 5 * 1024 * 1024 * 1024;
 
 /// How recently a checkout was used for trim and whooper clean to keep it, as an ask may still read
-/// it: an ask stops at [ask] timeout_minutes, 10 by default, so a limit set above an hour needs this
+/// it: an ask stops at [ask] timeout_minutes, 30 by default, so a limit set above an hour needs this
 /// raised.
 const IN_USE: Duration = Duration::from_secs(3600);
 

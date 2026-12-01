@@ -12,6 +12,9 @@ fn root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
 }
 
+/// The example config's [ask] limit line.
+const ASK_LINE: &str = "timeout_minutes = 30               # whooper-ask";
+
 fn example() -> String {
     fs::read_to_string(root().join("examples/config.example.toml")).unwrap()
 }
@@ -76,7 +79,7 @@ fn the_example_config_loads_with_every_value_whooper_reads() {
     get.env("WHOOPER_CONFIG", &example);
     let got: Value = serde_json::from_slice(&get.output().unwrap().stdout).unwrap();
     assert_eq!(got["jobs"], json!({"review": "devin", "poll": "devin"}));
-    assert_eq!(got["ask"]["timeout_minutes"], 10);
+    assert_eq!(got["ask"]["timeout_minutes"], 30);
     assert_eq!(got["schedule"]["notify"], "notify.sh");
     assert!(config.exists());
 }
@@ -94,7 +97,7 @@ fn settings_get_fills_in_whoopers_defaults() {
             "agents": {"claude": {"review_model": "review-model", "poll_model": "poll-model", "budget_usd": 15},
                        "devin": {"review_model": "devin-review-model", "poll_model": "devin-poll-model"}},
             "review": {"timeout_minutes": 45, "parallel": 3, "skills": ["review-skill", "language-skill"]},
-            "ask": {"timeout_minutes": 10},
+            "ask": {"timeout_minutes": 30},
             "sync": {"interval_minutes": 15, "skip_closed": true},
         })
     );
@@ -217,7 +220,7 @@ fn each_time_limit_whooper_cannot_keep_stops_every_command() {
 fn the_limits_a_config_sets_are_the_ones_settings_reads() {
     let w = Whooper::new();
     assert_eq!(settings(&w)["poll"]["timeout_minutes"], 10);
-    assert_eq!(settings(&w)["ask"]["timeout_minutes"], 10);
+    assert_eq!(settings(&w)["ask"]["timeout_minutes"], 30);
     use_config(
         &w,
         &format!("{CONFIG}\n[poll]\ntimeout_minutes = 7\n[ask]\ntimeout_minutes = 2.5\n"),
@@ -262,7 +265,6 @@ fn set_refuses_a_save_that_leaves_a_job_without_an_agent() {
 fn set_refuses_a_save_that_leaves_a_time_limit_whooper_refuses_to_start_on() {
     let w = Whooper::new();
     let review = "[review] timeout_minutes takes a whole number of minutes, at least 1";
-    let ask_line = "timeout_minutes = 10               # whooper-ask";
     for (old, new, why) in [
         ("timeout_minutes = 45 ", "timeout_minutes = 1.5 ", review),
         ("timeout_minutes = 45 ", "timeout_minutes = 0 ", review),
@@ -274,7 +276,7 @@ fn set_refuses_a_save_that_leaves_a_time_limit_whooper_refuses_to_start_on() {
             "[poll] timeout_minutes takes a whole number of minutes, at least 5",
         ),
         (
-            ask_line,
+            ASK_LINE,
             "timeout_minutes = 0               # whooper-ask",
             "[ask] timeout_minutes takes a number of minutes above 0",
         ),
@@ -367,7 +369,6 @@ fn a_whole_number_sent_as_a_float_is_refused() {
 #[test]
 fn a_save_takes_the_ask_limits_whooper_ask_starts_on_and_refuses_the_rest() {
     let w = Whooper::new();
-    let line = "timeout_minutes = 10               # whooper-ask";
     for (text, works) in [
         ("2.5", true),
         ("0.05", true),
@@ -379,7 +380,7 @@ fn a_save_takes_the_ask_limits_whooper_ask_starts_on_and_refuses_the_rest() {
     ] {
         use_config(&w, &example());
         let values = format!(r#"{{"ask": {{"timeout_minutes": {text}}}}}"#);
-        let edited = example().replacen(line, &line.replace("10 ", &format!("{text} ")), 1);
+        let edited = example().replacen(ASK_LINE, &ASK_LINE.replace("30 ", &format!("{text} ")), 1);
         if works {
             w.ok(&["settings", "set", &values]);
             assert_eq!(config_text(&w), edited);
@@ -448,10 +449,11 @@ fn set_changes_only_the_given_line_and_keeps_every_comment() {
             "timeout_minutes = 15               # whooper-ask",
         ),
     ] {
-        use_config(&w, &example());
+        // [poll] and [ask] each get the line timeout_minutes = 10, and a change to one keeps the other.
+        let start = example().replacen(ASK_LINE, &ASK_LINE.replace("30 ", "10 "), 1);
+        use_config(&w, &start);
         w.ok(&["settings", "set", values]);
-        // [poll] and [ask] each have the line timeout_minutes = 10, and a change to one keeps the other.
-        assert_eq!(config_text(&w), example().replacen(old, new, 1));
+        assert_eq!(config_text(&w), start.replacen(old, new, 1));
     }
 }
 
@@ -491,11 +493,7 @@ fn two_saves_at_once_both_change_the_file() {
         assert!(terminal.wait().unwrap().success());
         let saved = example()
             .replacen("interval_minutes = 15\n", "interval_minutes = 30\n", 1)
-            .replacen(
-                "timeout_minutes = 10               # whooper-ask",
-                "timeout_minutes = 15               # whooper-ask",
-                1,
-            );
+            .replacen(ASK_LINE, &ASK_LINE.replace("30 ", "15 "), 1);
         assert_eq!(config_text(&w), saved);
     }
 }

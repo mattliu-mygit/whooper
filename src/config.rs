@@ -23,7 +23,7 @@ pub const DAYS: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 /// whooper-poll's time limit when the config's [poll] leaves out timeout_minutes.
 pub const POLL_TIMEOUT_MINUTES: i64 = 10;
 /// whooper-ask's time limit when the config's [ask] leaves out timeout_minutes.
-pub const ASK_TIMEOUT_MINUTES: i64 = 10;
+pub const ASK_TIMEOUT_MINUTES: i64 = 30;
 /// How many reviews a round runs at once when the config's [review] leaves out parallel, and the most
 /// it may set: each review holds two worktrees and its setup script's services, such as databases, and
 /// its steps start language servers and test runs.
@@ -892,7 +892,7 @@ mod tests {
             )
         };
         let limits = check(&base()).unwrap();
-        assert_eq!((limits.poll, limits.review, limits.ask), (10, 45, 10.0));
+        assert_eq!((limits.poll, limits.review, limits.ask), (10, 45, 30.0));
         let with = |table: &str, value: Value| {
             let mut v = base();
             v.entry(table)
