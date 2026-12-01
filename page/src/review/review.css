@@ -613,8 +613,15 @@
   font-weight: var(--s-weight-medium);
 }
 
-.place-reason {
+.place-reason,
+.place-risk,
+.place-check {
   font-size: var(--s-size-sm);
+}
+
+.place-part {
+  color: var(--s-text-muted);
+  font-weight: var(--s-weight-medium);
 }
 
 .place-evidence {

@@ -4,7 +4,7 @@
   "required": ["summary", "verdict_reason", "before_after", "places", "layers", "flow", "checked", "not_checked"],
   "additionalProperties": false,
   "properties": {
-    "summary": { "type": "string", "description": "What the PR does, for someone who calls the changed code, and why." },
+    "summary": { "type": "string", "description": "Two or three short sentences: what the PR is for as a user or product outcome, where it sits in its system and stack, and who sees the change." },
     "verdict_reason": { "type": "string", "description": "Why the approval verdict is what it is." },
     "before_after": {
       "type": "array",
@@ -25,12 +25,15 @@
       "description": "The places to read closely, most important first.",
       "items": {
         "type": "object",
-        "required": ["id", "title", "reason", "evidence", "path", "start_line", "end_line"],
+        "required": ["id", "title", "evidence", "path", "start_line", "end_line"],
         "additionalProperties": false,
         "properties": {
           "id": { "type": "string" },
-          "title": { "type": "string", "maxLength": 120, "description": "At most 8 words naming the thing to look at. The cap only catches runaway text, as a longer title drops the whole overview." },
-          "reason": { "type": "string", "maxLength": 500, "description": "One sentence of at most 20 words on what to check and why it matters. The cap only catches runaway text." },
+          "title": { "type": "string", "maxLength": 120, "description": "At most 6 plain words naming the thing to look at. The cap only catches runaway text, as a longer title drops the whole overview." },
+          "does": { "type": "string", "maxLength": 500, "description": "One sentence on what this part of the PR does for its caller. The caps on does, risk, and check only catch runaway text." },
+          "risk": { "type": "string", "maxLength": 500, "description": "What could go wrong, as a user or caller would see it, with real values when known." },
+          "check": { "type": "string", "maxLength": 500, "description": "One question comparing two things at a named spot, such as \"Does X match Y?\"" },
+          "reason": { "type": "string", "maxLength": 500, "description": "What runs before does, risk, and check wrote instead of them: one sentence on what to check and why. A place has does, risk, and check, or reason." },
           "evidence": {
             "type": "object",
             "required": ["kind", "detail"],

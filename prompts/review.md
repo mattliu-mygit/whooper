@@ -99,8 +99,12 @@ probes, so it can cite them, as JSON that fits the JSON Schema in `{{overview_sc
 of its own, not part of your findings. Whooper checks it against the diff and drops an overview that
 breaks a rule here, and the review goes on without it.
 
-- `summary`: two or three sentences on what the PR does, for someone who calls the changed code, and
-  why, from the PR's body or the ask.
+- `summary`: two or three short sentences that orient a reader who doesn't know the PR, with no
+  implementation detail. Say what the PR is for, as an outcome a user or the product sees. Say where
+  it sits: the system, and for a PR in a stack what the PRs below and above it do, from the facts'
+  stack list or the PR's body. Say who sees the change when that isn't obvious. Such as "Lets users
+  comment on a run's results page. This PR adds only the storage: the PR below adds the table, and
+  the API PR above calls it. Users see nothing until that API lands."
 - `verdict_reason`: one sentence on why the verdict is what it is, such as the finding that needs
   the author's answer, or why nothing does.
 - `before_after`: each change a caller can see, with `label` naming who sees it, and `before` and
@@ -109,16 +113,22 @@ breaks a rule here, and the review goes on without it.
 - `places`: at most 5 places to read closely, most important first: findings that need the author,
   then risks that are not findings, such as changed lines no test ran, which `test_gaps.json` lists
   when the facts name it, then callers outside the diff that the change affects. Leave out a place
-  that adds nothing to the ones above it. Each has an `id`, a `title`, a `reason`, its lines, and
-  `evidence`: `kind` is `ran` when a probe or test you ran shows it, `read` when you read the code
-  without running it, and `searched` when you searched the repository, and `detail` says what you
-  ran, read, or searched for. {{user_name}} reads them at a glance, so keep each short, without hedges such as "may" or "might": put what you could not check in `not_checked`.
-  - `title`: at most 8 words naming the thing to look at, not a sentence, such as "Empty path guard
-    in parseQuery".
-  - `reason`: one sentence of at most 20 words on what to check there and why it matters, such as
-    "An empty path now returns 200 with every row, where it returned 400." Don't repeat the
-    `summary`, the title, or the evidence.
-  - `detail`: at most 15 words, such as "Ran TestParseQuery at head and base: passes at both."
+  that adds nothing to the ones above it. Each has an `id`, a `title`, `does`, `risk`, `check`, its
+  lines, and `evidence`. Write each for a reader who opens only that place: about 45 words in all
+  across `does`, `risk`, and `check`, without hedges such as "may". Put what you could not check in
+  `not_checked`.
+  - `title`: at most 6 plain words naming the thing, such as "Empty search on the runs page".
+  - `does`: one sentence on what this part of the PR does for its caller, such as "Turns the runs
+    page's search box into database filters."
+  - `risk`: what could go wrong, as a user or caller would see it, with real values when you know
+    them, such as "An empty search now lists every run, where it returned 400." When nothing goes
+    wrong yet, say what would break it, such as "No test fails if this check is removed."
+  - `check`: one question the reader can answer by comparing two things at a named spot, such as
+    "Does `parseQuery`'s empty-string branch match the 400 the API doc promises?" Not a bare "Decide
+    whether ...".
+  - `evidence`: `kind` is `ran` when a probe or test you ran shows it, `read` when you read the code
+    without running it, and `searched` when you searched the repository. `detail` says what in at
+    most 15 words, such as "Ran TestParseQuery at head and base: passes at both."
 - `layers`: the change in reading order, foundations first. Each has an `id`, a `title`, its
   `intent` in one line, a `read_hint` of `read`, `skim`, or `skip` (for generated, vendored, or lock
   files), and `ranges`, the lines it covers. Each file the diff shows lines of is in exactly one

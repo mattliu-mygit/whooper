@@ -243,7 +243,17 @@ export function retryOverview(): Overview {
     verdict_reason: "The policy is small and its tests pass.",
     before_after: [{ label: "A failed upload", before: "tries 3 times at once", after: "tries 5 times, waiting longer each time" }],
     places: [
-      { id: "p1", title: "The delay doubles without a cap", reason: "After 20 attempts the delay is hours.", evidence: { kind: "read", detail: "read `delay`" }, path: "src/retry.rs", start_line: 6, end_line: 8 },
+      {
+        id: "p1",
+        title: "The delay doubles without a cap",
+        does: "Waits twice as long before each retry of an upload.",
+        risk: "After 20 attempts the delay is hours.",
+        check: "Does `delay` stop growing before the upload's timeout?",
+        evidence: { kind: "read", detail: "read `delay`" },
+        path: "src/retry.rs",
+        start_line: 6,
+        end_line: 8,
+      },
       { id: "p2", title: "Five attempts, not three", reason: "Uploads now try twice more.", evidence: { kind: "ran", detail: "ran the client tests" }, path: "src/client.rs", start_line: 2, end_line: 3 },
     ],
     layers: [
