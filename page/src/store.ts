@@ -831,7 +831,7 @@ export function createPageStore(link: HostLink) {
       return drafts;
     },
     /** Asks Prompting Time to run whooper-submit, which it does only after the user confirms, with
-     * flags such as --approve-anyway that the user chose after a refusal. A comment review stays open
+     * flags such as --approve-anyway that the user chose after the page asked or after a refusal. A comment review stays open
      * and says what whooper-submit printed. An approval goes back to the list as Back to the list does,
      * once Prompting Time says whooper-submit claimed submit.json, or once it replies if it never says,
      * with `notice` saying it posts, then what it did or why posting failed; it rejects as a comment

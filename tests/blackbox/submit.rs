@@ -862,11 +862,18 @@ fn approving_a_run_that_is_not_safe_waits_for_the_users_decision() {
             let refused = s.submit(flags);
             assert_eq!(code(&refused), Some(11), "{}", err(&refused));
             assert_eq!(listed(&refused), reasons);
+            // Prompting Time's confirmation shows this; it names the page's buttons and the flag.
+            assert!(err(&refused).contains("press Approve anyway or Post as comment"));
             assert!(err(&refused).contains("--approve-anyway"));
         }
         assert!(s.posted().is_empty());
         assert!(!s.run.join("submit-request.json").exists());
-        assert_eq!(code(&s.submit(&["--approve-anyway"])), Some(0));
+        // The page's Approve anyway: Prompting Time previews with --print, then runs with the
+        // fingerprint the preview printed.
+        let fingerprint = s.shown(&["--approve-anyway"]);
+        assert!(s.posted().is_empty());
+        let approved = s.submit(&["--approve-anyway", "--expect", &fingerprint]);
+        assert_eq!(code(&approved), Some(0), "{}", err(&approved));
         assert_eq!(s.posted()[0]["event"], "APPROVE");
     }
 }

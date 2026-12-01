@@ -190,10 +190,19 @@ const CONCERNS: ReadonlyArray<readonly [kind: Finding["kind"], one: string, seve
  */
 export function unsafeReasons(skipped: boolean, kinds: readonly Finding["kind"][]): string {
   const reasons = skipped ? ["didn't read the whole change"] : [];
+  const words = concernWords(kinds);
+  if (words) reasons.push(`has ${words}`);
+  return reasons.length > 0 ? reasons.join(", ") : "not safe to approve";
+}
+
+/** Whether a finding of this kind argues against approving, as every kind but a nit does. */
+export const isConcern = (kind: Finding["kind"]) => CONCERNS.some(([concern]) => concern === kind);
+
+/** The findings other than nits, counted by kind: "a bug and 2 questions", or "" for none. */
+export function concernWords(kinds: readonly Finding["kind"][]): string {
   const words = CONCERNS.flatMap(([kind, one, several]) => {
     const count = kinds.filter((item) => item === kind).length;
     return count === 0 ? [] : [count === 1 ? one : `${count} ${several}`];
   });
-  if (words.length > 0) reasons.push(`has ${series(words)}`);
-  return reasons.length > 0 ? reasons.join(", ") : "not safe to approve";
+  return series(words);
 }

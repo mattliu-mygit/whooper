@@ -582,7 +582,7 @@ pub fn submit(state: &Path, run_id: &str, flags: &SubmitFlags) -> Result<()> {
             return Err(refuse(
                 NOT_SAFE_EXIT,
                 format!(
-                    "whooper-submit: nothing posted: the review approves, and the run is not safe to approve:\n{listed}Pass --approve-anyway to approve it anyway, or make the review only comment with bin/whooper draft."
+                    "whooper-submit: nothing posted: the review approves the PR, and Whooper judges it not safe to approve:\n{listed}On the review's page in Prompting Time, close this and press Approve anyway or Post as comment. From a terminal, pass --approve-anyway, or make the review a comment with bin/whooper draft <run-id> comment."
                 ),
             ));
         }
