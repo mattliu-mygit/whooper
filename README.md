@@ -951,16 +951,27 @@ whooper request does ([Request a review](#request-a-review)): the open PRs below
 head branch the base branch of the one above, down to the trunk, and the open PRs built on it, up to
 the tip, at most 40 PRs in all. `stack.json` holds `prs`, bottom first, the PRs below the PR, the
 PR, and those built on it, children by number, each with `pr`, `title`, `state` (`open`, `merged`,
-or `closed`), `draft`, `base_ref`, and `head_ref`; `cut`, true when the read stopped at 40 PRs; and
-`fetched_at`. A PR on another branch of the stack, built on a PR below this one but not on this one,
-is left out. A PR in no stack saves a stack of one, and the prompt names `stack.json` only for a
-stack of two or more, for the overview's `stack_labels`. When the read fails, the review goes on
+or `closed`), `draft`, `base_ref`, `head_ref`, and `head_sha`; `cut`, true when the read stopped at
+40 PRs; and `fetched_at`. A PR on another branch of the stack, built on a PR below this one but not on
+this one, is left out. A PR in no stack saves a stack of one, and the prompt names `stack.json` only
+for a stack of two or more, for the overview's `stack_labels`. When the read fails, the review goes on
 without `stack.json` and says why on its error output. Each sync reads the stack again for each open
 PR it reads whose `stack.json` holds two or more PRs or that the lists' PRs put in a stack ([Stacks
 in the lists](#stacks-in-the-lists)), one read per stack, as one read finds each PR of the stack.
 Then it reads the stack of each open PR whose newest review has no `stack.json`, as a review from
 before Whooper saved stacks, at most 10 reads a sync, so the next syncs read the rest. A PR alone at
 its review gets no new read when a PR the lists don't show is built on it later.
+
+For a stack of two or more, the review also fetches the other PRs' heads into Whooper's clone, as the
+`refs/whooper/ask/pr-<n>` refs `whooper ask-read pr` fetches into, and its prompt ends with "The
+stack": each PR with its title, head commit, and state, and the commands that read them,
+`ask-read git`, quick since each head is in the clone, and `ask-read pr`, a read-only checkout of
+every file, at most 10 a review. Before the run keeps a finding that something is missing or left
+for later, it searches the PRs built on this one: when one adds it, the finding goes in `dropped`
+with a reason naming that PR and file, such as "#4812 adds it in `src/routes.py`", and otherwise
+its draft says "None of the 3 later PRs in the stack (#4812, #4813, #4820) add it." It reads the
+PRs below for context, and `log.md` lists each PR it searched and what it found. A fetch that fails
+leaves the review going; the prompt then says `ask-read pr` fetches each head.
 
 ## PR details
 
@@ -1545,7 +1556,11 @@ that mode. When the run ends, the launcher deletes its Devin session with `devin
 fill Devin Desktop's session list; `transcript.json` keeps the conversation. Whooper's devin poll run (`src/agent.rs`)
 does the same for each poll.
 
-The run gets `GH_TOKEN=disabled`, so `gh` and git's `gh` credential helper fail. Otherwise it loads
+The run gets `GH_TOKEN=disabled`, so `gh` and git's `gh` credential helper fail. The one exception
+is `ask-read`, a script first on the run's PATH that runs `whooper ask-read` without that value, so
+the run reads the other PRs of its stack with your gh login through reads only ([A review's
+stack](#a-reviews-stack)). Claude's run allows `Bash(ask-read *)` by name and reads
+`~/.cache/whooper/ask-trees` through `--add-dir`; Devin's config adds `Exec(ask-read)`. Otherwise it loads
 what a normal session in the head worktree loads: user settings, and the PR's own settings, hooks,
 rules, skills, and MCP servers, so a PR's hook runs on this machine with your logins. Each launcher
 denies the Slack writes by name, so the run can post nothing. A run can still write outside its
@@ -1575,7 +1590,7 @@ needs an approval nobody gives. A poll run that passes `[poll] timeout_minutes` 
 stopped with everything it started, or kept from starting when the limit passes before it starts,
 and the cursor stays put, so the next poll reads the same posts.
 slackdump only reads. Review runs have no GitHub
-login and every Slack write denied. An ask run reads GitHub with your gh login, through commands
+login, but for `whooper ask-read`'s reads, and every Slack write denied. An ask run reads GitHub with your gh login, through commands
 that only read, and writes nothing except its answer ([Ask about a review](#ask-about-a-review)).
 Claude gets its Read, Grep, Glob, Skill, Bash, WebFetch, and WebSearch tools, runs in `dontAsk`
 mode, which denies any call that would wait for an approval, and allows by name only `gh pr view`,

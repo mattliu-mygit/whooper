@@ -2,9 +2,10 @@
 //! ask: the CLI's arguments, what it may do, and how its answer and transcript are kept.
 //!
 //! - A review starts in the PR's head worktree with no GitHub login and loads what a normal session
-//!   there loads, with every Slack write denied by name, so the run can post nothing. Claude returns
-//!   the findings as its structured output, checked against schemas/findings.json; Devin writes
-//!   findings.json itself.
+//!   there loads, with every Slack write denied by name, so the run can post nothing. It reads the
+//!   other PRs of its stack as an ask does, with whooper ask-read and its read-only checkouts. Claude
+//!   returns the findings as its structured output, checked against schemas/findings.json; Devin
+//!   writes findings.json itself.
 //! - A poll's prompt holds the ask channel's posts, so the run gets no tools: Slack text it reads cannot
 //!   make it do anything.
 //! - An ask may read the review's record, read-only checkouts of the review's commits and of any PR's
@@ -42,12 +43,14 @@ const DEVIN_SLACK: [&str; 2] = ["mcp__slack-remote__*", "mcp__slack__*"];
 
 /// What a job runs, with its files.
 pub enum Job<'a> {
-    /// A review: the prompt file, the run directory, and the merge base's worktree; it starts in the
-    /// head's worktree.
+    /// A review: the prompt file, the run directory, the merge base's worktree, and the review's work
+    /// folder, which goes with its lock, where its ask-read script goes; it starts in the head's
+    /// worktree.
     Review {
         prompt: &'a Path,
         run: &'a Path,
         base: &'a Path,
+        work: &'a Path,
     },
     /// A poll's judgment: the prompt file, the answer file, and the prefix of its record files.
     Poll {
@@ -153,6 +156,35 @@ fn devin_command() -> Command {
     command
 }
 
+/// Writes folder/bin/ask-read, a script that runs whooper ask-read, and returns a PATH with that bin
+/// first and then env's PATH, or this process's when env sets none, so an agent's command is the short
+/// `ask-read ...` its allow rule matches: an ask's agent that wrote `W=<path>; $W ask-read ...` instead
+/// was denied, since a rule matches the command's text, not what a variable expands to. A review's
+/// programs get GH_TOKEN=disabled (review::sealed), which would fail ask-read's reads, so the script
+/// drops that value and ask-read reads GitHub with the user's gh login, through only its reads.
+fn ask_read_path(folder: &Path, env: &[(String, String)]) -> Result<std::ffi::OsString> {
+    let bin = folder.join("bin");
+    fs::create_dir_all(&bin)?;
+    let quoted = fsx::me()?.display().to_string().replace('\'', "'\\''");
+    fs::write(
+        bin.join("ask-read"),
+        format!(
+            "#!/bin/sh\nif [ \"$GH_TOKEN\" = disabled ]; then unset GH_TOKEN; fi\nexec '{quoted}' ask-read \"$@\"\n"
+        ),
+    )?;
+    fs::set_permissions(
+        bin.join("ask-read"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )?;
+    let path = match env.iter().rev().find(|(key, _)| key == "PATH") {
+        Some((_, value)) => value.into(),
+        None => std::env::var_os("PATH").unwrap_or_default(),
+    };
+    let mut paths = vec![bin];
+    paths.extend(std::env::split_paths(&path));
+    Ok(std::env::join_paths(paths)?)
+}
+
 /// Runs job on agent within limit, in folder, with env added to the environment, and returns how the
 /// run ended: its exit code, which fails when the run left no answer, or that it passed its limit or a
 /// signal stopped this command, which leave the run's files as they are.
@@ -165,14 +197,28 @@ pub fn run(
     env: &[(String, String)],
 ) -> Result<Ended> {
     // Claude's asks and Devin's polls and asks start in an empty folder of their own, deleted when this
-    // returns. A review starts in its head worktree and gets none, so a review killed during its run
-    // leaves no folder behind.
+    // returns. A review starts in its head worktree and gets none: its ask-read script goes in its work
+    // folder, which a review a SIGKILL cuts short leaves for the next review of the PR to delete.
     let mut work: Option<tempfile::TempDir> = None;
+    // The PATH of a run that runs ask-read by its short name (ask_read_path), set after env, which may
+    // set a PATH of its own, as a repo's setup script may for a review.
+    let mut path = None;
     let schemas = config::root().join("schemas");
     let started = Instant::now();
     let mut command;
     match (agent, job) {
-        ("claude", Job::Review { prompt, run, base }) => {
+        (
+            "claude",
+            Job::Review {
+                prompt,
+                run,
+                base,
+                work: review_work,
+            },
+        ) => {
+            path = Some(ask_read_path(review_work, env)?);
+            let trees = crate::ask_trees::dir();
+            fs::create_dir_all(&trees)?;
             command = Command::new("claude");
             command
                 .env("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1")
@@ -188,12 +234,21 @@ pub fn run(
                 command.args(["--max-budget-usd", &budget]);
             }
             // The run starts in the head's worktree, and may write there, in the run directory, and in
-            // the merge base's worktree, outside the run directory (src/checkouts.rs).
+            // the merge base's worktree, outside the run directory (src/checkouts.rs). It reads other
+            // PRs of the stack as an ask does: whooper ask-read, allowed by name, and the read-only
+            // checkouts ask-read pr makes (src/ask_trees.rs).
             command
                 .arg("--add-dir")
                 .arg(run)
                 .arg("--add-dir")
                 .arg(base)
+                .arg("--add-dir")
+                .arg(&trees)
+                .args([
+                    "--allowedTools",
+                    "Bash(ask-read *)",
+                    &format!("Bash({} ask-read *)", fsx::me()?.display()),
+                ])
                 .args(["--disallowedTools", CLAUDE_SLACK_WRITES])
                 .arg("--json-schema")
                 .arg(fs::read_to_string(schemas.join("findings.json"))?)
@@ -252,31 +307,13 @@ pub fn run(
             let skills = home().join(".claude/skills");
             fs::create_dir(folder.join(".claude"))?;
             std::os::unix::fs::symlink(&skills, folder.join(".claude/skills"))?;
-            // ask-read on the shell's PATH runs whooper ask-read, so the agent's command is short and
-            // matches the allow rule as written: an agent that wrote `W=<path>; $W ask-read ...` instead
-            // was denied, since a rule matches the command's text, not what a variable expands to.
-            let me = fsx::me()?;
-            let bin = folder.join("bin");
-            fs::create_dir(&bin)?;
-            let quoted = me.display().to_string().replace('\'', "'\\''");
-            fs::write(
-                bin.join("ask-read"),
-                format!("#!/bin/sh\nexec '{quoted}' ask-read \"$@\"\n"),
-            )?;
-            fs::set_permissions(
-                bin.join("ask-read"),
-                std::os::unix::fs::PermissionsExt::from_mode(0o755),
-            )?;
-            let path = std::env::var_os("PATH").unwrap_or_default();
-            let mut paths = vec![bin];
-            paths.extend(std::env::split_paths(&path));
-            let ask_read = format!("Bash({} ask-read *)", me.display());
+            path = Some(ask_read_path(folder, env)?);
+            let ask_read = format!("Bash({} ask-read *)", fsx::me()?.display());
             let trees = crate::ask_trees::dir();
             fs::create_dir_all(&trees)?;
             command = Command::new("claude");
             command
                 .current_dir(folder)
-                .env("PATH", std::env::join_paths(paths)?)
                 .env("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1")
                 .arg("-p")
                 .arg(fs::read_to_string(prompt)?)
@@ -379,15 +416,28 @@ pub fn run(
                 .stdout(Stdio::null())
                 .stderr(file(&with_suffix(prefix, ".stderr.log"))?);
         }
-        ("devin", Job::Review { prompt, run, .. }) => {
-            // Deny rules hold in dangerous mode, which approves every other call. The config goes in the
-            // run directory because the CLI rewrites the file it is given.
+        (
+            "devin",
+            Job::Review {
+                prompt,
+                run,
+                work: review_work,
+                ..
+            },
+        ) => {
+            // Deny rules hold in dangerous mode, which approves every other call, ask-read among them;
+            // its allow rule says so for a mode that asks. The config goes in the run directory because
+            // the CLI rewrites the file it is given.
             let config = run.join("devin-config.json");
-            fsx::write_file(
-                &config,
-                &fsx::pretty(&devin_config(false, &DEVIN_SLACK)),
-                false,
-            )?;
+            let mut settings = devin_config(false, &DEVIN_SLACK);
+            let mut allowed = settings["permissions"]["allow"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            allowed.push(json!("Exec(ask-read)"));
+            settings["permissions"]["allow"] = Value::Array(allowed);
+            fsx::write_file(&config, &fsx::pretty(&settings), false)?;
+            path = Some(ask_read_path(review_work, env)?);
             command = devin_command();
             command
                 .args(["-p", "--prompt-file"])
@@ -474,6 +524,9 @@ pub fn run(
     }
     for (key, value) in env {
         command.env(key, value);
+    }
+    if let Some(path) = path {
+        command.env("PATH", path);
     }
     command.stdin(Stdio::null());
     let mut child = match proc::spawn(&mut command) {

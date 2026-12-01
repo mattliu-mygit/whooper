@@ -74,7 +74,7 @@ fn a_review_saves_its_whole_stack_names_it_in_the_prompt_and_show_gives_it_to_th
     assert_eq!(
         stack["prs"][2],
         json!({"pr": 12, "title": "Change 12", "state": "open", "draft": false,
-               "base_ref": "s/11", "head_ref": "pr-12"})
+               "base_ref": "s/11", "head_ref": "pr-12", "head_sha": head_of(12)})
     );
     assert_eq!(stack["cut"], false);
     assert!(stack["fetched_at"].is_string());
@@ -86,6 +86,23 @@ fn a_review_saves_its_whole_stack_names_it_in_the_prompt_and_show_gives_it_to_th
         )),
         "{prompt}"
     );
+    // The stack section lists every PR with its head, and the 2 PRs built on 12 are where a finding
+    // that something is missing must look first. Their heads are not in the test's origin, so the
+    // review couldn't fetch them, and the prompt says ask-read pr fetches each.
+    for line in [
+        format!(
+            "3. #12 “Change 12”, head `{}`, open ← this PR",
+            &head_of(12)[..12]
+        ),
+        "search the 2 later PRs in the stack (#13, #14) for it. When one of them adds it,".into(),
+        "\"None of the 2 later PRs in the stack (#13, #14) add it.\"".into(),
+        "which may lack the heads above: Whooper could not fetch them".into(),
+    ] {
+        assert!(prompt.contains(&line), "{line}\n---\n{prompt}");
+    }
+    assert!(String::from_utf8_lossy(&out.stderr).contains(
+        "whooper-review: couldn't fetch the heads of the stack's other PRs, so the run fetches each it reads with ask-read pr"
+    ));
     let run_id = run.file_name().unwrap().to_str().unwrap();
     let shown: Value = serde_json::from_str(&w.ok(&["show", run_id])).unwrap();
     assert_eq!(shown["stack"]["prs"], stack["prs"]);
@@ -97,11 +114,9 @@ fn a_review_saves_its_whole_stack_names_it_in_the_prompt_and_show_gives_it_to_th
     let out = w.run(&["review", item.to_str().unwrap()]);
     let run = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
     assert_eq!(saved(&run), vec![12]);
-    assert!(
-        !fs::read_to_string(run.join("prompt.md"))
-            .unwrap()
-            .contains("stack.json:")
-    );
+    let prompt = fs::read_to_string(run.join("prompt.md")).unwrap();
+    assert!(!prompt.contains("stack.json:"));
+    assert!(!prompt.contains("## The stack") && !prompt.contains("ask-read"));
     w.fake("gh", "echo 'HTTP 502' >&2; exit 1");
     let out = w.run(&["review", item.to_str().unwrap()]);
     assert!(out.status.success());
@@ -407,4 +422,184 @@ fn the_lists_take_positions_size_and_prs_from_a_saved_stack_with_prs_they_leave_
             .all(|r| r["stack"].is_null())
     );
     assert_eq!(listed["stacks"], json!({"reviews": {}, "past": {}}));
+}
+
+/// Makes branch in the test's origin from from, with files written, and returns its commit; GitHub's
+/// refs/pull/<pr>/head names it too, as ask-read pr fetches it.
+fn branch(w: &Whooper, from: &str, branch: &str, pr: i64, files: &[(&str, &str)]) -> String {
+    let origin = w.root().join("origin");
+    w.git(&origin, &["checkout", "--quiet", "-b", branch, from]);
+    for (name, text) in files {
+        fs::write(origin.join(name), text).unwrap();
+    }
+    w.git(&origin, &["add", "--all"]);
+    w.git(&origin, &["commit", "--quiet", "-m", branch]);
+    let sha = w.git(&origin, &["rev-parse", "HEAD"]);
+    w.git(&origin, &["checkout", "--quiet", "main"]);
+    w.git(
+        &origin,
+        &["update-ref", &format!("refs/pull/{pr}/head"), &sha],
+    );
+    sha
+}
+
+/// Gives fake_github's PR pr of sample-org/plain-repo the head sha.
+fn set_head(w: &Whooper, pr: i64, sha: &str) {
+    let path = w
+        .fakes
+        .join(format!("github/pr/sample-org-plain-repo-{pr}.json"));
+    let mut node = read_json(&path);
+    node["headRefOid"] = json!(sha);
+    fs::write(&path, node.to_string()).unwrap();
+}
+
+/// Lines of sh for a fake review agent that notes where ask-read is on its PATH, reads a file of PR
+/// 13's head with ask-read git, which needs no checkout, checks PR 13 out with ask-read pr, and reads
+/// GitHub with ask-read github, each into a file of fakes named by its agent.
+fn read_the_stack(agent: &str, head_13: &str) -> String {
+    format!(
+        "f=\"${{0%/*}}\"; command -v ask-read > \"$f/{agent}-path\"; ask-read git sample-org/plain-repo show {head_13}:routes.txt > \"$f/{agent}-show\" 2>&1; ask-read pr sample-org/plain-repo 13 > \"$f/{agent}-pr\" 2>&1; ask-read github repos/sample-org/plain-repo > /dev/null 2>&1;"
+    )
+}
+
+#[test]
+fn a_review_in_a_stack_reads_its_other_prs_with_ask_read_on_either_agent_and_its_prompt_lists_them()
+{
+    let w = Whooper::new();
+    let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
+    let origin = w.root().join("origin");
+    let head_12 = w.git(&origin, &["rev-parse", "pr-12"]);
+    let head_13 = branch(&w, "pr-12", "s/13", 13, &[("routes.txt", "studio\n")]);
+    fake_github(&w);
+    github(
+        &w,
+        "sample-org/plain-repo",
+        &[open(12, "pr-12", "main"), open(13, "s/13", "pr-12")],
+    );
+    set_head(&w, 12, &head_12);
+    set_head(&w, 13, &head_13);
+    // gh notes each call that gets the review's GH_TOKEN=disabled, which ask-read must not pass on.
+    let gh = fs::read_to_string(w.fakes.join("gh")).unwrap();
+    w.fake(
+        "gh",
+        &gh.replacen(
+            "#!/bin/bash --posix\n",
+            "if [ \"$GH_TOKEN\" = disabled ]; then echo \"$*\" >> \"${0%/*}/gh-disabled\"; fi\n",
+            1,
+        ),
+    );
+    let whooper = fs::canonicalize(env!("CARGO_BIN_EXE_whooper")).unwrap();
+    let trees = w.root().join("cache/whooper/ask-trees");
+    let checked_out = |agent: &str| {
+        let printed = fs::read_to_string(w.fakes.join(format!("{agent}-pr"))).unwrap();
+        let lines: Vec<&str> = printed.lines().collect();
+        assert_eq!(lines[0], head_13, "{printed}");
+        assert!(lines[1].starts_with(trees.to_str().unwrap()), "{printed}");
+        assert_eq!(
+            fs::read_to_string(Path::new(lines[1]).join("routes.txt")).unwrap(),
+            "studio\n"
+        );
+        // ask-read git read PR 13's head, which the review fetched before its agent started.
+        assert_eq!(
+            fs::read_to_string(w.fakes.join(format!("{agent}-show"))).unwrap(),
+            "studio\n"
+        );
+        // ask-read is the review's own script, not a fake.
+        let path = fs::read_to_string(w.fakes.join(format!("{agent}-path"))).unwrap();
+        assert!(path.trim_end().ends_with("/bin/ask-read"), "{path}");
+        assert!(!path.starts_with(w.fakes.to_str().unwrap()), "{path}");
+        assert!(!w.fakes.join("gh-disabled").exists());
+    };
+
+    // Claude: ask-read allowed by name, and the checkouts readable.
+    w.fake_claude(&format!(
+        "{} printf '%s\\n' \"$@\" > \"${{0%/*}}/claude-args\";",
+        read_the_stack("claude", &head_13)
+    ));
+    let out = w.run(&["review", item.to_str().unwrap()]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+    assert_eq!(
+        read_json(&run.join("stack.json"))["prs"][1]["head_sha"],
+        head_13
+    );
+    checked_out("claude");
+    let args = fs::read_to_string(w.fakes.join("claude-args")).unwrap();
+    assert!(
+        args.contains(&format!(
+            "\n--add-dir\n{}\n--allowedTools\nBash(ask-read *)\nBash({} ask-read *)\n--disallowedTools\n",
+            trees.display(),
+            whooper.display()
+        )),
+        "{args}"
+    );
+    let prompt = fs::read_to_string(run.join("prompt.md")).unwrap();
+    for line in [
+        "## The stack".to_string(),
+        "This PR is 1 of 2 in a stack".into(),
+        format!("1. #12 “Change 12”, head `{}`, open ← this PR", &head_12[..12]),
+        format!("2. #13 “Change 13”, head `{}`, open\n", &head_13[..12]),
+        "in Whooper's clone of the repo, which holds each head above.".into(),
+        format!("`ask-read git sample-org/plain-repo diff --stat {} <later head>`", &head_12[..12]),
+        "search the later PR in the stack (#13) for it".into(),
+        "put it in `dropped`, with a reason that names that PR and file, such as \"#13 adds it in `src/routes.py`\"".into(),
+        "\"The later PR in the stack (#13) doesn't add it.\"".into(),
+        "When #13 adds it, don't return the finding".into(),
+        "Read and search that folder with\n  Read, and `grep -rn` in Bash.".into(),
+        "In `log.md`, list each PR of the stack you searched".into(),
+    ] {
+        assert!(prompt.contains(&line), "{line}\n---\n{prompt}");
+    }
+
+    // Devin: the same script on its PATH, and ask-read allowed in its config, with Slack still denied.
+    w.set_config("review = \"claude\"", "review = \"devin\"");
+    let findings = json!({"status": "reviewed", "skip_reason": "", "findings": [],
+        "approval": {"verdict": "approve_once_ci_passes", "reason": "Read the diff."}});
+    fs::write(w.fakes.join("findings.json"), findings.to_string()).unwrap();
+    w.fake(
+        "devin",
+        &format!(
+            r#"f="${{0%/*}}"
+if [ "$1" = rm ]; then exit 0; fi
+while [ $# -gt 1 ]; do case "$1" in --export) export="$2" ;; --config) config="$2" ;; esac; shift; done
+cp "$config" "$f/devin-config"
+{}
+cp "$f/findings.json" "$WHOOPER_RUN/findings.json"
+echo '{{"session_id": "s", "steps": []}}' > "$export""#,
+            read_the_stack("devin", &head_13)
+        ),
+    );
+    let out = w.run(&["review", item.to_str().unwrap()]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    checked_out("devin");
+    let config = read_json(&w.fakes.join("devin-config"));
+    assert!(
+        config["permissions"]["allow"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("Exec(ask-read)")),
+        "{config}"
+    );
+    assert!(
+        config["permissions"]["deny"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("mcp__slack__*")),
+        "{config}"
+    );
+    let run = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+    let prompt = fs::read_to_string(run.join("prompt.md")).unwrap();
+    assert!(
+        prompt.contains("Read and search that folder with\n  your file-reading and search tools."),
+        "{prompt}"
+    );
+    assert!(prompt.contains("Run each as its own exec call"), "{prompt}");
 }

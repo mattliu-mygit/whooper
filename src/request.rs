@@ -582,8 +582,8 @@ impl Tree {
 
     /// The line of the stack through repo's PR pr, bottom first, as stack.json saves it: the PRs below
     /// it down to the bottom, it, and the PRs built on it, children by number, each {pr, title, state,
-    /// draft, base_ref, head_ref}; a PR on another branch of the stack, which neither builds on it nor
-    /// lies under it, is left out. cut says the read stopped at MAX_PRS, so PRs may be missing.
+    /// draft, base_ref, head_ref, head_sha}; a PR on another branch of the stack, which neither builds
+    /// on it nor lies under it, is left out. cut says the read stopped at MAX_PRS, so PRs may be missing.
     pub fn line(&self, repo: &str, pr: i64) -> Value {
         let me = Ref {
             repo: repo.to_string(),
@@ -619,7 +619,7 @@ impl Tree {
             .filter_map(|r| self.found.get(r))
             .map(|p| {
                 json!({"pr": p.number, "title": p.title, "state": p.state, "draft": p.draft,
-                       "base_ref": p.base_ref, "head_ref": p.head_ref})
+                       "base_ref": p.base_ref, "head_ref": p.head_ref, "head_sha": p.head_sha})
             })
             .collect();
         json!({"prs": prs, "cut": self.found.cut})
