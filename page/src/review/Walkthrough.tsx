@@ -5,7 +5,7 @@ import type { LineRange as CodeRange, Finding, Overview, Review } from "../proto
 import { draftFindings, type PageStore } from "../store";
 import { DraftThread } from "../DraftThread";
 import { createFeedback, FeedbackLine } from "../feedback";
-import { FirstSentence, Inline, plural, TITLE } from "../text";
+import { Inline, plural, TITLE } from "../text";
 import { createNarrowFold } from "../narrowFold";
 import type { DiffLines } from "../Review";
 import { createSameMemo } from "../same";
@@ -14,6 +14,7 @@ import { DecideBar } from "./DecideBar";
 import { ExamplesLine } from "./Examples";
 import { FlowDiagram } from "./FlowDiagram";
 import type { ReviewMemory } from "./memory";
+import { PlaceText } from "./PlaceText";
 import { gapsAt, PlaceGaps, TestGapsBlock, type PlaceGapLines } from "./TestGaps";
 import { viewHasData, viewName, type FullViewId, type ReviewViews } from "./views";
 
@@ -164,7 +165,7 @@ function CommentHere(props: { store: PageStore; place: Place; side: Finding["sid
   );
 }
 
-/** A place's reason, its first sentence with the rest behind more, and evidence, under its lines in the code, and its changed lines no test ran or changes no test noticed. */
+/** What a place says (PlaceText) and its evidence, under its lines in the code, and its changed lines no test ran or changes no test noticed. */
 function PlaceCard(props: { entry: PlaceEntry; gaps: PlaceGapLines | null; onClose?: () => void }) {
   return (
     <div class="place-card">
@@ -173,7 +174,7 @@ function PlaceCard(props: { entry: PlaceEntry; gaps: PlaceGapLines | null; onClo
         <span class="place-title">{props.entry.place.title}</span>
         <Show when={props.onClose}>{(close) => <IconButton label="Close" onClick={() => close()()}><CloseIcon /></IconButton>}</Show>
       </p>
-      <p class="place-reason"><FirstSentence text={props.entry.place.reason} /></p>
+      <PlaceText place={props.entry.place} />
       <p class="place-evidence">{EVIDENCE[props.entry.place.evidence.kind]} · <Inline text={props.entry.place.evidence.detail} /></p>
       <Show when={props.gaps}>{(gaps) => <PlaceGaps gaps={gaps()} />}</Show>
     </div>
@@ -611,8 +612,7 @@ export function Walkthrough(props: Props) {
                           <>
                             <p class="walk-eyebrow">Place {entry().number} of {places().length} · {rangeText(place())}</p>
                             <p class="place-title">{place().title}</p>
-                            <Show when={place().context}>{(context) => <p class="place-context"><Inline text={context()} /></p>}</Show>
-                            <p class="place-reason"><Inline text={place().reason} /></p>
+                            <PlaceText place={place()} whole />
                             <p class="place-evidence">{EVIDENCE[place().evidence.kind]} · <Inline text={place().evidence.detail} /></p>
                             <Show when={gapsOf(id)}>{(gaps) => <PlaceGaps gaps={gaps()} />}</Show>
                             <PlaceCode

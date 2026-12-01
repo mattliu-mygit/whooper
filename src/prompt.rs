@@ -582,6 +582,33 @@ notes = "notes.md"
         }
     }
 
+    /// A place shows what the PR does there, what could go wrong, and what to check, so the review
+    /// prompt asks for each field the schema has for a place but the reason older runs wrote, and the
+    /// summary places the PR in its stack.
+    #[test]
+    fn the_review_prompt_asks_for_each_field_of_a_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let w = whooper(dir.path());
+        let text = review(&w, "example-org/example-repo", "claude").unwrap();
+        let schema: serde_json::Value = serde_json::from_str(
+            &fs::read_to_string(config::root().join("schemas").join("overview.json")).unwrap(),
+        )
+        .unwrap();
+        let fields = schema["properties"]["places"]["items"]["properties"]
+            .as_object()
+            .unwrap();
+        for key in ["does", "risk", "check"] {
+            assert!(fields.contains_key(key), "{key}");
+        }
+        for key in fields.keys().filter(|key| *key != "reason") {
+            if !["path", "start_line", "end_line"].contains(&key.as_str()) {
+                assert!(text.contains(&format!("`{key}`")), "{key}");
+            }
+        }
+        assert!(!text.contains("`reason`: one sentence"));
+        assert!(text.contains("for a PR in a stack what the PRs below and above it do"));
+    }
+
     #[test]
     fn the_review_prompt_names_each_agents_tools() {
         let dir = tempfile::tempdir().unwrap();

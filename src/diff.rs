@@ -265,9 +265,10 @@ pub fn remap_line(
     Some(line - old_start + new_start)
 }
 
-/// Checks the overview a review run wrote against patch: it fits schemas/overview.json; each place's
-/// lines and each layer range lie inside one hunk of a file the patch changes; and each file the patch
-/// shows lines of is in exactly one layer.
+/// Checks the overview a review run wrote against patch: it fits schemas/overview.json; each place
+/// has does, risk, and check, or an older run's reason; each place's lines and each layer range lie
+/// inside one hunk of a file the patch changes; and each file the patch shows lines of is in exactly
+/// one layer.
 fn check_overview(overview: &Value, patch: &str) -> Result<(), String> {
     let schema: Value =
         fs::read_to_string(crate::config::root().join("schemas").join("overview.json"))
@@ -275,6 +276,21 @@ fn check_overview(overview: &Value, patch: &str) -> Result<(), String> {
             .and_then(|t| serde_json::from_str(&t).ok())
             .ok_or("schemas/overview.json cannot be read")?;
     crate::schema::check(overview, &schema, "overview")?;
+    // A place says what it does, what could go wrong, and what to check; a run from before those
+    // three wrote one reason instead. Checked here, as a schema anyOf's error names no field.
+    for (i, place) in overview["places"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        let has = |key: &str| place.get(key).is_some();
+        if !has("reason") && !["does", "risk", "check"].into_iter().all(has) {
+            return Err(format!(
+                "overview.places[{i}] needs does, risk, and check, or a reason"
+            ));
+        }
+    }
     let files = diff_files(patch);
     let hunks: HashMap<&str, &Vec<(i64, i64)>> =
         files.iter().map(|f| (f.path.as_str(), &f.spans)).collect();
@@ -497,7 +513,10 @@ mod tests {
             "verdict_reason": "The cursor skips runs created in the same millisecond.",
             "before_after": [{"label": "API callers", "before": "GET /v1/runs returns at most 100 runs.",
                               "after": "It returns up to 500 runs and a next_cursor."}],
-            "places": [{"id": "p1", "title": "Runs with equal timestamps", "reason": "Page orders by created_at only.",
+            "places": [{"id": "p1", "title": "Runs with equal timestamps",
+                        "does": "Pages an export of runs by a cursor.",
+                        "risk": "Two runs made in the same millisecond: the second page skips one.",
+                        "check": "Does Page's ORDER BY match the cursor's fields?",
                         "evidence": {"kind": "ran", "detail": "TestPage at head and base"},
                         "path": "api/runs.go", "start_line": 41, "end_line": 47}],
             "layers": [
@@ -531,9 +550,19 @@ mod tests {
         // The caps on a place's words only catch runaway text, and count characters, not bytes.
         let mut at_caps = overview();
         at_caps["places"][0]["title"] = json!("é".repeat(120));
-        at_caps["places"][0]["reason"] = json!("é".repeat(500));
+        for key in ["does", "risk", "check", "reason"] {
+            at_caps["places"][0][key] = json!("é".repeat(500));
+        }
         at_caps["places"][0]["evidence"]["detail"] = json!("é".repeat(500));
         check_overview(&at_caps, PATCH).unwrap();
+        // A run from before does, risk, and check wrote one reason for each place.
+        let mut older = overview();
+        let place = older["places"][0].as_object_mut().unwrap();
+        for key in ["does", "risk", "check"] {
+            place.remove(key);
+        }
+        place.insert("reason".into(), json!("Page orders by created_at only."));
+        check_overview(&older, PATCH).unwrap();
         // A PR that changes no flow between components has none.
         let mut no_flow = overview();
         no_flow["flow"] = Value::Null;
@@ -608,6 +637,16 @@ mod tests {
             (
                 |o| o["places"][0]["reason"] = json!("a".repeat(501)),
                 "overview.places[0].reason is longer than 500 characters",
+            ),
+            (
+                |o| o["places"][0]["risk"] = json!("a".repeat(501)),
+                "overview.places[0].risk is longer than 500 characters",
+            ),
+            (
+                |o| {
+                    o["places"][0].as_object_mut().unwrap().remove("check");
+                },
+                "overview.places[0] needs does, risk, and check, or a reason",
             ),
             (
                 |o| o["places"][0]["evidence"]["detail"] = json!("a".repeat(501)),

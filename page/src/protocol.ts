@@ -498,10 +498,16 @@ export interface Overview {
   places: (LineRange & {
     id: string;
     title: string;
-    reason: string;
+    /** What this part of the PR does, what could go wrong as a user or caller sees it, and what to
+     * check there; a review from before them has `reason` instead. */
+    does?: string;
+    risk?: string;
+    check?: string;
+    /** An older review's one sentence on what to check and why. */
+    reason?: string;
     evidence: { kind: "ran" | "read" | "searched"; detail: string };
-    /** What this part of the code does, in a short line, when the overview says it; Places to look
-     * shows it above the reason, and nothing when it is absent. */
+    /** What this part of the code does, in a short line, for a place with `reason` and no `does`,
+     * which says the same; Places to look shows it above the reason, and nothing when it is absent. */
     context?: string;
   })[];
   /** The change in reading order: each file diff.patch shows lines of is in exactly one layer. */

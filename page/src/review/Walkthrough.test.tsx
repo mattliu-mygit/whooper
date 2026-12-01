@@ -116,9 +116,21 @@ describe("a review's walkthrough", () => {
     fireEvent.click(within(nav).getByRole("button", { name: /^2Five attempts, not three/ }));
     expect(within(nav).getByRole("button", { name: /^2Five attempts, not three/ })).toHaveAttribute("aria-current", "true");
     await waitFor(() => expect(placeCard()).toHaveTextContent("Uploads now try twice more."), SLOW);
+    // A review from before does, risk, and check shows the place's reason.
+    expect(placeCard()!.querySelector(".place-reason")).toHaveTextContent(/^Uploads now try twice more\.$/);
+    expect(placeCard()!.querySelector(".place-risk")).toBeNull();
     expect(placeCard()).toHaveTextContent("Ran it · ran the client tests");
     // The navigator's click selects the same place in Places to look.
     expect(screen.getByRole("tab", { name: /^2Five attempts, not three/ })).toHaveAttribute("aria-selected", "true");
+    // The first place says what the code does, what could go wrong, and what to check, each on its own line.
+    fireEvent.click(within(nav).getByRole("button", { name: /^1The delay doubles without a cap/ }));
+    await waitFor(() => expect(placeCard()).toHaveTextContent("After 20 attempts the delay is hours."), SLOW);
+    expect([...placeCard()!.querySelectorAll("p:not(.place-card-head):not(.place-evidence)")].map((line) => line.textContent)).toEqual([
+      "Waits twice as long before each retry of an upload.",
+      "Risk After 20 attempts the delay is hours.",
+      "Check Does delay stop growing before the upload's timeout?",
+    ]);
+    expect(placeCard()!.querySelector(".place-reason")).toBeNull();
     press("Escape");
     expect(placeCard()).toBeNull();
   }, 30_000);
@@ -580,6 +592,33 @@ describe("Places to look", () => {
     // A place without one shows nothing in its place.
     press("j");
     expect(panel().querySelector(".place-context")).toBeNull();
+  }, 30_000);
+
+  it("shows what the selected place does, what could go wrong, and what to check, in place of an older review's line and reason", async () => {
+    const { nameOverview } = await import("../fixtures");
+    const overview = nameOverview();
+    const { reason: _, ...first } = overview.places[0];
+    overview.places[0] = {
+      ...first,
+      context: "Ignored once the place says what it does.",
+      does: "Refuses a project name with spaces.",
+      risk: "`my app` now gets 400, where it became `my-app`.",
+      check: "Does the API doc still promise slugs?",
+    };
+    openReview(NAME_RUN, { overview });
+    await walkthrough();
+    const lines = () => [...panel().querySelectorAll(".place-title, .place-context, .place-risk, .place-check, .place-reason")].map((line) => line.textContent);
+    expect(lines()).toEqual([
+      "Names with spaces now fail",
+      "Refuses a project name with spaces.",
+      "Risk my app now gets 400, where it became my-app.",
+      "Check Does the API doc still promise slugs?",
+    ]);
+    expect(panel().querySelector(".place-risk code")).toHaveTextContent("my app");
+    expect(follows(panel().querySelector(".place-check")!, panel().querySelector(".place-evidence")!)).toBe(true);
+    // A place from before them shows its reason, whole.
+    press("j");
+    expect(lines()).toEqual(["Two dashes pass", "namePattern lets a--b through."]);
   }, 30_000);
 
   it("Open in Diff shows the Diff at the place's file with its lines scrolled into view", async () => {
