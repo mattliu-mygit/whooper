@@ -828,7 +828,9 @@ impl Review {
         };
         // The page's PR tab: the PR's labels, branches, reviewers, and CI checks as they are now.
         match crate::details::fetch(&repo, pr.as_i64().unwrap_or_default())? {
-            Ok(details) => crate::details::save(&run, &details)?,
+            Ok(mut details) => {
+                crate::details::save(&run, &mut details, crate::description::Images::Download)?
+            }
             Err(why) => eprintln!(
                 "whooper-review: couldn't read the PR's details for the page, so the run has no {}: {why}",
                 crate::details::FILE

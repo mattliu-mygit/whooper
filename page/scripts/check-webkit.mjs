@@ -6,8 +6,9 @@
 // scroll ends and after the page reads the review again, as it does when Prompting Time says files
 // changed, and that typing in a draft comment's editor keeps its text and caret while running reviews
 // change their files and a terminal adds comments to the same file, that each of the walkthrough's
-// sections opens and folds from the keyboard, and that ⌘F finds in the walkthrough
-// and in a Diff file it opens, painting CSS highlights inside the diff's shadow root. Run `npx playwright install webkit`
+// sections opens and folds from the keyboard, that ⌘F finds in the walkthrough
+// and in a Diff file it opens, painting CSS highlights inside the diff's shadow root, and that the
+// PR's description shows the images Whooper saved. Run `npx playwright install webkit`
 // once, then `npm run check:webkit`.
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { createServer } from "node:http";
@@ -337,6 +338,14 @@ async function main() {
     if (lit.equals(await find.tab.screenshot({ clip: clipOf(drawnLine.box) }))) throw new Error("The find highlight did not paint the diff's line.");
     if ((await painted()).current !== 0) throw new Error("Esc left the find highlights on.");
     console.log("ok: ⌘F finds in the walkthrough and in a file the Diff doesn't show, with CSS highlights painted inside the diff's shadow root");
+
+    // The PR's description shows the images Whooper saved, as data URLs, which the page policy allows.
+    const media = await open({ width: 1440, height: 900 });
+    await media.tab.goto(`${origin}/host/index.html?review=${WALKTHROUGH_RUN}&description=media`);
+    const shot = media.frame.locator(".walk-description").getByRole("img", { name: "Upload retries" });
+    await shot.waitFor();
+    await media.until("the description's screenshot loads", () => shot.evaluate((image) => image.complete && image.naturalWidth === 640));
+    console.log("ok: the PR's description shows its saved images under Prompting Time's page policy");
   } finally {
     await browser.close();
     server.close();

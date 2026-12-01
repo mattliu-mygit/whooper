@@ -646,6 +646,10 @@ fn a_sync_saves_each_prs_details_for_the_pr_tab_from_the_same_read() {
                 "contexts": {"totalCount": 1, "nodes": [{"__typename": "StatusContext", "context": "ci/build",
                 "state": "SUCCESS", "targetUrl": null, "description": null}]}}}}]}}});
     }
+    // 11's description shows an image, which the first sync downloads.
+    data["p0"]["pullRequest"]["bodyHTML"] =
+        json!(r#"<img src="https://private-user-images.githubusercontent.com/1/2-a.png?jwt=1">"#);
+    s.w.fake("curl", FAKE_CURL);
     s.raw(1, &json!({"data": data}).to_string(), "", 0);
     s.sync();
     let calls = s.calls();
@@ -662,4 +666,31 @@ fn a_sync_saves_each_prs_details_for_the_pr_tab_from_the_same_read() {
         assert_eq!(details["body"], format!("About {label}."));
         assert_eq!(details["checks"]["items"][0]["state"], "passed");
     }
+    let run = s.w.state.join("runs").join(run_id(11));
+    let curl_calls = || {
+        fs::read_to_string(s.w.fakes.join("curl-calls"))
+            .unwrap_or_default()
+            .matches("-q -g ")
+            .count()
+    };
+    assert_eq!(curl_calls(), 1);
+    assert!(run.join("description/1.png").is_file());
+
+    // A sync that finds the same body keeps the images saved, though GitHub signed them anew.
+    data["p0"]["pullRequest"]["bodyHTML"] =
+        json!(r#"<img src="https://private-user-images.githubusercontent.com/1/2-a.png?jwt=2">"#);
+    s.raw(2, &json!({"data": data}).to_string(), "", 0);
+    s.sync();
+    assert_eq!(curl_calls(), 1);
+    assert!(run.join("description/1.png").is_file());
+
+    // One that finds the body changed downloads them again.
+    data["p0"]["pullRequest"]["body"] = json!("About backend, edited.");
+    s.raw(3, &json!({"data": data}).to_string(), "", 0);
+    s.sync();
+    assert_eq!(curl_calls(), 2);
+    assert_eq!(
+        read_json(&run.join("description/description.json"))["body"],
+        "About backend, edited."
+    );
 }

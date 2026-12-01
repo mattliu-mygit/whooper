@@ -801,6 +801,12 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         return reviewList(args);
       case "show-review":
         if (rest[0] === "--file") return fileLines(runId, rest);
+        if (rest[0] === "--image") {
+          const n = Number(rest[1]);
+          const saved = show(runId).description_images?.[n];
+          if (!saved || !("type" in saved)) throw new CallError(`whooper-show: the review's description has no saved image ${n}`);
+          return { data_url: fixtures.fakeImage(n) };
+        }
         return rest[0] === "--asks" ? { run_id: runId, asks: show(runId).asks } : show(runId);
       case "details": {
         // As whooper details reads the PR now: its pending checks have passed since, and a PR read

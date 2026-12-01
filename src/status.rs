@@ -2110,6 +2110,9 @@ pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
         })
         .filter(Value::is_string)
         .unwrap_or(Value::Null);
+    // The same description as GitHub draws it, when Whooper saved that for this body.
+    let (description_html, description_images) =
+        crate::description::saved(&run, &description).unwrap_or((Value::Null, json!([])));
     let after = |name: &str| {
         if ended {
             read_object(&run.join(name))
@@ -2148,6 +2151,8 @@ pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
         "examples": after("examples.json"),
         "places_patch": if ended { text("places.patch") } else { None },
         "description": description,
+        "description_html": description_html,
+        "description_images": description_images,
         "pr_details": details,
     }))
 }

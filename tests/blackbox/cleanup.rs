@@ -141,11 +141,14 @@ fn leftover(w: &Whooper) -> PathBuf {
     let run = w.state.join("runs/20300101T000000Z-12");
     fs::create_dir_all(run.join("tmp")).unwrap();
     fs::write(run.join("tmp/build.out"), vec![1u8; 64 * 1024]).unwrap();
-    // A Terraform provider cache the agent made, and an ask about the review, which stays.
+    // A Terraform provider cache the agent made, and an ask about the review and the PR's description
+    // with an image, which stay.
     fs::create_dir_all(run.join("tfcache/registry")).unwrap();
     fs::write(run.join("tfcache/registry/provider"), vec![1u8; 64 * 1024]).unwrap();
     fs::create_dir_all(run.join("asks")).unwrap();
     fs::write(run.join("asks/1.json"), "{}").unwrap();
+    fs::create_dir_all(run.join("description")).unwrap();
+    fs::write(run.join("description/1.png"), "png").unwrap();
     fs::write(run.join("run.json"), "{}").unwrap();
     let clone = clone_of(w);
     for (tree, commit) in [("head", &head), ("base", &merge_base)] {
@@ -181,6 +184,7 @@ fn clean_lists_what_killed_reviews_left_and_removes_it_only_with_yes() {
         "{listed}"
     );
     assert!(!listed.contains("asks"), "{listed}");
+    assert!(!listed.contains("description"), "{listed}");
     for tree in ["head", "base", "tfcache", "tmp"] {
         assert!(
             listed.contains(&format!("20300101T000000Z-12/{tree}")),
@@ -211,6 +215,7 @@ fn clean_lists_what_killed_reviews_left_and_removes_it_only_with_yes() {
     }
     assert!(run.join("run.json").exists());
     assert!(run.join("asks/1.json").exists());
+    assert!(run.join("description/1.png").exists());
     assert_eq!(w.git(&clone, &["for-each-ref", "refs/whooper/"]), "");
     assert!(!clone.join(".git/worktrees").exists());
 

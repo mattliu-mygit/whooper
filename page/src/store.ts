@@ -833,6 +833,9 @@ export function createPageStore(link: HostLink) {
       await call("details", [id]);
       await readReview(id);
     },
+    /** Image index of the open review's PR description, as Whooper saved it, as a data URL. */
+    descriptionImage: async (index: number) =>
+      ((await readCall("show-review", [runId(), "--image", String(index)])) as { data_url: string }).data_url,
     /** Lines start to end of path, a file the open review changes, at its head commit, for Show more lines. */
     fileLines: async (path: string, start: number, end: number) =>
       (await readCall("show-review", [runId(), "--file", path, "--side", "head", "--lines", `${start}-${end}`])) as FileLines,

@@ -475,12 +475,17 @@ pub fn sync(state: &Path, settings: &SyncSettings) -> Result<Value> {
         for (i, target) in chunk.iter().enumerate() {
             let entry = match found(&answer, &format!("p{i}")) {
                 Ok(found) => Value::Object({
-                    let details =
+                    let mut details =
                         crate::details::details_of(&answer["data"][format!("p{i}")]["pullRequest"]);
-                    if let Err(e) = crate::details::save(&target.run, &details) {
+                    if let Err(e) = crate::details::save(
+                        &target.run,
+                        &mut details,
+                        crate::description::Images::KeepForSameBody,
+                    ) {
                         eprintln!(
-                            "whooper-sync: couldn't save {}'s PR details: {e}",
-                            key(&target.repo, target.pr)
+                            "whooper-sync: couldn't save {}'s PR details: {}",
+                            key(&target.repo, target.pr),
+                            e.message
                         );
                     }
                     branches.insert(

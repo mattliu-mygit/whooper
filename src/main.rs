@@ -9,6 +9,7 @@ mod checkouts;
 mod clean;
 mod config;
 mod connections;
+mod description;
 mod details;
 mod diff;
 mod examples;
@@ -52,11 +53,14 @@ enum Command {
     /// Prints Whooper's status as JSON.
     Status,
     /// Prints one review run as JSON, or with --asks only its asks, or with --file lines of one of
-    /// its changed files at its head or merge base.
+    /// its changed files at its head or merge base, or with --image one image of its PR description.
     Show {
         run_id: String,
-        #[arg(long, conflicts_with = "file")]
+        #[arg(long, conflicts_with_all = ["file", "image"])]
         asks: bool,
+        /// Image <n> of the PR's description as Whooper saved it, as a data URL, counted from 0.
+        #[arg(long, conflicts_with = "file")]
+        image: Option<usize>,
         /// A file the review's diff changes, by its path at --side.
         #[arg(long)]
         file: Option<String>,
@@ -333,6 +337,14 @@ fn run(cli: Cli) -> Result<()> {
                     )?)
                 ),
                 Command::Show {
+                    run_id,
+                    image: Some(n),
+                    ..
+                } => println!(
+                    "{}",
+                    fsx::pretty(&description::show_image(&state, &run_id, n)?)
+                ),
+                Command::Show {
                     run_id, asks: true, ..
                 } => println!("{}", fsx::pretty(&status::show_asks(&state, &run_id)?)),
                 Command::Show { run_id, .. } => {
@@ -416,7 +428,7 @@ fn usage(command: &str) -> Option<&'static str> {
     Some(match command {
         "status" => "usage: whooper status",
         "show" => {
-            "usage: whooper show <run-id> [--asks | --file <path> [--side head|base] [--lines <first>-<last>]]"
+            "usage: whooper show <run-id> [--asks | --image <n> | --file <path> [--side head|base] [--lines <first>-<last>]]"
         }
         "details" => "usage: whooper details <run-id>",
         "draft" => submit::DRAFT_USAGE,

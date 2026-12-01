@@ -1,6 +1,6 @@
 //! A review's PR details, which the review page's PR tab shows: the PR's description, labels, base
 //! and head branches, reviewers and requested reviewers, and the CI checks on its head commit, saved
-//! as pr-details.json in the run folder. whooper review saves them as it fetches the PR's
+//! as pr-details.json in the run folder, with the description as GitHub draws it in description/. whooper review saves them as it fetches the PR's
 //! conversation, whooper sync again for each newest review in the reads it already makes, and
 //! whooper details <run-id> when the page's Refresh asks. Each reads GitHub with the user's gh login
 //! and posts nothing.
@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use crate::description::Images;
 use crate::fsx::{self, Result, read_object, str_of};
 
 /// The file in a run folder that holds the PR's details.
@@ -21,7 +22,7 @@ pub const FILE: &str = "pr-details.json";
 /// The fields of a GraphQL pullRequest that details_of reads, which whooper sync asks for beside its
 /// own. Each list is one page: a PR with more than 100 checks has a count of them but only the first
 /// 100, and the page links the rest on GitHub.
-pub const FIELDS: &str = "body labels(first: 50) { nodes { name } } baseRefName headRefName reviewRequests(first: 50) { nodes { requestedReviewer { __typename ... on User { login } ... on Bot { login } ... on Mannequin { login } ... on Team { combinedSlug } } } } latestReviews(first: 50) { nodes { author { login } state } } checksAt: commits(last: 1) { nodes { commit { oid statusCheckRollup { state contexts(first: 100) { totalCount nodes { __typename ... on CheckRun { name status conclusion detailsUrl title summary checkSuite { workflowRun { workflow { name } } } } ... on StatusContext { context state targetUrl description } } } } } } }";
+pub const FIELDS: &str = "body bodyHTML labels(first: 50) { nodes { name } } baseRefName headRefName reviewRequests(first: 50) { nodes { requestedReviewer { __typename ... on User { login } ... on Bot { login } ... on Mannequin { login } ... on Team { combinedSlug } } } } latestReviews(first: 50) { nodes { author { login } state } } checksAt: commits(last: 1) { nodes { commit { oid statusCheckRollup { state contexts(first: 100) { totalCount nodes { __typename ... on CheckRun { name status conclusion detailsUrl title summary checkSuite { workflowRun { workflow { name } } } } ... on StatusContext { context state targetUrl description } } } } } } }";
 
 /// A gh call that takes longer is stopped, so a hung network never holds a review or the page's
 /// Refresh for long.
@@ -126,6 +127,7 @@ pub fn details_of(pr: &Value) -> Value {
         "fetched_at": fsx::iso(&fsx::now()),
         "head_sha": commit["oid"],
         "body": pr["body"],
+        "body_html": pr["bodyHTML"],
         "labels": names(&pr["labels"], "name"),
         "base_ref": pr["baseRefName"],
         "head_ref": pr["headRefName"],
@@ -139,9 +141,20 @@ pub fn details_of(pr: &Value) -> Value {
     })
 }
 
-/// Saves details in the run folder.
-pub fn save(run: &Path, details: &Value) -> std::io::Result<()> {
-    fsx::write_file(&run.join(FILE), &(fsx::pretty(details) + "\n"), false)
+/// Saves details in the run folder: the description GitHub drew, body_html, with its images, as
+/// src/description.rs saves it, and the rest as pr-details.json, which details then holds.
+pub fn save(run: &Path, details: &mut Value, images: Images) -> Result<()> {
+    let html = details
+        .as_object_mut()
+        .and_then(|d| d.remove("body_html"))
+        .unwrap_or(Value::Null);
+    fsx::write_file(&run.join(FILE), &(fsx::pretty(details) + "\n"), false)?;
+    crate::description::save(
+        run,
+        &details["body"],
+        html.as_str().unwrap_or_default(),
+        images,
+    )
 }
 
 /// The details of repo's PR number pr, read now with one GraphQL read, or why the read failed.
@@ -198,8 +211,8 @@ pub fn command(state: &Path, run_id: &str) -> Result<()> {
         .or_else(|| crate::status::parse_run_id(run_id).map(|(_, pr)| pr))
         .unwrap_or_default();
     match fetch(repo, pr)? {
-        Ok(details) => {
-            save(&run, &details)?;
+        Ok(mut details) => {
+            save(&run, &mut details, Images::Download)?;
             println!("{}", fsx::pretty(&details));
             Ok(())
         }

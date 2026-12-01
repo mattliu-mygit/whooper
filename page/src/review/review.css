@@ -1990,6 +1990,56 @@ body.ask-resizing {
   overflow-wrap: anywhere;
 }
 
+/* The PR's description as GitHub draws it (review/Description.tsx): its code blocks, images, and
+   footnotes, with what the Markdown component's own styles leave out. */
+.desc-html pre {
+  margin: 0 0 var(--s-space-8);
+  padding: var(--s-space-8);
+  overflow-x: auto;
+  border: var(--s-border-thin) var(--s-border-style) var(--s-border);
+  border-radius: var(--s-radius-sm);
+  font-family: var(--s-font-mono);
+  font-size: var(--s-size-xs);
+  overflow-wrap: normal;
+}
+
+.desc-html details {
+  margin-block-end: var(--s-space-8);
+}
+
+.desc-html summary {
+  cursor: pointer;
+}
+
+.desc-image {
+  display: inline-block;
+  max-inline-size: 100%;
+  block-size: auto;
+  vertical-align: middle;
+}
+
+.desc-image-loading,
+.desc-not-shown {
+  color: var(--s-text-muted);
+  font-size: var(--s-size-xs);
+}
+
+.desc-not-shown {
+  display: inline-block;
+  padding: var(--s-space-4) var(--s-space-8);
+  border: var(--s-border-thin) dashed var(--s-border);
+  border-radius: var(--s-radius-sm);
+}
+
+.desc-link-note {
+  color: var(--s-text-muted);
+  font-size: var(--s-size-xs);
+}
+
+.desc-link-note code {
+  overflow-wrap: anywhere;
+}
+
 .pr-raw {
   margin: 0;
   padding: var(--s-space-8);

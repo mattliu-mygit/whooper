@@ -201,3 +201,164 @@ fn a_review_saves_the_prs_details_as_it_starts_and_goes_on_when_the_read_fails()
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+/// A private attachment's address as bodyHTML gives it, signed for a few minutes, with & as &amp;.
+fn attachment(name: &str) -> String {
+    format!("https://private-user-images.githubusercontent.com/1/2-{name}.png?jwt=signed&amp;x=1")
+}
+
+#[test]
+fn details_saves_the_description_github_drew_with_each_image_downloaded_for_the_page() {
+    let d = Details::new();
+    d.w.fake("curl", FAKE_CURL);
+    // A screenshot in a link to itself, a badge, an attachment that is no image, one GitHub lost, one
+    // past the size cap, an image not on GitHub, the screenshot again, and 17 more screenshots, so 22
+    // of GitHub's images for the 20 Whooper saves.
+    let shot = attachment("shot");
+    let mut html = format!(
+        r#"<p dir="auto">Before:</p><a target="_blank" rel="noopener noreferrer" href="{shot}"><img alt="a > b" src="{shot}" style="max-width: 100%;"></a>
+<img src="https://camo.githubusercontent.com/badge" data-canonical-src="https://img.shields.io/badge/ci-passing-green">
+<img src="{}"><img src="{}"><img src="{}"><img src="https://example.com/x.png"><img src="{shot}">"#,
+        attachment("not-image"),
+        attachment("missing"),
+        attachment("huge")
+    );
+    for i in 0..17 {
+        html.push_str(&format!(
+            r#"<img src="{}">"#,
+            attachment(&format!("more{i}"))
+        ));
+    }
+    let mut reply = answer();
+    reply["data"]["p0"]["pullRequest"]["bodyHTML"] = json!(html);
+    d.reply(&reply.to_string(), 0);
+    let printed: Value = serde_json::from_str(&d.w.ok(&["details", RUN_ID])).unwrap();
+    assert!(printed.get("body_html").is_none());
+    assert!(
+        read_json(&d.run.join("pr-details.json"))
+            .get("body_html")
+            .is_none()
+    );
+    assert!(d.calls().contains("bodyHTML"), "{}", d.calls());
+
+    // One curl for every download, which reads no ~/.curlrc, takes [ and { as themselves, and follows
+    // no address but https, with each address as text.
+    let curl = fs::read_to_string(d.w.fakes.join("curl-calls")).unwrap();
+    assert_eq!(curl.matches("-q -g ").count(), 1, "{curl}");
+    assert!(curl.starts_with("-q -g "), "{curl}");
+    assert!(
+        curl.contains("--proto =https --proto-redir =https"),
+        "{curl}"
+    );
+    assert!(curl.contains("--max-filesize 5242880"), "{curl}");
+    assert!(curl.contains("2-shot.png?jwt=signed&x=1"), "{curl}");
+    assert!(!curl.contains("example.com"), "{curl}");
+    assert!(!curl.contains("more15"), "{curl}");
+
+    let saved = read_json(&d.run.join("description/description.json"));
+    assert_eq!(saved["body"], "## Why\n\nRetries **failed** uploads.");
+    let images = saved["images"].as_array().unwrap();
+    assert_eq!(images.len(), 23);
+    assert_eq!(images[0], json!({"type": "image/png"}));
+    assert_eq!(images[1], json!({"type": "image/svg+xml"}));
+    assert_eq!(
+        images[2],
+        json!({"error": "it is not an image (text/html)"})
+    );
+    assert_eq!(images[3], json!({"error": "GitHub answered HTTP 404"}));
+    assert_eq!(images[4], json!({"error": "it is larger than 5 MB"}));
+    assert_eq!(images[5], json!({"error": "it is not on GitHub"}));
+    assert_eq!(images[20], json!({"type": "image/png"}));
+    for late in &images[21..] {
+        assert_eq!(
+            late,
+            &json!({"error": "Whooper saves at most 20 images of a description"})
+        );
+    }
+    let files: Vec<String> = {
+        let mut f: Vec<String> = fs::read_dir(d.run.join("description"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        f.sort();
+        f
+    };
+    assert!(
+        files.contains(&"1.png".into()) && files.contains(&"2.svg".into()),
+        "{files:?}"
+    );
+    assert!(
+        !files
+            .iter()
+            .any(|f| f.starts_with("3.") || f.starts_with("4.") || f.starts_with("5.")),
+        "{files:?}"
+    );
+    assert_eq!(files.len(), 1 + 2 + 15, "{files:?}");
+    assert!(!d.run.read_dir().unwrap().any(|e| {
+        e.unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".description")
+    }));
+
+    // The saved HTML names each image, and the link around one, by its place; no signed address stays.
+    let saved_html = saved["html"].as_str().unwrap();
+    assert!(
+        saved_html.contains(r#"href="whooper-image:0"><img alt="a > b" src="whooper-image:0""#),
+        "{saved_html}"
+    );
+    assert!(saved_html.contains(r#"<img src="whooper-image:1" data-canonical-src="https://img.shields.io/badge/ci-passing-green">"#), "{saved_html}");
+    assert!(
+        saved_html.contains(r#"<img src="whooper-image:5">"#),
+        "{saved_html}"
+    );
+    assert!(!saved_html.contains("jwt="), "{saved_html}");
+
+    // show gives the page the HTML and what became of each image, and --image one saved image.
+    let shown = d.show();
+    assert_eq!(shown["description_html"], saved["html"]);
+    assert_eq!(shown["description_images"], saved["images"]);
+    let image: Value = serde_json::from_str(&d.w.ok(&["show", RUN_ID, "--image", "0"])).unwrap();
+    assert_eq!(
+        image["data_url"],
+        "data:image/png;base64,UE5HOmh0dHBzOi8vcHJpdmF0ZS11c2VyLWltYWdlcy5naXRodWJ1c2VyY29udGVudC5jb20vMS8yLXNob3QucG5nP2p3dD1zaWduZWQmeD0x"
+    );
+    let badge: Value = serde_json::from_str(&d.w.ok(&["show", RUN_ID, "--image", "1"])).unwrap();
+    assert_eq!(badge["data_url"], "data:image/svg+xml;base64,PHN2Zy8+");
+    for missing in ["2", "5", "99"] {
+        let out = d.w.run(&["show", RUN_ID, "--image", missing]);
+        assert_eq!(out.status.code(), Some(1));
+        assert_eq!(
+            String::from_utf8_lossy(&out.stderr).trim(),
+            format!("whooper-show: the review's description has no saved image {missing}")
+        );
+    }
+
+    // A description whose body changed since, as github.json's before any details read, gets no HTML.
+    let mut details = read_json(&d.run.join("pr-details.json"));
+    details["body"] = json!("Edited since.");
+    fs::write(d.run.join("pr-details.json"), details.to_string()).unwrap();
+    let shown = d.show();
+    assert_eq!(shown["description"], "Edited since.");
+    assert_eq!(shown["description_html"], Value::Null);
+    assert_eq!(shown["description_images"], json!([]));
+}
+
+#[test]
+fn an_image_download_that_fails_leaves_the_image_out_and_saves_the_rest() {
+    let d = Details::new();
+    // The fake curl from Whooper::new fails at once and says nothing.
+    let mut reply = answer();
+    reply["data"]["p0"]["pullRequest"]["bodyHTML"] =
+        json!(format!(r#"<p>Look:</p><img src="{}">"#, attachment("shot")));
+    d.reply(&reply.to_string(), 0);
+    d.w.ok(&["details", RUN_ID]);
+    let saved = read_json(&d.run.join("description/description.json"));
+    assert_eq!(saved["images"], json!([{"error": "the download failed"}]));
+    assert_eq!(saved["html"], r#"<p>Look:</p><img src="whooper-image:0">"#);
+    assert_eq!(
+        read_json(&d.run.join("pr-details.json"))["labels"],
+        json!(["backend", "needs-qa"])
+    );
+    assert_eq!(d.show()["description_html"], saved["html"]);
+}

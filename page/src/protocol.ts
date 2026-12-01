@@ -400,10 +400,21 @@ export interface Shown {
   /** The PR's description as the last read of its details found it, else as the review's github.json
    * holds it; null when neither has one, and left out by an older Whooper. */
   description?: string | null;
+  /** The same description as GitHub draws it, as HTML, with each image's address replaced by
+   * whooper-image:<n>; null when Whooper saved none for this description, and left out by an older
+   * Whooper. It is GitHub's sanitized HTML, which the page still sanitizes again as it draws it. */
+  description_html?: string | null;
+  /** For each image n of description_html, its type when Whooper saved it, which whooper show
+   * --image n reads, or why it didn't. */
+  description_images?: DescriptionImage[];
   /** pr-details.json without the body: the PR's labels, branches, reviewers, and CI checks as Whooper
    * last read them; null before the first read, and left out by an older Whooper. */
   pr_details?: PrDetails | null;
 }
+
+/** One image of a PR's description: its type, such as image/png, once Whooper saved it, or why it
+ * didn't, such as "GitHub answered HTTP 404". */
+export type DescriptionImage = { type: string } | { error: string };
 
 /** One CI check on a PR's head commit: a check run, such as a GitHub Actions job, or a commit status. */
 export interface PrCheck {
