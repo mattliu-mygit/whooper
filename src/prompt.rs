@@ -207,7 +207,7 @@ pub struct AskContext<'a> {
 
 /// The files of a review's record an ask may read, each with what it holds, in the order the prompt
 /// lists them.
-const ASK_RECORD: [(&str, &str); 20] = [
+const ASK_RECORD: [(&str, &str); 21] = [
     (
         "failure.txt",
         "the reason whooper-review gave for stopping the review before it finished",
@@ -259,6 +259,10 @@ const ASK_RECORD: [(&str, &str); 20] = [
     (
         crate::details::FILE,
         "the PR's description, labels, branches, reviewers, and CI checks on its head, as Whooper last read them",
+    ),
+    (
+        crate::stack::FILE,
+        "the PRs of the PR's stack, bottom first, with each one's title, state, and branches, as Whooper last read them",
     ),
     (
         "transcript.jsonl",
@@ -705,6 +709,36 @@ notes = "notes.md"
             crate::fsx::me().unwrap().display()
         );
         assert!(text.contains(&check), "{check}");
+    }
+
+    /// The walkthrough draws before and now, the undo and can-break lines, a way to check each gap,
+    /// and the stack map's labels from the overview, so the review prompt asks for each of their fields.
+    #[test]
+    fn the_review_prompt_asks_for_each_field_the_walkthrough_draws_beside_the_places() {
+        let dir = tempfile::tempdir().unwrap();
+        let w = whooper(dir.path());
+        let text = review(&w, "example-org/example-repo", "claude").unwrap();
+        let schema: serde_json::Value = serde_json::from_str(
+            &fs::read_to_string(config::root().join("schemas").join("overview.json")).unwrap(),
+        )
+        .unwrap();
+        let fields = &schema["properties"];
+        let mut named: Vec<&str> = vec!["before", "now", "code_line", "undo", "can_break"];
+        named.extend(["stack_labels", "stack.json", "easy", "moderate", "hard"]);
+        for key in ["undo", "stack_labels"] {
+            assert!(fields[key].is_object(), "{key}");
+        }
+        let parts = [
+            &fields["undo"]["properties"],
+            &fields["stack_labels"]["items"]["properties"],
+            &fields["not_checked"]["items"]["properties"],
+        ];
+        for part in parts {
+            named.extend(part.as_object().unwrap().keys().map(String::as_str));
+        }
+        for key in named {
+            assert!(text.contains(&format!("`{key}`")), "{key}");
+        }
     }
 
     #[test]

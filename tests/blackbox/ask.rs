@@ -1408,22 +1408,19 @@ fn the_prompt_lists_the_prs_stack_before_the_question_and_says_what_else_the_age
     }
     assert!(!prompt.contains("This run has no GitHub login"));
     // A PR in no stack.
-    crate::request::fake_github(&a.w);
-    crate::request::github(
+    fake_github(&a.w);
+    github(
         &a.w,
         "example-org/example-repo",
-        &[crate::request::open(12, "ces/b", "main")],
+        &[open(12, "ces/b", "main")],
     );
     assert_eq!(text(&a.ask(&[RUN_ID, QUESTION])).0, Some(0));
     assert!(a.prompt(2).contains("## The pull request's stack\n\nGitHub has no other open PR in a stack with example-org/example-repo#12:"));
     // A stack of three, bottom first, before the question.
-    crate::request::github(
+    github(
         &a.w,
         "example-org/example-repo",
-        &[
-            crate::request::open(11, "ces/a", "main"),
-            crate::request::open(13, "ces/c", "ces/b"),
-        ],
+        &[open(11, "ces/a", "main"), open(13, "ces/c", "ces/b")],
     );
     fs::write(
         a.w.fakes.join("github/pr/example-org-example-repo-12.json"),

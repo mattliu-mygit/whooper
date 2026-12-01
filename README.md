@@ -259,7 +259,8 @@ there, so the diff is null when the clone lacks either commit or one of their fi
 runs it as the manifest's `show-review` action. The headers of both commands list each field.
 `description` is the PR's description as the last read of its details found it, else as
 `github.json` holds it, or null; `pr_details` is the run's `pr-details.json` without the body
-([PR details](#pr-details)), or null before Whooper read them.
+([PR details](#pr-details)), or null before Whooper read them. `stack` is the run's `stack.json`
+([A review's stack](#a-reviews-stack)), or null before Whooper read one.
 
 With `--file`, whooper-show prints lines of one file the review's `diff.patch` changes, at the head
 commit `run.json` records or, with `--side base`, at its merge base, for the page's Show more lines
@@ -554,7 +555,7 @@ prompt, `prompts/ask.md` filled in, names the question, the finding, and the pat
 the review's record the run directory has: first `failure.txt`, the reason whooper-review gave when
 it stopped the review, then `log.md`, `findings.json`, `overview.json`, `overview.invalid.json`,
 `diff.patch`, `connections.json`, `test_gaps.json`, `examples.json`, the transcript, `github.json`,
-`pr-details.json`, `run.json`, `prompt.md`,
+`pr-details.json`, `stack.json`, `run.json`, `prompt.md`,
 `drafts.json`, `submit.json`, and earlier asks. For a review that did not finish,
 whose `findings.json` is missing or holds no findings Whooper can read, such as an empty file, it
 also names the review agent's `stderr.log` and `stdout.log`, which may say why, and
@@ -790,7 +791,9 @@ mostly ask about the open PRs. It then:
   as after a rebase that changed no code, it carries the review forward to that head instead
   ([No-op rebases](#no-op-rebases)), with the outcome `rebased`;
 - saves each PR it read's labels, branches, reviewers, and CI checks in its newest review's
-  `pr-details.json`, from the same reads ([PR details](#pr-details)).
+  `pr-details.json`, from the same reads ([PR details](#pr-details));
+- reads again the stack of each open PR it read that is in a stack, and saves it in the newest
+  review's `stack.json` ([A review's stack](#a-reviews-stack)).
 
 It leaves alone a review that is still running or that whooper-submit posted. It reads GitHub with
 your gh login and changes nothing there. It prints what it saved in `<state>/sync/last.json`:
@@ -832,6 +835,23 @@ last sync saved, else, for a PR it has none for, those in the stack a request re
 the queued request. The stacks are of each list apart: Reviews' reviews with the queued requests, and
 Past reviews' removed ones; a PR the list leaves out, as one never reviewed, splits its stack there.
 The page shows each stack as one block, in the section of its most urgent PR.
+
+### A review's stack
+
+whooper-review saves the whole stack of the PR it reviews as `stack.json` in the run folder, as it
+saves the PR's details, and the walkthrough draws it as a stack map. It reads the stack from GitHub as
+whooper request does ([Request a review](#request-a-review)): the open PRs below the PR, each one's
+head branch the base branch of the one above, down to the trunk, and the open PRs built on it, up to
+the tip, at most 40 PRs in all. `stack.json` holds `prs`, bottom first, the PRs below the PR, the
+PR, and those built on it, children by number, each with `pr`, `title`, `state` (`open`, `merged`,
+or `closed`), `draft`, `base_ref`, and `head_ref`; `cut`, true when the read stopped at 40 PRs; and
+`fetched_at`. A PR on another branch of the stack, built on a PR below this one but not on this one,
+is left out. A PR in no stack saves a stack of one, and the prompt names `stack.json` only for a
+stack of two or more, for the overview's `stack_labels`. When the read fails, the review goes on
+without `stack.json` and says why on its error output. Each sync reads the stack again for each open
+PR it reads whose `stack.json` holds two or more PRs or that the lists' PRs put in a stack ([Stacks
+in the lists](#stacks-in-the-lists)), one read per stack, as one read finds each PR of the stack. A
+PR alone at its review gets no new read when a PR the lists don't show is built on it later.
 
 ## PR details
 
@@ -1016,8 +1036,15 @@ A finished review that wrote an overview opens on its walkthrough instead, and t
 Walkthrough | Diff switches to the diff above. The verdict banner comes first, green when the run
 is safe to approve, orange when it needs a look, red on a failed or waiting review's screen, then
 "Changes since you last looked", one folded line with the commits since the review, which × hides
-for that version of the pull request, with Undo. The walkthrough then reads top to bottom: what the
-PR does, before and after; the places to look, at the code's width, a list of the places beside
+for that version of the pull request, with Undo. The walkthrough then reads top to bottom: the PR's
+description; when the overview says them, "Undo" (easy, moderate, or hard, and why) and "Can
+break"; for a PR in a stack, the stack map, each PR of `stack.json` as a box with its number and
+label, the PRs below in plain boxes, this PR with a heavy border and "This PR", and the PRs above
+dashed and grey, in one column per area when the overview gives each PR an area and otherwise in one
+chain, with GitHub's titles cut short where the overview has no label, where a click opens that PR's
+review in the list or else the PR on GitHub; what the PR does, led by "Before this PR ... Now ..."
+and a quiet "In the code" line when the overview has them, then the summary, before and after; the
+places to look, at the code's width, a list of the places beside
 the selected one, the first until j and k or a click select another (the list stacks above it in a
 narrow window): a short paragraph on what that part of the system is and what the PR changes
 there, then "What could go wrong:" and "What to check:", or an older review's reason; evidence; its
@@ -1025,7 +1052,8 @@ lines with the 3 around them and Open in Diff; its draft comments with their act
 comment, while no draft comment sits on its lines and you haven't dismissed it, with Add as draft,
 which makes it a draft comment there, and Dismiss; Comment here, which adds a draft comment on its
 last line, at a place with none; and Next;
-then the draft comments at no place to look; the calls before and after; what Whooper checked and didn't, and the files that usually
+then the draft comments at no place to look; the calls before and after; what Whooper checked and
+didn't, each gap with "To check:" and the step that would check it, and the files that usually
 change with these; then the change layer by layer, each folded once you mark it read. A file may
 show in several layers; the section's title counts each file once, as "2 files in 3 layers", and a
 draft comment, a call's line, or a place's reason shows once, in the first layer that shows its line,
@@ -1258,7 +1286,10 @@ first appears. The run leaves
 run directory, which says what the PR does and where to look first, for the review screen: a
 summary, why the verdict, each change a caller sees before and after, at most 5 places to read
 closely with how the run knows, the change in reading order as layers, at most one flow of calls,
-and what the run checked and did not. Whooper checks it against `diff.patch` part by part: each part
+and what the run checked and did not, each gap with how to check it. It may also hold what users
+saw before the PR and see now (`before` and `now`), with the code that makes the change
+(`code_line`), how hard the PR is to undo (`undo`) and what it can break (`can_break`), and, for a
+PR in a stack, a short label and area for each PR of `stack.json` (`stack_labels`). Whooper checks it against `diff.patch` part by part: each part
 fits `schemas/overview.json`, a place has `does`, `risk`, and `check` or an older run's `reason`,
 a place's `suggested_comment` is not blank and its `line` lies inside the place's lines as kept,
 each place's lines and each layer range lie inside one hunk of a file the diff changes, counted in
@@ -1266,8 +1297,11 @@ the head, or for a deleted file at the merge base, and each file the diff shows 
 at least one layer, or several, even with the same lines in each; a file whose diff shows no lines,
 such as a binary file, is in none. A part that
 breaks a rule is left out and the rest kept, so one bad place costs only that place: a place, layer,
-layer range, before-and-after row, checked line, the calls before and after, or a place's
-suggested comment, which goes without its place. Lines that reach
+layer range, before-and-after row, checked or not-checked line, the calls before and after, a place's
+suggested comment, which goes without its place, `before` without `now` or `now` without `before`,
+`code_line` without them, `undo`, `can_break`, or a stack label, of which a second for one PR goes
+too; when the labels name more than 3 areas, every label's area goes, and the stack map shows one
+chain. Lines that reach
 past their hunk are trimmed: a place keeps the lines in the first hunk they reach, and a layer
 range splits into one range per hunk. Before it returns, the run checks its own overview with `bin/whooper check-overview <run
 directory>`, which reads `overview.json` and `diff.patch` there, prints each part Whooper would
@@ -1652,7 +1686,8 @@ the recheck list while the commands above write to it.
   work item with the run ID, merge base, cutoff, agent, and a content hash of each skill in
   `~/.claude/skills`, so a finding traces to the skill text behind it. `github.json` is the PR
   conversation the run read, missing when the fetch failed. `pr-details.json` is the PR's labels,
-  branches, reviewers, and CI checks as Whooper last read them ([PR details](#pr-details)). `diff.patch` is the PR's change,
+  branches, reviewers, and CI checks as Whooper last read them ([PR details](#pr-details)), and
+  `stack.json` the PR's stack ([A review's stack](#a-reviews-stack)). `diff.patch` is the PR's change,
   `git diff <merge base> HEAD`, as a plain patch. `prompt.md` is the prompt the run got.
   The transcript (`transcript.jsonl` for Claude, the ATIF export `transcript.json` for Devin, with
   `devin-config.json` and `stdout.log`) and `stderr.log` are the run, `findings.json` its result

@@ -521,7 +521,7 @@ struct RunFolder {
 }
 
 /// A PR's branches from a sync's or a request's entry for it, which needs both branch names.
-fn branches_of(repo: &str, pr: i64, entry: &Value) -> Option<Branches> {
+pub fn branches_of(repo: &str, pr: i64, entry: &Value) -> Option<Branches> {
     Some(Branches {
         repo: repo.to_string(),
         pr,
@@ -2144,6 +2144,7 @@ pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
         "overview": overview,
         "overview_problems": problems,
         "overview_dropped": dropped,
+        "stack": crate::stack::read(&run),
         "commits_since_review": since,
         "co_change": co_change_at(repo.as_deref(), merge_base.as_deref(), started, &paths),
         "connections": after("connections.json"),

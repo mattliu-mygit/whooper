@@ -19,10 +19,14 @@ import type { ReviewMemory } from "./memory";
 import { OverviewProblems } from "./OverviewProblems";
 import { PlaceText } from "./PlaceText";
 import { DescriptionText, FoldSection } from "./Sections";
+import { StackMap, stackEntries } from "./StackMap";
 import { gapsAt, PlaceGaps, TestGapsBlock, type PlaceGapLines } from "./TestGaps";
 import { viewHasData, viewName, type FullViewId, type ReviewViews } from "./views";
 import { provideHidden } from "./find";
-import { draftText, excerptLines, placeTexts, plain } from "./findText";
+import { draftText, excerptLines, placeTexts, plain, UNDO_WORDS } from "./findText";
+
+/** The title of the section with the undo and can-break lines, which the navigator names too. */
+const RISK_TITLE = "Undo · Can break";
 
 /** The walkthrough's width, in rem, below which its navigator folds to its rail: the navigator's 16rem
  * beside a 36rem column, about the 70 characters of prose the column holds. */
@@ -581,10 +585,21 @@ export function Walkthrough(props: Props) {
   });
   /** Narrower than the list beside a place's code, the list stacks above the selected place. */
   const stack = createNarrowFold(NARROW_PLACES_REM);
+  /** What users saw before the PR and see now, which opens Whooper's summary, when the overview says both. */
+  const beforeNow = () => (overview().before && overview().now ? `${overview().before} ${overview().now}` : null);
+  /** The undo and can-break lines, under the description, when the overview has either. */
+  const showRisk = () => Boolean(overview().undo || overview().can_break);
+  /** The boxes of the stack map, under them, for a PR in a stack Whooper read. */
+  const stackMap = createSameMemo(() => {
+    const stack = props.store.state.shown?.stack;
+    return stack ? stackEntries(stack, overview().stack_labels, review().pr) : [];
+  });
   // The same entries while they read the same, so a new read of the review keeps the navigator's buttons, and the focus on one.
   const parts = createSameMemo(() => [
     { id: "verdict", name: "Verdict" },
     { id: "description", name: "Description" },
+    ...(showRisk() ? [{ id: "risk", name: RISK_TITLE }] : []),
+    ...(stackMap().length > 0 ? [{ id: "stack", name: "Stack" }] : []),
     { id: "summary", name: `${TITLE}'s summary` },
     { id: "places", name: "Places to look", count: places().length },
     ...(showCalls() ? [{ id: "calls", name: viewName("calls") }] : []),
@@ -761,16 +776,68 @@ export function Walkthrough(props: Props) {
                 {(text) => <DescriptionText store={props.store} text={text()} id={`description-text-${runId}`} />}
               </Show>
             </FoldSection>
+            <Show when={showRisk()}>
+              <FoldSection
+                part="risk"
+                runId={runId}
+                title={RISK_TITLE}
+                foldedNote={overview().undo ? `${UNDO_WORDS[overview().undo!.level]} to undo` : plain(overview().can_break ?? "")}
+                open={sectionOpen("risk")}
+                onToggle={(open) => setSectionOpen("risk", open)}
+                class="walk-prose"
+              >
+                <dl class="walk-risk">
+                  <Show when={overview().undo}>
+                    {(undo) => (
+                      <div>
+                        <dt>Undo</dt>
+                        <dd><strong>{UNDO_WORDS[undo().level]}</strong> — <Inline text={undo().reason} /></dd>
+                      </div>
+                    )}
+                  </Show>
+                  <Show when={overview().can_break}>
+                    {(text) => (
+                      <div>
+                        <dt>Can break</dt>
+                        <dd><Inline text={text()} /></dd>
+                      </div>
+                    )}
+                  </Show>
+                </dl>
+              </FoldSection>
+            </Show>
+            <Show when={stackMap().length > 0}>
+              <FoldSection
+                part="stack"
+                runId={runId}
+                title="Stack"
+                count={`PR ${stackMap().findIndex((entry) => entry.kind === "this") + 1} of ${stackMap().length}`}
+                open={sectionOpen("stack")}
+                onToggle={(open) => setSectionOpen("stack", open)}
+              >
+                <StackMap store={props.store} entries={stackMap()} repo={review().repo} cut={props.store.state.shown?.stack?.cut === true} />
+              </FoldSection>
+            </Show>
             <FoldSection
               part="summary"
               runId={runId}
               title={`${TITLE}'s summary`}
-              foldedNote={plain(overview().summary)}
+              foldedNote={plain(beforeNow() ?? overview().summary)}
               open={sectionOpen("summary")}
               onToggle={(open) => setSectionOpen("summary", open)}
               class="walk-prose"
               unfolded={<Show when={examples()}>{(found) => <ExamplesLine examples={found()} onOpen={(button) => openView("inputs", button)} />}</Show>}
             >
+              <Show when={beforeNow()}>
+                {(text) => (
+                  <>
+                    <p><Inline text={text()} /></p>
+                    <Show when={overview().code_line}>
+                      {(code) => <p class="walk-code-line"><span class="walk-eyebrow">In the code</span> <Inline text={code()} /></p>}
+                    </Show>
+                  </>
+                )}
+              </Show>
               <p><Inline text={overview().summary} /></p>
               <Show when={overview().before_after.length > 0}>
                 <div class="walk-table-box">
@@ -926,7 +993,21 @@ export function Walkthrough(props: Props) {
                 </div>
                 <div>
                   <h4>Didn't check</h4>
-                  <ul data-kind="not"><For each={overview().not_checked}>{(item) => <li><span aria-hidden="true">–</span><span><Inline text={item} /></span></li>}</For></ul>
+                  <ul data-kind="not">
+                    <For each={overview().not_checked}>
+                      {(item) => (
+                        <li>
+                          <span aria-hidden="true">–</span>
+                          <span>
+                            <Inline text={typeof item === "string" ? item : item.gap} />
+                            <Show when={typeof item === "string" ? null : item.how}>
+                              {(how) => <span class="walk-how"><span class="walk-eyebrow">To check:</span> <Inline text={how()} /></span>}
+                            </Show>
+                          </span>
+                        </li>
+                      )}
+                    </For>
+                  </ul>
                 </div>
               </div>
             </FoldSection>

@@ -836,6 +836,18 @@ impl Review {
                 crate::details::FILE
             ),
         }
+        // The walkthrough's Stack section: the PRs below this one and those built on it.
+        let target = crate::stack::Target {
+            run: run.clone(),
+            repo: repo.clone(),
+            pr: pr.as_i64().unwrap_or_default(),
+        };
+        for why in crate::stack::save_all(&[target])? {
+            eprintln!(
+                "whooper-review: couldn't read the PR's stack for the page, so the run has no {}: {why}",
+                crate::stack::FILE
+            );
+        }
 
         // The setup script gets the run's paths and changed files, may append KEY=value lines for the
         // run's environment to WHOOPER_SETUP_ENV, and prints what the run can use for the prompt. The list
@@ -920,8 +932,17 @@ impl Review {
         } else {
             ""
         };
+        // The stack Whooper saved above, when the PR is in one, for the overview's stack_labels.
+        let stack_map = match crate::stack::size(&run) {
+            n if n > 1 => format!(
+                "\n- {}: {}, the {n} pull requests of this PR's stack, bottom first, as the walkthrough's stack map shows them",
+                crate::stack::FILE,
+                run.join(crate::stack::FILE).display()
+            ),
+            _ => String::new(),
+        };
         let text = format!(
-            "{}\n## This run\n\n- Pull request: https://github.com/{repo}/pull/{pr}, base {base_ref}. Why it is {}'s work: {}{forced}\n- Head: {head_sha}, checked out in {}, the working directory.\n- Merge base: {merge_base}, checked out in {}.\n- Run directory: {}. Write log.md and overview.json there.\n- github.json: {github}\n- Repository setup: {setup}{gaps}{stack}\n",
+            "{}\n## This run\n\n- Pull request: https://github.com/{repo}/pull/{pr}, base {base_ref}. Why it is {}'s work: {}{forced}\n- Head: {head_sha}, checked out in {}, the working directory.\n- Merge base: {merge_base}, checked out in {}.\n- Run directory: {}. Write log.md and overview.json there.\n- github.json: {github}\n- Repository setup: {setup}{gaps}{stack}{stack_map}\n",
             prompt::review(&self.whooper, &repo, &agent_name)?,
             self.whooper.login,
             str_of(&self.item, "reason").unwrap_or(""),

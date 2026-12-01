@@ -581,6 +581,111 @@ fn check_layers(
     kept
 }
 
+/// The most areas a stack map has columns for; labels that name more show as one chain.
+const STACK_AREAS: usize = 3;
+
+/// Checks the overview's optional parts that runs before them lack, leaving out each that breaks a
+/// rule with a problem, as check_overview does a place: before and now, which the summary shows
+/// together, and code_line, which goes under them; undo and can_break; and each stack label, of which
+/// a second for the same PR goes, and whose areas all go when they name more than STACK_AREAS.
+fn check_extras(overview: &mut Value, schema: &Value, problems: &mut Vec<Value>) {
+    let Some(fields) = overview.as_object_mut() else {
+        return;
+    };
+    for (key, item) in [
+        ("before", "before paragraph"),
+        ("now", "now paragraph"),
+        ("code_line", "In the code line"),
+        ("undo", "undo line"),
+        ("can_break", "can-break line"),
+    ] {
+        if let Some(value) = fields.get(key)
+            && let Err(reason) = crate::schema::check(value, &schema["properties"][key], key)
+        {
+            problems.push(problem("left out", item, key, None, reason));
+            fields.remove(key);
+        }
+    }
+    for (key, other, item) in [
+        ("before", "now", "before paragraph"),
+        ("now", "before", "now paragraph"),
+    ] {
+        if fields.contains_key(key) && !fields.contains_key(other) {
+            let reason = format!("it needs {other} too, as the summary shows the two together");
+            problems.push(problem("left out", item, key, None, reason));
+            fields.remove(key);
+        }
+    }
+    if fields.contains_key("code_line") && !fields.contains_key("before") {
+        let reason = "it goes under before and now, which the overview lacks".to_string();
+        problems.push(problem(
+            "left out",
+            "In the code line",
+            "code_line",
+            None,
+            reason,
+        ));
+        fields.remove("code_line");
+    }
+    let Some(labels) = fields.get_mut("stack_labels") else {
+        return;
+    };
+    let Some(list) = labels.as_array_mut() else {
+        let reason = "stack_labels is not of type array".to_string();
+        problems.push(problem(
+            "left out",
+            "stack labels",
+            "stack_labels",
+            None,
+            reason,
+        ));
+        fields.remove("stack_labels");
+        return;
+    };
+    let item_schema = &schema["properties"]["stack_labels"]["items"];
+    let mut seen = HashSet::new();
+    let mut i = 0;
+    list.retain(|label| {
+        let at = format!("stack_labels[{i}]");
+        i += 1;
+        let title = label["label"].as_str();
+        let fits = crate::schema::check(label, item_schema, &at).and_then(|()| {
+            if seen.insert(label["pr"].as_i64()) {
+                Ok(())
+            } else {
+                Err(format!("an earlier label names #{} too", label["pr"]))
+            }
+        });
+        if let Err(reason) = &fits {
+            problems.push(problem(
+                "left out",
+                "stack label",
+                &at,
+                title,
+                reason.clone(),
+            ));
+        }
+        fits.is_ok()
+    });
+    let areas: HashSet<&str> = list.iter().filter_map(|l| l["area"].as_str()).collect();
+    if areas.len() > STACK_AREAS {
+        let reason = format!(
+            "the labels name {} areas, more than the {STACK_AREAS} the stack map has columns for, so it shows one chain",
+            areas.len()
+        );
+        problems.push(problem(
+            "left out",
+            "stack areas",
+            "stack_labels",
+            None,
+            reason,
+        ));
+        for label in list.iter_mut().filter_map(Value::as_object_mut) {
+            label.remove("area");
+        }
+    }
+}
+
 /// Checks the overview a review run wrote against patch, part by part, as prompts/review.md's overview
 /// section and schemas/overview.json set its rules. Whooper leaves out a part that breaks a rule and
 /// keeps the rest, so one bad place costs only that place: a before-and-after row, checked or
@@ -588,7 +693,8 @@ fn check_layers(
 /// risk, and check or an older run's reason, that comes after the fifth, or whose lines are outside
 /// the diff's changes; a place's suggested comment that does not fit, is blank, or names a line
 /// outside the place's; a layer that does not fit without its ranges; a layer range that does not fit,
-/// names a file an earlier layer holds, or is outside the diff's changes; a layer left with no range.
+/// names a file an earlier layer holds, or is outside the diff's changes; a layer left with no range;
+/// an optional part that runs before it lack, such as before and now or a stack label (check_extras).
 /// Lines that reach past their change are trimmed to it: a place keeps those in the first change they
 /// reach, and a layer range splits into one range per change. A file the patch shows lines of that no
 /// layer holds is listed too. Err, which drops the whole overview, only when what remains does not fit
@@ -637,6 +743,8 @@ pub fn check_overview(mut overview: Value, patch: &str) -> Result<(Value, Vec<Va
         ));
         *flow = Value::Null;
     }
+
+    check_extras(&mut overview, &schema, &mut problems);
 
     if let Some(places) = overview.get_mut("places").and_then(Value::as_array_mut) {
         let most = schema["properties"]["places"]["maxItems"]
@@ -1223,6 +1331,189 @@ mod tests {
         ];
         for (n, (change, keep, problems)) in cases.into_iter().enumerate() {
             let (mut written, mut kept) = (overview(), overview());
+            change(&mut written);
+            keep(&mut kept);
+            assert_eq!(
+                check_overview(written, PATCH),
+                Ok((kept, problems)),
+                "case {n}"
+            );
+        }
+    }
+
+    /// overview() with every optional part that runs before them lack: before and now with the code
+    /// line, undo and can_break, gaps with how to check them, and stack labels in two areas.
+    fn with_extras() -> Value {
+        let mut o = overview();
+        o["before"] = json!("Before this PR, an export of 40,000 runs stopped at the first 100.");
+        o["now"] = json!("Now it pages through all 40,000, 500 at a time.");
+        o["code_line"] = json!("`Page` in `api/runs.go` takes a cursor.");
+        o["undo"] = json!({"level": "easy", "reason": "A revert restores List; no data changes."});
+        o["can_break"] = json!("Callers of `GET /v1/runs` only.");
+        o["not_checked"] = json!([
+            "The query plan: the sandbox has no database.",
+            {"gap": "Exports over 100,000 runs.", "how": "Run `export --project big` against staging."}
+        ]);
+        o["stack_labels"] = json!([
+            {"pr": 11, "label": "Add the cursor type", "area": "API"},
+            {"pr": 12, "label": "Page the runs list", "area": "Storage"},
+            {"pr": 13, "label": "Use it in exports"}
+        ]);
+        o
+    }
+
+    #[test]
+    fn the_optional_parts_keep_their_rules_each_alone() {
+        assert_eq!(
+            check_overview(with_extras(), PATCH),
+            Ok((with_extras(), vec![]))
+        );
+        type Change = fn(&mut Value);
+        // Each case: what the run wrote differently from with_extras(), what Whooper keeps instead, and why.
+        let cases: Vec<(Change, Change, Vec<Value>)> = vec![
+            (
+                |o| o["now"] = json!(""),
+                |o| {
+                    for key in ["before", "now", "code_line"] {
+                        o.as_object_mut().unwrap().remove(key);
+                    }
+                },
+                vec![
+                    left_out(
+                        "now paragraph",
+                        "now",
+                        None,
+                        "now is shorter than 1 characters",
+                    ),
+                    left_out(
+                        "before paragraph",
+                        "before",
+                        None,
+                        "it needs now too, as the summary shows the two together",
+                    ),
+                    left_out(
+                        "In the code line",
+                        "code_line",
+                        None,
+                        "it goes under before and now, which the overview lacks",
+                    ),
+                ],
+            ),
+            (
+                |o| {
+                    o.as_object_mut().unwrap().remove("before");
+                    o.as_object_mut().unwrap().remove("code_line");
+                },
+                |o| {
+                    for key in ["before", "now", "code_line"] {
+                        o.as_object_mut().unwrap().remove(key);
+                    }
+                },
+                vec![left_out(
+                    "now paragraph",
+                    "now",
+                    None,
+                    "it needs before too, as the summary shows the two together",
+                )],
+            ),
+            (
+                |o| o["undo"]["level"] = json!("trivial"),
+                |o| {
+                    o.as_object_mut().unwrap().remove("undo");
+                },
+                vec![left_out(
+                    "undo line",
+                    "undo",
+                    None,
+                    r#"undo.level is "trivial", not one of ["easy","moderate","hard"]"#,
+                )],
+            ),
+            (
+                |o| o["can_break"] = json!(["callers"]),
+                |o| {
+                    o.as_object_mut().unwrap().remove("can_break");
+                },
+                vec![left_out(
+                    "can-break line",
+                    "can_break",
+                    None,
+                    "can_break is not of type string",
+                )],
+            ),
+            (
+                |o| o["not_checked"][1] = json!({"gap": "Exports over 100,000 runs."}),
+                |o| {
+                    o["not_checked"].as_array_mut().unwrap().remove(1);
+                },
+                vec![left_out(
+                    "not-checked line",
+                    "not_checked[1]",
+                    None,
+                    "not_checked[1] lacks how",
+                )],
+            ),
+            (
+                |o| o["stack_labels"][2] = json!({"pr": 11, "label": "Again"}),
+                |o| {
+                    o["stack_labels"].as_array_mut().unwrap().remove(2);
+                },
+                vec![left_out(
+                    "stack label",
+                    "stack_labels[2]",
+                    Some("Again"),
+                    "an earlier label names #11 too",
+                )],
+            ),
+            (
+                |o| o["stack_labels"][0]["area"] = json!(""),
+                |o| {
+                    o["stack_labels"].as_array_mut().unwrap().remove(0);
+                },
+                vec![left_out(
+                    "stack label",
+                    "stack_labels[0]",
+                    Some("Add the cursor type"),
+                    "stack_labels[0].area is shorter than 1 characters",
+                )],
+            ),
+            (
+                |o| {
+                    o["stack_labels"][2]["area"] = json!("Pages");
+                    o["stack_labels"]
+                        .as_array_mut()
+                        .unwrap()
+                        .push(json!({"pr": 14, "label": "Docs", "area": "Docs"}));
+                },
+                |o| {
+                    o["stack_labels"] = json!([
+                        {"pr": 11, "label": "Add the cursor type"},
+                        {"pr": 12, "label": "Page the runs list"},
+                        {"pr": 13, "label": "Use it in exports"},
+                        {"pr": 14, "label": "Docs"}
+                    ]);
+                },
+                vec![left_out(
+                    "stack areas",
+                    "stack_labels",
+                    None,
+                    "the labels name 4 areas, more than the 3 the stack map has columns for, so it shows one chain",
+                )],
+            ),
+            (
+                |o| o["stack_labels"] = json!({"pr": 11}),
+                |o| {
+                    o.as_object_mut().unwrap().remove("stack_labels");
+                },
+                vec![left_out(
+                    "stack labels",
+                    "stack_labels",
+                    None,
+                    "stack_labels is not of type array",
+                )],
+            ),
+        ];
+        for (n, (change, keep, problems)) in cases.into_iter().enumerate() {
+            let (mut written, mut kept) = (with_extras(), with_extras());
             change(&mut written);
             keep(&mut kept);
             assert_eq!(
