@@ -611,7 +611,12 @@ is stopped keeps it, and a retry removes it as it starts. whooper show lists the
 which takes milliseconds where the whole review takes about a second. The page reads only the asks when
 an open review's `asks/<n>.partial.md` changes, at once, even while you type in a box, and shows the
 answer so far above "Asking…", about every half second: whooper ask's 200 ms, then the 250 ms Prompting
-Time gathers changes for. A Devin ask writes its answer to a file at the end, so it shows "Asking…" until
+Time gathers changes for. The API sends a reply that follows a tool's result all at once when it ends,
+so the answer of an ask that reads files appears only at its end (seen with Claude Code 2.1.314 on
+2026-12-01). Until then whooper ask writes a line per tool call of the run to `asks/<n>.steps.txt`,
+such as "Reading diff.patch" or "Searching for readConfig in head"; whooper show lists them as `steps`
+while the ask runs, and the page shows them above the answer so far, the same way. whooper ask removes
+the file when the ask ends. A Devin ask writes its answer to a file at the end, so it shows "Asking…" until
 the answer comes, as before; Devin's CLI prints no stream it could read in print mode once the run
 calls a tool. `[jobs] ask = "claude"` streams the answers about Devin's reviews too.
 

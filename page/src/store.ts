@@ -178,22 +178,20 @@ export function askThreads(shown: readonly Ask[], asked: readonly Ask[]): Ask[][
   return [...threads.values()];
 }
 
-/** A run's asks as a new read lists them, keeping the answer so far an earlier read showed when the
- * new one shows less of the same answer: a read of the whole review takes a second, so one that
- * started before the answer grew can end after a read of the asks alone, and the answer would shrink
- * and grow again. */
+/** A run's asks as a new read lists them, keeping the answer so far and the steps an earlier read
+ * showed when the new one shows less of the same: a read of the whole review takes a second, so one
+ * that started before the answer grew can end after a read of the asks alone, and the answer would
+ * shrink and grow again. */
 export function keepStreamed(before: readonly Ask[] | undefined, next: Ask[]): Ask[] {
   if (!before) return next;
   return next.map((ask) => {
     const old = before.find((a) => a.id === ask.id);
-    const longer =
-      old?.partial &&
-      askStatus(old) === "asking" &&
-      askStatus(ask) === "asking" &&
-      old.started_at === ask.started_at &&
-      old.partial !== ask.partial &&
-      old.partial.startsWith(ask.partial ?? "");
-    return longer ? { ...ask, partial: old.partial } : ask;
+    if (!old || askStatus(old) !== "asking" || askStatus(ask) !== "asking" || old.started_at !== ask.started_at) return ask;
+    const kept = { ...ask };
+    if (old.partial && old.partial !== ask.partial && old.partial.startsWith(ask.partial ?? "")) kept.partial = old.partial;
+    // One attempt's steps only grow.
+    if (old.steps && old.steps.length > (ask.steps?.length ?? 0)) kept.steps = old.steps;
+    return kept.partial === ask.partial && kept.steps === ask.steps ? ask : kept;
   });
 }
 
@@ -224,10 +222,10 @@ export const READ_RETRY_MS = 1000;
 export const UNREAD =
   /^runs\/[^/]+\/((head|base|tmp)(\/|$)|(log\.md|setup\.log|teardown\.log|fetch\.log)$|(.*\/)?([^/]*\.)?(transcript\.jsonl?|stdout\.log|stderr\.log|prompt\.md)$)|^locks\/[^/]+\/work(\/|$)|^[^/]+\.log$/;
 
-/** An ask's answer so far, asks/<n>.partial.md in a run's folder, or the temporary file whooper ask
- * writes it to first, which it rewrites a few times a second while the agent writes the answer. The
- * page reads only the review's asks for it, at once. */
-export const PARTIAL = /^runs\/([^/]+)\/asks\/\.?\d+\.partial\.md(\.[^/]*)?$/;
+/** An ask's answer so far, asks/<n>.partial.md in a run's folder, or its steps so far,
+ * asks/<n>.steps.txt, or the temporary file whooper ask writes either to first, which it rewrites a
+ * few times a second while the agent works. The page reads only the review's asks for them, at once. */
+export const ASK_SO_FAR = /^runs\/([^/]+)\/asks\/\.?\d+\.(partial\.md|steps\.txt)(\.[^/]*)?$/;
 
 /** The kinds of input that take typed text. */
 const TEXT_INPUTS = new Set(["text", "search", "url", "email", "tel", "password", "number"]);
@@ -664,8 +662,8 @@ export function createPageStore(link: HostLink) {
     if (claimed.length > 0) return;
     // The open review's answer so far reads its asks alone, at once; another review's reads nothing.
     const open = openRun();
-    if (open && files?.some((file) => PARTIAL.exec(file)?.[1] === open)) void readAsks(open);
-    const read = files === null ? null : files.filter((file) => !UNREAD.test(file) && !PARTIAL.test(file));
+    if (open && files?.some((file) => ASK_SO_FAR.exec(file)?.[1] === open)) void readAsks(open);
+    const read = files === null ? null : files.filter((file) => !UNREAD.test(file) && !ASK_SO_FAR.test(file));
     if (read?.length === 0) return;
     if (gathered === undefined)
       gathering = setTimeout(() => {

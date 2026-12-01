@@ -226,6 +226,7 @@ pub fn ask(args: &[String]) -> Result<()> {
                 let name = fsx::name_of(&old_file);
                 if name.starts_with(&format!("{n}.transcript."))
                     || name == format!("{n}.partial.md")
+                    || name == format!("{n}.steps.txt")
                 {
                     let _ = fs::remove_file(old_file);
                 }
@@ -302,11 +303,14 @@ pub fn ask(args: &[String]) -> Result<()> {
     let prefix = asks.join(n.to_string());
     let answer = work.path().join("answer.md");
     let partial = asks.join(format!("{n}.partial.md"));
+    let steps = asks.join(format!("{n}.steps.txt"));
     // Claude's transcript streams the answer as it is written; Devin's has it only at the end.
     let streaming = (agent == "claude").then(|| {
         Streaming::start(
             PathBuf::from(format!("{}.transcript.jsonl", prefix.display())),
             partial.clone(),
+            steps.clone(),
+            run.clone(),
         )
     });
     let question = record["question"].as_str().unwrap_or_default().to_string();
@@ -314,6 +318,8 @@ pub fn ask(args: &[String]) -> Result<()> {
     if let Some(streaming) = streaming {
         streaming.stop();
     }
+    // The steps say what the agent does while it works; whooper show lists them only while it asks.
+    let _ = fs::remove_file(&steps);
     let object = record.as_object_mut().expect("the record is an object");
     object.remove("pid");
     object.insert("ended_at".into(), json!(now()));
@@ -461,7 +467,9 @@ fn still_asking(record: &Value) -> bool {
 /// own number for an ask saved before conversations, or one that started its own; and its `status`:
 /// asking while its process answers it, interrupted once that process is gone without an answer,
 /// answered, or failed with `error`. An ask saved before statuses has its answer. One without its
-/// answer has `partial`, the answer so far, once its agent started writing one (Claude's only).
+/// answer has `partial`, the answer so far, once its agent started writing one (Claude's only), and
+/// one still asking has `steps`, what its agent did so far, such as "Reading diff.patch" (Claude's
+/// only).
 pub fn read_ask(path: &Path) -> Option<Value> {
     let mut saved = fsx::read_json(path)?;
     let n: u64 = fsx::name_of(path).strip_suffix(".json")?.parse().ok()?;
@@ -478,6 +486,12 @@ pub fn read_ask(path: &Path) -> Option<Value> {
         && !text.is_empty()
     {
         object.insert("partial".into(), json!(text));
+    }
+    if object["status"] == "asking"
+        && let Some(text) = fsx::read_text(&path.with_file_name(format!("{n}.steps.txt")))
+        && !text.is_empty()
+    {
+        object.insert("steps".into(), json!(text.lines().collect::<Vec<_>>()));
     }
     Some(saved)
 }
@@ -516,17 +530,22 @@ const PARTIAL_LOOK: Duration = Duration::from_millis(50);
 /// The answer so far of a Claude run that prints stream-json with partial messages: the text of
 /// the newest assistant message of the run itself, not of a subagent it started. A message that
 /// calls a tool is followed by another, so the text starts again at each new message; the last
-/// message's text is the run's result.
+/// message's text is the run's result. The API sends a reply that follows a tool's result all at
+/// once when it ends, rather than as it is written (seen with Claude Code 2.1.314 on 2026-12-01), so
+/// the answer of an ask that reads files shows only at its end; `steps`, one line per tool the run
+/// called, says what it does meanwhile.
 #[derive(Default)]
 struct AnswerSoFar {
     text: String,
+    steps: Vec<String>,
     /// Bytes of the transcript after its last whole line.
     rest: Vec<u8>,
 }
 
 impl AnswerSoFar {
-    /// Takes in bytes the transcript gained, and says whether the text changed.
-    fn take(&mut self, bytes: &[u8]) -> bool {
+    /// Takes in bytes the transcript gained, and says whether the text changed. run is the review's
+    /// record, which the steps name files in.
+    fn take(&mut self, bytes: &[u8], run: &Path) -> bool {
         self.rest.extend_from_slice(bytes);
         let Some(end) = self.rest.iter().rposition(|&b| b == b'\n') else {
             return false;
@@ -538,7 +557,24 @@ impl AnswerSoFar {
             let Ok(line) = serde_json::from_str::<Value>(line) else {
                 continue;
             };
-            if line["type"] != "stream_event" || !line["parent_tool_use_id"].is_null() {
+            if !line["parent_tool_use_id"].is_null() {
+                continue;
+            }
+            // With partial messages, Claude Code prints each content block of a message as its own
+            // assistant line once the block ends, and a tool call's input only there in full.
+            if line["type"] == "assistant" {
+                for call in line["message"]["content"].as_array().into_iter().flatten() {
+                    if call["type"] == "tool_use" {
+                        self.steps.push(step(
+                            call["name"].as_str().unwrap_or_default(),
+                            &call["input"],
+                            run,
+                        ));
+                    }
+                }
+                continue;
+            }
+            if line["type"] != "stream_event" {
                 continue;
             }
             let event = &line["event"];
@@ -558,24 +594,67 @@ impl AnswerSoFar {
     }
 }
 
-/// The thread that keeps asks/<n>.partial.md, the answer so far, while the agent writes its
-/// transcript.
+/// One line that says what a tool call does, such as "Reading diff.patch" for Read of
+/// <run>/diff.patch, or "Running gh pr view 4322" for Bash; a file outside run is named by its
+/// path, and another tool by its name.
+fn step(tool: &str, input: &Value, run: &Path) -> String {
+    let arg = |key: &str| {
+        let text = input[key].as_str().unwrap_or_default();
+        let text = Path::new(text)
+            .strip_prefix(run)
+            .map_or(text.into(), |p| p.display().to_string());
+        let line = text.lines().next().unwrap_or_default();
+        // A long command or pattern shows its start, which says what it is.
+        match line.char_indices().nth(STEP_CHARS) {
+            Some((at, _)) => format!("{}…", &line[..at]),
+            None => line.to_string(),
+        }
+    };
+    let within = || match arg("path").as_str() {
+        "" => String::new(),
+        path => format!(" in {path}"),
+    };
+    match tool {
+        "Read" => format!("Reading {}", arg("file_path")),
+        "Grep" => format!("Searching for {}{}", arg("pattern"), within()),
+        "Glob" => format!("Finding files named {}{}", arg("pattern"), within()),
+        "Skill" => format!("Loading the {} skill", arg("skill")),
+        "Bash" => {
+            // A program named by its path, as whooper ask-read is, shows by its name.
+            let command = arg("command");
+            let program = command.split(' ').next().unwrap_or_default();
+            let name = program.rsplit('/').next().unwrap_or(program);
+            format!("Running {name}{}", &command[program.len()..])
+        }
+        "WebFetch" => format!("Fetching {}", arg("url")),
+        "WebSearch" => format!("Searching the web for {}", arg("query")),
+        // An MCP tool, mcp__<server>__<tool>, by its own name.
+        _ => format!("Using {}", tool.rsplit("__").next().unwrap_or(tool)),
+    }
+}
+
+/// The most characters a step shows of a tool call's argument.
+const STEP_CHARS: usize = 100;
+
+/// The thread that keeps asks/<n>.partial.md, the answer so far, and asks/<n>.steps.txt, one line
+/// per tool call so far, while the agent writes its transcript.
 struct Streaming {
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     thread: std::thread::JoinHandle<()>,
 }
 
 impl Streaming {
-    /// Starts reading transcript as it grows, and rewriting partial with the answer so far, at most
-    /// every PARTIAL_EVERY. A new message's text replaces the last message's only once it has some,
-    /// so the answer so far never goes blank.
-    fn start(transcript: PathBuf, partial: PathBuf) -> Streaming {
+    /// Starts reading transcript as it grows, and rewriting partial with the answer so far and steps
+    /// with the steps so far, at most every PARTIAL_EVERY. A new message's text replaces the last
+    /// message's only once it has some, so the answer so far never goes blank. run is the review's
+    /// record, which the steps name files in.
+    fn start(transcript: PathBuf, partial: PathBuf, steps: PathBuf, run: PathBuf) -> Streaming {
         use std::io::{Read, Seek, SeekFrom};
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stopping = stop.clone();
         let thread = std::thread::spawn(move || {
             let mut answer = AnswerSoFar::default();
-            let (mut read, mut written) = (0u64, String::new());
+            let (mut read, mut written, mut stepped) = (0u64, String::new(), 0);
             let mut last = std::time::Instant::now()
                 .checked_sub(PARTIAL_EVERY)
                 .unwrap_or_else(std::time::Instant::now);
@@ -587,10 +666,16 @@ impl Streaming {
                         && file.read_to_end(&mut bytes).is_ok()
                     {
                         read += bytes.len() as u64;
-                        answer.take(&bytes);
+                        answer.take(&bytes, &run);
                     }
                 }
                 let due = last_look || last.elapsed() >= PARTIAL_EVERY;
+                if due && answer.steps.len() != stepped {
+                    if fsx::write_file(&steps, &answer.steps.join("\n"), false).is_ok() {
+                        stepped = answer.steps.len();
+                    }
+                    last = std::time::Instant::now();
+                }
                 if due && !answer.text.is_empty() && answer.text != written {
                     if fsx::write_file(&partial, &answer.text, false).is_ok() {
                         written.clone_from(&answer.text);
@@ -625,6 +710,10 @@ mod tests {
             + "\n"
     }
 
+    fn run() -> &'static Path {
+        Path::new("/state/runs/r1")
+    }
+
     fn start() -> String {
         json!({"type": "stream_event", "parent_tool_use_id": null,
                "event": {"type": "message_start", "message": {}}})
@@ -638,9 +727,9 @@ mod tests {
         let first = start() + &delta("Let me read ") + &delta("the diff.");
         // Half a line waits for the rest of it.
         let (a, b) = first.split_at(first.len() - 7);
-        assert!(answer.take(a.as_bytes()));
+        assert!(answer.take(a.as_bytes(), run()));
         assert_eq!(answer.text, "Let me read ");
-        assert!(answer.take(b.as_bytes()));
+        assert!(answer.take(b.as_bytes(), run()));
         assert_eq!(answer.text, "Let me read the diff.");
         // A subagent's text, a tool's input, and other lines change nothing.
         let other = json!({"type": "stream_event", "parent_tool_use_id": "t1",
@@ -653,10 +742,51 @@ mod tests {
                          "delta": {"type": "input_json_delta", "partial_json": "{"}}})
             .to_string()
             + "\n{\"type\": \"assistant\"}\nnot json\n";
-        assert!(!answer.take(other.as_bytes()));
+        assert!(!answer.take(other.as_bytes(), run()));
         assert_eq!(answer.text, "Let me read the diff.");
         // A new message starts the text again.
-        assert!(answer.take((start() + &delta("It hides **a** change.")).as_bytes()));
+        assert!(answer.take(
+            (start() + &delta("It hides **a** change.")).as_bytes(),
+            run()
+        ));
         assert_eq!(answer.text, "It hides **a** change.");
+    }
+
+    #[test]
+    fn the_steps_are_a_line_per_tool_call_of_the_run_itself() {
+        let call = |parent: Value, name: &str, input: Value| {
+            json!({"type": "assistant", "parent_tool_use_id": parent,
+                   "message": {"content": [{"type": "tool_use", "name": name, "input": input}]}})
+            .to_string()
+                + "\n"
+        };
+        let mut answer = AnswerSoFar::default();
+        let lines = call(Value::Null, "Read", json!({"file_path": "/state/runs/r1/diff.patch"}))
+            + &call(Value::Null, "Grep", json!({"pattern": "readConfig", "path": "/state/runs/r1/head"}))
+            // A subagent's call adds nothing.
+            + &call(json!("t9"), "Read", json!({"file_path": "/elsewhere"}))
+            + &call(Value::Null, "Bash", json!({"command": "gh pr view 4322\necho done"}))
+            + &call(Value::Null, "Bash", json!({"command": "/opt/whooper/bin/whooper ask-read pr 4322"}))
+            + &call(Value::Null, "Skill", json!({"skill": "go-engineering"}))
+            + &call(Value::Null, "Glob", json!({"pattern": "**/*.go"}))
+            + &call(Value::Null, "Read", json!({"file_path": "/Users/me/notes.md"}))
+            + &call(Value::Null, "mcp__github__get_pr", json!({}))
+            + &call(Value::Null, "Bash", json!({"command": "x".repeat(STEP_CHARS + 5)}));
+        // The steps don't change the answer so far.
+        assert!(!answer.take(lines.as_bytes(), run()));
+        assert_eq!(
+            answer.steps,
+            [
+                "Reading diff.patch",
+                "Searching for readConfig in head",
+                "Running gh pr view 4322",
+                "Running whooper ask-read pr 4322",
+                "Loading the go-engineering skill",
+                "Finding files named **/*.go",
+                "Reading /Users/me/notes.md",
+                "Using get_pr",
+                &format!("Running {}…", "x".repeat(STEP_CHARS)),
+            ]
+        );
     }
 }

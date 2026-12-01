@@ -415,8 +415,8 @@ function AskingLine(props: { startedAt: string | undefined }) {
 
 /** One question in a conversation, as its saved ask stands: its answer, with Add as draft comment,
  * which saves it on the conversation's line of the diff, or else in the review's message under its
- * quote, either way marked as the answer to this ask; the answer so far as the agent writes it, over
- * "Asking…", while whooper ask answers it; or "Interrupted" or "Failed:" in red, under what the answer
+ * quote, either way marked as the answer to this ask; what the agent did so far and the answer so far
+ * as the agent writes it, over "Asking…", while whooper ask answers it; or "Interrupted" or "Failed:" in red, under what the answer
  * got to, with Retry, which asks it again in place. */
 function AskItem(props: { store: PageStore; ask: Ask; quote: string | null; from: string | null }) {
   const feedback = createFeedback();
@@ -478,6 +478,13 @@ function AskItem(props: { store: PageStore; ask: Ask; quote: string | null; from
           <FeedbackLine feedback={feedback} held={false} />
         </Match>
         <Match when={status() === "asking"}>
+          {/* The API sends a reply that follows a tool's result only once it ends, so an answer that
+              reads files streams in at the end; the steps show what the agent does until then. */}
+          <Show when={props.ask.steps?.length}>
+            <ol class="ask-steps" aria-label="What the agent did so far">
+              <For each={props.ask.steps}>{(step) => <li>{step}</li>}</For>
+            </ol>
+          </Show>
           {partial()}
           <AskingLine startedAt={props.ask.started_at} />
         </Match>

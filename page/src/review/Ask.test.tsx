@@ -472,6 +472,40 @@ describe("an ask the user leaves", () => {
     expect(within(panel()!).queryByRole("status")).toBeNull();
   }, 30_000);
 
+  it("lists what the agent did so far while it reads files before it answers, reading only the review's asks for it, even while the user types a follow-up", async () => {
+    const asked = gate();
+    const host = openReview(RUN, {}, { wait: (action) => (action === "ask" ? asked.promise : undefined), answer: () => "It reads the config." });
+    await walkthrough();
+    fireEvent.click(rail());
+    typeQuestion("Where does it read the config?");
+    sendQuestion();
+    await waitFor(() => expect(askBox()).toHaveAttribute("placeholder", "Ask a follow-up"));
+    askBox().focus();
+    fireEvent.input(askBox(), { target: { value: "And" } });
+    const reviews = () => host.calls("show-review").filter((args) => args.length === 1).length;
+    const before = reviews();
+    const steps = () => [...panel()!.querySelectorAll(".ask-steps li")].map((li) => li.textContent);
+
+    host.stepAsk(RUN, 1, ["Reading diff.patch"]);
+    await waitFor(() => expect(steps()).toEqual(["Reading diff.patch"]));
+    expect(within(panel()!).getByRole("list", { name: "What the agent did so far" })).toBeInTheDocument();
+    expect(within(panel()!).getByRole("status")).toHaveTextContent(/^Asking…/);
+    host.stepAsk(RUN, 1, ["Reading diff.patch", "Searching for readConfig in head"]);
+    await waitFor(() => expect(steps()).toEqual(["Reading diff.patch", "Searching for readConfig in head"]));
+    host.streamAsk(RUN, 1, "It reads");
+    await waitFor(() => expect(panel()!.querySelector(".ask-partial")).toHaveTextContent("It reads"));
+    expect(follows(panel()!.querySelector(".ask-steps")!, panel()!.querySelector(".ask-partial")!)).toBe(true);
+    // The review's own read waits while the user types; only the asks were read.
+    expect(reviews()).toBe(before);
+    expect((askBox() as HTMLTextAreaElement).value).toBe("And");
+    expect(document.activeElement).toBe(askBox());
+
+    askBox().blur();
+    asked.open();
+    await within(panel()!).findByText("It reads the config.");
+    expect(panel()!.querySelector(".ask-steps")).toBeNull();
+  }, 30_000);
+
   it("shows the answer so far of a question still being answered when the review opens, and goes on streaming it", async () => {
     const asking: Ask = { id: 2, thread: 1, question: "And from the API?", finding: null, status: "asking", started_at: new Date().toISOString(), partial: "The handler" };
     const host = openReview(RUN, { asks: [answered, asking] });

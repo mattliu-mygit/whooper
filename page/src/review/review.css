@@ -2110,6 +2110,17 @@ body.ask-resizing {
   overflow-wrap: anywhere;
 }
 
+.ask-steps {
+  display: grid;
+  gap: var(--s-space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--s-text-muted);
+  font-size: var(--s-size-xs);
+  overflow-wrap: anywhere;
+}
+
 .ask-others summary {
   color: var(--s-text-muted);
   font-size: var(--s-size-xs);

@@ -485,6 +485,9 @@ export interface Ask {
    * failed partway; absent once answered, and for an agent that writes its answer only at the end
    * (Devin). */
   partial?: string;
+  /** What the agent did so far, one line per tool it called, such as "Reading diff.patch", from
+   * asks/<id>.steps.txt, while it asks; absent otherwise, and for Devin. */
+  steps?: string[];
   /** Why it failed. */
   error?: string | null;
   /** When it started, in UTC; a retry starts it again. */
