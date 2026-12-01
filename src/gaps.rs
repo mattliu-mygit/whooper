@@ -17,7 +17,9 @@ use crate::diff::{diff_files, json_lines};
 use crate::fsx::{self, Result, limit_text, listed, plural, read_object};
 use crate::proc;
 
-pub const TEST_GAPS_SECONDS: f64 = 600.0;
+/// Go never needed more than 77 s on 2026-11-30's reviews, and a frontend package runs only the tests
+/// related to the changed files; a part still running at the limit is reported as not measured.
+pub const TEST_GAPS_SECONDS: f64 = 180.0;
 /// go downloads nothing and runs the Go installed on this Mac, whatever a go.mod asks for.
 const GO_OFFLINE: [(&str, &str); 2] = [("GOPROXY", "off"), ("GOTOOLCHAIN", "local")];
 /// CI=true keeps Vitest and Jest from asking questions or writing new snapshots in the head's worktree,
@@ -29,6 +31,7 @@ const NODE_RUNNERS: [(&str, &str); 2] = [("vitest", "Vitest"), ("jest", "Jest")]
 const CHECKED: &str =
     "A line that ran is not always checked: a test can run a line without checking what it does.";
 const OWN_TESTS: &str = "Only the tests of the changed packages ran, so a test in another package that runs these lines does not count.";
+const RELATED_TESTS: &str = "Only the tests that import the changed files, directly or through other files, ran, so a test that runs these lines without importing them does not count.";
 
 /// The step's limit passed.
 pub struct TimeLimit;
@@ -200,18 +203,26 @@ pub fn glob_escape(path: &str) -> String {
     out
 }
 
-/// The arguments that run a package's tests once with runner with coverage of files, globs relative to
-/// the package, as an LCov report in folder: those a person reads in the tool, and the rest. Each also
-/// adds a file no test loads, with every line not run. Vitest writes no report when a test fails unless
-/// told to; Jest runs without watchman, which would stay running after it.
-fn node_arguments(runner: &str, files: &[String], folder: &Path) -> (Vec<String>, Vec<String>) {
+/// The arguments that run once, with runner, the package's tests related to files, which import them
+/// directly or through other files, with coverage of globs, the same files as globs, all relative to the
+/// package, as an LCov report in folder: those a person reads in the tool, and the rest. Each also adds
+/// a file no test loads, with every line not run. Vitest writes no report when a test fails unless told
+/// to; Jest runs without watchman, which would stay running after it, and passes when no test is related.
+fn node_arguments(
+    runner: &str,
+    files: &[String],
+    globs: &[String],
+    folder: &Path,
+) -> (Vec<String>, Vec<String>) {
     if runner == "vitest" {
-        let mut shown = vec![
-            "run".into(),
+        let mut shown = vec!["related".into()];
+        shown.extend(files.iter().cloned());
+        shown.extend([
+            "--run".into(),
             "--coverage".into(),
             "--coverage.reporter=lcov".into(),
-        ];
-        shown.extend(files.iter().map(|f| format!("--coverage.include={f}")));
+        ]);
+        shown.extend(globs.iter().map(|f| format!("--coverage.include={f}")));
         (
             shown,
             vec![
@@ -221,12 +232,15 @@ fn node_arguments(runner: &str, files: &[String], folder: &Path) -> (Vec<String>
         )
     } else {
         let mut shown = vec!["--coverage".into(), "--coverageReporters=lcov".into()];
-        shown.extend(files.iter().map(|f| format!("--collectCoverageFrom={f}")));
+        shown.extend(globs.iter().map(|f| format!("--collectCoverageFrom={f}")));
+        shown.push("--findRelatedTests".into());
+        shown.extend(files.iter().cloned());
         (
             shown,
             vec![
                 format!("--coverageDirectory={}", folder.display()),
                 "--no-watchman".into(),
+                "--passWithNoTests".into(),
             ],
         )
     }
@@ -834,18 +848,19 @@ fn node_coverage(head: &Path, changed: &Changed, limit: &Limit, seconds: f64) ->
             parts.push(missed(&tools, "Whooper could not make a temporary folder"));
             continue;
         };
-        let globs: Vec<String> = paths
+        let prefix = format!("{folder_name}/");
+        let files: Vec<String> = paths
             .iter()
             .map(|p| {
-                let prefix = format!("{folder_name}/");
-                glob_escape(if folder_name.is_empty() {
-                    p
+                if folder_name.is_empty() {
+                    p.clone()
                 } else {
-                    p.strip_prefix(&prefix).unwrap_or(p)
-                })
+                    p.strip_prefix(&prefix).unwrap_or(p).to_string()
+                }
             })
             .collect();
-        let (shown, rest) = node_arguments(runner, &globs, scratch.path());
+        let globs: Vec<String> = files.iter().map(|f| glob_escape(f)).collect();
+        let (shown, rest) = node_arguments(runner, &files, &globs, scratch.path());
         let mut words = vec![relpath(&program, &top)];
         words.extend(shown.iter().cloned());
         tools.push(shown_command(
@@ -918,7 +933,7 @@ fn node_coverage(head: &Path, changed: &Changed, limit: &Limit, seconds: f64) ->
         let mut limits = vec![
             "Vitest and Jest count a line as run when a statement that starts on it ran: in `a && b`, the line counts as run even when b never ran, and the other lines of a statement that spans several lines do not count.".to_string(),
             CHECKED.into(),
-            OWN_TESTS.into(),
+            RELATED_TESTS.into(),
         ];
         if code != 0 {
             limits.push(format!("{name} exited with code {code} in {where_}, as it does when a test fails; the lines the tests ran count as run."));
