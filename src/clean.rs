@@ -1,10 +1,11 @@
-//! What reviews leave on disk: the checkouts of reviews that no longer run, and the reviews' Go build
-//! cache.
+//! What reviews leave on disk: the checkouts and scratch folders of reviews that no longer run, and the
+//! reviews' Go build cache.
 //!
-//! A review removes its worktrees head/ and base/, its tmp/, and its refs/whooper/<run-id>/ refs in
-//! the repo's clone when it ends (src/review.rs). A review killed before then, as by the SIGKILL of a
-//! stop, leaves them all: two checkouts of the repo, each as big as the repo's files (about 840 MB
-//! for example-org/widgets), and the clone's entries for them under .git/worktrees. sweep removes them for each
+//! A review removes its worktrees head/ and base/, its tmp/, the other folders its agent made in the
+//! run folder (review_folders), and its refs/whooper/<run-id>/ refs in the repo's clone when it ends
+//! (src/review.rs). A review killed before then, as by the SIGKILL of a stop, leaves them all: two
+//! checkouts of the repo, each as big as the repo's files (about 840 MB for example-org/widgets), and the
+//! clone's entries for them under .git/worktrees. sweep removes them for each
 //! run whose review no longer runs, and runs git worktree prune on each clone in the cache. whooper run
 //! sweeps when it starts, a restart in place included, and each round sweeps before its sync. A run's
 //! review runs while one of the PR locks under <state>/locks names the run in run_id and its pid is a
@@ -12,12 +13,13 @@
 //!
 //! Reviews build Go with GOCACHE set to [review] go_cache (Whooper::go_cache), apart from the user's
 //! own cache. Each review builds in a run folder of its own, and go keys what it caches by the source
-//! files' paths, so each review adds entries no later review uses, and go deletes an entry only once
-//! it went unused for 5 days. After each round, trim_go_cache deletes the cache's least recently used
-//! files once it holds more than [review] go_cache_gb, until it holds 3/4 of that, so the next rounds
-//! do not trim again at once. go marks an entry used by setting its file's modification time, at most
-//! once an hour, and treats a missing file as an entry it never cached, so deleting the oldest files
-//! keeps what recent reviews use, which `go clean -cache` would delete with the rest.
+//! files' paths, so each review adds entries no later review uses (about 5 GB an hour with two example-org/widgets
+//! reviews at once on 2026-11-30), and go deletes an entry only once it went unused for 5 days. After
+//! each review a round sees end, and at the round's end, trim_go_cache deletes the cache's least
+//! recently used files once it holds more than [review] go_cache_gb, until it holds 3/4 of that, so the
+//! next reviews do not trim again at once. go marks an entry used by setting its file's modification
+//! time, at most once an hour, and treats a missing file as an entry it never cached, so deleting the
+//! oldest files keeps what recent reviews use, which `go clean -cache` would delete with the rest.
 //!
 //! whooper clean prints what a sweep would remove, with sizes, and the sizes of the caches and the run
 //! folders; whooper clean --yes removes it, and trims the Go build cache when it holds more than the
@@ -28,14 +30,35 @@ use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use crate::config::{self, Whooper};
 use crate::fsx::{self, Result};
 use crate::{lock, proc};
 
-/// A run's folders that only its review uses, which go when the review ends.
-const REVIEW_FOLDERS: [&str; 3] = ["head", "base", "tmp"];
+/// The folders of a run folder that stay once its review ended: whooper ask's saved asks. Every other
+/// folder there is the review's own (review_folders).
+const KEPT_FOLDERS: [&str; 1] = ["asks"];
+
+/// How long a Go build cache file goes unchanged, at least, before trim_go_cache deletes it while a
+/// review runs: go sets the modification time of each file it uses when that time is an hour old or
+/// more, so a file a build of the last hour read is newer than this, and no running build reads a
+/// file deleted under it.
+const IN_USE: Duration = Duration::from_secs(2 * 3600);
+
+/// The folders in run that only its review uses, which go when the review ends: its worktrees head/
+/// and base/, its tmp/, and whatever folders its agent made there for scratch, such as the Terraform
+/// provider caches (tfcache/, tfdata/) that three reviews of Terraform changes left, 5.2 GB, or a
+/// probe's clone. Its files stay: they are the review's record, and small.
+pub fn review_folders(run: &Path) -> Vec<PathBuf> {
+    fsx::entries(run)
+        .into_iter()
+        .filter(|f| {
+            fs::symlink_metadata(f).is_ok_and(|m| m.is_dir())
+                && !KEPT_FOLDERS.contains(&fsx::name_of(f).as_str())
+        })
+        .collect()
+}
 
 /// How many days old a run folder is, at least, to count as old in whooper clean's report.
 const OLD_DAYS: u64 = 30;
@@ -107,7 +130,8 @@ pub fn size(bytes: u64) -> String {
 /// What a sweep removed, or for a dry run would remove.
 #[derive(Default)]
 pub struct Swept {
-    /// Each head/, base/, and tmp/ folder of a run whose review no longer runs, with its size.
+    /// Each folder of a run whose review no longer runs that only the review used (review_folders),
+    /// with its size.
     pub folders: Vec<(PathBuf, u64)>,
     /// The refs/whooper/<run-id>/ refs of such runs in the clones.
     pub refs: usize,
@@ -131,8 +155,8 @@ impl Swept {
             "removed what reviews that no longer run left: {}, {}; {} and {} in the repos' clones",
             fsx::plural(
                 self.folders.len(),
-                "checkout or tmp folder",
-                "checkout and tmp folders"
+                "checkout or scratch folder",
+                "checkout and scratch folders"
             ),
             size(bytes),
             fsx::plural(self.refs, "ref", "refs"),
@@ -155,8 +179,8 @@ fn git(clone: &Path) -> Command {
     command
 }
 
-/// Removes, or with remove false only lists, what reviews that no longer run left: the head/, base/,
-/// and tmp/ folders of their runs, and in each clone in the cache their refs under refs/whooper/ and
+/// Removes, or with remove false only lists, what reviews that no longer run left: the folders of their
+/// runs that only the review used (review_folders), and in each clone in the cache their refs under refs/whooper/ and
 /// the worktree entries whose folders are gone (git worktree prune). A stop ends a wait for a clone's
 /// flock and fails the sweep.
 pub fn sweep(state: &Path, remove: bool) -> Result<Swept> {
@@ -173,11 +197,7 @@ pub fn sweep(state: &Path, remove: bool) -> Result<Swept> {
             if live.runs.contains(&fsx::name_of(&run)) {
                 continue;
             }
-            for name in REVIEW_FOLDERS {
-                let folder = run.join(name);
-                if !fs::symlink_metadata(&folder).is_ok_and(|m| m.is_dir()) {
-                    continue;
-                }
+            for folder in review_folders(&run) {
                 let bytes = disk_usage(&folder);
                 // A folder it cannot remove, as for a file without write permission, stays, and the
                 // next sweep tries again.
@@ -240,8 +260,8 @@ pub fn sweep(state: &Path, remove: bool) -> Result<Swept> {
     Ok(swept)
 }
 
-/// What trim_go_cache found: the cache's size before and after, and why it did not trim when it held
-/// more than the cap.
+/// What trim_go_cache found: the cache's size before and after, and why it stopped above 3/4 of the
+/// cap when it held more than the cap.
 pub struct Trim {
     pub before: u64,
     pub after: u64,
@@ -250,9 +270,10 @@ pub struct Trim {
 
 /// Deletes the least recently used files under the Go build cache's subfolders, oldest modification
 /// time first, until it holds at most 3/4 of cap bytes, when it holds more than cap; or with remove
-/// false only says how much it would delete. The files at its top, such as go's trim.txt, stay. It
-/// trims nothing while a review runs, since a go build reading the cache then could fail on a file
-/// deleted as it reads it; the next round trims. A stop ends the trim where it is.
+/// false only says how much it would delete. The files at its top, such as go's trim.txt, stay. While
+/// a review runs it deletes only files unchanged for IN_USE, since a go build could fail on a file
+/// deleted as it reads it; when those are not enough, held_back says so and the next trim goes on. A
+/// stop ends the trim where it is.
 pub fn trim_go_cache(state: &Path, cache: &Path, cap: u64, remove: bool) -> Trim {
     let mut files: Vec<(SystemTime, u64, PathBuf)> = vec![];
     for folder in fsx::entries(cache).into_iter().filter(|f| f.is_dir()) {
@@ -268,14 +289,19 @@ pub fn trim_go_cache(state: &Path, cache: &Path, cap: u64, remove: bool) -> Trim
         return trim;
     }
     let live = live_runs(state);
-    if !live.runs.is_empty() || !live.complete {
-        trim.held_back = Some("a review runs");
-        return trim;
-    }
+    let newest = if live.runs.is_empty() && live.complete {
+        SystemTime::now()
+    } else {
+        SystemTime::now() - IN_USE
+    };
     files.sort();
     let target = cap / 4 * 3;
-    for (_, bytes, path) in files {
+    for (modified, bytes, path) in files {
         if trim.after <= target || proc::stopping() {
+            break;
+        }
+        if modified > newest {
+            trim.held_back = Some("a review runs and uses the rest");
             break;
         }
         if !remove || fs::remove_file(&path).is_ok() {
@@ -322,7 +348,7 @@ pub fn clean(yes: bool) -> Result<()> {
     let total: u64 = swept.folders.iter().map(|(_, b)| b).sum();
     let runs = state.join("runs");
     if swept.folders.is_empty() {
-        println!("No checkouts or tmp folders of reviews that no longer run.");
+        println!("No checkouts or scratch folders of reviews that no longer run.");
     } else {
         println!(
             "{} {} of reviews that no longer run, {}:",
@@ -366,18 +392,21 @@ pub fn clean(yes: bool) -> Result<()> {
     let go_cache = whooper.go_cache();
     let cap = go_cache_cap(&whooper);
     let trim = trim_go_cache(state, &go_cache, cap, yes);
-    let what = match (trim.before > cap, trim.held_back) {
-        (false, _) => String::new(),
-        (true, Some(why)) => format!("; above the cap, but {why}, so it stays"),
-        (true, None) => format!(
-            "; {} {} to {}",
+    let what = if trim.before > cap {
+        format!(
+            "; {} {} to {}{}",
             if yes { "trimmed" } else { "would trim" },
             size(trim.before),
-            size(trim.after)
-        ),
+            size(trim.after),
+            trim.held_back
+                .map(|why| format!(", as {why}"))
+                .unwrap_or_default()
+        )
+    } else {
+        String::new()
     };
     println!(
-        "  {:>8}  {}, the reviews' Go build cache, which each round trims to 3/4 of [review] go_cache_gb = {} once above it{what}",
+        "  {:>8}  {}, the reviews' Go build cache, which a round trims to 3/4 of [review] go_cache_gb = {} once above it{what}",
         size(trim.before),
         shown(&go_cache),
         fsx::number(whooper.limits.go_cache_gb)

@@ -28,9 +28,9 @@
 //! its next free slot (add_user_work).
 //!
 //! Each round, before its sync, and whooper run, as it starts, remove what reviews that no longer run
-//! left: their checkouts, tmp/ folders, refs, and the clones' stale worktree entries (src/clean.rs).
-//! After the reviews, a round trims the reviews' Go build cache once it holds more than [review]
-//! go_cache_gb.
+//! left: their checkouts, tmp/ and other scratch folders, refs, and the clones' stale worktree entries
+//! (src/clean.rs). After each review it sees end, and after the reviews, a round trims the reviews' Go
+//! build cache once it holds more than [review] go_cache_gb.
 //!
 //! Fetch, poll, each review, and each round run as processes of their own, in sessions of their own, so
 //! a stop of a round or a review stops all it started.
@@ -176,28 +176,24 @@ fn sweep(state: &Path) -> Result<()> {
 }
 
 /// Trims the reviews' Go build cache once it holds more than [review] go_cache_gb (clean::trim_go_cache)
-/// and says so.
+/// and says so: after each review the round sees end, and at the round's end, so a round of many
+/// reviews does not fill the disk before it ends.
 fn trim_go_cache(whooper: &Whooper) {
     let cache = whooper.go_cache();
     let trim = clean::trim_go_cache(&whooper.state, &cache, clean::go_cache_cap(whooper), true);
     if trim.before <= clean::go_cache_cap(whooper) {
         return;
     }
-    match trim.held_back {
-        Some(why) => println!(
-            "=== {} the Go build cache {} holds {}, above [review] go_cache_gb, but {why}, so the next round trims it",
-            local_clock(),
-            cache.display(),
-            clean::size(trim.before)
-        ),
-        None => println!(
-            "=== {} trimmed the Go build cache {} from {} to {}",
-            local_clock(),
-            cache.display(),
-            clean::size(trim.before),
-            clean::size(trim.after)
-        ),
-    }
+    println!(
+        "=== {} trimmed the Go build cache {} from {} to {}{}",
+        local_clock(),
+        cache.display(),
+        clean::size(trim.before),
+        clean::size(trim.after),
+        trim.held_back
+            .map(|why| format!(", as {why}; the next trim goes on"))
+            .unwrap_or_default()
+    );
 }
 
 /// The file whooper rerun and whooper request --queue write in the state folder once they queued
@@ -612,6 +608,7 @@ pub fn round(user: bool) -> Result<()> {
             push(&mut record, &pr, outcome);
             note(&mut record, &selected_items, next, &running);
             save(&record_path, &Value::Object(record.clone()))?;
+            trim_go_cache(&whooper);
         }
         proc::check()?;
         result = "done";

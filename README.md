@@ -1284,7 +1284,7 @@ that ignores TERM or a cleanup that hangs, with everything that started, so a st
 ends its round, the reviews, and their runs within about 4 seconds, before the SIGKILL Prompting
 Time sends whooper-run 5 seconds after its TERM; a review cut short so may leave its worktrees and
 lock behind, with the files it made for itself in the lock, and the next review of the PR takes the
-lock over and deletes them. Its worktrees, `tmp/`, and refs go at the next round, or as whooper-run
+lock over and deletes them. Its worktrees, `tmp/` and other scratch folders, and refs go at the next round, or as whooper-run
 starts ([Disk use](#disk-use)). Once whooper-run or a round stops,
 it ignores a second Ctrl-C, which could otherwise leave its lock behind. Interrupt any other
 script with Ctrl-C, or stop a review with `kill $(cat ~/.local/state/whooper/locks/*/pid)`.
@@ -1325,30 +1325,35 @@ reads a cache: whooper-submit reads the drafts, findings, and the PR's head fres
 ## Disk use
 
 A review removes its worktrees `head/` and `base/` (each as big as the repo's files, about 840 MB for
-example-org/widgets), its `tmp/`, and its `refs/whooper/<run-id>/` refs in the repo's clone when it ends. A
-review killed before then, as by a stop's SIGKILL, leaves them, and the clone's entries for the
+example-org/widgets), its `tmp/`, every other folder its agent made in the run folder, and its
+`refs/whooper/<run-id>/` refs in the repo's clone when it ends; the run folder keeps its files and
+`asks/`. A review killed before then, as by a stop's SIGKILL, leaves them, and the clone's entries for the
 worktrees under `.git/worktrees`. Each round, before its sync, and whooper-run, as it starts (a
 restart in place included), remove them for every run whose review no longer runs, and run
 `git worktree prune` on each clone in `~/.cache/whooper/repos` under the clone's lock, and say what
 they removed. A run's review runs while a PR lock under `locks/` names the run in its `run_id` and
 its `pid` is a live whooper review, so the files of a review that runs stay, whichever round or
-command started it.
+command started it. Agents wrote scratch folders in the run folder, which the prompt lets them write
+in; three reviews of Terraform changes left 5.2 GB of Terraform providers there (`tfcache/`,
+`tfdata/`). The prompt now asks for scratch files and tool caches in `$TMPDIR`, the run's `tmp/`.
 
 Reviews build Go with `GOCACHE` set to Whooper's own cache, `~/.cache/whooper/go-build`
 (`$XDG_CACHE_HOME/whooper/go-build`), or the folder `[review] go_cache` names (`~/` for the home
 folder; a relative path is in the config's folder), apart from your own. The setup and teardown
 scripts, the steps, and the agent's run all get it, unless the setup script sets another
 `GOCACHE` in `WHOOPER_SETUP_ENV`. Each review builds in a run folder of its own, and go keys what it
-caches by the source files' paths, so each review adds entries no later review uses, and go itself
-deletes an entry only once it went unused for 5 days. After its reviews, a round (one whose poll
-failed too) deletes the cache's least recently used files, oldest modification time first, once it
-holds more than `[review] go_cache_gb` (20 by default; set it in the config file, as the settings
-form does not show it), until it holds 3/4 of that, so the next rounds do not trim again at once.
-go marks an entry used by setting its file's modification time, at most once an hour, and treats a
-missing file as an entry it never cached, so the trim keeps what recent reviews use, which
-`go clean -cache` would delete with the rest. A round trims nothing while a review runs, since a go
-build could fail on a file deleted as it reads it; the next round trims instead. Measuring the cache
-reads every file's size each round, about a second for 20 GB.
+caches by the source files' paths, so each review adds entries no later review uses (about 5 GB an
+hour with two example-org/widgets reviews at once), and go itself deletes an entry only once it went unused
+for 5 days. After each review it sees end, and after its reviews, a round (one whose poll failed
+too) deletes the cache's least recently used files, oldest modification time first, once it holds
+more than `[review] go_cache_gb` (20 by default; set it in the config file, as the settings form does
+not show it), until it holds 3/4 of that, so the next reviews do not trim again at once. go marks an
+entry used by setting its file's modification time, at most once an hour, and treats a missing file
+as an entry it never cached, so the trim keeps what recent reviews use, which `go clean -cache`
+would delete with the rest. While a review runs, the trim deletes only files unchanged for 2 hours,
+since a go build could fail on a file deleted as it reads it, and a file a build read in the last
+hour is newer than that; when those are not enough, the next trim goes on. Measuring the cache reads
+every file's size each time, about a second for 20 GB.
 
 `bin/whooper clean` lists what killed reviews left, with each folder's size, and prints the sizes
 of the caches, of the run folders, and of the five largest run folders; `bin/whooper clean --yes`
@@ -1356,16 +1361,17 @@ removes those folders, refs, and worktree entries, and trims the Go build cache 
 deletes no run folder, since those are the review history. For example:
 
 ```
-Would remove 3 folders of reviews that no longer run, 1.6 GB:
+Would remove 4 folders of reviews that no longer run, 5.2 GB:
+    840 MB  20301130T204816Z-63449/base
     840 MB  20301130T204816Z-63449/head
-    798 MB  20301130T204816Z-63449/base
+    3.6 GB  20301130T204816Z-63449/tfcache
       4 MB  20301130T204816Z-63449/tmp
 Would delete 2 refs under refs/whooper/ and 0 worktree entries whose folders are gone in the repos' clones (git worktree prune).
 
 Caches in ~/.cache/whooper:
     1.0 MB  ~/.cache/whooper/derived, saved values; whooper cache clear deletes them
     649 MB  ~/.cache/whooper/repos/example-org-widgets, the repo's clone
-    4.2 GB  ~/.cache/whooper/go-build, the reviews' Go build cache, which each round trims to 3/4 of [review] go_cache_gb = 20 once above it
+    4.2 GB  ~/.cache/whooper/go-build, the reviews' Go build cache, which a round trims to 3/4 of [review] go_cache_gb = 20 once above it
 
 Run folders in ~/.local/state/whooper/runs: 285, 5.4 GB; 0 last changed more than 30 days ago, 0 KB. They are the review history; whooper clean deletes none.
 Largest:

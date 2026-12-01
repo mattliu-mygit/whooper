@@ -42,7 +42,7 @@ timeout_minutes = 10               # whooper-poll stops a poll run that runs lon
 timeout_minutes = 45               # whooper-review stops a review that runs longer, on any agent
 parallel = 3                       # how many reviews a round runs at once, 1 to 8
 # Reviews build Go in their own GOCACHE, ~/.cache/whooper/go-build unless go_cache names another
-# folder, and each round trims it to 3/4 of go_cache_gb once it holds more.
+# folder, and a round trims it to 3/4 of go_cache_gb once it holds more, after each review.
 # go_cache = "~/.cache/whooper/go-build"
 go_cache_gb = 20
 # Skills each review run loads, from ~/.claude/skills. skills/ in this repo has public versions.

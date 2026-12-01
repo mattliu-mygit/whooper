@@ -10,7 +10,10 @@ for this run, including the commits and paths, are at the end of this prompt.
 - Never try to get a GitHub login. `gh` and `git fetch` fail on purpose in this run, because
   GH_TOKEN is set to "disabled". Do not change GH_TOKEN, read the keychain, or use another login.
 - Write files only inside the run directory, which holds both worktrees and the log. Do not touch
-  other checkouts, databases, or containers.
+  other checkouts, databases, or containers. Put scratch files, probe clones, and tool caches (such
+  as Terraform's `TF_PLUGIN_CACHE_DIR` and `TF_DATA_DIR`) under `$TMPDIR`, the run directory's
+  `tmp/`. Whooper deletes `tmp/` and any other folder you make in the run directory when the run
+  ends.
 - Do not commit, rebase, or check out another commit in the worktrees. You may edit files in them
   for a probe, and the log says what you changed.
 
