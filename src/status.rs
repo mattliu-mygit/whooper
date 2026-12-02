@@ -721,6 +721,9 @@ struct Reader<'a> {
     round_work: Option<Option<HashSet<(String, i64)>>>,
     /// The process of whooper-run while it runs.
     looping: Option<i64>,
+    /// When whooper-run starts its next round, in Unix seconds, while it waits for it: it writes
+    /// next-round before each wait and deletes it when the round is due.
+    next_round: Option<i64>,
     /// The process of whooper-round while a round runs, and its round.json, None when unreadable.
     round_holder: Option<i64>,
     round: Option<Value>,
@@ -789,6 +792,10 @@ impl<'a> Reader<'a> {
         );
         let round_pid = round_pid.filter(|&p| live.runs(p, "whooper-round"));
         let round_work = round_work.filter(|_| round_pid.is_some());
+        let looping = looping.filter(|&p| live.runs(p, "whooper-run"));
+        let next_round = looping
+            .and_then(|_| fsx::read_text(&state.join("next-round")))
+            .and_then(|t| t.trim().parse::<i64>().ok());
         Ok(Reader {
             state,
             running: running_of(held, &live),
@@ -797,7 +804,8 @@ impl<'a> Reader<'a> {
             synced,
             branches,
             round_work,
-            looping: looping.filter(|&p| live.runs(p, "whooper-run")),
+            looping,
+            next_round,
             round_holder: round_pid,
             round: round_pid.and(round),
             closed: closed_on_github(state),
@@ -975,6 +983,93 @@ impl<'a> Reader<'a> {
             None if self.looping.is_none() => ("stopped", 0),
             None => ("starting", 0),
         }
+    }
+
+    /// The review the recheck list holds for the PR of run, its newest, at a newer head or of another
+    /// kind, such as a re-review or follow-up a sync queued, while no review of it started: the list's
+    /// file was written after run started, and the record at the listed head says neither retry, which
+    /// a rerun's own line shows (rerun_queued), nor running or done, and has failed fewer than
+    /// MAX_FAILURES times. held says select drops it anyway (see retry). The value is {kind,
+    /// re-review or follow-up, head_sha, start, ahead, starts_at, words, can_start}: start is how it
+    /// starts, as user_start says once the user asked it to start now (crate::work::start_asked) or a
+    /// round that runs reviews the PR, else held while its PR had MAX_RECHECKS_PER_DAY reviews of other
+    /// heads today, else paused or stopped, else scheduled, at starts_at, the next round's time, or the
+    /// next round's start when unknown; words say so in the row's line, "re-review queued · starts at
+    /// 10:00"; can_start says whooper start can start it now.
+    fn next_review(
+        &self,
+        run: &RunFolder,
+        repo: &str,
+        item: Option<&Object>,
+        outcome: &str,
+        held: bool,
+    ) -> Option<Value> {
+        if outcome == "running" || held {
+            return None;
+        }
+        let mut key = Object::new();
+        key.insert("repo".into(), json!(repo));
+        key.insert("pr".into(), json!(run.pr));
+        let path = crate::work::recheck_path(self.state, &key);
+        let listed = read_object(&path)?;
+        let item = item?;
+        if listed.get("head_sha") == item.get("head_sha") && listed.get("kind") == item.get("kind")
+        {
+            return None;
+        }
+        if written_at(&path)? <= run.started.as_second() as f64 {
+            return None;
+        }
+        let record = read_object(&crate::work::record_path(self.state, &listed));
+        let status = record.as_ref().and_then(|r| str_of(r, "status"));
+        let failures = record
+            .as_ref()
+            .and_then(|r| r.get("failures"))
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        if matches!(status, Some("retry" | "running" | "done")) || failures >= MAX_FAILURES {
+            return None;
+        }
+        let now = fsx::now();
+        let (noun, _) = crate::round::noun(&listed);
+        let asked = crate::work::start_asked(self.state, &listed);
+        let (start, ahead) = if asked || self.runs_now(repo, run.pr) {
+            self.user_start(repo, run.pr)
+        } else if crate::select::reviews_today(self.state, &listed, &now)
+            >= crate::select::MAX_RECHECKS_PER_DAY
+        {
+            ("held", 0)
+        } else if self.state.join("paused").exists() {
+            ("paused", 0)
+        } else if self.looping.is_none() {
+            ("stopped", 0)
+        } else {
+            ("scheduled", 0)
+        };
+        let starts_at = self
+            .next_round
+            .filter(|_| start == "scheduled")
+            .map(local_time);
+        let words = match start {
+            "held" => format!(
+                "{noun} queued · {} reviews of this PR today, so it starts tomorrow",
+                crate::select::MAX_RECHECKS_PER_DAY
+            ),
+            "scheduled" => match &starts_at {
+                Some(at) => format!("{noun} queued · starts at {}", short_time(at, &now)),
+                None => format!("{noun} queued · starts next round"),
+            },
+            _ => start_words(noun, start, ahead),
+        };
+        Some(json!({
+            "kind": noun,
+            "head_sha": listed.get("head_sha"),
+            "start": start,
+            "ahead": ahead,
+            "starts_at": starts_at,
+            "words": words,
+            "can_start": !asked && !self.runs_now(repo, run.pr) && start != "held",
+        }))
     }
 
     /// The reviews whooper request queued whose PR's lists show no review to carry them: a PR Whooper
@@ -1213,6 +1308,10 @@ impl<'a> Reader<'a> {
                 .filter(|l| str_of(l, "source") == Some("request"))
                 .and_then(crate::request::stack_words),
             "retry": item.filter(|_| outcome == "failed").and_then(|i| self.retry(i, held)),
+            "next_review": repo
+                .as_ref()
+                .filter(|_| !superseded && rerun_at.is_none())
+                .and_then(|r| self.next_review(run, r, item, outcome, held)),
         })
         .as_object()
         .cloned()
@@ -1661,6 +1760,11 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
     if !running {
         actions.push("remove");
     }
+    // whooper start starts the re-review or follow-up the recheck list holds for the PR now.
+    let next_review = review.get("next_review").unwrap_or(&Value::Null);
+    if next_review["can_start"] == true {
+        actions.push("start-now");
+    }
     // A review the user still decides on whose places are from before does, risk, and check.
     if !running && review.get("old_places") == Some(&json!(true)) && review["submitted"].is_null() {
         actions.push("rewrite-places");
@@ -1704,6 +1808,10 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
             Some(n) if n > 0 => format!("{n} new commits since review"),
             _ => "new commits since review".into(),
         });
+    }
+    // The re-review or follow-up the recheck list holds for the PR, and when it starts.
+    if let Some(words) = next_review["words"].as_str().filter(|_| !rerun) {
+        detail.push(words.to_string());
     }
     let title = match (review["title"].as_str(), repo) {
         (Some(t), _) => t.to_string(),
@@ -1836,11 +1944,8 @@ fn status_v2(status: &Object, now: &Zoned) -> Object {
 pub fn read_status(state: &Path) -> Result<Value> {
     let read = |name: &str| fsx::read_text(&state.join(name));
     let (runs, reader) = read_runs(state)?;
-    let (looping, current, record) = (reader.looping, reader.round_holder, reader.round.clone());
-    // whooper-run writes next-round before each wait and deletes it when the round is due.
-    let next_round = looping
-        .and_then(|_| read("next-round"))
-        .and_then(|t| t.trim().parse::<i64>().ok());
+    let (next_round, current, record) =
+        (reader.next_round, reader.round_holder, reader.round.clone());
     let last = read("last-round.json")
         .and_then(|t| serde_json::from_str::<Value>(&t).ok())
         .filter(Value::is_object);

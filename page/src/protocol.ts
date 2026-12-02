@@ -89,7 +89,10 @@
 //                              and asks whooper run to start them now
 //   round                      bin/whooper-round: reviews the waiting PRs again now
 //   sync                       bin/whooper sync: reads each listed review's PR on GitHub and skips the
-//                              reviews of merged ones; prints a SyncResult
+//                              reviews of merged ones, then starts the queued reviews a round would
+//                              start, whatever the hours; prints a SyncResult
+//   start-now <run-id>         bin/whooper start: starts the re-review or follow-up queued for the
+//                              review's PR now, and prints how it starts, as retry's line does
 //   sync --run <run-id>        bin/whooper sync --run: reads only that review's PR's head now, as the
 //                              page does when the review opens, and saves it as a sync would; prints a
 //                              HeadCheck
@@ -193,6 +196,10 @@ export interface WhooperStatus {
      * failures, how many reviews failed at that head, of the max_failures select allows. Else null.
      * An older Whooper leaves it out. */
     retry?: { next_round: boolean; head_sha: string; failures: number; max_failures: number } | null;
+    /** For a PR's newest review, the re-review or follow-up the recheck list holds for its PR at a
+     * newer head, such as one a sync queued after new commits, until it starts; else null. An older
+     * Whooper leaves it out. */
+    next_review?: NextReview | null;
     /** Where the PR sits in a stack of two or more of the PRs its list shows, for a PR's newest
      * review; else null. An older Whooper leaves it out. */
     stack?: ListStack | null;
@@ -347,6 +354,22 @@ export interface RequestResult {
   started?: number;
 }
 
+/** A re-review or follow-up the recheck list holds for a review's PR (StatusReview's next_review). */
+export interface NextReview {
+  kind: "re-review" | "follow-up";
+  head_sha: string;
+  /** How it starts: as a queued rerun does, once the user asked it to start now or the round that runs
+   * reviews it; held while the PR had 3 reviews today; paused; stopped while whooper run isn't running;
+   * else scheduled, at starts_at, the next round's time, or null when unknown. */
+  start: UserStart | "held" | "scheduled";
+  ahead: number;
+  starts_at: string | null;
+  /** How its row words it, such as "re-review queued · starts at 10:00". */
+  words: string;
+  /** Whether Start now (the start-now action) can start it now. */
+  can_start: boolean;
+}
+
 /** What `bin/whooper sync` prints and saves in sync/last.json; its README section describes each field. */
 export interface SyncResult {
   format: 1;
@@ -361,6 +384,10 @@ export interface SyncResult {
   rate_limit: { limit: number; remaining: number; reset_at: string; cost: number } | null;
   errors: string[];
   prs: { repo: string; pr: number; run_id: string; state: string | null; outcome: string; new_commits: number | null; error: string | null }[];
+  /** What a sync the user ran started of the queued reviews, which last.json leaves out: words, such
+   * as "started 2 re-reviews" or "1 re-review queued (Whooper is paused)", or null for none. An older
+   * Whooper leaves it out. */
+  start?: { words: string | null };
 }
 
 /** What skip, remove, and retry print given --item for several reviews: each one's line, or why it refused. */

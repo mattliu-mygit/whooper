@@ -115,11 +115,13 @@ pause when it starts, so when Prompting Time opens and starts whooper-run, Whoop
 
 ### Reviews you ask for start now
 
-A review you ask for, with Rerun, Review anyway, or `bin/whooper request --queue`, starts now, not
-at the next round, whatever the `[schedule]` hours: once the command queued it, it writes
+A review you ask for, with Rerun, Review anyway, or `bin/whooper request --queue`, and the queued
+reviews a sync you run or Start now starts ([Queued reviews a sync you run starts](#queued-reviews-a-sync-you-run-starts)),
+start now, not at the next round, whatever the `[schedule]` hours: once the command queued it, it writes
 `<state>/run-now`, which whooper-run looks for every 200 ms. While no round runs, whooper-run then
 takes the file and starts `bin/whooper round --user`, a round of the reviews you queued alone: the
-recheck list's items whose record says `retry` and that no review started since. It skips the
+recheck list's items whose record says `retry`, or whose start-now file asks for them, and that no
+review started since. It skips the
 cleanup, the sync, the fetch, and the Slack poll, so the reviews start within a second; it uses
 `[review] parallel` and the limit of 2 at once for reviews you asked for as any round does; it leaves
 `last-round.json` to the scheduled rounds and adds itself to the history, with the reason `reviews
@@ -1027,8 +1029,8 @@ the first place. The page counts the drafts you include and leave out apart, as 
 
 Every round starts with a sync, and `bin/whooper run` also syncs every `[sync] interval_minutes`
 (15 by default; 0 turns these off) after the last sync or round started, also outside the
-`[schedule]` hours and while paused, since a sync posts nothing. It runs these as `bin/whooper sync`
-processes of its own, so it takes a `restart` request at once, stopping the sync, which saved nothing,
+`[schedule]` hours and while paused, since a sync posts nothing. It runs these as `bin/whooper sync
+--no-start` processes of its own, which start none of the reviews they queue, so it takes a `restart` request at once, stopping the sync, which saved nothing,
 and the restarted whooper-run syncs again. A sync that fails logs a line and the round or loop goes
 on. A sync holds the flock on `<state>/sync` while it runs, and whooper-select
 holds it too, so two syncs never run at once, and a sync never skips a review while a round selects
@@ -1037,6 +1039,46 @@ its work. whooper-status gives `sync`: `last`, what the last sync saved without 
 and `to_ask`, how many PRs a sync would ask about now. Each review also has `skip_reason`, the word a
 sync wrote in its skip, or null, and `pr_state`, the PR's state as the last sync read it, or null.
 Prompting Time runs it as the manifest's `sync` action.
+
+### Queued reviews a sync you run starts
+
+A sync you run, `bin/whooper sync` or the page's Sync, ends by starting the recheck list's items that
+a round would start now, whatever the `[schedule]` hours: the re-reviews and follow-ups this sync or an
+earlier one queued for new commits, and the rest, such as failed reviews' retries. It selects them as
+a round's select does, without a poll, so the list's holds stay: no item of a review you skipped, none
+that asks again for a review you removed, none of a PR whose reviews failed 3 times at that head, and
+none of a PR with 3 reviews of other heads today. For each it writes `<state>/start-now/<owner>-<repo>-<pr>.json`,
+with the item's head, kind, and when you asked, then writes `<state>/run-now` and waits up to 3 seconds,
+as Rerun does ([Reviews you ask for start now](#reviews-you-ask-for-start-now)). `bin/whooper round
+--user` reviews the recheck list's items whose record says `retry` and those whose start-now file names
+their head and kind while their record is missing or last started before you asked; the review's start
+ends that ask, and select deletes the file with the item. A pause holds them until `whooper resume`; a
+sync whose every read failed starts none, since their reviews would read GitHub too. Its output adds
+`start`: `reviews`, each started item's `repo`, `pr`, `kind`, `head_sha`, and `start` (`started`,
+`waits`, `paused`, `stopped`, or `pending`), and `words`, which the page's Sync line adds after the
+sync's message, such as `Synced: 1 with new commits, 1 re-review queued · started 1 re-review` or
+`· 3 re-reviews queued (Whooper is paused)`, or null when it started none; `last.json` leaves it out.
+
+whooper-run's own syncs run `bin/whooper sync --no-start`, so the reviews they queue wait for a round
+within the hours, and `bin/whooper sync --run <run-id>`, the page's check as a review opens, starts
+none. Poll now runs a whole round, whose select takes every list item the holds allow, whatever the
+hours.
+
+`bin/whooper start <run-id>` (or `--item <run-id>` for each of several), the page's Start now, does
+the same for the item the recheck list holds for that review's PR, and prints how it starts, as Rerun
+does: `started the re-review of owner/repo#12 at 0123456789ab`, or `queued …; Whooper is paused, and
+whooper resume starts it`; it fails, saying why, when the list holds nothing for the PR or a hold keeps
+the item back.
+
+Each newest review in whooper-status has `next_review`, the re-review or follow-up the recheck list
+holds for its PR at a newer head or of another kind until it starts, or null: `kind` (`re-review` or
+`follow-up`), `head_sha`, `start`, `ahead`, `starts_at`, `words`, and `can_start`. `start` is how it
+starts: as a queued rerun's (`starting`, `waits` behind `ahead` others, `paused`, `stopped`) once you
+asked it to start now or the running round reviews the PR; else `held` while the PR had 3 reviews
+today, `paused`, `stopped` while whooper-run isn't running, or `scheduled` at `starts_at`, the next
+round. Its row's line ends with `words`, such as `re-review queued · starts at 10:00` or `re-review
+queued · 3 reviews of this PR today, so it starts tomorrow`, and while `can_start` its row offers
+Start now, as does the banner the review's header shows with the same words.
 
 ### Stacks in the lists
 
@@ -1226,7 +1268,7 @@ start, at least one day, and a value for a setting the config has, since whooper
 one out. Save sends only the changed settings, shows whooper-settings' reason when it refuses them,
 and then says when the change applies ([Change settings](#change-settings)). Each tab's header has
 Pause or Resume, Sync, which says `Syncing 6 PRs…` while it runs and then what it did, such as
-`Synced: 82 merged and skipped, 2 closed, 1 with new commits`, or `Failed:` and why, beside when the
+`Synced: 82 merged and skipped, 2 closed, 1 with new commits · started 1 re-review`, or `Failed:` and why, beside when the
 last sync ran, such as `Synced 3 min ago`, and Poll now; Start and Stop stay in Prompting Time, which runs `bin/whooper run`. A review Prompting Time opens marks the tab whose list holds it. A review shows Back
 to the list, which keeps the list's search and folded sections, then its header, with its versions, then the PR's
 title as the review's heading, which stays in view while the walkthrough or the Diff scrolls, with the PR as
@@ -1459,14 +1501,16 @@ you have not posted, skipped, or removed that review, it puts the review's work 
 list at the new head, with the same kind and source, the PR's base branch now, and the reason "New
 commits changed the code since this PR's last review, which you have not posted, so this run reviews
 the PR again." The next round reviews it, inside the `[schedule]` hours and not while paused, and the
-limit of 3 a day holds it, as for the rest of the list; the sync starts no round. A rebase or a merge
+limit of 3 a day holds it, as for the rest of the list. A sync you run yourself, as the page's Sync,
+starts it now instead ([Queued reviews a sync you run starts](#queued-reviews-a-sync-you-run-starts));
+whooper-run's own syncs and the page's check as a review opens start none. A rebase or a merge
 of the base branch that changes no code gets none, nor does a posted review (a comment gets a
 follow-up instead, an approval nothing), a merged or closed PR, a follow-up you did not post (the
 next follow-up covers it), or a head that already has a record of that kind, listed or done. The
 list keeps another item of the PR, such as a follow-up; a re-review of an older head gives way to
 the new one. For example, Whooper reviews #12 at `abc1234` and you read it but don't post; the author
 pushes `def5678`, which changes a line; the next sync logs `1 with new commits, 1 re-review queued`,
-and the next round reviews `def5678`.
+and the next round reviews `def5678`, or at once when you pressed Sync.
 
 ### Follow-up reviews
 

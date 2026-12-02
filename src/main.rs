@@ -157,11 +157,22 @@ enum Command {
     /// runs and the round's reviews go on.
     Restart,
     /// Reads whether each listed review's PR is open, merged, or closed, and whether it has new
-    /// commits, and skips the reviews of merged PRs. Reads GitHub; posts nothing.
+    /// commits, and skips the reviews of merged PRs; then starts the recheck list's reviews a round
+    /// would start, whatever the hours. Reads GitHub; posts nothing.
     Sync {
         /// Reads only this review's PR, now, as the page does when it opens the review.
         #[arg(long)]
         run: Option<String>,
+        /// Starts none of the recheck list's reviews afterwards, as whooper run's own syncs do.
+        #[arg(long, hide = true)]
+        no_start: bool,
+    },
+    /// Starts now the review the recheck list holds for each run's PR, such as a re-review a sync
+    /// queued, keeping the list's holds.
+    Start {
+        #[arg(long = "item")]
+        item: Vec<String>,
+        run_id: Option<String>,
     },
     /// Runs one round now: fetch, poll, select, and a review of each selected item. Posts nothing.
     Round {
@@ -241,7 +252,7 @@ enum Command {
     },
 }
 
-/// The runs rerun, skip, or remove acts on: the one run ID, or each --item once, in order.
+/// The runs rerun, start, skip, or remove acts on: the one run ID, or each --item once, in order.
 fn runs_of(mut items: Vec<String>, run_id: Option<String>, command: &str) -> Result<Vec<String>> {
     match run_id {
         Some(id) if items.is_empty() => Ok(vec![id]),
@@ -344,9 +355,13 @@ fn run(cli: Cli) -> Result<()> {
             proc::catch_signals();
             return details::command(&config::state_dir(), &run_id);
         }
-        Command::Sync { run } => {
+        Command::Sync { run, no_start } => {
             proc::catch_signals();
-            return sync::command(&config::Whooper::load()?, run.as_deref());
+            return sync::command(&config::Whooper::load()?, run.as_deref(), no_start);
+        }
+        Command::Start { item, run_id } => {
+            let runs = runs_of(item, run_id, "start")?;
+            return print_each(&runs, work::start(&config::Whooper::load()?, &runs)?);
         }
         Command::Select => {
             let whooper = config::Whooper::load()?;
@@ -480,7 +495,8 @@ fn usage(command: &str) -> Option<&'static str> {
         "skip" => "usage: whooper skip (<run-id> | --item <run-id>...) [--undo]",
         "remove" => "usage: whooper remove (<run-id> | --item <run-id>...) [--undo]",
         "settings" => "usage: whooper settings get | set <json>",
-        "sync" => "usage: whooper sync",
+        "sync" => "usage: whooper sync [--run <run-id>]",
+        "start" => "usage: whooper start (<run-id> | --item <run-id>...)",
         "cache" => "usage: whooper cache clear",
         "check-overview" => "usage: whooper check-overview <overview.json or run directory>",
         "clean" => "usage: whooper clean [--yes]",

@@ -12,7 +12,8 @@ use crate::common::*;
 use serde_json::{Value, json};
 
 /// Makes PRs prs of sample-org/plain-repo, all at the head of the PR pull_request makes, and has gh
-/// list them as review requests in that order, slackdump an ask channel with no posts, and claude
+/// list them as review requests in that order, answer a sync's read with graphql.json once a test
+/// writes it, slackdump an ask channel with no posts, and claude
 /// run review, lines of sh, in each review run, which starts in its head worktree and has
 /// WHOOPER_RUN_ID, then answer with findings; a poll run finds no asks. Returns the head. The round
 /// runs parallel reviews at once, whatever the Mac's load.
@@ -41,7 +42,7 @@ pub(crate) fn fake_prs(w: &Whooper, prs: &[i64], parallel: usize, review: &str) 
     }
     fs::write(w.fakes.join("requested"), urls).unwrap();
     fs::write(w.fakes.join("head"), format!("{head}\n")).unwrap();
-    w.fake("gh", &format!("case \"$*\" in\n  \"search prs user-review-requested:sam-example --owner sample-org\"*) cat \"${{0%/*}}/requested\" ;;\n  \"search prs \"*) ;;\n{GH_PULL_REQUESTS}  \"api repos/sample-org/plain-repo/pulls/\"*) cat \"${{0%/*}}/head\" ;;\n  *) exit 1 ;;\nesac"));
+    w.fake("gh", &format!("case \"$*\" in\n  \"search prs user-review-requested:sam-example --owner sample-org\"*) cat \"${{0%/*}}/requested\" ;;\n  \"search prs \"*) ;;\n{GH_PULL_REQUESTS}  \"api graphql \"*) cat \"${{0%/*}}/graphql.json\" ;;\n  \"api repos/sample-org/plain-repo/pulls/\"*) cat \"${{0%/*}}/head\" ;;\n  *) exit 1 ;;\nesac"));
     fs::write(w.fakes.join("dump.json"), r#"{"messages": []}"#).unwrap();
     w.fake("slackdump", "while [ $# -gt 1 ]; do [ \"$1\" = -o ] && out=\"$2\"; shift; done\nmkdir -p \"$out\" && cp \"${0%/*}/dump.json\" \"$out/$1.json\"");
     fs::write(

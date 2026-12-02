@@ -137,6 +137,46 @@ fn put_on_list(
     Ok(true)
 }
 
+/// The file that asks for the recheck list's item of a PR to start now: start-now/<owner>-<repo>-<pr>.json,
+/// with the item's head_sha and kind and when the user asked, which a manual sync and whooper start write.
+pub fn start_path(state: &Path, item: &Object) -> PathBuf {
+    let listed = recheck_path(state, item);
+    state.join("start-now").join(listed.file_name().unwrap())
+}
+
+/// Asks for item, the recheck list's item of its PR, to start now (start_asked). Unlike a rerun's retry
+/// record, it lifts no hold: select still drops the item of a skipped or removed review and holds a PR
+/// with MAX_RECHECKS_PER_DAY reviews today.
+pub fn ask_start(state: &Path, item: &Object) -> Result<()> {
+    let mark = json!({"head_sha": item.get("head_sha"), "kind": item.get("kind"),
+                      "at": fsx::iso(&fsx::now_utc())});
+    let path = start_path(state, item);
+    fs::create_dir_all(path.parent().unwrap())?;
+    fsx::write_file(&path, &mark.to_string(), false)?;
+    Ok(())
+}
+
+/// Whether the user asked for item, a recheck-list item, to start now and no review of it started since:
+/// its start-now file names its head and kind, and the record at that head is missing or last started
+/// before the ask. A review's start writes the record, so the ask ends once its review starts; a file
+/// for another head or kind, as after new commits replaced the item, asks nothing.
+pub fn start_asked(state: &Path, item: &Object) -> bool {
+    let Some(mark) = read_object(&start_path(state, item)) else {
+        return false;
+    };
+    if mark.get("head_sha") != item.get("head_sha") || mark.get("kind") != item.get("kind") {
+        return false;
+    }
+    let asked = str_of(&mark, "at").and_then(fsx::parse_time);
+    let started = read_object(&record_path(state, item))
+        .and_then(|r| str_of(&r, "started_at").and_then(fsx::parse_time));
+    match (asked, started) {
+        (Some(asked), Some(started)) => started < asked,
+        (Some(_), None) => true,
+        (None, _) => false,
+    }
+}
+
 /// Records that a run's PR has new commits since the run: the reviewed head's record says stale, and
 /// the recheck list holds the run's work item at head_now, so the next round reviews the new commits
 /// whatever brought the PR in.
@@ -186,25 +226,29 @@ pub struct Rerun {
     unmarked: Option<String>,
 }
 
+/// How whooper rerun and whooper start say a review they asked for starts (crate::round::start_now),
+/// what being the review, such as "another review of owner/repo#12 at 0123456789ab". The page reads
+/// the start from these words.
+fn start_line(what: &str, start: crate::round::Start) -> String {
+    use crate::round::Start;
+    match start {
+        Start::Started => format!("started {what}"),
+        Start::Waits(0) => format!("queued {what}; it starts when a review finishes"),
+        Start::Waits(ahead) => {
+            format!("queued {what}; it starts when a review finishes ({ahead} ahead)")
+        }
+        Start::Paused => format!("queued {what}; Whooper is paused, and whooper resume starts it"),
+        Start::NotRunning => {
+            format!("queued {what}; whooper run is not running, and starts it once it runs")
+        }
+        Start::Pending => format!("queued {what}; it starts as a slot frees"),
+    }
+}
+
 impl Rerun {
     /// The line whooper-rerun prints once it knows how the review starts (crate::round::start_now).
     pub fn line(&self, start: crate::round::Start) -> String {
-        use crate::round::Start;
-        let what = &self.what;
-        let did = match start {
-            Start::Started => format!("started {what}"),
-            Start::Waits(0) => format!("queued {what}; it starts when a review finishes"),
-            Start::Waits(ahead) => {
-                format!("queued {what}; it starts when a review finishes ({ahead} ahead)")
-            }
-            Start::Paused => {
-                format!("queued {what}; Whooper is paused, and whooper resume starts it")
-            }
-            Start::NotRunning => {
-                format!("queued {what}; whooper run is not running, and starts it once it runs")
-            }
-            Start::Pending => format!("queued {what}; it starts as a slot frees"),
-        };
+        let did = start_line(&self.what, start);
         match &self.unmarked {
             Some(run_id) => format!("unmarked {run_id} as removed, and {did}"),
             None => did,
@@ -269,6 +313,59 @@ pub fn rerun(state: &Path, run_id: &str, force_full: bool) -> Result<Rerun> {
         what,
         unmarked,
     })
+}
+
+/// whooper start: starts now, whatever the [schedule] hours, the review the recheck list holds for each
+/// run's PR, such as a re-review or follow-up a sync queued, as a sync the user runs does for every
+/// listed item (crate::round::start_listed), keeping the list's holds. Returns each run's line, "started
+/// the re-review of owner/repo#12 at 0123456789ab", or why nothing starts: the list holds nothing for
+/// the PR, or select holds its item back, as for a skipped review or a PR with MAX_RECHECKS_PER_DAY
+/// reviews today.
+pub fn start(whooper: &crate::config::Whooper, runs: &[String]) -> Result<Vec<Result<String>>> {
+    let state = &whooper.state;
+    let prs: Vec<Result<Object>> = runs
+        .iter()
+        .map(|run_id| {
+            let run = run_dir(state, run_id, "whooper-start")?;
+            let item = read_object(&run.join("run.json"))
+                .filter(|i| i.contains_key("repo") && i.contains_key("pr"));
+            let listed = item.and_then(|i| read_object(&recheck_path(state, &i)));
+            match listed {
+                Some(listed) => Ok(listed),
+                None => fail!("whooper-start: no review of {run_id}'s PR waits to start"),
+            }
+        })
+        .collect();
+    let key = |i: &Object| (i.get("repo").cloned(), i.get("pr").cloned());
+    let wanted: Vec<_> = prs.iter().flatten().map(key).collect();
+    let asked = crate::round::start_listed(whooper, |i| wanted.contains(&key(i)))?;
+    Ok(prs
+        .into_iter()
+        .map(|listed| {
+            let listed = listed?;
+            let pr = format!(
+                "{}#{}",
+                str_of(&listed, "repo").unwrap_or_default(),
+                listed["pr"]
+            );
+            if let Some(i) = asked.work.iter().position(|i| key(i) == key(&listed)) {
+                let item = &asked.work[i];
+                let head = str_of(item, "head_sha").unwrap_or_default();
+                let what = format!(
+                    "the {} of {pr} at {}",
+                    crate::round::noun(item).0,
+                    &head[..head.len().min(12)]
+                );
+                return Ok(start_line(&what, asked.starts[i]));
+            }
+            match asked.drops.iter().find(|(i, _)| key(i) == key(&listed)) {
+                Some((_, why)) => {
+                    fail!("whooper-start: {pr}'s queued review does not start: {why}")
+                }
+                None => fail!("whooper-start: no review of {pr} waits to start"),
+            }
+        })
+        .collect())
 }
 
 /// whooper-skip: marks the run skipped by the user, or with undo unmarks it. A review a live

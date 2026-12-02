@@ -84,7 +84,8 @@ function TitleRow(props: { store: PageStore; entry: StatusReview | null; onOpen(
  * the commit it reviewed, then the PR's title (TitleRow), its place in its stack, "Stack · 2 of 5",
  * which opens the stack's panel, the PR's other versions (an earlier one only shows, since only the newest
  * can be submitted), Skip with Undo, which also stops a review that runs, Remove, Rerun review, and
- * banners for a removed review, an earlier version, and new commits since the review, or a rebase that changed no code. Each button
+ * banners for a removed review, an earlier version, new commits since the review, or a rebase that changed no code, and
+ * the re-review or follow-up queued for the PR, with when it starts and Start now. Each button
  * runs the manifest's action for the run. Under the bar, a line says at once what the pressed button
  * does, "Starting a rerun…", then what it did, "Started a rerun." or "Queued a rerun; it starts as a
  * slot frees.", since whooper rerun asks whooper run to start it now, or "Failed:" and why.
@@ -167,6 +168,8 @@ export function ReviewHeader(props: {
         const shownReview = () => (store.state.review?.run_id === review().run_id ? (store.state.review as Review) : null);
         const rerun = () =>
           run("Starting a rerun…", store.retry, (printed) => ({ text: startedText([startOf(printed)], "rerun") }));
+        // The re-review or follow-up queued for the PR, such as one a sync queued after new commits.
+        const next = () => (earlier() ? null : (review().next_review ?? null));
         return (
           <header class="w-review-header">
             <div class="w-review-header-bar">
@@ -312,6 +315,27 @@ export function ReviewHeader(props: {
                   </Show>
                 </div>
               </div>
+            </Show>
+            <Show when={next()}>
+              {(queued) => (
+                <div class="w-banner" role="note">
+                  <span>
+                    <strong>{queued().words.charAt(0).toUpperCase() + queued().words.slice(1)}</strong> · it reviews the pull
+                    request at {shortSha(queued().head_sha)}.
+                  </span>
+                  <Show when={queued().can_start}>
+                    <Button
+                      disabled={busy()}
+                      onClick={() => {
+                        const kind = queued().kind;
+                        run(`Starting the ${kind}…`, store.startNow, (printed) => ({ text: startedText([startOf(printed)], kind) }));
+                      }}
+                    >
+                      Start now
+                    </Button>
+                  </Show>
+                </div>
+              )}
             </Show>
             <FeedbackLine feedback={feedback} held={busy()} />
             <FeedbackLine feedback={opening} held={false} />
