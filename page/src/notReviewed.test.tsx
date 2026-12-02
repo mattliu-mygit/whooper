@@ -90,7 +90,7 @@ describe("Not reviewed in the Reviews tab", () => {
     await said(/^Queued a full review of “Change number 3”; it starts as a slot frees\.$/);
     expect(host.calls("review-anyway")).toEqual([[expect.stringMatching(/Z-3$/)]]);
     // The full review waits for a slot in Reviewing, and says so.
-    await waitFor(() => expect(headings()).toEqual(["Needs a look · 1", "Not reviewed · 1", "Reviewing · 1"]));
+    await waitFor(() => expect(headings()).toEqual(["Needs a look · 1", "Not reviewed · 1", "Reviewing · 1 queued"]));
     expect(section("reviewing").querySelector(".w-row-detail")).toHaveTextContent("widgets#3 · @alex · Full review queued · starts when a review finishes");
   });
 
@@ -112,7 +112,7 @@ describe("Not reviewed in the Reviews tab", () => {
     expect(host.calls("review-anyway")).toEqual([
       ["--item", expect.stringMatching(/Z-5$/), "--item", expect.stringMatching(/Z-4$/), "--item", expect.stringMatching(/Z-3$/)],
     ]);
-    await waitFor(() => expect(headings()).toEqual(["Not reviewed · 1", "Reviewing · 2"]));
+    await waitFor(() => expect(headings()).toEqual(["Not reviewed · 1", "Reviewing · 2 queued"]));
   });
 });
 

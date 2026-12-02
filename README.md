@@ -261,6 +261,34 @@ example, with `--since` this morning, a review of #12 that ended yesterday with 
 waits on you is listed after today's, in group `look`, while yesterday's skipped review of #13 is not. It prints `since` as it read it, in local time. It reads
 files only, as whooper-status does. Prompting Time runs it as the manifest's `reviews` action.
 
+### Reviews that start soon
+
+whooper-status and whooper-reviews both list, as `queued`, every review that starts soon, in the order
+it starts, each PR once and none whose review runs now: first the PRs the running round has selected
+and not started yet, in its queue's order (`round.json`'s `queued`, with their items from
+`items/selected.jsonl`); then the recheck list's items a round would select now, as whooper-select
+decides without a poll, such as the follow-ups and re-reviews a sync queued, failed reviews' retries,
+and the reruns you asked for; then the list's items the limit of 3 a day holds until tomorrow. A PR's
+newest review does not matter: a follow-up of a posted review you removed is listed too. A poll's
+GitHub requests and Slack asks show once a round selects them. whooper-status reads the list without
+the sync lock or the list's lock, writes nothing, and leaves out the no-op-rebase check, which runs git,
+so an item whose head only rebased the PR shows until the round drops it.
+
+Each entry has `repo`, `pr`, `kind` (`follow-up`, `re-review`, `rerun`, `full review`, `requested
+review`, `retry` for the newest review's own head and kind, or `first review`), `head_sha`, `title` and
+`author` from the PR's newest review or the request that queued it, `url`, `reason`, `run_id`, the PR's
+newest review or null, `start`, `ahead`, `starts_at`, `words`, and `can_start`, which say how it starts
+as a review's `next_review` does ([Queued reviews a sync you run starts](#queued-reviews-a-sync-you-run-starts)).
+`words` follow the PR in its row, such as `follow-up · starts when a review finishes (2 ahead)`,
+`re-review · starts at 10:00`, or `re-review · Whooper is paused`. For example, while a round reviews
+3 PRs at once and has 5 follow-ups selected, the follow-ups are listed first, with `ahead` 0 to 4.
+
+[Whooper's page](#whoopers-page) shows each in Reviewing, under the reviews that run, as its own row
+that opens the PR on GitHub, with Start now while `can_start`; a PR that already has a row in Reviewing,
+such as a queued rerun or a review that waits, keeps that row alone, ordered by its place in the queue.
+Reviewing's header counts the rows apart, `Reviewing · 3 · 5 queued`. Once a queued review starts, it
+leaves `queued` and its review's running row takes its place.
+
 ```sh
 bin/whooper show <run-id>   # one review in full, for its review screen
 bin/whooper show <run-id> --asks   # only its asks, as the page reads them while an answer streams in
@@ -1076,10 +1104,12 @@ whooper resume starts it`; it fails, saying why, when the list holds nothing for
 the item back.
 
 Each newest review in whooper-status has `next_review`, the re-review or follow-up the recheck list
-holds for its PR at a newer head or of another kind until it starts, or null: `kind` (`re-review` or
+holds for its PR at a newer head or of another kind until it starts, taken from the PR's entry in
+`queued` ([Reviews that start soon](#reviews-that-start-soon)), so both say the same, or null: `kind` (`re-review` or
 `follow-up`), `head_sha`, `start`, `ahead`, `starts_at`, `words`, and `can_start`. `start` is how it
 starts: as a queued rerun's (`starting`, `waits` behind `ahead` others, `paused`, `stopped`) once you
-asked it to start now or the running round reviews the PR; else `held` while the PR had 3 reviews
+asked it to start now, the running round's queue holds it, or the running round has yet to select
+its work; else `held` while the PR had 3 reviews
 today, `paused`, `stopped` while whooper-run isn't running, or `scheduled` at `starts_at`, the next
 round. Its row's line ends with `words`, such as `re-review queued · starts at 10:00` or `re-review
 queued · 3 reviews of this PR today, so it starts tomorrow`, and while `can_start` its row offers

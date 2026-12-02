@@ -12,7 +12,7 @@ import {
   type MenuItem,
 } from "@prompting-time/ui";
 import manifest from "../../prompting-time-plugin.json";
-import type { Dot, ListedReview, ListStack, QueuedRequest, StatusItem, StatusReview } from "./protocol";
+import type { Dot, ListedReview, ListStack, QueuedRequest, QueuedReview, StatusItem, StatusReview } from "./protocol";
 import type { Outcome, PageStore, Span } from "./store";
 import { createFeedback, FeedbackLine, LineView } from "./feedback";
 import { RequestReview } from "./RequestReview";
@@ -137,8 +137,10 @@ interface Row {
   /** Whether its review still runs, which keeps Remove and Rerun from it. */
   running: boolean;
   /** The PR on GitHub, which the row opens instead of a route: a review whooper request queued that
-   * has no review of its own yet. */
+   * has no review of its own yet, or a queued review. */
   url?: string;
+  /** The run its actions name, when that is not its id: a queued review's PR's newest review. */
+  runId?: string;
 }
 
 /** The reviews of one status, as a list shows them under one header: its dot, name, and rows. */
@@ -148,6 +150,17 @@ interface Section {
   dot: Dot;
   /** Every review of its status, which its header counts and acts on. */
   rows: Row[];
+  /** How many of its rows wait to start, which Reviewing's header counts apart, "Reviewing · 3 · 5 queued". */
+  queued?: number;
+}
+
+/** A section's header after its name: how many rows it holds, or for Reviewing, how many run and how
+ * many wait to start, "3 · 5 queued", "5 queued", or "3". */
+function countOf(section: Section): string {
+  const queued = section.queued ?? 0;
+  const running = section.rows.length - queued;
+  if (queued === 0) return `${running}`;
+  return running === 0 ? `${queued} queued` : `${running} · ${queued} queued`;
 }
 
 /** The reviews of one stack of PRs that one section holds, which it shows as one group: id, the
@@ -495,7 +508,7 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters; stac
   const older = derive(() => found(current().filter((review) => !inSpan(store, review))));
   // The reviews whooper request queued for PRs with no review yet, in Reviewing: "Review starting… ·
   // 2 of 4 in stack", each opening its PR on GitHub; two or more of one stack show as its group.
-  const requestRow = (request: QueuedRequest): { at: number; row: Row } => {
+  const requestRow = (request: QueuedRequest): { at: number; pr: string; row: Row } => {
     const title = request.title ?? `${request.repo}#${request.pr}`;
     const detail = [
       `${request.repo.split("/").pop()}#${request.pr}`,
@@ -510,6 +523,7 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters; stac
       .join(" · ");
     return {
       at: request.queued_at ? Date.parse(request.queued_at) : 0,
+      pr: `${request.repo}#${request.pr}`,
       row: {
         id: `request:${request.repo}#${request.pr}`,
         stack: request.stack,
@@ -525,22 +539,58 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters; stac
       },
     };
   };
+  // The reviews that start soon, in Reviewing under the reviews that run, in the order they start:
+  // "follow-up · starts when a review finishes (2 ahead)", each opening its PR on GitHub, with Start
+  // now while it can start. A PR whose own review or request already shows in Reviewing, as a queued
+  // rerun or a review that waits, keeps that row alone.
+  const queuedRow = (queued: QueuedReview): { at: number; pr: string; row: Row } => {
+    const name = `${queued.repo}#${queued.pr}`;
+    const title = queued.title ?? name;
+    const detail = [`${queued.repo.split("/").pop()}#${queued.pr}`, queued.author ? `@${queued.author}` : null, queued.words].filter(Boolean).join(" · ");
+    return {
+      at: 0,
+      pr: name,
+      row: {
+        id: `queued:${name}`,
+        route: "",
+        url: queued.url,
+        runId: queued.run_id ?? undefined,
+        title,
+        detail,
+        size: null,
+        day: null,
+        text: `${title} ${detail} ${name}`,
+        menu: queued.can_start && queued.run_id ? ["start"] : [],
+        running: false,
+      },
+    };
+  };
   const sections = derive(() => {
     const listed = [...recent(), ...(f.older() ? older() : [])];
     const requests = (store.state.listed?.requests ?? []).map(requestRow).filter(({ row }) => matches(f.query(), row.text));
-    return GROUPS.map(
-      (group): Section => ({
-        id: group.id,
-        title: group.title,
-        dot: GROUP_DOTS[group.id] ?? "idle",
-        rows: [
-          ...listed.filter((review) => review.item.group === group.id).map((review) => ({ at: Date.parse(review.item.updated_at), row: rowOf(review) })),
-          ...(group.id === "reviewing" ? requests : []),
-        ]
-          .sort((a, b) => b.at - a.at)
-          .map(({ row }) => row),
-      }),
-    );
+    const queue = store.state.listed?.queued ?? [];
+    const place = new Map(queue.map((q, i) => [`${q.repo}#${q.pr}`, i]));
+    return GROUPS.map((group): Section => {
+      const own = [
+        ...listed
+          .filter((review) => review.item.group === group.id)
+          .map((review) => ({ at: Date.parse(review.item.updated_at), pr: `${review.repo}#${review.pr}`, row: rowOf(review) })),
+        ...(group.id === "reviewing" ? requests : []),
+      ];
+      if (group.id !== "reviewing") {
+        return { id: group.id, title: group.title, dot: GROUP_DOTS[group.id] ?? "idle", rows: own.sort((a, b) => b.at - a.at).map(({ row }) => row) };
+      }
+      const shown = new Set(own.map(({ pr }) => pr));
+      const queued = queue
+        .filter((q) => !shown.has(`${q.repo}#${q.pr}`))
+        .map(queuedRow)
+        .filter(({ row }) => matches(f.query(), row.text));
+      // The reviews that run, newest first, then those that wait, in the order they start; a row
+      // the queue leaves out, such as a request a round has yet to take, after those, newest first.
+      const rank = ({ pr, row }: { pr: string; row: Row }) => (row.running ? -1 : (place.get(pr) ?? queue.length));
+      const rows = [...own, ...queued].sort((a, b) => rank(a) - rank(b) || b.at - a.at).map(({ row }) => row);
+      return { id: group.id, title: group.title, dot: GROUP_DOTS[group.id] ?? "idle", rows, queued: rows.filter((row) => !row.running).length };
+    });
   });
   const words = () => {
     const waiting = waitingCount(store);
@@ -1050,7 +1100,8 @@ function RowList(props: {
       // A section's action on more reviews than one call takes says how far it got, such as "32 of 82 done".
       const progress = (done: number, total: number) => feedback.progress(`${words} ${done} of ${total} done`);
       try {
-        outcomes = rows.length > 0 ? await store.actOn(command as Exclude<typeof command, "rewrite-places">, rows.map((r) => r.id), flags, progress) : [];
+        outcomes =
+          rows.length > 0 ? await store.actOn(command as Exclude<typeof command, "rewrite-places">, rows.map((r) => r.runId ?? r.id), flags, progress) : [];
       } finally {
         // Once the call returns, or throws, no row says it runs: each says what Whooper now lists,
         // such as "Rerun starting…".
@@ -1353,7 +1404,7 @@ function RowList(props: {
                       {view.folded(section().id) ? <ChevronRightIcon /> : <ChevronDownIcon />}
                       <StatusDot status={section().dot} />
                       <span>
-                        {section().title} · {section().rows.length}
+                        {section().title} · {countOf(section())}
                       </span>
                     </button>
                   </h2>

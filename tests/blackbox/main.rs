@@ -23,6 +23,7 @@ mod lines;
 mod locks;
 mod not_reviewed;
 mod parallel;
+mod queued;
 mod rebases;
 mod request;
 mod rereviews;

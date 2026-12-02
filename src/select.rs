@@ -75,6 +75,9 @@ pub struct Selection {
 ///
 /// The work comes in the order a round starts it (queue_class): what the user asked for first, then
 /// GitHub review requests, then the rest of the recheck list, then Slack asks.
+///
+/// With write false it changes nothing, for whooper status: a running record whose review is gone
+/// counts as failed once more without being rewritten.
 pub fn select_work(
     state: &Path,
     items: &[Object],
@@ -82,6 +85,7 @@ pub fn select_work(
     repos: &Object,
     closed: &std::collections::HashMap<String, String>,
     now: &Zoned,
+    write: bool,
 ) -> Result<Selection> {
     let key = |i: &Object| (i.get("repo").cloned(), i.get("pr").cloned());
     let listed: Vec<_> = items.iter().map(key).collect();
@@ -128,8 +132,14 @@ pub fn select_work(
             )
             .is_none()
         {
-            write_record(state, item, "failed")?;
-            record = read_object(&path);
+            if write {
+                write_record(state, item, "failed")?;
+                record = read_object(&path);
+            } else if let Some(r) = record.as_mut() {
+                let failures = r.get("failures").and_then(Value::as_i64).unwrap_or(0);
+                r.insert("status".into(), "failed".into());
+                r.insert("failures".into(), (failures + 1).into());
+            }
         }
         let status = record.as_ref().and_then(|r| str_of(r, "status"));
         let failures = record
@@ -170,9 +180,7 @@ pub fn select_work(
         } else if from_list {
             let started = reviews_today(state, item, now);
             if started >= MAX_RECHECKS_PER_DAY {
-                reason = Some(format!(
-                    "{MAX_RECHECKS_PER_DAY} reviews of other heads already today"
-                ));
+                reason = Some(daily_limit_reason());
             }
         }
         match reason {
@@ -185,6 +193,12 @@ pub fn select_work(
         drops,
         finished,
     })
+}
+
+/// Why select_work holds a recheck-list item until tomorrow: its PR had MAX_RECHECKS_PER_DAY reviews
+/// of other heads today.
+pub fn daily_limit_reason() -> String {
+    format!("{MAX_RECHECKS_PER_DAY} reviews of other heads already today")
 }
 
 /// Whether the user asked for item's review: its source is a whooper request, or its record, whose
@@ -336,7 +350,7 @@ fn select_from(
         .filter_map(|p| read_object(p))
         .filter(|item| keep(item))
         .collect();
-    let mut selection = select_work(state, items, &rechecks, repos, &closed, &fsx::now())?;
+    let mut selection = select_work(state, items, &rechecks, repos, &closed, &fsx::now(), true)?;
     carry_rebased(state, &rechecks, &mut selection)?;
     for (item, reason) in &selection.drops {
         eprintln!(
@@ -351,6 +365,28 @@ fn select_from(
         let _ = fs::remove_file(crate::work::start_path(state, item));
     }
     Ok(selection)
+}
+
+/// What a round would select of the recheck list now, with no poll, for whooper status: select_work's
+/// work and drops, read without the sync lock or the list folder's lock, which a round or a sync may
+/// hold for seconds, and writing nothing. It leaves out carry_rebased, which runs git: an item whose
+/// head only rebased the PR shows until the round drops it. None when a read fails.
+pub fn preview_listed(state: &Path, repos: &Object) -> Option<Selection> {
+    let rechecks: Vec<Object> = fsx::entries(&state.join("rechecks"))
+        .iter()
+        .filter(|p| p.extension().is_some_and(|e| e == "json"))
+        .filter_map(|p| read_object(p))
+        .collect();
+    select_work(
+        state,
+        &[],
+        &rechecks,
+        repos,
+        &closed_prs(state),
+        &fsx::now(),
+        false,
+    )
+    .ok()
 }
 
 /// whooper select: the work items to start, one JSON object per line, from the newest poll output and
@@ -522,7 +558,7 @@ mod tests {
             closed: &HashMap<String, String>,
             now: &Zoned,
         ) -> Selection {
-            select_work(self.path(), items, rechecks, &repos(), closed, now).unwrap()
+            select_work(self.path(), items, rechecks, &repos(), closed, now, true).unwrap()
         }
 
         fn selected(&self, item: &Object) -> bool {

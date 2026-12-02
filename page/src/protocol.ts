@@ -115,6 +115,8 @@ export interface WhooperStatus {
   paused: boolean;
   next_round: string | null;
   round: { running: boolean; started_at: string | null; reviewing: string[] };
+  /** The reviews that start soon, in the order they start. An older Whooper leaves it out. */
+  queued?: QueuedReview[];
   last_round: {
     started_at: string;
     ended_at: string;
@@ -264,6 +266,9 @@ export interface ReviewList {
   /** The reviews whooper request queued for PRs with no review in the lists yet, until each starts.
    * An older Whooper leaves it out. */
   requests?: QueuedRequest[];
+  /** The reviews that start soon, in the order they start, as whooper-status gives them. An older
+   * Whooper leaves it out. */
+  queued?: QueuedReview[];
   /** Each list's stacks by id, with every PR of each: those the list shows, and from the stacks the
    * reviews saved (stack.json), those it leaves out, as the other list's and those Whooper never
    * reviewed. An older Whooper leaves it out. */
@@ -352,6 +357,31 @@ export interface RequestResult {
   queued?: number;
   /** With --queue, how many of the queued reviews started at once. An older Whooper leaves it out. */
   started?: number;
+}
+
+/** A review that starts soon: one the running round's queue holds, in its order, then one the recheck
+ * list holds for a later round, such as a follow-up or re-review a sync queued, a failed review's
+ * retry, or a rerun the user asked for, whatever the PR's newest review shows, a removed one too. */
+export interface QueuedReview {
+  repo: string;
+  pr: number;
+  kind: "follow-up" | "re-review" | "rerun" | "full review" | "requested review" | "retry" | "first review";
+  head_sha: string;
+  /** The PR's title and author as its newest review, or the request that queued it, saved them, or null. */
+  title: string | null;
+  author: string | null;
+  url: string;
+  reason: string | null;
+  /** The PR's newest review, which Start now (start-now) names, or null for a PR Whooper never reviewed. */
+  run_id: string | null;
+  /** How it starts, as NextReview's start; ahead counts the reviews before it in the running round's queue. */
+  start: UserStart | "held" | "scheduled";
+  ahead: number;
+  starts_at: string | null;
+  /** Its row's line after the PR, such as "follow-up · starts when a review finishes (2 ahead)". */
+  words: string;
+  /** Whether Start now can start it now. */
+  can_start: boolean;
 }
 
 /** A re-review or follow-up the recheck list holds for a review's PR (StatusReview's next_review). */

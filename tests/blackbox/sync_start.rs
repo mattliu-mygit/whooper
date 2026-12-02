@@ -20,7 +20,7 @@ const MARK: &str = "start-now/sample-org-plain-repo-12.json";
 /// read of GitHub that finds the PR open at the reviewed head, so that sync queues nothing itself.
 /// Reviews take 0.2 seconds, and each adds its run ID to <root>/agents/order. Returns the run ID and
 /// the PR's head.
-fn queued_rereview(w: &Whooper) -> (String, String) {
+pub(crate) fn queued_rereview(w: &Whooper) -> (String, String) {
     let agents = w.root().join("agents");
     let head = fake_prs(w, &[12], 2, &counted(&agents, 0.2));
     // No poll lists PR 12, so only the recheck list brings it in.
@@ -39,7 +39,7 @@ fn queued_rereview(w: &Whooper) -> (String, String) {
 
 /// Starts whooper run outside the [schedule] hours with its own syncs off, and waits until it waits
 /// for the next round; returns it and its log.
-fn waiting_run(w: &Whooper) -> (Started, std::path::PathBuf) {
+pub(crate) fn waiting_run(w: &Whooper) -> (Started, std::path::PathBuf) {
     outside_hours(w);
     w.set_config(
         "[schedule]\n",
