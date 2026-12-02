@@ -184,7 +184,8 @@ pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
                 .arg(folder.join("prompt.md"))
                 .arg("--config")
                 .arg(&config_file)
-                .args(["--model", &model("review_model")?]);
+                // With --resume, --model switches the resumed session to this model.
+                .args(["--model", &s.whooper.ask_model("devin")?]);
             mode(
                 &mut command,
                 "dangerous",

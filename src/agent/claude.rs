@@ -117,7 +117,9 @@ pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
                 .env("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1")
                 .arg("-p")
                 .arg(fs::read_to_string(prompt)?)
-                .args(["--model", &model("review_model")?])
+                // A resumed session runs on the model given here, so a follow-up also moves a session
+                // that started on another model to ask_model.
+                .args(["--model", &whooper.ask_model("claude")?])
                 .args(["--permission-mode", "bypassPermissions", "--add-dir"])
                 .arg(run)
                 .arg(&folder)

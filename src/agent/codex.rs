@@ -28,9 +28,10 @@
 //!   gh's read commands.
 //! - An ask runs with every approval and the sandbox off, with the user's config as it is.
 //!
-//! A job runs on [agents.codex]'s model when it names one: poll_model for a poll, else review_model,
-//! which every other job runs on. Without one, a job runs on the model the user's config gives Codex,
-//! or on Codex's own default for a job that loads none of that config.
+//! A job runs on [agents.codex]'s model when it names one: poll_model for a poll, ask_model for an
+//! ask, first or resumed, and review_model for every other job and for a poll or ask whose key is
+//! left out. Without one, a job runs on the model the user's config gives Codex, or on Codex's own
+//! default for a job that loads none of that config.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -51,7 +52,7 @@ const NO_USER_CONFIG: [&str; 2] = ["--ignore-user-config", "--ignore-rules"];
 const NETWORK: [&str; 2] = ["-c", "sandbox_workspace_write.network_access=true"];
 
 /// codex exec, or codex exec resume for an ask that resumes its session, with the model of
-/// [agents.codex] key when it names one.
+/// [agents.codex] key, else of its review_model, when either names one.
 fn codex(s: &Start, key: &str, resume: Option<&str>) -> Command {
     let mut command = Command::new("codex");
     command.arg("exec");
@@ -264,7 +265,7 @@ pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
             s.path = Some(tools_path(&folder, s.env, &ASK_TOOLS)?);
             let trees = crate::ask_trees::dir();
             fs::create_dir_all(&trees)?;
-            command = codex(s, "review_model", resume);
+            command = codex(s, "ask_model", resume);
             command
                 .current_dir(workspace.map_or(folder.clone(), |w| w.join("head")))
                 .args([

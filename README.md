@@ -62,6 +62,12 @@ Prompting Time it is the **AI** setting. Each needs its command installed and si
 - Codex CLI: `codex`, signed in with `codex login`. It needs no model setting: it uses the model in
   `~/.codex/config.toml`, unless `[agents.codex] review_model` names one.
 
+Asks run on the AI's `review_model` unless its `ask_model` names another, such as a faster one:
+`ask_model = "claude-opus-5-5-high-fast"` under `[agents.devin]` answers Ask on Devin's fast Opus
+while reviews stay on `review_model`. A follow-up passes the model too, so a conversation that
+started on another model moves to `ask_model`. Request lookups and rewriting places stay on
+`review_model`. In Prompting Time it is **Model for Ask** under each AI's models.
+
 To run one job on another AI, name it in `[jobs]`: `review`, `ask` (answers your questions about a
 review), `poll` (reads the Slack ask channel), or `rewrite_places`. The settings form shows these
 under **Advanced**, each "Same as above" until you pick one. A config from before `ai` keeps
@@ -892,7 +898,7 @@ until the next day.
 and prints them as JSON. It reads GitHub with your gh login and posts nothing. Text can hold PR URLs,
 such as `https://github.com/example-org/widgets/pull/123`, `owner/repo#123`, and `#123`, which means the PR of
 the first repo the config's `[repos]` names. Text with none of those, such as `the ledger rows stack by
-jamie`, goes to the reviews' AI (with its `review_model`, as Ask runs it), in a run
+jamie`, goes to the reviews' AI (with its `review_model`), in a run
 that may use only `gh pr list`, `gh pr view`, and `gh search prs`, which read GitHub with your login,
 and that answers with `owner/repo#number` lines, or `none:` and why, which fails the command with
 those words. That run's prompt, answer, and transcript stay in `<state>/requests/<time>/`, and it

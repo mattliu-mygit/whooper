@@ -849,6 +849,15 @@ impl Whooper {
         })
     }
 
+    /// The model an agent's asks run on, first asks and follow-ups alike: [agents.<agent>] ask_model,
+    /// else its review_model, which a config without ask_model asks on as before.
+    pub fn ask_model(&self, agent: &str) -> Result<String> {
+        match self.agent_setting(agent, "ask_model") {
+            Some(model) => Ok(model),
+            None => self.agent_required(agent, "review_model"),
+        }
+    }
+
     /// An agent's setting the agent's launcher needs.
     pub fn agent_required(&self, agent: &str, key: &str) -> Result<String> {
         match self.agent_setting(agent, key) {
@@ -1252,5 +1261,36 @@ mod tests {
             );
         }
         assert!(with(json!({"go_cache": "~/go-build"})).is_ok());
+    }
+
+    #[test]
+    fn an_agents_asks_run_on_its_ask_model_else_its_review_model() {
+        let whooper = Whooper {
+            values: values(json!({"agents": {
+                "claude": {"review_model": "claude-review", "ask_model": "claude-ask"},
+                "devin": {"review_model": "devin-review"},
+                "codex": {"poll_model": "codex-poll"},
+            }})),
+            dir: PathBuf::new(),
+            limits: Limits {
+                poll: 10,
+                review: 45,
+                ask: 10.0,
+                parallel: 3,
+                busy_load_per_cpu: 1.5,
+                go_cache_gb: 20.0,
+            },
+            state: PathBuf::new(),
+            login: String::new(),
+            orgs: Vec::new(),
+        };
+        assert_eq!(whooper.ask_model("claude").unwrap(), "claude-ask");
+        assert_eq!(whooper.ask_model("devin").unwrap(), "devin-review");
+        // With neither, the error names review_model, which every config must give Claude and Devin.
+        let error = whooper.ask_model("codex").unwrap_err().message;
+        assert!(
+            error.contains("[agents.codex] has no review_model"),
+            "{error}"
+        );
     }
 }

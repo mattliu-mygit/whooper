@@ -433,6 +433,65 @@ fn a_review_has_no_spending_limit_unless_the_config_sets_one() {
 }
 
 #[test]
+fn a_review_runs_on_review_model_even_when_ask_model_names_another() {
+    for agent in ["claude", "devin"] {
+        let w = Whooper::new();
+        w.set_config(
+            &format!("[agents.{agent}]\n"),
+            &format!("[agents.{agent}]\nask_model = \"ask-model\"\n"),
+        );
+        w.set_config("review = \"claude\"", &format!("review = \"{agent}\""));
+        let (item, _) = w.pull_request(
+            &[("app.go", "package app\n")],
+            &[("app.go", "package app\n\nvar X = 1\n")],
+        );
+        let record = format!(
+            "printf '%s\\n' \"$@\" > '{}'",
+            w.root().join("args").display()
+        );
+        if agent == "claude" {
+            w.fake_claude(&record);
+        } else {
+            let findings = json!({"status": "reviewed", "skip_reason": "", "findings": [],
+                "approval": {"verdict": "approve_once_ci_passes", "reason": "Read the diff."}});
+            fs::write(w.fakes.join("findings.json"), findings.to_string()).unwrap();
+            w.fake(
+                "devin",
+                &format!(
+                    r#"f="${{0%/*}}"
+if [ "$1" = rm ]; then exit 0; fi
+{record}
+while [ $# -gt 1 ]; do case "$1" in --export) export="$2" ;; esac; shift; done
+cp "$f/findings.json" "$WHOOPER_RUN/findings.json"
+echo '{{"session_id": "s", "steps": []}}' > "$export""#
+                ),
+            );
+        }
+        let out = w.run(&["review", item.to_str().unwrap()]);
+        assert!(
+            out.status.success(),
+            "{agent}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let args: Vec<String> = fs::read_to_string(w.root().join("args"))
+            .unwrap()
+            .lines()
+            .map(String::from)
+            .collect();
+        let want = if agent == "claude" {
+            "review-model"
+        } else {
+            "devin-review-model"
+        };
+        assert_eq!(
+            args[args.iter().position(|a| a == "--model").unwrap() + 1],
+            want,
+            "{agent}"
+        );
+    }
+}
+
+#[test]
 fn the_devin_ask_run_runs_in_dangerous_mode_with_the_users_config_as_it_is() {
     let a = Ask::new();
     let mut ran = read_json(&a.run.join("run.json"));
@@ -1884,6 +1943,11 @@ wait"#,
     );
 }
 
+/// The model a run's arguments name after flag, --model or -m.
+fn model(args: &[String], flag: &str) -> String {
+    args[args.iter().position(|a| a == flag).unwrap() + 1].clone()
+}
+
 /// The session a run's arguments resume, if any.
 fn resumed(args: &[String]) -> Option<String> {
     args.iter()
@@ -1926,6 +1990,10 @@ fi"#,
 fn a_conversations_asks_run_in_one_session_that_follow_ups_and_retries_resume() {
     let a = Ask::new();
     let folder = a.on_a_clone().join("ask-0");
+    a.w.set_config(
+        "review_model = \"review-model\"\n",
+        "review_model = \"review-model\"\nask_model = \"ask-model\"\n",
+    );
     session_claude(&a);
     let session = || read_json(&folder.join("ask.json"))["session"].clone();
     let call = |n: usize| a.recorded(&format!("args.{n}"));
@@ -1934,6 +2002,7 @@ fn a_conversations_asks_run_in_one_session_that_follow_ups_and_retries_resume() 
     // The first ask starts a session with the whole prompt, and the conversation's folder keeps its ID.
     assert_eq!(text(&a.ask(&[RUN_ID, QUESTION])).0, Some(0));
     assert_eq!(resumed(&call(1)), None);
+    assert_eq!(model(&call(1), "--model"), "ask-model");
     assert!(a.prompt(1).contains("\n## Your workspace\n"));
     assert_eq!(
         (session()["agent"].clone(), session()["id"].clone()),
@@ -1946,6 +2015,8 @@ fn a_conversations_asks_run_in_one_session_that_follow_ups_and_retries_resume() 
     let out = a.ask(&[RUN_ID, "And then?", "--thread", "1", "--finding", "2"]);
     assert_eq!(text(&out).0, Some(0), "{}", text(&out).2);
     assert_eq!(resumed(&call(2)), Some("s-1".into()));
+    // The follow-up names ask_model too, which moves a session that started on another model to it.
+    assert_eq!(model(&call(2), "--model"), "ask-model");
     let prompt = a.prompt(2);
     assert!(prompt.starts_with("## A follow-up\n"), "{prompt}");
     assert!(
@@ -2058,9 +2129,14 @@ cp "$fakes/answer" "${prompt%/*}/answer.md"
 echo "{\"session_id\": \"${session:-devin-$n}\", \"steps\": []}" > "$export""#,
     );
     let removed = || fs::read_to_string(a.w.fakes.join("removed")).unwrap_or_default();
+    a.w.set_config(
+        "review_model = \"devin-review-model\"\n",
+        "review_model = \"devin-review-model\"\nask_model = \"devin-ask-model\"\n",
+    );
 
     assert_eq!(text(&a.ask(&[RUN_ID, QUESTION])).0, Some(0));
     assert_eq!(resumed(&a.recorded("args.1")), None);
+    assert_eq!(model(&a.recorded("args.1"), "--model"), "devin-ask-model");
     assert_eq!(
         read_json(&folder.join("ask.json"))["session"]["id"],
         "devin-1"
@@ -2077,6 +2153,7 @@ echo "{\"session_id\": \"${session:-devin-$n}\", \"steps\": []}" > "$export""#,
         )
     );
     assert_eq!(resumed(&a.recorded("args.2")), Some("devin-1".into()));
+    assert_eq!(model(&a.recorded("args.2"), "--model"), "devin-ask-model");
     assert!(a.prompt(2).starts_with("## A follow-up\n"));
     assert_eq!(removed(), "");
 
@@ -2248,6 +2325,10 @@ fn the_codex_ask_run_runs_with_full_access_and_its_conversation_resumes_one_sess
     let a = Ask::new();
     let folder = a.on_a_clone().join("ask-0");
     a.w.set_config("[jobs]\n", "[jobs]\nask = \"codex\"\n");
+    a.w.set_config(
+        "[review]\n",
+        "[agents.codex]\nreview_model = \"codex-review-model\"\nask_model = \"codex-ask-model\"\n\n[review]\n",
+    );
     session_codex(&a);
     let deleted = || fs::read_to_string(a.w.fakes.join("deleted")).unwrap_or_default();
 
@@ -2262,6 +2343,7 @@ fn the_codex_ask_run_runs_with_full_access_and_its_conversation_resumes_one_sess
     );
     let args = a.recorded("args.1");
     assert_eq!(&args[..2], ["exec", "--json"]);
+    assert_eq!(model(&args, "-m"), "codex-ask-model");
     assert!(args.contains(&"--dangerously-bypass-approvals-and-sandbox".to_string()));
     assert!(!args.contains(&"--sandbox".to_string()));
     assert!(!args.contains(&"--ephemeral".to_string()));
@@ -2290,6 +2372,7 @@ fn the_codex_ask_run_runs_with_full_access_and_its_conversation_resumes_one_sess
     );
     let args = a.recorded("args.2");
     assert_eq!(&args[..3], ["exec", "resume", "--json"]);
+    assert_eq!(model(&args, "-m"), "codex-ask-model");
     assert_eq!(codex_resumed(&args), Some("codex-1".into()));
     assert!(!args.contains(&"--add-dir".to_string()));
     assert!(a.prompt(2).starts_with("## A follow-up\n"));
