@@ -930,6 +930,11 @@ fn a_killed_ask_shows_as_interrupted_and_retry_asks_it_again_in_place() {
         "{}",
         text(&out).2
     );
+    // The kill leaves the agent running, in a session of its own, for stop_claude to stop by the
+    // claude.pid it writes once it runs, which can come after the record.
+    wait_for("the agent to start", || {
+        a.w.fakes.join("claude.pid").exists()
+    });
     child.kill().unwrap();
     child.wait().unwrap();
     a.stop_claude();

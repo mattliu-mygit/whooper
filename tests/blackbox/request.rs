@@ -583,7 +583,7 @@ fn queue_asks_whooper_run_to_start_the_reviews_now_outside_the_hours_too() {
     crate::run_now::outside_hours(&w);
     w.fake_claude("echo '# log' > \"$WHOOPER_RUN/log.md\";");
     let log = w.root().join("log");
-    let _run = crate::parallel::start(&w, &["run"], &log);
+    let _run = w.start(&["run"], &log);
     wait_for("whooper run to wait for the next round", || {
         fs::read_to_string(&log)
             .unwrap()

@@ -4,7 +4,6 @@
 //! seconds in sleep, and for call n those in sleep-<n>, or by the function a test gives it.
 
 use std::fs;
-use std::os::unix::process::CommandExt;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
@@ -512,12 +511,11 @@ fn whooper_run_syncs_every_interval_outside_the_schedule_hours_and_not_at_0() {
     for n in 1..=3 {
         s.reply(n, &[open()], 4900);
     }
-    let mut run =
+    let mut run = Started::spawn(
         s.w.command(&["run"])
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
+            .stderr(Stdio::null()),
+    );
     // The first sync comes at once, with no round.
     wait_for("the first sync", || s.calls().len() == 1);
     wait_for("its last.json", || {
@@ -561,13 +559,11 @@ fn whooper_restart_during_a_slow_sync_stops_the_sync_restarts_at_once_and_the_ne
     // GitHub takes 25 seconds to answer the first read.
     fs::write(s.w.fakes.join("sleep-1"), "25").unwrap();
     let log = s.w.root().join("log");
-    let mut run =
+    let mut run = Started::spawn(
         s.w.command(&["run"])
-            .process_group(0)
             .stdout(fs::File::create(&log).unwrap())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
+            .stderr(Stdio::null()),
+    );
     wait_for("the sync's read", || s.calls().len() == 1);
     let asked = Instant::now();
     let restart = s.w.run(&["restart"]);
@@ -606,13 +602,11 @@ fn whooper_run_logs_why_its_sync_failed_once() {
     s.w.set_config("[repos.", "[sync]\ninterval_minutes = 1\n\n[repos.");
     s.raw(1, "", "gh: Bad credentials (HTTP 401)\n", 1);
     let log = s.w.root().join("log");
-    let mut run =
+    let mut run = Started::spawn(
         s.w.command(&["run"])
-            .process_group(0)
             .stdout(fs::File::create(&log).unwrap())
-            .stderr(fs::File::create(s.w.root().join("err")).unwrap())
-            .spawn()
-            .unwrap();
+            .stderr(fs::File::create(s.w.root().join("err")).unwrap()),
+    );
     wait_for("the failed sync's line", || {
         fs::read_to_string(&log).unwrap().contains("sync failed")
     });

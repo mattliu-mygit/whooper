@@ -5,53 +5,11 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use crate::common::*;
 use serde_json::{Value, json};
-
-/// A round or run started in a process group of its own, which a TERM and then a SIGKILL to the group
-/// stop when the test ends, even after a failed assertion.
-pub(crate) struct Started(pub(crate) Child);
-
-impl Drop for Started {
-    fn drop(&mut self) {
-        if self.0.try_wait().unwrap().is_none() {
-            unsafe { libc::killpg(self.0.id() as i32, libc::SIGTERM) };
-            ends(&mut self.0, 8);
-        }
-        unsafe { libc::killpg(self.0.id() as i32, libc::SIGKILL) };
-        let _ = self.0.wait();
-    }
-}
-
-pub(crate) fn start(w: &Whooper, args: &[&str], log: &Path) -> Started {
-    use std::os::unix::process::CommandExt;
-    let out = fs::File::create(log).unwrap();
-    Started(
-        w.command(args)
-            .process_group(0)
-            .stdout(out.try_clone().unwrap())
-            .stderr(out)
-            .spawn()
-            .unwrap(),
-    )
-}
-
-/// Waits up to seconds for child to end and returns its exit code, or None.
-pub(crate) fn ends(child: &mut Child, seconds: u64) -> Option<i32> {
-    let deadline = Instant::now() + Duration::from_secs(seconds);
-    loop {
-        if let Some(status) = child.try_wait().unwrap() {
-            return status.code();
-        }
-        if Instant::now() > deadline {
-            return None;
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-}
 
 /// Makes PRs prs of sample-org/plain-repo, all at the head of the PR pull_request makes, and has gh
 /// list them as review requests in that order, slackdump an ask channel with no posts, and claude
@@ -170,7 +128,7 @@ fn a_round_runs_parallel_reviews_at_once_in_the_order_it_chose_them_and_no_more(
     let prs = [12, 13, 14, 15];
     let head = fake_prs(&w, &prs, 2, &counted(&agents, 4.0));
     let log = w.root().join("log");
-    let mut round = start(&w, &["round"], &log);
+    let mut round = w.start(&["round"], &log);
     // While two run, the round lists both, and each has its row in Reviewing.
     let rows = |status: &Value| {
         status["items"]
@@ -192,7 +150,7 @@ fn a_round_runs_parallel_reviews_at_once_in_the_order_it_chose_them_and_no_more(
     });
     assert_eq!(two["agent"]["words"], "Reviewing 2 PRs", "{two}");
     assert_eq!(
-        ends(&mut round.0, 60),
+        ends(&mut round, 60),
         Some(0),
         "{}",
         fs::read_to_string(&log).unwrap()
@@ -256,7 +214,7 @@ fn a_stop_of_whooper_run_ends_every_review_its_round_runs_before_prompting_times
         ),
     );
     let log = w.root().join("log");
-    let mut run = start(&w, &["run"], &log);
+    let mut run = w.start(&["run"], &log);
     wait_for("three review runs to start", || {
         fs::read_dir(&pids).unwrap().count() == 3 || run.0.try_wait().unwrap().is_some()
     });
@@ -280,7 +238,7 @@ fn a_stop_of_whooper_run_ends_every_review_its_round_runs_before_prompting_times
     );
     let stopped = Instant::now();
     unsafe { libc::killpg(run.0.id() as i32, libc::SIGTERM) };
-    let exited = ends(&mut run.0, 5);
+    let exited = ends(&mut run, 5);
     let took = stopped.elapsed();
     let deadline = Instant::now() + Duration::from_secs(3);
     let left = loop {
@@ -324,13 +282,13 @@ fn a_stopped_round_reports_every_review_it_ran_as_interrupted() {
         ),
     );
     let log = w.root().join("log");
-    let mut round = start(&w, &["round"], &log);
+    let mut round = w.start(&["round"], &log);
     wait_for("three review runs to start", || {
         fs::read_dir(&pids).unwrap().count() == 3 || round.0.try_wait().unwrap().is_some()
     });
     unsafe { libc::killpg(round.0.id() as i32, libc::SIGTERM) };
     assert_eq!(
-        ends(&mut round.0, 10),
+        ends(&mut round, 10),
         Some(130),
         "{}",
         fs::read_to_string(&log).unwrap()
