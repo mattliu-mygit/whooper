@@ -244,7 +244,7 @@ function groupStacks(sections: Section[], whole: (id: string) => StackPr[] | nul
   });
 }
 
-export type RowAction = "skip" | "unskip" | "remove" | "restore" | "retry" | "anyway" | "rewrite";
+export type RowAction = "skip" | "unskip" | "remove" | "restore" | "retry" | "anyway" | "start" | "rewrite";
 
 /** What each row action calls, and how its notice words what it did: `what` is the review's quoted
  * title, or "3 reviews". Skip and Remove offer Undo, which is Undo skip and Restore. `counted` puts how
@@ -258,7 +258,7 @@ export const ACTIONS: Record<
     counted(count: string): string;
     verb: string;
     asks: string;
-    command: "skip" | "remove" | "retry" | "review-anyway" | "rewrite-places";
+    command: "skip" | "remove" | "retry" | "review-anyway" | "start-now" | "rewrite-places";
     flags: string[];
     done(what: string, outcomes: Outcome[]): string;
     /** What the list's line says the moment the action is pressed, for `what` of `count` reviews. */
@@ -339,6 +339,19 @@ export const ACTIONS: Record<
     done: (what, outcomes) => startedText(outcomes.map((outcome) => startOf(outcome.printed!)), "full review", what),
     pending: (what, count) => (count === 1 ? `Starting a full review of ${what}…` : `Starting ${plural(count, "full review")}…`),
     row: "starting full review…",
+  },
+  // Start now, for a review whose PR has a re-review or follow-up queued for the next scheduled round:
+  // whooper start asks whooper run to start it now, whatever the hours.
+  start: {
+    label: "Start now",
+    counted: (count) => `Start ${count} now`,
+    verb: "Start now",
+    asks: "Whooper starts the re-review or follow-up queued for each of their pull requests now, instead of in the next scheduled round.",
+    command: "start-now",
+    flags: [],
+    done: (what, outcomes) => startedText(outcomes.map((outcome) => startOf(outcome.printed!)), "queued review", what),
+    pending: (what, count) => (count === 1 ? `Starting the queued review of ${what}…` : `Starting ${plural(count, "queued review")}…`),
+    row: "starting…",
   },
   // Rewrite places, for a review whose places to look are from before each said what the code is
   // for, what could go wrong, and what to check. whooper rewrite-places runs as many at once as
@@ -452,6 +465,7 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters; stac
     if (actions.includes("remove")) menu.push("remove");
     if (actions.includes("retry")) menu.push("retry");
     if (actions.includes("review-anyway")) menu.push("anyway");
+    if (actions.includes("start-now")) menu.push("start");
     if (actions.includes("rewrite-places")) menu.push("rewrite");
     return {
       id: item.id,

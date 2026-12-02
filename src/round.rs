@@ -16,18 +16,20 @@
 //! Before each wait it writes the next round's Unix time to <state>/next-round. While <state>/paused
 //! exists it skips each round it comes to and adds it to the history as skipped; a pause does not
 //! survive a restart. Every [sync] interval_minutes it also syncs, during waits and rounds alike,
-//! whatever the hours and a pause, in a whooper sync process of its own, so a restart request stops
-//! the sync instead of waiting for it. Only one copy runs at a time, holding <state>/run.lock. A stop ends the round it
-//! runs, with the round's reviews, and waits for it to end. whooper restart asks it to restart in place
+//! whatever the hours and a pause, in a whooper sync --no-start process of its own, so a restart
+//! request stops the sync instead of waiting for it, and the reviews it queues wait for a round. Only
+//! one copy runs at a time, holding <state>/run.lock. A stop ends the round it runs, with the round's
+//! reviews, and waits for it to end. whooper restart asks it to restart in place
 //! with bin/whooper as it is now, as after an update: it replaces its program (exec) and keeps its
 //! process ID, so Prompting Time sees no stop, and the round it runs goes on with its reviews while the
 //! new program waits for it, as it waits for a round it starts, a stop included.
 //!
 //! Reviews the user asks for start now (start_now): whooper rerun and whooper request --queue write
-//! <state>/run-now, and whooper run, which looks every 200 ms, starts whooper round --user, a round of
-//! those reviews alone with no poll, whatever the hours, while no round runs and Whooper is not paused;
-//! a round that runs adds them to its queue instead, ahead of the reviews that wait, and starts each in
-//! its next free slot (add_user_work).
+//! <state>/run-now, as do a sync the user runs and whooper start for the recheck list's items, which
+//! keep its holds (start_listed), and whooper run, which looks every 200 ms, starts whooper round
+//! --user, a round of those reviews alone with no poll, whatever the hours, while no round runs and
+//! Whooper is not paused; a round that runs adds them to its queue instead, ahead of the reviews that
+//! wait, and starts each in its next free slot (add_user_work).
 //!
 //! Each round, before its sync, and whooper run, as it starts, remove what reviews that no longer run
 //! left: their checkouts, tmp/ and other scratch folders, refs, and the clones' stale worktree entries
@@ -200,8 +202,9 @@ fn trim_go_cache(whooper: &Whooper) {
     );
 }
 
-/// The file whooper rerun and whooper request --queue write in the state folder once they queued
-/// reviews, to ask whooper run to start them now (start_now).
+/// The file whooper rerun, whooper request --queue, a sync the user runs, and whooper start write in the
+/// state folder once they queued reviews or asked for listed ones, to ask whooper run to start them now
+/// (start_now).
 pub const RUN_NOW: &str = "run-now";
 
 /// Whether the user queued reviews that wait to start now: RUN_NOW is there and Whooper is not paused.
@@ -324,9 +327,9 @@ const START_WAIT: Duration = Duration::from_secs(3);
 /// Asks whooper run to start the reviews of items, which the user just queued, now, and says how each
 /// starts. It writes RUN_NOW, which whooper run takes within 200 ms to start a round of the user's
 /// reviews alone while no round runs, and which the round that runs takes to add them to its queue
-/// (add_user_work). It waits up to START_WAIT for each review to start, as its record leaving retry or
-/// round.json listing it as reviewing shows, or to wait in the round's queue. Whatever the [schedule]
-/// hours, but not while Whooper is paused.
+/// (add_user_work). It waits up to START_WAIT for each review to start, as its record leaving retry, a
+/// start-now ask ending (crate::select::start_waits), or round.json listing it as reviewing shows, or
+/// to wait in the round's queue. Whatever the [schedule] hours, but not while Whooper is paused.
 pub fn start_now(state: &Path, items: &[Object]) -> Vec<Start> {
     let _ = fsx::write_file(
         &state.join(RUN_NOW),
@@ -354,9 +357,7 @@ pub fn start_now(state: &Path, items: &[Object]) -> Vec<Start> {
             .iter()
             .map(|item| {
                 let pr = pr_of(item);
-                let status = read_object(&work::record_path(state, item))
-                    .and_then(|r| str_of(&r, "status").map(String::from));
-                if status.as_deref() != Some("retry") || listed("reviewing", &pr).is_some() {
+                if !crate::select::start_waits(state, item) || listed("reviewing", &pr).is_some() {
                     Start::Started
                 } else if let Some(ahead) = listed("queued", &pr) {
                     Start::Waits(ahead)
@@ -369,6 +370,47 @@ pub fn start_now(state: &Path, items: &[Object]) -> Vec<Start> {
             return starts;
         }
         std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// The recheck list's items a sync the user ran or whooper start asked to start now (start_listed):
+/// those select would start, each with how it starts, and those it holds back, with why.
+pub struct Asked {
+    pub work: Vec<Object>,
+    pub starts: Vec<Start>,
+    pub drops: Vec<(Object, String)>,
+}
+
+/// Starts now, whatever the [schedule] hours, the recheck list's items that keep and that a round would
+/// start (crate::select::select_listed): it asks for each to start (crate::work::ask_start), then asks
+/// whooper run to start them (start_now). The list's holds stay, unlike a rerun's: select drops a
+/// skipped or removed review's item, and holds a PR with MAX_RECHECKS_PER_DAY reviews today; a pause
+/// holds them until whooper resume.
+pub fn start_listed(whooper: &Whooper, keep: impl Fn(&Object) -> bool) -> Result<Asked> {
+    let state = &whooper.state;
+    let selection =
+        crate::select::select_listed(state, config::table(&whooper.values, "repos"), keep)?;
+    for item in &selection.work {
+        work::ask_start(state, item)?;
+    }
+    let starts = if selection.work.is_empty() {
+        vec![]
+    } else {
+        start_now(state, &selection.work)
+    };
+    Ok(Asked {
+        work: selection.work,
+        starts,
+        drops: selection.drops,
+    })
+}
+
+/// What a listed item's review is, as the page and a sync name it: a follow-up, or else a re-review.
+pub fn noun(item: &Object) -> (&'static str, &'static str) {
+    if str_of(item, "kind") == Some(crate::follow_up::KIND) {
+        ("follow-up", "follow-ups")
+    } else {
+        ("re-review", "re-reviews")
     }
 }
 
@@ -704,7 +746,8 @@ const SYNC_LOOK: Duration = Duration::from_secs(2);
 
 /// whooper run's syncs beside its rounds: one once [sync] interval_minutes passed since the last sync
 /// started, whoever ran it, and since the last round started, which synced first; none while the
-/// interval is 0. They run whatever the schedule's hours and a pause, since a sync only reads GitHub.
+/// interval is 0. They run whatever the schedule's hours and a pause, since a sync only reads GitHub,
+/// and start none of the reviews they queue, which wait for a round within the hours.
 struct Syncs {
     state: std::path::PathBuf,
     round_started: i64,
@@ -750,7 +793,7 @@ fn sync_apart(state: &Path) -> std::io::Result<Option<String>> {
     let err = tempfile::tempfile()?;
     let mut command = Command::new(crate::fsx::me()?);
     command
-        .arg("sync")
+        .args(["sync", "--no-start"])
         .stdin(Stdio::null())
         .stdout(out.try_clone()?)
         .stderr(err.try_clone()?);
@@ -903,17 +946,14 @@ fn user_round_due(state: &Path) -> bool {
             .is_none_or(|pid| unsafe { libc::kill(pid as i32, 0) } != 0)
 }
 
-/// Whether the recheck list holds an item the user queued that no review started since: its record
-/// says retry (crate::select::select_user).
+/// Whether the recheck list holds an item the user asked to start now that no review started since
+/// (crate::select::start_waits).
 fn user_work_waits(state: &Path) -> bool {
     fsx::entries(&state.join("rechecks"))
         .iter()
         .filter(|p| p.extension().is_some_and(|e| e == "json"))
         .filter_map(|p| read_object(p))
-        .any(|item| {
-            read_object(&work::record_path(state, &item))
-                .is_some_and(|r| str_of(&r, "status") == Some("retry"))
-        })
+        .any(|item| crate::select::start_waits(state, &item))
 }
 
 /// whooper run.

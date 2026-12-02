@@ -322,7 +322,8 @@ fn closed_prs(state: &Path) -> std::collections::HashMap<String, String> {
 }
 
 /// Selects from items, the poll's, and the recheck list's items that keep, as select_work does,
-/// carries rebased reviews forward, says what it dropped, and takes the finished items off the list.
+/// carries rebased reviews forward, says what it dropped, and takes the finished items, with their
+/// start-now files (crate::work::ask_start), off the list.
 /// It holds the sync lock and the list folder's lock, which list_again writes under too, so a mark
 /// written meanwhile waits for the deletes instead of being deleted with the item it replaces.
 fn select_from(
@@ -330,7 +331,7 @@ fn select_from(
     items: &[Object],
     keep: impl Fn(&Object) -> bool,
     repos: &Object,
-) -> Result<Vec<Object>> {
+) -> Result<Selection> {
     // A sync marks reviews skipped, which decides what this selects, so the two never overlap.
     let _sync = crate::sync::lock(state)?;
     let closed = closed_prs(state);
@@ -355,8 +356,9 @@ fn select_from(
     }
     for item in &selection.finished {
         let _ = fs::remove_file(recheck_path(state, item));
+        let _ = fs::remove_file(crate::work::start_path(state, item));
     }
-    Ok(selection.work)
+    Ok(selection)
 }
 
 /// whooper select: the work items to start, one JSON object per line, from the newest poll output and
@@ -381,19 +383,33 @@ pub fn select(state: &Path, repos: &Object) -> Result<Vec<Object>> {
             .collect(),
         None => fail!("whooper-select: {} holds no poll output", newest.display()),
     };
-    select_from(state, &items, |_| true, repos)
+    Ok(select_from(state, &items, |_| true, repos)?.work)
 }
 
-/// The recheck list's items the user queued and no review has started since: those whose record at
-/// their head says retry, as whooper rerun, Review anyway, and whooper request --queue write it, and a
-/// review's start replaces. A round started for the user (whooper round --user) reviews only these, and
-/// a round that runs adds them to its queue (crate::round). It needs no poll output.
+/// Whether the user asked for the recheck list's item to start now and no review of it started since:
+/// its record at its head says retry, as whooper rerun, Review anyway, and whooper request --queue
+/// write it, and a review's start replaces; or a manual sync or whooper start asked for it
+/// (crate::work::start_asked), which lifts no hold.
+pub fn start_waits(state: &Path, item: &Object) -> bool {
+    read_object(&record_path(state, item)).is_some_and(|r| str_of(&r, "status") == Some("retry"))
+        || crate::work::start_asked(state, item)
+}
+
+/// The recheck list's items the user asked to start now (start_waits). A round started for the user
+/// (whooper round --user) reviews only these, and a round that runs adds them to its queue
+/// (crate::round). It needs no poll output.
 pub fn select_user(state: &Path, repos: &Object) -> Result<Vec<Object>> {
-    let queued = |item: &Object| {
-        read_object(&record_path(state, item))
-            .is_some_and(|r| str_of(&r, "status") == Some("retry"))
-    };
-    select_from(state, &[], queued, repos)
+    Ok(select_from(state, &[], |item| start_waits(state, item), repos)?.work)
+}
+
+/// What a round would start now of the recheck list's items that keep, with no poll: its work, and
+/// each item it drops with why, as a manual sync and whooper start ask before they start them.
+pub fn select_listed(
+    state: &Path,
+    repos: &Object,
+    keep: impl Fn(&Object) -> bool,
+) -> Result<Selection> {
+    select_from(state, &[], keep, repos)
 }
 
 #[cfg(test)]

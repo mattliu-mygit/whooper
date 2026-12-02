@@ -10,7 +10,8 @@ import { ago, plural } from "./text";
  * resume, and round actions. Start and Stop stay in Prompting Time, which starts and stops
  * bin/whooper-run; no action of Whooper's does either. Under the bar, a line says at once what the
  * pressed control does, "Syncing 7 PRs…" or "Pausing the scheduled rounds…", then what it did or
- * "Failed:" and why. Poll now says Polling… while a round runs, which can take minutes; it and Sync
+ * "Failed:" and why; Sync also starts the queued re-reviews and follow-ups, whatever the hours, and
+ * says so, "Synced: 1 with new commits, 1 re-review queued · started 1 re-review". Poll now says Polling… while a round runs, which can take minutes; it and Sync
  * each have their own line and hold no other button.
  */
 export function TabHeader(props: { store: PageStore; title: string; words: string }) {
@@ -34,7 +35,10 @@ export function TabHeader(props: { store: PageStore; title: string; words: strin
     const count = store.state.status?.sync?.to_ask;
     void syncing.run(count ? `Syncing ${plural(count, "PR")}…` : "Syncing…", async () => {
       const printed = await store.sync();
-      return printed.result === "failed" ? { failed: printed.message } : { text: `Synced: ${printed.message}` };
+      if (printed.result === "failed") return { failed: printed.message };
+      // What the sync started of the reviews it, or earlier syncs, queued, such as "started 3 re-reviews".
+      const started = printed.start?.words;
+      return { text: `Synced: ${printed.message}${started ? ` · ${started}` : ""}` };
     });
   }
 

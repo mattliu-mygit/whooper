@@ -27,7 +27,7 @@ pub(crate) fn outside_hours(w: &Whooper) {
 
 /// A finished review of sample-org/plain-repo's PR pr from an hour ago, at an older head, to rerun;
 /// returns its run ID.
-fn earlier_review(w: &Whooper, pr: i64) -> String {
+pub(crate) fn earlier_review(w: &Whooper, pr: i64) -> String {
     let ago = jiff::Timestamp::now() - jiff::SignedDuration::from_hours(1);
     let id = format!("{}-{pr}", ago.strftime("%Y%m%dT%H%M%SZ"));
     w.finished_run(
@@ -40,7 +40,7 @@ fn earlier_review(w: &Whooper, pr: i64) -> String {
 }
 
 /// The detail line of the row of run id in whooper status.
-fn detail(w: &Whooper, id: &str) -> String {
+pub(crate) fn detail(w: &Whooper, id: &str) -> String {
     let status = w.status();
     status["items"]
         .as_array()
@@ -51,7 +51,7 @@ fn detail(w: &Whooper, id: &str) -> String {
         .unwrap_or_else(|| panic!("no row for {id}: {status}"))
 }
 
-fn history(w: &Whooper) -> Vec<Value> {
+pub(crate) fn history(w: &Whooper) -> Vec<Value> {
     lines(&w.state.join("rounds.jsonl"))
         .iter()
         .map(|l| serde_json::from_str(l).unwrap())

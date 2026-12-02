@@ -1,9 +1,9 @@
 //! whooper sync: reads, for the newest review of each PR in the lists, whether GitHub has merged or
 //! closed the PR and whether it has new commits since the review, with a few batched GraphQL reads.
 //! It skips the review of a merged PR, and of a closed one when [sync] skip_closed is on, as
-//! whooper-skip does but with the reason in the mark, so Undo skip undoes it. It starts no review and
-//! posts nothing. When the commits since the PR's newest review change the PR's code, not a rebase
-//! that changes none, it puts a review of the new head on the recheck list for the next round: a
+//! whooper-skip does but with the reason in the mark, so Undo skip undoes it. It posts nothing. When
+//! the commits since the PR's newest review change the PR's code, not a rebase that changes none, it
+//! puts a review of the new head on the recheck list for the next round: a
 //! follow-up when the newest review the user posted of the PR is a comment (src/follow_up.rs), else a
 //! re-review when the user has not posted, skipped, or removed the newest review (queue_rereview). It
 //! saves what it found in
@@ -1119,8 +1119,12 @@ pub fn sync(state: &Path, settings: &SyncSettings) -> Result<Value> {
 }
 
 /// whooper sync, the command: syncs with the config's [sync] and prints what it saved, failing with
-/// its message when every read failed; with --run, checks only that review's PR (check_one).
-pub fn command(whooper: &crate::config::Whooper, run: Option<&str>) -> Result<()> {
+/// its message when every read failed; with --run, checks only that review's PR (check_one). A sync
+/// the user runs, as the page's Sync, then starts the recheck list's items a round would start, the
+/// re-reviews and follow-ups it queued among them, whatever the [schedule] hours (start_queued); whooper
+/// run's own syncs pass no_start and leave them to its rounds, and a sync whose every read failed
+/// starts none, since their reviews would read GitHub too.
+pub fn command(whooper: &crate::config::Whooper, run: Option<&str>, no_start: bool) -> Result<()> {
     let settings = crate::config::read_sync(&whooper.values)?;
     if let Some(run_id) = run {
         println!(
@@ -1129,7 +1133,10 @@ pub fn command(whooper: &crate::config::Whooper, run: Option<&str>) -> Result<()
         );
         return Ok(());
     }
-    let saved = sync(&whooper.state, &settings)?;
+    let mut saved = sync(&whooper.state, &settings)?;
+    if !no_start && saved["result"] != "failed" {
+        saved["start"] = start_queued(whooper)?;
+    }
     println!("{}", fsx::pretty(&saved));
     if saved["result"] == "failed" {
         crate::fail!(
@@ -1138,6 +1145,64 @@ pub fn command(whooper: &crate::config::Whooper, run: Option<&str>) -> Result<()
         );
     }
     Ok(())
+}
+
+/// Starts the recheck list's items a round would start now (crate::round::start_listed), and says so as
+/// {reviews, words}: reviews, each started item's {repo, pr, kind, head_sha, start}, start one of
+/// started, waits, paused, stopped, or pending; words, what the page's Sync line adds, such as "started
+/// 2 re-reviews and 1 follow-up" or "3 re-reviews queued (Whooper is paused)", or null for none.
+fn start_queued(whooper: &crate::config::Whooper) -> Result<Value> {
+    use crate::round::Start;
+    let asked = crate::round::start_listed(whooper, |_| true)?;
+    let word = |start: &Start| match start {
+        Start::Started => "started",
+        Start::Waits(_) => "waits",
+        Start::Paused => "paused",
+        Start::NotRunning => "stopped",
+        Start::Pending => "pending",
+    };
+    let reviews: Vec<Value> = asked
+        .work
+        .iter()
+        .zip(&asked.starts)
+        .map(|(item, start)| {
+            json!({"repo": item.get("repo"), "pr": item.get("pr"), "kind": item.get("kind"),
+                   "head_sha": item.get("head_sha"), "start": word(start)})
+        })
+        .collect();
+    // The items of each start, by kind, such as "2 re-reviews and 1 follow-up", or "" for none.
+    let named = |of: &str| {
+        [("re-review", "re-reviews"), ("follow-up", "follow-ups")]
+            .into_iter()
+            .filter_map(|(one, many)| {
+                let n = asked
+                    .work
+                    .iter()
+                    .zip(&asked.starts)
+                    .filter(|(item, start)| word(start) == of && crate::round::noun(item).0 == one)
+                    .count();
+                (n > 0).then(|| fsx::plural(n, one, many))
+            })
+            .collect::<Vec<_>>()
+            .join(" and ")
+    };
+    let parts: Vec<String> = [
+        ("started", "started {}"),
+        ("waits", "{} wait for a free slot"),
+        ("pending", "{} start soon"),
+        ("paused", "{} queued (Whooper is paused)"),
+        ("stopped", "{} queued (Whooper isn't running)"),
+    ]
+    .into_iter()
+    .filter_map(|(of, words)| {
+        let names = named(of);
+        (!names.is_empty()).then(|| words.replace("{}", &names))
+    })
+    .collect();
+    Ok(json!({
+        "reviews": reviews,
+        "words": if parts.is_empty() { Value::Null } else { json!(parts.join("; ")) },
+    }))
 }
 
 /// The line whooper-round and whooper-run log for a sync, such as "sync: 2 merged and skipped (1

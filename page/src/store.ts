@@ -906,7 +906,7 @@ export function createPageStore(link: HostLink) {
    * one after another, such as 32, 32, and 18 for "Remove all 82"; after each call but the last,
    * progress hears how many runs it has acted on of how many. */
   async function actOn(
-    action: "skip" | "remove" | "retry" | "review-anyway",
+    action: "skip" | "remove" | "retry" | "review-anyway" | "start-now",
     ids: readonly string[],
     flags: string[] = [],
     progress?: (done: number, total: number) => void,
@@ -1138,6 +1138,8 @@ export function createPageStore(link: HostLink) {
     skip: (undo = false) => act("skip", [runId(), ...(undo ? ["--undo"] : [])]),
     remove: (undo = false) => act("remove", [runId(), ...(undo ? ["--undo"] : [])]),
     retry: () => act("retry", [runId()]),
+    /** Start now: starts the re-review or follow-up queued for the open review's PR now. */
+    startNow: () => act("start-now", [runId()]),
     /** Review anyway: queues a full review of the open review's PR, which the agent declined. */
     reviewAnyway: () => act("review-anyway", [runId()]),
     /** Skip, Remove, Rerun, or Review anyway for the runs a list checked, or the one its row's ⋯ menu acts on. */

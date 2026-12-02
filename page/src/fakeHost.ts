@@ -28,7 +28,7 @@ import {
   type UserStart,
   type WhooperStatus,
 } from "./protocol";
-import { commentLabel, startWords } from "./text";
+import { commentLabel, plural, startWords } from "./text";
 
 // A stand-in for Prompting Time, for development (dev/index.html) and the page's tests. It runs the
 // page's calls of the manifest's actions on the invented reviews in fixtures.ts the way Whooper's
@@ -307,6 +307,9 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
   /** When the page reran each run, whose review the fake never starts, so the rerun stays queued, and
    * whether Review anyway queued it as a full review. */
   const reruns = new Map<string, { at: string; forced: boolean }>();
+  /** The runs whose queued re-review or follow-up (next_review) the page started with Start now or a
+   * sync, which the fake never runs, so each stays queued, starting as userStart says. */
+  const startsAsked = new Set<string>();
   /** What the page's Refresh read of each run's PR, which replaces the fixture's pr_details. */
   const readDetails = new Map<string, PrDetails>();
   let lastSync: WhooperStatus["sync"] | undefined;
@@ -501,6 +504,11 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       review.rerun_ahead = how?.ahead ?? null;
       review.rerun_words = how ? startWords(rerun!.forced ? "Full review" : "Rerun", how.start, how.ahead) : null;
       if (rerun) review.needs_you = false;
+      // A queued re-review or follow-up the page started words how it starts, as a rerun does.
+      if (review.next_review && startsAsked.has(review.run_id)) {
+        const { start, ahead } = userStart();
+        review.next_review = { ...review.next_review, start, ahead, starts_at: null, words: startWords(review.next_review.kind, start, ahead), can_start: false };
+      }
     }
     // In status format 2, a removed review leaves the items, and a skipped or submitted one is done,
     // with no dot, and can't be skipped again.
@@ -516,6 +524,15 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       item.actions = item.actions?.map((action) => (action === "review-anyway" ? "retry" : action));
       const named = (item.detail ?? "").split(" · ").filter((part, i) => i === 0 || part === `@${review.author}`);
       item.detail = [...named, review.rerun_words].join(" · ");
+    }
+    // As review_item words it, a queued re-review's line ends with how it starts, and Start now leaves
+    // the row's actions once it was asked.
+    for (const item of base.items) {
+      const review = base.reviews.find((r) => r.run_id === item.id);
+      const before = options.status?.reviews?.find((r) => r.run_id === item.id)?.next_review;
+      if (!review?.next_review || !before || !startsAsked.has(item.id)) continue;
+      item.detail = (item.detail ?? "").replace(before.words, review.next_review.words);
+      item.actions = item.actions?.filter((action) => action !== "start-now");
     }
     for (const item of base.items)
       if (skipped.has(item.id) || submitted.has(item.id)) {
@@ -763,6 +780,16 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         return mark(skipped, "whooper-skip", "skipped", runId, ...flags);
       case "remove":
         return mark(removed, "whooper-remove", "removed", runId, ...flags);
+      case "start-now": {
+        const review = marked().reviews.find((r) => r.run_id === runId);
+        const queued = review?.next_review;
+        if (!review || !queued?.can_start) throw new Error(`whooper-start: no review of ${runId}'s PR waits to start`);
+        startsAsked.add(runId);
+        changed([`start-now/${review.repo!.replace("/", "-")}-${review.pr}.json`]);
+        const what = `the ${queued.kind} of ${review.repo}#${review.pr} at ${queued.head_sha}`;
+        const how = startedLine();
+        return how.word === "started" ? `started ${what}` : `queued ${what}${how.tail}`;
+      }
       default: {
         // retry, and review-anyway, which is whooper rerun --force-full.
         const r = runOf(runId, "whooper-rerun");
@@ -944,7 +971,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         roundsRunning -= 1;
       }
     } else await options.wait?.(action, args);
-    if (action === "skip" || action === "remove" || action === "retry" || action === "review-anyway") return actOnRuns(action, args);
+    if (action === "skip" || action === "remove" || action === "retry" || action === "review-anyway" || action === "start-now") return actOnRuns(action, args);
     const refusal = options.refuse?.(action, args);
     if (refusal) throw new Error(refusal);
     const [runId, ...rest] = args;
@@ -1049,8 +1076,24 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
           errors: [],
         };
         lastSync = { last: result, to_ask: asked - merged.length };
+        // As a sync the user runs, it starts every queued re-review and follow-up that may start.
+        const starting = marked().reviews.filter((r) => r.next_review?.can_start);
+        for (const review of starting) startsAsked.add(review.run_id);
         changed(["sync/last.json", ...merged.map((id) => `runs/${id}/skipped-by-user`)]);
-        return { ...result, prs: [] };
+        const counted = (["re-review", "follow-up"] as const)
+          .map((kind) => [kind, starting.filter((r) => r.next_review!.kind === kind).length] as const)
+          .filter(([, n]) => n > 0)
+          .map(([kind, n]) => plural(n, kind))
+          .join(" and ");
+        const how = userStart().start;
+        const words = !counted
+          ? null
+          : how === "paused"
+            ? `${counted} queued (Whooper is paused)`
+            : how === "starting"
+              ? `started ${counted}`
+              : `${counted} wait for a free slot`;
+        return { ...result, prs: [], start: { words } };
       }
       case "pause":
       case "resume":
