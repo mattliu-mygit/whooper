@@ -85,6 +85,7 @@
           "additionalProperties": false,
           "properties": {
             "review_model": { "title": "Review model", "type": "string" },
+            "ask_model": { "title": "Model for Ask (optional; defaults to the review model)", "type": "string" },
             "poll_model": { "title": "Poll model", "type": "string" },
             "budget_usd": { "title": "Most one review may spend (USD)", "description": "Leave out for no limit.", "type": "number", "minimum": 1 }
           }
@@ -95,6 +96,7 @@
           "additionalProperties": false,
           "properties": {
             "review_model": { "title": "Review model", "type": "string" },
+            "ask_model": { "title": "Model for Ask (optional; defaults to the review model)", "type": "string" },
             "poll_model": { "title": "Poll model", "type": "string" }
           }
         },
@@ -104,7 +106,8 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "review_model": { "title": "Review model", "description": "Also answers Ask, looks up requests, and rewrites places.", "type": "string" },
+            "review_model": { "title": "Review model", "description": "Also looks up requests and rewrites places, and answers Ask unless the model for Ask is set.", "type": "string" },
+            "ask_model": { "title": "Model for Ask (optional; defaults to the review model)", "type": "string" },
             "poll_model": { "title": "Poll model", "description": "Left out, polls use the review model.", "type": "string" }
           }
         }
