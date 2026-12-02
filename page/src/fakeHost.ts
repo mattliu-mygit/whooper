@@ -472,6 +472,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         const { start, ahead } = userStart();
         return { ...r, runs_now: roundsRunning > 0, start, ahead, words: startWords("Review", start, ahead) };
       }),
+      queued: all.queued ?? [],
       reviews: all.reviews.flatMap((review) => {
         const pr = `${review.repo}#${review.pr}`;
         if (prs.has(pr)) return [];
@@ -510,6 +511,14 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         review.next_review = { ...review.next_review, start, ahead, starts_at: null, words: startWords(review.next_review.kind, start, ahead), can_start: false };
       }
     }
+    // A queued review the page started words how it starts, as Reader::queue does: "follow-up
+    // starting…", or "follow-up · starts when a review finishes (1 ahead)".
+    base.queued = base.queued?.map((queued) => {
+      if (!queued.run_id || !startsAsked.has(queued.run_id)) return queued;
+      const { start, ahead } = userStart();
+      const words = startWords(queued.kind, start, ahead).replace(`${queued.kind} queued · `, `${queued.kind} · `);
+      return { ...queued, start, ahead, starts_at: null, words, can_start: false };
+    });
     // In status format 2, a removed review leaves the items, and a skipped or submitted one is done,
     // with no dot, and can't be skipped again.
     base.items = base.items.filter((item) => !removed.has(item.id));
@@ -781,8 +790,9 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       case "remove":
         return mark(removed, "whooper-remove", "removed", runId, ...flags);
       case "start-now": {
-        const review = marked().reviews.find((r) => r.run_id === runId);
-        const queued = review?.next_review;
+        const all = marked();
+        const review = all.reviews.find((r) => r.run_id === runId);
+        const queued = review?.next_review ?? all.queued?.find((q) => q.run_id === runId);
         if (!review || !queued?.can_start) throw new Error(`whooper-start: no review of ${runId}'s PR waits to start`);
         startsAsked.add(runId);
         changed([`start-now/${review.repo!.replace("/", "-")}-${review.pr}.json`]);
@@ -1192,6 +1202,12 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     open: (route: string) => post({ type: "open", route }),
     /** Says files changed, as Prompting Time's watch does, such as after a whooper-show's files changed. */
     changed: (files: string[] | null) => post({ type: "changed", files }),
+    /** Replaces top-level fields of what status prints, as Whooper's state changes on its own, such as
+     * a queued review that starts, and says round.json changed. */
+    setStatus(fields: Partial<WhooperStatus>) {
+      options.status = { ...options.status, ...fields };
+      post({ type: "changed", files: ["round.lock/round.json"] });
+    },
     /** Switches light or dark, as Prompting Time does when the user switches it. */
     theme: (mode: "light" | "dark") => post({ type: "theme", mode }),
     /** The most of the page's calls that ran at once so far. */

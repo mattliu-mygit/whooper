@@ -196,10 +196,11 @@ describe("the sections, one per status", () => {
     });
     await list("Ready to approve");
     // No review waits on a cause that stops every review, so Waiting has no section.
-    expect(headings()).toEqual(["Ready to approve · 2", "Needs a look · 3", "Review failed · 1", "Reviewing · 2", "Done · 2"]);
+    expect(headings()).toEqual(["Ready to approve · 2", "Needs a look · 3", "Review failed · 1", "Reviewing · 1 · 1 queued", "Done · 2"]);
     expect(titles(section("ready"))).toEqual(["Change number 9", "Change number 5"]);
     expect(titles(section("look"))).toEqual(["Change number 10", "Change number 7", "Change number 3"]);
-    expect(titles(section("reviewing"))).toEqual(["Change number 6", "Change number 2"]);
+    // Reviewing lists the review that runs first, then the one that waits to start.
+    expect(titles(section("reviewing"))).toEqual(["Change number 2", "Change number 6"]);
     // A row says no status of its own: its section's header does, with the status's dot.
     expect(section("ready").querySelector(".w-row")).toHaveTextContent(/^Change number 9widgets#9 · @alex · 1 finding$/);
     expect(section("ready").querySelector(".w-section-head .pt-status-dot")).toHaveAttribute("data-status", "success");
@@ -339,7 +340,7 @@ describe("the sections, one per status", () => {
 
     // The reruns wait for slots, so their reviews move to Reviewing.
     await waitFor(() => expect(headings()).not.toContain("Review failed · 3"));
-    expect(headings()).toContain("Reviewing · 4");
+    expect(headings()).toContain("Reviewing · 1 · 3 queued");
 
     // Done's reviews were skipped, so its menu undoes the skips; its link removes them all, after asking, with Undo.
     expect(await sectionMenu("Done")).toEqual(["Undo skip for all 120", "Rerun all 120"]);
@@ -379,7 +380,7 @@ describe("the sections, one per status", () => {
     expect(host.calls("retry")).toEqual([["--item", expect.stringMatching(/Z-12$/), "--item", expect.stringMatching(/Z-11$/)]]);
 
     // The two reruns wait in Reviewing beside the three reviews that wait for the next round.
-    await waitFor(() => expect(headings()).toEqual(["Review failed · 1", "Reviewing · 5", "Done · 1"]));
+    await waitFor(() => expect(headings()).toEqual(["Review failed · 1", "Reviewing · 5 queued", "Done · 1"]));
     click(await enabled(() => link("reviewing")!));
     const skip = await screen.findByRole("alertdialog", { name: "Skip 5 reviews?" });
     expect(skip).toHaveTextContent("They move to Done with nothing posted to GitHub, a review that still runs stops");
@@ -387,7 +388,7 @@ describe("the sections, one per status", () => {
     await said(/^Skipped 5 reviews\.Undo$/);
     await waitFor(() => expect(headings()).toEqual(["Review failed · 1", "Done · 6"]));
     click(await enabled(() => within(screen.getByRole("status")).getByRole("button", { name: "Undo" })));
-    await waitFor(() => expect(headings()).toEqual(["Review failed · 1", "Reviewing · 5", "Done · 1"]));
+    await waitFor(() => expect(headings()).toEqual(["Review failed · 1", "Reviewing · 5 queued", "Done · 1"]));
     const queuedRuns = ["--item", expect.stringMatching(/Z-12$/), "--item", expect.stringMatching(/Z-11$/), "--item", expect.stringMatching(/Z-22$/), "--item", expect.stringMatching(/Z-21$/), "--item", expect.stringMatching(/Z-20$/)];
     expect(host.calls("skip")).toEqual([queuedRuns, [...queuedRuns, "--undo"]]);
 
@@ -434,7 +435,7 @@ describe("the sections, one per status", () => {
     click(within(ask).getByRole("button", { name: "Remove 2 reviews" }));
     await said("Removed 2 reviews from the list. Left “Change number 90” alone: still running.");
     // The reruns of 2 and 4 wait in Reviewing beside 90.
-    await waitFor(() => expect(headings()).toEqual(["Reviewing · 3"]));
+    await waitFor(() => expect(headings()).toEqual(["Reviewing · 1 · 2 queued"]));
     expect(bar()).toHaveTextContent("1 selected in Reviewing");
   });
 

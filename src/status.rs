@@ -717,8 +717,8 @@ struct Reader<'a> {
     /// Each PR's branches as the last sync saved them, which it keeps while the PR has a run.
     branches: HashMap<(String, i64), Branches>,
     /// The round that runs now: None while none runs, Some(None) until its select chose its work,
-    /// then the PRs it chose, which items/selected.jsonl lists.
-    round_work: Option<Option<HashSet<(String, i64)>>>,
+    /// then the work items it chose, as items/selected.jsonl lists them.
+    round_work: Option<Option<Vec<Object>>>,
     /// The process of whooper-run while it runs.
     looping: Option<i64>,
     /// When whooper-run starts its next round, in Unix seconds, while it waits for it: it writes
@@ -733,6 +733,53 @@ struct Reader<'a> {
     pr_heads: RefCell<HashMap<(String, i64), Value>>,
     /// The heads each PR's records name (recorded_heads), saved while its records are unchanged.
     records: RefCell<cache::Index>,
+    /// The reviews that start soon (Reader::queue), which read_runs sets once it has the runs.
+    queue: Vec<Queued>,
+}
+
+/// A review that starts soon, as Reader::queue finds it: its work item, what its row calls it
+/// (Reader::kind_word), how it starts (Reader::starts), and its PR's newest run's ID, title, and
+/// author, when Whooper reviewed the PR before.
+struct Queued {
+    item: Object,
+    kind: &'static str,
+    start: &'static str,
+    ahead: usize,
+    starts_at: Option<i64>,
+    can_start: bool,
+    run_id: Option<String>,
+    title: Value,
+    author: Value,
+}
+
+impl Queued {
+    fn is_of(&self, repo: &str, pr: i64) -> bool {
+        self.item["repo"] == repo && self.item["pr"] == pr
+    }
+
+    /// What whooper status and whooper reviews give of it in queued: {repo, pr, kind, head_sha,
+    /// title, author, url, reason, run_id, start, ahead, starts_at, words, can_start}. words is its
+    /// row's line after the PR, "follow-up · starts when a review finishes (2 ahead)" or "re-review ·
+    /// starts at 10:00"; can_start says whooper start <run_id> can start it now.
+    fn to_json(&self) -> Value {
+        let (repo, pr) = (&self.item["repo"], &self.item["pr"]);
+        json!({
+            "repo": repo,
+            "pr": pr,
+            "kind": self.kind,
+            "head_sha": self.item.get("head_sha"),
+            "title": self.title,
+            "author": self.author,
+            "url": format!("https://github.com/{}/pull/{pr}", repo.as_str().unwrap_or_default()),
+            "reason": self.item.get("reason"),
+            "run_id": self.run_id,
+            "start": self.start,
+            "ahead": self.ahead,
+            "starts_at": self.starts_at.map(local_time),
+            "words": waiting_words(self.kind, false, self.start, self.ahead, self.starts_at),
+            "can_start": self.can_start && self.run_id.is_some(),
+        })
+    }
 }
 
 impl<'a> Reader<'a> {
@@ -776,8 +823,7 @@ impl<'a> Reader<'a> {
                     fsx::read_text(&state.join("items").join("selected.jsonl"))
                         .unwrap_or_default()
                         .lines()
-                        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-                        .filter_map(|i| Some((i["repo"].as_str()?.to_string(), i["pr"].as_i64()?)))
+                        .filter_map(|l| serde_json::from_str::<Object>(l).ok())
                         .collect()
                 })
             });
@@ -811,6 +857,7 @@ impl<'a> Reader<'a> {
             closed: closed_on_github(state),
             pr_heads: RefCell::default(),
             records: RefCell::new(cache::Index::open("prs", &state.join("prs"), is_record, "")),
+            queue: vec![],
         })
     }
 
@@ -961,7 +1008,7 @@ impl<'a> Reader<'a> {
     fn runs_now(&self, repo: &str, pr: i64) -> bool {
         match &self.round_work {
             Some(None) => true,
-            Some(Some(chosen)) => chosen.contains(&(repo.to_string(), pr)),
+            Some(Some(chosen)) => chosen.iter().any(|i| i["repo"] == repo && i["pr"] == pr),
             None => false,
         }
     }
@@ -971,13 +1018,7 @@ impl<'a> Reader<'a> {
     /// paused; stopped while whooper run is not running; else starting, since whooper run, or the round
     /// it runs, starts it within moments.
     fn user_start(&self, repo: &str, pr: i64) -> (&'static str, usize) {
-        let name = format!("{repo}#{pr}");
-        let queued = self
-            .round
-            .as_ref()
-            .and_then(|r| r["queued"].as_array())
-            .and_then(|prs| prs.iter().position(|p| *p == name));
-        match queued {
+        match self.round_place(repo, pr) {
             Some(ahead) => ("waits", ahead),
             None if self.state.join("paused").exists() => ("paused", 0),
             None if self.looping.is_none() => ("stopped", 0),
@@ -985,59 +1026,34 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// The review the recheck list holds for the PR of run, its newest, at a newer head or of another
-    /// kind, such as a re-review or follow-up a sync queued, while no review of it started: the list's
-    /// file was written after run started, and the record at the listed head says neither retry, which
-    /// a rerun's own line shows (rerun_queued), nor running or done, and has failed fewer than
-    /// MAX_FAILURES times. held says select drops it anyway (see retry). The value is {kind,
-    /// re-review or follow-up, head_sha, start, ahead, starts_at, words, can_start}: start is how it
-    /// starts, as user_start says once the user asked it to start now (crate::work::start_asked) or a
-    /// round that runs reviews the PR, else held while its PR had MAX_RECHECKS_PER_DAY reviews of other
-    /// heads today, else paused or stopped, else scheduled, at starts_at, the next round's time, or the
-    /// next round's start when unknown; words say so in the row's line, "re-review queued · starts at
-    /// 10:00"; can_start says whooper start can start it now.
-    fn next_review(
-        &self,
-        run: &RunFolder,
-        repo: &str,
-        item: Option<&Object>,
-        outcome: &str,
-        held: bool,
-    ) -> Option<Value> {
-        if outcome == "running" || held {
-            return None;
-        }
-        let mut key = Object::new();
-        key.insert("repo".into(), json!(repo));
-        key.insert("pr".into(), json!(run.pr));
-        let path = crate::work::recheck_path(self.state, &key);
-        let listed = read_object(&path)?;
-        let item = item?;
-        if listed.get("head_sha") == item.get("head_sha") && listed.get("kind") == item.get("kind")
-        {
-            return None;
-        }
-        if written_at(&path)? <= run.started.as_second() as f64 {
-            return None;
-        }
-        let record = read_object(&crate::work::record_path(self.state, &listed));
-        let status = record.as_ref().and_then(|r| str_of(r, "status"));
-        let failures = record
+    /// Where the running round's queue holds repo's PR pr: how many PRs wait ahead of it, as
+    /// round.json lists them.
+    fn round_place(&self, repo: &str, pr: i64) -> Option<usize> {
+        let name = format!("{repo}#{pr}");
+        self.round
             .as_ref()
-            .and_then(|r| r.get("failures"))
-            .and_then(Value::as_i64)
-            .unwrap_or(0);
-        if matches!(status, Some("retry" | "running" | "done")) || failures >= MAX_FAILURES {
-            return None;
-        }
-        let now = fsx::now();
-        let (noun, _) = crate::round::noun(&listed);
-        let asked = crate::work::start_asked(self.state, &listed);
-        let (start, ahead) = if asked || self.runs_now(repo, run.pr) {
-            self.user_start(repo, run.pr)
-        } else if crate::select::reviews_today(self.state, &listed, &now)
-            >= crate::select::MAX_RECHECKS_PER_DAY
-        {
+            .and_then(|r| r["queued"].as_array())
+            .and_then(|prs| prs.iter().position(|p| *p == name))
+    }
+
+    /// How a review that waits to start, of work item item, starts: as user_start says once the user
+    /// asked it to start now (crate::select::start_waits), the running round's queue holds it, or the
+    /// running round has yet to select its work, which takes the recheck list's items; else held while
+    /// the daily limit holds it (crate::select::daily_limit_reason), paused, stopped while whooper run
+    /// isn't running, or scheduled, at the next round's time when known. Returns that, how many wait
+    /// ahead of it, the time, and whether whooper start can start it now: not once asked, nor while the
+    /// round that runs starts it anyway, nor while the daily limit holds it.
+    fn starts(&self, item: &Object, held: bool) -> (&'static str, usize, Option<i64>, bool) {
+        let (repo, pr) = (
+            str_of(item, "repo").unwrap_or(""),
+            item["pr"].as_i64().unwrap_or(0),
+        );
+        let asked = crate::select::start_waits(self.state, item);
+        let round_takes =
+            self.round_place(repo, pr).is_some() || matches!(self.round_work, Some(None));
+        let (start, ahead) = if asked || round_takes {
+            self.user_start(repo, pr)
+        } else if held {
             ("held", 0)
         } else if self.state.join("paused").exists() {
             ("paused", 0)
@@ -1046,29 +1062,176 @@ impl<'a> Reader<'a> {
         } else {
             ("scheduled", 0)
         };
-        let starts_at = self
-            .next_round
-            .filter(|_| start == "scheduled")
-            .map(local_time);
-        let words = match start {
-            "held" => format!(
-                "{noun} queued · {} reviews of this PR today, so it starts tomorrow",
-                crate::select::MAX_RECHECKS_PER_DAY
-            ),
-            "scheduled" => match &starts_at {
-                Some(at) => format!("{noun} queued · starts at {}", short_time(at, &now)),
-                None => format!("{noun} queued · starts next round"),
-            },
-            _ => start_words(noun, start, ahead),
+        let starts_at = self.next_round.filter(|_| start == "scheduled");
+        (
+            start,
+            ahead,
+            starts_at,
+            !asked && !round_takes && start != "held",
+        )
+    }
+
+    /// What a queued review's row calls it: a rerun, full review, or requested review while its record
+    /// says retry, as whooper rerun, Review anyway, and whooper request write it; else a follow-up; a
+    /// retry of the PR's newest run, at its head and kind, as after a review failed or waited; a
+    /// re-review of a PR Whooper reviewed before; or a first review.
+    fn kind_word(&self, item: &Object, newest: Option<&RunFolder>) -> &'static str {
+        let record = read_object(&crate::work::record_path(self.state, item));
+        if record.as_ref().and_then(|r| str_of(r, "status")) == Some("retry") {
+            return if str_of(item, "source") == Some("request") {
+                "requested review"
+            } else if item.get("force_full") == Some(&json!(true)) {
+                "full review"
+            } else {
+                "rerun"
+            };
+        }
+        if str_of(item, "kind") == Some(crate::follow_up::KIND) {
+            return "follow-up";
+        }
+        match newest.and_then(|run| run.summary["item"].as_object()) {
+            Some(ran)
+                if ran.get("head_sha") == item.get("head_sha")
+                    && ran.get("kind") == item.get("kind") =>
+            {
+                "retry"
+            }
+            Some(_) => "re-review",
+            None => "first review",
+        }
+    }
+
+    /// The reviews that start soon, in the order they start, each PR once and none whose review runs
+    /// now: first those the running round's queue holds, as round.json lists them, with their items
+    /// from items/selected.jsonl; then the recheck list's items a round would select now
+    /// (crate::select::preview_listed), in its order, such as the follow-ups and re-reviews a sync
+    /// queued, failed reviews' retries, and the reruns the user asked for; then the list's items the
+    /// daily limit holds until tomorrow. runs are the run folders, newest first. A poll's GitHub
+    /// requests and Slack asks show once a round selects them.
+    fn queue(&self, runs: &[RunFolder], repos: &Object) -> Vec<Queued> {
+        let mut newest: HashMap<(String, i64), &RunFolder> = HashMap::new();
+        for run in runs {
+            if let Some(repo) = &run.repo {
+                newest.entry((repo.clone(), run.pr)).or_insert(run);
+            }
+        }
+        let reviewing: HashSet<String> = self
+            .round
+            .as_ref()
+            .and_then(|r| r["reviewing"].as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|p| p.as_str().map(String::from))
+            .collect();
+        let mut from_round = vec![];
+        if let (Some(Some(chosen)), Some(queued)) = (
+            &self.round_work,
+            self.round.as_ref().and_then(|r| r["queued"].as_array()),
+        ) {
+            for name in queued.iter().filter_map(Value::as_str) {
+                let found = chosen
+                    .iter()
+                    .rev()
+                    .find(|i| format!("{}#{}", str_of(i, "repo").unwrap_or(""), i["pr"]) == name);
+                from_round.extend(found.map(|i| (i.clone(), false)));
+            }
+        }
+        let (listed, later) = match crate::select::preview_listed(self.state, repos) {
+            Some(selection) => {
+                let held = crate::select::daily_limit_reason();
+                let later: Vec<(Object, bool)> = selection
+                    .drops
+                    .into_iter()
+                    .filter(|(_, why)| *why == held)
+                    .map(|(item, _)| (item, true))
+                    .collect();
+                (
+                    selection.work.into_iter().map(|i| (i, false)).collect(),
+                    later,
+                )
+            }
+            None => (vec![], vec![]),
         };
+        let mut out: Vec<Queued> = vec![];
+        for (item, held) in [from_round, listed, later].into_iter().flatten() {
+            let (Some(repo), Some(pr)) = (str_of(&item, "repo"), item["pr"].as_i64()) else {
+                continue;
+            };
+            let run = newest.get(&(repo.to_string(), pr)).copied();
+            let runs_now = reviewing.contains(&format!("{repo}#{pr}"))
+                || run.is_some_and(|r| self.running.contains_key(&fsx::name_of(&r.path)));
+            if runs_now || out.iter().any(|q| q.is_of(repo, pr)) {
+                continue;
+            }
+            let (start, ahead, starts_at, can_start) = self.starts(&item, held);
+            // A request for a PR Whooper never reviewed names it in the stack it read.
+            let me = item
+                .get("stack")
+                .and_then(|s| s["prs"].as_array())
+                .into_iter()
+                .flatten()
+                .find(|p| p["repo"] == repo && p["pr"] == pr);
+            let field = |key: &str| match run {
+                Some(r) => r.summary.get(key).cloned().unwrap_or(Value::Null),
+                None => me.map(|p| p[key].clone()).unwrap_or(Value::Null),
+            };
+            out.push(Queued {
+                kind: self.kind_word(&item, run),
+                start,
+                ahead,
+                starts_at,
+                can_start,
+                run_id: run.map(|r| fsx::name_of(&r.path)),
+                title: field("title"),
+                author: field("author"),
+                item,
+            });
+        }
+        out
+    }
+
+    /// The review the recheck list holds for the PR of run, its newest, at a newer head or of another
+    /// kind, such as a re-review or follow-up a sync queued, while no review of it started: the queue's
+    /// entry for the PR (Reader::queue), so the row and the queue agree, when the list's file was
+    /// written after run started and its record does not say retry, which a rerun's own line shows
+    /// (rerun_queued). The value is {kind, re-review or follow-up, head_sha, start, ahead, starts_at,
+    /// words, can_start}, from the entry (Reader::starts); words say so in the row's line, "re-review
+    /// queued · starts at 10:00"; can_start says whooper start can start it now.
+    fn next_review(
+        &self,
+        run: &RunFolder,
+        repo: &str,
+        item: Option<&Object>,
+        outcome: &str,
+    ) -> Option<Value> {
+        if outcome == "running" {
+            return None;
+        }
+        let queued = self.queue.iter().find(|q| q.is_of(repo, run.pr))?;
+        let (listed, item) = (&queued.item, item?);
+        if listed.get("head_sha") == item.get("head_sha") && listed.get("kind") == item.get("kind")
+        {
+            return None;
+        }
+        if written_at(&crate::work::recheck_path(self.state, listed))?
+            <= run.started.as_second() as f64
+        {
+            return None;
+        }
+        let record = read_object(&crate::work::record_path(self.state, listed));
+        if record.as_ref().and_then(|r| str_of(r, "status")) == Some("retry") {
+            return None;
+        }
+        let (noun, _) = crate::round::noun(listed);
+        let words = waiting_words(noun, true, queued.start, queued.ahead, queued.starts_at);
         Some(json!({
             "kind": noun,
             "head_sha": listed.get("head_sha"),
-            "start": start,
-            "ahead": ahead,
-            "starts_at": starts_at,
+            "start": queued.start,
+            "ahead": queued.ahead,
+            "starts_at": queued.starts_at.map(local_time),
             "words": words,
-            "can_start": !asked && !self.runs_now(repo, run.pr) && start != "held",
+            "can_start": queued.can_start,
         }))
     }
 
@@ -1311,7 +1474,7 @@ impl<'a> Reader<'a> {
             "next_review": repo
                 .as_ref()
                 .filter(|_| !superseded && rerun_at.is_none())
-                .and_then(|r| self.next_review(run, r, item, outcome, held)),
+                .and_then(|r| self.next_review(run, r, item, outcome)),
         })
         .as_object()
         .cloned()
@@ -1330,12 +1493,15 @@ fn rebased(run: &Path) -> Value {
 
 /// The review run folders, newest first, each with its summary, and the reader of their reviews,
 /// made after run_folders listed them (see Reader::new).
-fn read_runs(state: &Path) -> Result<(Vec<RunFolder>, Reader<'_>)> {
+/// repos is the config's [repos], which decides what the queue holds (Reader::queue).
+fn read_runs<'a>(state: &'a Path, repos: &Object) -> Result<(Vec<RunFolder>, Reader<'a>)> {
     let schema = findings_schema()?;
     let mut summaries = summaries(state, &schema);
     let runs = run_folders(state, &mut summaries, &schema);
     drop(summaries);
-    Ok((runs, Reader::new(state)?))
+    let mut reader = Reader::new(state)?;
+    reader.queue = reader.queue(&runs, repos);
+    Ok((runs, reader))
 }
 
 /// The reviews of the runs that started at or after since, newest first. Each PR's newest run says where
@@ -1407,8 +1573,10 @@ pub fn since_time(text: &str) -> Result<Timestamp> {
 /// gives its reviews and item, its status format 2 item, or null once the user removed it; unlike
 /// whooper-status, it lists them all. It prints the whole window at once, about 1 KB a review, so
 /// Prompting Time's 8 MiB output limit holds about 8,000; page the output if a window nears that.
-pub fn list_reviews(state: &Path, since: Option<Timestamp>) -> Result<Value> {
-    let (runs, reader) = read_runs(state)?;
+/// Beside them it gives the queued requests, the reviews that start soon (queued, as whooper-status
+/// gives them), and the lists' stacks.
+pub fn list_reviews(state: &Path, repos: &Object, since: Option<Timestamp>) -> Result<Value> {
+    let (runs, reader) = read_runs(state, repos)?;
     let now = fsx::now();
     let mut newer = HashSet::new();
     let mut listed: Vec<(Object, Option<&Object>)> = Vec::new();
@@ -1450,6 +1618,7 @@ pub fn list_reviews(state: &Path, since: Option<Timestamp>) -> Result<Value> {
         "since": since.map(|s| local_time(s.as_second())),
         "reviews": listed.into_iter().map(|(r, _)| r).collect::<Vec<_>>(),
         "requests": requests,
+        "queued": reader.queue.iter().map(Queued::to_json).collect::<Vec<_>>(),
         "stacks": stacks,
     }))
 }
@@ -1547,15 +1716,38 @@ pub fn short_time(iso: &str, now: &Zoned) -> String {
 /// starting…", "Rerun queued · starts when a review finishes (2 ahead)", "Rerun queued · Whooper is
 /// paused", or "Rerun queued · Whooper isn't running", with word in place of Rerun.
 pub fn start_words(word: &str, start: &str, ahead: usize) -> String {
-    match start {
-        "waits" if ahead > 0 => {
-            format!("{word} queued · starts when a review finishes ({ahead} ahead)")
-        }
-        "waits" => format!("{word} queued · starts when a review finishes"),
-        "paused" => format!("{word} queued · Whooper is paused"),
-        "stopped" => format!("{word} queued · Whooper isn't running"),
-        _ => format!("{word} starting…"),
-    }
+    waiting_words(word, true, start, ahead, None)
+}
+
+/// How a row words a review that waits to start, named word, from how it starts (Reader::starts):
+/// "re-review starting…" while it starts within moments; else word, with queued "re-review queued",
+/// then how it starts: "starts when a review finishes (2 ahead)", "Whooper is paused", "Whooper isn't
+/// running", "3 reviews of this PR today, so it starts tomorrow", or "starts at 10:00" for
+/// starts_at, or "starts next round" when that is unknown. A queued review's own row says "follow-up
+/// · starts at 10:00"; a review's row, for its PR's next review, "re-review queued · starts at 10:00".
+fn waiting_words(
+    word: &str,
+    queued: bool,
+    start: &str,
+    ahead: usize,
+    starts_at: Option<i64>,
+) -> String {
+    let how = match start {
+        "waits" if ahead > 0 => format!("starts when a review finishes ({ahead} ahead)"),
+        "waits" => "starts when a review finishes".into(),
+        "paused" => "Whooper is paused".into(),
+        "stopped" => "Whooper isn't running".into(),
+        "held" => format!(
+            "{} reviews of this PR today, so it starts tomorrow",
+            crate::select::MAX_RECHECKS_PER_DAY
+        ),
+        "scheduled" => match starts_at {
+            Some(at) => format!("starts at {}", short_time(&local_time(at), &fsx::now())),
+            None => "starts next round".into(),
+        },
+        _ => return format!("{word} starting…"),
+    };
+    format!("{word}{} · {how}", if queued { " queued" } else { "" })
 }
 
 /// Whether whooper-rerun queued another review of the review's PR that has not started.
@@ -1938,12 +2130,13 @@ fn status_v2(status: &Object, now: &Zoned) -> Object {
 }
 
 /// Whooper's status for whooper-status: whether whooper-run's round runs and what it reviews, whether
-/// Whooper is paused, when the next scheduled round starts, how the last round ended, what blocks
+/// Whooper is paused, when the next scheduled round starts, the reviews that start soon (queued, see
+/// Reader::queue), how the last round ended, what blocks
 /// every review, the reviews of the last 30 days, how many rounds started on each of the last 15 local
 /// days by result, and beside them the same status in Prompting Time's status format 2.
-pub fn read_status(state: &Path) -> Result<Value> {
+pub fn read_status(state: &Path, repos: &Object) -> Result<Value> {
     let read = |name: &str| fsx::read_text(&state.join(name));
-    let (runs, reader) = read_runs(state)?;
+    let (runs, reader) = read_runs(state, repos)?;
     let (next_round, current, record) =
         (reader.next_round, reader.round_holder, reader.round.clone());
     let last = read("last-round.json")
@@ -2006,6 +2199,7 @@ pub fn read_status(state: &Path) -> Result<Value> {
             "started_at": record.as_ref().and_then(|r| local(&r["started_at"])),
             "reviewing": reviewing_now(record.as_ref()),
         },
+        "queued": reader.queue.iter().map(Queued::to_json).collect::<Vec<_>>(),
         "last_round": last_round,
         "sync": {
             "last": crate::sync::last(state).map(|mut l| { l.remove("prs"); l.remove("branches"); Value::Object(l) }),

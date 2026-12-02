@@ -371,10 +371,13 @@ fn run(cli: Cli) -> Result<()> {
             return Ok(());
         }
         command => {
-            config::load_checked()?;
+            let (config, _) = config::load_checked()?;
+            let repos = config::table(&config.values, "repos");
             let state = config::state_dir();
             match command {
-                Command::Status => println!("{}", fsx::pretty(&status::read_status(&state)?)),
+                Command::Status => {
+                    println!("{}", fsx::pretty(&status::read_status(&state, repos)?))
+                }
                 Command::Show {
                     run_id,
                     file: Some(path),
@@ -424,7 +427,10 @@ fn run(cli: Cli) -> Result<()> {
                 )?,
                 Command::Reviews { since } => {
                     let since = since.as_deref().map(status::since_time).transpose()?;
-                    println!("{}", fsx::pretty(&status::list_reviews(&state, since)?))
+                    println!(
+                        "{}",
+                        fsx::pretty(&status::list_reviews(&state, repos, since)?)
+                    )
                 }
                 Command::Rerun {
                     item,
