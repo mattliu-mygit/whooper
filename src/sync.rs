@@ -5,8 +5,10 @@
 //! the commits since the PR's newest review change the PR's code, not a rebase that changes none, it
 //! puts a review of the new head on the recheck list for the next round: a
 //! follow-up when the newest review the user posted of the PR is a comment (src/follow_up.rs), else a
-//! re-review when the user has not posted, skipped, or removed the newest review (queue_rereview). It
-//! saves what it found in
+//! re-review when the user has not posted, skipped, or removed the newest review (queue_rereview). A
+//! PR whose newest review the user removed is read only when they posted that review as a comment in
+//! the last REMOVED_COMMENT_DAYS days: removing a posted review means done for now, and the author's
+//! next code change still gets a follow-up. It saves what it found in
 //! <state>/sync/last.json, which whooper-status reads, with each PR's base and head branches, from
 //! which whooper-status finds the stacks among the lists' PRs.
 //! The same reads bring each PR's details for the review page's PR tab, its description, labels, and
@@ -25,7 +27,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::LazyLock;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use regex::Regex;
 use serde_json::{Value, json};
@@ -53,6 +55,11 @@ const GH_SECONDS: u64 = 30;
 /// A sync stops before its next read when GitHub's GraphQL rate limit has fewer points left than
 /// this, leaving the rest for the user's own gh.
 const RESERVE: i64 = 100;
+/// How long after the user posted a review as a comment, by its submit.json's time, a sync still reads
+/// its PR once they removed the review, so the author's code changes get follow-ups. Past it, a PR
+/// whose newest review is removed is left alone, as one the user removed without posting always is,
+/// so closed PRs and long-quiet ones stop costing reads.
+const REMOVED_COMMENT_DAYS: u64 = 30;
 /// An <owner>/<repo> GitHub allows, which a sync asks about; another fails without a read.
 static VALID_REPO: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$").unwrap());
@@ -93,8 +100,8 @@ struct Target {
 }
 
 /// The newest run of each PR whose run.json names its repo, oldest PR number first within a repo,
-/// leaving out a PR whose newest run the user removed, as the lists do; and beside them each PR
-/// that has a run, by <owner>/<repo>#<pr>, those the user removed too.
+/// leaving out a PR whose newest run the user removed, as the lists do, unless follows_removed; and
+/// beside them each PR that has a run, by <owner>/<repo>#<pr>, those the user removed too.
 fn targets(state: &Path) -> (Vec<Target>, std::collections::HashSet<String>) {
     targets_of(
         fsx::entries(&state.join("runs"))
@@ -115,6 +122,7 @@ fn targets_of(
 ) -> (Vec<Target>, std::collections::HashSet<String>) {
     let mut seen = std::collections::HashSet::new();
     let mut found = vec![];
+    let now = SystemTime::now();
     for (run, item, removed) in runs {
         let run_id = fsx::name_of(&run);
         let Some((_, pr)) = parse_run_id(&run_id) else {
@@ -126,7 +134,7 @@ fn targets_of(
         let Some(repo) = str_of(&item, "repo").map(String::from) else {
             continue;
         };
-        if !seen.insert(key(&repo, pr)) || removed {
+        if !seen.insert(key(&repo, pr)) || (removed && !follows_removed(&run, now)) {
             continue;
         }
         found.push(Target {
@@ -139,6 +147,20 @@ fn targets_of(
     }
     found.sort_by(|a, b| (&a.repo, a.pr).cmp(&(&b.repo, b.pr)));
     (found, seen)
+}
+
+/// Whether a sync reads the PR of run, its newest review, which the user removed: they posted it with
+/// whooper submit as a comment, not an approval, REMOVED_COMMENT_DAYS days ago or less, and did not
+/// skip it. Removing a posted comment means done for now, not never again, so the author's next code
+/// change gets a follow-up (crate::follow_up::queue); a review the user removed without posting stays
+/// unread, which holds back its re-reviews.
+fn follows_removed(run: &Path, now: SystemTime) -> bool {
+    let window = Duration::from_secs(REMOVED_COMMENT_DAYS * 24 * 60 * 60);
+    !run.join(SKIPPED_BY_USER).exists()
+        && crate::follow_up::commented_head(run).is_some()
+        && fs::metadata(run.join("submit.json"))
+            .and_then(|m| m.modified())
+            .is_ok_and(|at| now.duration_since(at).unwrap_or_default() <= window)
 }
 
 fn key(repo: &str, pr: i64) -> String {
@@ -612,12 +634,12 @@ const REREVIEW_REASON: &str = "New commits changed the code since this PR's last
 /// list: the newest review's work item, of the same kind, at found's head and against the base branch
 /// the PR has now. None when the user posted that review, as a follow-up (crate::follow_up) or nothing
 /// comes after a posted comment or approval; when they skipped it (sync reads no PR whose newest review
-/// they removed); or when it is a follow-up, which follow_up::queue covers. At most one per head: none
-/// once a record at the new head and kind exists, as after a review there, or when the list holds the
-/// PR at that head or for another kind of work, such as a follow-up (work::list_new_head). Select then
-/// holds it as any listed item: no round starts outside the schedule's hours or while paused, and a PR
-/// with MAX_RECHECKS_PER_DAY reviews of other heads today waits for the next day. Returns whether it
-/// listed one.
+/// they removed without posting it); or when it is a follow-up, which follow_up::queue covers. At most
+/// one per head: none once a record at the new head and kind exists, as after a review there, or when
+/// the list holds the PR at that head or for another kind of work, such as a follow-up
+/// (work::list_new_head). Select then holds it as any listed item: no round starts outside the
+/// schedule's hours or while paused, and a PR with MAX_RECHECKS_PER_DAY reviews of other heads today
+/// waits for the next day. Returns whether it listed one.
 fn queue_rereview(state: &Path, target: &Target, found: &Found) -> Result<bool> {
     let Some(mut item) = read_object(&target.run.join("run.json")) else {
         return Ok(false);
@@ -904,7 +926,8 @@ fn save_one(
 /// and message those of the last whole sync. It reads GitHub before it takes the sync lock and saves
 /// nothing while a sync or select holds that lock, since that sync saves the PR itself. Returns
 /// {run_id, checked, why, entry}: checked false with why for a run that is not its PR's newest, one
-/// the user removed, a merged PR's, or one a sync holds the lock over; fails when GitHub's read fails.
+/// the user removed (unless follows_removed), a merged PR's, or one a sync holds the lock over; fails
+/// when GitHub's read fails.
 pub fn check_one(state: &Path, settings: &SyncSettings, run_id: &str) -> Result<Value> {
     crate::status::run_dir(state, run_id, "whooper-sync")?;
     let not_checked =

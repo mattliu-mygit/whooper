@@ -2,8 +2,10 @@
 //! the author pushes commits that change the PR's code, whooper sync puts a follow-up on the recheck
 //! list: a work item of kind follow_up at the new head, naming the posted review. So does each later
 //! push that changes the code while the newest review the user posted is that comment, as when the
-//! user did not post a follow-up. A rebase that changes no code, a later posted approval, a review the
-//! user skipped or removed, and a merged or closed PR get none.
+//! user did not post a follow-up. Removing the posted review means done for now, not never again: its
+//! PR still gets a follow-up, which shows in the lists as a review of its own. A rebase that changes no
+//! code, a later posted approval, a review the user skipped, a newest review they removed without
+//! posting it (sync does not read its PR), and a merged or closed PR get none.
 //!
 //! Before the run starts, whooper-review saves what the follow-up checks: follow-up.json, the comments
 //! the user posted with each thread's replies, from the review's github.json, and follow-up.patch, what
@@ -20,7 +22,7 @@ use std::process::{Command, Stdio};
 use serde_json::{Value, json};
 
 use crate::fsx::{self, Object, Result, read_object, str_of};
-use crate::status::{REMOVED_BY_USER, SKIPPED_BY_USER};
+use crate::status::SKIPPED_BY_USER;
 
 /// A follow-up's kind of work, which its records are named by: <head>.follow_up.json.
 pub const KIND: &str = "follow_up";
@@ -63,7 +65,8 @@ fn newest_posted(state: &Path, repo: &str, pr: i64) -> Option<PathBuf> {
 /// head_now, whose base branch is base_ref. The caller found the change. The follow-up checks the
 /// posted review's comments, and its diff (incremental_diff) starts at the head newest applies to, so
 /// after a follow-up the user did not post, the next one reviews only the commits since that follow-up.
-/// None when the newest posted review is an approval, or the user skipped or removed it or newest. At
+/// None when the newest posted review is an approval, or the user skipped it or newest; removing either
+/// does not count, since sync hands over no newest run the user removed but a posted comment. At
 /// most one per head: none once a record at head_now names a follow-up, or the list holds the PR at
 /// that head or for another kind of work (work::list_new_head). Returns whether it listed one.
 pub fn queue(state: &Path, newest: &Path, head_now: &str, base_ref: &str) -> Result<bool> {
@@ -83,9 +86,8 @@ pub fn queue(state: &Path, newest: &Path, head_now: &str, base_ref: &str) -> Res
     ) else {
         return Ok(false);
     };
-    let marked =
-        |run: &Path| run.join(SKIPPED_BY_USER).exists() || run.join(REMOVED_BY_USER).exists();
-    if posted == head_now || marked(&posted_run) || marked(newest) {
+    let skipped = |run: &Path| run.join(SKIPPED_BY_USER).exists();
+    if posted == head_now || skipped(&posted_run) || skipped(newest) {
         return Ok(false);
     }
     let item = json!({

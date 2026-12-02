@@ -6,6 +6,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use crate::common::*;
 use crate::rebases::{REPO, RUN_ID, Rebases, lines};
@@ -108,17 +109,46 @@ fn a_sync_queues_one_follow_up_for_each_new_head_once_the_code_changed_after_a_p
     assert_eq!(listed(&r).unwrap()["head_sha"], third);
     assert_eq!(listed(&r).unwrap()["follow_up"]["head_sha"], first);
 
-    // Removing the review it follows up on takes the follow-up off the list.
+    // Removing the review it follows up on, the user's step once they posted it, keeps the follow-up.
     fs::write(run.join("removed-by-user"), "").unwrap();
     r.poll(&[]);
     let (work, said) = r.select();
-    assert!(work.is_empty(), "{said}");
-    assert!(said.contains("removed by the user"), "{said}");
-    assert_eq!(listed(&r), None);
+    assert_eq!(work, vec![listed(&r).unwrap()], "{said}");
 }
 
 #[test]
-fn no_follow_up_for_a_rebase_an_approval_a_skipped_or_removed_review_or_a_merged_pr() {
+fn a_posted_comment_the_user_removed_gets_follow_ups_for_30_days() {
+    let (r, run, first, second) = changed_pr();
+    posted(&run, &first, "COMMENT");
+    fs::write(run.join("removed-by-user"), "").unwrap();
+    on_github(&r, "OPEN", &second);
+    let submit = fs::File::options()
+        .write(true)
+        .open(run.join("submit.json"))
+        .unwrap();
+    let days_ago = |days: u64| SystemTime::now() - Duration::from_secs(days * 24 * 60 * 60);
+
+    // Posted 31 days ago, the removed review's PR is not read.
+    submit.set_modified(days_ago(31)).unwrap();
+    let synced = sync(&r);
+    assert_eq!(synced["prs"], json!([]), "{synced}");
+    assert_eq!(listed(&r), None);
+
+    // Posted 29 days ago, it is, and the code change gets a follow-up the next round reviews.
+    submit.set_modified(days_ago(29)).unwrap();
+    let synced = sync(&r);
+    assert_eq!(synced["message"], "1 with new commits, 1 follow-up queued");
+    assert_eq!(
+        listed(&r).unwrap()["follow_up"],
+        json!({"run_id": RUN_ID, "head_sha": first, "since_head": first})
+    );
+    r.poll(&[]);
+    let (work, said) = r.select();
+    assert_eq!(work, vec![listed(&r).unwrap()], "{said}");
+}
+
+#[test]
+fn no_follow_up_for_a_rebase_an_approval_a_skipped_review_or_a_merged_pr() {
     // A rebase that changes no code.
     let (r, run, head) = crate::rebases::rebased_pr();
     let first = read_json(&run.join("run.json"))["head_sha"]
@@ -132,18 +162,27 @@ fn no_follow_up_for_a_rebase_an_approval_a_skipped_or_removed_review_or_a_merged
 
     type Setup = fn(&Path, &str);
     // A review not posted gets a re-review instead (rereviews.rs).
-    let cases: [(&str, &str, Setup); 4] = [
+    let cases: [(&str, &str, Setup); 5] = [
         ("an approval", "OPEN", |run, first| {
             posted(run, first, "APPROVE")
+        }),
+        ("an approval the user removed", "OPEN", |run, first| {
+            posted(run, first, "APPROVE");
+            fs::write(run.join("removed-by-user"), "").unwrap();
         }),
         ("a review the user skipped", "OPEN", |run, first| {
             posted(run, first, "COMMENT");
             fs::write(run.join("skipped-by-user"), "").unwrap();
         }),
-        ("a review the user removed", "OPEN", |run, first| {
-            posted(run, first, "COMMENT");
-            fs::write(run.join("removed-by-user"), "").unwrap();
-        }),
+        (
+            "a review the user skipped and removed",
+            "OPEN",
+            |run, first| {
+                posted(run, first, "COMMENT");
+                fs::write(run.join("skipped-by-user"), "").unwrap();
+                fs::write(run.join("removed-by-user"), "").unwrap();
+            },
+        ),
         ("a merged PR", "MERGED", |run, first| {
             posted(run, first, "COMMENT")
         }),
@@ -446,7 +485,7 @@ esac"#,
 }
 
 #[test]
-fn no_chained_follow_up_after_a_later_approval_or_once_the_user_skipped_or_removed_a_review() {
+fn no_chained_follow_up_after_a_later_approval_a_skip_or_removing_the_unposted_follow_up() {
     let (r, _, follow, _, second, third) = chained_pr();
     posted(&follow, &second, "APPROVE");
     on_github(&r, "OPEN", &third);
@@ -454,7 +493,7 @@ fn no_chained_follow_up_after_a_later_approval_or_once_the_user_skipped_or_remov
     assert_eq!(synced["prs"][0]["code_change"], true, "{synced}");
     assert_eq!(listed(&r), None, "{synced}");
 
-    // Skipping the unposted follow-up also stops them, as removing the posted review does.
+    // Skipping the unposted follow-up also stops them; removing the posted review does not.
     let (r, run, follow, ..) = chained_pr();
     let third = r.git(&["rev-parse", "pr-12"]);
     on_github(&r, "OPEN", &third);
@@ -463,26 +502,24 @@ fn no_chained_follow_up_after_a_later_approval_or_once_the_user_skipped_or_remov
     assert_eq!(listed(&r), None);
     fs::remove_file(follow.join("skipped-by-user")).unwrap();
     fs::write(run.join("removed-by-user"), "").unwrap();
-    let synced = sync(&r);
-    assert_eq!(
-        (
-            &synced["prs"][0]["code_change"],
-            &synced["prs"][0]["follow_up_queued"]
-        ),
-        (&json!(true), &Value::Null)
-    );
-    assert_eq!(listed(&r), None);
+    assert_eq!(sync(&r)["prs"][0]["follow_up_queued"], true);
+    r.poll(&[]);
+    let (work, said) = r.select();
+    assert_eq!(work, vec![listed(&r).unwrap()], "{said}");
 
-    // Removing the posted review takes a listed follow-up off the list, though the newest is the
-    // follow-up the user did not post.
-    let (r, run, ..) = chained_pr();
+    // Removing the follow-up the user did not post, the PR's newest review, takes a listed follow-up
+    // off the list, and later syncs no longer read the PR, as for any review removed unposted.
+    let (r, _, follow, ..) = chained_pr();
     let third = r.git(&["rev-parse", "pr-12"]);
     on_github(&r, "OPEN", &third);
     assert_eq!(sync(&r)["prs"][0]["follow_up_queued"], true);
-    fs::write(run.join("removed-by-user"), "").unwrap();
+    fs::write(follow.join("removed-by-user"), "").unwrap();
     r.poll(&[]);
     let (work, said) = r.select();
     assert!(work.is_empty(), "{said}");
     assert!(said.contains("removed by the user"), "{said}");
+    assert_eq!(listed(&r), None);
+    let synced = sync(&r);
+    assert_eq!(synced["prs"], json!([]), "{synced}");
     assert_eq!(listed(&r), None);
 }

@@ -583,6 +583,10 @@ it reruns. A new request that waits for the next round gets a run of its own rat
 removed run that waits. `--undo` puts a review that waits back on the recheck list when whooper-select
 took it off, so the next round reviews it again.
 
+Removing a review you posted as a comment means done for now, not never again: when the author
+then pushes a code change, whooper-sync still queues a follow-up, which shows in your lists as a
+review of its own ([Follow-up reviews](#follow-up-reviews)).
+
 It refuses a run ID that names no run directory and a review that is still running. Prompting Time
 runs it as the manifest's `remove` action, adding the run ID, and `--undo` after it to undo; a
 review's row menu there adds `--item` before the run ID, which works too. `--item` given more than
@@ -936,9 +940,10 @@ now`. Prompting Time runs it as the manifest's `request` action.
 bin/whooper sync   # reads each listed review's PR on GitHub; posts nothing
 ```
 
-whooper-sync reads, for the newest review of each PR that you did not remove, whether GitHub has
-merged or closed the PR, its head, and its last 100 commits, with one GraphQL read (`gh api
-graphql`) for every 25 PRs, so about 90 PRs take 4 reads of about 3 seconds each. GitHub fails a
+whooper-sync reads, for the newest review of each PR that you did not remove, or removed after
+posting it as a comment in the last 30 days ([Follow-up reviews](#follow-up-reviews)), whether
+GitHub has merged or closed the PR, its head, and its last 100 commits, with one GraphQL read (`gh
+api graphql`) for every 25 PRs, so about 90 PRs take 4 reads of about 3 seconds each. GitHub fails a
 read it works on for more than about 10 seconds with HTTP 504, so a read that fails that way, or
 that gh gives up on after 30 seconds, is read again as two halves, down to one PR, and each such
 failure logs one line, such as `whooper-sync: couldn't read 25 PRs, wandb/core#64500 to #64731: gh:
@@ -1519,22 +1524,30 @@ review, so no poll brings the PR back. A follow-up does: when whooper-sync finds
 new commits since its newest review, that the newest review of the PR you posted with whooper-submit
 is a comment, not an approval, and that the PR's own change at the new head differs from the one the
 newest review read (the comparison of [No-op rebases](#no-op-rebases)), it puts a work item of kind
-`follow_up` on the recheck list: at the new head, with `source` `follow_up` and `follow_up` naming the
-posted review's run, the head you posted it on, and `since_head`, the head the PR's newest review
-applies to, where the follow-up's diff starts. The newest review is the posted one, or a follow-up of
-it you read but did not post. The next round reviews it, inside the `[schedule]` hours and not
-while paused, as it does the rest of the list, and the limit of 3 a day holds it. A rebase or a
-merge of the base branch that changes none of the PR's code gets no follow-up, nor does a PR whose
-newest posted review is an approval, such as one you posted after the comment, a PR none of whose
-reviews you posted, a posted review or newest review you skipped or removed, a merged or closed PR,
-or a head that already has a follow-up's record, listed or done. The list keeps another item of the
-PR, whose review comes anyway; a follow-up of an older head gives way to the new one. Removing the
-posted review, or the newest one, takes its follow-up off the list. For example, you comment on line
-16 of #12 at head `abc1234`; the author pushes `def5678`, which changes that line; the next sync logs
-`1 with new commits, 1 follow-up queued`, and the next round reviews `def5678` as a follow-up. You
-read that follow-up but don't post it; the author pushes `0123abc`, which changes line 3; the next
-round follows up on your line 16 comment again, at `0123abc`, and its diff holds only line 3's
-change, since `def5678`.
+`follow_up` on the recheck list: at the new head, with `source` `follow_up` and `follow_up` naming
+the posted review's run, the head you posted it on, and `since_head`, the head the PR's newest
+review applies to, where the follow-up's diff starts. The newest review is the posted one, or a
+follow-up of it you read but did not post. The next round reviews it, inside the `[schedule]` hours
+and not while paused, as it does the rest of the list, and the limit of 3 a day holds it. A rebase
+or a merge of the base branch that changes none of the PR's code gets no follow-up, nor does a PR
+whose newest posted review is an approval, such as one you posted after the comment, a PR none of
+whose reviews you posted, a posted review or newest review you skipped, a merged or closed PR, or a
+head that already has a follow-up's record, listed or done. The list keeps another item of the PR,
+whose review comes anyway; a follow-up of an older head gives way to the new one. For example, you
+comment on line 16 of #12 at head `abc1234`; the author pushes `def5678`, which changes that line;
+the next sync logs `1 with new commits, 1 follow-up queued`, and the next round reviews `def5678` as
+a follow-up. You read that follow-up but don't post it; the author pushes `0123abc`, which changes
+line 3; the next round follows up on your line 16 comment again, at `0123abc`, and its diff holds
+only line 3's change, since `def5678`.
+
+Removing the posted review, your usual step once it is on GitHub, means done for now: whooper-sync
+still reads the PR while the posted review is its newest, for 30 days after you posted it, by
+`submit.json`'s time, and the next code change gets a follow-up, which shows in your lists as a new
+review, not a removed one. For example, you post comments on #12 and remove the review; the author
+pushes a fix; the next sync logs `1 with new commits, 1 follow-up queued`. Removing a newer review you
+did not post, as a follow-up that waits or one you read, takes a listed follow-up off the list, and
+syncs then leave the PR alone, as for any review you removed without posting it, until a new review
+request.
 
 Before its run starts, the follow-up's review saves `follow-up.json` in its run folder: the posted
 review's comments, c1, c2, ..., in the order you posted them, each with its file and line, its link on
