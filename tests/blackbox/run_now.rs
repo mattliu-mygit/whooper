@@ -7,7 +7,7 @@ use std::fs;
 use std::time::{Duration, Instant};
 
 use crate::common::*;
-use crate::parallel::{counted, fake_prs, lines, start, started_reviews};
+use crate::parallel::{counted, fake_prs, lines, started_reviews};
 use serde_json::{Value, json};
 
 /// Sets [schedule] days to every day but today, so whooper run starts no scheduled round.
@@ -67,7 +67,7 @@ fn a_rerun_outside_the_hours_starts_its_review_at_once_in_a_round_of_the_users_r
     outside_hours(&w);
     let id = earlier_review(&w, 12);
     let log = w.root().join("log");
-    let _run = start(&w, &["run"], &log);
+    let _run = w.start(&["run"], &log);
     wait_for("whooper run to wait for the next round", || {
         fs::read_to_string(&log)
             .unwrap()
@@ -123,7 +123,7 @@ fn a_rerun_during_a_round_starts_in_its_free_slot_at_once() {
     .unwrap();
     let id = earlier_review(&w, 12);
     let log = w.root().join("log");
-    let _run = start(&w, &["run"], &log);
+    let _run = w.start(&["run"], &log);
     wait_for("PR 13's review to run", || {
         lines(&agents.join("order")).len() == 1
     });
@@ -160,7 +160,7 @@ fn a_rerun_while_every_slot_is_busy_starts_next_ahead_of_the_reviews_that_wait()
     .unwrap();
     let id = earlier_review(&w, 12);
     let log = w.root().join("log");
-    let _run = start(&w, &["run"], &log);
+    let _run = w.start(&["run"], &log);
     wait_for("two reviews to run", || {
         lines(&agents.join("order")).len() == 2
     });
@@ -204,7 +204,7 @@ fn a_pause_holds_a_rerun_through_a_restart_in_place_until_resume_starts_it() {
     outside_hours(&w);
     let id = earlier_review(&w, 12);
     let log = w.root().join("log");
-    let run = start(&w, &["run"], &log);
+    let run = w.start(&["run"], &log);
     wait_for("whooper run to wait for the next round", || {
         fs::read_to_string(&log)
             .unwrap()

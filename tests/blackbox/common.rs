@@ -7,6 +7,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output};
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -171,6 +172,16 @@ impl Whooper {
             .env("GOCACHE", go_cache())
             .env_remove("WHOOPER_RUN");
         command
+    }
+
+    /// Starts whooper with args as a Started, its output in the file log.
+    pub fn start(&self, args: &[&str], log: &Path) -> Started {
+        let out = fs::File::create(log).unwrap();
+        Started::spawn(
+            self.command(args)
+                .stdout(out.try_clone().unwrap())
+                .stderr(out),
+        )
     }
 
     pub fn run(&self, args: &[&str]) -> Output {
@@ -447,9 +458,34 @@ impl std::ops::DerefMut for Holder {
 }
 
 impl Drop for Whooper {
-    /// Gives back write permission on the asks' read-only checkouts, without which TempDir could not
-    /// delete them.
+    /// Fails the test if it left a process running whose command line or environment names the
+    /// throwaway folder, and kills it; then gives back write permission on the asks' read-only
+    /// checkouts, without which TempDir could not delete them.
     fn drop(&mut self) {
+        let root = self.root();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut left = running_in(&root);
+        while !left.is_empty() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(100));
+            left = running_in(&root);
+        }
+        if !left.is_empty() {
+            let pids: Vec<String> = left.iter().map(i32::to_string).collect();
+            let named = Command::new("ps")
+                .args(["-ww", "-o", "pid=,command=", "-p", &pids.join(",")])
+                .output()
+                .unwrap();
+            for &pid in &left {
+                unsafe { libc::kill(pid, libc::SIGKILL) };
+            }
+            // A second panic while the test's own failure unwinds would abort every test.
+            if !std::thread::panicking() {
+                panic!(
+                    "the test left processes running, now killed:\n{}",
+                    String::from_utf8_lossy(&named.stdout)
+                );
+            }
+        }
         let trees = self.root().join("cache/whooper/ask-trees");
         if trees.exists() {
             let _ = Command::new("chmod")
@@ -458,6 +494,74 @@ impl Drop for Whooper {
                 .arg(&trees)
                 .status();
         }
+    }
+}
+
+/// The processes still running whose command line or environment names folder: a whooper command
+/// the test started has HOME=<folder>/home, and a fake runs as bash <folder>/bin/<name>. ps shows no
+/// environment for macOS's own programs, such as a fake's sleep, so those go unseen; Started's process
+/// group stops them.
+fn running_in(folder: &Path) -> Vec<i32> {
+    let out = Command::new("ps")
+        .args(["-Eww", "-ax", "-o", "pid=,command="])
+        .output()
+        .unwrap();
+    let mark = format!("{}/", folder.display());
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter(|line| line.contains(&mark))
+        .filter_map(|line| line.split_whitespace().next()?.parse().ok())
+        .collect()
+}
+
+/// A long-running whooper command, such as whooper run or round, started by Started::spawn in a process
+/// group of its own. Dropping it, when the test ends or an assertion fails first, sends the group a TERM,
+/// so the command stops the groups it started, then a SIGKILL to what is left, so no test leaves a
+/// whooper run polling. A restart in place keeps the process and its group.
+pub struct Started(pub Child);
+
+impl Started {
+    pub fn spawn(command: &mut Command) -> Started {
+        Started(command.process_group(0).spawn().unwrap())
+    }
+}
+
+impl std::ops::Deref for Started {
+    type Target = Child;
+    fn deref(&self) -> &Child {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Started {
+    fn deref_mut(&mut self) -> &mut Child {
+        &mut self.0
+    }
+}
+
+impl Drop for Started {
+    fn drop(&mut self) {
+        let group = self.0.id() as i32;
+        if self.0.try_wait().unwrap().is_none() {
+            unsafe { libc::killpg(group, libc::SIGTERM) };
+            ends(&mut self.0, 8);
+        }
+        unsafe { libc::killpg(group, libc::SIGKILL) };
+        let _ = self.0.wait();
+    }
+}
+
+/// Waits up to seconds for child to end and returns its exit code, or None.
+pub fn ends(child: &mut Child, seconds: u64) -> Option<i32> {
+    let deadline = Instant::now() + Duration::from_secs(seconds);
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            return status.code();
+        }
+        if Instant::now() > deadline {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(50));
     }
 }
 
@@ -508,25 +612,22 @@ pub fn alive(pid: i32) -> bool {
 
 /// Waits up to seconds for process pid to end, and returns whether it did.
 pub fn ends_within(pid: i32, seconds: u64) -> bool {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
+    let deadline = Instant::now() + Duration::from_secs(seconds);
     while alive(pid) {
-        if std::time::Instant::now() > deadline {
+        if Instant::now() > deadline {
             return false;
         }
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        std::thread::sleep(Duration::from_millis(50));
     }
     true
 }
 
 /// Waits up to 60 seconds for condition, failing the test with what otherwise.
 pub fn wait_for(what: &str, mut condition: impl FnMut() -> bool) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while !condition() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "timed out waiting for {what}"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(50));
     }
 }
 

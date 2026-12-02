@@ -685,12 +685,11 @@ fn a_round_or_run_refuses_while_a_live_copy_holds_its_lock() {
 #[test]
 fn a_paused_run_skips_rounds_and_a_stop_ends_it_and_removes_its_lock() {
     let w = Whooper::new();
-    let mut run = w
-        .command(&["run"])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
+    let mut run = Started::spawn(
+        w.command(&["run"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null()),
+    );
     let deadline = Instant::now() + Duration::from_secs(30);
     while !w.state.join("run.lock/pid").exists() {
         assert!(Instant::now() < deadline);

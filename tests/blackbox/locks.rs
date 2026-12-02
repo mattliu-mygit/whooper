@@ -4,7 +4,6 @@
 
 use std::fs;
 use std::os::fd::AsRawFd;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::time::Duration;
@@ -61,14 +60,13 @@ fn waiting_whooper() -> (Whooper, PathBuf) {
     (w, item)
 }
 
-fn start(w: &Whooper, args: &[String]) -> Child {
+fn start(w: &Whooper, args: &[String]) -> Started {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    w.command(&args)
-        .process_group(0)
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap()
+    Started::spawn(
+        w.command(&args)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped()),
+    )
 }
 
 /// Stops a command started by start, and whatever it started in its group, with a TERM.

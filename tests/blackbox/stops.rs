@@ -4,9 +4,7 @@
 //! review, and a failed command's fixed reason.
 
 use std::fs;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Child;
 use std::time::{Duration, Instant};
 
 use crate::common::*;
@@ -22,63 +20,6 @@ fn kill_groups(pids: &[i32]) {
             libc::kill(-pid, libc::SIGKILL);
             libc::kill(pid, libc::SIGKILL);
         }
-    }
-}
-
-/// A command started by start, which is stopped when the test ends, even when an
-/// assertion fails first, so no failed test leaves a whooper run polling.
-struct Started(Child);
-
-impl std::ops::Deref for Started {
-    type Target = Child;
-    fn deref(&self) -> &Child {
-        &self.0
-    }
-}
-
-impl std::ops::DerefMut for Started {
-    fn deref_mut(&mut self) -> &mut Child {
-        &mut self.0
-    }
-}
-
-impl Drop for Started {
-    fn drop(&mut self) {
-        // A TERM first, so the command stops the groups it started, then a SIGKILL to what is left.
-        if self.0.try_wait().unwrap().is_none() {
-            unsafe { libc::killpg(self.0.id() as i32, libc::SIGTERM) };
-            ends(&mut self.0, 8);
-        }
-        unsafe { libc::killpg(self.0.id() as i32, libc::SIGKILL) };
-        let _ = self.0.wait();
-    }
-}
-
-/// Starts whooper with args in a process group of its own, its output in the file log.
-fn start(w: &Whooper, args: &[&str], log: &Path, env: &[(&str, &str)]) -> Started {
-    let out = fs::File::create(log).unwrap();
-    Started(
-        w.command(args)
-            .envs(env.iter().copied())
-            .process_group(0)
-            .stdout(out.try_clone().unwrap())
-            .stderr(out)
-            .spawn()
-            .unwrap(),
-    )
-}
-
-/// Waits up to seconds for child to end and returns its exit code, or None.
-fn ends(child: &mut Child, seconds: u64) -> Option<i32> {
-    let deadline = Instant::now() + Duration::from_secs(seconds);
-    loop {
-        if let Some(status) = child.try_wait().unwrap() {
-            return status.code();
-        }
-        if Instant::now() > deadline {
-            return None;
-        }
-        std::thread::sleep(Duration::from_millis(50));
     }
 }
 
@@ -151,12 +92,7 @@ fn an_interrupted_review_saves_that_it_was_interrupted() {
         "teardown",
         &format!("cp '{}' '{}'", record.display(), at_teardown.display()),
     );
-    let mut review = start(
-        &w,
-        &["review", item.to_str().unwrap()],
-        &w.root().join("log"),
-        &[],
-    );
+    let mut review = w.start(&["review", item.to_str().unwrap()], &w.root().join("log"));
     wait_for("the review run to start", || agent.exists());
     // README.md stops a review with a TERM to whooper review alone.
     unsafe { libc::kill(review.id() as i32, libc::SIGTERM) };
@@ -200,7 +136,7 @@ fn a_stop_reaches_the_setup_or_teardown_script_and_kills_it_4_seconds_later_if_i
             set_script(&w, name, &body);
         }
         let log = w.root().join("log");
-        let mut review = start(&w, &["review", item.to_str().unwrap()], &log, &[]);
+        let mut review = w.start(&["review", item.to_str().unwrap()], &log);
         wait_for("the script to start", || {
             pid.exists() || review.try_wait().unwrap().is_some()
         });
@@ -298,7 +234,13 @@ fn stop_review(waits: &str) -> StoppedReview {
         _ => "run",
     });
     let log = w.root().join("log");
-    let mut command = start(&w, &args, &log, &[("TMPDIR", tmp.to_str().unwrap())]);
+    let out = fs::File::create(&log).unwrap();
+    let mut command = Started::spawn(
+        w.command(&args)
+            .env("TMPDIR", &tmp)
+            .stdout(out.try_clone().unwrap())
+            .stderr(out),
+    );
     wait_for("the program the stop catches to wait", || {
         fs::read_to_string(&caught).is_ok_and(|t| !t.is_empty())
             || command.try_wait().unwrap().is_some()
@@ -404,7 +346,7 @@ fn a_stop_of_whooper_run_ends_its_round_review_and_run_before_prompting_times_si
             ),
         );
         let log = w.root().join("log");
-        let mut run = start(&w, &["run"], &log, &[]);
+        let mut run = w.start(&["run"], &log);
         wait_for("the review run to start", || {
             pids.join("run").exists() || run.try_wait().unwrap().is_some()
         });
@@ -471,7 +413,7 @@ fn a_second_signal_while_whooper_run_or_a_round_stops_its_child_leaves_no_lock_b
             ),
         );
         let log = w.root().join("log");
-        let mut child = start(&w, &[command], &log, &[]);
+        let mut child = w.start(&[command], &log);
         wait_for("the review run to start", || {
             agent.exists() || child.try_wait().unwrap().is_some()
         });
@@ -508,7 +450,7 @@ fn a_round_stopped_during_a_review_reports_that_review_as_interrupted() {
         &format!("echo $$ > '{}'\nexec sleep 600", agent.display()),
     );
     let log = w.root().join("log");
-    let mut run = start(&w, &["run"], &log, &[]);
+    let mut run = w.start(&["run"], &log);
     wait_for("the review run to start", || agent.exists());
     let status = w.status();
     let running = status["round"].clone();
@@ -558,7 +500,7 @@ fn skipping_a_review_a_round_runs_stops_it_quietly_and_holds_back_its_pr_until_u
         &format!("echo $$ > '{}'\nexec sleep 30", agent.display()),
     );
     let log = w.root().join("log");
-    let mut round = start(&w, &["round"], &log, &[]);
+    let mut round = w.start(&["round"], &log);
     wait_for("the review run to start", || agent.exists());
     let run = only_run(&w);
     let id = run.file_name().unwrap().to_str().unwrap();
@@ -665,7 +607,7 @@ fn whooper_restart_restarts_run_in_place_and_the_new_run_waits_for_the_round_and
         "{refused:?}"
     );
     let log = w.root().join("log");
-    let mut run = start(&w, &["run"], &log, &[]);
+    let mut run = w.start(&["run"], &log);
     wait_for("the review run to start", || {
         agent.exists() || run.try_wait().unwrap().is_some()
     });
@@ -791,7 +733,7 @@ fn a_stop_after_a_restart_in_place_still_stops_the_round_and_its_review_before_t
         &format!("echo $$ > '{}'\nexec sleep 600", agent.display()),
     );
     let log = w.root().join("log");
-    let mut run = start(&w, &["run"], &log, &[]);
+    let mut run = w.start(&["run"], &log);
     wait_for("the review run to start", || {
         agent.exists() || run.try_wait().unwrap().is_some()
     });
@@ -912,12 +854,7 @@ fn a_review_stopped_while_its_connections_step_runs_stops_the_step() {
     fake_gopls(&w, &events, &w.root().join("never"));
     let agent = w.root().join("agent.pid");
     w.fake_claude(&format!("echo $$ > '{}'; exec sleep 60;", agent.display()));
-    let mut review = start(
-        &w,
-        &["review", item.to_str().unwrap()],
-        &w.root().join("log"),
-        &[],
-    );
+    let mut review = w.start(&["review", item.to_str().unwrap()], &w.root().join("log"));
     let gopls = w.root().join("gopls.pid");
     wait_for("gopls and the agent to start", || {
         (gopls.exists() && agent.exists()) || review.try_wait().unwrap().is_some()
