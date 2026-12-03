@@ -19,6 +19,11 @@
 //! GitHub fails a read it works on for more than about 10 seconds with HTTP 504, so a read GitHub
 //! times out on is read again in two halves, down to one PR, until the sync has read for READ_SECONDS.
 //!
+//! For each open PR whose newest posted review is a comment, a sync also reads the PR's review threads,
+//! in reads of their own, and puts a follow-up on the recheck list when someone other than the user
+//! and no bot replied in a thread of that review since the PR's newest review
+//! (crate::follow_up::new_replies), with no code change too.
+//!
 //! A sync holds an exclusive flock on <state>/sync while it runs, and whooper-select holds it too, so
 //! no two syncs run at once and a sync never marks a review while a round selects its work.
 
@@ -43,6 +48,9 @@ const CHUNK: usize = 25;
 /// PRs a read asks the checks' lists of at once: GitHub takes about 0.4 seconds a PR to list 100
 /// checks, and wandb/core's PRs have about 140, so 10 took it 4 seconds and 20 failed with HTTP 504.
 const CHECKS_CHUNK: usize = 8;
+/// PRs a read asks the review threads of at once (crate::follow_up::THREAD_FIELDS): up to 100 threads
+/// of 100 comments each is 10,000 nodes a PR, so 8 come to 80,000 of GitHub's 500,000.
+const THREADS_CHUNK: usize = 8;
 /// How long a sync may read GitHub in all, in seconds: past it, it reads no more, and the PRs left
 /// fail with why, so reads GitHub keeps timing out on never hold the sync lock for long.
 const READ_SECONDS: u64 = 120;
@@ -238,6 +246,52 @@ fn query(chunk: &[&Target]) -> String {
 /// The read of the checks' list of each PR in chunk.
 fn checks_query(chunk: &[&Target]) -> String {
     query_of(chunk, crate::details::CHECKS)
+}
+
+/// The read of the review threads of each PR in chunk.
+fn threads_query(chunk: &[&Target]) -> String {
+    query_of(chunk, crate::follow_up::THREAD_FIELDS)
+}
+
+/// The new replies in the threads of the user's posted comment (crate::follow_up::new_replies) of each
+/// PR of open, the open PRs a sync read, by <owner>/<repo>#<pr>; it reads the threads only of those
+/// whose newest posted review is a comment (follow_up::watches), so most syncs read none. A PR whose
+/// threads couldn't be read has none; read_all logged why.
+fn read_replies(
+    reads: &mut Reads,
+    state: &Path,
+    bots: &[String],
+    open: &[&Target],
+) -> Result<HashMap<String, crate::follow_up::NewReplies>> {
+    let mut found = HashMap::new();
+    if open.is_empty() {
+        return Ok(found);
+    }
+    let posted = crate::follow_up::posted_prs(state);
+    let watched: Vec<&Target> = open
+        .iter()
+        .copied()
+        .filter(|t| {
+            posted.contains(&(t.repo.clone(), t.pr)) && crate::follow_up::watches(state, &t.run)
+        })
+        .collect();
+    if watched.is_empty() {
+        return Ok(found);
+    }
+    for (target, answer) in reads.read_all(
+        &watched,
+        THREADS_CHUNK,
+        threads_query,
+        "the review threads of ",
+    )? {
+        if let Some(replies) = answer
+            .ok()
+            .and_then(|pr| crate::follow_up::new_replies(state, &target.run, &pr, bots))
+        {
+            found.insert(key(&target.repo, target.pr), replies);
+        }
+    }
+    Ok(found)
 }
 
 /// Why a whole gh read failed: GitHub gave up on it or gh's time ran out, which a smaller read may
@@ -474,6 +528,7 @@ fn needs_checks(saved: Option<&Object>, pr: &Value) -> bool {
 
 /// What GitHub said of one PR: its state, head, recent commits, oldest first, base and head
 /// branches, and whether its head branch is in a fork.
+#[derive(Clone)]
 struct Found {
     state: String,
     head: String,
@@ -812,11 +867,16 @@ fn save_details(reads: &mut Reads, read_prs: Vec<(&Target, Value)>) -> Result<()
 }
 
 /// For each PR at prs[i] whose new commits change its code, puts the next review on the recheck list,
-/// marking its entry: a follow-up (crate::follow_up::queue), else a re-review (queue_rereview).
-/// Returns how many follow-ups and re-reviews it queued.
+/// marking its entry: a follow-up (crate::follow_up::queue), else a re-review (queue_rereview). Then
+/// for each open PR of open with new replies in its posted comment's threads (replies, by
+/// <owner>/<repo>#<pr>), marks its entry's new_replies, and when no follow-up was queued for it, puts
+/// one on the list for the replies (follow_up::queue_replies); a code change and replies at once get
+/// the one follow-up, which checks both. Returns how many follow-ups and re-reviews it queued.
 fn queue_next_reviews(
     state: &Path,
     moved: &[(usize, &Target, Found)],
+    open: &[(usize, &Target, Found)],
+    replies: &HashMap<String, crate::follow_up::NewReplies>,
     prs: &mut [Value],
 ) -> Result<(usize, usize)> {
     let (mut follow_ups, mut rereviews) = (0, 0);
@@ -824,12 +884,31 @@ fn queue_next_reviews(
         if prs[*i]["outcome"] != "new_commits" || prs[*i]["code_change"] != true {
             continue;
         }
-        if crate::follow_up::queue(state, &target.run, &found.head, &found.base_ref)? {
+        let new = replies.get(&key(&target.repo, target.pr));
+        if crate::follow_up::queue(state, &target.run, &found.head, &found.base_ref, new)? {
             prs[*i]["follow_up_queued"] = json!(true);
             follow_ups += 1;
         } else if queue_rereview(state, target, found)? {
             prs[*i]["rereview_queued"] = json!(true);
             rereviews += 1;
+        }
+    }
+    for (i, target, found) in open {
+        let Some(new) = replies.get(&key(&target.repo, target.pr)) else {
+            continue;
+        };
+        prs[*i]["new_replies"] = json!(new.count);
+        if prs[*i]["follow_up_queued"] != true
+            && crate::follow_up::queue_replies(
+                state,
+                &target.run,
+                &found.head,
+                &found.base_ref,
+                new,
+            )?
+        {
+            prs[*i]["follow_up_queued"] = json!(true);
+            follow_ups += 1;
         }
     }
     Ok((follow_ups, rereviews))
@@ -919,7 +998,8 @@ fn save_one(
     Ok(())
 }
 
-/// whooper sync --run <run-id>: reads run's PR's state and head now, with one small GraphQL read, as
+/// whooper sync --run <run-id>: reads run's PR's state and head now, with one small GraphQL read, and
+/// its review threads with another when its newest posted review is a comment, as
 /// the page does when it opens the review, and saves what it found in last.json the way a sync does
 /// for that PR: its entry and branches replace the PR's, and the review is marked, its rebase checked,
 /// a follow-up or re-review queued, and since.json saved as a sync would. The rest of last.json stays, its counts
@@ -952,6 +1032,12 @@ pub fn check_one(state: &Path, settings: &SyncSettings, run_id: &str) -> Result<
             key(&target.repo, target.pr)
         ),
     };
+    let open: Vec<&Target> = if found.state == "open" {
+        vec![target]
+    } else {
+        vec![]
+    };
+    let replies = read_replies(&mut reads, state, &settings.bots, &open)?;
     let Some(_held) = crate::lock::try_exclusive(&folder(state))? else {
         return not_checked("a sync runs now, which saves what it finds");
     };
@@ -966,13 +1052,14 @@ pub fn check_one(state: &Path, settings: &SyncSettings, run_id: &str) -> Result<
     let branch = json!({"state": found.state, "base_ref": found.base_ref,
                         "head_ref": found.head_ref, "fork": found.fork});
     let mut prs = vec![Value::Object(entry)];
+    let open: Vec<(usize, &Target, Found)> = open.iter().map(|t| (0, *t, found.clone())).collect();
     let moved = if prs[0]["outcome"] == "new_commits" {
         vec![(0, target, found)]
     } else {
         vec![]
     };
     check_rebases(state, &before, &moved, &mut prs)?;
-    queue_next_reviews(state, &moved, &mut prs)?;
+    queue_next_reviews(state, &moved, &open, &replies, &mut prs)?;
     save_since(&moved, &prs)?;
     let mut entry = prs.pop().unwrap_or_default();
     // Its own time, so the head it read counts as newer than a poll's since the last whole sync.
@@ -1019,8 +1106,9 @@ pub fn sync(state: &Path, settings: &SyncSettings) -> Result<Value> {
         ));
     }
     let mut moved: Vec<(usize, &Target, Found)> = vec![];
-    // The PRs this sync read that are open, whose stacks it may read again.
-    let mut open_now: Vec<&Target> = vec![];
+    // The PRs this sync read that are open, whose stacks it may read again and whose threads it reads
+    // for new replies.
+    let mut open_now: Vec<(usize, &Target, Found)> = vec![];
     // Each PR this sync read, with its pullRequest, whose details it saves once it has their checks.
     let mut read_prs: Vec<(&Target, Value)> = vec![];
     for (target, answer) in reads.read_all(&asked, CHUNK, query, "")? {
@@ -1056,10 +1144,10 @@ pub fn sync(state: &Path, settings: &SyncSettings) -> Result<Value> {
             settings,
             &running,
         )?;
-        if found.state == "open" {
-            open_now.push(target);
-        }
         let i = prs.len();
+        if found.state == "open" {
+            open_now.push((i, target, found.clone()));
+        }
         prs.push(Value::Object(entry));
         if prs[i]["outcome"] == "new_commits" {
             moved.push((i, target, found));
@@ -1067,11 +1155,13 @@ pub fn sync(state: &Path, settings: &SyncSettings) -> Result<Value> {
         read_prs.push((target, pr));
     }
     save_details(&mut reads, read_prs)?;
+    let open_targets: Vec<&Target> = open_now.iter().map(|(_, t, _)| *t).collect();
+    let replies = read_replies(&mut reads, state, &settings.bots, &open_targets)?;
     check_rebases(state, &before, &moved, &mut prs)?;
-    let (follow_ups, rereviews) = queue_next_reviews(state, &moved, &mut prs)?;
+    let (follow_ups, rereviews) = queue_next_reviews(state, &moved, &open_now, &replies, &mut prs)?;
     save_since(&moved, &prs)?;
     if reads.stop.is_none() {
-        save_stacks(&open_now, &branches)?;
+        save_stacks(&open_targets, &branches)?;
     }
     let Reads {
         calls,

@@ -2647,9 +2647,29 @@ button.walk-stack-box:focus-visible {
   font-weight: 600;
 }
 
+/* Each status's word says it; its color repeats it: green for a fix or answer that holds, red for one
+   that doesn't, orange for a comment still open or not checked. */
+.walk-your-comments li[data-status="fixed"] .walk-comment-status,
+.walk-your-comments li[data-status="answered"] .walk-comment-status {
+  color: var(--s-success);
+}
+
+.walk-your-comments li[data-status="fixed_incorrectly"] .walk-comment-status,
+.walk-your-comments li[data-status="answer_wrong"] .walk-comment-status {
+  color: var(--s-error);
+}
+
 .walk-your-comments li[data-status="open"] .walk-comment-status,
 .walk-your-comments li[data-status="unchecked"] .walk-comment-status {
   color: var(--s-warning);
+}
+
+.walk-comment-problem {
+  font-size: var(--s-size-sm);
+}
+
+.walk-thread-reply {
+  margin-top: var(--s-space-4);
 }
 
 .walk-comment-evidence {

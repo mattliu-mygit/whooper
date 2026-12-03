@@ -13,8 +13,18 @@ use crate::status::{REMOVED_BY_USER, SKIPPED_BY_USER, parse_run_id, run_dir, run
 /// Records fail at most this many times at one head before select stops retrying it.
 pub const MAX_FAILURES: i64 = 3;
 
-/// The record of work on one head and kind: <owner>-<repo>-<pr>/<head>.<kind>.json under prs/.
+/// The record of work on one head and kind: <owner>-<repo>-<pr>/<head>.<kind>.json under prs/. A
+/// follow-up that new replies queued at that head (crate::follow_up::queue_replies) is
+/// <head>.r<reply>.follow_up.json, by the GitHub ID of the newest reply, so each new reply gets a
+/// follow-up of its own at one head; the name still starts with the head and ends with the kind, which
+/// the daily limit and the recorded heads read.
 pub fn record_path(state: &Path, item: &Object) -> PathBuf {
+    let head = str_of(item, "head_sha").unwrap_or_default();
+    let follow = item.get("follow_up").unwrap_or(&Value::Null);
+    let reply = match follow["reply_id"].as_i64() {
+        Some(id) if follow["reply_head"] == head => format!(".r{id}"),
+        _ => String::new(),
+    };
     state
         .join("prs")
         .join(format!(
@@ -23,8 +33,7 @@ pub fn record_path(state: &Path, item: &Object) -> PathBuf {
             item["pr"]
         ))
         .join(format!(
-            "{}.{}.json",
-            str_of(item, "head_sha").unwrap_or_default(),
+            "{head}{reply}.{}.json",
             str_of(item, "kind").unwrap_or_default()
         ))
 }

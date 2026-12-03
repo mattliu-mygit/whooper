@@ -77,19 +77,33 @@ pub fn exists(path: &str) -> std::result::Result<bool, String> {
 /// Posts request as a review of repo's pull request pr, and returns GitHub's response, or gh's error
 /// output and output when it fails.
 pub fn post_review(repo: &str, pr: &str, request: &Value) -> std::result::Result<Value, String> {
+    post(&format!("repos/{repo}/pulls/{pr}/reviews"), request)
+}
+
+/// Posts body as a reply in the thread of review comment comment_id of repo's pull request pr, with
+/// GitHub's replies endpoint, and returns GitHub's response, or gh's error output and output when it
+/// fails.
+pub fn post_reply(
+    repo: &str,
+    pr: &str,
+    comment_id: i64,
+    body: &str,
+) -> std::result::Result<Value, String> {
+    post(
+        &format!("repos/{repo}/pulls/{pr}/comments/{comment_id}/replies"),
+        &serde_json::json!({"body": body}),
+    )
+}
+
+/// POSTs input to GitHub's REST endpoint with gh api, and returns GitHub's response, or gh's error
+/// output and output when it fails.
+fn post(endpoint: &str, input: &Value) -> std::result::Result<Value, String> {
     let mut file = tempfile::NamedTempFile::new().map_err(|e| e.to_string())?;
-    file.write_all(serde_json::to_string_pretty(request).unwrap().as_bytes())
+    file.write_all(serde_json::to_string_pretty(input).unwrap().as_bytes())
         .map_err(|e| e.to_string())?;
     let path = file.path().to_string_lossy().into_owned();
     let out = Command::new("gh")
-        .args([
-            "api",
-            "--method",
-            "POST",
-            &format!("repos/{repo}/pulls/{pr}/reviews"),
-            "--input",
-            &path,
-        ])
+        .args(["api", "--method", "POST", endpoint, "--input", &path])
         .output()
         .map_err(|e| e.to_string())?;
     let (stdout, stderr) = (

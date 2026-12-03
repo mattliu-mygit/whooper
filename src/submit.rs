@@ -250,6 +250,71 @@ pub fn dropped_comments(result: &Value) -> (Vec<Value>, Vec<Value>) {
     (kept, problems)
 }
 
+/// The replies a follow-up drafted in the threads of the user's posted comments, from findings.json's
+/// thread_replies (result), that Whooper keeps, each as a draft with its ID, reply-<comment> such as
+/// reply-c1, the comment it answers with that comment's GitHub ID, link, path, and line from the run's
+/// follow-up.json (crate::follow_up), a title, and its body; and one problem for each other, as
+/// dropped_comments says them. A reply is skipped when it does not fit the schema's item, names no
+/// comment of follow-up.json that has a GitHub ID to reply to, or names one an earlier reply named.
+pub fn thread_replies(run: &Path, result: &Value) -> (Vec<Value>, Vec<Value>) {
+    let problem = |at: String, reason: String| json!({"action": "couldn't read", "item": "thread reply", "at": at, "title": null, "reason": reason});
+    let Some(list) = result.get("thread_replies") else {
+        return (vec![], vec![]);
+    };
+    let Some(list) = list.as_array() else {
+        let reason = "thread_replies is not a list".to_string();
+        return (vec![], vec![problem("thread_replies".into(), reason)]);
+    };
+    let item = match findings_schema() {
+        Ok(schema) => schema["properties"]["thread_replies"]["items"].clone(),
+        Err(e) => {
+            let reason = format!("schemas/findings.json cannot be read: {}", e.message);
+            return (vec![], vec![problem("thread_replies".into(), reason)]);
+        }
+    };
+    let posted: Vec<Value> = crate::follow_up::read(run)
+        .and_then(|f| f.get("comments").and_then(Value::as_array).cloned())
+        .unwrap_or_default();
+    let (mut kept, mut problems) = (Vec::<Value>::new(), vec![]);
+    for (i, r) in list.iter().enumerate() {
+        let at = format!("thread_replies[{i}]");
+        let comment = r["comment"].as_str().unwrap_or_default();
+        let checked = crate::schema::check(r, &item, &at).and_then(|()| {
+            let c = posted
+                .iter()
+                .find(|c| c["id"] == comment)
+                .ok_or_else(|| format!("the follow-up has no comment {comment}"))?;
+            if c["github_id"].is_null() {
+                return Err(format!(
+                    "Whooper couldn't find {comment} on GitHub to reply to"
+                ));
+            }
+            if kept.iter().any(|k| k["comment"] == comment) {
+                return Err(format!("an earlier reply answers {comment} too"));
+            }
+            Ok(c.clone())
+        });
+        match checked {
+            Ok(c) => kept.push(json!({
+                "id": format!("reply-{comment}"), "comment": comment, "github_id": c["github_id"],
+                "url": c["url"], "path": c["path"], "line": c["line"], "side": "RIGHT", "kind": "thread_reply",
+                "title": format!("a reply in the thread of your comment {comment}"), "body": r["body"],
+            })),
+            Err(reason) => problems.push(problem(at, reason)),
+        }
+    }
+    (kept, problems)
+}
+
+/// The thread replies (thread_replies) the user has not discarded.
+fn kept_replies(run: &Path, result: &Value, drafts: &Value) -> Vec<Value> {
+    thread_replies(run, result)
+        .0
+        .into_iter()
+        .filter(|r| !discarded(drafts, r))
+        .collect()
+}
+
 /// The user's choices for a review run, from drafts.json: the review's event, APPROVE or COMMENT, its
 /// message, and per finding ID whether its comment is included and its edited text. Until the user
 /// changes anything, every finding on a line of the diff starts included, and the review starts as an
@@ -258,7 +323,8 @@ pub fn dropped_comments(result: &Value) -> (Vec<Value>, Vec<Value>) {
 /// comment. A candidate the review left out (dropped_comments) starts left out too, and the page says
 /// the review left it out, and why. The drafts carried in from the PR's previous review (carried.json)
 /// start as the user's added comments, each included or left out as the user had it there, or left out
-/// by Whooper when the review says it is fixed or its line is gone.
+/// by Whooper when the review says it is fixed or its line is gone. A follow-up's replies in the user's
+/// threads (thread_replies) start included.
 pub fn read_drafts(run: &Path) -> Result<Value> {
     match fsx::read_json(&run.join("drafts.json")) {
         Some(drafts) => Ok(drafts),
@@ -296,6 +362,11 @@ fn starting_choices(run: &Path, result: &Value) -> Value {
             )
         })
         .collect();
+    // A reply the review drafted in a thread of the user's starts included, as a finding does.
+    for r in thread_replies(run, result).0 {
+        let id = r["id"].as_str().unwrap_or_default().to_string();
+        choices.insert(id, json!({"included": true}));
+    }
     let mut comments = vec![];
     for mut c in crate::carried::comments(run) {
         let included = c.as_object_mut().and_then(|c| c.remove("included"));
@@ -341,8 +412,9 @@ pub fn draft_comments(result: &Value, drafts: &Value) -> Object {
 
 /// What argues against approving the PR: a review that failed, with failure.txt's reason; a review
 /// the run skipped; a verdict other than approve_once_ci_passes; each finding that is not a nit; and
-/// each candidate the review left out, and each comment carried in from a finding or candidate of the
-/// PR's previous review, that the user included, whose comment, as it would post, is not a nit. A
+/// each candidate the review left out, each reply a follow-up drafted in the user's threads, and each
+/// comment carried in from a finding or candidate of the PR's previous review, that the user included,
+/// whose comment, as it would post, is not a nit; a thread reply with no label posts as an issue. A
 /// comment that stays left out never posts, so it argues for nothing. It reads drafts.json itself, not
 /// read_drafts, whose first drafts call this; without the file, the drafts are the starting choices.
 pub fn run_concerns(run: &Path, result: &Value) -> Vec<String> {
@@ -388,10 +460,12 @@ fn concerns(run: &Path, result: &Value, drafts: &Value) -> Vec<String> {
         }
     }
     let dropped = dropped_comments(result).0;
+    let replies = kept_replies(run, result, drafts);
     let carried = added_comments(drafts).filter(|c| c["origin"] == "finding");
     for (what, d) in dropped
         .iter()
         .map(|d| ("left-out comment", d))
+        .chain(replies.iter().map(|r| ("thread reply", r)))
         .chain(carried.map(|c| ("carried comment", c)))
     {
         let id = d["id"].as_str().unwrap_or_default();
@@ -416,13 +490,15 @@ fn concerns(run: &Path, result: &Value, drafts: &Value) -> Vec<String> {
     concerns
 }
 
-/// The Conventional Comments label a finding of kind posts with when its text opens with none, and a
+/// The Conventional Comments label a finding of kind posts with when its text opens with none, a reply
+/// in a thread of the user's (kind thread_reply), which says a fix or answer doesn't hold: issue, and a
 /// candidate the review left out, which has no kind: suggestion.
 fn kind_label(kind: &Value) -> &'static str {
     match kind.as_str() {
         Some("caller_visible_bug" | "ci_failure") => "issue",
         Some("nit") => "nit",
         Some("question") => "question",
+        Some("thread_reply") => "issue",
         _ => "suggestion",
     }
 }
@@ -528,11 +604,13 @@ fn change_drafts(run: &Path, change: &str, args: &[String]) -> Result<Value> {
         .into_iter()
         .filter(|d| !discarded(&drafts, d))
         .collect();
+    let replies = kept_replies(run, &findings, &drafts);
     let mut ids: Vec<String> = findings["findings"]
         .as_array()
         .into_iter()
         .flatten()
         .chain(&dropped)
+        .chain(&replies)
         .chain(added_comments(&drafts))
         .filter_map(|f| f["id"].as_str().map(String::from))
         .collect();
@@ -546,7 +624,7 @@ fn change_drafts(run: &Path, change: &str, args: &[String]) -> Result<Value> {
             let id = add_comment(run, &mut drafts, &ids, args, origin)?;
             ids.push(id);
         }
-        "remove" if dropped.iter().any(|d| d["id"] == args[0]) => {
+        "remove" if dropped.iter().chain(&replies).any(|d| d["id"] == args[0]) => {
             discard_dropped(&mut drafts, &args[0])
         }
         "remove" => remove_comment(&mut drafts, &findings, &args[0])?,
@@ -602,8 +680,9 @@ pub fn discarded(drafts: &Value, d: &Value) -> bool {
         .is_some_and(|ids| ids.contains(&d["id"]))
 }
 
-/// Discards the candidate id the review left out: drafts lists it under discarded, which the page
-/// no longer shows and which never posts, and forgets its choice and edited text.
+/// Discards the candidate id the review left out, or a reply it drafted in a thread of the user's:
+/// drafts lists it under discarded, which the page no longer shows and which never posts, and forgets
+/// its choice and edited text.
 fn discard_dropped(drafts: &mut Value, id: &str) {
     match drafts["discarded"].as_array_mut() {
         Some(ids) => ids.push(json!(id)),
@@ -798,6 +877,28 @@ fn review_comments(result: &Value, drafts: &Value) -> Vec<(Value, String)> {
     comments
 }
 
+/// The replies whooper-submit posts in the threads of the user's posted comments, as (reply, body)
+/// pairs in findings.json's order: each thread reply (thread_replies) the drafts include and the user
+/// did not discard, its body VETTED, a blank line, and the user's text or else the review's, opened
+/// with its Conventional Comments label, or **issue:** (labeled).
+fn reply_posts(run: &Path, result: &Value, drafts: &Value) -> Vec<(Value, String)> {
+    kept_replies(run, result, drafts)
+        .into_iter()
+        .filter_map(|r| {
+            let choice = &drafts["findings"][r["id"].as_str().unwrap_or_default()];
+            if choice["included"] != true {
+                return None;
+            }
+            let text = choice["text"]
+                .as_str()
+                .or(r["body"].as_str())
+                .unwrap_or_default();
+            let body = format!("{VETTED}\n\n{}", labeled(text, &r["kind"]));
+            Some((r, body))
+        })
+        .collect()
+}
+
 fn refuse(code: i32, message: String) -> Exit {
     Exit::new(code, message)
 }
@@ -806,8 +907,8 @@ fn refuse(code: i32, message: String) -> Exit {
 /// refuses a review a live whooper-review still runs, a run whose review was submitted or is posting,
 /// a review that did not finish, and, with OUTSIDE_DIFF_EXIT, one that includes a comment on a line
 /// outside the PR's diff, where GitHub takes no comment, judged from the run's diff.patch.
-/// A review's findings, drafts, and the comments it would post.
-type ToSubmit = (Value, Value, Vec<(Value, String)>);
+/// A review's findings, drafts, the comments it would post, and the replies it would post in threads.
+type ToSubmit = (Value, Value, Vec<(Value, String)>, Vec<(Value, String)>);
 
 fn review_to_submit(state: &Path, run: &Path) -> Result<ToSubmit> {
     if running_runs(state).contains_key(&fsx::name_of(run)) {
@@ -834,6 +935,7 @@ fn review_to_submit(state: &Path, run: &Path) -> Result<ToSubmit> {
     let result = read_valid_findings(run, "submit")?;
     let drafts = read_drafts(run)?;
     let comments = review_comments(&result, &drafts);
+    let replies = reply_posts(run, &result, &drafts);
     let files =
         crate::diff::diff_files(&fsx::read_text(&run.join("diff.patch")).unwrap_or_default());
     let outside: Vec<&Value> = comments
@@ -860,7 +962,7 @@ fn review_to_submit(state: &Path, run: &Path) -> Result<ToSubmit> {
             ),
         ));
     }
-    Ok((result, drafts, comments))
+    Ok((result, drafts, comments, replies))
 }
 
 /// comments, moved to their lines at the head a no-op rebase carried the review to, each on the same
@@ -931,7 +1033,7 @@ pub fn submit(state: &Path, run_id: &str, flags: &SubmitFlags) -> Result<()> {
     );
     review_to_submit(state, &run)?;
     let head_now = gh::head(&repo, &pr)?;
-    let (result, drafts, comments) = review_to_submit(state, &run)?;
+    let (result, drafts, comments, replies) = review_to_submit(state, &run)?;
     let comments = on_carried_head(&run, comments)?;
     // A review a no-op rebase carried forward posts on the head it carried to.
     let head = crate::rebase::applies_to(&run, &item).unwrap_or_default();
@@ -951,7 +1053,9 @@ pub fn submit(state: &Path, run_id: &str, flags: &SubmitFlags) -> Result<()> {
     }
     let event = drafts["event"].as_str().unwrap_or("COMMENT");
     let mut message = drafts["message"].as_str().unwrap_or_default().to_string();
-    if comments.is_empty() && event == "COMMENT" && message.trim().is_empty() {
+    // A comment with no line comment and no message posts no review, only its thread replies.
+    let posts_review = !comments.is_empty() || event != "COMMENT" || !message.trim().is_empty();
+    if !posts_review && replies.is_empty() {
         fail!(
             "whooper-submit: nothing to submit: the drafts include no comment, have no message, and do not approve; change them with bin/whooper draft"
         );
@@ -991,6 +1095,15 @@ pub fn submit(state: &Path, run_id: &str, flags: &SubmitFlags) -> Result<()> {
                 );
                 (place, body.as_str())
             })
+            .chain(replies.iter().map(|(r, body)| {
+                let place = format!(
+                    "in the reply to your comment {} on {}:{}",
+                    r["comment"].as_str().unwrap_or_default(),
+                    r["path"].as_str().unwrap_or_default(),
+                    r["line"]
+                );
+                (place, body.as_str())
+            }))
             .chain([("in the message".to_string(), message.as_str())]);
         for (place, text) in places {
             for handle in mentions(text) {
@@ -1019,12 +1132,20 @@ pub fn submit(state: &Path, run_id: &str, flags: &SubmitFlags) -> Result<()> {
             ),
         ));
     }
-    let request = json!({
+    let mut request = json!({
         "commit_id": head,
         "event": event,
         "body": message,
         "comments": comments.iter().map(|(f, text)| json!({"path": f["path"], "line": f["line"], "side": f["side"], "body": text})).collect::<Vec<_>>(),
     });
+    // The thread replies are part of what the fingerprint names, and post apart from the review, each
+    // as a reply to its comment; a request without any has no replies key, as before there were any.
+    if !replies.is_empty() {
+        request["replies"] = replies
+            .iter()
+            .map(|(r, body)| json!({"comment_id": r["github_id"], "body": body}))
+            .collect();
+    }
     // The fingerprint names these exact bytes, so the submit Prompting Time runs after its
     // confirmation, with --expect, posts nothing the user did not see.
     let text = fsx::pretty(&request);
@@ -1057,23 +1178,80 @@ pub fn submit(state: &Path, run_id: &str, flags: &SubmitFlags) -> Result<()> {
             run.display()
         );
     }
-    match gh::post_review(&repo, &pr, &request) {
-        Ok(response) => {
-            let posted = json!({"status": "posted", "request": request, "response": response});
-            fsx::write_file(&run.join("submit.json"), &fsx::pretty(&posted), false)?;
-            println!(
-                "posted the review: {}",
-                response["html_url"].as_str().unwrap_or_default()
-            );
-            Ok(())
+    let response = if posts_review {
+        let mut review = request.clone();
+        if let Some(r) = review.as_object_mut() {
+            r.remove("replies");
         }
-        Err(printed) => {
-            let _ = fs::remove_file(run.join("submit.json"));
-            fail!(
-                "whooper-submit: posting failed; unless GitHub answered with an error, check the PR before submitting again:\n{printed}"
-            )
+        match gh::post_review(&repo, &pr, &review) {
+            Ok(response) => response,
+            Err(printed) => {
+                let _ = fs::remove_file(run.join("submit.json"));
+                fail!(
+                    "whooper-submit: posting failed; unless GitHub answered with an error, check the PR before submitting again:\n{printed}"
+                )
+            }
+        }
+    } else {
+        Value::Null
+    };
+    // The replies post one by one after the review; the first that fails stops the rest, and
+    // submit.json says which posted.
+    let mut posted_replies = vec![];
+    let mut failed = None;
+    for (r, body) in &replies {
+        let id = r["github_id"].as_i64().unwrap_or_default();
+        match gh::post_reply(&repo, &pr, id, body) {
+            Ok(answer) => posted_replies.push(answer),
+            Err(printed) => {
+                failed = Some((
+                    r["comment"].as_str().unwrap_or_default().to_string(),
+                    printed,
+                ));
+                break;
+            }
         }
     }
+    if let Some((comment, printed)) = &failed
+        && !posts_review
+        && posted_replies.is_empty()
+    {
+        let _ = fs::remove_file(run.join("submit.json"));
+        fail!(
+            "whooper-submit: posting the reply to your comment {comment} failed; unless GitHub answered with an error, check the PR before submitting again:\n{printed}"
+        )
+    }
+    let mut posted = json!({"status": "posted", "request": request, "response": response});
+    if !replies.is_empty() {
+        posted["replies"] = json!(posted_replies);
+    }
+    fsx::write_file(&run.join("submit.json"), &fsx::pretty(&posted), false)?;
+    if posts_review {
+        println!(
+            "posted the review: {}",
+            response["html_url"].as_str().unwrap_or_default()
+        );
+    }
+    for answer in &posted_replies {
+        println!(
+            "posted a reply: {}",
+            answer["html_url"].as_str().unwrap_or_default()
+        );
+    }
+    if let Some((comment, printed)) = failed {
+        let left = replies.len() - posted_replies.len();
+        fail!(
+            "whooper-submit: posted {}, but posting the reply to your comment {comment} failed, so {} not posted; post {} on GitHub by hand:\n{printed}",
+            if posts_review {
+                "the review"
+            } else {
+                "the replies before it"
+            },
+            fsx::plural(left, "reply is", "replies are"),
+            if left == 1 { "it" } else { "them" }
+        )
+    }
+    Ok(())
 }
 
 #[cfg(test)]

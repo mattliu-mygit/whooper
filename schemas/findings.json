@@ -62,6 +62,19 @@
         }
       }
     },
+    "thread_replies": {
+      "type": "array",
+      "description": "Only in a follow-up: a reply in the thread of each posted comment whose fix or answer does not hold (fixed_incorrectly or answer_wrong), at most one per comment. The user chooses whether to post each; Whooper posts it as a reply in that thread. Whooper checks each on its own and skips one that does not fit, so a bad one never fails the run.",
+      "items": {
+        "type": "object",
+        "required": ["comment", "body"],
+        "additionalProperties": false,
+        "properties": {
+          "comment": { "type": "string", "pattern": "^c[1-9][0-9]*$", "description": "The posted comment's ID in the prompt, such as c1." },
+          "body": { "type": "string", "minLength": 1, "maxLength": 3000, "description": "The reply as the user would post it, opened with its Conventional Comments label, such as **issue:**." }
+        }
+      }
+    },
     "carried": {
       "type": "array",
       "description": "Only when the prompt lists the user's drafts from the previous review: where each goes now and whether it still applies, one entry per draft. Whooper copies each draft's text itself, checks each entry on its own, and moves a draft without an entry it keeps by line, so a bad entry never fails the run.",

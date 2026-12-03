@@ -613,9 +613,9 @@ pub fn round(user: bool) -> Result<()> {
                     let follow_up =
                         crate::follow_up::read(run).map(|_| crate::follow_up::addressed(run));
                     let (title, addressed) = match follow_up {
-                        Some(Some((done, total))) => (
+                        Some(Some(a)) => (
                             format!("Whooper followed up on {pr}"),
-                            format!("{done} of {total} of your comments addressed. "),
+                            format!("Your comments: {}. ", a.words()),
                         ),
                         Some(None) => (format!("Whooper followed up on {pr}"), String::new()),
                         None => (format!("Whooper reviewed {pr}"), String::new()),

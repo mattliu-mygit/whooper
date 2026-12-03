@@ -183,10 +183,10 @@ pub fn findings_schema() -> Result<Value> {
 }
 
 /// Ok when a review's findings.json, value, fits schema, and otherwise where it first breaks it, with
-/// place naming the value. Its dropped and carried lists are left out of the check:
-/// submit::dropped_comments checks each candidate there on its own and skips one that breaks the
-/// schema, and carried::finish moves a draft by line when its entry breaks it, so a bad item never
-/// fails the run.
+/// place naming the value. Its dropped, thread_replies, and carried lists are left out of the check:
+/// submit::dropped_comments and submit::thread_replies check each item there on their own and skip one
+/// that breaks the schema, and carried::finish moves a draft by line when its entry breaks it, so a bad
+/// item never fails the run.
 pub fn check_findings(
     value: &Value,
     schema: &Value,
@@ -195,6 +195,7 @@ pub fn check_findings(
     let mut value = value.clone();
     if let Some(result) = value.as_object_mut() {
         result.remove("dropped");
+        result.remove("thread_replies");
         result.remove("carried");
     }
     crate::schema::check(&value, schema, place)
@@ -324,14 +325,15 @@ fn summarize(run: &Path, schema: &Value) -> Value {
 }
 
 /// For a follow-up review, how many of the comments it checks the overview Whooper keeps says were
-/// fixed or answered, and how many there are, as {addressed, total}, or {} before it says; else null.
+/// fixed or answered and hold, how many there are, and how many were fixed or answered in a way that
+/// doesn't hold, as {addressed, total, wrong}, or {} before it says; else null.
 fn follow_up_counts(run: &Path) -> Value {
     if crate::follow_up::read(run).is_none() {
         return Value::Null;
     }
     crate::follow_up::addressed(run).map_or(
         json!({}),
-        |(done, total)| json!({"addressed": done, "total": total}),
+        |a| json!({"addressed": a.done, "total": a.total, "wrong": a.wrong}),
     )
 }
 
@@ -1967,10 +1969,13 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
     }
     // A follow-up of the user's posted comments says so, with how many the author addressed.
     if let Some(counts) = review.get("follow_up").and_then(Value::as_object) {
-        let count = |key: &str| counts.get(key).and_then(Value::as_u64);
-        let words = count("addressed").zip(count("total"));
+        let count = |key: &str| counts.get(key).and_then(Value::as_u64).map(|n| n as usize);
+        let words = count("addressed").zip(count("total")).map(|(done, total)| {
+            let wrong = count("wrong").unwrap_or(0);
+            crate::follow_up::Addressed { done, total, wrong }.words()
+        });
         detail.push(match words {
-            Some((done, total)) => format!("follow-up · {done} of {total} addressed"),
+            Some(words) => format!("follow-up · {words}"),
             None => "follow-up".into(),
         });
     }
@@ -2610,6 +2615,12 @@ pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
             }
             result["dropped"] = Value::Array(kept);
             dropped_problems = problems;
+        }
+        // The replies the review drafted in the user's threads, as submit::thread_replies keeps them.
+        if result.get("thread_replies").is_some() {
+            let (kept, problems) = submit::thread_replies(&run, &result);
+            result["thread_replies"] = Value::Array(kept);
+            dropped_problems.extend(problems);
         }
         // The entries of the run's carried that Whooper moved drafts by line instead of; carried.json
         // holds why.

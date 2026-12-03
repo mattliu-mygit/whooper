@@ -2,7 +2,7 @@ import { createSignal, For, Show } from "solid-js";
 import { Button } from "@prompting-time/ui";
 import { CallError } from "./protocol";
 import type { Review } from "./protocol";
-import { countedDrafts, draftFindings, leftOutByWhooper, safeToApprove, type PageStore } from "./store";
+import { countedDrafts, draftFindings, leftOutByWhooper, safeToApprove, threadReplies, type PageStore } from "./store";
 import { concernWords, isConcern, TITLE } from "./text";
 
 /** whooper-submit's exit code when the review approves a run that is not safe to approve. */
@@ -106,7 +106,9 @@ export type Decision = ReturnType<typeof createDecision>;
  */
 export function createDecision(store: PageStore) {
   const drafts = () => store.state.review!.drafts;
-  const comments = () => draftFindings(store.state.review!).filter((f) => drafts().findings[f.id]?.included).length;
+  // The draft comments and a follow-up's thread replies that go out.
+  const comments = () =>
+    [...draftFindings(store.state.review!), ...threadReplies(store.state.review!)].filter((f) => drafts().findings[f.id]?.included).length;
   const [pendingEvent, setPendingEvent] = createSignal<"APPROVE" | "COMMENT" | null>(null);
   const event = () => pendingEvent() ?? drafts().event;
   // What the user typed in the message box since the drafts last held it, or null; otherwise the box
@@ -203,7 +205,7 @@ export function createDecision(store: PageStore) {
     counts: () => {
       const review = store.state.review!;
       const byWhooper = leftOutByWhooper(review).length;
-      const leftOut = draftFindings(review).length - comments() - byWhooper;
+      const leftOut = draftFindings(review).length + threadReplies(review).length - comments() - byWhooper;
       return `${comments()} included · ${leftOut} left out${byWhooper > 0 ? ` · ${byWhooper} left out by ${TITLE}` : ""}`;
     },
     event,

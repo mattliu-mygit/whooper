@@ -11,9 +11,19 @@
 //! the user posted with each thread's replies, from the review's github.json, and follow-up.patch, what
 //! the author changed since the PR's newest review, the posted one or a follow-up of it
 //! (incremental_diff). prompts/review-follow-up.md shows them to the agent, which says in the
-//! overview's follow_up whether each comment was fixed, answered in its thread, or is still open, and
-//! reviews only what changed since. The walkthrough's Your comments and the list's row ("follow-up · 3
-//! of 4 addressed") read the two together.
+//! overview's follow_up whether each comment was fixed, answered in its thread, or is still open,
+//! whether a fix or an answer holds, and
+//! re-reviews the PR at the head. The walkthrough's Your comments and the list's row ("follow-up · 2 of
+//! 4 addressed · 1 doesn't hold") read the two together.
+//!
+//! New replies queue a follow-up too, with no code change: each sync reads the review threads of the
+//! open PRs whose newest posted review is a comment (THREAD_FIELDS), and a reply in a thread of that
+//! review that the newest review of the PR has not seen, by someone other than the user and no bot,
+//! queues a follow-up at the PR's head (queue_replies). Its record is named by the newest such reply
+//! too (crate::work::record_path), so a later reply queues another; a code change and replies at once
+//! queue one follow-up (queue). The agent judges whether each answer and fix holds, and for one that
+//! does not, drafts a reply in its thread (findings.json's thread_replies), which whooper submit posts
+//! as a reply there.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -44,9 +54,10 @@ pub fn commented_head(run: &Path) -> Option<String> {
 }
 
 /// The run of repo's PR pr with the newest run ID, the time its review started, that the user posted a
-/// review from with whooper submit, as an approval or a comment. It lists every run folder, once for
-/// each PR whose code changed since a sync's last look; an index of posted runs is worth it only if
-/// that listing shows in a sync's time.
+/// review from with whooper submit, as an approval or a comment; a submit that posted only replies in
+/// threads (thread_replies) posted no review and does not count. It lists every run folder, once for
+/// each PR whose code changed since a sync's last look and for each a sync reads the threads of; an
+/// index of posted runs is worth it only if that listing shows in a sync's time.
 fn newest_posted(state: &Path, repo: &str, pr: i64) -> Option<PathBuf> {
     fsx::entries(&state.join("runs"))
         .into_iter()
@@ -55,46 +66,223 @@ fn newest_posted(state: &Path, repo: &str, pr: i64) -> Option<PathBuf> {
             crate::status::parse_run_id(&fsx::name_of(run)).is_some_and(|(_, n)| n == pr)
                 && read_object(&run.join("run.json"))
                     .is_some_and(|r| str_of(&r, "repo") == Some(repo))
-                && read_object(&run.join("submit.json"))
-                    .is_some_and(|s| str_of(&s, "status") == Some("posted"))
+                && read_object(&run.join("submit.json")).is_some_and(|s| {
+                    str_of(&s, "status") == Some("posted") && !s["response"]["id"].is_null()
+                })
         })
 }
 
-/// For whooper sync: puts a follow-up on the recheck list when the newest review the user posted of
-/// the PR of newest, its newest review, is a comment, and the PR's code changed since newest, at
-/// head_now, whose base branch is base_ref. The caller found the change. The follow-up checks the
-/// posted review's comments, and its diff (incremental_diff) starts at the head newest applies to, so
-/// after a follow-up the user did not post, the next one reviews only the commits since that follow-up.
-/// None when the newest posted review is an approval, or the user skipped it or newest; removing either
-/// does not count, since sync hands over no newest run the user removed but a posted comment. At
-/// most one per head: none once a record at head_now names a follow-up, or the list holds the PR at
-/// that head or for another kind of work (work::list_new_head). Returns whether it listed one.
-pub fn queue(state: &Path, newest: &Path, head_now: &str, base_ref: &str) -> Result<bool> {
-    let Some(ran) = read_object(&newest.join("run.json")) else {
-        return Ok(false);
-    };
-    let (Some(repo), Some(pr)) = (str_of(&ran, "repo"), ran.get("pr").and_then(Value::as_i64))
-    else {
-        return Ok(false);
-    };
-    let Some(posted_run) = newest_posted(state, repo, pr) else {
-        return Ok(false);
-    };
-    let (Some(posted), Some(since)) = (
-        commented_head(&posted_run),
-        crate::rebase::applies_to(newest, &ran),
-    ) else {
-        return Ok(false);
-    };
+/// The review a follow-up of newest's PR checks: the newest review the user posted of the PR, when it is
+/// a comment, with the head it was posted on, and the head newest, the PR's newest review, applies to,
+/// where a follow-up's diff starts. None when the newest posted review is an approval, or the user
+/// skipped it or newest; removing either does not count, since sync hands over no newest run the user
+/// removed but a posted comment.
+struct Posted {
+    repo: String,
+    pr: i64,
+    run: PathBuf,
+    head: String,
+    since: String,
+}
+
+fn posted_comment(state: &Path, newest: &Path) -> Option<Posted> {
+    let ran = read_object(&newest.join("run.json"))?;
+    let (repo, pr) = (
+        str_of(&ran, "repo")?,
+        ran.get("pr").and_then(Value::as_i64)?,
+    );
+    let run = newest_posted(state, repo, pr)?;
+    let head = commented_head(&run)?;
+    let since = crate::rebase::applies_to(newest, &ran)?;
     let skipped = |run: &Path| run.join(SKIPPED_BY_USER).exists();
-    if posted == head_now || skipped(&posted_run) || skipped(newest) {
+    if skipped(&run) || skipped(newest) {
+        return None;
+    }
+    Some(Posted {
+        repo: repo.to_string(),
+        pr,
+        run,
+        head,
+        since,
+    })
+}
+
+/// The replies in the posted review's threads that queue a follow-up (new_replies): how many, and the
+/// GitHub ID of the newest, which names the follow-up's record.
+pub struct NewReplies {
+    pub count: usize,
+    pub newest: i64,
+}
+
+/// What a sync reads of a PR whose newest posted review is a comment: its newest 100 review threads,
+/// each with its first 100 comments, the thread's own first. GitHub counts about 1 point a PR for it.
+/// A thread past them goes unread, which only a PR with more than 100 threads or replies meets.
+pub const THREAD_FIELDS: &str = "reviewThreads(last: 100) { nodes { comments(first: 100) { nodes { databaseId createdAt author { __typename login } pullRequestReview { databaseId } } } } }";
+
+/// Each PR, as (repo, pr), that the user posted a review of with whooper submit, from one look at every
+/// run folder's submit.json, so a sync calls watches only for those PRs and lists the run folders once.
+pub fn posted_prs(state: &Path) -> HashSet<(String, i64)> {
+    fsx::entries(&state.join("runs"))
+        .into_iter()
+        .filter(|run| run.join("submit.json").is_file())
+        .filter_map(|run| {
+            let (_, pr) = crate::status::parse_run_id(&fsx::name_of(&run))?;
+            let submit = read_object(&run.join("submit.json"))?;
+            let posted =
+                str_of(&submit, "status") == Some("posted") && !submit["response"]["id"].is_null();
+            let repo = str_of(&read_object(&run.join("run.json"))?, "repo")?.to_string();
+            posted.then_some((repo, pr))
+        })
+        .collect()
+}
+
+/// Whether a sync reads the review threads of newest's PR, whose newest review newest is: the newest
+/// review the user posted of it is a comment GitHub gave an ID, and neither is skipped.
+pub fn watches(state: &Path, newest: &Path) -> bool {
+    posted_comment(state, newest).is_some_and(|p| review_id(&p.run).is_some())
+}
+
+/// The ID GitHub gave the review posted from run, from its submit.json.
+fn review_id(run: &Path) -> Option<i64> {
+    read_object(&run.join("submit.json"))?["response"]["id"].as_i64()
+}
+
+/// The replies, in pr, a pullRequest of THREAD_FIELDS, that queue a follow-up of newest's PR: those in
+/// a thread the user's newest posted review started, a comment, by anyone but the thread's first
+/// commenter, the user, and but a bot (GitHub's Bot accounts and the logins in bots, [github]
+/// review_bots), that newest, the PR's newest review, has not seen: not in its github.json, and
+/// written after it started. None when there is none, or no such posted review.
+pub fn new_replies(state: &Path, newest: &Path, pr: &Value, bots: &[String]) -> Option<NewReplies> {
+    let posted = posted_comment(state, newest)?;
+    let review = review_id(&posted.run)?;
+    let seen: HashSet<i64> = fsx::read_json(&newest.join("github.json"))
+        .and_then(|g| g["reviews"].as_array().cloned())
+        .into_iter()
+        .flatten()
+        .flat_map(|r| r["comments"].as_array().cloned().unwrap_or_default())
+        .filter_map(|c| c["id"].as_i64())
+        .collect();
+    let started = crate::status::parse_run_id(&fsx::name_of(newest)).map(|(at, _)| at);
+    let bot = |author: &Value| {
+        let login = author["login"].as_str().unwrap_or_default();
+        author["__typename"] == "Bot"
+            || bots
+                .iter()
+                .any(|b| b == login || b == login.trim_end_matches("[bot]"))
+    };
+    let mut found = NewReplies {
+        count: 0,
+        newest: 0,
+    };
+    for thread in pr["reviewThreads"]["nodes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        let comments = thread["comments"]["nodes"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let Some((first, replies)) = comments.split_first() else {
+            continue;
+        };
+        if first["pullRequestReview"]["databaseId"].as_i64() != Some(review) {
+            continue;
+        }
+        let user = &first["author"]["login"];
+        for reply in replies {
+            let Some(id) = reply["databaseId"].as_i64() else {
+                continue;
+            };
+            let written = reply["createdAt"].as_str().and_then(fsx::parse_time);
+            let before = matches!((written, started), (Some(w), Some(s)) if w <= s);
+            if reply["author"]["login"] == *user
+                || bot(&reply["author"])
+                || seen.contains(&id)
+                || before
+            {
+                continue;
+            }
+            found.count += 1;
+            found.newest = found.newest.max(id);
+        }
+    }
+    (found.count > 0).then_some(found)
+}
+
+const CODE_REASON: &str = "The author pushed code changes after you posted your review's comments, so this run follows up on them.";
+const BOTH_REASON: &str = "The author pushed code changes after you posted your review's comments, and there are new replies in their threads, so this run follows up on them.";
+const REPLIES_REASON: &str = "There are new replies in your review's threads since its last review, so this run checks whether they answer your comments.";
+
+/// For whooper sync: puts a follow-up on the recheck list when the newest review the user posted of
+/// the PR of newest, its newest review, is a comment (posted_comment), and the PR's code changed since
+/// newest, at head_now, whose base branch is base_ref. The caller found the change, and the new replies
+/// in the posted review's threads, if any (new_replies), which the follow-up checks too. The follow-up
+/// checks the posted review's comments, and its diff (incremental_diff) starts at the head newest
+/// applies to, so after a follow-up the user did not post, the next one reviews the commits since that
+/// follow-up. At most one per head: none once a record at head_now names a follow-up, or the list holds
+/// the PR at that head or for another kind of work (work::list_new_head). Returns whether it listed one.
+pub fn queue(
+    state: &Path,
+    newest: &Path,
+    head_now: &str,
+    base_ref: &str,
+    replies: Option<&NewReplies>,
+) -> Result<bool> {
+    let Some(posted) = posted_comment(state, newest) else {
+        return Ok(false);
+    };
+    if posted.head == head_now {
         return Ok(false);
     }
+    let mut follow = json!({"run_id": fsx::name_of(&posted.run), "head_sha": posted.head, "since_head": posted.since});
+    if let Some(r) = replies {
+        follow["new_replies"] = json!(r.count);
+    }
+    let reason = if replies.is_some() {
+        BOTH_REASON
+    } else {
+        CODE_REASON
+    };
+    list(state, &posted, head_now, base_ref, reason, follow)
+}
+
+/// For whooper sync: puts a follow-up on the recheck list at head_now, the PR's head, whose base branch
+/// is base_ref, for replies, the new replies in the threads of the comment the user posted last of the
+/// PR of newest (new_replies), when the code did not change or queue listed none. Its record is named
+/// by the newest reply (crate::work::record_path), so each further reply queues another, and the
+/// holds of any follow-up apply: a skipped review, a later posted approval, a PR that is not open,
+/// and select's daily limit and schedule. None while the list holds the PR at that head, or a record
+/// names this reply. Returns whether it listed one.
+pub fn queue_replies(
+    state: &Path,
+    newest: &Path,
+    head_now: &str,
+    base_ref: &str,
+    replies: &NewReplies,
+) -> Result<bool> {
+    let Some(posted) = posted_comment(state, newest) else {
+        return Ok(false);
+    };
+    let follow = json!({"run_id": fsx::name_of(&posted.run), "head_sha": posted.head, "since_head": posted.since,
+                        "new_replies": replies.count, "reply_id": replies.newest, "reply_head": head_now});
+    list(state, &posted, head_now, base_ref, REPLIES_REASON, follow)
+}
+
+/// Lists a follow-up of posted at head_now with reason and follow, its follow_up, unless a record of
+/// it exists (work::list_new_head says why it may not list one).
+fn list(
+    state: &Path,
+    posted: &Posted,
+    head_now: &str,
+    base_ref: &str,
+    reason: &str,
+    follow: Value,
+) -> Result<bool> {
     let item = json!({
-        "kind": KIND, "repo": repo, "pr": pr, "head_sha": head_now,
+        "kind": KIND, "repo": posted.repo, "pr": posted.pr, "head_sha": head_now,
         "base_ref": base_ref, "source": "follow_up", "slack": null,
-        "reason": "The author pushed code changes after you posted your review's comments, so this run follows up on them.",
-        "follow_up": {"run_id": fsx::name_of(&posted_run), "head_sha": posted, "since_head": since},
+        "reason": reason, "follow_up": follow,
     });
     let item = item.as_object().unwrap();
     if crate::work::record_path(state, item).exists() {
@@ -306,6 +494,9 @@ pub fn save(state: &Path, run: &Path, item: &Object, since: &Since) -> Result<bo
         "threads_read": threads,
         "since": since.word(),
         "patch": if matches!(since, Since::Missing) { Value::Null } else { json!(PATCH) },
+        // How many replies in the threads were new when sync queued it, which it checks too; null for
+        // a follow-up of a code change alone.
+        "new_replies": follow["new_replies"],
     });
     fsx::write_file(&run.join(FILE), &(fsx::pretty(&saved) + "\n"), false)?;
     Ok(true)
@@ -329,22 +520,55 @@ pub fn ids(run: &Path) -> Option<HashSet<String>> {
     )
 }
 
-/// How many of a follow-up's comments the overview Whooper keeps (diff::read_overview) says were fixed
-/// or answered, and how many the user posted; a comment the overview leaves out counts as not
-/// addressed. None for a review that is no follow-up or whose overview says nothing of its comments.
-pub fn addressed(run: &Path) -> Option<(usize, usize)> {
+/// What the overview Whooper keeps (diff::read_overview) says of a follow-up's comments: how many were
+/// fixed or answered and hold, how many the user posted, and how many the author fixed or answered in
+/// a way that doesn't hold (fixed_incorrectly, answer_wrong); a comment the overview leaves out counts
+/// as not addressed. None for a review that is no follow-up or whose overview says nothing of its
+/// comments.
+pub fn addressed(run: &Path) -> Option<Addressed> {
     let total = ids(run)?.len();
     let patch = fsx::read_text(&run.join("diff.patch")).unwrap_or_default();
     let crate::diff::Overview::Kept { overview, .. } = crate::diff::read_overview(run, &patch)
     else {
         return None;
     };
-    let done = overview["follow_up"]["comments"]
+    let statuses: Vec<&str> = overview["follow_up"]["comments"]
         .as_array()?
         .iter()
-        .filter(|c| matches!(c["status"].as_str(), Some("fixed" | "answered")))
-        .count();
-    Some((done, total))
+        .filter_map(|c| c["status"].as_str())
+        .collect();
+    let count = |of: &[&str]| statuses.iter().filter(|s| of.contains(s)).count();
+    Some(Addressed {
+        done: count(&["fixed", "answered"]),
+        total,
+        wrong: count(&["fixed_incorrectly", "answer_wrong"]),
+    })
+}
+
+/// What addressed counts.
+pub struct Addressed {
+    pub done: usize,
+    pub total: usize,
+    pub wrong: usize,
+}
+
+impl Addressed {
+    /// The words the lists and notifications say, such as "2 of 4 addressed · 1 doesn't hold".
+    pub fn words(&self) -> String {
+        let mut words = format!("{} of {} addressed", self.done, self.total);
+        if self.wrong > 0 {
+            words.push_str(&format!(
+                " · {} {}",
+                self.wrong,
+                if self.wrong == 1 {
+                    "doesn't hold"
+                } else {
+                    "don't hold"
+                }
+            ));
+        }
+        words
+    }
 }
 
 #[cfg(test)]
