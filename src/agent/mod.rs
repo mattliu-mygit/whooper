@@ -186,6 +186,9 @@ struct Start<'a> {
     /// The PATH of a run that runs ask-read by its short name (tools_path), set after env, which may
     /// set a PATH of its own, as a repo's setup script may for a review.
     path: Option<OsString>,
+    /// An ask's turn on Devin's ACP server, which run drives instead of the command, which it runs
+    /// only when the server does not start (devin::converse).
+    acp: Option<devin::Acp>,
     started: Instant,
 }
 
@@ -237,6 +240,7 @@ pub fn run(
         schemas: config::root().join("schemas"),
         work: None,
         path: None,
+        acp: None,
         started: Instant::now(),
     };
     let mut command = match agent {
@@ -244,24 +248,42 @@ pub fn run(
         Agent::Devin => devin::command(&mut s, job)?,
         Agent::Codex => codex::command(&mut s, job)?,
     };
-    if let Some(folder) = folder {
-        command.current_dir(folder);
-    }
-    for (key, value) in env {
-        command.env(key, value);
-    }
-    if let Some(path) = &s.path {
-        command.env("PATH", path);
-    }
-    command.stdin(Stdio::null());
-    let mut child = match proc::spawn(&mut command) {
-        Ok(child) => child,
+    let acp = s.acp.take();
+    let prepare = |command: &mut std::process::Command| {
+        if let Some(folder) = folder {
+            command.current_dir(folder);
+        }
+        for (key, value) in env {
+            command.env(key, value);
+        }
+        if let Some(path) = &s.path {
+            command.env("PATH", path);
+        }
+        command.stdin(Stdio::null());
+    };
+    prepare(&mut command);
+    let spawn_and_wait = |command: &mut std::process::Command| match proc::spawn(command) {
+        Ok(mut child) => proc::wait(&mut child, Some(limit)),
         Err(e) => {
             eprintln!("whooper: could not start {agent_name}: {e}");
-            return Ok(Ended::Exited(127));
+            Ended::Exited(127)
         }
     };
-    let ended = proc::wait(&mut child, Some(limit));
+    let ended = match acp {
+        Some(acp) => {
+            let mut server = acp.command();
+            prepare(&mut server);
+            match devin::converse(&acp, server, limit) {
+                Some(ended) => ended,
+                None => {
+                    eprintln!("whooper: devin acp did not start; running devin -p instead");
+                    let _ = fs::remove_file(&acp.transcript);
+                    spawn_and_wait(&mut command)
+                }
+            }
+        }
+        None => spawn_and_wait(&mut command),
+    };
     let Ended::Exited(status) = ended else {
         return Ok(ended);
     };
@@ -294,9 +316,15 @@ pub fn forget_session(agent: &str, id: &str) {
 }
 
 /// Whether the agent's transcript, <prefix>.transcript.jsonl, says what the run does as it goes, which
-/// whooper ask and whooper rewrite-places then show (events).
-pub fn streams(agent: &str) -> bool {
-    matches!(Agent::from_name(agent), Some(Agent::Claude | Agent::Codex))
+/// whooper ask and whooper rewrite-places then show (events): Devin's only for an ask, the one job it
+/// runs on its ACP server (devin::converse), and not when the server does not start and the ask falls
+/// back to `devin -p`, whose transcript is exported once the run ends.
+pub fn streams(agent: &str, ask: bool) -> bool {
+    match Agent::from_name(agent) {
+        Some(Agent::Claude | Agent::Codex) => true,
+        Some(Agent::Devin) => ask,
+        None => false,
+    }
 }
 
 /// What one line of the agent's transcript says the run did.

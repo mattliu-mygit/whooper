@@ -492,7 +492,7 @@ echo '{{"session_id": "s", "steps": []}}' > "$export""#
 }
 
 #[test]
-fn the_devin_ask_run_runs_in_dangerous_mode_with_the_users_config_as_it_is() {
+fn a_devin_ask_runs_on_its_acp_server_with_the_users_config_and_streams_its_steps_and_answer() {
     let a = Ask::new();
     let mut ran = read_json(&a.run.join("run.json"));
     ran["agent"] = json!("devin");
@@ -506,86 +506,159 @@ fn the_devin_ask_run_runs_in_dangerous_mode_with_the_users_config_as_it_is() {
         .to_string(),
     )
     .unwrap();
-    // The run writes answer.md in its working directory and its export where --export says. A second
-    // call, devin rm, deletes the run's session.
-    a.w.fake(
-        "devin",
-        r#"fakes="${0%/*}"
-if [ "$1" = rm ]; then echo "$@" > "$fakes/removed"; exit 0; fi
-printf '%s\n' "$@" > "$fakes/args"
-env > "$fakes/env"
-pwd > "$fakes/cwd"
-ls -A > "$fakes/files"
-cp prompt.md "$fakes/prompt"
-while [ $# -gt 1 ]; do
-  case "$1" in --config) cp "$2" "$fakes/config.json" ;; --export) export="$2" ;; esac
-  shift
-done
-cp "$fakes/answer" answer.md
-echo '{"session_id": "session-7", "steps": []}' > "$export""#,
-    );
-    let mut command = a.w.command(&["ask", RUN_ID, QUESTION]);
+    acp_devin(&a);
+    let mut command = a.w.command(&["ask", RUN_ID, QUESTION, "--json"]);
     // Devin Desktop sets these in the shells it starts.
     command
         .env("ACP_BACKEND", "windsurf")
-        .env("WINDSURF_EXT_HOST_PID", "1");
-    let out = command.output().unwrap();
+        .env("WINDSURF_EXT_HOST_PID", "1")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let child = command.spawn().unwrap();
+    // The answer so far grows as the server sends its chunks: the first message's text, then the
+    // answer's, which replaces it once it has text.
+    let seen = a.partials_until(1, &DELTAS.concat());
+    let answer_from = seen.iter().position(|t| t.starts_with("They")).unwrap();
+    assert!(
+        seen[..answer_from]
+            .iter()
+            .all(|t| "Let me read the diff.".starts_with(t.as_str())),
+        "{seen:?}"
+    );
+    for pair in seen[answer_from..].windows(2) {
+        assert!(pair[1].starts_with(&pair[0]), "{seen:?}");
+    }
+    let shown = a.shown_asks();
     assert_eq!(
-        text(&out),
+        (&shown[0]["status"], &shown[0]["steps"]),
         (
-            Some(0),
-            "They hide a change from the reader.\n".into(),
-            String::new()
+            &json!("asking"),
+            &json!(["Reading diff.patch", "Running gh pr view 12"])
         )
     );
-    let args = a.recorded("args");
-    let after = |flag: &str| args[args.iter().position(|a| a == flag).unwrap() + 1].clone();
+    fs::write(a.w.fakes.join("go"), "").unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out).2);
+    let saved = read_json(&a.run.join("asks/1.json"));
+    assert_eq!(
+        (&saved["status"], &saved["answer"]),
+        (&json!("answered"), &json!(DELTAS.concat().trim()))
+    );
     let prefix = a.run.join("asks/1");
-    assert_eq!(after("--permission-mode"), "dangerous");
-    assert_eq!(after("--model"), "devin-review-model");
-    for (flag, suffix) in [
-        ("--config", ".devin-config.json"),
-        ("--export", ".transcript.json"),
-    ] {
-        assert_eq!(
-            fs::canonicalize(after(flag)).unwrap(),
-            fs::canonicalize(prefix.parent().unwrap())
-                .unwrap()
-                .join(format!("1{suffix}"))
-        );
-    }
-    // The user's config as it is: their allow and deny rules, and no deny rule of Whooper's.
-    let used = read_json(&a.w.fakes.join("config.json"));
+    assert_eq!(
+        saved["transcript"],
+        json!(format!("{}.transcript.jsonl", prefix.display()))
+    );
+    assert!(!a.run.join("asks/1.partial.md").exists());
+
+    // `devin --config <file> acp --model <ask model>`, without Devin Desktop's variables, in its
+    // own folder, as no workspace holds the repo.
+    let args = a.recorded("args.1");
+    assert_eq!(
+        args[..2],
+        [
+            "--config".to_string(),
+            format!("{}.devin-config.json", prefix.display())
+        ]
+    );
+    assert_eq!(args[2..], ["acp", "--model", "devin-review-model"]);
+    let used = read_json(&a.run.join("asks/1.devin-config.json"));
     assert_eq!(used["agent"], json!({"model": "user-model"}));
     assert_eq!(
         used["permissions"],
         json!({"allow": ["Exec(git)", "Write(/**)"], "deny": ["Exec(rm)"]})
     );
     let env: Vec<String> = a
-        .recorded("env")
+        .recorded("env.1")
         .iter()
         .map(|l| l.split('=').next().unwrap().to_string())
         .collect();
     assert!(!env.contains(&"ACP_BACKEND".to_string()));
     assert!(!env.contains(&"WINDSURF_EXT_HOST_PID".to_string()));
-    // Without a workspace, as for a review whose repo Whooper has no clone of, it starts in its own
-    // folder, with its prompt, which asks for the answer in answer.md there, and its tools.
-    let cwd = &a.recorded("cwd")[0];
-    assert!(!cwd.contains(a.run.to_str().unwrap()));
-    assert_eq!(a.recorded("files"), ["bin", "prompt.md"]);
-    let prompt = fs::read_to_string(a.w.fakes.join("prompt")).unwrap();
+    assert!(!a.recorded("cwd.1")[0].contains(a.run.to_str().unwrap()));
+    // A new session Devin keeps before its prompt, every call approved, and the prompt, which asks for
+    // the answer as the last message's text.
+    let sent: Vec<Value> = a
+        .recorded("received.1")
+        .iter()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let method = |m: &str| sent.iter().find(|l| l["method"] == m).unwrap().clone();
+    assert_eq!(
+        method("session/new")["params"]["_meta"],
+        json!({"cognition.ai/persistOnCreate": true})
+    );
+    assert_eq!(method("session/set_mode")["params"]["modeId"], "bypass");
+    let prompt = method("session/prompt")["params"]["prompt"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_string();
     assert!(prompt.starts_with(&a.prompt(1)));
-    let folder = cwd.rsplit('/').next().unwrap();
+    assert!(prompt.ends_with(
+        "\nGive your answer as the text of your last message, and write it to no file.\n"
+    ));
+    assert!(prompt.contains("`ask-read pr <owner/repo> <n>`"));
+    // The server's permission request is approved, for always when it may be.
+    assert_eq!(
+        serde_json::from_str::<Value>(&a.recorded("permission.1")[0]).unwrap(),
+        json!({"jsonrpc": "2.0", "id": "perm-1",
+               "result": {"outcome": {"outcome": "selected", "optionId": "yes-always"}}})
+    );
+    // With no workspace to keep it for a follow-up, the session goes.
+    assert_eq!(a.recorded("removed"), ["rm acp-1 --force"]);
+}
+
+#[test]
+fn a_devin_ask_runs_devin_p_when_the_acp_server_does_not_start() {
+    let a = Ask::new();
+    let mut ran = read_json(&a.run.join("run.json"));
+    ran["agent"] = json!("devin");
+    fs::write(a.run.join("run.json"), ran.to_string()).unwrap();
+    acp_devin(&a);
+    fs::write(a.w.fakes.join("acp-fails"), "").unwrap();
+    let out = a.ask(&[RUN_ID, QUESTION]);
+    assert_eq!(
+        text(&out).1,
+        "They hide a change from the reader.\n",
+        "{}",
+        text(&out).2
+    );
+    assert!(
+        text(&out)
+            .2
+            .contains("devin acp did not start; running devin -p instead")
+    );
+    assert_eq!(a.recorded("args.1")[2], "acp");
+    // `devin -p` in dangerous mode, which writes its answer to answer.md in its own folder, as its
+    // prompt says, and exports its transcript.
+    let args = a.recorded("args.2");
+    let after = |flag: &str| args[args.iter().position(|a| a == flag).unwrap() + 1].clone();
+    let prefix = a.run.join("asks/1");
+    assert_eq!(after("--permission-mode"), "dangerous");
+    assert_eq!(after("--model"), "devin-review-model");
+    assert_eq!(
+        after("--export"),
+        format!("{}.transcript.json", prefix.display())
+    );
+    assert_eq!(a.recorded("files.2"), ["bin", "prompt.md"]);
+    let prompt = fs::read_to_string(a.w.fakes.join("prompt.2")).unwrap();
+    let folder = a.recorded("cwd.2")[0]
+        .rsplit('/')
+        .next()
+        .unwrap()
+        .to_string();
+    assert!(prompt.starts_with(&a.prompt(1)));
     assert!(
         prompt.contains(&format!("/{folder}/answer.md with your file-writing tool")),
         "{prompt}"
     );
-    assert!(prompt.contains("`ask-read pr <owner/repo> <n>`"));
-    assert_eq!(a.recorded("removed"), ["rm session-7 --force"]);
-    assert_eq!(read_json(&a.run.join("asks/1.json"))["agent"], "devin");
-    // Devin's run has no answer so far to stream: its answer is a file it writes at the end.
-    assert!(!a.run.join("asks/1.partial.md").exists());
-    assert!(!args.iter().any(|a| a == "--include-partial-messages"));
+    let saved = read_json(&a.run.join("asks/1.json"));
+    assert_eq!(
+        saved["transcript"],
+        json!(format!("{}.transcript.json", prefix.display()))
+    );
+    assert!(!a.run.join("asks/1.transcript.jsonl").exists());
+    assert_eq!(a.recorded("removed"), ["rm devin-2 --force"]);
 }
 
 #[test]
@@ -1183,6 +1256,138 @@ const DELTAS: [&str; 5] = [
 /// Read the review's diff.patch, then the answer's message a delta at a time, 100 ms apart, and then
 /// waits for fakes/go, as a slow ask, before it prints its result, the answer's message's text; it
 /// writes its process ID to fakes/claude.pid and its arguments to fakes/args.
+/// A fake devin whose `devin acp` speaks ACP, one JSON-RPC message a line, and whose `devin -p`
+/// writes the answer where its prompt file is and exports its transcript, as Devin does. Each call
+/// records its arguments, environment, folder, and files as args.<call>, env.<call>, cwd.<call>, and
+/// files.<call>, and each server what it received as received.<call>; devin rm records what it
+/// deletes in removed. The server starts a process of its own, whose ID is grandchild.pid, and fails
+/// at once while the file acp-fails exists. Its new session is acp-<call>, which it lists in sessions,
+/// and it loads only one listed there, replaying an old turn first. A turn reads diff.patch, says "Let
+/// me read the diff.", asks for permission, recording the reply in permission.<call>, runs gh pr view
+/// 12, and sends DELTAS, 100 ms apart, then ends once the file go exists.
+fn acp_devin(a: &Ask) {
+    let note = |update: Value| {
+        json!({"jsonrpc": "2.0", "method": "session/update",
+               "params": {"sessionId": "s", "update": update}})
+        .to_string()
+    };
+    let chunk = |t: &str| {
+        note(
+            json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": t}}),
+        )
+    };
+    let tool = |id: &str, name: &str, input: Value| {
+        note(
+            json!({"sessionUpdate": "tool_call", "toolCallId": id, "title": "A tool", "kind": "other",
+                    "rawInput": input, "_meta": {"cognition.ai/inferenceToolName": name}}),
+        )
+    };
+    let print = |line: &str| format!("printf '%s\\n' '{}'", line.replace('\'', r"'\''"));
+    let permission =
+        json!({"jsonrpc": "2.0", "id": "perm-1", "method": "session/request_permission",
+        "params": {"sessionId": "s", "toolCall": {"toolCallId": "t2"}, "options": [
+            {"optionId": "no", "kind": "reject_once", "name": "No"},
+            {"optionId": "yes-once", "kind": "allow_once", "name": "Yes"},
+            {"optionId": "yes-always", "kind": "allow_always", "name": "Always"}]}})
+        .to_string();
+    let mut turn = vec![
+        print(&tool(
+            "t1",
+            "read",
+            json!({"file_path": a.run.join("diff.patch")}),
+        )),
+        print(&chunk("Let me read ")),
+        print(&chunk("the diff.")),
+        print(&permission),
+        r#"IFS= read -r answer; printf '%s\n' "$answer" > "$fakes/permission.$n""#.to_string(),
+        print(&tool("t2", "exec", json!({"command": "gh pr view 12"}))),
+    ];
+    turn.extend(DELTAS.map(|d| print(&chunk(d))));
+    let turn: Vec<String> = turn.into_iter().map(|l| l + "\nsleep 0.1").collect();
+    let replay = [
+        print(&chunk("An old answer.")),
+        print(&tool("t0", "read", json!({"file_path": "/old"}))),
+    ];
+    let options = |model: &str, level: &str| {
+        json!({"configOptions": [
+            {"id": "model", "currentValue": model,
+             "options": [{"value": "old-model"}, {"value": "new-model"}]},
+            {"id": "thought_level", "currentValue": level,
+             "options": [{"value": "low"}, {"value": "medium"}, {"value": "high"}]}]})
+        .to_string()
+    };
+    let wanted = {
+        let mut wanted: Value = serde_json::from_str(&options("new-model", "high")).unwrap();
+        wanted["sessionId"] = json!("not-kept");
+        wanted.to_string()
+    };
+    a.w.fake(
+        "devin",
+        &format!(
+            r#"fakes="${{0%/*}}"
+if [ "$1" = rm ]; then echo "$@" >> "$fakes/removed"; exit 0; fi
+n=$(($(cat "$fakes/calls" 2>/dev/null || echo 0) + 1))
+echo "$n" > "$fakes/calls"
+printf '%s\n' "$@" > "$fakes/args.$n"
+env > "$fakes/env.$n"
+pwd > "$fakes/cwd.$n"
+ls -A > "$fakes/files.$n"
+case " $* " in
+  *" acp "*) ;;
+  *)
+    session=
+    while [ $# -gt 1 ]; do
+      case "$1" in --prompt-file) prompt="$2" ;; --export) export="$2" ;; --resume) session="$2" ;; esac
+      shift
+    done
+    cp "$prompt" "$fakes/prompt.$n"
+    cp "$fakes/answer" "${{prompt%/*}}/answer.md"
+    echo "{{\"session_id\": \"${{session:-devin-$n}}\", \"steps\": []}}" > "$export"
+    exit 0 ;;
+esac
+if [ -e "$fakes/acp-fails" ]; then echo "devin: no" >&2; exit 2; fi
+echo $$ > "$fakes/devin.pid"
+sleep 60 &
+echo $! > "$fakes/grandchild.pid"
+reply() {{ printf '{{"jsonrpc":"2.0","id":%s,"result":%s}}\n' "$1" "$2"; }}
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> "$fakes/received.$n"
+  id=$(printf '%s' "$line" | sed -n 's/^{{"jsonrpc":"2.0","id":\([0-9]*\),.*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*) reply "$id" '{{"protocolVersion":1}}' ;;
+    *'"method":"session/new"'*persistOnCreate*)
+      echo "acp-$n" >> "$fakes/sessions"
+      reply "$id" "{{\"sessionId\":\"acp-$n\"}}" ;;
+    *'"method":"session/new"'*) reply "$id" '{wanted}' ;;
+    *'"method":"session/load"'*)
+      sid=$(printf '%s' "$line" | sed -n 's/.*"sessionId":"\([^"]*\)".*/\1/p')
+      if grep -qx "$sid" "$fakes/sessions" 2>/dev/null; then
+        {replay}
+        reply "$id" '{loaded}'
+      else
+        printf '{{"jsonrpc":"2.0","id":%s,"error":{{"code":-32002,"message":"Session not found"}}}}\n' "$id"
+      fi ;;
+    *'"configId":"model"'*) reply "$id" '{after_model}' ;;
+    *'"method":"session/set_config_option"'*) reply "$id" '{wanted}' ;;
+    *'"method":"session/set_mode"'*) reply "$id" null ;;
+    *'"method":"session/prompt"'*)
+{turn}
+      i=0
+      while [ ! -e "$fakes/go" ] && [ $i -lt 300 ]; do sleep 0.05; i=$((i+1)); done
+      reply "$id" '{{"stopReason":"end_turn"}}' ;;
+  esac
+done
+kill $(cat "$fakes/grandchild.pid") 2>/dev/null
+exit 0"#,
+            wanted = wanted,
+            replay = replay.join("\n        "),
+            loaded = options("old-model", "low"),
+            after_model = options("new-model", "medium"),
+            turn = turn.join("\n"),
+        ),
+    );
+}
+
 fn streaming_claude(a: &Ask) {
     let event = |event: Value| {
         json!({"type": "stream_event", "parent_tool_use_id": null, "session_id": "s", "event": event})
@@ -2101,67 +2306,155 @@ fn a_conversations_asks_run_in_one_session_that_follow_ups_and_retries_resume() 
 }
 
 #[test]
-fn a_devin_conversation_resumes_its_session_and_deletes_it_once_the_conversation_ends() {
+fn a_devin_conversation_resumes_its_session_on_its_ask_model_and_deletes_it_once_the_conversation_ends()
+ {
     let a = Ask::new();
     let folder = a.on_a_clone().join("ask-0");
     let mut ran = read_json(&a.run.join("run.json"));
     ran["agent"] = json!("devin");
     fs::write(a.run.join("run.json"), ran.to_string()).unwrap();
-    // Each run records its arguments as args.<call>, writes the answer where its prompt says, and
-    // exports the session it resumes, or a new one, devin-<call>; devin rm records what it deletes.
-    a.w.fake(
-        "devin",
-        r#"fakes="${0%/*}"
-if [ "$1" = rm ]; then echo "$@" >> "$fakes/removed"; exit 0; fi
-n=$(($(cat "$fakes/calls" 2>/dev/null || echo 0) + 1))
-echo "$n" > "$fakes/calls"
-printf '%s\n' "$@" > "$fakes/args.$n"
-session=
-while [ $# -gt 1 ]; do
-  case "$1" in
-    --prompt-file) prompt="$2" ;;
-    --export) export="$2" ;;
-    --resume) session="$2" ;;
-  esac
-  shift
-done
-cp "$fakes/answer" "${prompt%/*}/answer.md"
-echo "{\"session_id\": \"${session:-devin-$n}\", \"steps\": []}" > "$export""#,
-    );
+    acp_devin(&a);
+    fs::write(a.w.fakes.join("go"), "").unwrap();
     let removed = || fs::read_to_string(a.w.fakes.join("removed")).unwrap_or_default();
     a.w.set_config(
         "review_model = \"devin-review-model\"\n",
         "review_model = \"devin-review-model\"\nask_model = \"devin-ask-model\"\n",
     );
+    let sent = |n: u64| -> Vec<Value> {
+        a.recorded(&format!("received.{n}"))
+            .iter()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    };
+    let methods = |n: u64| -> Vec<String> {
+        sent(n)
+            .iter()
+            .map(|l| l["method"].as_str().unwrap_or_default().to_string())
+            .collect()
+    };
 
     assert_eq!(text(&a.ask(&[RUN_ID, QUESTION])).0, Some(0));
-    assert_eq!(resumed(&a.recorded("args.1")), None);
     assert_eq!(model(&a.recorded("args.1"), "--model"), "devin-ask-model");
     assert_eq!(
-        read_json(&folder.join("ask.json"))["session"]["id"],
-        "devin-1"
+        a.recorded("cwd.1")[0],
+        fs::canonicalize(folder.join("head"))
+            .unwrap()
+            .display()
+            .to_string()
     );
-    // The session stays for the follow-up, which resumes it.
+    assert_eq!(
+        read_json(&folder.join("ask.json"))["session"]["id"],
+        "acp-1"
+    );
     assert_eq!(removed(), "");
-    let out = a.ask(&[RUN_ID, "And then?", "--thread", "1"]);
+
+    // The follow-up loads the session, whose replayed history shows neither in its steps nor in its
+    // answer so far, and switches it to the model, thought level, and speed --model names, as a
+    // session that is not kept says them, one at a time.
+    let child = a.start(&[RUN_ID, "And then?", "--thread", "1"]);
+    let out = child.wait_with_output().unwrap();
     assert_eq!(
         text(&out),
         (
             Some(0),
-            "They hide a change from the reader.\n".into(),
+            "They hide **a** change\n\n- from the reader.\n".into(),
             String::new()
         )
     );
-    assert_eq!(resumed(&a.recorded("args.2")), Some("devin-1".into()));
-    assert_eq!(model(&a.recorded("args.2"), "--model"), "devin-ask-model");
+    assert_eq!(
+        methods(2),
+        [
+            "initialize",
+            "session/new",
+            "session/load",
+            "session/set_config_option",
+            "session/set_config_option",
+            "session/set_mode",
+            "session/prompt"
+        ]
+    );
+    let sent2 = sent(2);
+    assert_eq!(sent2[1]["params"].get("_meta"), None);
+    assert_eq!(sent2[2]["params"]["sessionId"], "acp-1");
+    assert_eq!(
+        [&sent2[3]["params"], &sent2[4]["params"]],
+        [
+            &json!({"sessionId": "acp-1", "configId": "model", "value": "new-model"}),
+            &json!({"sessionId": "acp-1", "configId": "thought_level", "value": "high"})
+        ]
+    );
     assert!(a.prompt(2).starts_with("## A follow-up\n"));
+    let transcript = fs::read_to_string(a.run.join("asks/2.transcript.jsonl")).unwrap();
+    assert!(!transcript.contains("An old answer."));
+    assert!(transcript.contains("the reader."));
+    assert_eq!(
+        read_json(&folder.join("ask.json"))["session"]["id"],
+        "acp-1"
+    );
     assert_eq!(removed(), "");
+
+    // A session Devin no longer has is not loaded, and the follow-up starts a new one with the whole
+    // prompt, which says so.
+    fs::remove_file(a.w.fakes.join("sessions")).unwrap();
+    assert_eq!(
+        text(&a.ask(&[RUN_ID, "And after?", "--thread", "1"])).0,
+        Some(0)
+    );
+    assert_eq!(methods(3), ["initialize", "session/new", "session/load"]);
+    assert_eq!(methods(4)[1], "session/new");
+    assert_eq!(
+        read_json(&folder.join("ask.json"))["session"]["id"],
+        "acp-4"
+    );
+    // The session it replaced goes, as any the conversation no longer resumes.
+    assert_eq!(removed(), "rm acp-1 --force\n");
 
     // Once the conversation ends, its session goes.
     a.age(&folder);
     assert_eq!(text(&a.ask(&[RUN_ID, "Another?"])).0, Some(0));
-    assert_eq!(removed(), "rm devin-1 --force\n");
-    assert_eq!(resumed(&a.recorded("args.3")), None);
+    assert_eq!(removed(), "rm acp-1 --force\nrm acp-4 --force\n");
+    assert_eq!(
+        sent(5)
+            .iter()
+            .find(|l| l["method"] == "session/new")
+            .unwrap()["params"]["_meta"],
+        json!({"cognition.ai/persistOnCreate": true})
+    );
+}
+
+#[test]
+fn stop_ends_a_devin_asks_acp_server_with_its_tree_and_keeps_its_answer_so_far_and_steps() {
+    let a = Ask::new();
+    let mut ran = read_json(&a.run.join("run.json"));
+    ran["agent"] = json!("devin");
+    fs::write(a.run.join("run.json"), ran.to_string()).unwrap();
+    acp_devin(&a);
+    let child = a.start(&[RUN_ID, QUESTION, "--json"]);
+    a.partials_while(1, |t| !t.starts_with("They "));
+    let pid = |name: &str| -> i32 {
+        fs::read_to_string(a.w.fakes.join(name))
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap()
+    };
+    let (devin, grandchild) = (pid("devin.pid"), pid("grandchild.pid"));
+    let out = a.ask(&[RUN_ID, "--stop", "1"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out).2);
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(ends_within(devin, 5) && ends_within(grandchild, 5));
+    let shown = a.shown_asks();
+    assert_eq!(shown[0]["status"], "stopped");
+    assert!(
+        shown[0]["partial"].as_str().unwrap().starts_with("They "),
+        "{}",
+        shown[0]
+    );
+    assert_eq!(
+        shown[0]["steps"],
+        json!(["Reading diff.patch", "Running gh pr view 12"])
+    );
 }
 
 /// Writes the run's drafts.json: finding or comment ID to its choice, and the comments the user added.

@@ -76,8 +76,8 @@ working as it did: its `[jobs] review` is the AI above, asks run on the review's
 
 What differs between them:
 
-- Claude Code and Codex CLI show what an ask does as it goes; Devin shows its answer once done.
-  Claude Code shows an answer word by word, Codex message by message.
+- Every AI shows what an ask does as it goes. Claude Code and Devin show an answer word by word,
+  Codex message by message.
 - Codex has no rules that allow or block one command by name, so its sandbox limits each job
   instead. A review may write in its checkouts, the run folder, and Whooper's clone, and use the
   network, with no GitHub login; git commands that write in the PR's checkout, such as `git add`,
@@ -691,9 +691,10 @@ conversation ask `n` started. `--json` prints the saved record instead of the an
 panel runs it this way.
 
 A conversation's asks run in one agent session. The first ask starts it with the whole prompt, and
-the workspace's `ask.json` saves its ID, read from Claude's `init` line, Devin's exported
-transcript, or Codex's `thread.started` event. A follow-up, or a retry, resumes it, `claude -p
---resume <id>`, `devin -p --resume <id>`, or `codex exec resume <id>`, in the same workspace, with a short prompt: the question, the finding when `--finding` names
+the workspace's `ask.json` saves its ID, read from Claude's `init` line, the session Devin's ACP
+server got the prompt in, or Codex's `thread.started` event. A follow-up, or a retry, resumes it,
+`claude -p --resume <id>`, ACP's `session/load` of `devin acp`, or `codex exec resume <id>`, in the
+same workspace, with a short prompt: the question, the finding when `--finding` names
 one, and the review's record files that changed since the session's last ask started, such as
 `drafts.json` after you edited a draft. The agent keeps the files it read and the skills it loaded,
 so it answers without reading them again. A file named as changed is not enough for drafts: a
@@ -753,9 +754,15 @@ so the answer of an ask that reads files appears only at its end (seen with Clau
 such as "Reading diff.patch" or "Searching for readConfig in head"; whooper show lists them as `steps`
 while the ask runs, and the page shows them above the answer so far, the same way. whooper ask removes
 the file when the ask ends, except when the user stopped it, which keeps the steps with the answer so
-far until a retry. A Devin ask writes its answer to a file at the end, so it shows "Asking…" until
-the answer comes, as before; Devin's CLI prints no stream it could read in print mode once the run
-calls a tool. A Codex ask shows its steps as it goes, and its answer so far message by message,
+far until a retry. A Devin ask runs on Devin's ACP server, `devin acp` (the Agent Client Protocol:
+JSON-RPC messages, one a line, over its stdin and stdout), whose messages say each tool call and
+each piece of the reply's text as they come, so it shows its steps and answer so far as Claude's
+does, with the same burst after a tool's result; its answer is its last message's text, and
+`<n>.transcript.jsonl` keeps every message but the history a resumed session replays. A new session
+is one Devin keeps before its first prompt; a resumed one is loaded and switched to `ask_model`.
+Each call is approved: the session runs in Bypass Permissions mode, and whooper ask approves any
+permission request Devin still makes. When the server does not start, the ask runs `devin -p` as
+before, which shows its answer only at the end. A Codex ask shows its steps as it goes, and its answer so far message by message,
 since Codex prints each message only once it is whole. `[jobs] ask = "claude"` streams the answers
 about Devin's reviews too.
 
@@ -1990,8 +1997,9 @@ An ask run has full access, like your own Claude Code or Devin session
 ([Ask about a review](#ask-about-a-review)). Claude runs with `--permission-mode bypassPermissions`,
 which approves every call, and loads your settings, hooks, skills, and MCP servers as your own
 session does; it starts in the workspace's `head`, with the run directory, its tools folder,
-`~/.cache/whooper/ask-trees`, and the workspace added. Devin runs in dangerous mode, which approves
-every call, with your Devin config as it is. Both read GitHub with your gh login and push with your
+`~/.cache/whooper/ask-trees`, and the workspace added. Devin runs in Bypass Permissions mode on its
+ACP server, or dangerous mode with `devin -p`, either of which approves every call, with your Devin
+config as it is. Both read GitHub with your gh login and push with your
 git credentials, and both shells have `ask-read` and `ask-setup` first on their PATH. So an ask's
 agent can post to GitHub, push, and write to Slack: nothing but its prompt stops it, which tells it
 not to unless you ask for it in the conversation, and to say exactly what it posted or pushed when you
@@ -2254,7 +2262,8 @@ the recheck list while the commands above write to it.
   to post, and its SHA-256 is the fingerprint `--print` prints. `submit.json` is the review it
   posted: the request and GitHub's `response`, with `status` `posted`, or `posting` while gh posts.
   `asks/` holds whooper-ask's asks and answers, `<n>.json`, each beside its run's `<n>.prompt.md`,
-  transcript, and `<n>.stderr.log`, and for Devin `<n>.devin-config.json`.
+  transcript (`<n>.transcript.jsonl`, or `<n>.transcript.json` when a Devin ask fell back to
+  `devin -p`), and `<n>.stderr.log`, and for Devin `<n>.devin-config.json`.
   `skipped-by-user` is the empty file whooper-skip leaves when you skip the review, and
   `removed-by-user` the one whooper-remove leaves when you remove it. `rebased.json` and
   `rebased.patch` say a rebase that changed no code carried the review forward to a newer head
