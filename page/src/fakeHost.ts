@@ -173,6 +173,9 @@ const LABELS: Record<string, string> = {
 /** The candidates the review left out that the user hasn't discarded (droppedComments in store.ts). */
 const dropped = (result: FindingsResult, choices: Drafts | undefined) => (result.dropped ?? []).filter((d) => !choices?.discarded?.includes(d.id));
 
+/** A follow-up's thread replies that the user hasn't discarded (threadReplies in store.ts). */
+const replies = (result: FindingsResult, choices: Drafts | undefined) => (result.thread_replies ?? []).filter((r) => !choices?.discarded?.includes(r.id));
+
 /** What argues against approving a run, as run_concerns in src/submit.rs lists it: with the drafts, each
  * candidate the review left out, and each comment carried from a finding of the previous review, that
  * they include whose text isn't a nit. */
@@ -187,6 +190,11 @@ function concerns(result: FindingsResult, choices?: Drafts): string[] {
     const label = choice?.included ? (commentLabel(choice.text ?? d.body) ?? "suggestion") : "nit";
     if (label !== "nit") lines.push(`left-out comment ${d.id}, which you included, is a ${label}: ${d.title} (${d.path}${d.line ? `:${d.line}` : ""})`);
   }
+  for (const r of replies(result, choices)) {
+    const choice = choices?.findings[r.id] ?? { included: true };
+    const label = choice.included ? (commentLabel(choice.text ?? r.body) ?? "issue") : "nit";
+    if (label !== "nit") lines.push(`thread reply ${r.id}, which you included, is a ${label}: ${r.title} (${r.path}:${r.line})`);
+  }
   for (const c of choices?.comments ?? []) {
     const choice = choices?.findings[c.id];
     if (c.origin !== "finding" || !choice?.included) continue;
@@ -199,7 +207,7 @@ function concerns(result: FindingsResult, choices?: Drafts): string[] {
 /** The drafts whooper-draft prints before any change (read_drafts in src/submit.rs): every finding on a
  * line of the diff included, as an approval for a safe run and a comment for any other. */
 function firstDrafts(result: FindingsResult): Drafts {
-  const findings = Object.fromEntries(result.findings.filter((f) => f.in_diff).map((f) => [f.id, { included: true }]));
+  const findings = Object.fromEntries([...result.findings.filter((f) => f.in_diff), ...(result.thread_replies ?? [])].map((f) => [f.id, { included: true }]));
   return { event: concerns(result).length > 0 ? "COMMENT" : "APPROVE", message: "", findings };
 }
 
@@ -630,14 +638,20 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       const [finding, text] = rest;
       if (op === "text" && !text?.trim()) throw new Error("whooper-draft: the text is empty; to drop the comment, leave the finding out");
       const result = findingsOf(runId, "whooper-draft");
-      const ids = [...result.findings.map((f) => f.id), ...dropped(result, current).map((d) => d.id), ...(current.comments ?? []).map((c) => c.id)];
+      const ids = [
+        ...result.findings.map((f) => f.id),
+        ...dropped(result, current).map((d) => d.id),
+        ...replies(result, current).map((r) => r.id),
+        ...(current.comments ?? []).map((c) => c.id),
+      ];
       if (!ids.includes(finding)) throw new Error(`whooper-draft: the run has no finding ${finding}; its findings are ${ids.join(", ") || "none"}`);
       const choice = (current.findings[finding] ??= { included: false });
       if (op === "text") choice.text = text;
       else choice.included = op === "include";
     } else if (op === "remove") {
       const [id] = rest;
-      if (dropped(findingsOf(runId, "whooper-draft"), current).some((d) => d.id === id)) {
+      const result = findingsOf(runId, "whooper-draft");
+      if ([...dropped(result, current), ...replies(result, current)].some((d) => d.id === id)) {
         (current.discarded ??= []).push(id);
         delete current.findings[id];
         changed([`runs/${runId}/drafts.json`]);
@@ -722,7 +736,13 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         const body = c.origin === "finding" ? `${VETTED}\n\n${labeled}` : c.origin === "ask" || c.origin === "place" ? `${VETTED}\n\n${text}` : text;
         comments.push({ path: c.path, line: c.line, side: c.side, body });
       }
-    if (comments.length === 0 && choices.event === "COMMENT" && !choices.message.trim())
+    const threadReplies = replies(findings, choices)
+      .filter((r) => choices.findings[r.id]?.included)
+      .map((r) => {
+        const text = (choices.findings[r.id].text ?? r.body).trim();
+        return { comment_id: r.github_id, body: `${VETTED}\n\n${/^\*\*[A-Za-z]+(?: \([^)]*\))?:\*\*/.test(text) ? text : `**issue:** ${text}`}` };
+      });
+    if (comments.length === 0 && threadReplies.length === 0 && choices.event === "COMMENT" && !choices.message.trim())
       throw new Error(
         "whooper-submit: nothing to submit: the drafts include no comment, have no message, and do not approve; change them with bin/whooper-draft",
       );
@@ -741,7 +761,13 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         refused: 12,
         stderr: `whooper-submit: nothing posted: posting would notify these people or teams on GitHub:\n${mentioned.join("")}If one isn't a person or team, such as a package name or a path, write it in backticks, like \`${mentioned[0].trim().split(" ")[0]}\`, and GitHub notifies no one. To notify them, close this and press Post anyway on the review's page in Prompting Time. From a terminal, pass --allow-mentions.\n`,
       };
-    const request = { commit_id: "0123456789abcdef0123456789abcdef01234567", event: choices.event, body: message, comments };
+    const request = {
+      commit_id: "0123456789abcdef0123456789abcdef01234567",
+      event: choices.event,
+      body: message,
+      comments,
+      ...(threadReplies.length > 0 ? { replies: threadReplies } : {}),
+    };
     return { text: [`Submit this review to ${repo}#${pr}?`, JSON.stringify(request, null, 2)].join("\n") };
   }
 

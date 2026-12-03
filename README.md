@@ -1026,7 +1026,8 @@ entry per PR with its `state`, `head_sha`, `reviewed_head`, `new_commits`, `outc
 `reopened`, `new_commits`, `rebased`, `open`, `error`, or `not_asked`), `code_change`, for a PR with
 new commits, whether its change differs from the reviewed one (true), is the same (false), or git could
 not tell (null), `follow_up_queued`, true when this sync put a follow-up of the PR on the recheck
-list, `rereview_queued`, true when it put a re-review there, and `error`; and `branches`, each PR's
+list, `new_replies`, how many new replies the PR's threads of your posted comment have
+([Follow-up reviews](#follow-up-reviews)), `rereview_queued`, true when it put a re-review there, and `error`; and `branches`, each PR's
 `state`, `base_ref`, `head_ref`, and `fork` (its head branch is in a fork), by `owner/repo#123`, as
 this sync read them, else as an earlier sync did, while the PR has a run, so a removed PR and one no
 longer asked about keep theirs. A sync stops before its next read when the rate limit has fewer than
@@ -1595,26 +1596,59 @@ read: `git diff` from that head to the new one when the PR's merge base did not 
 moved, as after a rebase, the diff from that head's change replayed onto the new merge base (`git merge-tree`) to the new head, which leaves out what the base
 brought. When that replay conflicts, the patch is the plain diff, which holds the base's changes too,
 and the prompt says so. `prompts/review-follow-up.md` shows the agent each comment and reply as data
-and asks it to say of each whether it is `fixed`, with the file and line at the new head,
-`answered` in its thread, quoting the reply, or still `open`, in the overview's `follow_up`; and to
-report new findings only on what changed since. Whooper leaves out an entry of `follow_up` that does
-not fit `schemas/overview.json`, names no comment of `follow-up.json`, or names one twice, and all of
-`follow_up` in a review that is no follow-up.
+and asks it to judge, by the code at the new head and what it runs, not by a reply's or a commit's
+word, whether each is `fixed`, with the file and line at the new head, `fixed_incorrectly`, a fix
+that doesn't hold, `answered` in its thread, quoting the reply, `answer_wrong`, an answer that
+doesn't hold, or still `open`, in the overview's `follow_up`, with `problem`, what is still wrong,
+for the two that don't hold. For each of those with a link on GitHub, it drafts a reply in its thread
+in findings.json's `thread_replies` (`comment`, such as `c1`, and `body`). It also reviews the PR
+again at the head for new findings, looking hardest at what changed since. Whooper leaves out an
+entry of `follow_up` that does not fit `schemas/overview.json`, names no comment of `follow-up.json`,
+names one twice, or doesn't hold without a `problem`, and all of `follow_up` in a review that is no
+follow-up; it skips a thread reply that does not fit, names no comment with a GitHub ID, or answers a
+comment an earlier reply answers, and says why among the review's problems.
 
 The walkthrough of a follow-up opens with Your comments, under the verdict and above the
-description: `3 of 4 addressed`, the follow-up's summary, and each comment with its status word,
-Fixed, Answered, Still open, or Not checked for one the overview says nothing of, what it asked, the
-evidence, and a link to its thread on GitHub. Its row in the lists says `follow-up · 3 of 4
-addressed`, and its notification, when `[schedule] notify` names a script, is titled `Whooper followed
-up on <repo>#<pr>` and starts with `3 of 4 of your comments addressed.` Other reviews show none of
-this. whooper-status gives each review `follow_up`: null for a review that is no follow-up, else
-`addressed` and `total`, or `{}` while it runs or before its overview says; whooper-show gives
-`follow_up`, what `follow-up.json` holds, or null.
+description: `2 of 4 addressed · 1 doesn't hold`, the follow-up's summary, and each comment with its
+status word in its color, Fixed or Answered (green), Fix doesn't hold or Answer doesn't hold (red),
+Still open or Not checked for one the overview says nothing of (orange), what it asked, the evidence,
+what's still wrong for one that doesn't hold, a link to its thread on GitHub, and the reply drafted in
+its thread. A thread reply starts included, with Leave out, Edit, and Discard; whooper draft takes its
+ID, `reply-c1`, as it takes a finding's, and `remove` discards it. Included, it counts against
+approving unless its label is `nit`, and one with no label posts as an issue. whooper-submit names
+each included reply in the request it fingerprints, as `replies` (`comment_id`, the comment's GitHub
+ID, and `body`, with the `AI comment (vetted)` line), posts the review, then posts each reply with
+`POST repos/<o>/<r>/pulls/<n>/comments/<comment_id>/replies`, and saves GitHub's answers in
+`submit.json`'s `replies`. A comment review with no line comment and no message posts only its
+replies, with `response` null; such a submit counts as no posted review, so the next follow-up still
+checks the review you posted. When a reply fails, the replies after it are not posted, and
+whooper-submit says which.
+
+Its row in the lists says `follow-up · 2 of 4 addressed · 1 doesn't hold`, and its notification, when
+`[schedule] notify` names a script, is titled `Whooper followed up on <repo>#<pr>` and starts with
+`Your comments: 2 of 4 addressed · 1 doesn't hold.` Other reviews show none of this. whooper-status
+gives each review `follow_up`: null for a review that is no follow-up, else `addressed`, `total`, and
+`wrong`, or `{}` while it runs or before its overview says; whooper-show gives `follow_up`, what
+`follow-up.json` holds, or null, and `findings`' `thread_replies` as Whooper keeps them.
+
+New replies queue a follow-up too, with no code change. For each open PR whose newest posted review
+is a comment, each sync reads the PR's newest 100 review threads, 8 PRs a read, about 1 point of
+GitHub's rate limit a PR. A reply in a thread that review started, by anyone but you and but a bot
+(a GitHub Bot account or a login in `[github] review_bots`), that the PR's newest review has not seen
+(not in its `github.json`, and written after it started), queues a follow-up at the PR's head with
+`follow_up`'s `new_replies`, `reply_id`, the newest such reply's GitHub ID, and `reply_head`. Its
+record is `<head>.r<reply_id>.follow_up.json`, so a further reply queues another follow-up at the
+same head. The holds of any follow-up apply: a skipped review, a later posted approval, a PR that is
+not open, the limit of 3 a day, and the `[schedule]` hours; a Sync you run starts it at once. A code
+change and new replies at once queue one follow-up, which checks both. The sync's entry for the PR
+says `new_replies`. For example, you post a comment on #12; alice replies "15 is the SLO"; the next
+sync logs `nothing changed; 1 PR open, 1 follow-up queued`, and the follow-up judges whether her
+answer holds.
 
 A follow-up checks the comments of the newest review you posted as a comment, not those of earlier
 ones. When `since_head` is not the head you posted on, the prompt says that Whooper reviewed the PR
-again there and you did not post that review, and asks the agent to review only what changed since
-while it checks each comment against the code at the new head.
+again there and you did not post that review, so what changed since is what is new, while it checks
+each comment against the code at the new head.
 
 ### Drafts carried into the next review
 

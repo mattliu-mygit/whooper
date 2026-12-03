@@ -1,7 +1,8 @@
 import { screen, waitFor, within } from "@testing-library/dom";
 import { describe, expect, it, vi, type Mock } from "vitest";
 import { NAME_RUN, RETRY_RUN, retryOverview, retryOverviewWithExtras } from "../fixtures";
-import type { Finding, FindingsResult } from "../protocol";
+import type { Finding, FindingsResult, Review } from "../protocol";
+import { countedDrafts, safeToApprove } from "../store";
 import { enabled, fireEvent, follows, openReview, press, sectionFold, SLOW, viewsButton, walkthrough } from "../test/review";
 
 const RUN = RETRY_RUN;
@@ -63,6 +64,18 @@ const FOLLOW_UP = {
   ],
 };
 
+/** The reply a follow-up drafted in the thread of the user's comment c1. */
+const REPLY = {
+  id: "reply-c1",
+  comment: "c1",
+  github_id: 70,
+  url: "https://github.com/example-org/widgets/pull/131#discussion_r70",
+  path: "src/retry.rs",
+  line: 7,
+  title: "a reply in the thread of your comment c1",
+  body: "**issue:** `retry.rs:9` still overflows.",
+};
+
 describe("a follow-up review's walkthrough", () => {
   it("opens with Your comments under the verdict: how many the author addressed, and each comment's status, evidence, and thread", async () => {
     const overview = {
@@ -95,6 +108,57 @@ describe("a follow-up review's walkthrough", () => {
     await waitFor(() => expect(openUrl).toHaveBeenCalledWith("https://github.com/example-org/widgets/pull/131#discussion_r71"));
     expect(screen.getByRole("navigation", { name: "Walkthrough" })).toHaveTextContent("Your comments");
   }, 30_000);
+
+  it("says which fixes and answers don't hold and why, with the reply drafted in each thread to include, edit, or discard", async () => {
+    const overview = {
+      ...retryOverview(),
+      follow_up: {
+        summary: "The overflow fix and the answer about tries don't hold; the typo is fixed.",
+        comments: [
+          { id: "c1", summary: "The delay overflows past 63 tries", status: "fixed_incorrectly" as const, evidence: "`delay` saturates at 30 s.", problem: "`retry.rs:9` still multiplies before the check.", path: "src/retry.rs", line: 8 },
+          { id: "c2", summary: "Why 5 tries", status: "answer_wrong" as const, evidence: "alice: \"The upload SLO allows 5.\"", problem: "The SLO allows 3." },
+          { id: "c3", summary: "Typo in sned", status: "fixed" as const, evidence: "`client.rs:3` says send." },
+        ],
+      },
+    };
+    const findings: FindingsResult = { ...findingsOf("nit"), thread_replies: [REPLY] };
+    renderReview({ overview, follow_up: FOLLOW_UP, findings });
+    await walkthrough();
+    expect(sectionFold("your-comments")).toHaveTextContent("Your comments 1 of 3 addressed · 2 don't hold");
+    const section = document.querySelector<HTMLElement>('[data-part="your-comments"]')!;
+    const items = [...section.querySelectorAll<HTMLElement>(":scope ul > li")];
+    expect(items.map((item) => item.querySelector(".walk-comment-status")?.textContent)).toEqual(["Fix doesn't hold", "Answer doesn't hold", "Fixed"]);
+    expect(items.map((item) => item.dataset.status)).toEqual(["fixed_incorrectly", "answer_wrong", "fixed"]);
+    expect(items[0]).toHaveTextContent("What's still wrong: retry.rs:9 still multiplies before the check.");
+    expect(items[1]).toHaveTextContent("What's still wrong: The SLO allows 3.");
+    expect(items[2].querySelector(".walk-comment-problem")).toBeNull();
+    // The reply drafted in c1's thread shows under c1, included; c2 has none.
+    const card = within(items[0]).getByRole("region", { name: "Draft reply to your comment c1" });
+    expect(card).toHaveTextContent("Draft reply in this thread · included");
+    expect(card).toHaveTextContent("issue: retry.rs:9 still overflows.");
+    expect(within(items[1]).queryByRole("region")).toBeNull();
+
+    fireEvent.click(await enabled(() => within(card).getByRole("button", { name: "Leave out" })));
+    await waitFor(() => expect(card).toHaveTextContent("Draft reply in this thread · left out"));
+    fireEvent.click(await enabled(() => within(card).getByRole("button", { name: "Include" })));
+    await waitFor(() => expect(card).toHaveTextContent("Draft reply in this thread · included"));
+    fireEvent.click(await enabled(() => within(card).getByRole("button", { name: "Edit" })));
+    fireEvent.input(within(card).getByRole("textbox", { name: "Reply" }), { target: { value: "**question:** Did you run the overflow test?" } });
+    fireEvent.click(within(card).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(card).toHaveTextContent("question: Did you run the overflow test?"));
+    fireEvent.click(await enabled(() => within(card).getByRole("button", { name: "Discard" })));
+    await waitFor(() => expect(within(items[0]).queryByRole("region", { name: "Draft reply to your comment c1" })).toBeNull());
+  }, 30_000);
+
+  it("counts an included thread reply against approving, as a finding that is no nit", () => {
+    const findings: FindingsResult = { ...findingsOf("nit"), thread_replies: [REPLY] };
+    const review = (choice: { included: boolean; text?: string }) =>
+      ({ findings, drafts: { event: "APPROVE", message: "", findings: { 1: { included: true }, [REPLY.id]: choice } } }) as unknown as Review;
+    expect(countedDrafts(review({ included: true })).map((f) => f.kind)).toEqual(["caller_visible_bug"]);
+    expect(safeToApprove({ safe_to_approve: true }, review({ included: true }))).toBe(false);
+    expect(safeToApprove({ safe_to_approve: true }, review({ included: true, text: "**nit:** Small." }))).toBe(true);
+    expect(safeToApprove({ safe_to_approve: true }, review({ included: false }))).toBe(true);
+  });
 
   it("leaves Your comments out of a review that is no follow-up", async () => {
     renderReview();

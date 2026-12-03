@@ -22,6 +22,7 @@ import {
   type Shown,
   type StatusReview,
   type SyncResult,
+  type ThreadReply,
   type WhooperStatus,
 } from "./protocol";
 import type { Line } from "./feedback";
@@ -158,6 +159,13 @@ export function droppedComments(review: Review): DroppedComment[] {
   return (review.findings.dropped ?? []).filter((d) => !discarded.includes(d.id));
 }
 
+/** A follow-up's replies in the threads of the user's comments that the user hasn't discarded, in
+ * findings.json's order; none for any other review. */
+export function threadReplies(review: Review): ThreadReply[] {
+  const discarded = review.drafts.discarded ?? [];
+  return (review.findings.thread_replies ?? []).filter((r) => !discarded.includes(r.id));
+}
+
 /** The IDs of the candidates the review left out, and of the drafts carried in from the PR's previous
  * review that Whooper started left out, that the user hasn't included or left out since: the drafts
  * don't name them. The page counts these as "left out by Whooper", apart from the user's. */
@@ -189,7 +197,8 @@ export function labelKind(text: string): Finding["kind"] {
 
 /** The draft comments beyond the review's findings that count as findings against approving once
  * included, each as a finding of the kind its text, as it would post, is labeled: the candidates the
- * review left out, and the comments carried in from a finding or candidate of the PR's previous review,
+ * review left out, a follow-up's replies in the user's threads, which post as an issue without a
+ * label, and the comments carried in from a finding or candidate of the PR's previous review,
  * labeled by the finding's kind when the text has no label. run_concerns in src/submit.rs counts each
  * but a nit against approving, as it counts findings. One the drafts leave out never posts and counts
  * for nothing. */
@@ -204,7 +213,13 @@ export function countedDrafts(review: Review): Finding[] {
       const text = choice(c.id)?.text ?? c.text;
       return { ...asAdded(c), kind: commentLabel(text) === null ? (c.kind ?? "other") : labelKind(text) };
     });
-  return [...dropped, ...carried];
+  const replies = threadReplies(review)
+    .filter((r) => choice(r.id)?.included)
+    .map((r): Finding => {
+      const text = choice(r.id)?.text ?? r.body;
+      return { id: r.id, path: r.path, line: r.line ?? 0, side: "RIGHT", in_diff: true, title: r.title, draft: text, kind: commentLabel(text) === null ? "caller_visible_bug" : labelKind(text) };
+    });
+  return [...dropped, ...replies, ...carried];
 }
 
 /** Whether Whooper judges the review safe to approve: whooper-show's safe_to_approve, as of the page's
@@ -1212,7 +1227,17 @@ export function createPageStore(link: HostLink) {
       const id = runId();
       const comment = state.review ? addedComment(state.review, finding) : undefined;
       const dropped = state.review ? droppedComment(state.review, finding) : undefined;
+      const reply = state.review ? threadReplies(state.review).find((r) => r.id === finding) : undefined;
       const drafts = (await call("draft", [id, "remove", finding])) as Drafts;
+      if (reply) {
+        const said = `Discarded. The reply to your comment ${reply.comment} won't post.`;
+        setState((s) => {
+          if (s.review?.run_id !== id) return;
+          s.review.drafts = drafts;
+          s.draftsSaid = said;
+        });
+        return said;
+      }
       const what = dropped
         ? `The comment ${TITLE} left out`
         : comment?.origin === "ask"

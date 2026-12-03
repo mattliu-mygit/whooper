@@ -173,8 +173,9 @@
             "properties": {
               "id": { "type": "string", "pattern": "^c[1-9][0-9]*$", "description": "The comment's ID in the facts, such as c1." },
               "summary": { "type": "string", "minLength": 1, "maxLength": 200, "description": "What the comment asked, in at most 12 words." },
-              "status": { "enum": ["fixed", "answered", "open"] },
-              "evidence": { "type": "string", "minLength": 1, "maxLength": 600, "description": "Why: the file and line at the head, or the words of the reply that answer it." },
+              "status": { "enum": ["fixed", "fixed_incorrectly", "answered", "answer_wrong", "open"], "description": "fixed and answered when the fix or answer holds; fixed_incorrectly and answer_wrong when it does not." },
+              "evidence": { "type": "string", "minLength": 1, "maxLength": 600, "description": "Why: the file and line at the head, what was run, or the words of the reply that answer it." },
+              "problem": { "type": "string", "minLength": 1, "maxLength": 600, "description": "For fixed_incorrectly and answer_wrong, required: what is still wrong, in plain words." },
               "path": { "type": ["string", "null"], "description": "The file at the head the evidence points at." },
               "line": { "type": ["integer", "null"], "minimum": 1, "description": "The line at the head the evidence points at." }
             }

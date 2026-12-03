@@ -202,7 +202,7 @@ fn no_follow_up_for_a_rebase_an_approval_a_skipped_review_or_a_merged_pr() {
 
 /// GitHub's conversation of PR 12: the user's review 7 with its comment on line 16, which alice
 /// answered in a reply of her own, and a comment of another reviewer that is no thread of the user's.
-fn conversation() -> Value {
+pub(crate) fn conversation() -> Value {
     let comment = |id: i64, reply_to: Option<i64>, author: &str, at: &str, body: &str| {
         json!({"databaseId": id, "url": format!("https://github.com/{REPO}/pull/12#discussion_r{id}"),
                "replyTo": reply_to.map(|r| json!({"databaseId": r})), "author": {"login": author},
@@ -386,7 +386,7 @@ esac"#,
 }
 
 /// The run of a follow-up the user did not post, of PR 12 at head, after the review RUN_ID.
-const FOLLOW_UP_ID: &str = "20310727T020246Z-12";
+pub(crate) const FOLLOW_UP_ID: &str = "20310727T020246Z-12";
 
 /// changed_pr with its review posted as a comment and an unposted follow-up of it at the second head;
 /// the author then changes line 3, to the head it returns last.
@@ -474,11 +474,11 @@ esac"#,
             &first[..12]
         ),
         format!(
-            "Whooper reviewed the PR again at `{0}`, and Sam did not post that review, so this run reviews only what changed since `{0}`",
+            "Whooper reviewed the PR again at `{0}`, and Sam did not post that review, so what changed since `{0}` is what is new",
             &second[..12]
         ),
         format!("holds `git diff {} {}`", &second[..12], &third[..12]),
-        format!("2. Review only what changed since `{}`", &second[..12]),
+        format!("Look hardest at what changed since\n   `{}`", &second[..12]),
     ] {
         assert!(prompt.contains(&line), "{line}\n---\n{prompt}");
     }

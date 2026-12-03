@@ -524,8 +524,10 @@ export interface FollowUp {
   comments: { id: string; url: string | null; path: string; line: number | null; body: string; replies: { author: string; created_at: string; body: string; url: string | null }[] }[];
 }
 
-/** What a follow-up review says became of one comment the user posted. */
-export type FollowUpStatus = "fixed" | "answered" | "open";
+/** What a follow-up review says became of one comment the user posted: fixed and answered when the
+ * fix or answer holds, fixed_incorrectly and answer_wrong when it doesn't, which an older follow-up
+ * never says. */
+export type FollowUpStatus = "fixed" | "fixed_incorrectly" | "answered" | "answer_wrong" | "open";
 
 /** One image of a PR's description: its type, such as image/png, once Whooper saved it, or why it
  * didn't, such as "GitHub answered HTTP 404". */
@@ -660,6 +662,24 @@ export interface DroppedComment {
   reason: string;
 }
 
+/** A reply a follow-up drafted in the thread of a comment the user posted whose fix or answer doesn't
+ * hold, from findings.json's thread_replies as whooper-show keeps it: whooper-submit posts it as a
+ * reply in that thread on GitHub. */
+export interface ThreadReply {
+  /** reply-c1 for the reply to c1. */
+  id: string;
+  /** The comment it answers, by its ID in follow-up.json, such as c1. */
+  comment: string;
+  /** That comment's GitHub ID and link. */
+  github_id: number;
+  url: string | null;
+  path: string;
+  line: number | null;
+  title: string;
+  /** The reply as it would post, opened with its Conventional Comments label. */
+  body: string;
+}
+
 /** findings.json, which fits schemas/findings.json. */
 export interface FindingsResult {
   status: "reviewed" | "skipped";
@@ -669,6 +689,9 @@ export interface FindingsResult {
   /** The candidates the review left out that Whooper keeps; absent for a review from before Whooper
    * read them. */
   dropped?: DroppedComment[];
+  /** A follow-up's replies in the threads of the user's comments that Whooper keeps; absent for any
+   * other review. */
+  thread_replies?: ThreadReply[];
 }
 
 /** What `bin/whooper-draft <run_id>` prints: the review's event and message, and per finding ID
@@ -684,8 +707,9 @@ export interface Drafts {
   /** The IDs of the places to look whose suggested comment the user dismissed, `whooper draft
    * dismiss`; absent before the first. */
   dismissed?: string[];
-  /** The IDs of the candidates the review left out that the user discarded, `whooper draft remove`,
-   * which the page no longer shows and which never post; absent before the first. */
+  /** The IDs of the candidates the review left out, and of a follow-up's thread replies, that the user
+   * discarded, `whooper draft remove`, which the page no longer shows and which never post; absent
+   * before the first. */
   discarded?: string[];
 }
 
@@ -805,7 +829,11 @@ export interface Overview {
    * each changes, at most 3 areas, which the stack map draws as columns. */
   stack_labels?: { pr: number; label: string; area?: string }[];
   /** For a follow-up review, what became of each comment the user posted, by its ID in follow-up.json. */
-  follow_up?: { summary: string; comments: { id: string; summary: string; status: FollowUpStatus; evidence: string; path?: string | null; line?: number | null }[] };
+  follow_up?: {
+    summary: string;
+    /** problem says what is still wrong, for fixed_incorrectly and answer_wrong. */
+    comments: { id: string; summary: string; status: FollowUpStatus; evidence: string; problem?: string; path?: string | null; line?: number | null }[];
+  };
 }
 
 /** stack.json: the PR's stack as Whooper last read it from GitHub, bottom first: the PRs below the

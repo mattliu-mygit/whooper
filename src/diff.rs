@@ -691,8 +691,9 @@ fn check_extras(overview: &mut Value, schema: &Value, problems: &mut Vec<Value>)
 
 /// Checks a follow-up's follow_up, as check_overview does a place: all of it goes when the review is no
 /// follow-up, as follow_up, the IDs of the comments it checks, is None, or when its summary does not
-/// fit; and each of its comments that does not fit, names no ID of follow_up, or names one an earlier
-/// comment named.
+/// fit; and each of its comments that does not fit, names no ID of follow_up, names one an earlier
+/// comment named, or says a fix or answer doesn't hold (fixed_incorrectly, answer_wrong) without the
+/// problem that says why.
 fn check_follow_up(
     overview: &mut Value,
     schema: &Value,
@@ -733,6 +734,15 @@ fn check_follow_up(
                     Err(format!("the facts list no comment {id}"))
                 } else if !seen.insert(id.to_string()) {
                     Err(format!("an earlier entry names {id} too"))
+                } else if matches!(
+                    comment["status"].as_str(),
+                    Some("fixed_incorrectly" | "answer_wrong")
+                ) && comment.get("problem").is_none()
+                {
+                    Err(format!(
+                        "{id} is {} but says no problem",
+                        comment["status"].as_str().unwrap_or_default()
+                    ))
                 } else {
                     Ok(())
                 }
@@ -1662,6 +1672,20 @@ mod tests {
             .map(|p| (p["at"].as_str().unwrap(), p["reason"].as_str().unwrap()))
             .collect();
         assert_eq!(reasons.len(), 3, "{reasons:?}");
+
+        // A fix or answer that doesn't hold keeps its entry with the problem that says why, and loses
+        // it without one; an older run's statuses still read.
+        let mut wrong_fix = entry("c1", "fixed_incorrectly");
+        wrong_fix["problem"] = json!("`a.txt:21` still says 15.");
+        let written = with(
+            json!({"summary": "s", "comments": [wrong_fix.clone(), entry("c2", "answer_wrong")]}),
+        );
+        let (kept, problems) = check_overview(written, PATCH, Some(&ids)).unwrap();
+        assert_eq!(kept["follow_up"]["comments"], json!([wrong_fix]));
+        assert_eq!(
+            problems[0]["reason"],
+            "c2 is answer_wrong but says no problem"
+        );
         assert_eq!(
             reasons[0],
             ("follow_up.comments[1]", "the facts list no comment c3")

@@ -1,7 +1,7 @@
 import { createUniqueId, onSettled, Show } from "solid-js";
 import { Button, Textarea } from "@prompting-time/ui";
 import { createDecision, SubmitRefusal } from "../decision";
-import { draftFindings, type PageStore } from "../store";
+import { draftFindings, threadReplies, type PageStore } from "../store";
 import { plural } from "../text";
 
 /**
@@ -16,7 +16,7 @@ export function DecideBar(props: { store: PageStore; open: boolean; onOpen(): vo
   const store = props.store;
   const decision = createDecision(store);
   const { busy, error, event } = decision;
-  const total = () => draftFindings(store.state.review!).length;
+  const total = () => draftFindings(store.state.review!).length + threadReplies(store.state.review!).length;
   const name = () => `decide-${store.state.review!.run_id}`;
   const nothingId = createUniqueId();
   let bar: HTMLDivElement | undefined;

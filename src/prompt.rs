@@ -325,6 +325,9 @@ pub fn review_follow_up(whooper: &Whooper, run: &Path) -> Result<String> {
         .unwrap_or_default();
     let patch = run.join(crate::follow_up::PATCH).display().to_string();
     let since = match saved.get("since").and_then(Value::as_str) {
+        Some("same_base") if since_head == head => format!(
+            "The author pushed no commits since `{since_head}`, so `{patch}` is empty: this run is for the new replies."
+        ),
         Some("same_base") => format!(
             "`{patch}` holds `git diff {since_head} {head}`: everything the author changed since `{since_head}`, on the same base."
         ),
@@ -343,13 +346,30 @@ pub fn review_follow_up(whooper: &Whooper, run: &Path) -> Result<String> {
         String::new()
     } else {
         format!(
-            " Whooper reviewed the PR again at `{since_head}`, and {} did not post that review, so this run reviews only what changed since `{since_head}`; check each comment against the code at the head all the same.",
+            " Whooper reviewed the PR again at `{since_head}`, and {} did not post that review, so what changed since `{since_head}` is what is new; check each comment against the code at the head all the same.",
             values["user_name"]
         )
+    };
+    // Why sync queued it: new commits that change the code, new replies in the comments' threads, or
+    // both, as follow_up::queue and queue_replies saved new_replies.
+    let replies = saved
+        .get("new_replies")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let new_replies = fsx::plural(replies as usize, "new reply", "new replies");
+    let why = match (replies, since_head == head) {
+        (0, _) => "The author has since pushed commits that change the PR's code.".to_string(),
+        (_, true) => format!(
+            "Since the last review, the comments' threads have {new_replies}, with no code change."
+        ),
+        (_, false) => format!(
+            "The author has since pushed commits that change the PR's code, and the comments' threads have {new_replies}."
+        ),
     };
     values.insert("reviewed_head", reviewed);
     values.insert("since_head", since_head);
     values.insert("again", again);
+    values.insert("why", why);
     values.insert("count", fsx::plural(comments.len(), "comment", "comments"));
     values.insert("message", message);
     values.insert("comments", listed.join("\n\n"));
