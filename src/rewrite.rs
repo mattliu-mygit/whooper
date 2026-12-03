@@ -377,7 +377,7 @@ fn rewrite(
     let answer = work.path().join("answer.md");
     // Claude's and Codex's transcripts name each tool the agent calls as it calls it; Devin's has
     // them only at the end.
-    let streaming = crate::agent::streams(agent).then(|| {
+    let streaming = crate::agent::streams(agent, false).then(|| {
         crate::ask::Streaming::start(
             agent,
             PathBuf::from(format!("{}.transcript.jsonl", prefix.display())),

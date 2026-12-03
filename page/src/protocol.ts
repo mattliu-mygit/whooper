@@ -606,11 +606,12 @@ export interface Ask {
   /** The answer, once there is one. */
   answer?: string | null;
   /** The answer so far, asks/<id>.partial.md, while the agent writes it or after it was interrupted or
-   * failed partway; absent once answered, and for an agent that writes its answer only at the end
-   * (Devin). */
+   * failed partway; absent once answered, and for a Devin ask that fell back to `devin -p`, which
+   * writes its answer only at the end. */
   partial?: string;
   /** What the agent did so far, one line per tool it called, such as "Reading diff.patch", from
-   * asks/<id>.steps.txt, while it asks and after the user stopped it; absent otherwise, and for Devin. */
+   * asks/<id>.steps.txt, while it asks and after the user stopped it; absent otherwise, and for a
+   * Devin ask that fell back to `devin -p`. */
   steps?: string[];
   /** Why it failed. */
   error?: string | null;

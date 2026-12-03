@@ -364,7 +364,8 @@ pub fn ask(args: &[String]) -> Result<()> {
     object.insert("ended_at".into(), json!(now()));
     match &outcome {
         Ok(text) => {
-            // Claude's transcript is <n>.transcript.jsonl and Devin's <n>.transcript.json.
+            // Claude's, Codex's, and Devin's ACP transcript is <n>.transcript.jsonl, and the transcript
+            // `devin -p` exports when Devin's ACP server does not start is <n>.transcript.json.
             let transcript = fsx::entries(&asks)
                 .into_iter()
                 .rfind(|p| fsx::name_of(p).starts_with(&format!("{n}.transcript.")) && p.is_file());
@@ -608,7 +609,7 @@ const SESSION_LOST: &str = "Starting a new session: the old one could not be res
 /// PR's stack added before its question. A follow-up, or a retry, resumes that session with only its
 /// question (prompt::ask_resumed), while the conversation keeps its folder; else, or when the agent
 /// no longer has the session, it starts a new one with the whole prompt, which carries the
-/// conversation so far, and its steps say so. A Claude run's answer so far and steps stream to
+/// conversation so far, and its steps say so. The run's answer so far and steps stream to
 /// asks/<n>.partial.md and asks/<n>.steps.txt meanwhile.
 fn run_ask(
     whooper: &Whooper,
@@ -722,9 +723,9 @@ fn run_ask(
         if !first.is_empty() {
             let _ = fsx::write_file(&steps, &first.join("\n"), false);
         }
-        // Claude's and Codex's transcripts say what the run does as it goes; Devin's has it only at
-        // the end.
-        let streaming = crate::agent::streams(agent).then(|| {
+        // Each agent's transcript of an ask says what the run does as it goes: Devin's is the
+        // messages of its ACP server (src/agent/devin.rs).
+        let streaming = crate::agent::streams(agent, true).then(|| {
             Streaming::start(
                 agent,
                 PathBuf::from(format!("{}.transcript.jsonl", prefix.display())),
@@ -849,8 +850,8 @@ fn still_asking(record: &Value) -> bool {
 /// asking while its process answers it, interrupted once that process is gone without an answer,
 /// stopped when the user stopped it (whooper ask --stop), answered, or failed with `error`. An ask
 /// saved before statuses has its answer. One without its answer has `partial`, the answer so far,
-/// once its agent started writing one (Claude's only), and one still asking, or stopped, has
-/// `steps`, what its agent did so far, such as "Reading diff.patch" (Claude's only).
+/// once its agent started writing one, and one still asking, or stopped, has `steps`, what its agent
+/// did so far, such as "Reading diff.patch".
 pub fn read_ask(path: &Path) -> Option<Value> {
     let mut saved = fsx::read_json(path)?;
     let n: u64 = fsx::name_of(path).strip_suffix(".json")?.parse().ok()?;
@@ -913,8 +914,9 @@ const PARTIAL_LOOK: Duration = Duration::from_millis(50);
 /// tool is followed by another, so the text starts again at each new message; the last message's text
 /// is the run's answer. Claude Code writes a message's text as it comes, but the API sends a reply
 /// that follows a tool's result all at once when it ends, rather than as it is written (seen with
-/// Claude Code 2.1.314 on 2026-12-01), and Codex prints each message only whole, so the answer of an
-/// ask that reads files shows only at its end; `steps`, one line per tool the run called, says what
+/// Claude Code 2.1.314 on 2026-12-01), as Devin's ACP server does too (Devin 3000.11.234 on
+/// 2026-12-03), and Codex prints each message only whole, so the answer of an ask that reads files
+/// shows only at its end; `steps`, one line per tool the run called, says what
 /// it does meanwhile.
 #[derive(Default)]
 struct AnswerSoFar {
@@ -991,6 +993,8 @@ fn step(tool: &str, input: &Value, roots: &[PathBuf]) -> String {
         }
         "WebFetch" => format!("Fetching {}", arg("url")),
         "WebSearch" => format!("Searching the web for {}", arg("query")),
+        // Devin's get_output, which waits for a command its exec tool moved to the background.
+        "get_output" => "Waiting for a command".into(),
         // An MCP tool, mcp__<server>__<tool>, by its own name.
         _ => format!("Using {}", tool.rsplit("__").next().unwrap_or(tool)),
     }
@@ -1195,7 +1199,8 @@ mod tests {
             + &call(Value::Null, "mcp__github__get_pr", json!({}))
             + &call(Value::Null, "Edit", json!({"file_path": "/cache/checkouts/o-r/ask-0/head/api.go"}))
             + &call(Value::Null, "Write", json!({"file_path": "/state/runs/r1/asks/1.tmp/x.go"}))
-            + &call(Value::Null, "Bash", json!({"command": "x".repeat(STEP_CHARS + 5)}));
+            + &call(Value::Null, "Bash", json!({"command": "x".repeat(STEP_CHARS + 5)}))
+            + &call(Value::Null, "get_output", json!({"shell_id": "e597f9"}));
         // The steps don't change the answer so far.
         assert!(!answer.take("claude", lines.as_bytes(), run()));
         assert_eq!(
@@ -1212,6 +1217,7 @@ mod tests {
                 "Editing head/api.go",
                 "Writing asks/1.tmp/x.go",
                 &format!("Running {}…", "x".repeat(STEP_CHARS)),
+                "Waiting for a command",
             ]
         );
     }
