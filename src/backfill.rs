@@ -18,6 +18,8 @@
 //! writes new pack files only, as git's own fetches of missing files do, which run without the flock
 //! too. It changes no ref, writes no FETCH_HEAD, and starts no gc, the files the flock keeps two fetches
 //! from colliding on. One backfill of a clone runs at a time, by a flock on .git/whooper-backfill.
+//! Before it lists the missing files, it runs git's gc --auto under the flock, which packs the
+//! thousands of one-file packs git's own fetches leave into one.
 //!
 //! The clone keeps every file content it fetched, whether a backfill, a checkout, or a read fetched it,
 //! and git's gc never drops one, so without a cap it grows towards the repo's whole history and every
@@ -165,6 +167,17 @@ fn backfill_clone(clone: &Path, days: i64, cap: u64, gb: f64) -> Result<Option<L
     let Some(_held) = lock::try_exclusive(&held)? else {
         return Ok(None);
     };
+    // git's own gc --auto, in the foreground and under the clone's flock, as a review's fetch would start
+    // it: git fetches each file a read lacks into a pack of its own, and with thousands of packs every
+    // lookup of a missing file reads the pack folder again. wandb/core's clone had 3,650 packs after
+    // one log -S, and listing the year's missing files took over 5 minutes; after gc's 16 s, 6 s.
+    if let Some(_flock) = lock::wait_exclusive_for(&clone.join(".git"), GIT_LIMIT) {
+        let _ = run(
+            git(clone).args(["-c", "gc.autoDetach=false", "gc", "--auto", "--quiet"]),
+            None,
+        )?;
+    }
+    proc::check()?;
     let shown_cap = format!("[cache] clone_gb = {}", fsx::number(gb));
     let mut said = vec![];
     let mut size = clean::disk_usage(clone);

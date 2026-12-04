@@ -393,3 +393,33 @@ fn whooper_run_backfills_beside_its_rounds_logs_what_it_fetched_and_stops_the_ba
     unsafe { libc::kill(run.id() as i32, libc::SIGTERM) };
     assert_eq!(ends(&mut run, 20), Some(130));
 }
+
+#[test]
+fn a_backfill_first_packs_the_one_file_packs_gits_own_fetches_leave_as_gc_would() {
+    let w = Whooper::new();
+    let h = history(&w);
+    add_cache(&w, "history_days = 100");
+    w.git(&h.clone, &["config", "gc.autoPackLimit", "3"]);
+    let packs = || {
+        fs::read_dir(h.clone.join(".git/objects/pack"))
+            .unwrap()
+            .filter(|e| {
+                e.as_ref()
+                    .unwrap()
+                    .path()
+                    .extension()
+                    .is_some_and(|x| x == "pack")
+            })
+            .count()
+    };
+    // Each read of a missing file fetches it into a pack of its own.
+    for blob in [&h.old_a, &h.middle_a, &h.big] {
+        w.git(&h.clone, &["cat-file", "-s", blob]);
+    }
+    assert_eq!(packs(), 4);
+    let out = w.ok(&["backfill"]);
+    assert!(out.contains("fetched the 3 file versions"), "{out}");
+    // gc's one pack, and the backfill's batch.
+    assert_eq!(packs(), 2, "{out}");
+    assert!(has(&w, &h.clone, &h.old_a) && has(&w, &h.clone, &h.new_a));
+}
