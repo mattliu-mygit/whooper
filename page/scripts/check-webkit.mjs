@@ -10,7 +10,8 @@
 // and in a Diff file it opens, painting CSS highlights inside the diff's shadow root, that the
 // PR's description shows the images Whooper saved and opens one larger in the image viewer, which
 // zooms, moves, and steps through them, and that a file's regions of code fold,
-// underline, pick, and open for ⌘F, and that the Diff keeps its dense rows. Run `npx playwright install webkit`
+// underline, pick, and open for ⌘F, that the walkthrough's decision bar folds and opens with Hide
+// and d, and that the Diff keeps its dense rows. Run `npx playwright install webkit`
 // once, then `npm run check:webkit`.
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { createServer } from "node:http";
@@ -213,6 +214,28 @@ async function main() {
       if (!(await (startsOpen ? isOpen() : isFolded()))) throw new Error(`Space on the ${part} section's title did not ${startsOpen ? "open" : "fold"} it again.`);
     }
     console.log("ok: every section folds behind its title, the checks and Whooper's summary folded at first, and Enter and Space open and fold each");
+
+    // The decision bar: Decide opens it, Hide folds it back with the focus on Decide, which WebKit
+    // gives no button a click focuses, and d opens and folds it, keeping the message typed so far.
+    const decision = walk.frame.getByRole("group", { name: "Your decision" });
+    const focusedClass = () => walk.pageFrame().evaluate(() => document.activeElement?.className ?? "");
+    const choiceFocused = () => walk.pageFrame().evaluate(() => document.activeElement?.matches("input[type=radio]:checked") ?? false);
+    await walk.frame.getByRole("button", { name: /^Decide / }).click();
+    // The choice takes the focus a frame after the bar shows; typing before that would type on it.
+    await walk.until("the bar's choice takes the focus once Decide opens it", choiceFocused);
+    const message = decision.getByRole("textbox", { name: "Review message" });
+    await message.pressSequentially("Thanks, d is a letter here");
+    if (!(await decision.isVisible())) throw new Error("Typing d in the review's message folded the decision bar.");
+    await decision.getByRole("button", { name: "Hide" }).click();
+    await decision.waitFor({ state: "detached" });
+    await walk.until("Decide takes the focus once Hide folds the bar", async () => (await focusedClass()).includes("decide-open"));
+    await walk.tab.keyboard.press("d");
+    await decision.waitFor();
+    if ((await message.inputValue()) !== "Thanks, d is a letter here") throw new Error(`The decision bar's message was "${await message.inputValue()}" once d opened it again.`);
+    await walk.until("the bar's choice takes the focus once d opens it", choiceFocused);
+    await walk.tab.keyboard.press("d");
+    await decision.waitFor({ state: "detached" });
+    console.log("ok: Hide and d fold the decision bar to Decide and d opens it again, with the focus and the typed message kept");
 
     // Typing in a draft comment's editor while running reviews rewrite their logs, which the page
     // reads nothing again for, and a terminal adds comments on the same file, which draws it again

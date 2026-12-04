@@ -1166,6 +1166,11 @@
   flex: 1;
 }
 
+/* Hide, after Submit review, is a plain word with its key: no underline, unlike Edit drafts in Diff. */
+.decide-hide {
+  text-decoration: none;
+}
+
 
 /* The walkthrough waits hidden while a view shows in full in its place. */
 .walkthrough[hidden] {
@@ -2250,7 +2255,9 @@ body.ask-resizing {
 
 .ask-bar kbd,
 .ask-comment kbd,
-.ask-composer kbd {
+.ask-composer kbd,
+.decide-open kbd,
+.decide-hide kbd {
   padding: 0 var(--s-space-4);
   border: var(--s-border-thin) var(--s-border-style) var(--s-border);
   font-family: var(--s-code-font-family);
