@@ -1,5 +1,5 @@
 //! whooper rewrite-places and whooper explain: rewrite a finished review's places to look in today's
-//! plain words, or write its What this PR does, with the agent that answers asks, without running the
+//! plain words, or write its About this PR, with the agent that answers asks, without running the
 //! review again.
 //!
 //! A review from before each place said what the code is for, what the PR changes, what could go
@@ -9,10 +9,11 @@
 //! Whooper checks each rewritten place as it checks a review's (diff::check_rewritten_place) and
 //! keeps the old words of one that breaks a rule.
 //!
-//! A review from before the overview had an explainer opens on the PR's description, which assumes
-//! the reader knows the product. whooper explain gives the agent the review's record and the PR's
-//! head, where it reads the repository's docs, and takes back only the explainer: what the PR does,
-//! why, where it fits, and its terms. Whooper checks it part by part (diff::check_written_explainer).
+//! A review from before the overview's explainer had a point, how, and decisions shows About this PR
+//! from the parts it has, which may be only a summary. whooper explain gives the agent the review's
+//! record and the PR's head, where it reads the key code and the repository's docs, and takes back
+//! only the explainer: the point of the PR, why, what it does, how, its design decisions, where it
+//! fits, and its terms. Whooper checks it part by part (diff::check_written_explainer).
 //!
 //! Each job's record is in the run's folder: places-rewrite.json or explain.json, which says queued,
 //! rewriting or explaining, rewritten or explained, failed, or stopped, and which whooper show reads
@@ -137,7 +138,7 @@ pub fn rewrite_places(args: &[String]) -> Result<()> {
     command(Job::Places, args)
 }
 
-/// whooper explain <run-id>: writes What this PR does for a finished review, and prints what it did;
+/// whooper explain <run-id>: writes About this PR for a finished review, and prints what it did;
 /// --item and --stop as for whooper rewrite-places.
 pub fn explain(args: &[String]) -> Result<()> {
     command(Job::Explain, args)
@@ -681,10 +682,12 @@ fn write_explainer(whooper: &Whooper, run: &Path, ready: &Ready) -> Result<(Stri
             words.join("; ")
         )));
     };
-    let terms = kept["glossary"].as_array().map_or(0, Vec::len);
+    let count = |key: &str| kept[key].as_array().map_or(0, Vec::len);
+    let (decisions, terms) = (count("decisions"), count("glossary"));
     save_part(job, run, "explainer", kept, &ready.patch)?;
     let mut line = format!(
-        "Wrote What this PR does, with {}.",
+        "Wrote About this PR, with {} and {}.",
+        fsx::plural(decisions, "design decision", "design decisions"),
         fsx::plural(terms, "term", "terms")
     );
     if !words.is_empty() {

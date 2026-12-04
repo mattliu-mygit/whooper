@@ -1123,7 +1123,7 @@ export function createPageStore(link: HostLink) {
         if (openRun() === id) void readReview(id);
       }
     },
-    /** Writes the open review's What this PR does with whooper explain, which takes the agent a
+    /** Writes the open review's About this PR with whooper explain, which takes the agent a
      * minute or more, so like Ask it holds no button while it runs. The review is read again as its
      * record and overview change; resolves with what it printed, or rejects with why it failed or
      * that it was stopped. */

@@ -3,6 +3,7 @@ import { readPatch } from "../patch";
 import type { Finding, Overview, Review } from "../protocol";
 import { draftFindings, droppedComment } from "../store";
 import { TITLE } from "../text";
+import { aboutOf } from "./Explainer";
 
 /**
  * The text the find bar looks for in what the page holds but doesn't draw, such as a file the Diff
@@ -97,18 +98,22 @@ export function walkthroughTexts(review: Review): string[] {
   const patchFiles = files(review.patch);
   const placesFiles = files(review.places_patch);
   const fileAt = (list: FileDiffMetadata[], path: string) => list.find((file) => file.name === path || file.prevName === path) ?? null;
-  const explainer = overview.explainer;
+  const about = aboutOf(overview);
+  const hasWhat = Boolean(about.what || about.beforeNow || about.rows.length > 0);
   return [
-    ...(explainer
-      ? [
-          plain(explainer.what),
-          ...(explainer.why ? [`Why ${plain(explainer.why)}`] : []),
-          ...(explainer.how_it_fits ? [`Where it fits ${plain(explainer.how_it_fits)}`] : []),
-          ...(explainer.glossary ?? []).flatMap((entry) => [entry.term, plain(entry.definition)]),
-        ]
-      : []),
-    plain(overview.summary),
-    ...overview.before_after.flatMap((row) => [row.label, plain(row.before), plain(row.after)]),
+    ...(about.point ? [plain(about.point)] : []),
+    ...(about.why ? ["Why", plain(about.why)] : []),
+    ...(hasWhat ? ["What it does"] : []),
+    ...(about.what ? [plain(about.what)] : []),
+    ...(about.beforeNow ? [plain(about.beforeNow)] : []),
+    ...about.rows.flatMap((row) => [row.label, plain(row.before), plain(row.after)]),
+    ...(about.how ? ["How it works", plain(about.how)] : []),
+    ...about.code.map((link) => link.name),
+    ...(about.decisions.length > 0 ? ["Design decisions"] : []),
+    ...about.decisions.flatMap((d) => [plain(d.choice), `Rather than ${plain(d.alternative)}`, plain(d.tradeoff)]),
+    ...(about.fits ? ["Where it fits", plain(about.fits)] : []),
+    ...(about.glossary.length > 0 ? ["Terms"] : []),
+    ...about.glossary.flatMap((entry) => [entry.term, plain(entry.definition)]),
     ...overview.places.flatMap((place) => [
       place.title,
       ...placeTexts(place),
@@ -121,8 +126,6 @@ export function walkthroughTexts(review: Review): string[] {
     ...overview.not_checked.flatMap((item) => (typeof item === "string" ? [plain(item)] : [plain(item.gap), `To check: ${plain(item.how)}`])),
     ...(overview.undo ? ["Undo", `${UNDO_WORDS[overview.undo.level]} — ${plain(overview.undo.reason)}`] : []),
     ...(overview.can_break ? ["Can break", plain(overview.can_break)] : []),
-    ...(overview.before && overview.now ? [plain(`${overview.before} ${overview.now}`)] : []),
-    ...(overview.before && overview.now && overview.code_line ? [`In the code ${plain(overview.code_line)}`] : []),
     ...overview.layers.flatMap((layer) => [
       layer.title,
       plain(layer.intent),

@@ -298,6 +298,36 @@ export function retryOverview(): Overview {
 }
 
 /**
+ * The retry review's About this PR as reviews write it today: the point, why, what with before and
+ * now, how with two links to code, two design decisions, one of them inferred, where it fits, and
+ * three terms.
+ */
+export function retryExplainer(): NonNullable<Overview["explainer"]> {
+  return {
+    point: "Makes the upload client ride out a short server outage instead of losing the upload.",
+    why: "Someone on a train uploads a 2 GB file, the connection drops for two seconds, and the upload fails though the server came back.",
+    what: "A failed upload, one file sent to the server, now retries up to five times, waiting longer before each try.",
+    before: "Before this PR, a server that answered 503 for 2 seconds lost the upload.",
+    now: "Now the same outage only delays it by about 3 seconds.",
+    how: "`send` in `src/client.rs` asks `RetryPolicy` in `src/retry.rs` how long to wait after each failed try, and stops after the fifth.",
+    code: [
+      { name: "RetryPolicy", path: "src/retry.rs", line: 1 },
+      { name: "send", path: "src/client.rs", line: 2 },
+    ],
+    decisions: [
+      { choice: "Doubles the wait after each try.", alternative: "A fixed one-second wait.", tradeoff: "Backs off fast from a server that is down, but the fifth wait is 16 seconds.", path: "src/retry.rs", line: 7 },
+      { choice: "Keeps the policy in the client.", alternative: "Let each caller pass its own policy.", tradeoff: "One rule for every upload, but a caller can't ask for fewer tries.", inferred: true },
+    ],
+    how_it_fits: "PR 4 of 6 in the widgets stack: the PRs below change storage, and the one above shows each retry's wait.",
+    glossary: [
+      { term: "upload", definition: "One file the client sends to the server, in one or more requests." },
+      { term: "retry policy", definition: "The rule that says how many times to try again and how long to wait before each try." },
+      { term: "503", definition: "The HTTP status a server sends when it is overloaded or down for a moment." },
+    ],
+  };
+}
+
+/**
  * The retry review's PR, #131, as PR 4 of a widgets stack of six as stack.json saves it: the four
  * PRs the fake lists in ownStack's order, and #135 above, a draft no review lists.
  */

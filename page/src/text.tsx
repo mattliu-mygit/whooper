@@ -131,7 +131,7 @@ export function Series(props: { items: ReadonlyArray<{ text: string; code: boole
   return <For each={parts()}>{(part) => (part.code ? <code class="walk-code">{part.text}</code> : part.text)}</For>;
 }
 
-/** A term of the review's glossary, which What this PR does defines. */
+/** A term of the review's glossary, which About this PR defines. */
 export interface GlossaryTerm {
   term: string;
   definition: string;

@@ -1,4 +1,5 @@
-//! Black-box tests of whooper explain on a finished review whose overview has no explainer, with a
+//! Black-box tests of whooper explain on a finished review whose overview has only the summary that
+//! reviews wrote before the explainer, with a
 //! fake claude that answers with the file result, the last line of a stream-json transcript, and,
 //! while fakes/slow exists, first names a tool call and waits for fakes/go.
 
@@ -16,11 +17,18 @@ fn term(term: &str) -> Value {
     json!({"term": term, "definition": format!("What {term} means here.")})
 }
 
-/// The explainer the agent writes, with two terms.
+/// The explainer the agent writes, with one design decision and two terms.
 fn explainer() -> Value {
     json!({
-        "what": "Lets someone on the runs page save their filters as a saved view, a named copy of them.",
+        "point": "Lets a researcher keep the runs page's filters as a saved view.",
         "why": "A researcher comparing two model runs sets six filters every morning and loses them.",
+        "what": "Lets someone on the runs page save their filters as a saved view, a named copy of them.",
+        "before": "Before this PR, closing the tab lost all six filters.",
+        "now": "Now a saved view named Nightly brings them back.",
+        "how": "`SaveView` in `app.go` writes the filters as one row.",
+        "code": [{"name": "SaveView", "path": "app.go", "line": 2}],
+        "decisions": [{"choice": "Stores the filters as one JSON column.", "alternative": "A row per filter.",
+                       "tradeoff": "One read loads a view, but no query can search the filters.", "inferred": true}],
         "how_it_fits": "The bottom PR of three in the runs service.",
         "glossary": [term("saved view"), term("Case")]
     })
@@ -114,7 +122,7 @@ fn explain_saves_the_explainer_in_the_overview_and_leaves_out_each_term_that_bre
     let printed = e.w.ok(&["explain", RUN_ID]);
     assert_eq!(
         printed.trim(),
-        "Wrote What this PR does, with 2 terms. Left out glossary term “Saved View”: an earlier term names it too; glossary term “Keeper”: explainer.glossary[3] lacks definition."
+        "Wrote About this PR, with 1 design decision and 2 terms. Left out glossary term “Saved View”: an earlier term names it too; glossary term “Keeper”: explainer.glossary[3] lacks definition."
     );
     let overview = e.overview();
     assert_eq!(overview["explainer"], explainer());
@@ -131,6 +139,8 @@ fn explain_saves_the_explainer_in_the_overview_and_leaves_out_each_term_that_bre
     for want in [
         "customer use case",
         "`glossary`",
+        "`decisions`",
+        "`alternative`",
         "github.json: the PR's title, body",
         "ask-read pr example-org/example-repo 12`",
     ] {
@@ -148,21 +158,22 @@ fn explain_saves_the_explainer_in_the_overview_and_leaves_out_each_term_that_bre
     e.answer_text(&json!({ "explainer": again }).to_string());
     assert_eq!(
         e.w.ok(&["explain", RUN_ID]).trim(),
-        "Wrote What this PR does, with 2 terms."
+        "Wrote About this PR, with 1 design decision and 2 terms."
     );
     assert_eq!(e.overview()["explainer"]["what"], "Says it again.");
 }
 
 #[test]
-fn an_explainer_without_what_or_json_changes_nothing() {
+fn an_explainer_without_point_or_what_or_json_changes_nothing() {
     let e = Explain::new();
     let before = fs::read_to_string(e.run.join("overview.json")).unwrap();
     let mut no_what = explainer();
     no_what.as_object_mut().unwrap().remove("what");
+    no_what.as_object_mut().unwrap().remove("point");
     for (answer, why) in [
         (
             json!({ "explainer": no_what }).to_string(),
-            "the explainer breaks a rule, so the walkthrough is as it was: explainer: explainer lacks what",
+            "the explainer breaks a rule, so the walkthrough is as it was: explainer: explainer lacks point and what",
         ),
         (
             json!({ "places": [] }).to_string(),

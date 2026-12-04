@@ -447,7 +447,7 @@
   gap: var(--s-space-24);
 }
 
-/* A folded section's gist, such as the first words of Whooper's summary, in what is left of the line. */
+/* A folded section's gist, such as the first words of About this PR, in what is left of the line. */
 .walk-fold-gist {
   flex: 1 1 0;
   min-inline-size: 0;
@@ -1606,7 +1606,7 @@
   color: var(--s-text-secondary);
 }
 
-/* Example inputs, before and after, under What this PR does: one line, and Open all inputs. */
+/* Example inputs, before and after, under About this PR's What it does: one line, and Open all inputs. */
 .walk-view-line {
   display: flex;
   flex-wrap: wrap;
@@ -2398,7 +2398,53 @@ body.ask-resizing {
   overflow-wrap: anywhere;
 }
 
-/* What this PR does: what changes, why, where it fits, and its terms as a compact list. */
+/* About this PR: the point first, in a heavier weight, then each part under its small heading, the
+   design decisions as a numbered list, and the terms as a compact list. */
+.walk-about-point {
+  font-weight: var(--s-weight-medium);
+}
+
+.walk-about-part {
+  display: grid;
+  gap: var(--s-space-4);
+}
+
+.walk-about-part > h4 {
+  margin: 0;
+  font-weight: var(--s-weight-medium);
+}
+
+.walk-code-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-space-4) var(--s-space-12);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--s-size-sm);
+}
+
+.walk-decisions {
+  display: grid;
+  gap: var(--s-space-8);
+  margin: 0;
+  padding-inline-start: var(--s-space-20);
+}
+
+.walk-decisions li {
+  display: grid;
+  gap: 2px;
+}
+
+.walk-decisions li > p:not(.walk-decision-choice) {
+  color: var(--s-text-secondary);
+  font-size: var(--s-size-sm);
+}
+
+.walk-decision-choice {
+  font-weight: var(--s-weight-medium);
+}
+
 .walk-glossary {
   display: grid;
   grid-template-columns: fit-content(12rem) minmax(0, 1fr);
@@ -2450,12 +2496,6 @@ body.ask-resizing {
   background: var(--s-surface-elevated);
   color: var(--s-text-secondary);
   font-size: var(--s-size-sm);
-}
-
-/* The code that makes the change, quiet under Before this PR ... Now ... */
-.walk-code-line {
-  font-size: var(--s-size-sm);
-  color: var(--s-text-secondary);
 }
 
 /* The step that would check a gap, under the gap in Didn't check. */

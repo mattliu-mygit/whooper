@@ -117,25 +117,16 @@ their hunk, and drops the whole overview when it is not JSON or its top level do
 schema. Before you return, run `{{check_overview}} <run directory>`, which runs the same check and
 prints each problem it finds; fix each in `overview.json` and run it again until it prints none.
 
-- `explainer`: What this PR does, the walkthrough's first section, open above the PR's description.
-  It says what the PR does, why anyone needs it, and what its words mean, for a reader new to the
-  codebase. Read the repository's docs for the PR's terms, such as `AGENTS.md`, the README, and docs
-  or specs folders in the head worktree, before you write it.
+- `explainer`: About this PR, the walkthrough's first section, open under the verdict and above the
+  PR's description. It gives the point of the PR, why anyone needs it, what it does, how the code
+  does it, the design decisions it made, where it fits, and what its words mean, for a reader new to
+  the codebase. Read the repository's docs for the PR's terms, such as `AGENTS.md`, the README, and
+  docs or specs folders in the head worktree, before you write it.
 
 {{explainer_rules}}
 
-- `summary`: Whooper's summary, folded below the explainer, for a reader who has read it. In one or
-  two short sentences, say how the change is built: which parts of the code it touches and how they
-  connect, such as "The new table gets a storage function and an HTTP handler; the handler checks the
-  caller's project before it reads." Don't repeat what the explainer says the PR does, why, or where
-  it sits.
-- `before` and `now`: what users or callers saw before this PR and what they see now, each one or
-  two short plain sentences with one concrete example using real values, starting "Before this PR"
-  and "Now": "Before this PR, exporting a project with 40,000 runs stopped at the first 100." and
-  "Now the export pages through all 40,000, 500 at a time." Write both or neither. Whooper's summary
-  opens with them. Give the example the explainer doesn't, without repeating its sentences.
-  `code_line`: one sentence naming the code that makes the change, which shows under them as "In the
-  code": "`Page` in `api/runs.go` takes a cursor and returns the next one."
+  Don't write the overview's top-level `summary`, `before_after`, `before`, `now`, or `code_line`.
+  Older runs wrote them, and the explainer says all of it now.
 - `undo`: how hard the PR is to undo once merged. `level` is `easy` when a revert brings the old
   behavior back and leaves nothing behind, `moderate` when a revert needs another step, such as
   changing a config or redeploying a caller, and `hard` when the PR writes data, a database schema, a
@@ -152,9 +143,6 @@ prints each problem it finds; fix each in `overview.json` and run it again until
   the facts list no `stack.json`.
 - `verdict_reason`: one sentence on why the verdict is what it is, such as the finding that needs
   the author's answer, or why nothing does.
-- `before_after`: each change a caller can see, with `label` naming who sees it, and `before` and
-  `after` each giving one concrete example, such as "GET /v1/runs returns at most 100 runs". Empty
-  when callers see no change.
 - `places`: at most 5 places to read closely, most important first: findings that need the author,
   then risks that are not findings, such as changed lines no test ran, which `test_gaps.json` lists
   when the facts name it, then callers outside the diff that the change affects. Leave out a place

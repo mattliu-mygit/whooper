@@ -16,7 +16,7 @@ import { createSameMemo } from "../same";
 import { ConnectionsSummary } from "./Connections";
 import { DecideBar } from "./DecideBar";
 import { ExamplesLine } from "./Examples";
-import { ExplainerBody, ExplainRun, NO_EXPLAINER } from "./Explainer";
+import { AboutBody, aboutGist, aboutIsOld, aboutOf, aboutShows, ExplainRun, NO_EXPLAINER } from "./Explainer";
 import { FlowDiagram } from "./FlowDiagram";
 import type { ReviewMemory } from "./memory";
 import { OverviewProblems } from "./OverviewProblems";
@@ -33,7 +33,7 @@ import { draftText, excerptLines, placeTexts, plain, UNDO_WORDS } from "./findTe
 /** The title of the section with the undo and can-break lines, which the navigator names too. */
 const RISK_TITLE = "Undo · Can break";
 /** The title of the section that explains the PR in plain words, which opens the walkthrough. */
-const EXPLAINER_TITLE = "What this PR does";
+const EXPLAINER_TITLE = "About this PR";
 
 /** The walkthrough's width, in rem, below which its navigator folds to its rail: the navigator's 16rem
  * beside a 36rem column, about the 70 characters of prose the column holds. */
@@ -347,7 +347,7 @@ function NoteCard(props: { store: PageStore; note: Note; gapsOf(id: string): Pla
 }
 
 /**
- * A review's walkthrough, with the glossary of its What this PR does, whose terms its paragraphs mark
+ * A review's walkthrough, with the glossary of its About this PR, whose terms its paragraphs mark
  * where each is first used, with the definition a click shows (Inline).
  */
 export function Walkthrough(props: Props) {
@@ -360,16 +360,16 @@ export function Walkthrough(props: Props) {
 }
 
 /**
- * A review's walkthrough, Whooper's overview of the change read top to bottom: What this PR does, in
- * plain words with its terms; the PR's description as its author wrote it; Whooper's summary of what
- * the PR does, before and after; the places to
+ * A review's walkthrough, Whooper's overview of the change read top to bottom: About this PR, in
+ * plain words: its point, why, what it does, how, its design decisions, where it fits, and its terms;
+ * the PR's description as its author wrote it; the places to
  * look, a list beside the selected place, the first until j, k, or a click selects another, with
  * its reason, evidence, its lines, and its draft comments or Comment here, then the draft comments at no place; the calls before and after; what Whooper
  * checked and didn't; then the change layer by layer, each with its line excerpts and a read check
  * that folds it. A navigator on the left lists the parts, layers, and places, and folds to a rail,
  * on its own while the walkthrough is too narrow for it beside the column, as with the Ask panel open.
  * Each view's summary sits where its question comes up, when the view is on and has data: the
- * inputs whose result changed in Whooper's summary; each place's changed lines no test ran and
+ * inputs whose result changed under About this PR's What it does; each place's changed lines no test ran and
  * changes no test noticed under it, and the rest after the places; how the changed code connects
  * where the layers start. Each of those three has a button that shows its view in full in the
  * walkthrough's place. Each section folds behind its title and stays open or folded for every
@@ -675,8 +675,25 @@ function WalkthroughView(props: Props) {
   });
   /** Narrower than the list beside a place's code, the list stacks above the selected place. */
   const stack = createNarrowFold(NARROW_PLACES_REM);
-  /** What users saw before the PR and see now, which opens Whooper's summary, when the overview says both. */
-  const beforeNow = () => (overview().before && overview().now ? `${overview().before} ${overview().now}` : null);
+  /** About this PR, from the explainer and whatever an older review wrote instead. */
+  const about = createMemo(() => aboutOf(overview()));
+  /** Where a link to code in About this PR goes on GitHub: the line at the reviewed head. */
+  const codeHref = (path: string, line: number) => {
+    const head = props.store.state.shown?.run?.head_sha;
+    return head ? `https://github.com/${review().repo}/blob/${head}/${path.split("/").map(encodeURIComponent).join("/")}#L${line}` : null;
+  };
+  /** A link to code in About this PR: its line, unfolded and scrolled to, where a layer shows it
+   * among the 3 lines around its excerpts, or else the line on GitHub. */
+  const showCode = (path: string, line: number) => {
+    const home = untrack(layers).find((entry) => entry.files.some((file) => file.path === path && file.ranges.some((range) => line >= range.start - 3 && line <= range.end + 3)));
+    if (home) {
+      reopen(home.layer.id, true);
+      setTarget({ path, range: { start: line, end: line } });
+      return;
+    }
+    const url = codeHref(path, line);
+    if (url) void props.store.openUrl(url).catch(() => undefined);
+  };
   /** The undo and can-break lines, under the description, when the overview has either. */
   const showRisk = () => Boolean(overview().undo || overview().can_break);
   /** The boxes of the stack map, under them, for a PR in a stack Whooper read. */
@@ -694,7 +711,6 @@ function WalkthroughView(props: Props) {
     { id: "description", name: "Description" },
     ...(showRisk() ? [{ id: "risk", name: RISK_TITLE }] : []),
     ...(stackMap().length > 0 ? [{ id: "stack", name: "Stack" }] : []),
-    { id: "summary", name: `${TITLE}'s summary` },
     { id: "places", name: "Places to look", count: places().length },
     ...(showCalls() ? [{ id: "calls", name: viewName("calls") }] : []),
     { id: "checked", name: `What ${TITLE} checked` },
@@ -887,15 +903,20 @@ function WalkthroughView(props: Props) {
               part="explainer"
               runId={runId}
               title={EXPLAINER_TITLE}
-              foldedNote={overview().explainer ? plain(overview().explainer!.what) : undefined}
+              foldedNote={aboutGist(about()) ? plain(aboutGist(about())!) : undefined}
               open={sectionOpen("explainer")}
               onToggle={(open) => setSectionOpen("explainer", open)}
               class="walk-prose"
             >
-              <Show when={overview().explainer} fallback={<p class="walk-muted">{NO_EXPLAINER}</p>}>
-                {(explainer) => <ExplainerBody explainer={explainer()} />}
+              <Show when={aboutShows(about()) || examples()} fallback={<p class="walk-muted">{NO_EXPLAINER}</p>}>
+                <AboutBody
+                  about={about()}
+                  codeHref={codeHref}
+                  onCode={showCode}
+                  extra={<Show when={examples()}>{(found) => <ExamplesLine examples={found()} onOpen={(button) => openView("inputs", button)} />}</Show>}
+                />
               </Show>
-              <ExplainRun store={props.store} missing={!overview().explainer} />
+              <ExplainRun store={props.store} missing={aboutIsOld(overview())} />
             </FoldSection>
             <Show when={props.store.state.shown?.follow_up}>
               <FoldSection
@@ -965,40 +986,6 @@ function WalkthroughView(props: Props) {
                 <StackMap store={props.store} entries={stackMap()} repo={review().repo} cut={props.store.state.shown?.stack?.cut === true} />
               </FoldSection>
             </Show>
-            <FoldSection
-              part="summary"
-              runId={runId}
-              title={`${TITLE}'s summary`}
-              foldedNote={plain(beforeNow() ?? overview().summary)}
-              open={sectionOpen("summary")}
-              onToggle={(open) => setSectionOpen("summary", open)}
-              class="walk-prose"
-              unfolded={<Show when={examples()}>{(found) => <ExamplesLine examples={found()} onOpen={(button) => openView("inputs", button)} />}</Show>}
-            >
-              <Show when={beforeNow()}>
-                {(text) => (
-                  <>
-                    <p><Inline text={text()} /></p>
-                    <Show when={overview().code_line}>
-                      {(code) => <p class="walk-code-line"><span class="walk-eyebrow">In the code</span> <Inline text={code()} /></p>}
-                    </Show>
-                  </>
-                )}
-              </Show>
-              <p><Inline text={overview().summary} /></p>
-              <Show when={overview().before_after.length > 0}>
-                <div class="walk-table-box">
-                  <table class="walk-before-after">
-                    <thead><tr><th scope="col"><span class="pt-visually-hidden">What</span></th><th scope="col">Before</th><th scope="col">After</th></tr></thead>
-                    <tbody>
-                      <For each={overview().before_after}>
-                        {(row) => <tr><th scope="row">{row.label}</th><td><Inline text={row.before} /></td><td><Inline text={row.after} /></td></tr>}
-                      </For>
-                    </tbody>
-                  </table>
-                </div>
-              </Show>
-            </FoldSection>
             <FoldSection
               part="places"
               runId={runId}

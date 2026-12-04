@@ -488,7 +488,7 @@ export interface Shown {
   /** places-rewrite.json: the rewrite of the review's places in plain words, while it runs and after;
    * null when its places were never rewritten, and left out by an older Whooper. */
   places_rewrite?: PlacesRewrite | null;
-  /** explain.json: the writing of the review's What this PR does, while it runs and after; null when
+  /** explain.json: the writing of the review's About this PR, while it runs and after; null when
    * never asked for, and left out by an older Whooper. */
   explain?: ExplainRecord | null;
   /** The PR's description as the last read of its details found it, else as the review's github.json
@@ -779,9 +779,13 @@ export interface OverviewProblem {
 /** The overview a review wrote in overview.json (schemas/overview.json), as Whooper keeps it: without
  * the parts that broke a rule checked against diff.patch, which overview_problems lists. */
 export interface Overview {
-  summary: string;
+  /** An older review's summary, which About this PR shows as its point, or as How it works for a
+   * review with an explainer; reviews no longer write it. */
+  summary?: string;
   verdict_reason: string;
-  before_after: { label: string; before: string; after: string }[];
+  /** An older review's rows of what each caller saw before and after, under What it does; reviews
+   * no longer write them. */
+  before_after?: { label: string; before: string; after: string }[];
   /** At most 5, most important first. */
   places: (LineRange & {
     id: string;
@@ -820,8 +824,9 @@ export interface Overview {
   /** What the run could not check: each a gap with the step that would check it, or a review's one
    * line from before `how`. */
   not_checked: (string | { gap: string; how: string })[];
-  /** What users or callers saw before the PR and see now, which open Whooper's summary, and the code
-   * that makes the change under them; all three or none, or the two without code_line. */
+  /** An older review's Before this PR … Now …, which About this PR shows where the explainer lacks
+   * its own, and the code that makes the change, shown with How it works; all three or none, or the
+   * two without code_line. */
   before?: string;
   now?: string;
   code_line?: string;
@@ -832,9 +837,10 @@ export interface Overview {
   /** For a PR in a stack, a short label for PRs of `stack`, and when every label has one, the area
    * each changes, at most 3 areas, which the stack map draws as columns. */
   stack_labels?: { pr: number; label: string; area?: string }[];
-  /** What this PR does, in plain words for a reader new to the codebase, which the walkthrough opens
-   * with: what changes, why, where it fits, and the terms it uses. A review from before it, or one
-   * whose `what` broke a rule, has none until whooper explain writes one. */
+  /** About this PR, in plain words for a reader new to the codebase, which the walkthrough opens
+   * with: the point, why, what changes, how, the design decisions, where it fits, and the terms it
+   * uses. A review from before it has none, and one from before its point has only what, why,
+   * how_it_fits, and glossary, until whooper explain writes one. */
   explainer?: Explainer;
   /** For a follow-up review, what became of each comment the user posted, by its ID in follow-up.json. */
   follow_up?: {
@@ -1007,21 +1013,31 @@ export interface Review {
   places_patch: string | null;
   /** The rewrite of the places in plain words, while it runs and after; null when never asked for. */
   places_rewrite: PlacesRewrite | null;
-  /** The writing of What this PR does, while it runs and after; null when never asked for. */
+  /** The writing of About this PR, while it runs and after; null when never asked for. */
   explain: ExplainRecord | null;
   /** The AI that ran the review, run.json's agent, such as codex; null or left out when it has none. */
   agent?: string | null;
 }
 
-/** An overview's explainer: `what` always, and each other part that kept its rules. */
+/** An overview's explainer: `point` or `what` always, and each other part that kept its rules.
+ * before and now come together or not at all. */
 export interface Explainer {
-  what: string;
+  point?: string;
   why?: string;
+  what?: string;
+  before?: string;
+  now?: string;
+  how?: string;
+  /** The key functions or files `how` names, each where it starts in the reviewed head. */
+  code?: { name: string; path: string; line: number }[];
+  /** The choices the PR made, each with the option it passed over and the tradeoff; inferred when
+   * the PR doesn't say why; path and line where the choice shows, when one place does. */
+  decisions?: { choice: string; alternative: string; tradeoff: string; inferred?: boolean; path?: string; line?: number }[];
   how_it_fits?: string;
   glossary?: { term: string; definition: string }[];
 }
 
-/** explain.json, as whooper show reads it: whooper explain's writing of a review's What this PR does.
+/** explain.json, as whooper show reads it: whooper explain's writing of a review's About this PR.
  * queued while a batch waits to start it, explaining with the steps its agent took so far (Claude's
  * and Codex's only), then explained with each part Whooper left out and why and the line it printed;
  * failed with why; stopped by the user; or interrupted when its process went away. */

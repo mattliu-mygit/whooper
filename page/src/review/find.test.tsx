@@ -145,15 +145,16 @@ describe("find in the review", () => {
     expect(count()).toBe("1 of 1");
   }, 30_000);
 
-  it("finds Whooper's summary, folded at first, and opens it", async () => {
+  it("finds About this PR's words while it is folded, and opens it", async () => {
     openReview(RETRY_RUN);
     await walkthrough();
-    const fold = sectionFold("summary");
+    const fold = sectionFold("explainer");
+    fireEvent.click(fold);
     expect(fold).toHaveAttribute("aria-expanded", "false");
     findKey();
     search("waiting longer");
     await waitFor(() => expect(fold).toHaveAttribute("aria-expanded", "true"));
-    await waitFor(() => expect(current()?.closest('[data-part="summary"]')).not.toBeNull());
+    await waitFor(() => expect(current()?.closest('[data-part="explainer"]')).not.toBeNull());
     expect(count()).toBe("1 of 1");
   }, 30_000);
 
