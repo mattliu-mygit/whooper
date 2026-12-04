@@ -223,7 +223,12 @@ pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
                 command.args(["--resume", id]);
             }
         }
-        Job::Read { prompt, prefix, .. } => {
+        Job::Read {
+            prompt,
+            prefix,
+            ask_model,
+            ..
+        } => {
             // None of the user's allow rules, any of which could approve a command or a write outside
             // its folder; only gh's PR read commands, whooper ask-read, and web fetches allowed; and git,
             // as for Claude, and every Slack tool denied. Anything else needs an approval nobody gives.
@@ -245,7 +250,14 @@ pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
                 .current_dir(&folder)
                 .args(["-p", "--prompt-file", "prompt.md", "--config"])
                 .arg(&config_file)
-                .args(["--model", &model("review_model")?]);
+                .args([
+                    "--model",
+                    &if ask_model {
+                        s.whooper.ask_model("devin")?
+                    } else {
+                        model("review_model")?
+                    },
+                ]);
             mode(
                 &mut command,
                 "accept-edits",

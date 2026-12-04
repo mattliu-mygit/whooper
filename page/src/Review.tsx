@@ -14,6 +14,7 @@ import type { Finding, Review } from "./protocol";
 import { draftFindings, type PageStore } from "./store";
 import { provideHidden } from "./review/find";
 import { OverviewProblems } from "./review/OverviewProblems";
+import { ExplainRow, ExplainScope } from "./review/CodeExplain";
 import { draftText, drawnLines } from "./review/findText";
 import { TITLE, verdictText } from "./text";
 
@@ -35,7 +36,8 @@ export function ReviewScreen(props: { store: PageStore; top?: JSX.Element; openA
   const store = props.store;
   // Read once, as the Diff opens: its file is the one chosen, and its lines scroll into view.
   const openAt = untrack(() => props.openAt ?? null);
-  const target = openAt ? { start: openAt.start, end: openAt.end } : null;
+  // The lines the Diff shows and highlights: Open in Diff's, then each caller an explanation links to.
+  const [shownAt, setShownAt] = createSignal<DiffLines | null>(openAt);
   const review = () => store.state.review as Review;
   // A live re-read parses the patch again; each file that didn't change keeps its objects, so its
   // diff isn't drawn again, which would scroll its long lines back to their start.
@@ -44,6 +46,10 @@ export function ReviewScreen(props: { store: PageStore; top?: JSX.Element; openA
   const findings = () => draftFindings(review());
   const [layout, setLayout] = createSignal<"split" | "unified">("split");
   const [chosen, setChosen] = createSignal<string | null>(openAt?.path ?? null);
+  const showLines = (lines: DiffLines) => {
+    setChosen(lines.path);
+    setShownAt({ ...lines });
+  };
   // The file chosen in the list, or else the first with a finding, or else the first.
   const file = createMemo(() => {
     const all = files();
@@ -136,7 +142,20 @@ export function ReviewScreen(props: { store: PageStore; top?: JSX.Element; openA
               <For each={elsewhere().map((f) => f.id)}>{(id) => <DraftThread store={store} findingId={id} />}</For>
             </section>
           </Show>
-          <Show when={file()}>{(f) => <FileCard store={store} file={f()} findings={findingsIn(f().path)} layout={layout()} patch={review().patch} target={f().path === openAt?.path ? target : null} />}</Show>
+          <ExplainScope value={{ open: showLines }}>
+            <Show when={file()}>
+              {(f) => (
+                <FileCard
+                  store={store}
+                  file={f()}
+                  findings={findingsIn(f().path)}
+                  layout={layout()}
+                  patch={review().patch}
+                  target={f().path === shownAt()?.path ? { start: shownAt()!.start, end: shownAt()!.end } : null}
+                />
+              )}
+            </Show>
+          </ExplainScope>
         </div>
       </div>
       <SubmitBar store={store} />
@@ -212,8 +231,8 @@ function FileList(props: {
   );
 }
 
-/** An annotation of the Diff: a draft comment, by its finding's ID, or the bar of the hidden lines from line `more`. */
-type Note = string | { more: number };
+/** An annotation of the Diff: a draft comment, by its finding's ID, the bar of the hidden lines from line `more`, or Explain this code's row, by its unit's key. */
+type Note = string | { more: number } | { explain: string };
 
 function FileCard(props: { store: PageStore; file: PatchFile; findings: Finding[]; layout: "split" | "unified"; patch: string; target: { start: number; end: number } | null }) {
   let card: HTMLElement | undefined;
@@ -229,13 +248,6 @@ function FileCard(props: { store: PageStore; file: PatchFile; findings: Finding[
   // a drafts change does not rebuild a thread; the thread reads the finding from the store. The same
   // lines keep the same array, so a re-read or a draft's edit doesn't draw the diff again. A bar of
   // hidden lines between two hunks sits under the last line above it.
-  const annotations = createSameMemo((): DiffLineAnnotation<Note>[] => [
-    ...props.findings
-      .filter((f) => showsLine(props.file, f))
-      .map((f): DiffLineAnnotation<Note> => ({ side: f.side === "LEFT" ? "deletions" : "additions", lineNumber: f.line, metadata: f.id })),
-    ...more.between().map((gap): DiffLineAnnotation<Note> => ({ side: "additions", lineNumber: gap.from - 1, metadata: { more: gap.from } })),
-  ]);
-  const offLine = () => props.findings.filter((f) => !showsLine(props.file, f));
   const regions = createCodeRegions({
     path: () => props.file.path,
     file: () => more.file() ?? props.file.diff,
@@ -243,6 +255,14 @@ function FileCard(props: { store: PageStore; file: PatchFile; findings: Finding[
     target: () => props.target,
     root: () => card,
   });
+  const annotations = createSameMemo((): DiffLineAnnotation<Note>[] => [
+    ...regions.explainLines().map(({ line, key }): DiffLineAnnotation<Note> => ({ side: "additions", lineNumber: line, metadata: { explain: key } })),
+    ...props.findings
+      .filter((f) => showsLine(props.file, f))
+      .map((f): DiffLineAnnotation<Note> => ({ side: f.side === "LEFT" ? "deletions" : "additions", lineNumber: f.line, metadata: f.id })),
+    ...more.between().map((gap): DiffLineAnnotation<Note> => ({ side: "additions", lineNumber: gap.from - 1, metadata: { more: gap.from } })),
+  ]);
+  const offLine = () => props.findings.filter((f) => !showsLine(props.file, f));
   return (
     // Pierre's own header names the file and counts its lines.
     <article class="w-card" aria-label={props.file.path} data-path={props.file.path} tabindex="-1" ref={(element: HTMLElement) => { card = element; }}>
@@ -262,10 +282,14 @@ function FileCard(props: { store: PageStore; file: PatchFile; findings: Finding[
             file={more.file() ?? props.file.diff}
             layout={props.layout}
             annotations={annotations()}
-            annotationKey={(annotation) => (typeof annotation.metadata === "string" ? annotation.metadata : `more:${annotation.metadata.more}`)}
+            annotationKey={(annotation) => {
+              const note = annotation.metadata;
+              return typeof note === "string" ? note : "explain" in note ? `explain:${note.explain}` : `more:${note.more}`;
+            }}
             renderAnnotation={(annotation) => {
               const note = untrack(annotation).metadata;
               if (typeof note === "string") return <DraftThread store={props.store} findingId={note} />;
+              if ("explain" in note) return <Show when={regions.explainUnit(note.explain)}>{(unit) => <ExplainRow store={props.store} unit={unit()} />}</Show>;
               return <Show when={more.gapAt(note.more)}>{(gap) => <MoreLinesBar more={more} gap={gap()} />}</Show>;
             }}
             target={regions.target()}

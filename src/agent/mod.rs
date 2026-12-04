@@ -137,12 +137,15 @@ pub enum Job<'a> {
     },
     /// A run that only reads a review's record, as whooper rewrite-places's: the prompt file, the
     /// answer file, the prefix of its record files, and the review's run directory. It may read what an
-    /// ask read before asks got a workspace, and writes nothing but its answer.
+    /// ask read before asks got a workspace, and writes nothing but its answer. With ask_model, it runs
+    /// on the agent's ask model, as a question the user waits on does (whooper explain-code); else on its
+    /// review model.
     Read {
         prompt: &'a Path,
         answer: &'a Path,
         prefix: &'a Path,
         run: &'a Path,
+        ask_model: bool,
     },
 }
 

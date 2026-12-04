@@ -6,6 +6,7 @@ import { ReviewHeader } from "./ReviewHeader";
 import { createListFilters, PastTab, ReviewsTab, waitingCount } from "./Reviews";
 import { AskPanel, createAsk, SelectionBar } from "./review/Ask";
 import { createFind, FindBar, FindScope, type OtherView } from "./review/find";
+import { ExplainScope } from "./review/CodeExplain";
 import { countIn, diffTexts, walkthroughTexts } from "./review/findText";
 import { createReviewMemory, type LastLook } from "./review/memory";
 import { OverviewReview, type ReviewMode } from "./review/OverviewReview";
@@ -151,6 +152,7 @@ export function App(props: { store: PageStore }) {
                     : null;
                 return (
                 <FindScope value={find}>
+                <ExplainScope value={{ ask: ask.send }}>
                 <div class="w-page">
                   <ReviewHeader
                     store={store}
@@ -208,6 +210,7 @@ export function App(props: { store: PageStore }) {
                     <FindBar find={find} root={() => body} other={otherView} />
                   </div>
                 </div>
+                </ExplainScope>
                 </FindScope>
                 );
               }}

@@ -150,6 +150,8 @@ function reviewOf(shown: Shown): Review | null {
     places_patch: shown.places_patch ?? null,
     places_rewrite: shown.places_rewrite ?? null,
     explain: shown.explain ?? null,
+    code_explains: shown.code_explains ?? [],
+    head_sha: shown.run.head_sha ?? null,
     agent: shown.run.agent ?? null,
   };
 }
@@ -1140,6 +1142,27 @@ export function createPageStore(link: HostLink) {
       const id = runId();
       try {
         return printedText(await call("explain", [id, "--stop"]));
+      } finally {
+        if (openRun() === id) void readReview(id);
+      }
+    },
+    /** Explains `name`, lines start to end of path, a changed function or hunk of the open review, with
+     * whooper explain-code, which takes the agent a minute or so, so like Ask it holds no button while it
+     * runs; a saved explanation returns at once. The review is read again as its record changes;
+     * resolves with what it printed, or rejects with why it failed or that it was stopped. */
+    explainCode: async (path: string, name: string, start: number, end: number) => {
+      const id = runId();
+      try {
+        return printedText(await holdingAsk(() => call("explain-code", [id, "--file", path, "--name", name, "--lines", `${start}-${end}`])));
+      } finally {
+        if (openRun() === id) void readReview(id);
+      }
+    },
+    /** Stops the open review's explanation of `name` in path, which saves none. */
+    stopExplainCode: async (path: string, name: string) => {
+      const id = runId();
+      try {
+        return printedText(await call("explain-code", [id, "--file", path, "--name", name, "--stop"]));
       } finally {
         if (openRun() === id) void readReview(id);
       }

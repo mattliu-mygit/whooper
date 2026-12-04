@@ -3,6 +3,7 @@ import type { Overview, Review } from "../protocol";
 import { ReviewScreen, type DiffLines } from "../Review";
 import type { SinceTarget } from "../SinceImpact";
 import type { PageStore } from "../store";
+import { ExplainScope } from "./CodeExplain";
 import { ConnectionsView } from "./Connections";
 import { ExamplesView } from "./Examples";
 import type { LastLook, ReviewMemory } from "./memory";
@@ -55,6 +56,10 @@ export function OverviewReview(props: {
   // The lines Open in Diff asked for, which the Diff takes as it opens, so the Diff opened later from
   // the header opens where it would anyway.
   let openAt: DiffLines | null = null;
+  const openInDiff = (lines: DiffLines) => {
+    openAt = lines;
+    props.onMode("diff");
+  };
   const takeOpenAt = () => {
     const lines = openAt;
     openAt = null;
@@ -63,22 +68,21 @@ export function OverviewReview(props: {
   return (
     <Show when={props.mode !== "diff"} fallback={<ReviewScreen store={store} top={top()} openAt={takeOpenAt()} />}>
       <div class="review-screen">
-        <Walkthrough
-          store={store}
-          memory={props.memory}
-          views={props.views}
-          top={top()}
-          active={full() === null}
-          canDecide={!store.locked() && !removed()}
-          onShowDiff={() => props.onMode("diff")}
-          onOpenInDiff={(lines) => {
-            openAt = lines;
-            props.onMode("diff");
-          }}
-          onOpenView={(id) => props.onMode(id)}
-          jump={jump()}
-          onJumped={() => setJump(null)}
-        />
+        <ExplainScope value={{ open: openInDiff }}>
+          <Walkthrough
+            store={store}
+            memory={props.memory}
+            views={props.views}
+            top={top()}
+            active={full() === null}
+            canDecide={!store.locked() && !removed()}
+            onShowDiff={() => props.onMode("diff")}
+            onOpenInDiff={openInDiff}
+            onOpenView={(id) => props.onMode(id)}
+            jump={jump()}
+            onJumped={() => setJump(null)}
+          />
+        </ExplainScope>
         <Switch>
           {/* Plain copies of the store's data, which the views read in keyed lists and the diff's callbacks. */}
           <Match when={full() === "connections" && review().connections}>

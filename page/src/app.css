@@ -1844,3 +1844,124 @@ ul {
   flex: 1;
   min-width: 0;
 }
+
+/* Explain this code: a quiet row under a changed function's declaration, "? Explain header", which
+   opens in place into the card that explains it. Neutral colors only; hover only restyles. */
+.code-explain {
+  font-family: var(--s-font-body);
+  font-size: var(--s-size-xs);
+}
+
+.code-explain-lens {
+  display: flex;
+  align-items: center;
+  gap: var(--s-space-8);
+  inline-size: 100%;
+  /* 24px, the smallest target that still takes a click easily. */
+  min-block-size: 1.5rem;
+  padding: 0 var(--s-space-8);
+  border: 0;
+  background: none;
+  color: var(--s-text-muted);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.code-explain-lens:hover,
+.code-explain[data-open] .code-explain-lens {
+  color: var(--s-text);
+  background: color-mix(in oklch, var(--s-text) 4%, transparent);
+}
+
+.code-explain-lens:focus-visible,
+.code-explain-question:focus-visible,
+.code-explain-card:focus-visible {
+  outline: var(--s-focus-ring-width) solid var(--s-focus-ring-color);
+  outline-offset: calc(-1 * var(--s-focus-ring-width));
+}
+
+.code-explain-mark {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 1rem;
+  block-size: 1rem;
+  border: var(--s-border-thin) solid currentColor;
+  border-radius: 50%;
+  font-size: 0.7rem;
+  line-height: 1;
+}
+
+.code-explain-dim {
+  color: var(--s-text-muted);
+}
+
+.code-explain-card {
+  max-inline-size: 46rem;
+  margin: 0 var(--s-space-8) var(--s-space-8);
+  padding: var(--s-space-8) var(--s-space-12) var(--s-space-12);
+  border: var(--s-border-thin) solid var(--s-border);
+  border-radius: var(--s-radius-sm);
+  background: var(--s-surface);
+  color: var(--s-text);
+  font-size: var(--s-size-sm);
+  line-height: 1.5;
+  white-space: normal;
+}
+
+.code-explain-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-space-8);
+}
+
+.code-explain-title {
+  font-weight: 600;
+}
+
+.code-explain-body p {
+  margin: 0 0 var(--s-space-8);
+}
+
+.code-explain-body .walk-eyebrow {
+  margin: var(--s-space-8) 0 0.125rem;
+}
+
+.code-explain-callers,
+.code-explain-questions {
+  margin: 0 0 var(--s-space-8);
+  padding: 0;
+  list-style: none;
+}
+
+.code-explain-callers li {
+  margin-block-end: var(--s-space-4);
+}
+
+.code-explain-questions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-space-8);
+}
+
+.code-explain-question {
+  min-block-size: 1.5rem;
+  padding: 0.125rem var(--s-space-8);
+  border: var(--s-border-thin) solid var(--s-border);
+  border-radius: var(--s-radius-sm);
+  background: none;
+  color: var(--s-text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.code-explain-question:hover {
+  background: color-mix(in oklch, var(--s-text) 6%, transparent);
+}
+
+.code-explain-foot {
+  margin-block-end: 0;
+  font-size: var(--s-size-xs);
+}

@@ -12,6 +12,7 @@ mod cache;
 mod carried;
 mod checkouts;
 mod clean;
+mod code_explain;
 mod config;
 mod connections;
 mod description;
@@ -201,6 +202,16 @@ enum Command {
         #[arg(allow_hyphen_values = true, num_args = 0..)]
         args: Vec<String>,
     },
+    /// Explains one changed function, or hunk, of a finished review for the page's explain button:
+    /// what it does, what the PR changed in it and why, its callers, and questions to ask next, with
+    /// the agent that rewrites places on its ask model, reading the review's head read-only; saves it
+    /// in the run's folder, and prints a saved one at once: <run-id> --file <path> --name <name>
+    /// --lines <first>-<last>; --stop instead of --lines stops one. Posts nothing.
+    #[command(name = "explain-code")]
+    ExplainCode {
+        #[arg(allow_hyphen_values = true, num_args = 0..)]
+        args: Vec<String>,
+    },
     /// Reads for an ask's agent, which writes nothing on GitHub: github <endpoint> [flags], any GitHub
     /// REST endpoint with GET; pr <owner/repo> <n>, which fetches PR n's head into Whooper's clone and
     /// prints its commit; or git <owner/repo> <log|show|diff|grep|ls-tree|blame|merge-base|rev-parse>
@@ -346,6 +357,7 @@ fn run(cli: Cli) -> Result<()> {
         Command::AskSetup { args } => return ask_workspace::ask_setup(&args),
         Command::RewritePlaces { args } => return rewrite::rewrite_places(&args),
         Command::Explain { args } => return rewrite::explain(&args),
+        Command::ExplainCode { args } => return code_explain::explain_code(&args),
         Command::CheckOverview { path } => return diff::check_command(&path),
         Command::Review { item, as_of, .. } => {
             proc::catch_signals();

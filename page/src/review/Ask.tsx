@@ -10,6 +10,7 @@ import { ASK_WIDTH, askWidth, fitAskWidth, type AskWidth } from "./askWidth";
 import { EDIT_DRAFT } from "../DraftThread";
 import { placeCommentBox } from "./commentBox";
 import { PrTab } from "./PrTab";
+import { canExplainAt, explainAt } from "./CodeExplain";
 import { anchorText, readSelection, withQuote, type Anchor, type Rect, type Selected } from "./selection";
 
 /** What the Ask panel shows: a new question, about text the user selected or about the whole review,
@@ -36,6 +37,7 @@ export const [panelTab, setPanelTab] = createSignal<PanelTab>("ask");
 export function createAsk(store: PageStore, quiet: () => boolean = () => false) {
   const [open, setOpen] = createSignal(false);
   const [current, setCurrent] = createSignal<Current>({ kind: "new", quote: null });
+  const [queued, setQueued] = createSignal<{ question: string; quote: { text: string; from: string } } | null>(null);
   // Bumped each time the panel should put the focus in its question box.
   const [focusAsk, setFocusAsk] = createSignal(0);
   // A review whose newest ask has no answer, as one still being answered or one interrupted or failed
@@ -70,6 +72,17 @@ export function createAsk(store: PageStore, quiet: () => boolean = () => false) 
       setOpen(true);
       setFocusAsk((n) => n + 1);
     },
+    /** Opens the panel's Ask tab on a new question about quote and sends it, as a suggested question
+     * of Explain this code does. */
+    send(question: string, quote: { text: string; from: string }) {
+      setCurrent({ kind: "new", quote });
+      setPanelTab("ask");
+      setOpen(true);
+      setQueued({ question, quote });
+    },
+    /** The question send queued, which the panel sends once it shows; null once it took it. */
+    queued,
+    takeQueued: () => setQueued(null),
     /** Opens the panel's Ask tab as it was. */
     show() {
       setPanelTab("ask");
@@ -222,6 +235,19 @@ export function SelectionBar(props: { ask: AskState; root: () => HTMLElement | u
     show(null);
     props.ask.ask(quote);
   };
+  /** The code line the selection sits on, when a row of Explain this code covers it. */
+  const explainable = () => {
+    const anchor = selected()?.anchor;
+    return anchor?.kind === "code" && anchor.side === "RIGHT" && canExplainAt(anchor.path, anchor.line) ? anchor : null;
+  };
+  /** Opens the explanation of the code around the selected line, and says whether one covers it. */
+  const explain = () => {
+    const anchor = shown?.anchor;
+    if (anchor?.kind !== "code" || anchor.side !== "RIGHT" || !explainAt(anchor.path, anchor.line)) return false;
+    show(null);
+    window.getSelection()?.removeAllRanges();
+    return true;
+  };
   const comment = () => {
     const root = props.root();
     if (!shown || !root || store.locked()) return;
@@ -303,6 +329,8 @@ export function SelectionBar(props: { ask: AskState; root: () => HTMLElement | u
       } else if (key === "c" && shown && !store.locked()) {
         event.preventDefault();
         comment();
+      } else if (key === "e" && shown && explain()) {
+        event.preventDefault();
       }
     };
     const up = (event: Event) => {
@@ -345,6 +373,11 @@ export function SelectionBar(props: { ask: AskState; root: () => HTMLElement | u
             <Show when={!store.locked()}>
               <button type="button" class="ask-bar-button" onClick={comment}>
                 Comment <kbd>C</kbd>
+              </button>
+            </Show>
+            <Show when={explainable()}>
+              <button type="button" class="ask-bar-button" onClick={() => void explain()}>
+                Explain <kbd>E</kbd>
               </button>
             </Show>
           </div>
@@ -658,8 +691,9 @@ export function AskPanel(props: { ask: AskState; width?: AskWidth }) {
   };
   const others = () => threads().filter((t) => t !== thread());
 
-  async function send() {
-    const text = untrack(question).trim();
+  /** Sends the question in the box, or `asked` in its place, as a question queued from elsewhere. */
+  async function send(asked?: string) {
+    const text = (asked ?? untrack(question)).trim();
     if (!text || feedback.busy()) return;
     const now = untrack(props.ask.current);
     const about: About = now.kind === "thread" ? { thread: now.id } : now.quote ? { quote: now.quote.text, from: now.quote.from } : null;
@@ -682,6 +716,17 @@ export function AskPanel(props: { ask: AskState; width?: AskWidth }) {
     else setAsked(null);
   }
 
+  // A question send queued goes out once the panel shows, as if typed in its box.
+  createEffect(
+    () => props.ask.queued(),
+    (now) => {
+      if (!now) return;
+      props.ask.takeQueued();
+      // While another question of the panel runs, it waits in the box.
+      if (untrack(feedback.busy)) setQuestion(now.question);
+      else void send(now.question);
+    },
+  );
   // A new question's record, once it arrives, shows in its own conversation.
   createEffect(
     () => arrived()?.thread ?? null,
