@@ -198,14 +198,14 @@ async function main() {
       throw new Error("The walkthrough drew its code anew when the page read the review again, which scrolls a long line back to its start.");
     console.log("ok: the walkthrough keeps its code as drawn when the page reads the review again");
 
-    // Every section folds behind its title: What Whooper checked and didn't and Whooper's summary start
-    // folded, taking no room, the rest open; Enter and Space on each title open and fold it.
+    // Every section folds behind its title: What Whooper checked and didn't starts folded, taking no
+    // room, the rest open, About this PR first; Enter and Space on each title open and fold it.
     const parts = await walk.frame.locator("[data-part] > h3 > button").evaluateAll((buttons) => buttons.map((button) => button.closest("[data-part]").getAttribute("data-part")));
-    if (parts.join(" ") !== "explainer description summary places calls checked co-change layers") throw new Error(`The walkthrough's sections are ${parts.join(", ")}.`);
+    if (parts.join(" ") !== "explainer description places calls checked co-change layers") throw new Error(`The walkthrough's sections are ${parts.join(", ")}.`);
     for (const part of parts) {
       const fold = walk.frame.locator(`[data-part="${part}"] > h3 > button`);
       const bodyHeight = () => fold.evaluate((button) => document.getElementById(button.getAttribute("aria-controls")).getBoundingClientRect().height);
-      const startsOpen = part !== "checked" && part !== "summary";
+      const startsOpen = part !== "checked";
       const isOpen = async () => (await fold.getAttribute("aria-expanded")) === "true" && (await bodyHeight()) > 0;
       const isFolded = async () => (await fold.getAttribute("aria-expanded")) === "false" && (await bodyHeight()) === 0;
       if (!(await (startsOpen ? isOpen() : isFolded()))) throw new Error(`The ${part} section did not start ${startsOpen ? "open" : "folded"}.`);
@@ -215,7 +215,7 @@ async function main() {
       await fold.press(" ");
       if (!(await (startsOpen ? isOpen() : isFolded()))) throw new Error(`Space on the ${part} section's title did not ${startsOpen ? "open" : "fold"} it again.`);
     }
-    console.log("ok: every section folds behind its title, the checks and Whooper's summary folded at first, and Enter and Space open and fold each");
+    console.log("ok: every section folds behind its title, About this PR first and the checks folded at first, and Enter and Space open and fold each");
 
     // The decision bar: Decide opens it, Hide folds it back with the focus on Decide, which WebKit
     // gives no button a click focuses, and d opens and folds it, keeping the message typed so far.

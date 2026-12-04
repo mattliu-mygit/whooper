@@ -22,9 +22,9 @@ describe("what the page remembers about reviews", () => {
     expect(memory.sinceHidden(review)).toBe(false);
   });
 
-  it("keeps each walkthrough section open or folded, every section open at first but the checks and Whooper's summary", () => {
+  it("keeps each walkthrough section open or folded, every section open at first but the checks", () => {
     const memory = createReviewMemory();
-    expect(["description", "places", "layers", "checked", "summary"].map(memory.sectionOpen)).toEqual([true, true, true, false, false]);
+    expect(["explainer", "description", "places", "layers", "checked"].map(memory.sectionOpen)).toEqual([true, true, true, true, false]);
     memory.setSectionOpen("places", false);
     memory.setSectionOpen("checked", true);
     // Solid applies signal writes at the end of the batch.

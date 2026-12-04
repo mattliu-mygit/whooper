@@ -194,7 +194,7 @@ enum Command {
         #[arg(allow_hyphen_values = true, num_args = 0..)]
         args: Vec<String>,
     },
-    /// Writes a finished review's What this PR does, in plain words for a reader new to the
+    /// Writes a finished review's About this PR, in plain words for a reader new to the
     /// codebase, with the agent that rewrites places: <run-id>, or --item <run-id> for each of
     /// several; <run-id> --stop stops one. Reads the review's record and the PR's head; posts nothing.
     Explain {

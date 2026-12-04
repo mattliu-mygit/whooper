@@ -60,7 +60,7 @@ pub fn bot_list(bots: &Value, key: &str) -> String {
 
 /// The values every prompt takes from the config, with prompts/writing.md filled in from the rest as
 /// how_to_write; prompts/purpose.md, asking what the task is for, as purpose; prompts/places.md, how to write a place to look, as place_rules, which the review
-/// and rewrite-places prompts share; and prompts/explainer.md, how to write What this PR does, as
+/// and rewrite-places prompts share; and prompts/explainer.md, how to write About this PR, as
 /// explainer_rules, which the review and explain prompts share.
 fn common(whooper: &Whooper) -> Result<BTreeMap<&'static str, String>> {
     let mut values = names(whooper)?;
@@ -521,7 +521,7 @@ const EXPLAIN_RECORD: [(&str, &str); 5] = [
     ("github.json", "the PR's title, body, reviews, and comments"),
     (
         "overview.json",
-        "the review's overview: its summary, before and now, places, and layers",
+        "the review's overview: its explainer or summary, places, and layers",
     ),
     (
         "stack.json",
@@ -552,7 +552,7 @@ pub fn explain(whooper: &Whooper, run: &Path, ran: &Value) -> Result<String> {
     }
     let repo = ran["repo"].as_str().unwrap_or_default();
     text.push_str(&format!(
-        "\n## The PR\n\n{repo}#{}, reviewed at head `{}`.\n\n`{} ask-read pr {repo} {}` checks out the PR's head read-only in Whooper's clone, and prints the head's commit on its first line and the folder on its second. Read the repository's docs there.\n",
+        "\n## The PR\n\n{repo}#{}, reviewed at head `{}`.\n\n`{} ask-read pr {repo} {}` checks out the PR's head read-only in Whooper's clone, and prints the head's commit on its first line and the folder on its second. Read the key code and the repository's docs there.\n",
         ran["pr"],
         ran["head_sha"].as_str().unwrap_or_default(),
         crate::fsx::me()?.display(),
@@ -1386,8 +1386,8 @@ notes = "notes.md"
         assert!(text.contains(&check), "{check}");
     }
 
-    /// The walkthrough draws before and now, the undo and can-break lines, a way to check each gap,
-    /// and the stack map's labels from the overview, so the review prompt asks for each of their fields.
+    /// The walkthrough draws the undo and can-break lines, a way to check each gap, and the stack map's
+    /// labels from the overview, so the review prompt asks for each of their fields.
     #[test]
     fn the_review_prompt_asks_for_each_field_the_walkthrough_draws_beside_the_places() {
         let dir = tempfile::tempdir().unwrap();
@@ -1398,7 +1398,7 @@ notes = "notes.md"
         )
         .unwrap();
         let fields = &schema["properties"];
-        let mut named: Vec<&str> = vec!["before", "now", "code_line", "undo", "can_break"];
+        let mut named: Vec<&str> = vec!["undo", "can_break"];
         named.extend(["stack_labels", "stack.json", "easy", "moderate", "hard"]);
         for key in ["undo", "stack_labels"] {
             assert!(fields[key].is_object(), "{key}");
@@ -1416,9 +1416,10 @@ notes = "notes.md"
         }
     }
 
-    /// The walkthrough opens with What this PR does, which a review or whooper explain writes by the
-    /// same rules, so both prompts hold prompts/explainer.md and name each of the explainer's fields;
-    /// explain's names the PR and the command that checks out its head for the repository's docs.
+    /// The walkthrough opens with About this PR, which a review or whooper explain writes by the same
+    /// rules, so both prompts hold prompts/explainer.md and name each of the explainer's fields and
+    /// the fields of its lists; explain's names the PR and the command that checks out its head for
+    /// the repository's docs. The review prompt no longer asks for the summary it replaced.
     #[test]
     fn the_review_and_explain_prompts_ask_for_each_explainer_field_by_the_same_rules() {
         let dir = tempfile::tempdir().unwrap();
@@ -1439,13 +1440,15 @@ notes = "notes.md"
             .keys()
             .map(String::as_str)
             .collect();
-        named.extend(
-            explainer["properties"]["glossary"]["items"]["properties"]
-                .as_object()
-                .unwrap()
-                .keys()
-                .map(String::as_str),
-        );
+        for list in ["code", "decisions", "glossary"] {
+            named.extend(
+                explainer["properties"][list]["items"]["properties"]
+                    .as_object()
+                    .unwrap()
+                    .keys()
+                    .map(String::as_str),
+            );
+        }
         let review_text = review(&w, "example-org/example-repo", "claude").unwrap();
         let explain_text = explain(&w, &run, &ran).unwrap();
         for text in [&review_text, &explain_text] {
@@ -1456,8 +1459,11 @@ notes = "notes.md"
             assert!(text.contains("customer use case"));
         }
         assert!(review_text.contains("`explainer`"));
-        // The summary no longer says what the explainer says.
-        assert!(review_text.contains("Don't repeat what the explainer says the PR does"));
+        // The explainer replaced Whooper's summary, so the review asks for none of its fields.
+        assert!(review_text.contains("Don't write the overview's top-level `summary`"));
+        assert!(!review_text.contains("Whooper's summary"));
+        assert!(!review_text.contains("- `summary`"));
+        assert!(!review_text.contains("- `before_after`"));
         assert!(explain_text.contains(&format!(
             "{}: the PR's title, body",
             run.join("github.json").display()

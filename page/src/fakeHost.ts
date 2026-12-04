@@ -998,7 +998,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
   }
 
   /** whooper explain <run-id>: says explaining, waits for options.wait, then gives the review's
-   * overview an explainer with two terms, unless --stop stopped it meanwhile; prints its line. */
+   * overview the retry review's explainer, unless --stop stopped it meanwhile; prints its line. */
   async function explain(args: string[]): Promise<string> {
     const refusal = options.refuse?.("explain", args);
     if (refusal) throw new CallError(refusal);
@@ -1015,16 +1015,9 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     await options.wait?.("explain", args);
     if (explains.get(runId)?.status === "stopped") throw new CallError("whooper-explain: stopped; its walkthrough is as it was");
     const overview = show(runId).overview!;
-    overview.explainer = {
-      what: "Lets a caller retry an upload, a send of one file, up to five times.",
-      why: "A user on a slow network loses a 2 GB upload to one dropped connection.",
-      glossary: [
-        { term: "upload", definition: "One file the client sends to the server." },
-        { term: "backoff", definition: "The wait between two tries, which grows each time." },
-      ],
-    };
+    overview.explainer = fixtures.retryExplainer();
     rewritten.set(runId, overview);
-    const line = "Wrote What this PR does, with 2 terms.";
+    const line = "Wrote About this PR, with 2 design decisions and 3 terms.";
     explains.set(runId, { status: "explained", agent: "claude", problems: [], line });
     changed([`runs/${runId}/overview.json`, `runs/${runId}/explain.json`]);
     return line;

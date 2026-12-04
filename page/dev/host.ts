@@ -1,5 +1,5 @@
 import { createFakeHost } from "../src/fakeHost";
-import { HUNKS_PATCH, longFlow, manyReviews, MEDIA_DESCRIPTION, MEDIA_DESCRIPTION_HTML, mediaDescriptionImages, ownStack, REGIONS_PATCH, RETRY_RUN, retryLeftOut, retryOverview, retryOverviewWithExtras, stackedReviews, widgetsStack, wrapFlow } from "../src/fixtures";
+import { HUNKS_PATCH, longFlow, manyReviews, MEDIA_DESCRIPTION, MEDIA_DESCRIPTION_HTML, mediaDescriptionImages, ownStack, REGIONS_PATCH, RETRY_RUN, retryExplainer, retryLeftOut, retryOverview, retryOverviewWithExtras, stackedReviews, widgetsStack, wrapFlow } from "../src/fixtures";
 
 // Shows the page as Prompting Time will: in an iframe sandboxed to scripts only, so the page has an
 // opaque origin and talks to this window through postMessage alone, here with the fake host. As in
@@ -20,8 +20,9 @@ import { HUNKS_PATCH, longFlow, manyReviews, MEDIA_DESCRIPTION, MEDIA_DESCRIPTIO
 // ?stack=map gives the retry review its stack of six, with a label and area for each PR, before and
 // now, undo and can-break, and a way to check a gap; ?stack=chain the same with no areas and one PR
 // without a label, so the map shows one chain. Add ?reviews=stack so a box opens the listed review.
-// ?explainer=on gives the retry review a What this PR does with three terms, which the rest of its
-// walkthrough marks; without it, the section offers Explain this PR, which the fake answers.
+// ?explainer=on gives the retry review an About this PR as reviews write it today, with three terms,
+// which the rest of its walkthrough marks; without it, the section shows the review's older summary
+// and offers Explain this PR, which the fake answers.
 // ?drafts=left-out gives the retry review a draft comment of each kind: included, left out by the
 // user, and left out by Whooper.
 // ?theme=dark or ?theme=light sets the theme, as Prompting Time's would.
@@ -63,16 +64,7 @@ const host = createFakeHost((message) => frame.contentWindow?.postMessage(messag
           [RETRY_RUN]: {
             overview: {
               ...(query.has("stack") ? retryOverviewWithExtras(query.get("stack") !== "chain") : retryOverview()),
-              explainer: {
-                what: "Lets the upload client retry a failed upload, one file sent to the server, up to five times, waiting longer before each try, where it tried three times at once.",
-                why: "Someone on a train uploads a 2 GB file, the connection drops for two seconds, and the upload fails though the server came back.",
-                how_it_fits: "PR 4 of 6 in the widgets stack: the PRs below change storage, and the one above shows each retry's wait.",
-                glossary: [
-                  { term: "upload", definition: "One file the client sends to the server, in one or more requests." },
-                  { term: "retry policy", definition: "The rule that says how many times to try again and how long to wait before each try." },
-                  { term: "503", definition: "The HTTP status a server sends when it is overloaded or down for a moment." },
-                ],
-              },
+              explainer: retryExplainer(),
             },
             ...(query.has("stack") ? { stack: widgetsStack() } : {}),
           },

@@ -13,7 +13,7 @@ const pullRequestKey = (review: Reviewed) => `${review.repo}#${review.pr}`;
 const sinceVersion = (review: Reviewed) => `${review.run_id}@${review.pr_head_sha ?? ""}`;
 
 /** The walkthrough's sections, by their part's ID, that start folded until the user opens them. */
-const FOLDED_AT_FIRST: ReadonlySet<string> = new Set(["checked", "summary"]);
+const FOLDED_AT_FIRST: ReadonlySet<string> = new Set(["checked"]);
 
 export type ReviewMemory = ReturnType<typeof createReviewMemory>;
 
@@ -24,7 +24,7 @@ export type ReviewMemory = ReturnType<typeof createReviewMemory>;
  * bar opened; whether they hid the decision bar, which keeps it folded to its Decide button in every
  * review until they open it again; whether the walkthrough's navigator is folded; and which of the
  * walkthrough's sections are open, the same for every review: each starts open but "What Whooper
- * checked and didn't" and "Whooper's summary", which start folded.
+ * checked and didn't", which starts folded.
  *
  * Only in memory, so a reload, such as when Prompting Time restarts, forgets it all. Prompting Time
  * sandboxes the page to scripts only, which gives it an opaque origin, and an opaque origin has no

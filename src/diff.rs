@@ -588,8 +588,9 @@ fn check_layers(
 const STACK_AREAS: usize = 3;
 
 /// Checks the overview's optional parts that runs before them lack, leaving out each that breaks a
-/// rule with a problem, as check_overview does a place: before and now, which the summary shows
-/// together, and code_line, which goes under them; undo and can_break; and each stack label, of which
+/// rule with a problem, as check_overview does a place: before and now, which About this PR shows
+/// together for a run from before the explainer had them, and code_line, which goes with them; undo
+/// and can_break; and each stack label, of which
 /// a second for the same PR goes, and whose areas all go when they name more than STACK_AREAS.
 fn check_extras(overview: &mut Value, schema: &Value, problems: &mut Vec<Value>) {
     let Some(fields) = overview.as_object_mut() else {
@@ -614,7 +615,7 @@ fn check_extras(overview: &mut Value, schema: &Value, problems: &mut Vec<Value>)
         ("now", "before", "now paragraph"),
     ] {
         if fields.contains_key(key) && !fields.contains_key(other) {
-            let reason = format!("it needs {other} too, as the summary shows the two together");
+            let reason = format!("it needs {other} too, as the page shows the two together");
             problems.push(problem("left out", item, key, None, reason));
             fields.remove(key);
         }
@@ -689,11 +690,9 @@ fn check_extras(overview: &mut Value, schema: &Value, problems: &mut Vec<Value>)
     }
 }
 
-/// Checks the overview's explainer, the walkthrough's What this PR does, as check_extras does its
-/// parts: Whooper leaves out each part that breaks a rule, with a problem, and keeps the rest. A part
-/// it does not know goes, as do why or how_it_fits when either does not fit, and each glossary term
-/// that does not fit or that an earlier term names too, whatever its case. All of it goes when it is
-/// no object or its what does not fit, as the section says nothing without what.
+/// Checks the overview's explainer, the walkthrough's About this PR, as check_extras does its parts:
+/// Whooper leaves out each part that breaks a rule, with a problem, and keeps the rest
+/// (checked_explainer).
 fn check_explainer(overview: &mut Value, schema: &Value, problems: &mut Vec<Value>) {
     let Some(fields) = overview.as_object_mut() else {
         return;
@@ -706,8 +705,31 @@ fn check_explainer(overview: &mut Value, schema: &Value, problems: &mut Vec<Valu
     }
 }
 
+/// The explainer's text parts, each checked on its own, with the words a problem names it by.
+const EXPLAINER_TEXTS: [(&str, &str); 7] = [
+    ("point", "point line"),
+    ("why", "why paragraph"),
+    ("what", "what paragraph"),
+    ("before", "before paragraph"),
+    ("now", "now paragraph"),
+    ("how", "how paragraph"),
+    ("how_it_fits", "how-it-fits line"),
+];
+
+/// The explainer's lists, each item checked on its own: the list's key, the words a problem names an
+/// item by and many of them by, and the item's field that a problem quotes as its title.
+const EXPLAINER_LISTS: [(&str, &str, &str, &str); 3] = [
+    ("code", "code link", "code links", "name"),
+    ("decisions", "decision", "decisions", "choice"),
+    ("glossary", "glossary term", "terms", "term"),
+];
+
 /// An explainer with each part that breaks a rule of schema, the explainer's schema, left out and
-/// added to problems (check_explainer); None when nothing of it is left to show.
+/// added to problems; None when nothing of it is left to show. A part it does not know goes, as does
+/// each text part that does not fit, before without now and now without before, and each item of a
+/// list that does not fit or comes past the list's maxItems; a glossary term also goes when an earlier
+/// term names it in any case. All of it goes when it is no object, or has neither a point nor a what,
+/// as the section opens with one of them.
 fn checked_explainer(
     mut written: Value,
     schema: &Value,
@@ -730,10 +752,7 @@ fn checked_explainer(
         problems.push(problem("left out", "explainer part", &at, None, reason));
         fields.remove(&key);
     }
-    for (key, item) in [
-        ("why", "why paragraph"),
-        ("how_it_fits", "how-it-fits line"),
-    ] {
+    for (key, item) in EXPLAINER_TEXTS {
         let at = format!("explainer.{key}");
         if let Some(value) = fields.get(key)
             && let Err(reason) = crate::schema::check(value, &known[key], &at)
@@ -742,51 +761,60 @@ fn checked_explainer(
             fields.remove(key);
         }
     }
-    if let Some(glossary) = fields.get_mut("glossary") {
-        match glossary.as_array_mut() {
-            None => {
-                let reason = "explainer.glossary is not of type array".to_string();
-                problems.push(problem(
-                    "left out",
-                    "glossary",
-                    "explainer.glossary",
-                    None,
-                    reason,
-                ));
-                fields.remove("glossary");
-            }
-            Some(list) => {
-                let item_schema = &known["glossary"]["items"];
-                let most = known["glossary"]["maxItems"].as_u64().unwrap_or(8) as usize;
-                let mut seen = HashSet::new();
-                let mut kept = Vec::new();
-                for (i, entry) in std::mem::take(list).into_iter().enumerate() {
-                    let at = format!("explainer.glossary[{i}]");
-                    let term = entry["term"].as_str().map(str::to_string);
-                    let fits = crate::schema::check(&entry, item_schema, &at).and_then(|()| {
-                        let name = term.as_deref().unwrap_or_default().trim().to_lowercase();
-                        if !seen.insert(name) {
-                            Err("an earlier term names it too".to_string())
-                        } else if kept.len() == most {
-                            Err(format!("the glossary shows at most {most} terms"))
-                        } else {
-                            Ok(())
-                        }
-                    });
-                    match fits {
-                        Ok(()) => kept.push(entry),
-                        Err(reason) => problems.push(problem(
-                            "left out",
-                            "glossary term",
-                            &at,
-                            term.as_deref(),
-                            reason,
-                        )),
-                    }
+    for (key, other, item) in [
+        ("before", "now", "before paragraph"),
+        ("now", "before", "now paragraph"),
+    ] {
+        if fields.contains_key(key) && !fields.contains_key(other) {
+            let at = format!("explainer.{key}");
+            let reason = format!("it needs {other} too, as the section shows the two together");
+            problems.push(problem("left out", item, &at, None, reason));
+            fields.remove(key);
+        }
+    }
+    for (key, item, items, title_key) in EXPLAINER_LISTS {
+        let Some(value) = fields.get_mut(key) else {
+            continue;
+        };
+        let at = format!("explainer.{key}");
+        let Some(list) = value.as_array_mut() else {
+            let reason = format!("{at} is not of type array");
+            problems.push(problem("left out", key, &at, None, reason));
+            fields.remove(key);
+            continue;
+        };
+        let item_schema = &known[key]["items"];
+        let most = known[key]["maxItems"]
+            .as_u64()
+            .map_or(usize::MAX, |n| n as usize);
+        let mut seen = HashSet::new();
+        let mut kept = Vec::new();
+        for (i, entry) in std::mem::take(list).into_iter().enumerate() {
+            let at = format!("{at}[{i}]");
+            let title = entry[title_key].as_str().map(str::to_string);
+            let fits = crate::schema::check(&entry, item_schema, &at).and_then(|()| {
+                let name = title.as_deref().unwrap_or_default().trim().to_lowercase();
+                if key == "glossary" && !seen.insert(name) {
+                    Err("an earlier term names it too".to_string())
+                } else if kept.len() == most {
+                    Err(format!("the section shows at most {most} {items}"))
+                } else {
+                    Ok(())
                 }
-                *list = kept;
+            });
+            match fits {
+                Ok(()) => kept.push(entry),
+                Err(reason) => {
+                    problems.push(problem("left out", item, &at, title.as_deref(), reason))
+                }
             }
         }
+        *list = kept;
+    }
+    if !fields.contains_key("point") && !fields.contains_key("what") {
+        let reason = "explainer lacks point and what".to_string();
+        problems.push(problem("left out", "explainer", "explainer", None, reason));
+        return None;
     }
     if let Err(reason) = crate::schema::check(&written, schema, "explainer") {
         problems.push(problem("left out", "explainer", "explainer", None, reason));
@@ -1629,7 +1657,7 @@ mod tests {
                         "before paragraph",
                         "before",
                         None,
-                        "it needs now too, as the summary shows the two together",
+                        "it needs now too, as the page shows the two together",
                     ),
                     left_out(
                         "In the code line",
@@ -1653,7 +1681,7 @@ mod tests {
                     "now paragraph",
                     "now",
                     None,
-                    "it needs before too, as the summary shows the two together",
+                    "it needs before too, as the page shows the two together",
                 )],
             ),
             (
@@ -1765,15 +1793,27 @@ mod tests {
     }
 
     /// The explainer keeps each part that fits: a glossary term goes alone when it breaks a rule,
-    /// repeats an earlier term in another case, or comes past the eighth; why goes alone; and all of it
-    /// goes without what.
+    /// repeats an earlier term in another case, or comes past the eighth; a decision or code link goes
+    /// alone when it breaks a rule or comes past the list's cap; why, a bad what, and now without before
+    /// go alone; and all of it goes with neither point nor what.
     #[test]
     fn the_explainers_parts_are_left_out_one_by_one() {
         let term = |term: &str| json!({"term": term, "definition": format!("What {term} is.")});
+        let decision = |choice: &str| json!({"choice": choice, "alternative": "A new table.", "tradeoff": "Fewer joins, wider rows."});
         let explainer = || {
             json!({
-                "what": "Lets a user save the filters of the runs list as a saved view, a named set of filters.",
+                "point": "Lets a researcher keep the runs list's filters between visits.",
                 "why": "A researcher comparing two model runs reopens the same filters each morning.",
+                "what": "Lets a user save the filters of the runs list as a saved view, a named set of filters.",
+                "before": "Before this PR, closing the tab lost six filters.",
+                "now": "Now a saved view named Nightly brings all six back.",
+                "how": "`SaveView` in `api/views.go` writes the filters as one row.",
+                "code": [{"name": "SaveView", "path": "api/views.go", "line": 12}],
+                "decisions": [
+                    decision("Stores the filters as one JSON column."),
+                    {"choice": "Saves views per user.", "alternative": "Per project.",
+                     "tradeoff": "No sharing yet.", "inferred": true, "path": "api/views.go", "line": 20}
+                ],
                 "how_it_fits": "The bottom PR of three: storage only.",
                 "glossary": [term("saved view"), term("Case")]
             })
@@ -1790,6 +1830,16 @@ mod tests {
         let mut written = explainer();
         written["why"] = json!("");
         written["extra"] = json!("x");
+        written.as_object_mut().unwrap().remove("before");
+        written["code"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"name": "List", "path": "api/views.go"}));
+        let decisions = written["decisions"].as_array_mut().unwrap();
+        decisions.push(json!({"choice": "No alternative."}));
+        for i in 0..4 {
+            decisions.push(decision(&format!("d{i}")));
+        }
         let list = written["glossary"].as_array_mut().unwrap();
         list.push(term("Saved View"));
         list.push(json!({"term": "Keeper"}));
@@ -1797,7 +1847,13 @@ mod tests {
             list.push(term(&format!("t{i}")));
         }
         let mut kept = explainer();
-        kept.as_object_mut().unwrap().remove("why");
+        for key in ["why", "before", "now"] {
+            kept.as_object_mut().unwrap().remove(key);
+        }
+        let decisions = kept["decisions"].as_array_mut().unwrap();
+        for i in 0..3 {
+            decisions.push(decision(&format!("d{i}")));
+        }
         let list = kept["glossary"].as_array_mut().unwrap();
         for i in 0..6 {
             list.push(term(&format!("t{i}")));
@@ -1820,6 +1876,30 @@ mod tests {
                         "explainer.why is shorter than 1 characters"
                     ),
                     left_out(
+                        "now paragraph",
+                        "explainer.now",
+                        None,
+                        "it needs before too, as the section shows the two together"
+                    ),
+                    left_out(
+                        "code link",
+                        "explainer.code[1]",
+                        Some("List"),
+                        "explainer.code[1] lacks line"
+                    ),
+                    left_out(
+                        "decision",
+                        "explainer.decisions[2]",
+                        Some("No alternative."),
+                        "explainer.decisions[2] lacks alternative, tradeoff"
+                    ),
+                    left_out(
+                        "decision",
+                        "explainer.decisions[6]",
+                        Some("d3"),
+                        "the section shows at most 5 decisions"
+                    ),
+                    left_out(
                         "glossary term",
                         "explainer.glossary[2]",
                         Some("Saved View"),
@@ -1835,29 +1915,52 @@ mod tests {
                         "glossary term",
                         "explainer.glossary[10]",
                         Some("t6"),
-                        "the glossary shows at most 8 terms"
+                        "the section shows at most 8 terms"
                     ),
                     left_out(
                         "glossary term",
                         "explainer.glossary[11]",
                         Some("t7"),
-                        "the glossary shows at most 8 terms"
+                        "the section shows at most 8 terms"
                     ),
                 ]
             ))
         );
+        // A what that breaks a rule goes alone while the point stands, and an older explainer
+        // with what and no point still fits.
+        let mut bad_what = explainer();
+        bad_what["what"] = json!(3);
         let mut no_what = explainer();
         no_what.as_object_mut().unwrap().remove("what");
+        let (kept, problems) = check_overview(with(bad_what), PATCH, None).unwrap();
+        assert_eq!(kept, with(no_what));
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        let old = json!({"what": "Lets a user save filters.", "glossary": [term("saved view")]});
         assert_eq!(
-            check_overview(with(no_what), PATCH, None),
+            check_overview(with(old.clone()), PATCH, None),
+            Ok((with(old), vec![]))
+        );
+        let mut neither = explainer();
+        neither.as_object_mut().unwrap().remove("what");
+        neither["point"] = json!("");
+        assert_eq!(
+            check_overview(with(neither), PATCH, None),
             Ok((
                 overview(),
-                vec![left_out(
-                    "explainer",
-                    "explainer",
-                    None,
-                    "explainer lacks what"
-                )]
+                vec![
+                    left_out(
+                        "point line",
+                        "explainer.point",
+                        None,
+                        "explainer.point is shorter than 1 characters"
+                    ),
+                    left_out(
+                        "explainer",
+                        "explainer",
+                        None,
+                        "explainer lacks point and what"
+                    )
+                ]
             ))
         );
         assert_eq!(

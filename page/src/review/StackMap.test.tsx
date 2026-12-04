@@ -14,11 +14,11 @@ describe("the walkthrough's stack map", () => {
   it("sits under the description and the undo lines, and the navigator lists it there", async () => {
     withStack();
     await walkthrough();
-    const regions = ["Verdict", "What this PR does", "Description", "Undo · Can break", "Stack", "Whooper's summary"].map((name) => screen.getByRole("region", { name }));
+    const regions = ["Verdict", "About this PR", "Description", "Undo · Can break", "Stack", "Places to look"].map((name) => screen.getByRole("region", { name }));
     regions.slice(1).forEach((region, i) => expect(follows(regions[i], region)).toBe(true));
     const nav = screen.getByRole("navigation", { name: "Walkthrough" });
     const names = within(nav).getAllByRole("button").map((b) => b.textContent);
-    expect(names.slice(names.indexOf("Verdict"), names.indexOf("Verdict") + 6)).toEqual(["Verdict", "What this PR does", "Description", "Undo · Can break", "Stack", "Whooper's summary"]);
+    expect(names.slice(names.indexOf("Verdict"), names.indexOf("Verdict") + 6)).toEqual(["Verdict", "About this PR", "Description", "Undo · Can break", "Stack", "Places to look2"]);
     expect(sectionFold("stack")).toHaveTextContent(/^Stack PR 4 of 6$/);
   }, 30_000);
 

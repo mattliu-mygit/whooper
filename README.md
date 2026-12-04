@@ -800,37 +800,56 @@ what it saved. It writes only in the run's `asks/` folder and posts nothing.
 
 ## Explain a PR in plain words
 
-The walkthrough opens with What this PR does, the overview's `explainer`, for a reader new to the
-codebase: what changes for a user or caller once the PR merges, why anyone needs it, with one
-concrete scenario, where it fits in its system and stack, and 3 to 8 terms the PR uses, each defined
-in one sentence. The rules are `prompts/explainer.md`, which `prompts/review.md` includes; the
-review's agent reads the repository's docs, such as `AGENTS.md`, for the terms. They answer the
-questions asked most in Ask before it: of 140 asks on 2026-11-26 to 2026-12-04, 17 asked what the PR
-does, 16 why it is needed or what the customer use case is, and 15 what a term means. Whooper's
-summary, folded below, then says how the change is built without repeating it.
+The walkthrough opens with About this PR, the overview's `explainer`, open under the verdict and
+above the PR's description, for a reader new to the codebase. In order, it gives:
+
+- the point: one or two sentences on what the PR is for;
+- Why: the problem or customer use case, with one concrete scenario, or that the PR doesn't say who
+  asked for it;
+- What it does: what changes for a user or caller, with one example as "Before this PR ... Now ...";
+- How it works: the mechanism in a few sentences, with links to the key functions and files;
+- Design decisions: 2 to 5 choices the PR made, each with the alternative it didn't take and the
+  tradeoff, marked "Inferred from the code" when the PR doesn't say why;
+- Where it fits: the system and the PR's place in its stack;
+- Terms: 3 to 8 terms the PR uses, each defined in one sentence.
+
+The rules are `prompts/explainer.md`, which `prompts/review.md` includes; the review's agent reads
+the repository's docs, such as `AGENTS.md`, for the terms. They answer the questions asked most in
+Ask: of 140 asks on 2026-11-26 to 2026-12-04, 17 asked what the PR does, 16 why it is needed or what
+the customer use case is, 15 what a term means, and 29 challenged a design, often as "why not X?". A
+link to code shows its line in the walkthrough when a layer shows it, and else opens the line on
+GitHub at the reviewed head.
+
+About this PR replaced Whooper's summary, a second section that said much the same, on 2026-12-04.
+A review from before then shows in it from whatever it wrote: a review with no explainer shows its
+`summary` as the point; one whose explainer has no `point` shows its `summary` and `code_line` as
+How it works; either shows its top-level `before` and `now`, and its `before_after` rows, under What
+it does. Reviews no longer write those top-level fields.
 
 Whooper checks the explainer part by part (`check-overview`): it leaves out a part it does not know,
-`why` or `how_it_fits` when either breaks the schema, and each glossary term that breaks it, that an
-earlier term names in any case, or that comes past the eighth; all of it goes without a `what` that
-fits. Elsewhere in the walkthrough, the first use of each term in a paragraph gets a dotted line, and
-a click, a tap, Enter, or Space shows its definition after it. A term in lower case, such as
-"saved view", matches in any case and with a plural s; one with a capital, such as "Case", only as
-written, so "in this case" is no use of it.
+each text part that breaks the schema, `before` without `now` and `now` without `before`, each code
+link, decision, or glossary term that breaks it or comes past its list's cap, and a glossary term an
+earlier term names in any case; all of it goes without a `point` or a `what` that fits. Elsewhere in
+the walkthrough, the first use of each term in a paragraph gets a dotted line, and a click, a tap,
+Enter, or Space shows its definition after it. A term in lower case, such as "saved view", matches in
+any case and with a plural s; one with a capital, such as "Case", only as written, so "in this case"
+is no use of it.
 
 `bin/whooper explain <run-id>` writes the explainer for a finished review without running the review
-again, as for a review from before reviews wrote it. The AI for rewriting places runs with an ask's
-read-only tools on `prompts/explain.md` and the review's record (`github.json`, `overview.json`,
-`stack.json`, `diff.patch`, `log.md`), checks out the PR's head read-only with `whooper ask-read pr`
-to read the repository's docs, and answers with the explainer as JSON. It took 19 to 70 seconds on
-two reviews on 2026-12-04. Whooper saves what keeps the rules as the overview's `explainer`, reading
-`overview.json` again under the run folder's lock so a rewrite of places that ends at the same time
-keeps its part, and prints "Wrote What this PR does, with 6 terms.", with each part it left out and
-why; it fails, changing nothing, when no `what` keeps the rules or the answer is not JSON. Its record
-is `explain.json`, as `places-rewrite.json` is for a rewrite, with `explaining` and `explained`
-for `rewriting` and `rewritten`, and each part left out as `problems`; whooper show prints it as
-`explain`. `--item` and `--stop` work as for `rewrite-places`. On Whooper's page, What this PR does
-of a review without an explainer says so and offers "Explain this PR", then "Explaining this PR in
-plain words…" with the agent's last three steps and Stop, and the explainer in place once it ends.
+again, as for a review from before reviews wrote all of it. The AI for rewriting places runs with an
+ask's read-only tools on `prompts/explain.md` and the review's record (`github.json`,
+`overview.json`, `stack.json`, `diff.patch`, `log.md`), checks out the PR's head read-only with
+`whooper ask-read pr` to read the key code and the repository's docs, and answers with the explainer
+as JSON. Whooper saves what keeps the rules as the overview's `explainer`, in place of any older one,
+reading `overview.json` again under the run folder's lock so a rewrite of places that ends at the
+same time keeps its part, and prints "Wrote About this PR, with 3 design decisions and 6 terms.",
+with each part it left out and why; it fails, changing nothing, when neither a `point` nor a `what`
+keeps the rules or the answer is not JSON. Its record is `explain.json`, as `places-rewrite.json` is
+for a rewrite, with `explaining` and `explained` for `rewriting` and `rewritten`, and each part left
+out as `problems`; whooper show prints it as `explain`. `--item` and `--stop` work as for
+`rewrite-places`. On Whooper's page, About this PR of a review whose explainer has no point offers
+"Explain this PR", then "Explaining this PR in plain words…" with the agent's last three steps and
+Stop, and the new section in place once it ends.
 
 ## Rewrite a review's places in plain words
 
@@ -1431,15 +1450,14 @@ banner's, which also counts places and layers, such as "The new commits change 2
 lines of 3 of 5 included comments, and files in 1 of 2 layers.": a place's count selects the next
 place it counts in Places to look, a layer's unfolds the layer, and a draft's selects the place it
 sits at and focuses its card, each from the Diff too. Each place and draft comment whose lines changed
-says "changed since review". The walkthrough then reads top to bottom: What this PR does
+says "changed since review". The walkthrough then reads top to bottom: About this PR
 ([Explain a PR in plain words](#explain-a-pr-in-plain-words)), open; for a
 follow-up, Your comments ([Follow-up reviews](#follow-up-reviews)); the PR's description; when the overview says them, "Undo" (easy, moderate, or hard, and why) and "Can
 break"; for a PR in a stack, the stack map, each PR of `stack.json` as a box with its number and
 label, the PRs below in plain boxes, this PR with a heavy border and "This PR", and the PRs above
 dashed and grey, in one column per area when the overview gives each PR an area and otherwise in one
 chain, with GitHub's titles cut short where the overview has no label, where a click opens that PR's
-review in the list or else the PR on GitHub; what the PR does, led by "Before this PR ... Now ..."
-and a quiet "In the code" line when the overview has them, then the summary, before and after; the
+review in the list or else the PR on GitHub; the
 places to look, at the code's width, a list of the places beside
 the selected one, the first until j and k or a click select another (the list stacks above it in a
 narrow window): a short paragraph on what that part of the system is and what the PR changes
@@ -1857,13 +1875,11 @@ Slack poll's, an ask's, and a request's prompts, it includes `prompts/writing.md
 the text a person reads: lead with the point, name who does what, and explain each term where it
 first appears. The run leaves
 `findings.json`, which must fit `schemas/findings.json`. The run also writes `overview.json` in the
-run directory, which says what the PR does and where to look first, for the review screen: a
-summary, why the verdict, each change a caller sees before and after, at most 5 places to read
-closely with how the run knows, the change in reading order as layers, at most one flow of calls,
-and what the run checked and did not, each gap with how to check it. It may also hold what users
-saw before the PR and see now (`before` and `now`), with the code that makes the change
-(`code_line`), how hard the PR is to undo (`undo`) and what it can break (`can_break`), and, for a
-PR in a stack, a short label and area for each PR of `stack.json` (`stack_labels`). Whooper checks it against `diff.patch` part by part: each part
+run directory, which says what the PR does and where to look first, for the review screen: why the
+verdict, at most 5 places to read closely with how the run knows, the change in reading order as
+layers, at most one flow of calls, and what the run checked and did not, each gap with how to check
+it. It may also hold About this PR (`explainer`), how hard the PR is to undo (`undo`) and what it can
+break (`can_break`), and, for a PR in a stack, a short label and area for each PR of `stack.json` (`stack_labels`). Whooper checks it against `diff.patch` part by part: each part
 fits `schemas/overview.json`, a place has `does`, `risk`, and `check` or an older run's `reason`,
 a place's `suggested_comment` is not blank and its `line` lies inside the place's lines as kept,
 each place's lines and each layer range lie inside one hunk of a file the diff changes, counted in
