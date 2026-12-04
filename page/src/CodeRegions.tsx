@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 import { diffLineSelector, type DiffFold, type DiffHighlight, type DiffTarget, type DiffToken, type FileDiffMetadata } from "@prompting-time/ui";
+import { COMPACT_DIFF_CSS } from "./diffCss";
 import { provideHidden, type Hidden } from "./review/find";
 import { scanFile, lineTexts, type Helper, type Name, type Region, type Scan } from "./regions";
 import { plural } from "./text";
@@ -47,7 +48,8 @@ function newLineOf(element: Element): number | null {
  * opens it to show a match.
  *
  * `file` is the file the Diff draws, after any excerpt; `target` the block's own lines to scroll
- * to, which a jump from the bar replaces until it changes.
+ * to, which a jump from the bar replaces until it changes. Its `css`, for the Diff's prop, starts with
+ * COMPACT_DIFF_CSS.
  */
 export function createCodeRegions(props: {
   path: () => string;
@@ -163,7 +165,7 @@ export function createCodeRegions(props: {
   const code = (lines: readonly number[], old = false) => lines.map((line) => diffLineSelector(line, { old }));
   const regionLines = (region: Region) => Array.from({ length: linesOf(region) }, (_, i) => region.start + i);
   const css = createMemo(() => {
-    const rules: string[] = [];
+    const rules: string[] = [COMPACT_DIFF_CSS];
     const rule = (selectors: string[], body: string) => selectors.length > 0 && rules.push(`${selectors.join(",")}{${body}}`);
     // Later rules win: the colored functions from the least named, so the most named keeps its color on a line both name.
     for (const helper of [...colored()].reverse()) {

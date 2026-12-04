@@ -10,7 +10,7 @@
 // and in a Diff file it opens, painting CSS highlights inside the diff's shadow root, that the
 // PR's description shows the images Whooper saved and opens one larger in the image viewer, which
 // zooms, moves, and steps through them, and that a file's regions of code fold,
-// underline, pick, and open for ⌘F. Run `npx playwright install webkit`
+// underline, pick, and open for ⌘F, and that the Diff keeps its dense rows. Run `npx playwright install webkit`
 // once, then `npm run check:webkit`.
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { createServer } from "node:http";
@@ -416,6 +416,23 @@ async function main() {
     await regions.tab.keyboard.type("ces/scope");
     await regions.until("⌘F opens the folded imports to show the match", async () => (await rowHeight(3)) > 0);
     console.log("ok: a TypeScript file's imports fold, its functions named most are underlined, a click on a name picks it, Esc clears it, and ⌘F opens a fold to show a match");
+
+    // The Diff is as dense as GitHub's: 18px code rows, a gap's row of unchanged lines one code row
+    // tall, and its buttons, the hidden lines' and a draft comment's, still 24px targets.
+    const dense = await open({ width: 1440, height: 900 });
+    await dense.tab.goto(`${origin}/host/index.html?patch=hunks&review=${REVIEW.run}`);
+    await dense.drawn();
+    const sizes = await dense.pageFrame().evaluate(() => {
+      const root = document.querySelector("diffs-container").shadowRoot;
+      const heights = (selector, from = root) => [...from.querySelectorAll(selector)].map((element) => element.getBoundingClientRect().height);
+      return {
+        row: Math.min(...heights("[data-line]")),
+        gap: heights("[data-separator=line-info]")[0],
+        buttons: Math.min(...heights(".more-lines-button, diffs-container .w-thread .pt-button", document)),
+      };
+    });
+    if (sizes.row !== 18 || sizes.gap !== 18 || !(sizes.buttons >= 24)) throw new Error(`The Diff's rows, gap rows, and smallest button are ${sizes.row}, ${sizes.gap}, and ${sizes.buttons} px tall, not 18, 18, and at least 24.`);
+    console.log("ok: the Diff draws 18px code rows and gap rows, with 24px buttons for hidden lines and draft comments");
   } finally {
     await browser.close();
     server.close();

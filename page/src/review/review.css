@@ -666,7 +666,7 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--s-space-8);
-  padding: var(--s-space-4) var(--s-space-4) var(--s-space-4) var(--s-space-12);
+  padding: 2px var(--s-space-4) 2px var(--s-space-8);
   border-block-end: var(--s-border-thin) var(--s-border-style) var(--s-border);
   background: var(--s-surface);
 }

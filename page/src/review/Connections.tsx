@@ -1,5 +1,6 @@
 import { createMemo, createSignal, For, onSettled, Show, untrack } from "solid-js";
 import { Button, ChevronDownIcon, ChevronRightIcon, CloseIcon, Diff, IconButton, parsePatchFiles, type DiffTarget, type FileDiffMetadata } from "@prompting-time/ui";
+import { COMPACT_DIFF_CSS } from "../diffCss";
 import { listenToViewKeys, ViewHead, ViewLimits } from "./FullView";
 import type { Connections } from "../protocol";
 import { createSameMemo } from "../same";
@@ -427,7 +428,7 @@ function CodeAt(props: { node: ConnectionNode; files: readonly FileDiffMetadata[
                 {target() ? `The diff doesn't show line ${props.node.line}; it opens at line ${target()!.start}, the next line it shows.` : `The diff doesn't show line ${props.node.line} or any line after it.`}
               </p>
             </Show>
-            <Diff file={found()} layout="unified" target={target()} />
+            <Diff file={found()} layout="unified" target={target()} css={COMPACT_DIFF_CSS} />
           </>
         )}
       </Show>
