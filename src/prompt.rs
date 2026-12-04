@@ -59,13 +59,17 @@ pub fn bot_list(bots: &Value, key: &str) -> String {
 }
 
 /// The values every prompt takes from the config, with prompts/writing.md filled in from the rest as
-/// how_to_write; prompts/places.md, how to write a place to look, as place_rules, which the review
+/// how_to_write; prompts/purpose.md, asking what the task is for, as purpose; prompts/places.md, how to write a place to look, as place_rules, which the review
 /// and rewrite-places prompts share; and prompts/explainer.md, how to write What this PR does, as
 /// explainer_rules, which the review and explain prompts share.
 fn common(whooper: &Whooper) -> Result<BTreeMap<&'static str, String>> {
     let mut values = names(whooper)?;
     values.insert("how_to_write", how_to_write_from(&values)?);
-    for (key, name) in [("place_rules", "places"), ("explainer_rules", "explainer")] {
+    for (key, name) in [
+        ("purpose", "purpose"),
+        ("place_rules", "places"),
+        ("explainer_rules", "explainer"),
+    ] {
         values.insert(key, fill(&template(name)?, &values)?.trim_end().to_string());
     }
     Ok(values)
@@ -79,6 +83,14 @@ pub fn how_to_write(whooper: &Whooper) -> Result<String> {
 
 fn how_to_write_from(values: &BTreeMap<&str, String>) -> Result<String> {
     Ok(fill(&template("writing")?, values)?.trim_end().to_string())
+}
+
+/// prompts/purpose.md filled in: each agent run asks what its task is for before it acts. Every
+/// prompt includes it.
+pub fn purpose(whooper: &Whooper) -> Result<String> {
+    Ok(fill(&template("purpose")?, &names(whooper)?)?
+        .trim_end()
+        .to_string())
 }
 
 /// The names every prompt takes from the config.
@@ -1229,14 +1241,16 @@ notes = "notes.md"
         );
     }
 
-    /// Each agent run writes for a person by the same rules, so every prompt holds prompts/writing.md
-    /// once, filled in.
+    /// Each agent run writes for a person by the same rules, and asks what its task is for first, so
+    /// every prompt holds prompts/writing.md and prompts/purpose.md once each, filled in.
     #[test]
-    fn every_prompt_includes_how_to_write() {
+    fn every_prompt_includes_how_to_write_and_purpose() {
         let dir = tempfile::tempdir().unwrap();
         let w = whooper(dir.path());
         let section = how_to_write(&w).unwrap();
         assert!(section.starts_with("## How to write\n\nSam reads what you write"));
+        let purpose = purpose(&w).unwrap();
+        assert!(purpose.contains("what Sam, a PR's author, or the change's users"));
         let run = dir.path().join("run");
         fs::create_dir(&run).unwrap();
         let context = AskContext {
@@ -1260,6 +1274,7 @@ notes = "notes.md"
             ("explain", explain(&w, &run, &json!({})).unwrap()),
         ] {
             assert_eq!(text.matches(&section).count(), 1, "{name}");
+            assert_eq!(text.matches(&purpose).count(), 1, "{name}");
         }
         // The review and the rewrite of its places write a place by the same rules.
         let rules = fill(&template("places").unwrap(), &names(&w).unwrap()).unwrap();
@@ -1271,10 +1286,11 @@ notes = "notes.md"
         }
         for entry in fs::read_dir(config::root().join("prompts")).unwrap() {
             let path = entry.unwrap().path();
-            // writing.md, places.md, explainer.md, and the review's stack, follow-up, and carried-drafts sections are
-            // parts the other prompts include.
+            // writing.md, purpose.md, places.md, explainer.md, and the review's stack, follow-up, and
+            // carried-drafts sections are parts the other prompts include.
             let part = [
                 "writing.md",
+                "purpose.md",
                 "places.md",
                 "explainer.md",
                 "review-stack.md",
@@ -1284,6 +1300,7 @@ notes = "notes.md"
             if !part.contains(&path.file_name().unwrap().to_str().unwrap()) {
                 let text = fs::read_to_string(&path).unwrap();
                 assert!(text.contains("{{how_to_write}}"), "{}", path.display());
+                assert!(text.contains("{{purpose}}"), "{}", path.display());
             }
         }
     }
