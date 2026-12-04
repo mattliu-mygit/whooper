@@ -194,6 +194,16 @@ ul {
   color: var(--s-text);
 }
 
+/* Every code diff dense, as GitHub's: 12px code, on 18px rows rather than GitHub's 20px so a screen
+   holds a tenth more lines, and 4px above and below the code, so the file header is 30px (one row and
+   three gaps). The UI sets these from the theme's 13px on 1.6; Pierre reads them inside its Shadow
+   DOM. COMPACT_DIFF_CSS (diffCss.ts) does the rest inside it. */
+:root .pt-diff diffs-container {
+  --diffs-font-size: 0.75rem;
+  --diffs-line-height: 1.125rem;
+  --diffs-gap-block: var(--s-space-4);
+}
+
 .w-files-pane {
   display: grid;
   /* As wide as the pane, never wider, so a long line scrolls in its diff (see .walk-column). */
@@ -225,9 +235,10 @@ ul {
      in its own box and the comment's prose wraps to the visible width, instead of the track growing
      to that line and pushing the prose and the code block's Copy past the diff's edge. */
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--s-space-8);
-  margin: var(--s-space-8) var(--s-space-12);
-  padding: var(--s-space-8) var(--s-space-12);
+  gap: var(--s-space-4);
+  /* Tight, as a comment in GitHub's diff, so the code around it stays in view. */
+  margin: var(--s-space-4) var(--s-space-8);
+  padding: 6px 10px;
   border: var(--s-border-thin) solid var(--s-border-strong);
   border-inline-start: var(--s-border-medium) solid var(--s-border-strong);
   border-radius: var(--s-radius-sm);
@@ -238,9 +249,18 @@ ul {
   white-space: normal;
 }
 
+/* A draft's buttons, such as Leave out and Edit, 24px tall rather than 30px: the smallest target that
+   still takes a click easily. */
+.w-thread .pt-button {
+  min-block-size: 1.5rem;
+  padding-block: 0;
+  padding-inline: var(--s-space-8);
+  font-size: var(--s-size-xs);
+}
+
 /* Left out: dimmed and folded to one line, its meta, what it says, and Include. */
 .w-thread-folded {
-  padding-block: var(--s-space-4);
+  padding-block: 2px;
   border-inline-start-color: var(--s-border);
   background: var(--s-surface);
   color: var(--s-text-muted);
@@ -1647,8 +1667,8 @@ ul {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--s-space-4) var(--s-space-12);
-  padding: var(--s-space-4) var(--s-space-12);
+  gap: 0 var(--s-space-12);
+  padding: 0 var(--s-space-8);
   border-block: var(--s-border-thin) solid var(--s-border);
   background: color-mix(in oklch, var(--s-text) 4%, transparent);
   font-family: var(--s-code-font-family);
@@ -1656,7 +1676,8 @@ ul {
 }
 
 .more-lines-button {
-  min-block-size: var(--s-control-height-sm);
+  /* The bar is as tall as its buttons: 24px, the smallest target that still takes a click easily. */
+  min-block-size: 1.5rem;
   padding: 0 var(--s-space-4);
   border: 0;
   border-radius: var(--s-radius-sm);
@@ -1697,8 +1718,8 @@ ul {
 
 .w-regions {
   display: grid;
-  gap: 2px;
-  padding: var(--s-space-4) var(--s-space-12);
+  gap: 0;
+  padding: 2px var(--s-space-8);
   border-block-end: var(--s-border-thin) solid var(--s-border-muted);
   color: var(--s-text-secondary);
   font-size: var(--s-size-xs);
