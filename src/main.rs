@@ -194,6 +194,13 @@ enum Command {
         #[arg(allow_hyphen_values = true, num_args = 0..)]
         args: Vec<String>,
     },
+    /// Writes a finished review's What this PR does, in plain words for a reader new to the
+    /// codebase, with the agent that rewrites places: <run-id>, or --item <run-id> for each of
+    /// several; <run-id> --stop stops one. Reads the review's record and the PR's head; posts nothing.
+    Explain {
+        #[arg(allow_hyphen_values = true, num_args = 0..)]
+        args: Vec<String>,
+    },
     /// Reads for an ask's agent, which writes nothing on GitHub: github <endpoint> [flags], any GitHub
     /// REST endpoint with GET; pr <owner/repo> <n>, which fetches PR n's head into Whooper's clone and
     /// prints its commit; or git <owner/repo> <log|show|diff|grep|ls-tree|blame|merge-base|rev-parse>
@@ -338,6 +345,7 @@ fn run(cli: Cli) -> Result<()> {
         Command::AskRead { args } => return ask_read::ask_read(&args),
         Command::AskSetup { args } => return ask_workspace::ask_setup(&args),
         Command::RewritePlaces { args } => return rewrite::rewrite_places(&args),
+        Command::Explain { args } => return rewrite::explain(&args),
         Command::CheckOverview { path } => return diff::check_command(&path),
         Command::Review { item, as_of, .. } => {
             proc::catch_signals();

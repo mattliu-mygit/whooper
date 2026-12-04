@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answerMarkdown, firstSentence } from "./text";
+import { answerMarkdown, firstSentence, textParts } from "./text";
 
 describe("a place's first sentence", () => {
   it("ends at the first sentence's period, question mark, or exclamation mark", () => {
@@ -36,5 +36,29 @@ describe("an answer's Markdown", () => {
     expect(answerMarkdown("~~~\n─────\n~~~")).toBe("~~~\n─────\n~~~");
     // Other text stays as written, two dashes and Markdown's own rules among it.
     for (const text of ["a ── b", "──", "---", "`code`", "Use `─` to draw."]) expect(answerMarkdown(text)).toBe(text);
+  });
+});
+
+describe("textParts", () => {
+  const terms = [
+    { term: "saved view", definition: "A named copy of filters." },
+    { term: "Case", definition: "One input of a Dataset." },
+    { term: "view", definition: "Any page setup." },
+  ];
+  const marked = (text: string) => textParts(text, terms).filter((part) => part.term).map((part) => `${part.text}=${part.term!.term}`);
+
+  it("marks each term's first use only, the longest term first, with a plural", () => {
+    expect(marked("Saved views keep filters. A saved view and a view.")).toEqual(["Saved views=saved view", "view=view"]);
+  });
+
+  it("matches a term with a capital only as written, and none inside code or another word", () => {
+    expect(marked("In this case, each `Case` row is a Case.")).toEqual(["Case=Case"]);
+    expect(marked("A preview and a viewer.")).toEqual([]);
+  });
+
+  it("keeps every character of the text, in order", () => {
+    const text = "Saved views keep `Case` rows; a Case is one input.";
+    expect(textParts(text, terms).map((part) => (part.code ? `\`${part.text}\`` : part.text)).join("")).toBe(text);
+    expect(textParts(text, [])).toEqual([{ text: "Saved views keep " }, { text: "Case", code: true }, { text: " rows; a Case is one input." }]);
   });
 });

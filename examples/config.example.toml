@@ -26,8 +26,8 @@ slackdump_workspace = "example"    # the poll's slackdump login: slackdump works
 
 # Optional: run one job on another AI than the one ai names. The jobs are review, ask (answers your
 # questions about a review, with the AI's ask_model, else its review_model), poll (reads the Slack
-# ask channel), and rewrite_places. Claude and Codex show what they do as they go; Devin shows its
-# answer once done.
+# ask channel), and rewrite_places (also runs whooper explain). Claude and Codex show what they do as
+# they go; Devin shows its answer once done.
 # [jobs]
 # ask = "claude"
 

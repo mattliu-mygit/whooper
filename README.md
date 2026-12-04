@@ -65,11 +65,11 @@ Prompting Time it is the **AI** setting. Each needs its command installed and si
 Asks run on the AI's `review_model` unless its `ask_model` names another, such as a faster one:
 `ask_model = "claude-opus-5-5-high-fast"` under `[agents.devin]` answers Ask on Devin's fast Opus
 while reviews stay on `review_model`. A follow-up passes the model too, so a conversation that
-started on another model moves to `ask_model`. Request lookups and rewriting places stay on
+started on another model moves to `ask_model`. Request lookups, rewriting places, and explaining a PR stay on
 `review_model`. In Prompting Time it is **Model for Ask** under each AI's models.
 
 To run one job on another AI, name it in `[jobs]`: `review`, `ask` (answers your questions about a
-review), `poll` (reads the Slack ask channel), or `rewrite_places`. The settings form shows these
+review), `poll` (reads the Slack ask channel), or `rewrite_places` (which also runs `whooper explain`). The settings form shows these
 under **Advanced**, each "Same as above" until you pick one. A config from before `ai` keeps
 working as it did: its `[jobs] review` is the AI above, asks run on the review's AI unless
 `[jobs] ask` names one, and rewriting places runs on the ask's AI.
@@ -798,6 +798,40 @@ which run in sessions of their own, and whooper ask --stop saves the record itse
 `asks/<n>.stop` either way, and a retry removes it too. An ask that ended on its own meanwhile keeps
 what it saved. It writes only in the run's `asks/` folder and posts nothing.
 
+## Explain a PR in plain words
+
+The walkthrough opens with What this PR does, the overview's `explainer`, for a reader new to the
+codebase: what changes for a user or caller once the PR merges, why anyone needs it, with one
+concrete scenario, where it fits in its system and stack, and 3 to 8 terms the PR uses, each defined
+in one sentence. The rules are `prompts/explainer.md`, which `prompts/review.md` includes; the
+review's agent reads the repository's docs, such as `AGENTS.md`, for the terms. They answer the
+questions asked most in Ask before it: of 140 asks on 2026-11-26 to 2026-12-04, 17 asked what the PR
+does, 16 why it is needed or what the customer use case is, and 15 what a term means. Whooper's
+summary, folded below, then says how the change is built without repeating it.
+
+Whooper checks the explainer part by part (`check-overview`): it leaves out a part it does not know,
+`why` or `how_it_fits` when either breaks the schema, and each glossary term that breaks it, that an
+earlier term names in any case, or that comes past the eighth; all of it goes without a `what` that
+fits. Elsewhere in the walkthrough, the first use of each term in a paragraph gets a dotted line, and
+a click, a tap, Enter, or Space shows its definition after it. A term in lower case, such as
+"saved view", matches in any case and with a plural s; one with a capital, such as "Case", only as
+written, so "in this case" is no use of it.
+
+`bin/whooper explain <run-id>` writes the explainer for a finished review without running the review
+again, as for a review from before reviews wrote it. The AI for rewriting places runs with an ask's
+read-only tools on `prompts/explain.md` and the review's record (`github.json`, `overview.json`,
+`stack.json`, `diff.patch`, `log.md`), checks out the PR's head read-only with `whooper ask-read pr`
+to read the repository's docs, and answers with the explainer as JSON. It took 19 to 70 seconds on
+two reviews on 2026-12-04. Whooper saves what keeps the rules as the overview's `explainer`, reading
+`overview.json` again under the run folder's lock so a rewrite of places that ends at the same time
+keeps its part, and prints "Wrote What this PR does, with 6 terms.", with each part it left out and
+why; it fails, changing nothing, when no `what` keeps the rules or the answer is not JSON. Its record
+is `explain.json`, as `places-rewrite.json` is for a rewrite, with `explaining` and `explained`
+for `rewriting` and `rewritten`, and each part left out as `problems`; whooper show prints it as
+`explain`. `--item` and `--stop` work as for `rewrite-places`. On Whooper's page, What this PR does
+of a review without an explainer says so and offers "Explain this PR", then "Explaining this PR in
+plain words…" with the agent's last three steps and Stop, and the explainer in place once it ends.
+
 ## Rewrite a review's places in plain words
 
 Reviews from before 2026-12-01's plain-words change wrote each place to look as a title and a
@@ -1397,7 +1431,8 @@ banner's, which also counts places and layers, such as "The new commits change 2
 lines of 3 of 5 included comments, and files in 1 of 2 layers.": a place's count selects the next
 place it counts in Places to look, a layer's unfolds the layer, and a draft's selects the place it
 sits at and focuses its card, each from the Diff too. Each place and draft comment whose lines changed
-says "changed since review". The walkthrough then reads top to bottom: for a
+says "changed since review". The walkthrough then reads top to bottom: What this PR does
+([Explain a PR in plain words](#explain-a-pr-in-plain-words)), open; for a
 follow-up, Your comments ([Follow-up reviews](#follow-up-reviews)); the PR's description; when the overview says them, "Undo" (easy, moderate, or hard, and why) and "Can
 break"; for a PR in a stack, the stack map, each PR of `stack.json` as a box with its number and
 label, the PRs below in plain boxes, this PR with a heavy border and "This PR", and the PRs above
@@ -2012,7 +2047,7 @@ agent can post to GitHub, push, and write to Slack: nothing but its prompt stops
 not to unless you ask for it in the conversation, and to say exactly what it posted or pushed when you
 do. Whooper adds no deny rule; your own settings' deny rules still apply. Only an ask's limit,
 `[ask] timeout_minutes` (30 by default), bounds how long it runs.
-whooper rewrite-places's run only reads: Claude gets its Read, Grep, Glob, Skill, Bash, WebFetch, and
+whooper rewrite-places's and whooper explain's runs only read: Claude gets its Read, Grep, Glob, Skill, Bash, WebFetch, and
 WebSearch tools in `dontAsk` mode, which denies any call that would wait for an approval, with only
 `gh pr view`, `gh pr diff`, `gh pr list`, `gh pr checks`, `whooper ask-read`, and the web tools
 allowed by name, git and the Slack writes denied, from an empty folder with `--setting-sources

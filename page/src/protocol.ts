@@ -488,6 +488,9 @@ export interface Shown {
   /** places-rewrite.json: the rewrite of the review's places in plain words, while it runs and after;
    * null when its places were never rewritten, and left out by an older Whooper. */
   places_rewrite?: PlacesRewrite | null;
+  /** explain.json: the writing of the review's What this PR does, while it runs and after; null when
+   * never asked for, and left out by an older Whooper. */
+  explain?: ExplainRecord | null;
   /** The PR's description as the last read of its details found it, else as the review's github.json
    * holds it; null when neither has one, and left out by an older Whooper. */
   description?: string | null;
@@ -829,6 +832,10 @@ export interface Overview {
   /** For a PR in a stack, a short label for PRs of `stack`, and when every label has one, the area
    * each changes, at most 3 areas, which the stack map draws as columns. */
   stack_labels?: { pr: number; label: string; area?: string }[];
+  /** What this PR does, in plain words for a reader new to the codebase, which the walkthrough opens
+   * with: what changes, why, where it fits, and the terms it uses. A review from before it, or one
+   * whose `what` broke a rule, has none until whooper explain writes one. */
+  explainer?: Explainer;
   /** For a follow-up review, what became of each comment the user posted, by its ID in follow-up.json. */
   follow_up?: {
     summary: string;
@@ -1000,8 +1007,33 @@ export interface Review {
   places_patch: string | null;
   /** The rewrite of the places in plain words, while it runs and after; null when never asked for. */
   places_rewrite: PlacesRewrite | null;
+  /** The writing of What this PR does, while it runs and after; null when never asked for. */
+  explain: ExplainRecord | null;
   /** The AI that ran the review, run.json's agent, such as codex; null or left out when it has none. */
   agent?: string | null;
+}
+
+/** An overview's explainer: `what` always, and each other part that kept its rules. */
+export interface Explainer {
+  what: string;
+  why?: string;
+  how_it_fits?: string;
+  glossary?: { term: string; definition: string }[];
+}
+
+/** explain.json, as whooper show reads it: whooper explain's writing of a review's What this PR does.
+ * queued while a batch waits to start it, explaining with the steps its agent took so far (Claude's
+ * and Codex's only), then explained with each part Whooper left out and why and the line it printed;
+ * failed with why; stopped by the user; or interrupted when its process went away. */
+export interface ExplainRecord {
+  status: "queued" | "explaining" | "explained" | "failed" | "stopped" | "interrupted";
+  agent?: string;
+  started_at?: string;
+  ended_at?: string;
+  steps?: string[];
+  problems?: OverviewProblem[];
+  line?: string;
+  error?: string;
 }
 
 /** places-rewrite.json, as whooper show reads it: whooper rewrite-places's rewrite of a review's

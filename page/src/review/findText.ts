@@ -97,7 +97,16 @@ export function walkthroughTexts(review: Review): string[] {
   const patchFiles = files(review.patch);
   const placesFiles = files(review.places_patch);
   const fileAt = (list: FileDiffMetadata[], path: string) => list.find((file) => file.name === path || file.prevName === path) ?? null;
+  const explainer = overview.explainer;
   return [
+    ...(explainer
+      ? [
+          plain(explainer.what),
+          ...(explainer.why ? [`Why ${plain(explainer.why)}`] : []),
+          ...(explainer.how_it_fits ? [`Where it fits ${plain(explainer.how_it_fits)}`] : []),
+          ...(explainer.glossary ?? []).flatMap((entry) => [entry.term, plain(entry.definition)]),
+        ]
+      : []),
     plain(overview.summary),
     ...overview.before_after.flatMap((row) => [row.label, plain(row.before), plain(row.after)]),
     ...overview.places.flatMap((place) => [

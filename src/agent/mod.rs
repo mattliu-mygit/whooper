@@ -20,9 +20,9 @@
 //!   the conversation. It reads any PR's head from read-only checkouts with whooper ask-read
 //!   (src/ask_trees.rs). A conversation's asks run in one session, which each follow-up resumes, and
 //!   which goes once the conversation lets its checkout folder go (src/ask_workspace.rs).
-//! - A run that only reads a review's record, as whooper rewrite-places's, may read the record,
-//!   read-only checkouts of any PR's head, any PR with gh's PR read commands and whooper ask-read, and
-//!   the web, and writes nothing but its answer.
+//! - A run that only reads a review's record, as whooper rewrite-places's and whooper explain's, may
+//!   read the record, read-only checkouts of any PR's head, any PR with gh's PR read commands and
+//!   whooper ask-read, and the web, and writes nothing but its answer.
 //! - A request's resolution may only run gh pr list, gh pr view, and gh search prs, which read GitHub
 //!   with the user's login, and writes nothing but its answer.
 //!

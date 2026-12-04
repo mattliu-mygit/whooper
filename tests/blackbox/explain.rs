@@ -1,0 +1,238 @@
+//! Black-box tests of whooper explain on a finished review whose overview has no explainer, with a
+//! fake claude that answers with the file result, the last line of a stream-json transcript, and,
+//! while fakes/slow exists, first names a tool call and waits for fakes/go.
+
+use std::fs;
+use std::path::PathBuf;
+
+use crate::common::*;
+use serde_json::{Value, json};
+
+const RUN_ID: &str = "20310727T010246Z-12";
+
+const PATCH: &str = "diff --git a/app.go b/app.go\nnew file mode 100644\n--- /dev/null\n+++ b/app.go\n@@ -0,0 +1,3 @@\n+l1\n+l2\n+l3\n";
+
+fn term(term: &str) -> Value {
+    json!({"term": term, "definition": format!("What {term} means here.")})
+}
+
+/// The explainer the agent writes, with two terms.
+fn explainer() -> Value {
+    json!({
+        "what": "Lets someone on the runs page save their filters as a saved view, a named copy of them.",
+        "why": "A researcher comparing two model runs sets six filters every morning and loses them.",
+        "how_it_fits": "The bottom PR of three in the Evaluations service.",
+        "glossary": [term("saved view"), term("Case")]
+    })
+}
+
+struct Explain {
+    w: Whooper,
+    run: PathBuf,
+}
+
+impl Explain {
+    fn new() -> Explain {
+        let w = Whooper::new();
+        w.fake(
+            "claude",
+            r#"fakes="${0%/*}"
+printf '%s\n' "$@" > "$fakes/args"
+if [ -e "$fakes/slow" ]; then
+  echo '{"type": "assistant", "parent_tool_use_id": null, "message": {"content": [{"type": "tool_use", "name": "Read", "input": {"file_path": "'"$WHOOPER_RUN"'/github.json"}}]}}'
+  i=0
+  while [ ! -e "$fakes/go" ] && [ $i -lt 300 ]; do sleep 0.05; i=$((i+1)); done
+fi
+cat "$fakes/result""#,
+        );
+        let run = w.finished_run(
+            RUN_ID,
+            "example-org/example-repo",
+            12,
+            findings(vec![], "approve_once_ci_passes"),
+        );
+        fs::write(run.join("diff.patch"), PATCH).unwrap();
+        fs::write(
+            run.join("github.json"),
+            r#"{"title": "Save views", "body": "Adds saved views."}"#,
+        )
+        .unwrap();
+        fs::write(
+            run.join("overview.json"),
+            serde_json::to_string_pretty(&json!({
+                "summary": "Adds a table.", "verdict_reason": "Nothing needs the author.",
+                "before_after": [], "places": [],
+                "layers": [{"id": "l1", "title": "All", "intent": "The change.", "read_hint": "read",
+                            "ranges": [{"path": "app.go", "start_line": 1, "end_line": 3}]}],
+                "flow": null, "checked": ["Read app.go."], "not_checked": []}))
+            .unwrap(),
+        )
+        .unwrap();
+        Explain { w, run }
+    }
+
+    fn answer_text(&self, text: &str) {
+        fs::write(
+            self.w.fakes.join("result"),
+            json!({"type": "result", "subtype": "success", "result": text}).to_string() + "\n",
+        )
+        .unwrap();
+    }
+
+    fn overview(&self) -> Value {
+        read_json(&self.run.join("overview.json"))
+    }
+
+    fn record(&self) -> Value {
+        let shown: Value = serde_json::from_str(&self.w.ok(&["show", RUN_ID])).unwrap();
+        shown["explain"].clone()
+    }
+}
+
+fn out(o: &std::process::Output) -> (Option<i32>, String, String) {
+    (
+        o.status.code(),
+        String::from_utf8_lossy(&o.stdout).into_owned(),
+        String::from_utf8_lossy(&o.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn explain_saves_the_explainer_in_the_overview_and_leaves_out_each_term_that_breaks_a_rule() {
+    let e = Explain::new();
+    assert_eq!(e.record(), Value::Null);
+    let mut written = explainer();
+    let list = written["glossary"].as_array_mut().unwrap();
+    list.push(term("Saved View"));
+    list.push(json!({"term": "Keeper"}));
+    // In a fence, with a line before it, as an agent may answer.
+    e.answer_text(&format!(
+        "Here it is:\n```json\n{}\n```",
+        json!({ "explainer": written })
+    ));
+
+    let printed = e.w.ok(&["explain", RUN_ID]);
+    assert_eq!(
+        printed.trim(),
+        "Wrote What this PR does, with 2 terms. Left out glossary term “Saved View”: an earlier term names it too; glossary term “Keeper”: explainer.glossary[3] lacks definition."
+    );
+    let overview = e.overview();
+    assert_eq!(overview["explainer"], explainer());
+    // The rest of the overview is as the review wrote it.
+    assert_eq!(overview["summary"], "Adds a table.");
+    let record = e.record();
+    assert_eq!(
+        (&record["status"], &record["agent"]),
+        (&json!("explained"), &json!("claude"))
+    );
+    assert_eq!(record["problems"].as_array().unwrap().len(), 2, "{record}");
+    // The agent got the explainer's rules, the record, and the command that checks out the PR's head.
+    let prompt = fs::read_to_string(e.run.join("explain.prompt.md")).unwrap();
+    for want in [
+        "customer use case",
+        "`glossary`",
+        "github.json: the PR's title, body",
+        "ask-read pr example-org/example-repo 12`",
+    ] {
+        assert!(prompt.contains(want), "{want}");
+    }
+    // It runs with an ask's read-only tools, not an ask's full access.
+    let args = fs::read_to_string(e.w.fakes.join("args")).unwrap();
+    assert!(
+        args.contains("dontAsk") && !args.contains("bypassPermissions"),
+        "{args}"
+    );
+    // A second explanation replaces the first.
+    let mut again = explainer();
+    again["what"] = json!("Says it again.");
+    e.answer_text(&json!({ "explainer": again }).to_string());
+    assert_eq!(
+        e.w.ok(&["explain", RUN_ID]).trim(),
+        "Wrote What this PR does, with 2 terms."
+    );
+    assert_eq!(e.overview()["explainer"]["what"], "Says it again.");
+}
+
+#[test]
+fn an_explainer_without_what_or_json_changes_nothing() {
+    let e = Explain::new();
+    let before = fs::read_to_string(e.run.join("overview.json")).unwrap();
+    let mut no_what = explainer();
+    no_what.as_object_mut().unwrap().remove("what");
+    for (answer, why) in [
+        (
+            json!({ "explainer": no_what }).to_string(),
+            "the explainer breaks a rule, so the walkthrough is as it was: explainer: explainer lacks what",
+        ),
+        (
+            json!({ "places": [] }).to_string(),
+            "the agent's answer has no explainer",
+        ),
+        (
+            "I could not do it.".into(),
+            "the agent's answer holds no JSON object",
+        ),
+    ] {
+        e.answer_text(&answer);
+        let (code, _, stderr) = out(&e.w.run(&["explain", RUN_ID]));
+        assert_eq!(code, Some(1), "{stderr}");
+        assert!(
+            stderr.contains(&format!("whooper-explain: {why}")),
+            "{stderr}"
+        );
+        assert_eq!(
+            fs::read_to_string(e.run.join("overview.json")).unwrap(),
+            before
+        );
+        let record = e.record();
+        assert_eq!(record["status"], "failed");
+        assert_eq!(record["error"], why);
+    }
+    let (code, _, stderr) = out(&e.w.run(&["explain"]));
+    assert_eq!(code, Some(1));
+    assert!(stderr.contains("usage: whooper explain"), "{stderr}");
+}
+
+#[test]
+fn explain_shows_its_steps_while_it_runs_and_stop_ends_it_with_the_walkthrough_as_it_was() {
+    let e = Explain::new();
+    e.answer_text(&json!({ "explainer": explainer() }).to_string());
+    fs::write(e.w.fakes.join("slow"), "").unwrap();
+    let before = fs::read_to_string(e.run.join("overview.json")).unwrap();
+    let log = e.w.fakes.join("explain.log");
+    let mut child = e.w.start(&["explain", RUN_ID], &log);
+    wait_for("the step", || {
+        e.run.join("explain.json").exists() && e.record()["steps"] == json!(["Reading github.json"])
+    });
+    assert_eq!(e.record()["status"], "explaining");
+    let (code, _, stderr) = out(&e.w.run(&["explain", RUN_ID]));
+    assert_eq!(code, Some(1));
+    assert!(
+        stderr.contains(&format!("{RUN_ID} is already being explained by process")),
+        "{stderr}"
+    );
+    assert_eq!(
+        e.w.ok(&["explain", RUN_ID, "--stop"]).trim(),
+        "stopped the explanation; the walkthrough is as it was"
+    );
+    assert_eq!(ends(&mut child, 10), Some(1));
+    assert!(
+        fs::read_to_string(&log)
+            .unwrap()
+            .contains("whooper-explain: stopped; its walkthrough is as it was")
+    );
+    let record = e.record();
+    assert_eq!(record["status"], "stopped");
+    assert!(record.get("steps").is_none());
+    assert_eq!(
+        fs::read_to_string(e.run.join("overview.json")).unwrap(),
+        before
+    );
+    fs::write(e.w.fakes.join("go"), "").unwrap();
+    let (code, _, stderr) = out(&e.w.run(&["explain", RUN_ID, "--stop"]));
+    assert_eq!(code, Some(1));
+    assert!(
+        stderr.contains("the explanation is not running; it is stopped"),
+        "{stderr}"
+    );
+}
