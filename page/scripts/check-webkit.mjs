@@ -11,7 +11,8 @@
 // PR's description shows the images Whooper saved and opens one larger in the image viewer, which
 // zooms, moves, and steps through them, and that a file's regions of code fold,
 // underline, pick, and open for ⌘F, that the walkthrough's decision bar folds and opens with Hide
-// and d, and that the Diff keeps its dense rows. Run `npx playwright install webkit`
+// and d, that the Diff keeps its dense rows, and that a left-out draft comment's background differs
+// from an included one's, with its text at 4.5:1 or more on it. Run `npx playwright install webkit`
 // once, then `npm run check:webkit`.
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { createServer } from "node:http";
@@ -456,6 +457,49 @@ async function main() {
     });
     if (sizes.row !== 18 || sizes.gap !== 18 || !(sizes.buttons >= 24)) throw new Error(`The Diff's rows, gap rows, and smallest button are ${sizes.row}, ${sizes.gap}, and ${sizes.buttons} px tall, not 18, 18, and at least 24.`);
     console.log("ok: the Diff draws 18px code rows and gap rows, with 24px buttons for hidden lines and draft comments");
+
+    // A draft comment that doesn't post, left out by the user or by Whooper, has its own background in
+    // both themes, and its text keeps at least 4.5:1 contrast on it.
+    for (const theme of ["dark", "light"]) {
+      const shaded = await open({ width: 1440, height: 900 });
+      await shaded.tab.goto(`${origin}/host/index.html?review=${WALKTHROUGH_RUN}&drafts=left-out&theme=${theme}`);
+      await shaded.frame.getByRole("navigation", { name: "Walkthrough" }).waitFor();
+      await shaded.frame.getByRole("button", { name: "Diff", exact: true }).click();
+      await shaded.frame.locator(".w-thread-folded").waitFor();
+      await shaded.frame.locator(".w-thread-left-out").waitFor();
+      const cards = await shaded.pageFrame().evaluate(() => {
+        // A CSS color as sRGB, through a canvas, so oklch reads the same as any other color.
+        const context = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true });
+        const luminance = (color) => {
+          context.clearRect(0, 0, 1, 1);
+          context.fillStyle = color;
+          context.fillRect(0, 0, 1, 1);
+          const [r, g, b] = [...context.getImageData(0, 0, 1, 1).data].map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        };
+        return [...document.querySelectorAll(".w-thread")].map((card) => {
+          const background = getComputedStyle(card).backgroundColor;
+          const ground = luminance(background);
+          const texts = [...card.querySelectorAll(".w-thread-meta, .w-thread-summary, .w-thread-title, .w-hint, .w-thread-body p")];
+          const contrast = Math.min(
+            ...texts.map((text) => {
+              const ink = luminance(getComputedStyle(text).color);
+              return (Math.max(ink, ground) + 0.05) / (Math.min(ink, ground) + 0.05);
+            }),
+          );
+          return { place: card.getAttribute("aria-label"), included: card.dataset.included === "yes", background, texts: texts.length, contrast };
+        });
+      });
+      await shaded.tab.close();
+      const included = cards.filter((card) => card.included);
+      const leftOut = cards.filter((card) => !card.included);
+      if (included.length === 0 || leftOut.length < 2) throw new Error(`The ${theme} Diff shows ${included.length} included and ${leftOut.length} left-out draft comments, not at least 1 and 2.`);
+      for (const card of leftOut) {
+        if (included.some((other) => other.background === card.background)) throw new Error(`In the ${theme} theme the left-out ${card.place} has the included cards' background, ${card.background}.`);
+        if (card.texts === 0 || !(card.contrast >= 4.5)) throw new Error(`In the ${theme} theme the left-out ${card.place}'s text has ${card.contrast.toFixed(2)}:1 contrast on its background, under 4.5:1.`);
+      }
+      console.log(`ok: in the ${theme} theme left-out draft comments have their own background, their text at least ${Math.min(...leftOut.map((card) => card.contrast)).toFixed(2)}:1 on it`);
+    }
   } finally {
     await browser.close();
     server.close();

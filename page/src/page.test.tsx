@@ -125,6 +125,8 @@ describe("Whooper's page with the fake host", () => {
     expect(within(nit).getByRole("status")).toHaveTextContent("Leaving out…");
     expect(nit).toHaveTextContent("Whooper's draft comment · nit · config_test.go:43 · left out");
     expect(nit).toHaveClass("w-thread-folded");
+    // What app.css shades a left-out card by, apart from the included ones.
+    expect(nit).toHaveAttribute("data-included", "no");
     expect(within(nit).queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
     await release();
     expect(await within(nit).findByText("Left out.")).toBeInTheDocument();
@@ -138,6 +140,7 @@ describe("Whooper's page with the fake host", () => {
     expect(await within(nit).findByText("Included.")).toBeInTheDocument();
     await waitFor(() => expect(within(bar).getByText("2 included · 0 left out")).toBeInTheDocument());
     expect(nit).not.toHaveClass("w-thread-folded");
+    expect(nit).toHaveAttribute("data-included", "yes");
     expect(changes(host)).toEqual([
       [RUN, "leave-out", "2"],
       [RUN, "include", "2"],
