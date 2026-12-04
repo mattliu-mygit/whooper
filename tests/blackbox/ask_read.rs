@@ -169,6 +169,65 @@ fn git_refuses_commands_and_options_that_write_run_a_program_or_read_outside_the
     assert!(!out.exists());
 }
 
+#[test]
+fn a_git_read_whose_caller_is_gone_stops_and_frees_the_clone() {
+    let w = Whooper::new();
+    w.pull_request(&[("a.txt", "one\n")], &[("a.txt", "two\n")]);
+    // git log -S, as through the blob-less clone's history, which fetches each old file one at a time,
+    // runs far longer than the test; every other git command is the real one.
+    let real = String::from_utf8(
+        std::process::Command::new("sh")
+            .args(["-c", "command -v git"])
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap();
+    let started = w.root().join("git-log-started");
+    w.fake(
+        "git",
+        &format!(
+            r#"case " $* " in *" -S"*) echo $$ > '{}.tmp'; mv '{0}.tmp' '{0}'; exec sleep 120;; esac; exec '{}' "$@""#,
+            started.display(),
+            real.trim()
+        ),
+    );
+    // An agent's shell gave up waiting for the read once it ran, and ended, as Devin's does when the
+    // agent ends, leaving the read with no caller and no one to read its output.
+    let template = w.command(&[]);
+    let mut shell = std::process::Command::new("/bin/sh");
+    for (key, value) in template.get_envs() {
+        match value {
+            Some(value) => shell.env(key, value),
+            None => shell.env_remove(key),
+        };
+    }
+    let out = shell
+        .args([
+            "-c",
+            r#""$0" ask-read git "$1" log --all --oneline -S needle > /dev/null 2>&1 &
+            n=0; while [ ! -e "$2" ] && [ $n -lt 600 ]; do sleep 0.05; n=$((n + 1)); done; echo $!"#,
+            env!("CARGO_BIN_EXE_whooper"),
+            REPO,
+            &started.display().to_string(),
+        ])
+        .output()
+        .unwrap();
+    let read: i32 = String::from_utf8_lossy(&out.stdout).trim().parse().unwrap();
+    let git: i32 = fs::read_to_string(&started)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    assert!(ends_within(git, 10), "the git log -S still runs");
+    assert!(ends_within(read, 10), "the ask-read still runs");
+    // The clone's lock is free again: the next read runs.
+    assert_eq!(
+        w.ok(&["ask-read", "git", REPO, "log", "--format=%s", "-1", "main"]),
+        "base\n"
+    );
+}
+
 fn trees(w: &Whooper) -> PathBuf {
     w.root()
         .join("cache/whooper/ask-trees/sample-org-plain-repo")

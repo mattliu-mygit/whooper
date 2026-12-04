@@ -11,6 +11,7 @@
 
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use crate::config;
 use crate::fsx::{Exit, Result};
@@ -47,6 +48,11 @@ const GIT_REFUSED: [&str; 8] = [
     "--contents",
     "--ignore-revs-file",
 ];
+
+/// How long a git command ask-read runs under the clone's flock may take. Reviews and asks wait for the
+/// flock, and a search through old files' contents, such as log -S, can take hours in the blob-less
+/// clone, which fetches each file it lacks from GitHub one at a time.
+const GIT_LIMIT: Duration = Duration::from_secs(5 * 60);
 
 /// gh api's options that `github` passes on, each of which only shapes the read or its output: those
 /// that take a value, then those that take none. -f and --raw-field add query parameters to a GET.
@@ -152,12 +158,14 @@ fn pr(repo: &str, n: &str) -> Result<()> {
     let target = format!("refs/whooper/ask/pr-{n}");
     {
         let _held = crate::lock::wait_exclusive(&clone.join(".git"))?;
-        let fetched = git_in(&clone)
-            .args(["fetch", "--quiet", "--no-write-fetch-head", "origin"])
-            .arg(format!("+refs/pull/{n}/head:{target}"))
-            .status()?;
-        proc::check()?;
-        if !fetched.success() {
+        let fetched = limited(
+            git_in(&clone)
+                .args(["fetch", "--quiet", "--no-write-fetch-head", "origin"])
+                .arg(format!("+refs/pull/{n}/head:{target}")),
+            "fetch",
+            GIT_LIMIT,
+        )?;
+        if fetched != 0 {
             return Err(die(format!(
                 "git fetch could not fetch {repo}#{n}'s head; see its error above"
             )));
@@ -205,8 +213,33 @@ fn git(repo: &str, sub: &str, args: &[String]) -> Result<()> {
     }
     let clone = clone_of(repo)?;
     let _held = crate::lock::wait_exclusive(&clone.join(".git"))?;
-    let status = git_in(&clone).arg(sub).args(args).status()?;
-    exit_like(status)
+    match limited(git_in(&clone).arg(sub).args(args), sub, GIT_LIMIT)? {
+        0 => Ok(()),
+        code => Err(Exit::new(code, "")),
+    }
+}
+
+/// Runs git command, the git subcommand sub, which holds the clone's flock, and returns its exit code,
+/// stopping it, with everything it started, once it passes limit, or once ask-read's caller is gone:
+/// an agent's shell that gave up waiting for it may leave it running when the agent ends, holding the
+/// flock with no one to read its output.
+fn limited(command: &mut Command, sub: &str, limit: Duration) -> Result<i32> {
+    let caller = unsafe { libc::getppid() };
+    let mut child = proc::spawn(command)?;
+    let ended = proc::wait_ticking(&mut child, Some(limit), false, &mut || {
+        let parent = unsafe { libc::getppid() };
+        if parent != caller || parent == 1 {
+            proc::request_stop();
+        }
+    });
+    match ended {
+        proc::Ended::Exited(code) => Ok(code),
+        proc::Ended::Stopped => Err(proc::stopped()),
+        proc::Ended::TimedOut => Err(die(format!(
+            "git {sub} ran over {} minutes, so ask-read stopped it, as reviews and asks wait while it holds Whooper's clone. The clone fetches each old file it lacks from GitHub one at a time, so a read of many old files' contents, such as log -S, -G, or -p, or blame, can take hours: limit it to a path and a few commits, or search with ask-read github search/code or gh",
+            limit.as_secs() / 60
+        ))),
+    }
 }
 
 /// Succeeds when status did, else fails with its exit code and no message, since the command printed
@@ -217,5 +250,33 @@ fn exit_like(status: std::process::ExitStatus) -> Result<()> {
         Ok(())
     } else {
         Err(Exit::new(proc::code(status), ""))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_git_command_that_passes_its_time_limit_is_stopped_with_what_to_do_instead() {
+        let started = std::time::Instant::now();
+        let mut slow = Command::new("sleep");
+        slow.arg("30");
+        let e = limited(&mut slow, "log", Duration::from_millis(200)).unwrap_err();
+        assert!(started.elapsed() < Duration::from_secs(10));
+        assert_eq!(e.code, 1);
+        assert!(
+            e.message.starts_with("whooper-ask-read: git log ran over")
+                && e.message.contains("so ask-read stopped it")
+                && e.message.contains("limit it to a path and a few commits"),
+            "{}",
+            e.message
+        );
+        let mut quick = Command::new("sh");
+        quick.args(["-c", "exit 3"]);
+        assert_eq!(
+            limited(&mut quick, "show", Duration::from_secs(30)).ok(),
+            Some(3)
+        );
     }
 }
