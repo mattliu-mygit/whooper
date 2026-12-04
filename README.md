@@ -2139,7 +2139,10 @@ or failed. `whooper backfill` lists the file versions that the commits of the la
 and the clone lacks (`git rev-list --missing=print-info`, git 2.48 or later), and fetches them
 50,000 at a time, sorted by path, without the clone's lock: like git's own fetches of missing files,
 it writes new pack files only, changes no ref, and starts no gc, so reviews and asks never wait for
-it. A git command that runs over 5 minutes, as on a slow network, or one that fails, stops the
+it. Before it lists them, it runs git's `gc --auto` under the clone's lock, as a review's fetch
+would: git fetches each file a read lacks into a pack of its own, and with thousands of packs every
+lookup of a missing file reads the pack folder again. example-org/widgets's clone had 3,650 packs after one
+`log -S`, and listing the year's missing files took over 5 minutes; after gc's 16 s, it took 6 s. A git command that runs over 5 minutes, as on a slow network, or one that fails, stops the
 backfill with a line saying why, and the next one goes on from there. Measured on example-org/widgets on
 2026-12-04, from a fresh partial clone of 212 MB:
 
