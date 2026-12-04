@@ -11,8 +11,9 @@
 // PR's description shows the images Whooper saved and opens one larger in the image viewer, which
 // zooms, moves, and steps through them, and that a file's regions of code fold,
 // underline, pick, and open for ⌘F, that the walkthrough's decision bar folds and opens with Hide
-// and d, that the Diff keeps its dense rows, and that a left-out draft comment's background differs
-// from an included one's, with its text at 4.5:1 or more on it. Run `npx playwright install webkit`
+// and d, that the Diff keeps its dense rows, that small quiet text and every draft comment's text
+// keep 4.5:1 or more on their backgrounds in both themes, and that a left-out draft comment's
+// background differs from an included one's. Run `npx playwright install webkit`
 // once, then `npm run check:webkit`.
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { createServer } from "node:http";
@@ -458,47 +459,106 @@ async function main() {
     if (sizes.row !== 18 || sizes.gap !== 18 || !(sizes.buttons >= 24)) throw new Error(`The Diff's rows, gap rows, and smallest button are ${sizes.row}, ${sizes.gap}, and ${sizes.buttons} px tall, not 18, 18, and at least 24.`);
     console.log("ok: the Diff draws 18px code rows and gap rows, with 24px buttons for hidden lines and draft comments");
 
-    // A draft comment that doesn't post, left out by the user or by Whooper, has its own background in
-    // both themes, and its text keeps at least 4.5:1 contrast on it.
+    // In both themes, small quiet text, in --s-text-muted, keeps at least 4.5:1 contrast on whatever it
+    // sits on: the walkthrough with every section open, Places to look and its draft comments among
+    // them, the Diff's file list and draft comments, and Settings. A draft comment that doesn't post,
+    // left out by the user or by Whooper, has its own background, and every card's text, included or
+    // not, keeps 4.5:1 on its card, with the author line lighter than what the comment says.
+    /** The page's texts in --s-text-muted and its draft comment cards, with each one's contrast. */
+    const contrasts = (tab) =>
+      tab.pageFrame().evaluate(() => {
+        // A CSS color as sRGB and alpha, through a canvas, so oklch reads the same as any other color.
+        const context = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true });
+        const rgba = (color) => {
+          context.clearRect(0, 0, 1, 1);
+          context.fillStyle = color;
+          context.fillRect(0, 0, 1, 1);
+          return [...context.getImageData(0, 0, 1, 1).data].map((v, i) => (i < 3 ? v : v / 255));
+        };
+        const over = (top, under) => [0, 1, 2].map((i) => top[i] * top[3] + under[i] * (1 - top[3])).concat(1);
+        const luminance = (color) => {
+          const [r, g, b] = color.slice(0, 3).map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        };
+        // What an element's text is drawn on: its and its ancestors' backgrounds up to the first solid
+        // one, see-through ones laid over it, all over the theme's background.
+        const ground = (element) => {
+          const layers = [];
+          for (let at = element; at; at = at.parentElement) {
+            const color = rgba(getComputedStyle(at).backgroundColor);
+            if (color[3] > 0) layers.unshift(color);
+            if (color[3] === 1) break;
+          }
+          return layers.reduce((under, layer) => over(layer, under), rgba(getComputedStyle(document.documentElement).getPropertyValue("--s-background")));
+        };
+        const contrast = (element) => {
+          const back = ground(element);
+          let opacity = 1;
+          for (let at = element; at; at = at.parentElement) opacity *= Number(getComputedStyle(at).opacity);
+          const ink = rgba(getComputedStyle(element).color);
+          const [a, b] = [luminance(over([...ink.slice(0, 3), ink[3] * opacity], back)), luminance(back)];
+          return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+        };
+        // An element's color as WebKit computes it from --s-text-muted.
+        const probe = document.body.appendChild(Object.assign(document.createElement("span"), { style: "color: var(--s-text-muted)" }));
+        const muted = getComputedStyle(probe).color;
+        probe.remove();
+        const quiet = [...document.body.querySelectorAll("*")]
+          .filter((element) => {
+            const box = element.getBoundingClientRect();
+            const own = [...element.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && node.textContent.trim());
+            return own && box.width > 1 && box.height > 1 && getComputedStyle(element).color === muted;
+          })
+          .map((element) => ({ what: `${element.tagName.toLowerCase()}.${[...element.classList].join(".")} "${element.textContent.trim().slice(0, 40)}"`, contrast: contrast(element) }));
+        const cards = [...document.querySelectorAll(".w-thread")].map((card) => {
+          const texts = [...card.querySelectorAll(".w-thread-meta, .w-thread-summary, .w-thread-title, .w-hint, .w-thread-body p")];
+          const meta = card.querySelector(".w-thread-meta");
+          const body = card.querySelector(".w-thread-body p");
+          return {
+            place: card.getAttribute("aria-label"),
+            included: card.dataset.included === "yes",
+            background: getComputedStyle(card).backgroundColor,
+            texts: texts.length,
+            contrast: Math.min(...texts.map(contrast)),
+            quieter: !meta || !body || contrast(meta) < contrast(body),
+          };
+        });
+        return { quiet, cards };
+      });
     for (const theme of ["dark", "light"]) {
       const shaded = await open({ width: 1440, height: 900 });
       await shaded.tab.goto(`${origin}/host/index.html?review=${WALKTHROUGH_RUN}&drafts=left-out&theme=${theme}`);
       await shaded.frame.getByRole("navigation", { name: "Walkthrough" }).waitFor();
+      await shaded.frame.locator('[data-part] > h3 > button[aria-expanded="false"]').evaluateAll((folds) => folds.forEach((fold) => fold.click()));
+      await shaded.frame.locator(".place-evidence").first().waitFor();
+      const walkthrough = await contrasts(shaded);
       await shaded.frame.getByRole("button", { name: "Diff", exact: true }).click();
       await shaded.frame.locator(".w-thread-folded").waitFor();
       await shaded.frame.locator(".w-thread-left-out").waitFor();
-      const cards = await shaded.pageFrame().evaluate(() => {
-        // A CSS color as sRGB, through a canvas, so oklch reads the same as any other color.
-        const context = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true });
-        const luminance = (color) => {
-          context.clearRect(0, 0, 1, 1);
-          context.fillStyle = color;
-          context.fillRect(0, 0, 1, 1);
-          const [r, g, b] = [...context.getImageData(0, 0, 1, 1).data].map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
-          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-        };
-        return [...document.querySelectorAll(".w-thread")].map((card) => {
-          const background = getComputedStyle(card).backgroundColor;
-          const ground = luminance(background);
-          const texts = [...card.querySelectorAll(".w-thread-meta, .w-thread-summary, .w-thread-title, .w-hint, .w-thread-body p")];
-          const contrast = Math.min(
-            ...texts.map((text) => {
-              const ink = luminance(getComputedStyle(text).color);
-              return (Math.max(ink, ground) + 0.05) / (Math.min(ink, ground) + 0.05);
-            }),
-          );
-          return { place: card.getAttribute("aria-label"), included: card.dataset.included === "yes", background, texts: texts.length, contrast };
-        });
-      });
+      await shaded.frame.locator(".w-file-counts").first().waitFor();
+      const diff = await contrasts(shaded);
+      await shaded.tab.goto(`${origin}/host/index.html?route=/settings&theme=${theme}`);
+      await shaded.frame.locator(".pt-field-hint").first().waitFor();
+      const settings = await contrasts(shaded);
       await shaded.tab.close();
-      const included = cards.filter((card) => card.included);
-      const leftOut = cards.filter((card) => !card.included);
-      if (included.length === 0 || leftOut.length < 2) throw new Error(`The ${theme} Diff shows ${included.length} included and ${leftOut.length} left-out draft comments, not at least 1 and 2.`);
-      for (const card of leftOut) {
-        if (included.some((other) => other.background === card.background)) throw new Error(`In the ${theme} theme the left-out ${card.place} has the included cards' background, ${card.background}.`);
-        if (card.texts === 0 || !(card.contrast >= 4.5)) throw new Error(`In the ${theme} theme the left-out ${card.place}'s text has ${card.contrast.toFixed(2)}:1 contrast on its background, under 4.5:1.`);
+      const quiet = [...walkthrough.quiet, ...diff.quiet, ...settings.quiet];
+      if (walkthrough.quiet.length < 10 || diff.quiet.length < 10 || settings.quiet.length === 0)
+        throw new Error(`The ${theme} walkthrough, Diff, and Settings show ${walkthrough.quiet.length}, ${diff.quiet.length}, and ${settings.quiet.length} texts in --s-text-muted, not at least 10, 10, and 1.`);
+      const faint = quiet.filter((text) => !(text.contrast >= 4.5));
+      if (faint.length > 0)
+        throw new Error(`In the ${theme} theme ${faint.length} texts in --s-text-muted have under 4.5:1 contrast, such as ${faint.slice(0, 3).map((text) => `${text.what} at ${text.contrast.toFixed(2)}:1`).join(", ")}.`);
+      const cards = [...walkthrough.cards, ...diff.cards];
+      const included = diff.cards.filter((card) => card.included);
+      const leftOut = diff.cards.filter((card) => !card.included);
+      if (included.length === 0 || leftOut.length < 2 || walkthrough.cards.length === 0)
+        throw new Error(`The ${theme} Diff shows ${included.length} included and ${leftOut.length} left-out draft comments and the walkthrough ${walkthrough.cards.length}, not at least 1, 2, and 1.`);
+      for (const card of leftOut) if (included.some((other) => other.background === card.background)) throw new Error(`In the ${theme} theme the left-out ${card.place} has the included cards' background, ${card.background}.`);
+      for (const card of cards) {
+        if (card.texts === 0 || !(card.contrast >= 4.5)) throw new Error(`In the ${theme} theme the ${card.included ? "included" : "left-out"} ${card.place}'s text has ${card.contrast.toFixed(2)}:1 contrast on its background, under 4.5:1.`);
+        if (!card.quieter) throw new Error(`In the ${theme} theme the ${card.place}'s author line has as much contrast as what it says.`);
       }
-      console.log(`ok: in the ${theme} theme left-out draft comments have their own background, their text at least ${Math.min(...leftOut.map((card) => card.contrast)).toFixed(2)}:1 on it`);
+      const least = (list) => Math.min(...list.map((item) => item.contrast)).toFixed(2);
+      console.log(`ok: in the ${theme} theme ${quiet.length} texts in --s-text-muted are at least ${least(quiet)}:1 on their backgrounds, draft comments at least ${least(cards)}:1, and left-out ones have their own background`);
     }
   } finally {
     await browser.close();
