@@ -374,13 +374,14 @@ export function Walkthrough(props: Props) {
  * where the layers start. Each of those three has a button that shows its view in full in the
  * walkthrough's place. Each section folds behind its title and stays open or folded for every
  * review while the page stays loaded; j and k open Places to look, and opening a layer opens the
- * layers. The decision waits in the corner until you click it or reach the end.
+ * layers. The decision waits in the corner until you click it or reach the end, and Hide folds it
+ * back there.
  */
 function WalkthroughView(props: Props) {
   const review = () => props.store.state.review as Review & { overview: Overview };
   const runId = untrack(() => review().run_id);
   const memory = props.memory;
-  const { readLayers, decided, navCollapsed, setNavCollapsed, sectionOpen, setSectionOpen } = memory;
+  const { readLayers, decided, decideHidden, setDecideHidden, navCollapsed, setNavCollapsed, sectionOpen, setSectionOpen } = memory;
   // Too narrow for the navigator beside a readable column, as when the Ask panel opens in a small
   // window, the navigator folds to its rail; the fold the user chose stays as it was.
   const fit = createNarrowFold(NARROW_WALKTHROUGH_REM);
@@ -480,6 +481,7 @@ function WalkthroughView(props: Props) {
   const openDecide = () => {
     decided.add(runId);
     setDecideOpen(true);
+    setDecideHidden(false);
   };
 
   /** Opens place `index`: its layer unfolds, its lines scroll into view, and its reason opens under them. */
@@ -871,7 +873,8 @@ function WalkthroughView(props: Props) {
           ref={(element: HTMLDivElement) => { scroller = element; }}
           onScroll={(event) => {
             const box = event.currentTarget;
-            if (props.canDecide && !untrack(decideOpen) && box.scrollTop + box.clientHeight >= box.scrollHeight - 4) openDecide();
+            // A bar the user hid stays folded.
+            if (props.canDecide && !untrack(decideOpen) && !untrack(decideHidden) && box.scrollTop + box.clientHeight >= box.scrollHeight - 4) openDecide();
           }}
         >
           <div class="walk-column">
@@ -1230,7 +1233,14 @@ function WalkthroughView(props: Props) {
           </div>
         </div>
         <Show when={props.canDecide}>
-          <DecideBar store={props.store} open={decideOpen()} onOpen={openDecide} onEditDrafts={() => props.onShowDiff()} />
+          <DecideBar
+            store={props.store}
+            active={props.active}
+            open={decideOpen() && !decideHidden()}
+            onOpen={openDecide}
+            onHide={() => setDecideHidden(true)}
+            onEditDrafts={() => props.onShowDiff()}
+          />
         </Show>
         <Show when={props.store.state.submitted}>
           {(text) => (

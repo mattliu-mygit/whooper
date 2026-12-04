@@ -21,9 +21,10 @@ export type ReviewMemory = ReturnType<typeof createReviewMemory>;
  * What the page remembers about the user's reviews while Prompting Time keeps it loaded: the version
  * of each pull request's review they last opened, the versions whose "Changes since you last looked"
  * notice they hid, and, per run, the walkthrough's layers they marked read and whether its decision
- * bar opened; whether the walkthrough's navigator is folded; and which of the walkthrough's sections
- * are open, the same for every review: each starts open but "What Whooper checked and didn't" and
- * "Whooper's summary", which start folded.
+ * bar opened; whether they hid the decision bar, which keeps it folded to its Decide button in every
+ * review until they open it again; whether the walkthrough's navigator is folded; and which of the
+ * walkthrough's sections are open, the same for every review: each starts open but "What Whooper
+ * checked and didn't" and "Whooper's summary", which start folded.
  *
  * Only in memory, so a reload, such as when Prompting Time restarts, forgets it all. Prompting Time
  * sandboxes the page to scripts only, which gives it an opaque origin, and an opaque origin has no
@@ -34,6 +35,7 @@ export function createReviewMemory() {
   const lastOpened = new Map<string, LastLook>();
   const hidden = new Map<string, string>();
   const [navCollapsed, setNavCollapsed] = createSignal(false);
+  const [decideHidden, setDecideHidden] = createSignal(false);
   const [openSections, setOpenSections] = createSignal<ReadonlyMap<string, boolean>>(new Map());
   return {
     /** Remembers that the user opened this version of the review now, and returns what they opened before, or null. */
@@ -53,6 +55,9 @@ export function createReviewMemory() {
     readLayers: new Map<string, ReadonlySet<string>>(),
     /** The runs whose decision bar opened. */
     decided: new Set<string>(),
+    /** Whether the user hid the decision bar; reaching a walkthrough's end then leaves it folded. */
+    decideHidden,
+    setDecideHidden,
     navCollapsed,
     setNavCollapsed,
     /** Whether the walkthrough's section `id`, such as "places", is open. */

@@ -714,7 +714,7 @@ describe("a review's walkthrough", () => {
     // It is not repeated as an error, and no flag lets it through.
     expect(within(bar).queryByRole("alert")).not.toBeInTheDocument();
     await enabled(() => within(bar).getByRole("button", { name: "Submit review" }));
-    expect(within(bar).getAllByRole("button").map((button) => button.textContent)).toEqual(["Edit drafts in Diff", "Submit review"]);
+    expect(within(bar).getAllByRole("button").map((button) => button.textContent)).toEqual(["Edit drafts in Diff", "Submit review", "Hide D"]);
     expect(host.refusals).toEqual([14]);
     expect(confirmSubmit).not.toHaveBeenCalled();
   }, 30_000);
@@ -738,6 +738,86 @@ describe("a review's walkthrough", () => {
     Object.defineProperties(scroller, { scrollHeight: { value: 2000 }, clientHeight: { value: 800 }, scrollTop: { value: 1200, writable: true } });
     fireEvent.scroll(scroller);
     expect(screen.getByRole("group", { name: "Your decision" })).toBeInTheDocument();
+  }, 30_000);
+
+  it("folds the decision bar to Decide with Hide or d, keeping the typed message, and opens it again with the button or d", async () => {
+    const host = renderReview();
+    await walkthrough();
+    fireEvent.click(screen.getByRole("button", { name: /^Decide / }));
+    const message = () => within(screen.getByRole("group", { name: "Your decision" })).getByRole("textbox", { name: "Review message" });
+    // Typed, not yet saved: the box hasn't lost focus.
+    fireEvent.input(message(), { target: { value: "Thanks, one question." } });
+    fireEvent.click(screen.getByRole("button", { name: "Hide" }));
+    expect(screen.queryByRole("group", { name: "Your decision" })).not.toBeInTheDocument();
+    const decide = screen.getByRole("button", { name: "Decide 1 included · 0 left out" });
+    expect(decide).toHaveAttribute("aria-keyshortcuts", "d");
+    await waitFor(() => expect(decide).toHaveFocus());
+    // d on the Decide button opens the bar with the message as typed, and the focus on the choice.
+    fireEvent.keyDown(decide, { key: "d" });
+    expect(message()).toHaveValue("Thanks, one question.");
+    const approve = within(screen.getByRole("group", { name: "Your decision" })).getByRole("radio", { name: "Approve" });
+    await waitFor(() => expect(approve).toHaveFocus());
+    // d typed in the message is a letter.
+    fireEvent.keyDown(message(), { key: "d" });
+    expect(screen.getByRole("group", { name: "Your decision" })).toBeInTheDocument();
+    // d on the choice folds the bar, and the focus goes to Decide.
+    fireEvent.keyDown(approve, { key: "d" });
+    expect(screen.queryByRole("group", { name: "Your decision" })).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Decide / })).toHaveFocus());
+    // d from the page opens it without taking the focus from where you read; nothing was saved.
+    document.body.focus();
+    press("d");
+    expect(message()).toHaveValue("Thanks, one question.");
+    expect(document.body).toHaveFocus();
+    expect(host.calls("draft").filter((args) => args.length > 1)).toEqual([]);
+  }, 30_000);
+
+  it("keeps the decision bar hidden in every review until you open it, even at a walkthrough's end", async () => {
+    const host = renderReview();
+    await walkthrough();
+    fireEvent.click(screen.getByRole("button", { name: /^Decide / }));
+    fireEvent.click(screen.getByRole("button", { name: "Hide" }));
+    host.open(`/reviews/${NAME_RUN}`);
+    await waitFor(() => expect(screen.getByRole("region", { name: "Verdict" })).not.toHaveTextContent("Review 1 · 2252c0f"), SLOW);
+    const scroller = document.querySelector<HTMLElement>(".walk-scroll")!;
+    Object.defineProperties(scroller, { scrollHeight: { value: 2000 }, clientHeight: { value: 800 }, scrollTop: { value: 1200, writable: true } });
+    fireEvent.scroll(scroller);
+    expect(screen.queryByRole("group", { name: "Your decision" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^Decide / }));
+    expect(screen.getByRole("group", { name: "Your decision" })).toBeInTheDocument();
+    // Opened again, it shows in the first review, which opened it before.
+    host.open(`/reviews/${RUN}`);
+    await waitFor(() => expect(screen.getByRole("region", { name: "Verdict" })).toHaveTextContent("Review 1 · 2252c0f"), SLOW);
+    expect(screen.getByRole("group", { name: "Your decision" })).toBeInTheDocument();
+  }, 30_000);
+
+  it("opens a hidden decision bar when whooper-submit refuses the submit, for @-mentions or an approval not safe to approve", async () => {
+    const confirmSubmit = vi.fn().mockResolvedValue(true);
+    renderReview({ findings: { ...findingsOf("nit"), findings: [] } }, { confirmSubmit });
+    await walkthrough();
+    fireEvent.click(screen.getByRole("button", { name: /^Decide / }));
+    fireEvent.input(within(screen.getByRole("group", { name: "Your decision" })).getByRole("textbox", { name: "Review message" }), { target: { value: "cc @sam" } });
+    fireEvent.click(await enabled(() => screen.getByRole("button", { name: "Submit review" })));
+    // Hidden while whooper-submit checks the review.
+    fireEvent.click(screen.getByRole("button", { name: "Hide" }));
+    expect(screen.queryByRole("group", { name: "Your decision" })).not.toBeInTheDocument();
+    const bar = await screen.findByRole("group", { name: "Your decision" });
+    expect(bar).toHaveTextContent("Posting would notify these people or teams on GitHub:");
+    expect(within(bar).getByRole("button", { name: "Post anyway" })).toBeInTheDocument();
+    expect(confirmSubmit).not.toHaveBeenCalled();
+  }, 30_000);
+
+  it("opens a hidden decision bar when whooper-submit refuses an approval the page thought safe", async () => {
+    const host = renderReview({ findings: findingsOf("question"), safe_to_approve: true });
+    await walkthrough();
+    fireEvent.click(screen.getByRole("button", { name: /^Decide / }));
+    fireEvent.click(within(screen.getByRole("group", { name: "Your decision" })).getByRole("radio", { name: "Approve" }));
+    await waitFor(() => expect(host.calls("draft").filter((args) => args.length > 1)).toEqual([[RUN, "approve"]]));
+    fireEvent.click(await enabled(() => screen.getByRole("button", { name: "Submit review" })));
+    fireEvent.click(screen.getByRole("button", { name: "Hide" }));
+    const bar = await screen.findByRole("group", { name: "Your decision" });
+    expect(await within(bar).findByRole("button", { name: "Approve anyway" })).toBeInTheDocument();
+    expect(host.refusals).toEqual([11]);
   }, 30_000);
 
   it("shows the diff as before when the review wrote no overview", async () => {
