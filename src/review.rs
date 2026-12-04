@@ -65,6 +65,10 @@ const LANGUAGE_SERVERS: usize = 2;
 /// How many of a failed setup script's last lines of output failure.txt and failure.json keep.
 const TAIL_LINES: usize = 20;
 
+/// How long a review that is done waits for the clone's lock to clean its worktrees before it cleans
+/// them without it. A review's fetch and checkouts hold the lock for seconds to a minute or two.
+const CLEANUP_LOCK_WAIT: Duration = Duration::from_secs(5 * 60);
+
 /// The last n lines of text, without the blank lines it ends with.
 fn tail(text: &str, n: usize) -> String {
     let lines: Vec<&str> = text.trim_end().lines().collect();
@@ -1230,10 +1234,19 @@ impl Review {
             proc::clear();
         }
         let core = &self.repo.clone;
-        // Under the clone's flock, as the review's checkouts; a new stop meanwhile cleans them without it.
-        // The checkout folder stays for the next review, cleaned back to its commits, and its flock goes
-        // with the review.
-        let _clone_lock = lock::wait_exclusive(&core.join(".git")).ok();
+        // Under the clone's flock, as the review's checkouts; a new stop meanwhile, or another command
+        // that holds the flock for CLEANUP_LOCK_WAIT, cleans them without it, so a review that is done
+        // ends: what git then fails to clean, the next review to take the folder cleans. The checkout
+        // folder stays for the next review, cleaned back to its commits, and its flock goes with the
+        // review.
+        let clone_lock = lock::wait_exclusive_for(&core.join(".git"), CLEANUP_LOCK_WAIT);
+        if clone_lock.is_none() && !proc::stopping() {
+            eprintln!(
+                "whooper-review: another command held the lock on {} for {} minutes, so the review cleaned its worktrees without it",
+                core.display(),
+                CLEANUP_LOCK_WAIT.as_secs() / 60
+            );
+        }
         if let Some(slot) = &self.slot {
             checkouts::clean(core, &slot.head());
             checkouts::clean(core, &slot.base());

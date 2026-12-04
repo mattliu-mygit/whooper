@@ -47,6 +47,13 @@ fn signal_mask(how: i32) {
     }
 }
 
+/// Sets the stop flag, as INT, TERM, or HUP does, for a command that finds by itself that it should
+/// stop, such as an ask-read whose caller is gone.
+pub fn request_stop() {
+    STOP.get_or_init(|| Arc::new(AtomicBool::new(false)))
+        .store(true, Ordering::SeqCst);
+}
+
 /// Whether a signal asked this command to stop.
 pub fn stopping() -> bool {
     STOP.get().is_some_and(|f| f.load(Ordering::SeqCst))

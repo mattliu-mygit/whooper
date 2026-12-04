@@ -680,7 +680,11 @@ repo it reviews, under the clone's lock, as `refs/whooper/ask/pr-<n>`, checks it
 `ask-trees` as above, and prints its commit and that folder, and
 `whooper ask-read git <owner/repo> <log|show|diff|grep|ls-tree|blame|merge-base|rev-parse> ...`,
 which runs git there and refuses options that write a file, run a program, or read outside the
-clone, such as `--output`, `--ext-diff`, `--no-index`, and grep's `-O` and `-f`; and the web. The
+clone, such as `--output`, `--ext-diff`, `--no-index`, and grep's `-O` and `-f`; and the web.
+`ask-read pr`'s fetch and `ask-read git` hold the clone's lock, which reviews and asks wait for, so
+each stops its git after 5 minutes, saying to read fewer old files, since the blob-less clone fetches
+each one it lacks from GitHub one at a time, and as soon as the command that ran it is gone, as when
+an agent's shell gave up waiting for it and the agent ended. The
 prompt ends with the PR's stack, bottom first, which whooper ask reads from GitHub as the ask starts,
 as `whooper request` reads one, and asks the run to say which PR and commit each fact came from.
 [Approvals](#approvals) says what the run may do.
@@ -2078,7 +2082,9 @@ of the packages that did not change (see the Go build cache below), and git rewr
 that differ. The review that takes a folder checks out its commits over what is there, discarding
 changes, and removes every untracked and ignored file; a worktree git cannot reuse, such as one the
 clone no longer knows, is checked out anew. A review that ends cleans its worktrees the same way, so
-a folder no review holds keeps no file a review made, such as installed dependencies. A review killed
+a folder no review holds keeps no file a review made, such as installed dependencies. It cleans them
+under the clone's lock, and when another command holds the lock for 5 minutes, without it, so a
+review that is done always ends. A review killed
 before then, as by a stop's SIGKILL, leaves its worktrees as they were, and the next review to take
 the folder cleans them.
 

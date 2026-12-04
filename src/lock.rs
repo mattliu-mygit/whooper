@@ -197,6 +197,24 @@ pub fn wait_exclusive(folder: &Path) -> fsx::Result<Flock> {
     }
 }
 
+/// wait_exclusive for up to limit: None once limit passes, a signal asks this command to stop, or the
+/// flock fails, for cleanup that must end even while another process keeps the folder.
+pub fn wait_exclusive_for(folder: &Path, limit: Duration) -> Option<Flock> {
+    let deadline = Instant::now() + limit;
+    loop {
+        match flock(folder, libc::LOCK_EX | libc::LOCK_NB) {
+            Ok(held) => return Some(held),
+            Err(e) if e.raw_os_error() == Some(libc::EWOULDBLOCK) => {
+                if crate::proc::stopping() || Instant::now() >= deadline {
+                    return None;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(_) => return None,
+        }
+    }
+}
+
 /// An exclusive flock on folder when no other process holds one, else None, without waiting.
 pub fn try_exclusive(folder: &Path) -> std::io::Result<Option<Flock>> {
     match flock(folder, libc::LOCK_EX | libc::LOCK_NB) {
@@ -257,6 +275,18 @@ mod tests {
         }
         assert!(names("/x/bin/whooper run", "whooper-run"));
         assert!(!names("/x/bin/whooper round", "whooper-run"));
+    }
+
+    #[test]
+    fn a_limited_wait_gives_up_while_another_process_holds_the_folder() {
+        let folder = tempfile::tempdir().unwrap();
+        let held = try_exclusive(folder.path()).unwrap().unwrap();
+        let started = Instant::now();
+        // flock is per open file, so this second open waits as another process's would.
+        assert!(wait_exclusive_for(folder.path(), Duration::from_millis(200)).is_none());
+        assert!(started.elapsed() >= Duration::from_millis(200));
+        drop(held);
+        assert!(wait_exclusive_for(folder.path(), Duration::from_millis(200)).is_some());
     }
 
     #[test]
