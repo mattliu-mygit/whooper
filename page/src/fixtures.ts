@@ -235,6 +235,27 @@ const RETRY_FINDINGS: FindingsResult = {
 };
 
 /**
+ * The retry review's findings and drafts with each kind of draft card: finding 1 included, finding 2
+ * left out by the user, and two candidates the review left out, which start left out by Whooper.
+ */
+export function retryLeftOut(): { findings: FindingsResult; drafts: Drafts } {
+  return {
+    findings: {
+      ...structuredClone(RETRY_FINDINGS),
+      findings: [
+        ...structuredClone(RETRY_FINDINGS.findings),
+        { id: "2", path: "src/retry.rs", line: 2, side: "RIGHT", in_diff: true, title: "Attempts could be a u8", draft: "**nit:** No policy needs more than 255 attempts.", kind: "nit" },
+      ],
+      dropped: [
+        { id: "d1", path: "src/client.rs", line: 2, side: "RIGHT", in_diff: true, title: "Five attempts could be a setting", body: "**question:** Should five attempts be a setting?", reason: "The PR's description says the uploads team chose five." },
+        { id: "d2", path: "src/retry.rs", line: 3, side: "RIGHT", in_diff: true, title: "Derive Debug", body: "`RetryPolicy` could derive `Debug`.", reason: "No caller prints it." },
+      ],
+    },
+    drafts: { event: "APPROVE", message: "", findings: { "1": { included: true }, "2": { included: false } } },
+  };
+}
+
+/**
  * The overview of the retry review: two layers (the policy, then the client, to skim), two places to
  * look, and the calls one failed upload makes before and after.
  */

@@ -1,5 +1,5 @@
 import { createFakeHost } from "../src/fakeHost";
-import { HUNKS_PATCH, longFlow, manyReviews, MEDIA_DESCRIPTION, MEDIA_DESCRIPTION_HTML, mediaDescriptionImages, ownStack, REGIONS_PATCH, RETRY_RUN, retryOverview, retryOverviewWithExtras, stackedReviews, widgetsStack, wrapFlow } from "../src/fixtures";
+import { HUNKS_PATCH, longFlow, manyReviews, MEDIA_DESCRIPTION, MEDIA_DESCRIPTION_HTML, mediaDescriptionImages, ownStack, REGIONS_PATCH, RETRY_RUN, retryLeftOut, retryOverview, retryOverviewWithExtras, stackedReviews, widgetsStack, wrapFlow } from "../src/fixtures";
 
 // Shows the page as Prompting Time will: in an iframe sandboxed to scripts only, so the page has an
 // opaque origin and talks to this window through postMessage alone, here with the fake host. As in
@@ -22,6 +22,8 @@ import { HUNKS_PATCH, longFlow, manyReviews, MEDIA_DESCRIPTION, MEDIA_DESCRIPTIO
 // without a label, so the map shows one chain. Add ?reviews=stack so a box opens the listed review.
 // ?explainer=on gives the retry review a What this PR does with three terms, which the rest of its
 // walkthrough marks; without it, the section offers Explain this PR, which the fake answers.
+// ?drafts=left-out gives the retry review a draft comment of each kind: included, left out by the
+// user, and left out by Whooper.
 // ?theme=dark or ?theme=light sets the theme, as Prompting Time's would.
 const frame = document.createElement("iframe");
 frame.title = "Whooper";
@@ -54,6 +56,7 @@ const host = createFakeHost((message) => frame.contentWindow?.postMessage(messag
       : {}),
     ...(query.get("patch") === "hunks" ? { "20310727T010246Z-101": { diff: HUNKS_PATCH } } : {}),
     ...(query.get("patch") === "regions" ? { "20310727T010246Z-101": { diff: REGIONS_PATCH } } : {}),
+    ...(query.get("drafts") === "left-out" ? { [RETRY_RUN]: retryLeftOut() } : {}),
     ...(query.has("stack") ? { [RETRY_RUN]: { overview: retryOverviewWithExtras(query.get("stack") !== "chain"), stack: widgetsStack() } } : {}),
     ...(query.get("explainer") === "on"
       ? {

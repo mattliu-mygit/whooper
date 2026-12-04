@@ -15,7 +15,7 @@ const LONG_LINES = 12;
  * One draft comment, Whooper's finding, a candidate the review left out, or one added, the user's own
  * ("You") or an Ask answer ("From Ask"), wherever the review draws it: under its line in the walkthrough's code and in the Diff, or in
  * a card for a line the diff doesn't show. Its buttons, in its header beside the meta, are Leave out,
- * which dims it and folds it to one line with Include to bring it back; Edit, whose editor opens under
+ * which folds it to one line with Include to bring it back; Edit, whose editor opens under
  * the meta and saves on ⌘↵ and cancels on Esc; and Discard, for added ones, which deletes it from the drafts (whooper draft remove), so the card goes and the Submit and decision bars say "Discarded.". A
  * candidate the review left out starts left out, says "left out by Whooper" where the user's own
  * leaving out says "left out", and has Discard too. Until the user includes or leaves it out, it doesn't
@@ -33,7 +33,9 @@ const LONG_LINES = 12;
  * comment's line (selection.ts). A draft carried in from the PR's previous review is the user's, and
  * its meta says "from your previous review"; when the review said to check it, or Whooper moved it by
  * line, a quiet line under the meta says so, and one Whooper started left out, as fixed or with its
- * line gone, shows whole with "Left out by Whooper:" and why, as a left-out candidate does. The card
+ * line gone, shows whole with "Left out by Whooper:" and why, as a left-out candidate does. Every
+ * left-out card, by the user or by Whooper, takes a lighter background than an included one beside its
+ * "left out" word (app.css), so the drafts that won't post read apart from those that will. The card
  * opens its editor on EDIT_DRAFT, as the Comment box's "Edit it
  * instead" sends it, and the box focuses a card it added through its data-draft-id and its Edit button's data-draft-edit.
  */

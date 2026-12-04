@@ -95,6 +95,8 @@ describe("a candidate comment the review left out", () => {
     const d2 = within(others).getByRole("region", { name: "Draft comment on retry.rs:3" });
     expect(within(d2).getByText("RetryPolicy", { selector: "code" })).toBeInTheDocument();
     expect(d2).toHaveClass("w-thread-left-out");
+    // Shaded as a comment the user left out is (app.css), since it doesn't post either.
+    expect(d2).toHaveAttribute("data-included", "no");
 
     // In the Diff, a comment of more than 12 lines shows its start, cut, with Show all.
     fireEvent.click(screen.getByRole("button", { name: "Diff" }));

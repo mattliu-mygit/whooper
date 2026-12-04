@@ -258,18 +258,24 @@ ul {
   font-size: var(--s-size-xs);
 }
 
-/* Left out: dimmed and folded to one line, its meta, what it says, and Include. */
-.w-thread-folded {
-  padding-block: 2px;
+/* Left out, by the user or by Whooper, so it doesn't post: a quiet edge and the raised surface in place
+   of the sunken one, so it reads apart from the included cards beside its "left out" word. Its quiet
+   text takes the secondary color, since the muted one is 3.2:1 on the surface in the light theme and
+   this is 8.2:1 (8.7:1 in the dark theme). */
+.w-thread[data-included="no"] {
   border-inline-start-color: var(--s-border);
   background: var(--s-surface);
-  color: var(--s-text-muted);
 }
 
-/* Left out by Whooper and not yet included or left out by the user: whole, so it reads without
-   opening, with the folded card's quiet edge to say it doesn't post. */
-.w-thread-left-out {
-  border-inline-start-color: var(--s-border);
+.w-thread[data-included="no"] :is(.w-thread-meta, .w-hint) {
+  color: var(--s-text-secondary);
+}
+
+/* Left out by the user: dimmed and folded to one line, its meta, what it says, and Include. A comment
+   left out by Whooper stays whole until the user includes or leaves it out, so it reads without opening. */
+.w-thread-folded {
+  padding-block: 2px;
+  color: var(--s-text-secondary);
 }
 
 /* A left-out-by-Whooper comment's title, whole and wrapping. */
