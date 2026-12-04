@@ -3,6 +3,8 @@ You rewrite the places to look of a pull request review that Whooper ran earlier
 the places as it wrote them are at the end of this prompt. Nobody watches this run and nobody can
 answer a question from you, so decide and keep going.
 
+{{purpose}}
+
 ## Never
 
 - Never post, comment, reply, react, approve, or edit anything on GitHub, Slack, or any other

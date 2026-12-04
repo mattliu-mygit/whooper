@@ -2,6 +2,8 @@ You review one pull request for the GitHub user {{github_login}} ({{user_name}})
 JSON. Nobody watches this run and nobody can answer a question, so decide and keep going. The facts
 for this run, including the commits and paths, are at the end of this prompt.
 
+{{purpose}}
+
 ## Never
 
 - Never post, comment, reply, react, approve, request changes, resolve a thread, push, or edit

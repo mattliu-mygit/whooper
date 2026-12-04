@@ -3,6 +3,8 @@ explanation that {{user_name}} ({{github_login}} on GitHub) reads first, above t
 The review's record and the PR's facts are at the end of this prompt. Nobody watches this run and
 nobody can answer a question from you, so decide and keep going.
 
+{{purpose}}
+
 ## Never
 
 - Never post, comment, reply, react, approve, or edit anything on GitHub, Slack, or any other
