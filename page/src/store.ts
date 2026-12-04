@@ -149,6 +149,7 @@ function reviewOf(shown: Shown): Review | null {
     examples: shown.examples,
     places_patch: shown.places_patch ?? null,
     places_rewrite: shown.places_rewrite ?? null,
+    explain: shown.explain ?? null,
     agent: shown.run.agent ?? null,
   };
 }
@@ -1118,6 +1119,27 @@ export function createPageStore(link: HostLink) {
       const id = runId();
       try {
         return printedText(await call("rewrite-places", [id, "--stop"]));
+      } finally {
+        if (openRun() === id) void readReview(id);
+      }
+    },
+    /** Writes the open review's What this PR does with whooper explain, which takes the agent a
+     * minute or more, so like Ask it holds no button while it runs. The review is read again as its
+     * record and overview change; resolves with what it printed, or rejects with why it failed or
+     * that it was stopped. */
+    explain: async () => {
+      const id = runId();
+      try {
+        return printedText(await holdingAsk(() => call("explain", [id])));
+      } finally {
+        if (openRun() === id) void readReview(id);
+      }
+    },
+    /** Stops the open review's whooper explain, which leaves its walkthrough as it was. */
+    stopExplain: async () => {
+      const id = runId();
+      try {
+        return printedText(await call("explain", [id, "--stop"]));
       } finally {
         if (openRun() === id) void readReview(id);
       }

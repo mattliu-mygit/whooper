@@ -20,6 +20,8 @@ import { HUNKS_PATCH, longFlow, manyReviews, MEDIA_DESCRIPTION, MEDIA_DESCRIPTIO
 // ?stack=map gives the retry review its stack of six, with a label and area for each PR, before and
 // now, undo and can-break, and a way to check a gap; ?stack=chain the same with no areas and one PR
 // without a label, so the map shows one chain. Add ?reviews=stack so a box opens the listed review.
+// ?explainer=on gives the retry review a What this PR does with three terms, which the rest of its
+// walkthrough marks; without it, the section offers Explain this PR, which the fake answers.
 // ?theme=dark or ?theme=light sets the theme, as Prompting Time's would.
 const frame = document.createElement("iframe");
 frame.title = "Whooper";
@@ -53,6 +55,26 @@ const host = createFakeHost((message) => frame.contentWindow?.postMessage(messag
     ...(query.get("patch") === "hunks" ? { "20310727T010246Z-101": { diff: HUNKS_PATCH } } : {}),
     ...(query.get("patch") === "regions" ? { "20310727T010246Z-101": { diff: REGIONS_PATCH } } : {}),
     ...(query.has("stack") ? { [RETRY_RUN]: { overview: retryOverviewWithExtras(query.get("stack") !== "chain"), stack: widgetsStack() } } : {}),
+    ...(query.get("explainer") === "on"
+      ? {
+          [RETRY_RUN]: {
+            overview: {
+              ...(query.has("stack") ? retryOverviewWithExtras(query.get("stack") !== "chain") : retryOverview()),
+              explainer: {
+                what: "Lets the upload client retry a failed upload, one file sent to the server, up to five times, waiting longer before each try, where it tried three times at once.",
+                why: "Someone on a train uploads a 2 GB file, the connection drops for two seconds, and the upload fails though the server came back.",
+                how_it_fits: "PR 4 of 6 in the widgets stack: the PRs below change storage, and the one above shows each retry's wait.",
+                glossary: [
+                  { term: "upload", definition: "One file the client sends to the server, in one or more requests." },
+                  { term: "retry policy", definition: "The rule that says how many times to try again and how long to wait before each try." },
+                  { term: "503", definition: "The HTTP status a server sends when it is overloaded or down for a moment." },
+                ],
+              },
+            },
+            ...(query.has("stack") ? { stack: widgetsStack() } : {}),
+          },
+        }
+      : {}),
   },
   status: ({ many: manyReviews, stacks: stackedReviews, stack: ownStack } as Record<string, (() => ReturnType<typeof manyReviews>) | undefined>)[query.get("reviews") ?? ""]?.(),
   refuse: (action, args) =>

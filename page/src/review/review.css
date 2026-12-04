@@ -529,15 +529,17 @@
   font-weight: var(--s-weight-normal);
 }
 
-/* Rewrite in plain words, above the places of a review from before each place said what could go
-   wrong and what to check: a quiet line, with the agent's last steps while it runs. */
-.places-rewrite {
+/* An agent job on a finished review: Rewrite in plain words, above the places of a review from
+   before each place said what could go wrong and what to check, and Explain this PR, in What this PR
+   does of a review without it. A quiet line, with the agent's last steps while it runs. */
+.places-rewrite,
+.explain-run {
   margin-block-end: var(--s-space-12);
   color: var(--s-text-secondary);
   font-size: var(--s-size-sm);
 }
 
-.places-rewrite-line {
+.agent-job-line {
   display: flex;
   flex-wrap: wrap;
   gap: var(--s-space-8);
@@ -545,7 +547,7 @@
   margin: var(--s-space-4) 0 0;
 }
 
-.places-rewrite-steps {
+.agent-job-steps {
   margin: var(--s-space-4) 0 0;
   padding-inline-start: var(--s-space-16);
   color: var(--s-text-muted);
@@ -2387,6 +2389,60 @@ body.ask-resizing {
   margin: 0;
   min-inline-size: 0;
   overflow-wrap: anywhere;
+}
+
+/* What this PR does: what changes, why, where it fits, and its terms as a compact list. */
+.walk-glossary {
+  display: grid;
+  grid-template-columns: fit-content(12rem) minmax(0, 1fr);
+  gap: var(--s-space-4) var(--s-space-12);
+  margin: var(--s-space-8) 0 0;
+  font-size: var(--s-size-sm);
+}
+
+/* One term and its definition: a row of the list's two columns, so every term lines up. */
+.walk-glossary > div {
+  display: contents;
+}
+
+.walk-glossary dt {
+  font-weight: var(--s-weight-medium);
+  overflow-wrap: anywhere;
+}
+
+.walk-glossary dd {
+  margin: 0;
+  min-inline-size: 0;
+  color: var(--s-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+/* A glossary term where a paragraph first uses it: a dotted line under it, and its definition after
+   it once clicked or tapped. */
+.walk-term {
+  text-decoration: underline dotted var(--s-text-muted);
+  text-underline-offset: 0.2em;
+  cursor: help;
+}
+
+.walk-term:hover,
+.walk-term[aria-expanded="true"] {
+  text-decoration-color: var(--s-text);
+}
+
+.walk-term:focus-visible {
+  outline: var(--s-focus-ring-width) solid var(--s-focus-ring-color);
+  outline-offset: 1px;
+  border-radius: var(--s-radius-sm);
+}
+
+.walk-term-definition {
+  margin-inline-start: var(--s-space-4);
+  padding: 0 var(--s-space-4);
+  border-radius: var(--s-radius-sm);
+  background: var(--s-surface-elevated);
+  color: var(--s-text-secondary);
+  font-size: var(--s-size-sm);
 }
 
 /* The code that makes the change, quiet under Before this PR ... Now ... */

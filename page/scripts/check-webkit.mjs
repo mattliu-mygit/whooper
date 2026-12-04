@@ -198,7 +198,7 @@ async function main() {
     // Every section folds behind its title: What Whooper checked and didn't and Whooper's summary start
     // folded, taking no room, the rest open; Enter and Space on each title open and fold it.
     const parts = await walk.frame.locator("[data-part] > h3 > button").evaluateAll((buttons) => buttons.map((button) => button.closest("[data-part]").getAttribute("data-part")));
-    if (parts.join(" ") !== "description summary places calls checked co-change layers") throw new Error(`The walkthrough's sections are ${parts.join(", ")}.`);
+    if (parts.join(" ") !== "explainer description summary places calls checked co-change layers") throw new Error(`The walkthrough's sections are ${parts.join(", ")}.`);
     for (const part of parts) {
       const fold = walk.frame.locator(`[data-part="${part}"] > h3 > button`);
       const bodyHeight = () => fold.evaluate((button) => document.getElementById(button.getAttribute("aria-controls")).getBoundingClientRect().height);

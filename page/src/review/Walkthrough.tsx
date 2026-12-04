@@ -9,13 +9,14 @@ import { createCodeRegions } from "../CodeRegions";
 import { createMoreLines, MoreLinesBar } from "../MoreLines";
 import { excerptWindows } from "../lineWindows";
 import { createFeedback, FeedbackLine } from "../feedback";
-import { Inline, plural, TITLE } from "../text";
+import { GlossaryProvider, Inline, plural, TITLE } from "../text";
 import { createNarrowFold } from "../narrowFold";
 import type { DiffLines } from "../Review";
 import { createSameMemo } from "../same";
 import { ConnectionsSummary } from "./Connections";
 import { DecideBar } from "./DecideBar";
 import { ExamplesLine } from "./Examples";
+import { ExplainerBody, ExplainRun, NO_EXPLAINER } from "./Explainer";
 import { FlowDiagram } from "./FlowDiagram";
 import type { ReviewMemory } from "./memory";
 import { OverviewProblems } from "./OverviewProblems";
@@ -31,6 +32,8 @@ import { draftText, excerptLines, placeTexts, plain, UNDO_WORDS } from "./findTe
 
 /** The title of the section with the undo and can-break lines, which the navigator names too. */
 const RISK_TITLE = "Undo · Can break";
+/** The title of the section that explains the PR in plain words, which opens the walkthrough. */
+const EXPLAINER_TITLE = "What this PR does";
 
 /** The walkthrough's width, in rem, below which its navigator folds to its rail: the navigator's 16rem
  * beside a 36rem column, about the 70 characters of prose the column holds. */
@@ -344,8 +347,22 @@ function NoteCard(props: { store: PageStore; note: Note; gapsOf(id: string): Pla
 }
 
 /**
- * A review's walkthrough, Whooper's overview of the change read top to bottom: the PR's description
- * as its author wrote it; Whooper's summary of what the PR does, before and after; the places to
+ * A review's walkthrough, with the glossary of its What this PR does, whose terms its paragraphs mark
+ * where each is first used, with the definition a click shows (Inline).
+ */
+export function Walkthrough(props: Props) {
+  const glossary = () => props.store.state.review?.overview?.explainer?.glossary ?? [];
+  return (
+    <GlossaryProvider value={glossary}>
+      <WalkthroughView {...props} />
+    </GlossaryProvider>
+  );
+}
+
+/**
+ * A review's walkthrough, Whooper's overview of the change read top to bottom: What this PR does, in
+ * plain words with its terms; the PR's description as its author wrote it; Whooper's summary of what
+ * the PR does, before and after; the places to
  * look, a list beside the selected place, the first until j, k, or a click selects another, with
  * its reason, evidence, its lines, and its draft comments or Comment here, then the draft comments at no place; the calls before and after; what Whooper
  * checked and didn't; then the change layer by layer, each with its line excerpts and a read check
@@ -359,7 +376,7 @@ function NoteCard(props: { store: PageStore; note: Note; gapsOf(id: string): Pla
  * review while the page stays loaded; j and k open Places to look, and opening a layer opens the
  * layers. The decision waits in the corner until you click it or reach the end.
  */
-export function Walkthrough(props: Props) {
+function WalkthroughView(props: Props) {
   const review = () => props.store.state.review as Review & { overview: Overview };
   const runId = untrack(() => review().run_id);
   const memory = props.memory;
@@ -670,6 +687,7 @@ export function Walkthrough(props: Props) {
   // The same entries while they read the same, so a new read of the review keeps the navigator's buttons, and the focus on one.
   const parts = createSameMemo(() => [
     { id: "verdict", name: "Verdict" },
+    { id: "explainer", name: EXPLAINER_TITLE },
     ...(props.store.state.shown?.follow_up ? [{ id: "your-comments", name: "Your comments" }] : []),
     { id: "description", name: "Description" },
     ...(showRisk() ? [{ id: "risk", name: RISK_TITLE }] : []),
@@ -862,6 +880,20 @@ export function Walkthrough(props: Props) {
               <OverviewProblems problems={review().overview_problems} />
               <OverviewProblems problems={review().dropped_problems} />
             </div>
+            <FoldSection
+              part="explainer"
+              runId={runId}
+              title={EXPLAINER_TITLE}
+              foldedNote={overview().explainer ? plain(overview().explainer!.what) : undefined}
+              open={sectionOpen("explainer")}
+              onToggle={(open) => setSectionOpen("explainer", open)}
+              class="walk-prose"
+            >
+              <Show when={overview().explainer} fallback={<p class="walk-muted">{NO_EXPLAINER}</p>}>
+                {(explainer) => <ExplainerBody explainer={explainer()} />}
+              </Show>
+              <ExplainRun store={props.store} missing={!overview().explainer} />
+            </FoldSection>
             <Show when={props.store.state.shown?.follow_up}>
               <FoldSection
                 part="your-comments"

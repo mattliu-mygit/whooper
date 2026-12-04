@@ -2701,7 +2701,9 @@ pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
         "examples": after("examples.json"),
         "places_patch": if ended { text("places.patch") } else { None },
         // The rewrite of the places in plain words (whooper rewrite-places), while it runs and after.
-        "places_rewrite": crate::rewrite::read_rewrite(&run),
+        "places_rewrite": crate::rewrite::read_record(crate::rewrite::Job::Places, &run),
+        // The writing of What this PR does (whooper explain), while it runs and after.
+        "explain": crate::rewrite::read_record(crate::rewrite::Job::Explain, &run),
         "description": description,
         "description_html": description_html,
         "description_images": description_images,

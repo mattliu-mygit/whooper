@@ -115,19 +115,25 @@ their hunk, and drops the whole overview when it is not JSON or its top level do
 schema. Before you return, run `{{check_overview}} <run directory>`, which runs the same check and
 prints each problem it finds; fix each in `overview.json` and run it again until it prints none.
 
-- `summary`: two or three short sentences that orient a reader who doesn't know the PR, with no
-  implementation detail. Say what the PR is for, as an outcome a user or the product sees. Say where
-  it sits: the system, and for a PR in a stack what the PRs below and above it do, from the facts'
-  stack list or the PR's body. Say who sees the change when that isn't obvious. Such as "Lets users
-  comment on a run's results page. This PR adds only the storage: the PR below adds the table, and
-  the API PR above calls it. Users see nothing until that API lands."
+- `explainer`: What this PR does, the walkthrough's first section, open above the PR's description.
+  It says what the PR does, why anyone needs it, and what its words mean, for a reader new to the
+  codebase. Read the repository's docs for the PR's terms, such as `AGENTS.md`, the README, and docs
+  or specs folders in the head worktree, before you write it.
+
+{{explainer_rules}}
+
+- `summary`: Whooper's summary, folded below the explainer, for a reader who has read it. In one or
+  two short sentences, say how the change is built: which parts of the code it touches and how they
+  connect, such as "The new table gets a storage function and an HTTP handler; the handler checks the
+  caller's project before it reads." Don't repeat what the explainer says the PR does, why, or where
+  it sits.
 - `before` and `now`: what users or callers saw before this PR and what they see now, each one or
-  two short plain sentences with one concrete example, starting "Before this PR" and "Now": "Before
-  this PR, exporting a project with 40,000 runs stopped at the first 100." and "Now the export pages
-  through all 40,000, 500 at a time." Write both or neither. The summary section opens with them, so
-  the `summary` then says where the PR sits and who sees it without repeating them. `code_line`: one
-  sentence naming the code that makes the change, which shows under them as "In the code":
-  "`Page` in `api/runs.go` takes a cursor and returns the next one."
+  two short plain sentences with one concrete example using real values, starting "Before this PR"
+  and "Now": "Before this PR, exporting a project with 40,000 runs stopped at the first 100." and
+  "Now the export pages through all 40,000, 500 at a time." Write both or neither. Whooper's summary
+  opens with them. Give the example the explainer doesn't, without repeating its sentences.
+  `code_line`: one sentence naming the code that makes the change, which shows under them as "In the
+  code": "`Page` in `api/runs.go` takes a cursor and returns the next one."
 - `undo`: how hard the PR is to undo once merged. `level` is `easy` when a revert brings the old
   behavior back and leaves nothing behind, `moderate` when a revert needs another step, such as
   changing a config or redeploying a caller, and `hard` when the PR writes data, a database schema, a

@@ -4,7 +4,7 @@
   "required": ["summary", "verdict_reason", "before_after", "places", "layers", "flow", "checked", "not_checked"],
   "additionalProperties": false,
   "properties": {
-    "summary": { "type": "string", "description": "Two or three short sentences: what the PR is for as a user or product outcome, where it sits in its system and stack, and who sees the change." },
+    "summary": { "type": "string", "description": "One or two short sentences on how the change is built, for a reader who read the explainer, without repeating it. Older runs wrote what the PR is for, where it sits, and who sees the change here." },
     "verdict_reason": { "type": "string", "description": "Why the approval verdict is what it is." },
     "before_after": {
       "type": "array",
@@ -154,6 +154,31 @@
           "pr": { "type": "integer", "minimum": 1 },
           "label": { "type": "string", "minLength": 1, "maxLength": 80, "description": "3 to 5 plain words on what the PR does." },
           "area": { "type": "string", "minLength": 1, "maxLength": 60, "description": "The part of the system it changes, one of 2 or 3 areas the whole stack uses." }
+        }
+      }
+    },
+    "explainer": {
+      "type": "object",
+      "description": "What this PR does, in plain words for a reader new to the codebase, for the walkthrough's first section. Whooper leaves out each part that breaks a rule and keeps the rest, and all of it without what.",
+      "required": ["what"],
+      "additionalProperties": false,
+      "properties": {
+        "what": { "type": "string", "minLength": 1, "maxLength": 800, "description": "Two or three plain sentences: what changes for a user or caller once the PR merges, each term explained where it first appears." },
+        "why": { "type": "string", "minLength": 1, "maxLength": 800, "description": "The problem or customer use case, in one or two sentences with one concrete scenario." },
+        "how_it_fits": { "type": "string", "minLength": 1, "maxLength": 400, "description": "One sentence on where the PR sits: the system, and its place in its stack." },
+        "glossary": {
+          "type": "array",
+          "maxItems": 8,
+          "description": "The terms the PR and the walkthrough use that a newcomer would ask about, each defined for this PR.",
+          "items": {
+            "type": "object",
+            "required": ["term", "definition"],
+            "additionalProperties": false,
+            "properties": {
+              "term": { "type": "string", "minLength": 1, "maxLength": 60, "description": "The term as the PR and the walkthrough write it, such as saved view." },
+              "definition": { "type": "string", "minLength": 1, "maxLength": 300, "description": "One plain sentence on what it is, as it bears on this PR." }
+            }
+          }
         }
       }
     },

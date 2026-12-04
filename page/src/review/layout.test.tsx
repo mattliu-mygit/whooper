@@ -308,6 +308,7 @@ describe("the walkthrough's sections", () => {
     await walkthrough();
     const sections = [...document.querySelectorAll(".walk-column > .walk-section")];
     expect(sections.map((section) => section.querySelector("h3")!.textContent)).toEqual([
+      expect.stringMatching(/^What this PR does/),
       expect.stringMatching(/^Description/),
       expect.stringMatching(/^Whooper's summary/),
       expect.stringMatching(/^Places to look/),

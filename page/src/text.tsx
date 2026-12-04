@@ -1,4 +1,4 @@
-import { createSignal, For, Show } from "solid-js";
+import { createContext, createMemo, createSignal, For, Show, useContext } from "solid-js";
 import manifest from "../../prompting-time-plugin.json";
 import type { Finding, Verdict } from "./protocol";
 
@@ -131,10 +131,101 @@ export function Series(props: { items: ReadonlyArray<{ text: string; code: boole
   return <For each={parts()}>{(part) => (part.code ? <code class="walk-code">{part.text}</code> : part.text)}</For>;
 }
 
-/** Text with `code` spans, as a review writes identifiers in its overview. */
+/** A term of the review's glossary, which What this PR does defines. */
+export interface GlossaryTerm {
+  term: string;
+  definition: string;
+}
+
+/** The glossary whose terms Inline marks in the text it shows; none outside a walkthrough. */
+const Glossary = createContext<() => readonly GlossaryTerm[]>(() => []);
+export const GlossaryProvider = Glossary;
+
+const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** A matcher of each term as a whole word, with a plural s or es after it, longest first, so "saved
+ * view" wins over "view"; null for no terms. It ignores case, which textParts checks. */
+export function termMatcher(terms: readonly GlossaryTerm[]): RegExp | null {
+  const words = terms.map((t) => t.term.trim()).filter(Boolean).sort((a, b) => b.length - a.length);
+  if (words.length === 0) return null;
+  return new RegExp(`(?<![\\p{L}\\p{N}_])(?:${words.map(escaped).join("|")})(?:e?s)?(?![\\p{L}\\p{N}_])`, "giu");
+}
+
+export type TextPart = { text: string; code?: boolean; term?: GlossaryTerm };
+
+/**
+ * text split into its `code` spans and the rest, with the first use of each glossary term in the rest
+ * marked: in "Saved views keep `filters`. A saved view...", with saved view a term, only "Saved views"
+ * is marked, so a paragraph that uses a term five times shows one mark. A term in lower case matches
+ * in any case; one with a capital, such as Case, only as written.
+ */
+export function textParts(text: string, terms: readonly GlossaryTerm[]): TextPart[] {
+  const matcher = termMatcher(terms);
+  const marked = new Set<GlossaryTerm>();
+  // A term with a capital, such as Case, matches only as written, so "in this case" is no use of it.
+  const find = (word: string) =>
+    terms.find((t) => {
+      const base = t.term.trim();
+      const exact = base !== base.toLowerCase();
+      const [w, b] = exact ? [word, base] : [word.toLowerCase(), base.toLowerCase()];
+      return w === b || w === `${b}s` || w === `${b}es`;
+    });
+  return text.split("`").flatMap((piece, index): TextPart[] => {
+    if (index % 2 === 1) return [{ text: piece, code: true }];
+    if (!matcher) return [{ text: piece }];
+    const parts: TextPart[] = [];
+    let at = 0;
+    for (const match of piece.matchAll(matcher)) {
+      const term = find(match[0]);
+      if (!term || marked.has(term)) continue;
+      marked.add(term);
+      parts.push({ text: piece.slice(at, match.index) }, { text: match[0], term });
+      at = match.index + match[0].length;
+    }
+    parts.push({ text: piece.slice(at) });
+    return parts.filter((part) => part.text !== "" || part.term);
+  });
+}
+
+/** A glossary term in running text, with a dotted line under it: a click, a tap, Enter, or Space
+ * shows its definition after it, and again hides it. It stays text, not a button, so selecting a
+ * sentence to ask about it keeps the word. */
+function Term(props: { text: string; term: GlossaryTerm }) {
+  const [open, setOpen] = createSignal(false);
+  return (
+    <>
+      <span
+        class="walk-term"
+        role="button"
+        tabindex="0"
+        aria-expanded={open() ? "true" : "false"}
+        title={open() ? undefined : props.term.definition}
+        onClick={() => setOpen(!open())}
+        onKeyDown={(event) => {
+          if (event.key !== "Enter" && event.key !== " ") return;
+          event.preventDefault();
+          setOpen(!open());
+        }}
+      >
+        {props.text}
+      </span>
+      <Show when={open()}>
+        <span class="walk-term-definition" role="note"><span class="pt-visually-hidden">{props.term.term}: </span>{props.term.definition}</span>
+      </Show>
+    </>
+  );
+}
+
+/** Text with `code` spans, as a review writes identifiers in its overview, and in a walkthrough the
+ * first use of each glossary term marked, which shows its definition when clicked. */
 export function Inline(props: { text: string }) {
-  const parts = () => props.text.split("`").map((text, index) => ({ text, code: index % 2 === 1 }));
-  return <For each={parts()}>{(part) => (part.code ? <code class="walk-code">{part.text}</code> : part.text)}</For>;
+  const terms = useContext(Glossary);
+  const parts = createMemo(() => textParts(props.text, terms()));
+  return (
+    <For each={parts()}>
+      {(part) => (part.code ? <code class="walk-code">{part.text}</code> : part.term ? <Term text={part.text} term={part.term} /> : part.text)}
+    </For>
+  );
 }
 
 /** Words a period ends that do not end a sentence, as "such as" is often written. */

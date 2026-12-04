@@ -18,6 +18,7 @@ import {
   type HostUpdate,
   type Overview,
   type PlacesRewrite,
+  type ExplainRecord,
   type PageMessage,
   type PrDetails,
   type QueuedRequest,
@@ -292,6 +293,8 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
   // whooper rewrite-places's records by run, and the overviews it rewrote.
   const rewrites = new Map<string, PlacesRewrite>();
   const rewritten = new Map<string, Overview>();
+  // whooper explain's records by run.
+  const explains = new Map<string, ExplainRecord>();
   // What ends the wait of each ask being answered, by "<run-id> <id>", for --stop.
   const stops = new Map<string, () => void>();
   function asksOf(runId: string): Ask[] {
@@ -603,6 +606,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       ...(asks.has(runId) ? { asks: structuredClone(asks.get(runId)!) } : {}),
       ...(rewritten.has(runId) ? { overview: structuredClone(rewritten.get(runId)!) } : {}),
       ...(rewrites.has(runId) ? { places_rewrite: structuredClone(rewrites.get(runId)!) } : {}),
+      ...(explains.has(runId) ? { explain: structuredClone(explains.get(runId)!) } : {}),
       ...(readDetails.has(runId) ? { pr_details: structuredClone(readDetails.get(runId)!) } : {}),
       ...structuredClone(headFound.get(runId)),
     };
@@ -993,10 +997,44 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     return { format: 1, results };
   }
 
+  /** whooper explain <run-id>: says explaining, waits for options.wait, then gives the review's
+   * overview an explainer with two terms, unless --stop stopped it meanwhile; prints its line. */
+  async function explain(args: string[]): Promise<string> {
+    const refusal = options.refuse?.("explain", args);
+    if (refusal) throw new CallError(refusal);
+    const runId = args[0];
+    if (args.includes("--stop")) {
+      const now = explains.get(runId);
+      if (now?.status !== "explaining") throw new CallError(`whooper-explain: the explanation is not running; it is ${now?.status ?? "unknown"}`);
+      explains.set(runId, { status: "stopped", agent: "claude", started_at: now.started_at, ended_at: "2031-07-27T15:41:00Z" });
+      changed([`runs/${runId}/explain.json`]);
+      return "stopped the explanation; the walkthrough is as it was";
+    }
+    explains.set(runId, { status: "explaining", agent: "claude", started_at: "2031-07-27T15:40:00Z", steps: [] });
+    changed([`runs/${runId}/explain.json`]);
+    await options.wait?.("explain", args);
+    if (explains.get(runId)?.status === "stopped") throw new CallError("whooper-explain: stopped; its walkthrough is as it was");
+    const overview = show(runId).overview!;
+    overview.explainer = {
+      what: "Lets a caller retry an upload, a send of one file, up to five times.",
+      why: "A user on a slow network loses a 2 GB upload to one dropped connection.",
+      glossary: [
+        { term: "upload", definition: "One file the client sends to the server." },
+        { term: "backoff", definition: "The wait between two tries, which grows each time." },
+      ],
+    };
+    rewritten.set(runId, overview);
+    const line = "Wrote What this PR does, with 2 terms.";
+    explains.set(runId, { status: "explained", agent: "claude", problems: [], line });
+    changed([`runs/${runId}/overview.json`, `runs/${runId}/explain.json`]);
+    return line;
+  }
+
   async function run(action: string, args: string[]): Promise<unknown> {
     if (!DECLARED.has(action)) throw new Error(`Whooper declares no ${action} action.`);
     if (action === "ask") return ask(args);
     if (action === "rewrite-places") return rewritePlaces(args);
+    if (action === "explain") return explain(args);
     if (action === "round") {
       // As a round that runs, which the lists read while it does: queued requests say "runs now".
       roundsRunning += 1;
@@ -1165,6 +1203,13 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       const now = rewrites.get(runId);
       if (now) rewrites.set(runId, { ...now, steps });
       changed([`runs/${runId}/places-rewrite.steps.txt`]);
+    },
+    /** Writes what whooper explain on run `runId` did so far, as it rewrites explain.steps.txt while
+     * Claude calls tools, and says that file changed. */
+    stepExplain(runId: string, steps: string[]) {
+      const now = explains.get(runId);
+      if (now) explains.set(runId, { ...now, steps });
+      changed([`runs/${runId}/explain.steps.txt`]);
     },
     /** The calls of action the page made, each with its arguments. */
     calls: (action: string) => received.flatMap((m) => (m.type === "call" && m.action === action ? [m.args] : [])),
