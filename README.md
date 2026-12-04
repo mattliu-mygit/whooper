@@ -851,6 +851,41 @@ out as `problems`; whooper show prints it as `explain`. `--item` and `--stop` wo
 "Explain this PR", then "Explaining this PR in plain words…" with the agent's last three steps and
 Stop, and the new section in place once it ends.
 
+## Explain a changed function
+
+Each changed function, class, and test in the Diff and in the walkthrough's code has a quiet row under
+its declaration, "? Explain parseLimit"; in a file the PR changes, so do the types and constants it
+changes, and a hunk with a change outside all of them, or a file in a language the outline can't read,
+has one row for the hunk, "Explain lines 40–58". The page finds them with the outline's regions
+(`page/src/regions.ts`). A click on the row, or E with code selected (the selection bar shows
+"Explain (E)"), opens it in place into a card, and Esc or × closes it. The first click runs
+`bin/whooper explain-code <run-id> --file <path> --name <name> --lines <first>-<last>`; the card shows
+"Explaining parseLimit… 14 s" with the agent's last steps (Claude, Codex) and Stop, then What it does,
+What this PR changed, Callers and effects, and two or three questions. A caller the diff shows opens
+the Diff at its line; any other opens the file at the review's head on GitHub. A question opens the Ask
+panel and asks it about the function's lines (`--quote`, `--from <path>:<line>`). The card ends with
+"Explained at 41c494e", and says so when the PR has new commits since.
+
+whooper explain-code checks out the review's head read-only (`src/ask_trees.rs`), so the agent reads
+the code with its file tools and runs no command, then runs the AI for rewriting places on its
+`ask_model` with an ask's read-only tools on `prompts/explain-code.md`: the code's file, name, and
+lines, the checkout's folder, the callers `connections.json` found, the review's `github.json`,
+`overview.json`, and `diff.patch`, and the file's part of the diff. When Whooper has no clone, the
+prompt names `whooper ask-read git <repo> show <head>:<path>` instead. The answer is JSON with `does`,
+`changed`, `callers` (path, line, name, effect), and `questions`. Whooper keeps `does` and `changed` of
+at most 900 characters, up to 6 callers whose file and line are in the head, and up to 3 questions of
+at most 200 characters, and prints what it left out; without a `does` it saves nothing. On an example-org/widgets
+review on 2026-12-04, three explanations took 62, 62, and 181 seconds, the last making the head's
+checkout.
+
+Each explanation is saved as `code-explain/<key>.json` in the run's folder, `<key>` a hash of the file,
+the name, and the head: `explaining` with its `pid`, then `explained` with `explanation` and any
+`problems`, `failed` with `error`, or `stopped`. A second run on saved code prints the saved one at
+once. `--stop` with `--file` and `--name` stops one as `whooper ask --stop` stops an ask. whooper show
+lists them, oldest first, as `code_explains`, `interrupted` once the process an `explaining` record
+names is gone, and with `steps` while a Claude or Codex agent works. The prompt, transcript, and error
+output sit beside each record as `code-explain/<key>.*`.
+
 ## Rewrite a review's places in plain words
 
 Reviews from before 2026-12-01's plain-words change wrote each place to look as a title and a

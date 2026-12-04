@@ -496,8 +496,33 @@ fn ask_agent(
     run: &Path,
     prompt_text: &str,
 ) -> Result<String> {
-    let prefix = run.join(job.prefix());
-    let prompt = run.join(format!("{}.prompt.md", job.prefix()));
+    read_agent(
+        whooper,
+        agent,
+        run,
+        &run.join(job.prefix()),
+        false,
+        job.tag(),
+        prompt_text,
+    )
+}
+
+/// Runs agent on prompt_text with an ask's read-only tools, on its ask model with ask_model, and
+/// returns its answer. Its files go beside prefix: <prefix>.prompt.md, the transcript, the error
+/// output, and while a Claude or Codex agent works, <prefix>.steps.txt, one line per tool it called.
+/// tag starts its errors, such as whooper-explain.
+pub(crate) fn read_agent(
+    whooper: &Whooper,
+    agent: &str,
+    run: &Path,
+    prefix: &Path,
+    ask_model: bool,
+    tag: &str,
+    prompt_text: &str,
+) -> Result<String> {
+    let die = |message: String| Exit::new(1, format!("{tag}: {message}"));
+    let with = |suffix: &str| PathBuf::from(format!("{}{suffix}", prefix.display()));
+    let prompt = with(".prompt.md");
     fsx::write_file(&prompt, prompt_text, false)?;
     let work = tempfile::tempdir()?;
     let answer = work.path().join("answer.md");
@@ -506,9 +531,9 @@ fn ask_agent(
     let streaming = crate::agent::streams(agent, false).then(|| {
         crate::ask::Streaming::start(
             agent,
-            PathBuf::from(format!("{}.transcript.jsonl", prefix.display())),
+            with(".transcript.jsonl"),
             work.path().join("partial.md"),
-            run.join(format!("{}.steps.txt", job.prefix())),
+            with(".steps.txt"),
             vec![run.to_path_buf()],
             Vec::new(),
         )
@@ -525,8 +550,9 @@ fn ask_agent(
         &crate::agent::Job::Read {
             prompt: &prompt,
             answer: &answer,
-            prefix: &prefix,
+            prefix,
             run,
+            ask_model,
         },
         Duration::from_secs_f64(minutes * 60.0),
         None,
@@ -538,7 +564,7 @@ fn ask_agent(
     let code = match ended? {
         Ended::Stopped => return Err(proc::stopped()),
         Ended::TimedOut => {
-            return Err(job.die(format!(
+            return Err(die(format!(
                 "the agent passed its {}-minute limit, [ask] timeout_minutes; see {}.*",
                 fsx::number(minutes),
                 prefix.display()
@@ -548,7 +574,7 @@ fn ask_agent(
     };
     let text = fsx::read_text(&answer).unwrap_or_default();
     if code != 0 || text.trim().is_empty() {
-        return Err(job.die(format!(
+        return Err(die(format!(
             "the agent exited {code} without an answer; see {}.*",
             prefix.display()
         )));
@@ -559,11 +585,17 @@ fn ask_agent(
 /// The JSON object in the agent's answer, around which it may have put a Markdown fence or a line of
 /// text.
 fn answer_object(job: Job, text: &str) -> Result<Value> {
+    json_in(text).map_err(|e| job.die(e))
+}
+
+/// The JSON object in an agent's answer, around which it may have put a Markdown fence or a line of
+/// text, or why there is none.
+pub(crate) fn json_in(text: &str) -> std::result::Result<Value, String> {
     let (Some(start), Some(end)) = (text.find('{'), text.rfind('}')) else {
-        return Err(job.die("the agent's answer holds no JSON object"));
+        return Err("the agent's answer holds no JSON object".into());
     };
     serde_json::from_str(&text[start..=end.max(start)])
-        .map_err(|e| job.die(format!("the agent's answer is not JSON: {e}")))
+        .map_err(|e| format!("the agent's answer is not JSON: {e}"))
 }
 
 /// Saves part, the agent's places or explainer, as key of the run's overview.json, read again under

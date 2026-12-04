@@ -16,6 +16,9 @@ export interface Region {
   /** Lines of the new file, first and last. */
   start: number;
   end: number;
+  /** The line of the new file that declares it, below any comment above it; its first line the diff
+   * draws when the declaration sits above the hunk. */
+  line: number;
   /** How many lines the change adds in it, and removes from it, removed lines just above its first line included. */
   added: number;
   removed: number;
@@ -224,7 +227,7 @@ function regionsOf(hunks: Scoped[][], contexts: (Decl | null)[], go: boolean): R
     added: all.filter((row) => row.type === "addition" && row.line! >= start && row.line! <= end).length,
     removed: all.filter((row) => row.type === "deletion" && above.get(row)! >= start && above.get(row)! <= end).length,
   });
-  const push = (decl: Decl, start: number, end: number) => {
+  const push = (decl: Decl, start: number, end: number, line = start) => {
     const last = regions.at(-1);
     if (last && last.kind === decl.kind && MERGES.includes(decl.kind) && start - last.end <= 2) {
       last.end = end;
@@ -232,7 +235,7 @@ function regionsOf(hunks: Scoped[][], contexts: (Decl | null)[], go: boolean): R
       Object.assign(last, counts(last.start, end));
       return;
     }
-    regions.push({ kind: decl.kind, label: decl.label, names: decl.name ? [decl.name] : [], start, end, ...counts(start, end) });
+    regions.push({ kind: decl.kind, label: decl.label, names: decl.name ? [decl.name] : [], start, end, line, ...counts(start, end) });
   };
   for (const [h, hunk] of hunks.entries()) {
     const lines = hunk.filter((row) => row.line !== null);
@@ -271,7 +274,7 @@ function regionsOf(hunks: Scoped[][], contexts: (Decl | null)[], go: boolean): R
         end += 1;
         depth += depthChange(lines[end]);
       }
-      push(decl, lines[comment ?? i].line!, lines[end].line!);
+      push(decl, lines[comment ?? i].line!, lines[end].line!, row.line!);
       comment = null;
       i = end + 1;
     }
@@ -312,4 +315,20 @@ function helpersOf(hunks: Scoped[][], regions: Region[], go: boolean): Helper[] 
 /** The text of each new line the patch file has, by line number. */
 export function lineTexts(file: FileDiffMetadata): Map<number, string> {
   return new Map(hunksOf(file).flat().flatMap((row) => (row.line === null ? [] : [[row.line, row.text] as const])));
+}
+
+/** Each hunk of a patch file: its first and last line in the new file, and the lines its change
+ * touches, in order, each with its text: an added line at its number, and a removed line at the new
+ * line below it (or the hunk's last line when none is). A hunk with no new line is left out. */
+export function changeSpans(file: FileDiffMetadata): { start: number; end: number; changed: { line: number; text: string }[] }[] {
+  return hunksOf(file).flatMap((rows) => {
+    const news = rows.filter((row) => row.line !== null).map((row) => row.line!);
+    if (news.length === 0) return [];
+    const changed = rows.flatMap((row, index) => {
+      if (row.type === "addition") return [{ line: row.line!, text: row.text }];
+      if (row.type === "deletion") return [{ line: rows.slice(index).find((next) => next.line !== null)?.line ?? news[news.length - 1], text: row.text }];
+      return [];
+    });
+    return changed.length === 0 ? [] : [{ start: news[0], end: news[news.length - 1], changed }];
+  });
 }

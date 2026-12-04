@@ -25,7 +25,19 @@ import { HUNKS_PATCH, longFlow, manyReviews, MEDIA_DESCRIPTION, MEDIA_DESCRIPTIO
 // and offers Explain this PR, which the fake answers.
 // ?drafts=left-out gives the retry review a draft comment of each kind: included, left out by the
 // user, and left out by Whooper.
-// ?theme=dark or ?theme=light sets the theme, as Prompting Time's would.
+// ?theme=dark or ?theme=light sets the theme, as Prompting Time's would. Explain this code answers
+// with PARSE_LIMIT_EXPLANATION for parseLimit; add ?slow=explain-code to see it explaining.
+// What Explain this code says of a function: of parseLimit in ?patch=regions's handler.go, an
+// explanation as whooper explain-code writes one, with a caller the diff shows and one it doesn't.
+const PARSE_LIMIT_EXPLANATION = {
+  does: "Reads `?limit=` from a list request and returns how many evaluations one page shows. With no `?limit=` it returns `defaultLimit`, 50.",
+  changed: "Refuses a limit under 1 or over 200, `maxLimit`, with an error the caller sends back as 400, where it passed any number on. The PR says a client asking for 10,000 rows timed out the database.",
+  callers: [
+    { path: "internal/evaluations/handler.go", line: 54, name: "Handler.List", effect: "Answers 400 with \"limit must be 1 to 200\" for `?limit=500`, where it ran the query." },
+    { path: "internal/evaluations/export.go", line: 31, name: "Handler.Export", effect: "Now fails an export asked for more than 200 rows, which the export page never sends." },
+  ],
+  questions: ["What does `?limit=0` return now, 400 or the default?", "Does any client send a limit over 200 today?"],
+};
 const frame = document.createElement("iframe");
 frame.title = "Whooper";
 frame.sandbox.add("allow-scripts");
@@ -77,6 +89,7 @@ const host = createFakeHost((message) => frame.contentWindow?.postMessage(messag
       ? `whooper-show: can't load more lines: commit ${args[0] === "20310727T010246Z-101" ? "4012ccf3a9d1" : "5e8f1a2b3c4d"} is not in the local copy of example-org/widgets`
       : null,
   answer: query.get("answer") === "table" ? () => TABLE_ANSWER : undefined,
+  codeExplanation: (path, name) => (name === "parseLimit" ? PARSE_LIMIT_EXPLANATION : { ...PARSE_LIMIT_EXPLANATION, does: `Runs \`${name}\` in \`${path.split("/").at(-1)}\` for its caller.`, callers: [] }),
   wait: (action) => ((query.get("slow") ?? "").split(",").includes(action) ? new Promise((resolve) => setTimeout(resolve, 60_000)) : undefined),
 });
 window.addEventListener("message", (event) => {

@@ -491,6 +491,9 @@ export interface Shown {
   /** explain.json: the writing of the review's About this PR, while it runs and after; null when
    * never asked for, and left out by an older Whooper. */
   explain?: ExplainRecord | null;
+  /** code-explain/*.json: the explanations of changed functions the page asked for, oldest first; left
+   * out by an older Whooper. */
+  code_explains?: CodeExplainRecord[];
   /** The PR's description as the last read of its details found it, else as the review's github.json
    * holds it; null when neither has one, and left out by an older Whooper. */
   description?: string | null;
@@ -1015,6 +1018,10 @@ export interface Review {
   places_rewrite: PlacesRewrite | null;
   /** The writing of About this PR, while it runs and after; null when never asked for. */
   explain: ExplainRecord | null;
+  /** The explanations of changed functions the page asked for, oldest first. */
+  code_explains: CodeExplainRecord[];
+  /** The review's head commit, run.json's head_sha; null when it has none. */
+  head_sha: string | null;
   /** The AI that ran the review, run.json's agent, such as codex; null or left out when it has none. */
   agent?: string | null;
 }
@@ -1050,6 +1057,36 @@ export interface ExplainRecord {
   problems?: OverviewProblem[];
   line?: string;
   error?: string;
+}
+
+/** One code-explain/<key>.json, as whooper show reads it: whooper explain-code's explanation of one
+ * changed function, or hunk, `name` in `path`, at the review's head. explaining with the steps its
+ * agent took so far (Claude's and Codex's only), then explained with the explanation and each part
+ * Whooper left out and why; failed with why; stopped by the user; or interrupted when its process
+ * went away. */
+export interface CodeExplainRecord {
+  status: "explaining" | "explained" | "failed" | "stopped" | "interrupted";
+  path: string;
+  name: string;
+  /** The lines it was asked about, first and last, in the head. */
+  lines: [number, number];
+  head: string;
+  agent?: string;
+  started_at?: string;
+  ended_at?: string;
+  steps?: string[];
+  explanation?: CodeExplanation;
+  problems?: string[];
+  error?: string;
+}
+
+/** What whooper explain-code saves: what the code does, what the PR changed in it, its callers with
+ * the change's effect on each, and questions to ask next. */
+export interface CodeExplanation {
+  does: string;
+  changed?: string;
+  callers: { path: string; line: number; name: string; effect: string }[];
+  questions: string[];
 }
 
 /** places-rewrite.json, as whooper show reads it: whooper rewrite-places's rewrite of a review's

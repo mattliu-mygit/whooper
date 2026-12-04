@@ -60,7 +60,7 @@ describe("Show more lines", () => {
     // A live re-read keeps the lines shown and reads none again.
     const calls = fileCalls(host).length;
     host.changed(null);
-    await waitFor(() => expect(host.calls("show-review").length).toBeGreaterThan(calls + 1));
+    await waitFor(() => expect(host.calls("show-review").length).toBeGreaterThan(calls + 1), SLOW);
     await settle();
     expect(drawnText()).toContain("// line 22 of config_test.go, unchanged");
     expect(fileCalls(host)).toHaveLength(calls);

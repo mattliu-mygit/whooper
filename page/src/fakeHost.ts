@@ -19,6 +19,8 @@ import {
   type Overview,
   type PlacesRewrite,
   type ExplainRecord,
+  type CodeExplainRecord,
+  type CodeExplanation,
   type PageMessage,
   type PrDetails,
   type QueuedRequest,
@@ -85,6 +87,8 @@ export interface FakeHostOptions {
   /** What a call of action with args waits for before it runs, as a slow command keeps the page
    * waiting; undefined runs it at once. */
   wait?: (action: string, args: string[]) => Promise<void> | undefined;
+  /** What whooper explain-code saves for `name` in path; a canned explanation without it. */
+  codeExplanation?: (path: string, name: string) => CodeExplanation;
   /** What whooper-ask answers to question, with the ask's arguments after it; without it, a sentence
    * that names the question. */
   answer?: (question: string, args: string[]) => string;
@@ -295,6 +299,8 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
   const rewritten = new Map<string, Overview>();
   // whooper explain's records by run.
   const explains = new Map<string, ExplainRecord>();
+  // whooper explain-code's records by run, oldest first.
+  const codeExplains = new Map<string, CodeExplainRecord[]>();
   // What ends the wait of each ask being answered, by "<run-id> <id>", for --stop.
   const stops = new Map<string, () => void>();
   function asksOf(runId: string): Ask[] {
@@ -607,6 +613,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       ...(rewritten.has(runId) ? { overview: structuredClone(rewritten.get(runId)!) } : {}),
       ...(rewrites.has(runId) ? { places_rewrite: structuredClone(rewrites.get(runId)!) } : {}),
       ...(explains.has(runId) ? { explain: structuredClone(explains.get(runId)!) } : {}),
+      ...(codeExplains.has(runId) ? { code_explains: structuredClone(codeExplains.get(runId)!) } : {}),
       ...(readDetails.has(runId) ? { pr_details: structuredClone(readDetails.get(runId)!) } : {}),
       ...structuredClone(headFound.get(runId)),
     };
@@ -1023,11 +1030,50 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     return line;
   }
 
+  /** whooper explain-code <run-id> --file <path> --name <name> --lines <a>-<b>: prints a saved
+   * explanation at once; else says explaining, waits for options.wait, then saves
+   * options.codeExplanation's explanation, or a canned one, unless --stop stopped it meanwhile. */
+  async function explainCode(args: string[]): Promise<string> {
+    const refusal = options.refuse?.("explain-code", args);
+    if (refusal) throw new CallError(refusal);
+    const runId = args[0];
+    const flag = (name: string) => args[args.indexOf(name) + 1];
+    const [path, name] = [flag("--file"), flag("--name")];
+    const all = codeExplains.get(runId) ?? [];
+    const now = all.find((r) => r.path === path && r.name === name);
+    const save = (record: CodeExplainRecord) => {
+      codeExplains.set(runId, [...(codeExplains.get(runId) ?? []).filter((r) => r !== now && !(r.path === path && r.name === name)), record]);
+      changed([`runs/${runId}/code-explain/0123456789abcdef.json`]);
+    };
+    const head = show(runId).run?.head_sha ?? "";
+    if (args.includes("--stop")) {
+      const running = (codeExplains.get(runId) ?? []).find((r) => r.path === path && r.name === name);
+      if (running?.status !== "explaining") throw new CallError(`whooper-explain-code: the explanation is not running; it is ${running?.status ?? "unknown"}`);
+      save({ ...running, status: "stopped", steps: undefined, ended_at: "2031-07-27T15:41:00Z" });
+      return "stopped the explanation; nothing was saved";
+    }
+    if (now?.status === "explained") return `Explained ${name} at ${head.slice(0, 7)} before; this is the saved explanation.`;
+    const [start, end] = flag("--lines").split("-").map(Number);
+    const base = { path, name, lines: [start, end] as [number, number], head, agent: "claude", started_at: "2031-07-27T15:40:00Z" };
+    save({ ...base, status: "explaining", steps: ["Reading github.json"] });
+    await options.wait?.("explain-code", args);
+    if ((codeExplains.get(runId) ?? []).find((r) => r.path === path && r.name === name)?.status === "stopped") throw new CallError("whooper-explain-code: stopped; no explanation was saved");
+    const explanation = options.codeExplanation?.(path, name) ?? {
+      does: `Runs \`${name}\` for its caller.`,
+      changed: "Retries an upload up to five times.",
+      callers: [],
+      questions: ["What happens after the fifth try?", "Who sees the error?"],
+    };
+    save({ ...base, status: "explained", explanation, ended_at: "2031-07-27T15:41:00Z" });
+    return `Explained ${name} at ${head.slice(0, 7)}.`;
+  }
+
   async function run(action: string, args: string[]): Promise<unknown> {
     if (!DECLARED.has(action)) throw new Error(`Whooper declares no ${action} action.`);
     if (action === "ask") return ask(args);
     if (action === "rewrite-places") return rewritePlaces(args);
     if (action === "explain") return explain(args);
+    if (action === "explain-code") return explainCode(args);
     if (action === "round") {
       // As a round that runs, which the lists read while it does: queued requests say "runs now".
       roundsRunning += 1;

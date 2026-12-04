@@ -6,6 +6,7 @@ import { draftFindings, leftOutByWhooper, type PageStore } from "../store";
 import { DraftThread } from "../DraftThread";
 import { ChangedTag, changedSince, type SinceTarget } from "../SinceImpact";
 import { createCodeRegions } from "../CodeRegions";
+import { ExplainRow } from "./CodeExplain";
 import { createMoreLines, MoreLinesBar } from "../MoreLines";
 import { excerptWindows } from "../lineWindows";
 import { createFeedback, FeedbackLine } from "../feedback";
@@ -76,7 +77,7 @@ type PlaceEntry = { place: Place; number: number };
 type LayerFile = { path: string; file: FileDiffMetadata | null; ranges: LineRange[]; places: PlaceEntry[] };
 type LayerEntry = { layer: Layer; number: number; files: LayerFile[] };
 /** A draft comment carries only its ID: its card reads what it says and whether it is included from the store. */
-type Note = { kind: "place"; entry: PlaceEntry } | { kind: "draft"; id: string } | { kind: "call"; text: string } | { kind: "more"; from: number };
+type Note = { kind: "place"; entry: PlaceEntry } | { kind: "draft"; id: string } | { kind: "call"; text: string } | { kind: "more"; from: number } | { kind: "explain"; key: string };
 
 /** A stable key for a note under a line of the code, which keeps its card through the diff's rebuilds. */
 const noteKey = (annotation: DiffLineAnnotation<Note>) => {
@@ -84,6 +85,7 @@ const noteKey = (annotation: DiffLineAnnotation<Note>) => {
   if (note.kind === "place") return `place:${note.entry.place.id}`;
   if (note.kind === "call") return `call:${annotation.lineNumber}:${note.text}`;
   if (note.kind === "more") return `more:${note.from}`;
+  if (note.kind === "explain") return `explain:${note.key}`;
   return `draft:${note.id}`;
 };
 
@@ -113,7 +115,6 @@ function PlaceCode(props: { store: PageStore; id: string; entry: PlaceEntry; fil
     context: untrack(() => props.context),
     root: () => box,
   });
-  const between = createSameMemo(() => more.between().map((gap): DiffLineAnnotation<number> => ({ side: "additions", lineNumber: gap.from - 1, metadata: gap.from })));
   const shownLines = () => (more.file() ? more.windows() : lines());
   const regions = createCodeRegions({
     path: () => place().path,
@@ -126,6 +127,11 @@ function PlaceCode(props: { store: PageStore; id: string; entry: PlaceEntry; fil
     target: () => null,
     root: () => box,
   });
+  // The bars of hidden lines, by the line after them, and Explain this code's rows, by their unit's key.
+  const between = createSameMemo((): DiffLineAnnotation<number | string>[] => [
+    ...regions.explainLines().map(({ line, key }): DiffLineAnnotation<number | string> => ({ side: "additions", lineNumber: line, metadata: key })),
+    ...more.between().map((gap): DiffLineAnnotation<number | string> => ({ side: "additions", lineNumber: gap.from - 1, metadata: gap.from })),
+  ]);
   return (
     <div class="place-code" id={props.id} data-path={place().path} tabindex="-1" ref={(element: HTMLDivElement) => { box = element; }}>
       <p class="place-code-head">
@@ -137,7 +143,7 @@ function PlaceCode(props: { store: PageStore; id: string; entry: PlaceEntry; fil
           <>
             <regions.Bar />
             <Show when={more.top()}>{(gap) => <MoreLinesBar more={more} gap={gap()} />}</Show>
-            <Diff<number>
+            <Diff<number | string>
               file={more.file() ?? file()}
               layout="unified"
               excerpt={shownLines()}
@@ -150,8 +156,12 @@ function PlaceCode(props: { store: PageStore; id: string; entry: PlaceEntry; fil
               highlights={regions.highlights()}
               onTokenClick={regions.onTokenClick}
               annotations={between()}
-              annotationKey={(annotation) => `more:${annotation.metadata}`}
-              renderAnnotation={(annotation) => <Show when={more.gapAt(untrack(annotation).metadata)}>{(gap) => <MoreLinesBar more={more} gap={gap()} />}</Show>}
+              annotationKey={(annotation) => (typeof annotation.metadata === "string" ? `explain:${annotation.metadata}` : `more:${annotation.metadata}`)}
+              renderAnnotation={(annotation) => {
+                const note = untrack(annotation).metadata;
+                if (typeof note === "string") return <Show when={regions.explainUnit(note)}>{(unit) => <ExplainRow store={props.store} unit={unit()} />}</Show>;
+                return <Show when={more.gapAt(note)}>{(gap) => <MoreLinesBar more={more} gap={gap()} />}</Show>;
+              }}
             />
             <Show when={more.bottom()}>{(gap) => <MoreLinesBar more={more} gap={gap()} />}</Show>
           </>
@@ -741,7 +751,7 @@ function WalkthroughView(props: Props) {
       const open = openPlace();
       const note = open && reasonIn(open) === fileProps.file ? placeNotes().get(open) : undefined;
       const call = callNote();
-      return [...draftNotes(), ...(note ? [note] : []), ...(call ? [call] : []), ...moreNotes()];
+      return [...explainNotes(), ...draftNotes(), ...(note ? [note] : []), ...(call ? [call] : []), ...moreNotes()];
     };
     let box: HTMLDivElement | undefined;
     const more = createMoreLines({
@@ -775,6 +785,8 @@ function WalkthroughView(props: Props) {
       target: () => targeted()?.range ?? null,
       root: () => box,
     });
+    // Explain this code's rows, each under its function's declaration.
+    const explainNotes = createSameMemo(() => regions.explainLines().map(({ line, key }): DiffLineAnnotation<Note> => ({ side: "additions", lineNumber: line, metadata: { kind: "explain", key } })));
     return (
       <div class="walk-file" data-path={fileProps.file.path} data-target={targeted() ? "" : undefined} tabindex="-1" ref={(element: HTMLDivElement) => { box = element; }}>
         <Show when={fileProps.file.file} fallback={<p class="walk-note">{fileProps.file.path} isn't in the review's diff.</p>}>
@@ -800,6 +812,7 @@ function WalkthroughView(props: Props) {
                 renderAnnotation={(annotation) => {
                   const note = untrack(annotation).metadata;
                   if (note.kind === "more") return <Show when={more.gapAt(note.from)}>{(gap) => <MoreLinesBar more={more} gap={gap()} />}</Show>;
+                  if (note.kind === "explain") return <Show when={regions.explainUnit(note.key)}>{(unit) => <ExplainRow store={props.store} unit={unit()} />}</Show>;
                   return <NoteCard store={props.store} note={annotation().metadata} gapsOf={gapsOf} onClose={() => setOpenPlace(null)} onCloseCall={() => setOpenCall(null)} />;
                 }}
               />

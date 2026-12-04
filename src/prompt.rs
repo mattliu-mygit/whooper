@@ -561,6 +561,94 @@ pub fn explain(whooper: &Whooper, run: &Path, ran: &Value) -> Result<String> {
     Ok(text)
 }
 
+/// What whooper explain-code explains: the review's run directory, repo, PR, and head; the head's
+/// read-only checkout, or why Whooper has none; the code's file, name, and lines; its file's part of
+/// the diff; and the callers connections.json found, one line each.
+pub struct CodeToExplain<'a> {
+    pub run: &'a Path,
+    pub repo: &'a str,
+    pub pr: i64,
+    pub head: &'a str,
+    pub tree: std::result::Result<&'a Path, &'a str>,
+    pub path: &'a str,
+    pub name: &'a str,
+    pub start: i64,
+    pub end: i64,
+    pub patch: &'a str,
+    pub callers: &'a [String],
+}
+
+/// The files of a review's record that whooper explain-code's agent may read, each with what it holds.
+const EXPLAIN_CODE_RECORD: [(&str, &str); 3] = [
+    ("github.json", "the PR's title, body, reviews, and comments"),
+    (
+        "overview.json",
+        "the review's overview: About this PR (the point, why, what it does, how, and its design decisions) and its places",
+    ),
+    (
+        "diff.patch",
+        "the pull request's whole change, git diff <merge base> HEAD",
+    ),
+];
+
+/// The most characters of the file's diff the prompt quotes.
+const EXPLAIN_CODE_PATCH: usize = 40_000;
+
+/// whooper explain-code's prompt: prompts/explain-code.md filled in, then the code, the head's
+/// checkout, the callers Whooper found, the review's record files, and the file's diff.
+pub fn explain_code(whooper: &Whooper, code: &CodeToExplain) -> Result<String> {
+    let mut text = fill(&template("explain-code")?, &common(whooper)?)?;
+    let lines = if code.end > code.start {
+        format!("lines {} to {}", code.start, code.end)
+    } else {
+        format!("line {}", code.start)
+    };
+    text.push_str(&format!(
+        "\n\n## The code\n\n`{}` in `{}`, {lines} in the head, in {}#{} at head `{}`.\n",
+        code.name, code.path, code.repo, code.pr, code.head
+    ));
+    match code.tree {
+        Ok(tree) => text.push_str(&format!(
+            "\nThe head is checked out read-only at {}. The file is {}.\n",
+            tree.display(),
+            tree.join(code.path).display()
+        )),
+        Err(why) => text.push_str(&format!(
+            "\nWhooper couldn't check out the head ({why}). Read files with `{} ask-read git {} show {}:<path>`, the one command this run may run.\n",
+            crate::fsx::me()?.display(),
+            code.repo,
+            code.head
+        )),
+    }
+    if code.callers.is_empty() {
+        text.push_str("\nWhooper's search for callers found none; search the checkout yourself.\n");
+    } else {
+        text.push_str("\nCallers Whooper found before the review, by language server or by name search, which can match a different thing with the same name:\n\n");
+        for caller in code.callers {
+            text.push_str(&format!("- {caller}\n"));
+        }
+    }
+    text.push_str(&format!(
+        "\n## The review's record\n\nThe review's run directory is {}. You may read these files:\n\n",
+        code.run.display()
+    ));
+    for (name, what) in EXPLAIN_CODE_RECORD {
+        if code.run.join(name).exists() {
+            text.push_str(&format!("- {}: {what}\n", code.run.join(name).display()));
+        }
+    }
+    let mut patch: String = code.patch.chars().take(EXPLAIN_CODE_PATCH).collect();
+    if patch.len() < code.patch.len() {
+        patch.push_str("\n[the rest of the file's diff is cut; read diff.patch]\n");
+    }
+    text.push_str(&format!(
+        "\n## The diff of `{}`\n\n```diff\n{}\n```\n",
+        code.path,
+        patch.trim_end()
+    ));
+    Ok(text)
+}
+
 /// What an ask's question is about besides the review: a finding's ID, text the user selected in the
 /// review with where it sits, which a follow-up takes from its conversation's first ask, and for a
 /// follow-up, the conversation's answered asks so far, oldest first.

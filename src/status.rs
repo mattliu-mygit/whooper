@@ -2704,6 +2704,8 @@ pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
         "places_rewrite": crate::rewrite::read_record(crate::rewrite::Job::Places, &run),
         // The writing of About this PR (whooper explain), while it runs and after.
         "explain": crate::rewrite::read_record(crate::rewrite::Job::Explain, &run),
+        // The explanations of changed functions the page asked for (whooper explain-code), oldest first.
+        "code_explains": crate::code_explain::records(&run),
         "description": description,
         "description_html": description_html,
         "description_images": description_images,

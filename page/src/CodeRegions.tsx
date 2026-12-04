@@ -4,6 +4,7 @@ import { COMPACT_DIFF_CSS } from "./diffCss";
 import { provideHidden, type Hidden } from "./review/find";
 import { scanFile, lineTexts, type Helper, type Name, type Region, type Scan } from "./regions";
 import { plural } from "./text";
+import { explainUnits, type ExplainUnit } from "./review/CodeExplain";
 
 /** Imports and type declarations of at least FOLD_MIN lines fold to their first line at first: code a reader skips. */
 const FOLDS: Region["kind"][] = ["imports", "types"];
@@ -88,6 +89,12 @@ export function createCodeRegions(props: {
     },
   );
   const regions = () => scan()?.regions ?? [];
+  // The rows of Explain this code, once the scan of this file ended, so they don't move as it does.
+  const units = createMemo((): ExplainUnit[] => {
+    const now = scanned();
+    const file = props.file();
+    return now && file && now.path === props.path() ? explainUnits(props.path(), file, now.scan) : [];
+  });
   const isNew = () => props.file()?.type === "new";
 
   // Folds.
@@ -303,6 +310,9 @@ export function createCodeRegions(props: {
 
   return {
     Bar,
+    /** Explain this code's rows, each under its line, by key. */
+    explainLines: () => units().map((unit) => ({ line: unit.line, key: unit.key })),
+    explainUnit: (key: string) => units().find((unit) => unit.key === key) ?? null,
     css,
     separators,
     folds,
