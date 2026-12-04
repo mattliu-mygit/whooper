@@ -450,6 +450,7 @@ pub fn ask(
     let words = wording(agent);
     values.insert("skill_tool", words["skill_tool"].clone());
     values.insert("web_tools", words["web_tools"].clone());
+    values.insert("history_days", whooper.limits.history_days.to_string());
     Ok(fill(&template("ask")?, &values)? + &ask_facts(run, question, context)?)
 }
 
@@ -1104,6 +1105,8 @@ notes = "notes.md"
                 parallel: 3,
                 busy_load_per_cpu: 1.5,
                 go_cache_gb: 20.0,
+                history_days: config::HISTORY_DAYS,
+                clone_gb: config::CLONE_GB,
             },
             state: dir.join("state"),
             login: "sam-example".into(),
@@ -1239,6 +1242,29 @@ notes = "notes.md"
 
     /// Agents copy the style of the text they read, so the prompts and schemas keep
     /// prompts/writing.md's rule against em dashes too.
+    #[test]
+    fn the_ask_prompt_steers_history_questions_away_from_unbounded_pickaxe_searches() {
+        let dir = tempfile::tempdir().unwrap();
+        let w = whooper(dir.path());
+        let run = dir.path().join("run");
+        fs::create_dir(&run).unwrap();
+        let context = AskContext {
+            finding: None,
+            quote: None,
+            from: None,
+            conversation: &[],
+        };
+        let text = ask(&w, "claude", &run, "When did this change?", &context).unwrap();
+        for words in [
+            "For history, prefer `gh pr list/view/diff`, `gh search prs`, `ask-read github`",
+            "`git log -L`",
+            "the default branch's last 365 days",
+            "bound `git log -S` or `-G` with `--since` and a path",
+        ] {
+            assert!(text.contains(words), "{words}");
+        }
+    }
+
     #[test]
     fn prompts_and_schemas_have_no_em_dashes() {
         for dir in ["prompts", "schemas"] {

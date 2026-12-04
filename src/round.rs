@@ -36,6 +36,9 @@
 //! (src/clean.rs). After each review it sees end, and after the reviews, a round trims the reviews' Go
 //! build cache once it holds more than [review] go_cache_gb.
 //!
+//! whooper run also backfills the repos' clones (src/backfill.rs) as it starts and every
+//! BACKFILL_EVERY after, in a whooper backfill process it does not wait for, and logs what it did.
+//!
 //! Fetch, poll, each review, and each round run as processes of their own, in sessions of their own, so
 //! a stop of a round or a review stops all it started.
 
@@ -784,6 +787,62 @@ impl Syncs {
     }
 }
 
+/// How often whooper run starts a backfill (src/backfill.rs): as it starts, then this long after the
+/// last one started. A backfill of a clone that lacks nothing takes about 2 s.
+const BACKFILL_EVERY: Duration = Duration::from_secs(30 * 60);
+
+/// whooper run's backfills: a whooper backfill --quiet process beside its rounds and syncs, which it
+/// never waits for, so a backfill delays no round, sync, or restart, and whose lines it logs once it
+/// ends. Only one runs at a time.
+#[derive(Default)]
+struct Backfills {
+    running: Option<(std::process::Child, fs::File)>,
+    started: Option<std::time::Instant>,
+}
+
+impl Backfills {
+    /// Logs the running backfill's lines once it ended, and starts one when none runs and one is due.
+    fn tick(&mut self) {
+        if let Some((child, _)) = &self.running {
+            if !proc::ended(child) {
+                return;
+            }
+            let (mut child, out) = self.running.take().unwrap();
+            proc::wait(&mut child, None);
+            for line in read_back(out).lines().filter(|l| !l.is_empty()) {
+                println!("=== {} backfill {line}", local_clock());
+            }
+        }
+        if self.started.is_some_and(|s| s.elapsed() < BACKFILL_EVERY) || proc::stopping() {
+            return;
+        }
+        self.started = Some(std::time::Instant::now());
+        let started = (|| -> std::io::Result<_> {
+            let out = tempfile::tempfile()?;
+            let mut command = Command::new(crate::fsx::me()?);
+            command
+                .args(["backfill", "--quiet"])
+                .stdin(Stdio::null())
+                .stdout(out.try_clone()?)
+                .stderr(out.try_clone()?);
+            Ok((proc::spawn(&mut command)?, out))
+        })();
+        match started {
+            Ok(running) => self.running = Some(running),
+            Err(e) => println!("=== {} backfill failed to start: {e}", local_clock()),
+        }
+    }
+
+    /// Stops the running backfill, as whooper run does before it stops or restarts in place; the next
+    /// backfill goes on from what it fetched.
+    fn stop(&mut self) {
+        if let Some((mut child, _)) = self.running.take() {
+            proc::stop_tree(child.id() as i32);
+            let _ = child.wait();
+        }
+    }
+}
+
 /// Runs whooper sync in a process of its own and returns the line whooper run logs for it, or None when
 /// a stop ended it. A sync can read GitHub for READ_SECONDS, and whooper run keeps looking for a restart
 /// request meanwhile: a request stops the sync, which then saved nothing, so the restarted whooper run
@@ -844,11 +903,13 @@ const RESTART: &str = "restart";
 /// and its output, so Prompting Time, which watches that process, sees no stop. A round it runs is its
 /// child in a session of its own, so the round and its reviews go on, and the new program waits for the
 /// round (run). A stop that comes during the exec waits for the new program's handler. When the exec
-/// fails, whooper run goes on as it was and says why.
-fn restart_if_asked(state: &Path) {
+/// fails, whooper run goes on as it was and says why. It stops the running backfill first, which the new
+/// program would not know of, and which the new program starts again at once.
+fn restart_if_asked(state: &Path, backfills: &mut Backfills) {
     if fs::remove_file(state.join(RESTART)).is_err() {
         return;
     }
+    backfills.stop();
     let Ok(me) = crate::fsx::me() else { return };
     println!(
         "=== {} restarting in place with {}",
@@ -990,6 +1051,7 @@ pub fn run() -> Result<()> {
         looked: None,
     };
     let mut asks_looked: Option<std::time::Instant> = None;
+    let mut backfills = Backfills::default();
     let outcome = (|| -> Result<()> {
         // What reviews killed with an earlier whooper run left; the reviews of a round this process
         // started before it restarted in place go on, and keep their files.
@@ -1012,7 +1074,8 @@ pub fn run() -> Result<()> {
                     syncs.round_started = jiff::Timestamp::now().as_second();
                     let how = proc::wait_pid_ticking(pid, &mut || {
                         syncs.tick();
-                        restart_if_asked(&state);
+                        restart_if_asked(&state, &mut backfills);
+                        backfills.tick();
                         free_idle_asks(&mut asks_looked);
                     });
                     if how == Ended::Stopped {
@@ -1054,7 +1117,8 @@ pub fn run() -> Result<()> {
             while jiff::Timestamp::now().as_second() < next {
                 proc::check()?;
                 syncs.tick();
-                restart_if_asked(&state);
+                restart_if_asked(&state, &mut backfills);
+                backfills.tick();
                 free_idle_asks(&mut asks_looked);
                 if user_round_due(&state) {
                     user = true;
@@ -1072,7 +1136,8 @@ pub fn run() -> Result<()> {
                 let mut round = proc::spawn(&mut command)?;
                 let mut tick = || {
                     syncs.tick();
-                    restart_if_asked(&state);
+                    restart_if_asked(&state, &mut backfills);
+                    backfills.tick();
                     free_idle_asks(&mut asks_looked);
                 };
                 if proc::wait_ticking(&mut round, None, false, &mut tick) == Ended::Stopped {
@@ -1100,7 +1165,8 @@ pub fn run() -> Result<()> {
                 let mut round = proc::spawn(&mut command)?;
                 let mut tick = || {
                     syncs.tick();
-                    restart_if_asked(&state);
+                    restart_if_asked(&state, &mut backfills);
+                    backfills.tick();
                     free_idle_asks(&mut asks_looked);
                 };
                 if proc::wait_ticking(&mut round, None, false, &mut tick) == Ended::Stopped {
@@ -1112,6 +1178,7 @@ pub fn run() -> Result<()> {
         }
     })();
     proc::ignore_signals();
+    backfills.stop();
     lock::release(&lock_dir);
     outcome
 }

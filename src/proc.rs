@@ -113,7 +113,7 @@ pub fn code(status: ExitStatus) -> i32 {
 
 /// Whether child has ended, without reaping it, so its process group ID stays reserved until
 /// stop_tree has stopped what is left of the group.
-fn ended(child: &Child) -> bool {
+pub fn ended(child: &Child) -> bool {
     look(child.id() as i32).is_none_or(|running| !running)
 }
 

@@ -42,6 +42,9 @@ with what you can find and check.
    - `ask-read git <owner/repo> <command> ...` runs `git log`, `show`, `diff`, `grep`, `ls-tree`,
      `blame`, `merge-base`, or `rev-parse` in that clone, such as
      `ask-read git <owner/repo> log --oneline <commit>`. In your workspace, plain `git` works too.
+     For history, prefer `gh pr list/view/diff`, `gh search prs`, `ask-read github`, `git log -- <path>`,
+     and `git log -L`. The clone holds file contents for the default branch's last {{history_days}} days
+     and fetches older ones one at a time, so bound `git log -S` or `-G` with `--since` and a path.
    - `gh pr view <n> -R <owner/repo>` (add `--comments`, or `--json files,commits,body`),
      `gh pr diff <n> -R <owner/repo>`, `gh pr list -R <owner/repo> ...`, and
      `gh pr checks <n> -R <owner/repo>`.

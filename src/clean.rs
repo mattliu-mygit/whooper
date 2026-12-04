@@ -26,7 +26,8 @@
 //!
 //! whooper clean prints what a sweep would remove, with sizes, and the sizes of the caches and the run
 //! folders; whooper clean --yes removes it, trims the Go build cache when it holds more than the cap,
-//! and deletes the asks' checkouts not used in the last hour (src/ask_trees.rs). It deletes no run folder: those are the review history.
+//! drops the file contents a repo's clone fetched when it takes more than [cache] clone_gb
+//! (src/backfill.rs), and deletes the asks' checkouts not used in the last hour (src/ask_trees.rs). It deletes no run folder: those are the review history.
 
 use std::collections::HashSet;
 use std::fs;
@@ -170,7 +171,7 @@ impl Swept {
 }
 
 /// The clones reviews check out from: each folder under <cache>/repos with a .git folder.
-fn clones() -> Vec<PathBuf> {
+pub fn clones() -> Vec<PathBuf> {
     fsx::entries(&config::repos_dir())
         .into_iter()
         .filter(|c| c.join(".git").is_dir())
@@ -386,11 +387,29 @@ pub fn clean(yes: bool) -> Result<()> {
         size(disk_usage(&derived)),
         shown(&derived)
     );
+    let clone_cap = crate::backfill::clone_cap(&whooper);
+    let history = match whooper.limits.history_days {
+        0 => "no history, as [cache] history_days is 0".to_string(),
+        days => format!("the last [cache] history_days = {days} days of its default branch"),
+    };
     for clone in clones() {
+        let before = disk_usage(&clone);
+        let what = match (before > clone_cap, yes) {
+            (false, _) => String::new(),
+            (true, false) => "; whooper clean --yes drops the file contents it fetched".into(),
+            (true, true) if crate::backfill::drop_contents(&clone)? => format!(
+                "; dropped the file contents it fetched, down to {}",
+                size(disk_usage(&clone))
+            ),
+            (true, true) => {
+                "; another command held it for 5 minutes, so it drops nothing now".into()
+            }
+        };
         println!(
-            "  {:>8}  {}, the repo's clone",
-            size(disk_usage(&clone)),
-            shown(&clone)
+            "  {:>8}  {}, the repo's clone, whose file contents whooper run fills in for {history}, and drops once it takes more than [cache] clone_gb = {}{what}",
+            size(before),
+            shown(&clone),
+            fsx::number(whooper.limits.clone_gb)
         );
     }
     for repo in fsx::entries(&crate::checkouts::checkouts_dir()) {
