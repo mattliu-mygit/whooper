@@ -684,7 +684,10 @@ clone, such as `--output`, `--ext-diff`, `--no-index`, and grep's `-O` and `-f`;
 `ask-read pr`'s fetch and `ask-read git` hold the clone's lock, which reviews and asks wait for, so
 each stops its git after 5 minutes, saying to read fewer old files, since the blob-less clone fetches
 each one it lacks from GitHub one at a time, and as soon as the command that ran it is gone, as when
-an agent's shell gave up waiting for it and the agent ended. The
+an agent's shell gave up waiting for it and the agent ended. The prompt steers history questions to
+`gh`, `ask-read github`, and `git log` limited to a path or `-L`, and asks for `--since` and a path on
+`git log -S` or `-G`, since the clone holds file contents only for the default branch's last
+`[cache] history_days` days ([Disk use](#disk-use)). The
 prompt ends with the PR's stack, bottom first, which whooper ask reads from GitHub as the ask starts,
 as `whooper request` reads one, and asks the run to say which PR and commit each fact came from.
 [Approvals](#approvals) says what the run may do.
@@ -2125,9 +2128,52 @@ since a go build could fail on a file deleted as it reads it, and a file a build
 hour is newer than that; when those are not enough, the next trim goes on. Measuring the cache reads
 every file's size each time, about a second for 20 GB.
 
+Each repo's clone is a partial clone ([Set it up](#set-it-up)): it holds every commit and folder
+listing, but a file's contents only once a command needs them, and git then fetches each missing
+file from GitHub in a request of its own. A search through old file contents, such as `git log -S`,
+reads every version of every file: in example-org/widgets's clone one ran for 8 minutes, and took 1.7 s once
+the files were local. So whooper run, as it starts and every 30 minutes, runs `whooper backfill
+--quiet` in a process it does not wait for, and logs a line for each clone where it fetched, dropped,
+or failed. `whooper backfill` lists the file versions that the commits of the last
+`[cache] history_days` days (365 by default; 0 fills in none) of the default branch on GitHub hold
+and the clone lacks (`git rev-list --missing=print-info`, git 2.48 or later), and fetches them
+50,000 at a time, sorted by path, without the clone's lock: like git's own fetches of missing files,
+it writes new pack files only, changes no ref, and starts no gc, so reviews and asks never wait for
+it. A git command that runs over 5 minutes, as on a slow network, or one that fails, stops the
+backfill with a line saying why, and the next one goes on from there. Measured on example-org/widgets on
+2026-12-04, from a fresh partial clone of 212 MB:
+
+| `history_days` | Clone after | First backfill |
+| --- | --- | --- |
+| 30 | 346 MB | 26 s |
+| 90 | 380 MB | 35 s |
+| 180 | 397 MB | 49 s |
+| 365 | 403 MB | 52 s |
+| all history | 1.5 GB | 143 s |
+
+Most of the first 30 days is the files of one commit; each day after adds well under 1 MB. A clone
+keeps every file content it fetched, whether a backfill, a checkout, or a read fetched it, and git's
+gc never drops one, so a clone would grow towards every version of every branch's files. Before it
+fetches, a backfill measures the clone, and above `[cache] clone_gb` (2 by default) it drops every
+file content the clone fetched, under the clone's lock: it writes one pack of the commits and trees
+that the refs, the worktrees, and the reflogs reach, marked as fetched from GitHub, and deletes the
+fetched packs that were there before, since `git repack --filter` keeps what a partial clone fetched.
+Refs, worktrees, and anything made locally, such as a commit an agent made in a worktree, stay, and
+git fetches a dropped file again when a command needs it. example-org/widgets's clone of 1.6 GB took 8 s, down
+to 210 MB. The backfill then fills the window again, fetching only while the clone takes at most 3/4
+of the cap, so its own fetches never take the clone over the cap and into another drop. Set both in
+the config file, as the settings form does not show them:
+
+```toml
+[cache]
+history_days = 365
+clone_gb = 2
+```
+
 `bin/whooper clean` lists what killed reviews left, with each folder's size, and prints the sizes
 of the caches, the checkout folders included, of the run folders, and of the five largest run folders; `bin/whooper clean --yes`
-removes those folders, refs, and worktree entries, trims the Go build cache as a round does, and
+removes those folders, refs, and worktree entries, trims the Go build cache as a round does, drops
+the file contents a clone fetched once it takes more than `[cache] clone_gb`, as a backfill does, and
 deletes the asks' read-only checkouts in `~/.cache/whooper/ask-trees` not used in the last hour. A new
 checkout already deletes the least recently used ones once they all take more than 5 GB, about 15 of
 example-org/widgets's, keeping those used in the last hour, which an ask may still read. It deletes no run
@@ -2143,7 +2189,7 @@ Would delete 2 refs under refs/whooper/ and 0 worktree entries whose folders are
 
 Caches in ~/.cache/whooper:
     1.0 MB  ~/.cache/whooper/derived, saved values; whooper cache clear deletes them
-    649 MB  ~/.cache/whooper/repos/example-org-widgets, the repo's clone
+    649 MB  ~/.cache/whooper/repos/example-org-widgets, the repo's clone, whose file contents whooper run fills in for the last [cache] history_days = 365 days of its default branch, and drops once it takes more than [cache] clone_gb = 2
     5.0 GB  ~/.cache/whooper/checkouts/example-org-widgets, 3 checkout folders of the repo's head and merge base, which later reviews reuse
     1.3 GB  ~/.cache/whooper/ask-trees, read-only checkouts of the commits asks read, which a new one trims to 5.0 GB; whooper clean --yes deletes those not used in the last hour
     4.2 GB  ~/.cache/whooper/go-build, the reviews' Go build cache, which a round trims to 3/4 of [review] go_cache_gb = 20 once above it

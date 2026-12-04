@@ -37,6 +37,12 @@ pub const SYNC_INTERVAL_MINUTES: i64 = 15;
 /// The size in GB (1024^3 bytes) above which each round trims the reviews' Go build cache, when the
 /// config's [review] leaves out go_cache_gb (src/clean.rs).
 pub const GO_CACHE_GB: f64 = 20.0;
+/// How many days of each repo's default branch whooper backfill fills in the clone's file contents
+/// for, when the config's [cache] leaves out history_days (src/backfill.rs).
+pub const HISTORY_DAYS: i64 = 365;
+/// The size in GB above which whooper backfill drops the file contents a repo's clone fetched, when
+/// the config's [cache] leaves out clone_gb (src/backfill.rs).
+pub const CLONE_GB: f64 = 2.0;
 
 /// Whooper's folder: the program's own folder's parent, which holds schemas/, prompts/, queries/,
 /// skills/, examples/, and lib/.
@@ -212,6 +218,8 @@ pub struct Limits {
     pub parallel: usize,
     pub busy_load_per_cpu: f64,
     pub go_cache_gb: f64,
+    pub history_days: i64,
+    pub clone_gb: f64,
 }
 
 /// An integer, not a float or a bool, as the whole-number settings take.
@@ -231,7 +239,8 @@ fn shown(value: &Value) -> String {
 /// one Whooper runs, and each of [poll],
 /// [review], and [ask] timeout_minutes is a time limit its command can use, [review] parallel a
 /// whole number from 1 to MAX_REVIEW_PARALLEL, [review] busy_load_per_cpu a number, 0 or more,
-/// [review] go_cache a folder's path, and [review] go_cache_gb a number above 0. Other keys in [jobs], such
+/// [review] go_cache a folder's path, [review] go_cache_gb a number above 0, [cache] history_days a
+/// whole number, 0 or more, and [cache] clone_gb a number above 0. Other keys in [jobs], such
 /// as the summary job Whooper no longer runs, are ignored. A whole-number setting typed as a float,
 /// such as 45.0, is refused: the page sends whole numbers, so only a hand edit writes one.
 pub fn check(values: &Object) -> Result<Limits> {
@@ -324,6 +333,27 @@ pub fn check(values: &Object) -> Result<Limits> {
             config_path().display()
         )
     };
+    let history_days = match table(values, "cache").get("history_days") {
+        None => Some(HISTORY_DAYS),
+        given => whole(given),
+    };
+    let Some(history_days) = history_days.filter(|&n| n >= 0) else {
+        fail!(
+            "whooper: [cache] history_days takes a whole number of days, 0 or more; see {}",
+            config_path().display()
+        )
+    };
+    let clone_gb = match table(values, "cache").get("clone_gb") {
+        None => Some(CLONE_GB),
+        Some(v) if v.is_number() => v.as_f64(),
+        Some(_) => None,
+    };
+    let Some(clone_gb) = clone_gb.filter(|&n| n > 0.0) else {
+        fail!(
+            "whooper: [cache] clone_gb takes a number of GB above 0; see {}",
+            config_path().display()
+        )
+    };
     read_sync(values)?;
     Ok(Limits {
         poll,
@@ -332,6 +362,8 @@ pub fn check(values: &Object) -> Result<Limits> {
         parallel: parallel as usize,
         busy_load_per_cpu,
         go_cache_gb,
+        history_days,
+        clone_gb,
     })
 }
 
@@ -1274,6 +1306,34 @@ mod tests {
     }
 
     #[test]
+    fn the_clones_history_and_size_cap_default_to_365_days_and_2_gb() {
+        let with = |cache: Value| {
+            check(&values(
+                json!({"jobs": {"review": "claude", "poll": "claude"},
+                "review": {"timeout_minutes": 45}, "cache": cache}),
+            ))
+        };
+        let defaults = with(json!({})).unwrap();
+        assert_eq!((defaults.history_days, defaults.clone_gb), (365, 2.0));
+        let set = with(json!({"history_days": 0, "clone_gb": 0.5})).unwrap();
+        assert_eq!((set.history_days, set.clone_gb), (0, 0.5));
+        for bad in [json!(-1), json!(30.0), json!("30")] {
+            let e = with(json!({"history_days": bad})).err().expect("refused");
+            assert!(
+                e.message
+                    .contains("[cache] history_days takes a whole number")
+            );
+        }
+        for bad in [json!(0), json!("2")] {
+            let e = with(json!({"clone_gb": bad})).err().expect("refused");
+            assert!(
+                e.message
+                    .contains("[cache] clone_gb takes a number of GB above 0")
+            );
+        }
+    }
+
+    #[test]
     fn an_agents_asks_run_on_its_ask_model_else_its_review_model() {
         let whooper = Whooper {
             values: values(json!({"agents": {
@@ -1289,6 +1349,8 @@ mod tests {
                 parallel: 3,
                 busy_load_per_cpu: 1.5,
                 go_cache_gb: 20.0,
+                history_days: HISTORY_DAYS,
+                clone_gb: CLONE_GB,
             },
             state: PathBuf::new(),
             login: String::new(),

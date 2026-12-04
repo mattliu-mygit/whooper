@@ -7,6 +7,7 @@ mod ask;
 mod ask_read;
 mod ask_trees;
 mod ask_workspace;
+mod backfill;
 mod cache;
 mod carried;
 mod checkouts;
@@ -217,11 +218,20 @@ enum Command {
     /// Deletes Whooper's caches, which only save time: cache clear.
     Cache { action: String },
     /// Lists the checkouts that reviews which no longer run left, with sizes, and the sizes of the
-    /// caches and run folders; with --yes removes those checkouts and trims the reviews' Go build cache.
+    /// caches and run folders; with --yes removes those checkouts, trims the reviews' Go build cache, and
+    /// drops the file contents a repo's clone fetched once it takes more than [cache] clone_gb.
     Clean {
         /// Removes what it lists instead of only listing it.
         #[arg(long)]
         yes: bool,
+    },
+    /// Fetches the file contents of the last [cache] history_days days of each repo's default branch
+    /// into its clone, in batches, and drops the contents a clone fetched once it takes more than
+    /// [cache] clone_gb; whooper run does this every 30 minutes. With --quiet it says nothing of a
+    /// clone that needed nothing.
+    Backfill {
+        #[arg(long)]
+        quiet: bool,
     },
     /// Writes the user's open GitHub review requests to <state>/poll/github.json.
     #[command(hide = true)]
@@ -318,6 +328,10 @@ fn run(cli: Cli) -> Result<()> {
         Command::Clean { yes } => {
             proc::catch_signals();
             return clean::clean(yes);
+        }
+        Command::Backfill { quiet } => {
+            proc::catch_signals();
+            return backfill::backfill(quiet);
         }
         Command::Round { user } => return round::round(user),
         Command::Ask { args } => return ask::ask(&args),
@@ -506,6 +520,7 @@ fn usage(command: &str) -> Option<&'static str> {
         "cache" => "usage: whooper cache clear",
         "check-overview" => "usage: whooper check-overview <overview.json or run directory>",
         "clean" => "usage: whooper clean [--yes]",
+        "backfill" => "usage: whooper backfill [--quiet]",
         "request" => {
             "usage: whooper request <PR links, owner/repo#123, #123, or a description> [--queue] [--pick <owner/repo#123>]..."
         }
