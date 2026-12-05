@@ -133,7 +133,7 @@
         },
         "skills": {
           "title": "Review skills",
-          "description": "The skills each review run loads, by folder name in ~/.claude/skills.",
+          "description": "The skills a review loads, by folder name in ~/.claude/skills. [[review.skill_sets]] in config.toml can pick other skills for the files a PR changes, such as frontend files.",
           "type": "array",
           "items": { "type": "string" }
         }

@@ -60,8 +60,20 @@ parallel = 3                       # how many reviews a round runs at once, 1 to
 # folder, and a round trims it to 3/4 of go_cache_gb once it holds more, after each review.
 # go_cache = "~/.cache/whooper/go-build"
 go_cache_gb = 20
-# Skills each review run loads, from ~/.claude/skills. skills/ in this repo has public versions.
+# Skills a review loads, from ~/.claude/skills, for every file no [[review.skill_sets]] rule below
+# matches. skills/ in this repo has public versions.
 skills = ["multi-angle-review", "code-shape-and-runtime-review"]
+
+# Optional: skills chosen by the files a PR changes. Each changed file takes the first rule with a
+# path glob that matches it (`**` spans folders, `*` stays within one name), else skills above.
+# A PR whose files all take one list loads only that list: a PR wholly under frontends/ loads
+# frontend-review alone. A mixed PR loads every list its files take, each skill once, and the
+# prompt says which list goes with which files. Files whose list leaves out multi-angle-review are
+# reviewed outside its Peer mode, which drops findings that are cheap to change later, so their
+# skills can raise small findings as nits.
+# [[review.skill_sets]]
+# paths = ["frontends/**"]
+# skills = ["frontend-review"]
 
 [ask]
 timeout_minutes = 30               # whooper-ask stops a run that takes longer to answer, on any agent
