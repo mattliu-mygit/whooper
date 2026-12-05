@@ -173,13 +173,14 @@ impl Selection {
         all
     }
 
-    /// The start of the review prompt's step that loads the skills: which to load, which files each
-    /// list is for when there are several, and where multi-angle-review's Peer mode applies. Peer
+    /// The start of the review prompt's step that loads the skills: which to load and how
+    /// (skill_source::reading), which files each list is for when there are several, and where
+    /// multi-angle-review's Peer mode applies. Peer
     /// mode drops findings that are cheap to change later, so the files whose skills leave it out
     /// are reviewed outside it, with every finding their skills say to raise.
-    pub fn review_step(&self, skill_tool: &str) -> String {
+    pub fn review_step(&self, reading: &str) -> String {
         let mut text = format!(
-            "Load the skills {} with {skill_tool} before you read the diff.",
+            "Load the skills {} before you read the diff. {reading}",
             quoted(&self.all())
         );
         if self.groups.len() > 1 {
@@ -259,10 +260,10 @@ mod tests {
             [group(Some(&["frontends/**"]), &["frontend-review"])]
         );
         assert_eq!(s.all(), ["frontend-review"]);
-        let step = s.review_step("the Skill tool");
+        let step = s.review_step("Read them.");
         assert_eq!(
             step,
-            "Load the skills `frontend-review` with the Skill tool before you read the diff. Review as the skills say, with these changes for a run nobody watches:"
+            "Load the skills `frontend-review` before you read the diff. Read them. Review as the skills say, with these changes for a run nobody watches:"
         );
     }
 
@@ -274,8 +275,8 @@ mod tests {
         for s in [&backend, &none, &empty] {
             assert_eq!(s.groups, [group(None, &BACKEND)]);
             assert_eq!(
-                s.review_step("the Skill tool"),
-                "Load the skills `multi-angle-review`, `go-engineering` with the Skill tool before you read the diff. Review in multi-angle-review's Peer mode, with these changes for a run nobody watches:"
+                s.review_step("Read them."),
+                "Load the skills `multi-angle-review`, `go-engineering` before you read the diff. Read them. Review in multi-angle-review's Peer mode, with these changes for a run nobody watches:"
             );
         }
         let unset = json!({"review": {"skills": BACKEND}});
@@ -299,8 +300,8 @@ mod tests {
             ["frontend-review", "go-engineering", "multi-angle-review"]
         );
         assert_eq!(
-            s.review_step("the Skill tool"),
-            "Load the skills `frontend-review`, `go-engineering`, `multi-angle-review` with the Skill tool before you read the diff. \
+            s.review_step("Read them."),
+            "Load the skills `frontend-review`, `go-engineering`, `multi-angle-review` before you read the diff. Read them. \
              Use `frontend-review`, `go-engineering` for the files matching `frontends/**`, and `multi-angle-review`, `go-engineering` for the other files. \
              Review the other files in multi-angle-review's Peer mode. Review the files matching `frontends/**` with their own skills alone, outside Peer mode, and report every finding those skills say to raise. \
              Review both with these changes for a run nobody watches:"

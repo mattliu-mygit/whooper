@@ -422,18 +422,10 @@ pub(super) fn events(line: &Value) -> Vec<Event> {
     }
 }
 
-/// How the prompts name Codex's tools, limits, and way of returning the findings. Codex loads skills
-/// from its own folders, not ~/.claude/skills, so a review reads the skills it names as files.
+/// How the prompts name Codex's tools, limits, and way of returning the findings.
 pub(super) fn wording(findings: &Path) -> Vec<(&'static str, String)> {
     vec![
         ("shell", "shell".into()),
-        (
-            "skill_tool",
-            format!(
-                "your shell, reading each one's SKILL.md in `{}/<skill>/`",
-                home().join(".claude/skills").display()
-            ),
-        ),
         (
             "output_limit",
             "the shell returns only part of a long output".into(),

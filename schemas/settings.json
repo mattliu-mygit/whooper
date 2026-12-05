@@ -133,7 +133,7 @@
         },
         "skills": {
           "title": "Review skills",
-          "description": "The skills a review loads, by folder name in ~/.claude/skills. [[review.skill_sets]] in config.toml can pick other skills for the files a PR changes, such as frontend files.",
+          "description": "The skills a review loads, by name, from [skills] in config.toml: [skills] local_dir, else the skills repository (mattliu-mygit/skills at v1 by default). [[review.skill_sets]] in config.toml can pick other skills for the files a PR changes, such as frontend files.",
           "type": "array",
           "items": { "type": "string" }
         }

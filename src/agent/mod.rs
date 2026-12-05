@@ -341,7 +341,7 @@ pub fn events(agent: &str, line: &Value) -> Vec<Event> {
 }
 
 /// How the prompts name an agent's tools, limits, and way of returning the findings, by key: shell,
-/// skill_tool, output_limit, probe_rule, answer, file_tools, and web_tools.
+/// output_limit, probe_rule, answer, file_tools, and web_tools.
 pub fn wording(agent: &str) -> BTreeMap<&'static str, String> {
     let findings = config::root().join("schemas").join("findings.json");
     match Agent::from_name(agent).unwrap_or(Agent::Claude) {
