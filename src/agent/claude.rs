@@ -54,7 +54,13 @@ pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
                 .arg("--add-dir")
                 .arg(base)
                 .arg("--add-dir")
-                .arg(&trees)
+                .arg(&trees);
+            // The run's skills are links into the skills cache and [skills] local_dir; adding those
+            // folders lets a read of a skill pass however Claude Code resolves the link.
+            for root in crate::skill_source::roots(&run.join(crate::skill_source::FOLDER)) {
+                command.arg("--add-dir").arg(root);
+            }
+            command
                 .args([
                     "--allowedTools",
                     "Bash(ask-read *)",
@@ -367,7 +373,6 @@ pub(super) fn events(line: &Value) -> Vec<Event> {
 pub(super) fn wording() -> Vec<(&'static str, String)> {
     vec![
         ("shell", "Bash".into()),
-        ("skill_tool", "the Skill tool".into()),
         (
             "output_limit",
             "the transcript keeps only a 2 KB preview of an output over 30,000 characters".into(),

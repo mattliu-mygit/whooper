@@ -37,6 +37,7 @@ mod rewrite;
 mod run_now;
 mod runs;
 mod since;
+mod skills;
 mod stacks;
 mod steps;
 mod stops;

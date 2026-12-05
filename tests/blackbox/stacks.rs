@@ -530,8 +530,9 @@ fn a_review_in_a_stack_reads_its_other_prs_with_ask_read_on_any_ai_and_its_promp
     let args = fs::read_to_string(w.fakes.join("claude-args")).unwrap();
     assert!(
         args.contains(&format!(
-            "\n--add-dir\n{}\n--allowedTools\nBash(ask-read *)\nBash({} ask-read *)\n--disallowedTools\n",
+            "\n--add-dir\n{}\n--add-dir\n{}\n--allowedTools\nBash(ask-read *)\nBash({} ask-read *)\n--disallowedTools\n",
             trees.display(),
+            w.home.join(".claude/skills").display(),
             whooper.display()
         )),
         "{args}"

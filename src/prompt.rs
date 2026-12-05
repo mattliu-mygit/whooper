@@ -126,12 +126,13 @@ pub fn poll(whooper: &Whooper) -> Result<String> {
 }
 
 /// A review run's prompt, before the run's own facts. skills are the skill lists the PR's changed
-/// files take (skills::select).
+/// files take (skills::select), and skills_dir the run's folder of links to them (skill_source).
 pub fn review(
     whooper: &Whooper,
     repo: &str,
     agent: &str,
     skills: &crate::skills::Selection,
+    skills_dir: &Path,
 ) -> Result<String> {
     let mut values = common(whooper)?;
     let notes = table(table(&whooper.values, "repos"), repo)
@@ -160,7 +161,10 @@ pub fn review(
         schemas.join("examples-request.json").display().to_string(),
     );
     values.extend(wording(agent));
-    values.insert("load_skills", skills.review_step(&values["skill_tool"]));
+    values.insert(
+        "load_skills",
+        skills.review_step(&crate::skill_source::reading(skills_dir)),
+    );
     fill(&template("review")?, &values)
 }
 
@@ -461,7 +465,10 @@ pub fn ask(
 ) -> Result<String> {
     let mut values = common(whooper)?;
     let words = wording(agent);
-    values.insert("skill_tool", words["skill_tool"].clone());
+    values.insert(
+        "skill_reading",
+        crate::skill_source::reading(&crate::skill_source::of_run(&whooper.values, run)?),
+    );
     values.insert(
         "skills",
         crate::skills::quoted(&crate::skills::of_run(&whooper.values, run)),
@@ -1243,11 +1250,22 @@ notes = "notes.md"
         )
         .unwrap();
         let document: toml_edit::DocumentMut = text.parse().unwrap();
+        let mut values = config::to_json(document.as_item())
+            .as_object()
+            .unwrap()
+            .clone();
+        // Skills from a local folder only, so no test fetches the public repository.
+        let skills = dir.join("skills");
+        for name in ["review-skill", "language-skill", "frontend-review"] {
+            fs::create_dir_all(skills.join(name)).unwrap();
+            fs::write(skills.join(name).join("SKILL.md"), name).unwrap();
+        }
+        values.insert(
+            "skills".into(),
+            serde_json::json!({"repo": "", "local_dir": skills.display().to_string()}),
+        );
         Whooper {
-            values: config::to_json(document.as_item())
-                .as_object()
-                .unwrap()
-                .clone(),
+            values,
             dir: dir.to_path_buf(),
             limits: config::Limits {
                 poll: 10,
@@ -1274,6 +1292,7 @@ notes = "notes.md"
             "example-org/example-repo",
             "claude",
             &default_skills(&w),
+            Path::new(SKILLS),
         )
         .unwrap();
         let schemas = config::root().join("schemas");
@@ -1289,9 +1308,15 @@ notes = "notes.md"
             assert!(text.contains(&want), "{want}");
         }
         assert!(
-            review(&w, "sample-org/plain-repo", "claude", &default_skills(&w))
-                .unwrap()
-                .contains("Notes for this repository:\n\nNone.")
+            review(
+                &w,
+                "sample-org/plain-repo",
+                "claude",
+                &default_skills(&w),
+                Path::new(SKILLS)
+            )
+            .unwrap()
+            .contains("Notes for this repository:\n\nNone.")
         );
         assert!(!poll(&w).unwrap().contains("{{"));
     }
@@ -1361,7 +1386,14 @@ notes = "notes.md"
         for (name, text) in [
             (
                 "review",
-                review(&w, "example-org/example-repo", "devin", &default_skills(&w)).unwrap(),
+                review(
+                    &w,
+                    "example-org/example-repo",
+                    "devin",
+                    &default_skills(&w),
+                    Path::new(SKILLS),
+                )
+                .unwrap(),
             ),
             ("ask", ask(&w, "claude", &run, "Why?", &context).unwrap()),
             ("poll", poll(&w).unwrap()),
@@ -1383,6 +1415,7 @@ notes = "notes.md"
                 "example-org/example-repo",
                 "claude",
                 &default_skills(&w),
+                Path::new(SKILLS),
             )
             .unwrap(),
             rewrite_places(&w, &run, &[]).unwrap(),
@@ -1435,6 +1468,9 @@ notes = "notes.md"
         }
     }
 
+    /// The run's skills folder the review prompts in these tests name.
+    const SKILLS: &str = "/run/skills";
+
     fn default_skills(w: &Whooper) -> crate::skills::Selection {
         crate::skills::select(&w.values, &[])
     }
@@ -1456,16 +1492,30 @@ notes = "notes.md"
             serde_json::json!([{"paths": ["frontends/**"], "skills": ["frontend-review"]}]),
         );
         let mixed = crate::skills::select(&w.values, &["frontends/a.tsx", "api/main.go"]);
-        let text = review(&w, "example-org/example-repo", "claude", &mixed).unwrap();
+        let text = review(
+            &w,
+            "example-org/example-repo",
+            "claude",
+            &mixed,
+            Path::new(SKILLS),
+        )
+        .unwrap();
         assert!(text.contains(
-            "2. Load the skills `frontend-review`, `multi-angle-review`, `go-engineering` with the Skill tool before you read the diff. \
+            "2. Load the skills `frontend-review`, `multi-angle-review`, `go-engineering` before you read the diff. Read each one's `SKILL.md` in `/run/skills/<skill>/`, and the files it links to when a step needs them: these are the copies this review pins, so use them, not a same-named skill your agent lists on its own. \
              Use `frontend-review` for the files matching `frontends/**`, and `multi-angle-review`, `go-engineering` for the other files. \
              Review the other files in multi-angle-review's Peer mode. Review the files matching `frontends/**` with their own skills alone"
         ), "{text}");
         let backend = crate::skills::select(&w.values, &["api/main.go"]);
-        let text = review(&w, "example-org/example-repo", "claude", &backend).unwrap();
+        let text = review(
+            &w,
+            "example-org/example-repo",
+            "claude",
+            &backend,
+            Path::new(SKILLS),
+        )
+        .unwrap();
         assert!(text.contains(
-            "2. Load the skills `multi-angle-review`, `go-engineering` with the Skill tool before you read the diff. Review in multi-angle-review's Peer mode, with these changes for a run nobody watches:\n   - Nothing is posted"
+            "2. Load the skills `multi-angle-review`, `go-engineering` before you read the diff. Read each one's `SKILL.md` in `/run/skills/<skill>/`, and the files it links to when a step needs them: these are the copies this review pins, so use them, not a same-named skill your agent lists on its own. Review in multi-angle-review's Peer mode, with these changes for a run nobody watches:\n   - Nothing is posted"
         ), "{text}");
     }
 
@@ -1498,7 +1548,14 @@ notes = "notes.md"
             r#"{"skills": {}, "review_skills": ["frontend-review"]}"#,
         )
         .unwrap();
-        assert!(loads(&run).contains("Load the skills `frontend-review` with"));
+        assert!(loads(&run).contains("Load the skills `frontend-review`, as the review did"));
+        // The ask reads the skills from the run's folder, which an older run gets on its first ask.
+        let text = ask(&w, "claude", &run, "Why?", &context).unwrap();
+        assert!(
+            text.contains(&format!("in `{}/<skill>/`", run.join("skills").display())),
+            "{text}"
+        );
+        assert!(run.join("skills/review-skill").is_dir());
     }
 
     #[test]
@@ -1525,6 +1582,7 @@ notes = "notes.md"
             "example-org/example-repo",
             "claude",
             &default_skills(&w),
+            Path::new(SKILLS),
         )
         .unwrap();
         let schema: serde_json::Value = serde_json::from_str(
@@ -1574,6 +1632,7 @@ notes = "notes.md"
             "example-org/example-repo",
             "claude",
             &default_skills(&w),
+            Path::new(SKILLS),
         )
         .unwrap();
         let schema: serde_json::Value = serde_json::from_str(
@@ -1637,6 +1696,7 @@ notes = "notes.md"
             "example-org/example-repo",
             "claude",
             &default_skills(&w),
+            Path::new(SKILLS),
         )
         .unwrap();
         let explain_text = explain(&w, &run, &ran).unwrap();
@@ -1677,6 +1737,7 @@ notes = "notes.md"
             "example-org/example-repo",
             "claude",
             &default_skills(&w),
+            Path::new(SKILLS),
         )
         .unwrap();
         let schema: serde_json::Value = serde_json::from_str(
@@ -1697,7 +1758,14 @@ notes = "notes.md"
         let dir = tempfile::tempdir().unwrap();
         let w = whooper(dir.path());
         for agent in crate::agent::Agent::ALL.map(crate::agent::Agent::name) {
-            let text = review(&w, "example-org/example-repo", agent, &default_skills(&w)).unwrap();
+            let text = review(
+                &w,
+                "example-org/example-repo",
+                agent,
+                &default_skills(&w),
+                Path::new(SKILLS),
+            )
+            .unwrap();
             assert!(!text.contains("{{"), "{agent}");
             assert!(
                 text.contains(&format!("{} call", wording(agent)["shell"])),

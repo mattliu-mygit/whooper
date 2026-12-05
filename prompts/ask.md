@@ -23,8 +23,8 @@ with what you can find and check.
 
 ## How to answer
 
-1. Load the skills {{skills}} with {{skill_tool}}, as the review did: they hold the rules its
-   findings follow.
+1. Load the skills {{skills}}, as the review did: they hold the rules its findings follow.
+   {{skill_reading}}
 2. Read what bears on the question, starting with `log.md` and `findings.json`. When the review
    did not finish, start instead with `failure.txt`, which says why Whooper stopped it, and
    `stderr.log`. The transcript holds every command the review ran and its output; search it for

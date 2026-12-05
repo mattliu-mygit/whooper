@@ -48,11 +48,39 @@ Whooper follows the XDG Base Directory spec: the config is under `$XDG_CONFIG_HO
 `$XDG_CACHE_HOME/whooper` (default `~/.cache/whooper`), beside the caches in `derived/` that only
 save time ([Caches](#caches)). The checkout holds no private data.
 
-`skills/` holds public versions of the two review skills a review run loads. A run loads skills
-from `~/.claude/skills`, so copy them there or point the config at your own. `[[review.skill_sets]]`
-rules pick other skills by the files a PR changes, such as `frontend-review` for `frontends/**`:
-a PR wholly under one rule loads only its skills, and a mixed PR loads every list its files take,
-with the prompt saying which list goes with which files (`examples/config.example.toml`).
+### Skills
+
+A review loads skills, folders with a `SKILL.md`, by name: `[review] skills` for every file, and
+`[[review.skill_sets]]` rules for the files a PR changes, such as `frontend-review` for
+`frontends/**`. A PR wholly under one rule loads only its skills, and a mixed PR loads every list
+its files take, with the prompt saying which list goes with which files
+(`examples/config.example.toml`).
+
+`[skills]` says where they come from. By default Whooper fetches
+[mattliu-mygit/skills](https://github.com/mattliu-mygit/skills) at the tag `v1` into
+`$XDG_CACHE_HOME/whooper/skills` (default `~/.cache/whooper/skills`). `local_dir` names a folder of
+your own skills, such as `~/.claude/skills`: a skill there replaces the repository's skill of the
+same name, and its other skills load too. `repo` takes a GitHub `owner/name` or any address git
+fetches, and `repo = ""` turns the repository off, which needs a `local_dir`.
+
+```toml
+[skills]
+repo = "mattliu-mygit/skills"   # the default
+ref = "v1"                      # a tag, branch, or commit; the default is v1
+local_dir = "~/.claude/skills"  # optional
+```
+
+A tag or commit is fetched once and never again, since a released tag does not move; a branch is
+looked up with `git ls-remote` at each review and fetched when it moved. When the repository cannot
+be reached, a review uses the copy fetched last for that ref and says so on its error output; with
+no copy fetched before, the review fails and says why. A review also fails, before its agent
+starts, when it names a skill neither source has.
+
+Each review links every skill it can load into `skills/` in its run folder, and its prompt has the
+agent read each skill's `SKILL.md` there instead of loading a skill by its own lookup, so Claude
+Code, Devin, and Codex read the same copies whatever skills each would find on its own. The asks
+about a review read the same folder. `run.json` records a content hash of each skill (`skills`) and
+where it came from (`skill_sources`: `local`, or the repository and commit).
 
 ## Choosing the AI
 
@@ -2144,6 +2172,9 @@ Whooper keeps values that take long to work out again in `$XDG_CACHE_HOME/whoope
 the page watches. Each one is used only while what it came from is unchanged, so deleting the folder
 loses nothing but time; `bin/whooper cache clear` deletes it. The repos' clones, the reviews'
 checkout folders, and their Go build cache are beside it ([Disk use](#disk-use)).
+The skills fetched from the skills repository are in `skills/` beside it, one folder per commit
+([Skills](#skills)). Run folders link into those, so after a commit's folder is deleted, the asks
+about the reviews that read it find those skills missing.
 
 - whooper-status and whooper-reviews read each run's review from its files: `run.json`,
   `findings.json` checked against the schema, `diff.patch` for the PR's size, and the rest. They save
@@ -2385,9 +2416,11 @@ the recheck list while the commands above write to it.
 - `items/`: whooper-round's work items: `selected.jsonl`, the latest round's selection, and
   `<owner>-<repo>-<pr>-<kind>.json`, the item a review got.
 - `runs/<run-id>/`: one review run, named by its UTC start time and PR number. `run.json` is the
-  work item with the run ID, merge base, cutoff, agent, a content hash of each skill in
-  `~/.claude/skills`, so a finding traces to the skill text behind it, and `review_skills`, the
-  skills the review loaded, which the asks about it load too. `github.json` is the PR
+  work item with the run ID, merge base, cutoff, agent, a content hash of each skill the review
+  could load (`skills`) and where each came from (`skill_sources`, [Skills](#skills)), so a finding
+  traces to the skill text behind it, and `review_skills`, the skills the review loaded, which the
+  asks about it load too. `skills/` holds a link to each of those skills, which the review and its
+  asks read. `github.json` is the PR
   conversation the run read, missing when the fetch failed. `pr-details.json` is the PR's labels,
   branches, reviewers, and CI checks as Whooper last read them ([PR details](#pr-details)), and
   `stack.json` the PR's stack ([A review's stack](#a-reviews-stack)). `diff.patch` is the PR's change,
