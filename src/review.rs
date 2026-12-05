@@ -812,6 +812,9 @@ impl Review {
                     .args(["--abbrev=12", &merge_base, "HEAD"]),
             )?;
         fs::write(run.join("diff.patch"), patch)?;
+        let changed = changed_files(&core, &merge_base, &head_sha)?;
+        let skills =
+            crate::skills::select(&self.whooper.values, &changed.lines().collect::<Vec<_>>());
         let agent_name = self.whooper.agent("review");
         let mut ran = self.item.clone();
         ran.insert("run_id".into(), json!(self.run_id));
@@ -824,6 +827,8 @@ impl Review {
             "skills".into(),
             Value::Object(skill_hashes(&home.join(".claude/skills"))?),
         );
+        // The skills this review loads, which the asks about it load too.
+        ran.insert(crate::skills::RECORD.into(), json!(skills.all()));
         fs::write(
             run.join("run.json"),
             fsx::pretty(&Value::Object(ran)) + "\n",
@@ -925,7 +930,6 @@ impl Review {
 
         // The setup script gets the run's paths and changed files, may append KEY=value lines for the
         // run's environment to WHOOPER_SETUP_ENV, and prints what the run can use for the prompt.
-        let changed = changed_files(&core, &merge_base, &head_sha)?;
         fs::write(work.join("changed.txt"), changed)?;
         fs::write(work.join("setup.env"), "")?;
         let shown = |p: PathBuf| p.display().to_string();
@@ -1002,7 +1006,7 @@ impl Review {
         };
         let text = format!(
             "{}\n## This run\n\n- Pull request: https://github.com/{repo}/pull/{pr}, base {base_ref}. Why it is {}'s work: {}{forced}\n- Head: {head_sha}, checked out in {}, the working directory.\n- Merge base: {merge_base}, checked out in {}.\n- Run directory: {}. Write log.md and overview.json there.\n- github.json: {github}\n- Repository setup: {setup}{gaps}{stack}{stack_map}\n{}{follow_up}{carried}",
-            prompt::review(&self.whooper, &repo, &agent_name)?,
+            prompt::review(&self.whooper, &repo, &agent_name, &skills)?,
             self.whooper.login,
             str_of(&self.item, "reason").unwrap_or(""),
             head.display(),

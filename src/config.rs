@@ -240,7 +240,8 @@ fn shown(value: &Value) -> String {
 /// [review], and [ask] timeout_minutes is a time limit its command can use, [review] parallel a
 /// whole number from 1 to MAX_REVIEW_PARALLEL, [review] busy_load_per_cpu a number, 0 or more,
 /// [review] go_cache a folder's path, [review] go_cache_gb a number above 0, [cache] history_days a
-/// whole number, 0 or more, and [cache] clone_gb a number above 0. Other keys in [jobs], such
+/// whole number, 0 or more, [cache] clone_gb a number above 0, and each [[review.skill_sets]] a
+/// rule Whooper can use (skills::check). Other keys in [jobs], such
 /// as the summary job Whooper no longer runs, are ignored. A whole-number setting typed as a float,
 /// such as 45.0, is refused: the page sends whole numbers, so only a hand edit writes one.
 pub fn check(values: &Object) -> Result<Limits> {
@@ -355,6 +356,7 @@ pub fn check(values: &Object) -> Result<Limits> {
         )
     };
     read_sync(values)?;
+    crate::skills::check(values)?;
     Ok(Limits {
         poll,
         review,

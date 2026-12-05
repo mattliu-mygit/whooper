@@ -49,7 +49,10 @@ Whooper follows the XDG Base Directory spec: the config is under `$XDG_CONFIG_HO
 save time ([Caches](#caches)). The checkout holds no private data.
 
 `skills/` holds public versions of the two review skills a review run loads. A run loads skills
-from `~/.claude/skills`, so copy them there or point the config at your own.
+from `~/.claude/skills`, so copy them there or point the config at your own. `[[review.skill_sets]]`
+rules pick other skills by the files a PR changes, such as `frontend-review` for `frontends/**`:
+a PR wholly under one rule loads only its skills, and a mixed PR loads every list its files take,
+with the prompt saying which list goes with which files (`examples/config.example.toml`).
 
 ## Choosing the AI
 
@@ -633,7 +636,8 @@ once removes each review ([Act on several reviews](#act-on-several-reviews)).
 that did not finish, and prints the answer. The page's Ask panel runs it with the text you
 selected and where it sits, such as a draft comment's file and line. A new run of the ask's AI
 answers ([Choosing the AI](#choosing-the-ai)), with the review's skills, since Whooper ends each
-review's session. In a config from before `ai` without `[jobs] ask`, the AI that did the review
+review's session. The skills are the ones `run.json` records as `review_skills`, or `[review] skills`
+for a review from before Whooper recorded them. In a config from before `ai` without `[jobs] ask`, the AI that did the review
 answers, and a review whooper-review stopped before it wrote `run.json`, such as when the fetch
 failed or the skills could not be hashed, recorded no AI, so the reviews' AI answers about it; an
 empty or unreadable `run.json` counts as none. The ask's AI answers follow-ups and retries too, even
@@ -2381,8 +2385,9 @@ the recheck list while the commands above write to it.
 - `items/`: whooper-round's work items: `selected.jsonl`, the latest round's selection, and
   `<owner>-<repo>-<pr>-<kind>.json`, the item a review got.
 - `runs/<run-id>/`: one review run, named by its UTC start time and PR number. `run.json` is the
-  work item with the run ID, merge base, cutoff, agent, and a content hash of each skill in
-  `~/.claude/skills`, so a finding traces to the skill text behind it. `github.json` is the PR
+  work item with the run ID, merge base, cutoff, agent, a content hash of each skill in
+  `~/.claude/skills`, so a finding traces to the skill text behind it, and `review_skills`, the
+  skills the review loaded, which the asks about it load too. `github.json` is the PR
   conversation the run read, missing when the fetch failed. `pr-details.json` is the PR's labels,
   branches, reviewers, and CI checks as Whooper last read them ([PR details](#pr-details)), and
   `stack.json` the PR's stack ([A review's stack](#a-reviews-stack)). `diff.patch` is the PR's change,
