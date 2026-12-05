@@ -19,6 +19,34 @@ fn err(out: &std::process::Output) -> String {
     String::from_utf8_lossy(&out.stderr).into_owned()
 }
 
+/// [[review.skill_sets]] picks skills by the files the PR changes: a PR with a file under the rule
+/// and one outside it loads both lists, run.json records them for the asks, and the prompt says
+/// which list goes with which files.
+#[test]
+fn a_review_loads_the_skills_its_changed_files_take_and_records_them() {
+    let w = Whooper::new();
+    w.set_config(
+        "[schedule]",
+        "[[review.skill_sets]]\npaths = [\"web/**\"]\nskills = [\"frontend-review\"]\n\n[schedule]",
+    );
+    let (item, _) = w.pull_request(
+        &[("app.py", "x = 1\n"), ("web/a.ts", "export const a = 1;\n")],
+        &[("app.py", "x = 2\n"), ("web/a.ts", "export const a = 2;\n")],
+    );
+    w.fake_claude("echo '# log' > \"$WHOOPER_RUN/log.md\";");
+    let (out, run) = review(&w, &item);
+    assert!(out.status.success(), "{}", err(&out));
+    assert_eq!(
+        read_json(&run.join("run.json"))["review_skills"],
+        json!(["frontend-review", "review-skill", "language-skill"])
+    );
+    let prompt = fs::read_to_string(run.join("prompt.md")).unwrap();
+    assert!(
+        prompt.contains("Use `frontend-review` for the files matching `web/**`, and `review-skill`, `language-skill` for the other files."),
+        "{prompt}"
+    );
+}
+
 #[test]
 fn a_review_keeps_its_diff_findings_and_connections_and_cleans_up() {
     let w = Whooper::new();

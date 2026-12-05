@@ -24,9 +24,7 @@ for this run, including the commits and paths, are at the end of this prompt.
 
 1. Run `git remote -v; gh api user` once in the head worktree, as a record that this run has no
    GitHub login: the remote is HTTPS and gh answers "Bad credentials". Note the result in the log.
-2. Load the skills {{skills}} with {{skill_tool}} before you read the diff. Review in
-   multi-angle-review's Peer mode, with these
-   changes for a run nobody watches:
+2. {{load_skills}}
    - Nothing is posted and nobody answers in chat. Skip the skills' steps about presenting in chat,
      approval, pending reviews, and posting. Your report is the JSON result and the log.
    - Do not call `gh`. `github.json` in the run directory holds the PR's title, body, reviews,
