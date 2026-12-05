@@ -68,6 +68,11 @@ poll_model = "devin-poll-model"
 timeout_minutes = 45
 skills = ["review-skill", "language-skill"]
 
+# Skills from the home folder only, so no test fetches the public skills repository.
+[skills]
+repo = ""
+local_dir = "~/.claude/skills"
+
 [schedule]
 interval_minutes = 1
 start = "00:00"
@@ -127,7 +132,11 @@ impl Whooper {
             ),
         );
         let home = root.join("home");
-        fs::create_dir_all(home.join(".claude/skills")).unwrap();
+        for skill in ["review-skill", "language-skill", "frontend-review"] {
+            let folder = home.join(".claude/skills").join(skill);
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join("SKILL.md"), format!("# {skill}\n")).unwrap();
+        }
         // Go's telemetry off, as go telemetry off leaves it, so go starts no telemetry process that
         // outlives it and still writes in home as the test deletes it.
         let mode = home.join("Library/Application Support/go/telemetry/mode");

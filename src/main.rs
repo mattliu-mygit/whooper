@@ -35,6 +35,7 @@ mod round;
 mod schema;
 mod select;
 mod since;
+mod skill_source;
 mod skills;
 mod stack;
 mod status;

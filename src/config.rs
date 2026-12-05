@@ -45,7 +45,7 @@ pub const HISTORY_DAYS: i64 = 365;
 pub const CLONE_GB: f64 = 2.0;
 
 /// Whooper's folder: the program's own folder's parent, which holds schemas/, prompts/, queries/,
-/// skills/, examples/, and lib/.
+/// examples/, and lib/.
 pub fn root() -> PathBuf {
     // Unit tests run from wherever Cargo puts test binaries, which newer Cargo nests deeper.
     if cfg!(test) {
@@ -240,8 +240,8 @@ fn shown(value: &Value) -> String {
 /// [review], and [ask] timeout_minutes is a time limit its command can use, [review] parallel a
 /// whole number from 1 to MAX_REVIEW_PARALLEL, [review] busy_load_per_cpu a number, 0 or more,
 /// [review] go_cache a folder's path, [review] go_cache_gb a number above 0, [cache] history_days a
-/// whole number, 0 or more, [cache] clone_gb a number above 0, and each [[review.skill_sets]] a
-/// rule Whooper can use (skills::check). Other keys in [jobs], such
+/// whole number, 0 or more, [cache] clone_gb a number above 0, each [[review.skill_sets]] a
+/// rule Whooper can use (skills::check), and [skills] a source Whooper can use (skill_source::check). Other keys in [jobs], such
 /// as the summary job Whooper no longer runs, are ignored. A whole-number setting typed as a float,
 /// such as 45.0, is refused: the page sends whole numbers, so only a hand edit writes one.
 pub fn check(values: &Object) -> Result<Limits> {
@@ -357,6 +357,7 @@ pub fn check(values: &Object) -> Result<Limits> {
     };
     read_sync(values)?;
     crate::skills::check(values)?;
+    crate::skill_source::check(values)?;
     Ok(Limits {
         poll,
         review,

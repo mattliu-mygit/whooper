@@ -822,11 +822,14 @@ impl Review {
         ran.insert("as_of".into(), json!(as_of));
         ran.insert("agent".into(), json!(agent_name));
         ran.insert("worktrees".into(), worktrees);
-        let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+        // Every skill the review can load, linked into the run, with a content hash and the source
+        // (local or the repository's commit) of each, so a finding traces to the skill text behind it.
+        let sources = crate::skill_source::prepare(&self.whooper.values, &run, &skills.all())?;
         ran.insert(
             "skills".into(),
-            Value::Object(skill_hashes(&home.join(".claude/skills"))?),
+            Value::Object(skill_hashes(&run.join(crate::skill_source::FOLDER))?),
         );
+        ran.insert(crate::skill_source::RECORD.into(), Value::Object(sources));
         // The skills this review loads, which the asks about it load too.
         ran.insert(crate::skills::RECORD.into(), json!(skills.all()));
         fs::write(
@@ -1006,7 +1009,13 @@ impl Review {
         };
         let text = format!(
             "{}\n## This run\n\n- Pull request: https://github.com/{repo}/pull/{pr}, base {base_ref}. Why it is {}'s work: {}{forced}\n- Head: {head_sha}, checked out in {}, the working directory.\n- Merge base: {merge_base}, checked out in {}.\n- Run directory: {}. Write log.md and overview.json there.\n- github.json: {github}\n- Repository setup: {setup}{gaps}{stack}{stack_map}\n{}{follow_up}{carried}",
-            prompt::review(&self.whooper, &repo, &agent_name, &skills)?,
+            prompt::review(
+                &self.whooper,
+                &repo,
+                &agent_name,
+                &skills,
+                &run.join(crate::skill_source::FOLDER)
+            )?,
             self.whooper.login,
             str_of(&self.item, "reason").unwrap_or(""),
             head.display(),

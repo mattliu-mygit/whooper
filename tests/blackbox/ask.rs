@@ -179,7 +179,10 @@ fn the_prompt_names_the_question_the_finding_and_each_record_file() {
     for want in [
         "sam-example",
         "`review-skill`, `language-skill`",
-        "the Skill tool",
+        &format!(
+            "Read each one's `SKILL.md` in `{}/<skill>/`",
+            a.run.join("skills").display()
+        ),
     ] {
         assert!(prompt.contains(want), "{want}");
     }
