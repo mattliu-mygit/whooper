@@ -2167,6 +2167,78 @@ body.ask-resizing {
   overflow-wrap: anywhere;
 }
 
+/* The follow-ups queued under a conversation's answers, quieter than the answers. */
+.ask-queue {
+  display: grid;
+  gap: var(--s-space-4);
+}
+
+.ask-queue-head,
+.ask-queue-paused {
+  margin: 0;
+  color: var(--s-text-muted);
+  font-size: var(--s-size-xs);
+}
+
+.ask-queue-items {
+  display: grid;
+  gap: var(--s-space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ask-queued {
+  display: grid;
+  gap: 2px;
+  padding-inline-start: var(--s-space-8);
+  border-inline-start: var(--s-border-medium) var(--s-border-style) var(--s-border);
+}
+
+/* Two lines until a click shows the question whole. WebKit clamps no button, so the words inside do. */
+.ask-queued-text {
+  min-block-size: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.ask-queued-words {
+  display: -webkit-box;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.ask-queued-text[aria-expanded="true"] .ask-queued-words {
+  display: block;
+}
+
+.ask-queued-actions {
+  display: flex;
+  gap: var(--s-space-12);
+  font-size: var(--s-size-xs);
+}
+
+.ask-queued-actions .w-link,
+.ask-queue-paused .w-link {
+  min-block-size: 24px;
+  min-inline-size: 24px;
+  color: var(--s-text-muted);
+  font: inherit;
+}
+
+.ask-queued-edit {
+  display: grid;
+  gap: var(--s-space-4);
+}
+
 .ask-others summary {
   color: var(--s-text-muted);
   font-size: var(--s-size-xs);
@@ -2256,6 +2328,7 @@ body.ask-resizing {
 .ask-bar kbd,
 .ask-comment kbd,
 .ask-composer kbd,
+.ask-queued-edit kbd,
 .decide-open kbd,
 .decide-hide kbd {
   padding: 0 var(--s-space-4);

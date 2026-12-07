@@ -679,3 +679,276 @@ describe("an ask the user leaves", () => {
     asked.open();
   }, 30_000);
 });
+
+describe("follow-ups queued while an answer runs", () => {
+  const rail = () => screen.getByRole("button", { name: "Ask · PR · A" });
+  const queueButton = () => within(panel()!).getByRole("button", { name: /^Queue/ });
+  const queueList = () => within(panel()!).queryByRole("region", { name: "Queued follow-ups" });
+  const queuedTexts = () => [...(queueList()?.querySelectorAll(".ask-queued-text") ?? [])].map((text) => text.textContent);
+  const row = (text: string) => within(queueList()!).getByRole("button", { name: text }).closest("li")!;
+  /** A fake whooper ask whose each answer waits for the test: `answer(n)` lets the n-th ask (from 0) end. */
+  function answers() {
+    const waits: (() => void)[] = [];
+    const opened = new Set<number>();
+    return {
+      wait: (action: string) => (action === "ask" ? new Promise<void>((resolve) => waits.push(resolve)) : undefined),
+      answer: async (n: number) => {
+        await waitFor(() => expect(waits.length).toBeGreaterThan(n));
+        opened.add(n);
+        waits[n]();
+      },
+    };
+  }
+  /** The questions the page asked, without the saves of its queue. */
+  const asked = (host: ReturnType<typeof openReview>) => host.calls("ask").filter((args) => !args.includes("--queue"));
+  const saves = (host: ReturnType<typeof openReview>) => host.calls("ask").filter((args) => args.includes("--queue"));
+
+  it("queues follow-ups under the running answer and asks them one at a time, in order, as each answer ends, keeping the conversation's quote", async () => {
+    const turn = answers();
+    const host = openReview(RUN, {}, { wait: turn.wait, answer: (question) => `Answer to ${question}` });
+    await walkthrough();
+    await select(descriptionText(), 0, 23);
+    press("a");
+    typeQuestion("Why not keep slugify?");
+    sendQuestion();
+    await waitFor(() => expect(askBox()).toHaveAttribute("placeholder", "Ask a follow-up"));
+
+    // While it answers, the box stays open and Queue puts each question in line under the answer.
+    typeQuestion("And the old buckets?");
+    fireEvent.click(queueButton());
+    expect(askBox()).toHaveValue("");
+    typeQuestion("Who calls it?");
+    fireEvent.keyDown(askBox(), { key: "Enter", metaKey: true });
+    expect(queueList()).toHaveTextContent("Queued · 2");
+    expect(queuedTexts()).toEqual(["And the old buckets?", "Who calls it?"]);
+    expect(follows(within(panel()!).getByRole("button", { name: "Stop Esc" }), queueList()!)).toBe(true);
+    await waitFor(() => expect(saves(host).at(-1)).toEqual([RUN, "--queue", "1", "--queued", "And the old buckets?", "--queued", "Who calls it?", "--json"]));
+    expect(asked(host)).toHaveLength(1);
+
+    await turn.answer(0);
+    await within(panel()!).findByText("Answer to Why not keep slugify?");
+    await waitFor(() => expect(asked(host)).toHaveLength(2));
+    expect(queuedTexts()).toEqual(["Who calls it?"]);
+    await within(panel()!).findByRole("button", { name: "Stop Esc" });
+
+    await turn.answer(1);
+    await within(panel()!).findByText("Answer to And the old buckets?");
+    await waitFor(() => expect(asked(host)).toHaveLength(3));
+    await waitFor(() => expect(queueList()).toBeNull());
+    await turn.answer(2);
+    await within(panel()!).findByText("Answer to Who calls it?");
+
+    // Each follow-up went to the conversation the quote started, which keeps the quote.
+    expect(asked(host)).toEqual([
+      [RUN, "Why not keep slugify?", "--quote", "Projects check their na", "--from", WHAT, "--json"],
+      [RUN, "And the old buckets?", "--thread", "1", "--json"],
+      [RUN, "Who calls it?", "--thread", "1", "--json"],
+    ]);
+    expect(panel()).toHaveTextContent(`Selected in ${WHAT}`);
+    await waitFor(() => expect(saves(host).at(-1)).toEqual([RUN, "--queue", "1", "--json"]));
+    // Once the last call ends, the next question asks at once again.
+    await waitFor(() => expect(within(panel()!).getByRole("button", { name: /^Ask/ })).toBeInTheDocument());
+  }, 30_000);
+
+  it("pauses the queue after an answer fails, until Resume asks the next, and Clear empties it", async () => {
+    const turn = answers();
+    const failing = new Set(["Why 500?", "And 422?"]);
+    const host = openReview(RUN, {}, { wait: turn.wait, askFails: (question) => (failing.has(question) ? "the ask run exited 1 without an answer" : null) });
+    await walkthrough();
+    fireEvent.click(rail());
+    typeQuestion("Why 500?");
+    sendQuestion();
+    await waitFor(() => expect(askBox()).toHaveAttribute("placeholder", "Ask a follow-up"));
+    for (const question of ["And 422?", "And 404?"]) {
+      typeQuestion(question);
+      fireEvent.click(queueButton());
+    }
+
+    await turn.answer(0);
+    await waitFor(() => expect(queueList()).toHaveTextContent("Queue paused after a failure · Resume · Clear"));
+    expect(within(panel()!).getByRole("alert")).toHaveTextContent("Failed: the ask run exited 1 without an answer");
+    expect(asked(host)).toHaveLength(1);
+    // A follow-up sent meanwhile waits behind the others.
+    typeQuestion("And 418?");
+    fireEvent.click(queueButton());
+    expect(queuedTexts()).toEqual(["And 422?", "And 404?", "And 418?"]);
+
+    fireEvent.click(within(queueList()!).getByRole("button", { name: "Resume" }));
+    await waitFor(() => expect(asked(host).at(-1)).toEqual([RUN, "And 422?", "--thread", "1", "--json"]));
+    expect(queueList()).not.toHaveTextContent("Queue paused");
+    await turn.answer(1);
+    await waitFor(() => expect(queueList()).toHaveTextContent("Queue paused after a failure"));
+    expect(queuedTexts()).toEqual(["And 404?", "And 418?"]);
+
+    fireEvent.click(within(queueList()!).getByRole("button", { name: "Clear" }));
+    expect(queueList()).toBeNull();
+    await waitFor(() => expect(saves(host).at(-1)).toEqual([RUN, "--queue", "1", "--json"]));
+    expect(asked(host)).toHaveLength(2);
+  }, 30_000);
+
+  it("puts a follow-up whooper ask refuses before it starts back first in the queue, which says why and waits for Resume", async () => {
+    const turn = answers();
+    let refuse = true;
+    const host = openReview(RUN, {}, {
+      wait: turn.wait,
+      refuse: (action, args) => (action === "ask" && refuse && args[1] === "And 422?" ? "whooper-ask: the review is still running, in process 42; ask again once it ends" : null),
+      answer: (question) => `Answer to ${question}`,
+    });
+    await walkthrough();
+    fireEvent.click(rail());
+    typeQuestion("Why 500?");
+    sendQuestion();
+    await waitFor(() => expect(askBox()).toHaveAttribute("placeholder", "Ask a follow-up"));
+    for (const question of ["And 422?", "And 404?"]) {
+      typeQuestion(question);
+      fireEvent.click(queueButton());
+    }
+    await turn.answer(0);
+    await waitFor(() => expect(queueList()).toHaveTextContent("Queue paused: whooper-ask: the review is still running, in process 42; ask again once it ends · Resume · Clear"));
+    expect(queuedTexts()).toEqual(["And 422?", "And 404?"]);
+    await waitFor(() => expect(saves(host).at(-1)).toEqual([RUN, "--queue", "1", "--queued", "And 422?", "--queued", "And 404?", "--json"]));
+
+    refuse = false;
+    fireEvent.click(within(queueList()!).getByRole("button", { name: "Resume" }));
+    await waitFor(() => expect(asked(host).at(-1)).toEqual([RUN, "And 422?", "--thread", "1", "--json"]));
+    await turn.answer(1);
+    await waitFor(() => expect(asked(host).at(-1)).toEqual([RUN, "And 404?", "--thread", "1", "--json"]));
+    await turn.answer(2);
+    await within(panel()!).findByText("Answer to And 404?");
+  }, 30_000);
+
+  it("removes and edits queued follow-ups, ↑ in the empty box edits the last, and Send now stops the answer, keeping its answer so far, and asks that one next", async () => {
+    const turn = answers();
+    const host = openReview(RUN, {}, { wait: turn.wait, answer: (question) => `Answer to ${question}` });
+    await walkthrough();
+    fireEvent.click(rail());
+    typeQuestion("Where does it read the config?");
+    sendQuestion();
+    await waitFor(() => expect(askBox()).toHaveAttribute("placeholder", "Ask a follow-up"));
+    host.streamAsk(RUN, 1, "It reads");
+    await waitFor(() => expect(panel()!.querySelector(".ask-partial")).toHaveTextContent("It reads"));
+    for (const question of ["First?", "Second?", "Third?"]) {
+      typeQuestion(question);
+      fireEvent.click(queueButton());
+    }
+
+    fireEvent.click(within(row("Second?")).getByRole("button", { name: "Remove" }));
+    expect(queuedTexts()).toEqual(["First?", "Third?"]);
+
+    // A click on a question shows it whole.
+    const text = within(queueList()!).getByRole("button", { name: "Third?" });
+    expect(text).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(text);
+    expect(text).toHaveAttribute("aria-expanded", "true");
+
+    fireEvent.click(within(row("Third?")).getByRole("button", { name: "Edit" }));
+    const editor = within(queueList()!).getByRole("textbox", { name: "Queued follow-up" });
+    expect(editor).toHaveValue("Third?");
+    fireEvent.input(editor, { target: { value: "Third, reworded?" } });
+    fireEvent.keyDown(editor, { key: "Enter", metaKey: true });
+    expect(queuedTexts()).toEqual(["First?", "Third, reworded?"]);
+
+    // ↑ in the empty box opens the last one's editor; Esc closes it and leaves the answer running.
+    fireEvent.keyDown(askBox(), { key: "ArrowUp" });
+    const again = within(queueList()!).getByRole("textbox", { name: "Queued follow-up" });
+    expect(again).toHaveValue("Third, reworded?");
+    fireEvent.keyDown(again, { key: "Escape" });
+    expect(within(queueList()!).queryByRole("textbox")).toBeNull();
+    expect(within(panel()!).getByRole("button", { name: "Stop Esc" })).toBeInTheDocument();
+    await waitFor(() => expect(saves(host).at(-1)).toEqual([RUN, "--queue", "1", "--queued", "First?", "--queued", "Third, reworded?", "--json"]));
+
+    fireEvent.click(within(row("Third, reworded?")).getByRole("button", { name: "Send now" }));
+    await within(panel()!).findByText("Stopped before the answer finished.");
+    expect(panel()!.querySelector(".ask-partial")).toHaveTextContent("It reads");
+    await waitFor(() => expect(asked(host).at(-1)).toEqual([RUN, "Third, reworded?", "--thread", "1", "--json"]));
+    expect(queuedTexts()).toEqual(["First?"]);
+    await turn.answer(1);
+    await waitFor(() => expect(asked(host).at(-1)).toEqual([RUN, "First?", "--thread", "1", "--json"]));
+    await turn.answer(2);
+    await within(panel()!).findByText("Answer to First?");
+    expect(asked(host)).toEqual([
+      [RUN, "Where does it read the config?", "--json"],
+      [RUN, "--stop", "1", "--json"],
+      [RUN, "Third, reworded?", "--thread", "1", "--json"],
+      [RUN, "First?", "--thread", "1", "--json"],
+    ]);
+  }, 30_000);
+
+  it("keeps the queue when the panel folds and while another page shows, where the next one still goes once the answer ends", async () => {
+    const turn = answers();
+    const host = openReview(RUN, {}, { wait: turn.wait, answer: (question) => `Answer to ${question}` });
+    await walkthrough();
+    fireEvent.click(rail());
+    typeQuestion("Who calls ValidateName?");
+    sendQuestion();
+    await waitFor(() => expect(askBox()).toHaveAttribute("placeholder", "Ask a follow-up"));
+    for (const question of ["And from the API?", "And from the CLI?"]) {
+      typeQuestion(question);
+      fireEvent.click(queueButton());
+    }
+    fireEvent.click(within(panel()!).getByRole("button", { name: "Fold the Ask panel" }));
+    expect(panel()).toBeNull();
+    fireEvent.click(rail());
+    expect(queuedTexts()).toEqual(["And from the API?", "And from the CLI?"]);
+
+    host.open("/");
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Ask · PR · A" })).toBeNull());
+    await turn.answer(0);
+    await waitFor(() => expect(asked(host).at(-1)).toEqual([RUN, "And from the API?", "--thread", "1", "--json"]));
+    await turn.answer(1);
+    await waitFor(() => expect(asked(host).at(-1)).toEqual([RUN, "And from the CLI?", "--thread", "1", "--json"]));
+
+    host.open(`/reviews/${RUN}`);
+    await walkthrough();
+    await waitFor(() => expect(panel()).toHaveTextContent("Answer to And from the API?"));
+    expect(queueList()).toBeNull();
+    await turn.answer(2);
+    await within(panel()!).findByText("Answer to And from the CLI?");
+  }, 30_000);
+
+  it("holds a queued follow-up whose editor is open when the answer ends, and asks it as saved", async () => {
+    const turn = answers();
+    const host = openReview(RUN, {}, { wait: turn.wait, answer: (question) => `Answer to ${question}` });
+    await walkthrough();
+    fireEvent.click(rail());
+    typeQuestion("Who calls ValidateName?");
+    sendQuestion();
+    await waitFor(() => expect(askBox()).toHaveAttribute("placeholder", "Ask a follow-up"));
+    typeQuestion("And from the API?");
+    fireEvent.click(queueButton());
+    fireEvent.click(within(row("And from the API?")).getByRole("button", { name: "Edit" }));
+    await turn.answer(0);
+    await within(panel()!).findByText("Answer to Who calls ValidateName?");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(asked(host)).toHaveLength(1);
+    const editor = within(queueList()!).getByRole("textbox", { name: "Queued follow-up" });
+    fireEvent.input(editor, { target: { value: "And from the CLI?" } });
+    // Another follow-up queued meanwhile leaves the open editor and its text as they are.
+    typeQuestion("And from the tests?");
+    fireEvent.click(queueButton());
+    await waitFor(() => expect(saves(host).at(-1)).toEqual([RUN, "--queue", "1", "--queued", "And from the API?", "--queued", "And from the tests?", "--json"]));
+    expect(within(queueList()!).getByRole("textbox", { name: "Queued follow-up" })).toBe(editor);
+    expect(editor).toHaveValue("And from the CLI?");
+    fireEvent.click(within(queueList()!).getByRole("button", { name: /^Save/ }));
+    await waitFor(() => expect(asked(host).at(-1)).toEqual([RUN, "And from the CLI?", "--thread", "1", "--json"]));
+    await turn.answer(1);
+    await waitFor(() => expect(asked(host).at(-1)).toEqual([RUN, "And from the tests?", "--thread", "1", "--json"]));
+    await turn.answer(2);
+    await within(panel()!).findByText("Answer to And from the tests?");
+  }, 30_000);
+
+  it("shows the queue whooper show lists after a reload, paused under an interrupted answer, and Resume asks it", async () => {
+    const answered: Ask = { id: 1, thread: 1, question: "Is the pattern right?", finding: null, quote: null, from: null, answer: "It allows a--b.", status: "answered" };
+    const interrupted: Ask = { id: 2, thread: 1, question: "And from the API?", finding: null, status: "interrupted", started_at: "2031-07-27T10:00:00Z" };
+    const host = openReview(RUN, { asks: [answered, interrupted], ask_queue: { "1": ["And from the CLI?"] } }, { answer: (question) => `Answer to ${question}` });
+    await walkthrough();
+    await waitFor(() => expect(panel()).toBeInTheDocument());
+    expect(queuedTexts()).toEqual(["And from the CLI?"]);
+    expect(queueList()).toHaveTextContent("Queue paused after a failure");
+    expect(asked(host)).toEqual([]);
+    fireEvent.click(within(queueList()!).getByRole("button", { name: "Resume" }));
+    await within(panel()!).findByText("Answer to And from the CLI?");
+    expect(asked(host)).toEqual([[RUN, "And from the CLI?", "--thread", "1", "--json"]]);
+    expect(saves(host)).toEqual([[RUN, "--queue", "1", "--json"]]);
+  }, 30_000);
+});

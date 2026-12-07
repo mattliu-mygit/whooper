@@ -830,6 +830,23 @@ which run in sessions of their own, and whooper ask --stop saves the record itse
 `asks/<n>.stop` either way, and a retry removes it too. An ask that ended on its own meanwhile keeps
 what it saved. It writes only in the run's `asks/` folder and posts nothing.
 
+### Queue follow-ups
+
+While an answer runs, the Ask panel's box stays open: its button says Queue, and each follow-up sent
+then waits under the answer, in a list headed "Queued · 2", with Send now, Edit, and Remove. ↑ in the
+empty box edits the last one. When the answer ends, answered or stopped, the page asks the next as a
+follow-up in the same conversation, one at a time, in order. An answer that failed or was interrupted,
+or a follow-up whooper ask refused before it started, which goes back first in the list, pauses the
+list with Resume and Clear. Send now stops the answer that runs, as Stop does, and asks that one next.
+A follow-up waits too while you edit it.
+
+The page sends each queued follow-up itself. `bin/whooper ask <run-id> --queue <n> [--queued
+<question>]... [--json]` only saves conversation n's list, in order, in `asks/queue.json`, by the
+number of the conversation's first ask; none clears it. whooper show lists the file as `ask_queue`, so
+the list comes back after the page reloads, as when Prompting Time restarts: the answer that ran was
+interrupted, so the list waits for Resume. It refuses a number that names no conversation's first ask
+and an empty question.
+
 ## Explain a PR in plain words
 
 The walkthrough opens with About this PR, the overview's `explainer`, open under the verdict and

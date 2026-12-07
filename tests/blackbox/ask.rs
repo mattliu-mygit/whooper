@@ -2680,3 +2680,80 @@ fn the_codex_ask_run_runs_with_full_access_and_its_conversation_resumes_one_sess
     assert_eq!(deleted(), "delete --force codex-1\n");
     assert_eq!(codex_resumed(&a.recorded("args.3")), None);
 }
+
+#[test]
+fn queue_saves_the_follow_ups_queued_in_a_conversation_which_show_lists_and_refuses_what_it_cannot_place()
+ {
+    let a = Ask::new();
+    assert_eq!(a.ask(&[RUN_ID, "Why 500?"]).status.code(), Some(0));
+    assert_eq!(
+        a.ask(&[RUN_ID, "And before?", "--thread", "1"])
+            .status
+            .code(),
+        Some(0)
+    );
+    let queued = |shown: &Value| shown["ask_queue"].clone();
+    let show = |args: &[&str]| -> Value { serde_json::from_str(&a.w.ok(args)).unwrap() };
+    assert_eq!(queued(&show(&["show", RUN_ID, "--asks"])), json!({}));
+
+    // A question that starts with -- is a question, as --queued's value.
+    let out = a.ask(&[
+        RUN_ID,
+        "--queue",
+        "1",
+        "--queued",
+        "--why not 422?",
+        "--queued",
+        "And from the API?",
+        "--json",
+    ]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out).2);
+    let want = json!(["--why not 422?", "And from the API?"]);
+    assert_eq!(
+        serde_json::from_str::<Value>(&text(&out).1).unwrap(),
+        json!({"thread": 1, "queued": want})
+    );
+    assert_eq!(
+        queued(&show(&["show", RUN_ID, "--asks"])),
+        json!({"1": want})
+    );
+    assert_eq!(queued(&show(&["show", RUN_ID])), json!({"1": want}));
+    // It asks nothing: no new ask.
+    assert!(!a.run.join("asks/3.json").exists());
+
+    // No --queued clears it, and the file goes with the last conversation's queue.
+    let out = a.ask(&[RUN_ID, "--queue", "1"]);
+    assert_eq!(
+        text(&out).1,
+        "Cleared the follow-ups queued in conversation 1.\n"
+    );
+    assert!(!a.run.join("asks/queue.json").exists());
+    assert_eq!(queued(&show(&["show", RUN_ID])), json!({}));
+
+    for (args, why) in [
+        (
+            vec![RUN_ID, "--queue", "2", "--queued", "Q"],
+            "give --thread 1",
+        ),
+        (
+            vec![RUN_ID, "--queue", "9", "--queued", "Q"],
+            "no saved ask 9",
+        ),
+        (vec![RUN_ID, "--queue", "1", "--queued", " "], "is empty"),
+        (vec![RUN_ID, "--queued", "Q"], "needs --queue"),
+        (
+            vec![RUN_ID, "--queue", "1", "--thread", "1"],
+            "--queue saves the follow-ups",
+        ),
+        (
+            vec![RUN_ID, "Q", "--queue", "1"],
+            "--queue saves the follow-ups",
+        ),
+        (vec![RUN_ID, "--queue"], "usage: whooper ask"),
+    ] {
+        let out = a.ask(&args);
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        assert!(text(&out).2.contains(why), "{args:?}: {}", text(&out).2);
+    }
+    assert!(!a.run.join("asks/queue.json").exists());
+}

@@ -4,7 +4,7 @@ import { createFeedback, FeedbackLine, LineView, SLOW_MS } from "../feedback";
 import { readPatch, showsLine } from "../patch";
 import { askStatus, VETTED, type Ask, type Review } from "../protocol";
 import { createSameMemo } from "../same";
-import { askThreads, type PageStore } from "../store";
+import { askThreads, type AskQueue, type PageStore } from "../store";
 import { aiLabel, answerMarkdown, TITLE } from "../text";
 import { ASK_WIDTH, askWidth, fitAskWidth, type AskWidth } from "./askWidth";
 import { EDIT_DRAFT } from "../DraftThread";
@@ -635,9 +635,8 @@ function otherLabel(thread: Ask[]): string {
   return word ? `${count} · ${word}` : count;
 }
 
-/** What a question the panel sends is about: text the user selected, a conversation it follows up,
- * or the whole review. */
-type About = { quote: string; from: string } | { thread: number } | null;
+/** What a new question the panel sends is about: text the user selected, or the whole review. */
+type About = { quote: string; from: string } | null;
 
 /** The Ask panel at the review's right: a conversation with Whooper's ask agent about this PR, which
  * folds to a rail, and which its left edge resizes. */
@@ -659,23 +658,18 @@ export function AskPanel(props: { ask: AskState; width?: AskWidth }) {
   // The question that runs, shown in the conversation while it does, or after it failed.
   const [asked, setAsked] = createSignal<string | null>(null);
   const feedback = createFeedback();
-  // The question sent and not yet answered, with the asks the review had then, until whooper ask's
-  // record of it, which it writes as it starts, arrives with a read of the review: from then the
-  // record shows the question and how it goes, as it does after the user leaves and comes back.
+  // The new question sent and not yet answered, with the asks the review had then, until whooper
+  // ask's record of it, which it writes as it starts, arrives with a read of the review: from then the
+  // record shows the question and how it goes, as it does after the user leaves and comes back. A
+  // follow-up goes through the conversation's queue in the store instead (store.followUp).
   const [sending, setSending] = createSignal<{ text: string; about: About; before: ReadonlySet<number> } | null>(null);
   const arrived = createMemo(() => {
     const now = sending();
     if (!now) return null;
-    const about = now.about;
     return (
       threads()
         .flat()
-        .find(
-          (a) =>
-            !now.before.has(a.id) &&
-            a.question === now.text &&
-            (about && "thread" in about ? a.thread === about.thread : a.thread === a.id && (a.quote ?? null) === (about?.quote ?? null)),
-        ) ?? null
+        .find((a) => !now.before.has(a.id) && a.question === now.text && a.thread === a.id && (a.quote ?? null) === (now.about?.quote ?? null)) ?? null
     );
   });
   let box: HTMLTextAreaElement | undefined;
@@ -690,13 +684,47 @@ export function AskPanel(props: { ask: AskState; width?: AskWidth }) {
     return first?.quote ? { text: first.quote, from: first.from ?? "the review" } : null;
   };
   const others = () => threads().filter((t) => t !== thread());
+  // The shown conversation's queue, whether an answer runs in it, and why its queue waits, if it does:
+  // whooper ask's refusal, or "" after its last ask failed or was interrupted.
+  const queue = () => {
+    const t = thread();
+    return t ? store.askQueue(t[0].id) : undefined;
+  };
+  const running = () => {
+    const t = thread();
+    return !!t && (!!queue()?.sending || askStatus(t[t.length - 1]) === "asking");
+  };
+  const paused = () => {
+    const t = thread();
+    const q = queue();
+    if (!t || !q?.queued.length || running()) return null;
+    if (q.refused !== null) return q.refused;
+    return ["failed", "interrupted"].includes(askStatus(t[t.length - 1])) ? "" : null;
+  };
+  // A follow-up sent and not yet recorded: whooper ask writes its record as it starts.
+  const followingUp = () => {
+    const now = queue()?.sending;
+    return now && !thread()?.some((a) => a.id > now.after) ? now.question : null;
+  };
+  // Whether the box's question goes in the conversation's queue rather than at once.
+  const queues = () => running() || (queue()?.queued.length ?? 0) > 0;
+  // The queued follow-up whose editor is open, which holds its conversation's queue meanwhile.
+  const [editing, setEditing] = createSignal<Editing | null>(null);
+  createEffect(editing, (now) => (now ? store.holdQueue(now.thread) : undefined));
 
-  /** Sends the question in the box, or `asked` in its place, as a question queued from elsewhere. */
+  /** Sends the question in the box, or `asked` in its place, as a question queued from elsewhere: a
+   * follow-up goes in the conversation's queue, which asks it at once when nothing runs or waits. */
   async function send(asked?: string) {
     const text = (asked ?? untrack(question)).trim();
-    if (!text || feedback.busy()) return;
+    if (!text) return;
     const now = untrack(props.ask.current);
-    const about: About = now.kind === "thread" ? { thread: now.id } : now.quote ? { quote: now.quote.text, from: now.quote.from } : null;
+    if (now.kind === "thread") {
+      store.followUp(now.id, text);
+      setQuestion("");
+      return;
+    }
+    if (feedback.busy()) return;
+    const about: About = now.quote ? { quote: now.quote.text, from: now.quote.from } : null;
     setSending({ text, about, before: new Set(untrack(threads).flat().map((a) => a.id)) });
     setAsked(text);
     setQuestion("");
@@ -739,6 +767,8 @@ export function AskPanel(props: { ask: AskState; width?: AskWidth }) {
   createEffect(
     () => props.ask.current(),
     (now) => {
+      // The panel shows the same conversation again once its first question's call ends.
+      if (untrack(editing)?.thread !== (now.kind === "thread" ? now.id : null)) setEditing(null);
       const running = untrack(() => arrived()?.thread);
       if (now.kind === "thread" && now.id === running) return;
       feedback.clear();
@@ -832,6 +862,30 @@ export function AskPanel(props: { ask: AskState; width?: AskWidth }) {
               </Show>
             )}
           </For>
+          <Show when={followingUp()}>
+            {(text) => (
+              <div class="ask-answer">
+                <p class="ask-question">{text()}</p>
+                <LineView line={{ pending: "Asking…", slow: false }} held={false} />
+              </div>
+            )}
+          </Show>
+          <Show when={thread() && queue()?.queued.length ? thread()![0].id : null}>
+            {(id) => (
+              <AskQueueList
+                store={store}
+                thread={id()}
+                queue={queue()!}
+                paused={paused()}
+                editing={editing()}
+                edit={setEditing}
+                done={() => {
+                  setEditing(null);
+                  box?.focus();
+                }}
+              />
+            )}
+          </Show>
           <Show when={!arrived()}>
             <Show when={feedback.line() ? asked() : null}>{(text) => <p class="ask-question">{text()}</p>}</Show>
             <FeedbackLine feedback={feedback} held={false} />
@@ -862,11 +916,17 @@ export function AskPanel(props: { ask: AskState; width?: AskWidth }) {
                 event.preventDefault();
                 void send();
               }
+              // ↑ in an empty box edits the last queued follow-up, as a chat's ↑ edits the last message.
+              const last = queue()?.queued.at(-1);
+              if (event.key === "ArrowUp" && !question() && last && thread()) {
+                event.preventDefault();
+                setEditing({ thread: thread()![0].id, id: last.id });
+              }
             }}
           />
           <div class="w-thread-actions">
-            <Button type="submit" variant="primary" disabled={feedback.pending() || !question().trim()}>
-              {feedback.pending() ? "Asking…" : "Ask"} <kbd>⌘↵</kbd>
+            <Button type="submit" variant="primary" disabled={(!thread() && feedback.pending()) || !question().trim()}>
+              {thread() ? (queues() ? "Queue" : "Ask") : feedback.pending() ? "Asking…" : "Ask"} <kbd>⌘↵</kbd>
             </Button>
           </div>
         </form>
@@ -874,6 +934,152 @@ export function AskPanel(props: { ask: AskState; width?: AskWidth }) {
         </Show>
       </aside>
     </Show>
+  );
+}
+
+/** A queued follow-up whose editor is open: its conversation, and its number in the queue. */
+type Editing = { thread: number; id: number };
+
+/**
+ * The follow-ups queued in a conversation, under its answers: "Queued · 2", then each one's question,
+ * cut to two lines until a click on it shows it whole, with Send now, which stops the answer that runs
+ * and asks this one next, Edit, and Remove. When a failure paused the queue, it says so, with Resume
+ * and Clear. `editing` is the follow-up whose editor is open, and `done` closes it.
+ */
+function AskQueueList(props: {
+  store: PageStore;
+  thread: number;
+  queue: AskQueue;
+  paused: string | null;
+  editing: Editing | null;
+  edit: (now: Editing) => void;
+  done: () => void;
+}) {
+  const sending = createFeedback();
+  const [whole, setWhole] = createSignal<ReadonlySet<number>>(new Set());
+  const toggle = (id: number) =>
+    setWhole((ids) => {
+      const next = new Set(ids);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  return (
+    <section class="ask-queue" aria-label="Queued follow-ups">
+      <p class="ask-queue-head">Queued · {props.queue.queued.length}</p>
+      <Show when={props.paused !== null}>
+        <p class="ask-queue-paused">
+          <Show when={props.paused} fallback="Queue paused after a failure">
+            {(why) => (
+              <>
+                <strong class="w-failed">Queue paused:</strong> {why()}
+              </>
+            )}
+          </Show>
+          {" · "}
+          <button type="button" class="w-link" onClick={() => props.store.resumeQueue(props.thread)}>
+            Resume
+          </button>
+          {" · "}
+          <button type="button" class="w-link" onClick={() => props.store.clearQueue(props.thread)}>
+            Clear
+          </button>
+        </p>
+      </Show>
+      <ol class="ask-queue-items">
+        {/* By number, since each change of the queue draws new copies of its follow-ups, and an open
+            editor keeps what the user typed. */}
+        <For each={props.queue.queued} keyed={(item) => item.id}>
+          {(item) => (
+            <li class="ask-queued">
+              <Show
+                when={props.editing?.thread === props.thread && props.editing.id === item().id}
+                fallback={
+                  <>
+                    <button type="button" class="ask-queued-text" aria-expanded={whole().has(item().id) ? "true" : "false"} onClick={() => toggle(item().id)}>
+                      <span class="ask-queued-words">{item().question}</span>
+                    </button>
+                    <div class="ask-queued-actions">
+                      <button
+                        type="button"
+                        class="w-link"
+                        disabled={sending.pending()}
+                        onClick={() =>
+                          void sending.run("Sending…", async () => {
+                            await props.store.sendQueuedNow(props.thread, item().id);
+                            return {};
+                          })
+                        }
+                      >
+                        Send now
+                      </button>
+                      <button type="button" class="w-link" onClick={() => props.edit({ thread: props.thread, id: item().id })}>
+                        Edit
+                      </button>
+                      <button type="button" class="w-link" onClick={() => props.store.removeQueued(props.thread, item().id)}>
+                        Remove
+                      </button>
+                    </div>
+                  </>
+                }
+              >
+                <QueuedEditor
+                  question={item().question}
+                  save={(text) => {
+                    props.store.editQueued(props.thread, item().id, text);
+                    props.done();
+                  }}
+                  cancel={props.done}
+                />
+              </Show>
+            </li>
+          )}
+        </For>
+      </ol>
+      <FeedbackLine feedback={sending} held={false} />
+      <Show when={props.queue.saveFailed}>{(why) => <p class="w-hint ask-queue-head">Kept only until the page reloads: {why()}</p>}</Show>
+    </section>
+  );
+}
+
+/** The editor of a queued follow-up: ⌘↵ or Save keeps the new text, Esc or Cancel the old. */
+function QueuedEditor(props: { question: string; save: (text: string) => void; cancel: () => void }) {
+  const [text, setText] = createSignal(untrack(() => props.question));
+  const save = () => {
+    const now = text().trim();
+    if (now) props.save(now);
+  };
+  return (
+    <div class="ask-queued-edit">
+      <textarea
+        class="w-textarea"
+        aria-label="Queued follow-up"
+        rows={2}
+        value={text()}
+        ref={(element: HTMLTextAreaElement) =>
+          requestAnimationFrame(() => {
+            element.focus();
+            element.setSelectionRange(element.value.length, element.value.length);
+          })
+        }
+        onInput={(event) => setText(event.currentTarget.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+            event.preventDefault();
+            save();
+          } else if (event.key === "Escape") {
+            // Before the panel's Esc, which would stop the answer that runs.
+            event.preventDefault();
+            props.cancel();
+          }
+        }}
+      />
+      <div class="w-thread-actions">
+        <Button disabled={!text().trim()} onClick={save}>
+          Save <kbd>⌘↵</kbd>
+        </Button>
+        <Button onClick={() => props.cancel()}>Cancel</Button>
+      </div>
+    </div>
   );
 }
 

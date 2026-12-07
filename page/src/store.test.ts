@@ -248,6 +248,8 @@ describe("the page store", () => {
       `${run}/base`,
       `${run}/asks/2.prompt.md`,
       `${run}/asks/2.transcript.jsonl`,
+      `${run}/asks/queue.json`,
+      `${run}/asks/.queue.json.Ab12Cd`,
       "locks/example-org-widgets-101/work/clone/x.go",
       "run.log",
     ];
