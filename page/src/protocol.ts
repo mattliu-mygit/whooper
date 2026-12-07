@@ -526,7 +526,10 @@ export interface Shown {
  * starts at (since_head: the posted head, or a later one a follow-up the user did not post read; left
  * out by an older Whooper), and each comment the user posted there, by the ID the overview's follow_up
  * names it by, with its link on GitHub and its thread's replies; the link is null when Whooper
- * couldn't find the posted review on GitHub. */
+ * couldn't find the posted review on GitHub. review_message is the review's message as the item m the
+ * follow-up checks too, with the comments in the PR's conversation since as its replies, and whether
+ * the author edited the PR's body since (null when unknown); left out for a review without a message,
+ * and by an older Whooper. */
 export interface FollowUp {
   run_id: string;
   reviewed_head: string;
@@ -534,13 +537,17 @@ export interface FollowUp {
   head_sha: string;
   review_url: string | null;
   message: string;
-  comments: { id: string; url: string | null; path: string; line: number | null; body: string; replies: { author: string; created_at: string; body: string; url: string | null }[] }[];
+  comments: { id: string; url: string | null; path: string; line: number | null; body: string; replies: FollowUpReply[] }[];
+  review_message?: { id: "m"; url: string | null; body: string; replies: FollowUpReply[]; body_changed?: boolean | null };
 }
+
+/** A reply in a posted comment's thread, or a comment in the PR's conversation after the review. */
+export type FollowUpReply = { author: string; created_at: string; body: string; url: string | null };
 
 /** What a follow-up review says became of one comment the user posted: fixed and answered when the
  * fix or answer holds, fixed_incorrectly and answer_wrong when it doesn't, which an older follow-up
- * never says. */
-export type FollowUpStatus = "fixed" | "fixed_incorrectly" | "answered" | "answer_wrong" | "open";
+ * never says, and for the review message m alone, no_ask when it asks nothing. */
+export type FollowUpStatus = "fixed" | "fixed_incorrectly" | "answered" | "answer_wrong" | "open" | "no_ask";
 
 /** One image of a PR's description: its type, such as image/png, once Whooper saved it, or why it
  * didn't, such as "GitHub answered HTTP 404". */
@@ -680,18 +687,21 @@ export interface DroppedComment {
  * hold, from findings.json's thread_replies as whooper-show keeps it: whooper-submit posts it as a
  * reply in that thread on GitHub. */
 export interface ThreadReply {
-  /** reply-c1 for the reply to c1. */
+  /** reply-c1 for the reply to c1, reply-m for the reply to the review message. */
   id: string;
-  /** The comment it answers, by its ID in follow-up.json, such as c1. */
+  /** The comment it answers, by its ID in follow-up.json, such as c1, or m for the review message. */
   comment: string;
-  /** That comment's GitHub ID and link. */
-  github_id: number;
+  /** That comment's GitHub ID and link; null for m, which has no thread. */
+  github_id: number | null;
   url: string | null;
-  path: string;
+  /** null for m, whose reply posts as a comment in the PR's conversation. */
+  path: string | null;
   line: number | null;
   title: string;
   /** The reply as it would post, opened with its Conventional Comments label. */
   body: string;
+  /** For m, the message the reply quotes above its body when it posts. */
+  quote?: string;
 }
 
 /** findings.json, which fits schemas/findings.json. */
@@ -852,7 +862,8 @@ export interface Overview {
    * uses. A review from before it has none, and one from before its point has only what, why,
    * how_it_fits, and glossary, until whooper explain writes one. */
   explainer?: Explainer;
-  /** For a follow-up review, what became of each comment the user posted, by its ID in follow-up.json. */
+  /** For a follow-up review, what became of each comment the user posted, and of the review message
+   * as m, by its ID in follow-up.json. */
   follow_up?: {
     summary: string;
     /** problem says what is still wrong, for fixed_incorrectly and answer_wrong. */

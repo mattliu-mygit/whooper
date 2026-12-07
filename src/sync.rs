@@ -19,9 +19,10 @@
 //! GitHub fails a read it works on for more than about 10 seconds with HTTP 504, so a read GitHub
 //! times out on is read again in two halves, down to one PR, until the sync has read for READ_SECONDS.
 //!
-//! For each open PR whose newest posted review is a comment, a sync also reads the PR's review threads,
-//! in reads of their own, and puts a follow-up on the recheck list when someone other than the user
-//! and no bot replied in a thread of that review since the PR's newest review
+//! For each open PR whose newest posted review is a comment, a sync also reads the PR's review threads
+//! and conversation comments, in reads of their own, and puts a follow-up on the recheck list when
+//! someone other than the user and no bot replied in a thread of that review, or, for a review with a
+//! message, commented in the PR's conversation after it, since the PR's newest review
 //! (crate::follow_up::new_replies), with no code change too.
 //!
 //! A sync holds an exclusive flock on <state>/sync while it runs, and whooper-select holds it too, so
@@ -48,8 +49,9 @@ const CHUNK: usize = 25;
 /// PRs a read asks the checks' lists of at once: GitHub takes about 0.4 seconds a PR to list 100
 /// checks, and example-org/widgets's PRs have about 140, so 10 took it 4 seconds and 20 failed with HTTP 504.
 const CHECKS_CHUNK: usize = 8;
-/// PRs a read asks the review threads of at once (crate::follow_up::THREAD_FIELDS): up to 100 threads
-/// of 100 comments each is 10,000 nodes a PR, so 8 come to 80,000 of GitHub's 500,000.
+/// PRs a read asks the review threads and conversation comments of at once
+/// (crate::follow_up::REPLY_FIELDS): up to 100 threads of 100 comments each and 100 conversation
+/// comments is about 10,100 nodes a PR, so 8 come to about 81,000 of GitHub's 500,000.
 const THREADS_CHUNK: usize = 8;
 /// How long a sync may read GitHub in all, in seconds: past it, it reads no more, and the PRs left
 /// fail with why, so reads GitHub keeps timing out on never hold the sync lock for long.
@@ -248,19 +250,21 @@ fn checks_query(chunk: &[&Target]) -> String {
     query_of(chunk, crate::details::CHECKS)
 }
 
-/// The read of the review threads of each PR in chunk.
+/// The read of the review threads and conversation comments of each PR in chunk.
 fn threads_query(chunk: &[&Target]) -> String {
-    query_of(chunk, crate::follow_up::THREAD_FIELDS)
+    query_of(chunk, crate::follow_up::REPLY_FIELDS)
 }
 
-/// The new replies in the threads of the user's posted comment (crate::follow_up::new_replies) of each
-/// PR of open, the open PRs a sync read, by <owner>/<repo>#<pr>; it reads the threads only of those
+/// The new replies to the user's posted comment (crate::follow_up::new_replies) of each PR of open, the
+/// open PRs a sync read, by <owner>/<repo>#<pr>, where login is the user and bots [github]
+/// review_bots; it reads the threads only of those
 /// whose newest posted review is a comment (follow_up::watches), so most syncs read none. A PR whose
 /// threads couldn't be read has none; read_all logged why.
 fn read_replies(
     reads: &mut Reads,
     state: &Path,
     bots: &[String],
+    login: &str,
     open: &[&Target],
 ) -> Result<HashMap<String, crate::follow_up::NewReplies>> {
     let mut found = HashMap::new();
@@ -286,7 +290,7 @@ fn read_replies(
     )? {
         if let Some(replies) = answer
             .ok()
-            .and_then(|pr| crate::follow_up::new_replies(state, &target.run, &pr, bots))
+            .and_then(|pr| crate::follow_up::new_replies(state, &target.run, &pr, bots, login))
         {
             found.insert(key(&target.repo, target.pr), replies);
         }
@@ -1037,7 +1041,7 @@ pub fn check_one(state: &Path, settings: &SyncSettings, run_id: &str) -> Result<
     } else {
         vec![]
     };
-    let replies = read_replies(&mut reads, state, &settings.bots, &open)?;
+    let replies = read_replies(&mut reads, state, &settings.bots, &settings.login, &open)?;
     let Some(_held) = crate::lock::try_exclusive(&folder(state))? else {
         return not_checked("a sync runs now, which saves what it finds");
     };
@@ -1156,7 +1160,13 @@ pub fn sync(state: &Path, settings: &SyncSettings) -> Result<Value> {
     }
     save_details(&mut reads, read_prs)?;
     let open_targets: Vec<&Target> = open_now.iter().map(|(_, t, _)| *t).collect();
-    let replies = read_replies(&mut reads, state, &settings.bots, &open_targets)?;
+    let replies = read_replies(
+        &mut reads,
+        state,
+        &settings.bots,
+        &settings.login,
+        &open_targets,
+    )?;
     check_rebases(state, &before, &moved, &mut prs)?;
     let (follow_ups, rereviews) = queue_next_reviews(state, &moved, &open_now, &replies, &mut prs)?;
     save_since(&moved, &prs)?;

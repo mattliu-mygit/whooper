@@ -1809,17 +1809,36 @@ replies, with `response` null; such a submit counts as no posted review, so the 
 checks the review you posted. When a reply fails, the replies after it are not posted, and
 whooper-submit says which.
 
+The review's message is checked too, when it says anything. `follow-up.json`'s `review_message`
+holds it as item `m`, with its link on GitHub and its replies: the comments in the PR's conversation
+written after you posted the review, by anyone but you and but a bot, and `body_changed`, whether the
+author edited the PR's body since the review read it. The prompt lists `m` first. The agent judges it
+with the same statuses, or `no_ask` for a message that asks nothing, such as thanks or a summary of
+the line comments, which leaves it out of the counts. A message's design question counts as
+`answered` only when someone answers that question, not when the author fixes the line comments. For
+an `m` that doesn't hold or is still `open`, the agent drafts a reply with `comment` `m`. A review
+message has no thread, so whooper-submit posts that reply as a comment in the PR's conversation with
+`POST repos/<o>/<r>/issues/<n>/comments`, its body the `AI comment (vetted)` line, the message quoted,
+and the reply; the request names it as `{"issue_comment": true, "body": ...}`. Your comments shows
+`m` first as Review message, with a link to the review. For example, your review of #12 asked
+"Did you consider a batch route instead of the queue?" and left 3 line comments; the author fixed
+the 3 and never answered; the follow-up says `3 of 4 addressed · review message still open`. A follow-up from before this has no `review_message`, and its counts cover its
+comments alone.
+
 Its row in the lists says `follow-up · 2 of 4 addressed · 1 doesn't hold`, and its notification, when
 `[schedule] notify` names a script, is titled `Whooper followed up on <repo>#<pr>` and starts with
 `Your comments: 2 of 4 addressed · 1 doesn't hold.` Other reviews show none of this. whooper-status
-gives each review `follow_up`: null for a review that is no follow-up, else `addressed`, `total`, and
-`wrong`, or `{}` while it runs or before its overview says; whooper-show gives `follow_up`, what
+gives each review `follow_up`: null for a review that is no follow-up, else `addressed`, `total`,
+`wrong`, and `message_open`, true when the review message is still open, which adds `· review message
+still open` to the row, or `{}` while it runs or before its overview says; whooper-show gives `follow_up`, what
 `follow-up.json` holds, or null, and `findings`' `thread_replies` as Whooper keeps them.
 
 New replies queue a follow-up too, with no code change. For each open PR whose newest posted review
-is a comment, each sync reads the PR's newest 100 review threads, 8 PRs a read, about 1 point of
-GitHub's rate limit a PR. A reply in a thread that review started, by anyone but you and but a bot
-(a GitHub Bot account or a login in `[github] review_bots`), that the PR's newest review has not seen
+is a comment, each sync reads the PR's newest 100 review threads and newest 100 conversation
+comments, 8 PRs a read, about 1 point of GitHub's rate limit a PR. A reply in a thread that review
+started, or, when the review has a message, a comment in the PR's conversation written after you
+posted it, by anyone but you (`[user] github_login`) and but a bot (a GitHub Bot account or a login
+in `[github] review_bots`), that the PR's newest review has not seen
 (not in its `github.json`, and written after it started), queues a follow-up at the PR's head with
 `follow_up`'s `new_replies`, `reply_id`, the newest such reply's GitHub ID, and `reply_head`. Its
 record is `<head>.r<reply_id>.follow_up.json`, so a further reply queues another follow-up at the

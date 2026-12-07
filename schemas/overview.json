@@ -221,11 +221,11 @@
     },
     "follow_up": {
       "type": "object",
-      "description": "For a follow-up review, whose facts list the comments the user posted, what became of each, for the walkthrough's Your comments.",
+      "description": "For a follow-up review, whose facts list the comments the user posted and, as m, the review's message when it has one, what became of each, for the walkthrough's Your comments.",
       "required": ["summary", "comments"],
       "additionalProperties": false,
       "properties": {
-        "summary": { "type": "string", "minLength": 1, "maxLength": 500, "description": "How the author answered the comments, in one or two short sentences." },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 500, "description": "How the author answered the comments and the review message, in one or two short sentences." },
         "comments": {
           "type": "array",
           "items": {
@@ -233,9 +233,9 @@
             "required": ["id", "summary", "status", "evidence"],
             "additionalProperties": false,
             "properties": {
-              "id": { "type": "string", "pattern": "^c[1-9][0-9]*$", "description": "The comment's ID in the facts, such as c1." },
-              "summary": { "type": "string", "minLength": 1, "maxLength": 200, "description": "What the comment asked, in at most 12 words." },
-              "status": { "enum": ["fixed", "fixed_incorrectly", "answered", "answer_wrong", "open"], "description": "fixed and answered when the fix or answer holds; fixed_incorrectly and answer_wrong when it does not." },
+              "id": { "type": "string", "pattern": "^(c[1-9][0-9]*|m)$", "description": "The comment's ID in the facts, such as c1, or m for the review's message." },
+              "summary": { "type": "string", "minLength": 1, "maxLength": 200, "description": "What the comment or message asked, in at most 12 words." },
+              "status": { "enum": ["fixed", "fixed_incorrectly", "answered", "answer_wrong", "open", "no_ask"], "description": "fixed and answered when the fix or answer holds; fixed_incorrectly and answer_wrong when it does not; no_ask only for m, a message that asks nothing, which is left out of the counts." },
               "evidence": { "type": "string", "minLength": 1, "maxLength": 600, "description": "Why: the file and line at the head, what was run, or the words of the reply that answer it." },
               "problem": { "type": "string", "minLength": 1, "maxLength": 600, "description": "For fixed_incorrectly and answer_wrong, required: what is still wrong, in plain words." },
               "path": { "type": ["string", "null"], "description": "The file at the head the evidence points at." },

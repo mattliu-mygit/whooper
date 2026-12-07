@@ -266,7 +266,7 @@ pub fn review_stack(
 }
 
 /// text with "> " before each line, as Markdown quotes it.
-fn quoted(text: &str) -> String {
+pub fn quoted(text: &str) -> String {
     text.trim_end()
         .lines()
         .map(|line| format!("> {line}").trim_end().to_string())
@@ -275,8 +275,9 @@ fn quoted(text: &str) -> String {
 }
 
 /// The follow-up section of a review's prompt, prompts/review-follow-up.md filled in from the
-/// follow-up.json saved in run (crate::follow_up): the review the user posted, each of its comments
-/// with an ID and its thread's replies, and how follow-up.patch holds what changed since.
+/// follow-up.json saved in run (crate::follow_up): the review the user posted, its message as item m
+/// with the comments in the PR's conversation since, when it has one, each of its comments with an ID
+/// and its thread's replies, and how follow-up.patch holds what changed since.
 pub fn review_follow_up(whooper: &Whooper, run: &Path) -> Result<String> {
     let Some(saved) = crate::follow_up::read(run) else {
         return Ok(String::new());
@@ -316,30 +317,26 @@ pub fn review_follow_up(whooper: &Whooper, run: &Path) -> Result<String> {
                 text.push_str("\n\nNo replies in its thread.");
             } else {
                 text.push_str("\n\nReplies in its thread, oldest first:\n");
-                for r in replies {
-                    let body = quoted(r["body"].as_str().unwrap_or_default()).replace('\n', "\n  ");
-                    text.push_str(&format!(
-                        "\n- @{}, {}:\n  {body}",
-                        r["author"].as_str().unwrap_or("ghost"),
-                        r["created_at"].as_str().unwrap_or_default()
-                    ));
-                }
+                text.push_str(&listed_replies(&replies));
             }
             text
         })
         .collect();
+    // The review's message comes first, as item m, when it said anything.
+    let review_message = saved.get("review_message").filter(|m| m.is_object());
+    if let Some(m) = review_message {
+        let posted_github = saved
+            .get("run_id")
+            .and_then(Value::as_str)
+            .and_then(|id| Some(run.parent()?.join(id).join("github.json")));
+        listed.insert(0, message_item(m, posted_github.as_deref()));
+    }
     if comments.is_empty() {
         listed.push("The review posted no comment on a line, only its message.".into());
     }
     if saved.get("threads_read") != Some(&Value::Bool(true)) {
         listed.push("Whooper couldn't find the posted review in `github.json`, so the comments above come from what Whooper posted, with no replies: look for their threads in `github.json`.".into());
     }
-    let message = saved
-        .get("message")
-        .and_then(Value::as_str)
-        .filter(|m| !m.trim().is_empty())
-        .map(|m| format!(" Its message said:\n\n{}", quoted(m)))
-        .unwrap_or_default();
     let patch = run.join(crate::follow_up::PATCH).display().to_string();
     let since = match saved.get("since").and_then(Value::as_str) {
         Some("same_base") if since_head == head => format!(
@@ -367,8 +364,8 @@ pub fn review_follow_up(whooper: &Whooper, run: &Path) -> Result<String> {
             values["user_name"]
         )
     };
-    // Why sync queued it: new commits that change the code, new replies in the comments' threads, or
-    // both, as follow_up::queue and queue_replies saved new_replies.
+    // Why sync queued it: new commits that change the code, new replies in the comments' threads or
+    // the PR's conversation, or both, as follow_up::queue and queue_replies saved new_replies.
     let replies = saved
         .get("new_replies")
         .and_then(Value::as_u64)
@@ -377,21 +374,72 @@ pub fn review_follow_up(whooper: &Whooper, run: &Path) -> Result<String> {
     let why = match (replies, since_head == head) {
         (0, _) => "The author has since pushed commits that change the PR's code.".to_string(),
         (_, true) => format!(
-            "Since the last review, the comments' threads have {new_replies}, with no code change."
+            "Since the last review, the review has {new_replies}, in its comments' threads or the PR's conversation, with no code change."
         ),
         (_, false) => format!(
-            "The author has since pushed commits that change the PR's code, and the comments' threads have {new_replies}."
+            "The author has since pushed commits that change the PR's code, and the review has {new_replies}, in its comments' threads or the PR's conversation."
         ),
     };
     values.insert("reviewed_head", reviewed);
     values.insert("since_head", since_head);
     values.insert("again", again);
     values.insert("why", why);
-    values.insert("count", fsx::plural(comments.len(), "comment", "comments"));
-    values.insert("message", message);
+    let count = fsx::plural(comments.len(), "comment", "comments");
+    let count = match review_message {
+        Some(_) => format!("a review message and {count}"),
+        None => count,
+    };
+    values.insert("count", count);
     values.insert("comments", listed.join("\n\n"));
     values.insert("since", since);
     fill(&template("review-follow-up")?, &values)
+}
+
+/// replies, of a thread or of the PR's conversation, as the follow-up section lists them: each on a
+/// line of its own with its author and time, its text quoted under it.
+fn listed_replies(replies: &[Value]) -> String {
+    replies
+        .iter()
+        .map(|r| {
+            let body = quoted(r["body"].as_str().unwrap_or_default()).replace('\n', "\n  ");
+            format!(
+                "\n- @{}, {}:\n  {body}",
+                r["author"].as_str().unwrap_or("ghost"),
+                r["created_at"].as_str().unwrap_or_default()
+            )
+        })
+        .collect()
+}
+
+/// Item m of the follow-up section: the posted review's message, follow-up.json's review_message, with
+/// the comments in the PR's conversation since it was posted, and whether the PR's body changed since
+/// the posted review read it, from posted_github, that review's github.json.
+fn message_item(m: &Value, posted_github: Option<&Path>) -> String {
+    let link = m["url"]
+        .as_str()
+        .map(|u| format!(" ([on GitHub]({u}))"))
+        .unwrap_or_default();
+    let mut text = format!(
+        "#### {}: the review's message{link}\n\n{}",
+        crate::follow_up::REVIEW_MESSAGE,
+        quoted(m["body"].as_str().unwrap_or_default())
+    );
+    let replies = m["replies"].as_array().cloned().unwrap_or_default();
+    if replies.is_empty() {
+        text.push_str(
+            "\n\nNo one but the user and bots commented in the PR's conversation since the review.",
+        );
+    } else {
+        text.push_str("\n\nComments in the PR's conversation since the review, oldest first, without the user's and bots':\n");
+        text.push_str(&listed_replies(&replies));
+    }
+    if let (true, Some(then)) = (m["body_changed"] == true, posted_github) {
+        text.push_str(&format!(
+            "\n\nThe author edited the PR's body since the review read it: compare the body in `{}` with the one in this run's `github.json`.",
+            then.display()
+        ));
+    }
+    text
 }
 
 /// The section of a review's prompt that lists the user's drafts from the PR's previous review that
@@ -1724,6 +1772,57 @@ notes = "notes.md"
         );
         assert!(explain_text.contains(&ask_read), "{explain_text}");
         assert!(explain_text.contains("example-org/example-repo#12, reviewed at head `a1b2c3`"));
+    }
+
+    /// A follow-up lists the posted review's message as item m, first, with the comments in the PR's
+    /// conversation since, when follow-up.json has review_message; a review without a message lists
+    /// only its comments.
+    #[test]
+    fn a_follow_up_lists_the_review_message_as_m_only_when_there_is_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let w = whooper(dir.path());
+        let run = dir.path().join("runs").join("20310728T010000Z-12");
+        fs::create_dir_all(&run).unwrap();
+        let mut saved = json!({"run_id": "20310727T010000Z-12", "reviewed_head": "a1", "since_head": "a1",
+            "head_sha": "b2", "review_url": "https://github.com/o/r/pull/12#pullrequestreview-7",
+            "message": "", "threads_read": true, "since": "same_base", "patch": "follow-up.patch",
+            "new_replies": null, "comments": [{"id": "c1", "github_id": 70, "url": null, "path": "a.txt",
+            "line": 3, "side": "RIGHT", "body": "Why 3?", "replies": []}]});
+        let write =
+            |saved: &Value| fs::write(run.join(crate::follow_up::FILE), saved.to_string()).unwrap();
+        write(&saved);
+        let text = review_follow_up(&w, &run).unwrap();
+        assert!(text.contains("and posted 1 comment on GitHub."), "{text}");
+        assert!(!text.contains("#### m:"), "{text}");
+
+        saved["message"] = json!("Did you consider a batch route?");
+        saved["review_message"] = json!({"id": "m", "url": "https://github.com/o/r/pull/12#pullrequestreview-7",
+            "body": "Did you consider a batch route?", "body_changed": true,
+            "replies": [{"author": "alice", "created_at": "2031-07-28T02:00:00Z", "body": "Not yet.", "url": null}]});
+        write(&saved);
+        let text = review_follow_up(&w, &run).unwrap();
+        assert!(
+            text.contains("and posted a review message and 1 comment on GitHub."),
+            "{text}"
+        );
+        let m = text
+            .find("#### m: the review's message ([on GitHub](https://github.com/o/r/pull/12#pullrequestreview-7))\n\n> Did you consider a batch route?")
+            .expect(&text);
+        assert!(m < text.find("#### c1:").unwrap(), "{text}");
+        assert!(
+            text.contains("- @alice, 2031-07-28T02:00:00Z:\n  > Not yet."),
+            "{text}"
+        );
+        let then = run
+            .parent()
+            .unwrap()
+            .join("20310727T010000Z-12")
+            .join("github.json");
+        assert!(
+            text.contains(&format!("compare the body in `{}`", then.display())),
+            "{text}"
+        );
+        assert!(text.contains("`no_ask`, only for `m`"), "{text}");
     }
 
     /// The candidates the review left out reach the user as left-out draft comments, so the prompt

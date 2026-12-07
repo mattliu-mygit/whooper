@@ -150,6 +150,60 @@ describe("a follow-up review's walkthrough", () => {
     await waitFor(() => expect(within(items[0]).queryByRole("region", { name: "Draft reply to your comment c1" })).toBeNull());
   }, 30_000);
 
+  it("shows the review message first in Your comments, counts it unless it asks nothing, and its drafted reply quotes it", async () => {
+    const followUp = {
+      ...FOLLOW_UP,
+      message: "Did you consider a batch route?",
+      review_message: { id: "m" as const, url: FOLLOW_UP.review_url, body: "Did you consider a batch route?", replies: [], body_changed: false },
+    };
+    const overview = (status: "open" | "no_ask") => ({
+      ...retryOverview(),
+      follow_up: {
+        summary: "Fixed all 3 comments; the design question in the message is still open.",
+        comments: [
+          { id: "m", summary: "Consider a batch route instead of the queue", status, evidence: "No one answered it in the PR's conversation." },
+          { id: "c1", summary: "The delay overflows past 63 tries", status: "fixed" as const, evidence: "`delay` saturates." },
+          { id: "c2", summary: "Why 5 tries", status: "answered" as const, evidence: "alice answered." },
+          { id: "c3", summary: "Typo in sned", status: "fixed" as const, evidence: "`client.rs:3` says send." },
+        ],
+      },
+    });
+    const reply = { id: "reply-m", comment: "m", github_id: null, url: FOLLOW_UP.review_url, path: null, line: null, title: "a comment on the PR that answers your review message", body: "**question:** Did you weigh the batch route?", quote: "Did you consider a batch route?" };
+    const openUrl = vi.fn();
+    const findings: FindingsResult = { ...findingsOf("nit"), thread_replies: [reply] };
+    renderReview({ overview: overview("open"), follow_up: followUp, findings }, { openUrl });
+    await walkthrough();
+    expect(sectionFold("your-comments")).toHaveTextContent("Your comments 3 of 4 addressed · review message still open");
+    const section = document.querySelector<HTMLElement>('[data-part="your-comments"]')!;
+    const items = [...section.querySelectorAll<HTMLElement>(":scope ul > li")];
+    expect(items.map((item) => item.querySelector(".walk-comment-status")?.textContent)).toEqual(["Still open", "Fixed", "Answered", "Fixed"]);
+    expect(items[0]).toHaveTextContent("Still open Review message: Consider a batch route instead of the queue · Review");
+    expect(items[0]).toHaveTextContent("No one answered it in the PR's conversation.");
+    const card = within(items[0]).getByRole("region", { name: "Draft reply to your review message" });
+    expect(card).toHaveTextContent("Draft comment on the PR, quoting your message · included");
+    fireEvent.click(within(items[0]).getByRole("link", { name: "Review" }));
+    await waitFor(() => expect(openUrl).toHaveBeenCalledWith(FOLLOW_UP.review_url));
+  }, 30_000);
+
+  it("leaves a review message that asks nothing out of the count", async () => {
+    const followUp = { ...FOLLOW_UP, message: "Thanks!", review_message: { id: "m" as const, url: null, body: "Thanks!", replies: [] } };
+    const overview = {
+      ...retryOverview(),
+      follow_up: {
+        summary: "Fixed one.",
+        comments: [
+          { id: "m", summary: "Thanks", status: "no_ask" as const, evidence: "The message asks nothing." },
+          { id: "c1", summary: "The delay overflows past 63 tries", status: "fixed" as const, evidence: "`delay` saturates." },
+        ],
+      },
+    };
+    renderReview({ overview, follow_up: followUp });
+    await walkthrough();
+    expect(sectionFold("your-comments")).toHaveTextContent("Your comments 1 of 3 addressed");
+    const items = [...document.querySelectorAll<HTMLElement>('[data-part="your-comments"] ul > li')];
+    expect(items.map((item) => item.querySelector(".walk-comment-status")?.textContent)).toEqual(["No ask", "Fixed", "Not checked", "Not checked"]);
+  }, 30_000);
+
   it("counts an included thread reply against approving, as a finding that is no nit", () => {
     const findings: FindingsResult = { ...findingsOf("nit"), thread_replies: [REPLY] };
     const review = (choice: { included: boolean; text?: string }) =>

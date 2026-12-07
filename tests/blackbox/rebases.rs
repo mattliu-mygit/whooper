@@ -61,6 +61,10 @@ case "$*" in
     endpoint="$4"
     printf '%s %s\n' "$endpoint" "$(tr -d '\n' < "$input")" >> "$fakes/replies"
     echo '{"id": 2, "html_url": "https://github.com/sample-org/plain-repo/pull/12#discussion_r2"}' ;;
+  "api --method POST repos/sample-org/plain-repo/issues/12/comments --input "*)
+    for arg; do [ "$previous" = --input ] && input="$arg"; previous="$arg"; done
+    printf '%s %s\n' "$4" "$(tr -d '\n' < "$input")" >> "$fakes/replies"
+    echo '{"id": 3, "html_url": "https://github.com/sample-org/plain-repo/pull/12#issuecomment-3"}' ;;
   "api graphql "*reviewThreads*)
     if [ -f "$fakes/threads.json" ]; then cat "$fakes/threads.json"; else echo '{"data": {}}'; fi ;;
   "api graphql "*) cat "$fakes/graphql.json" ;;

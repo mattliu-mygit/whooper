@@ -248,7 +248,7 @@ export function countedDrafts(review: Review): Finding[] {
     .filter((r) => choice(r.id)?.included)
     .map((r): Finding => {
       const text = choice(r.id)?.text ?? r.body;
-      return { id: r.id, path: r.path, line: r.line ?? 0, side: "RIGHT", in_diff: true, title: r.title, draft: text, kind: commentLabel(text) === null ? "caller_visible_bug" : labelKind(text) };
+      return { id: r.id, path: r.path ?? "", line: r.line ?? 0, side: "RIGHT", in_diff: true, title: r.title, draft: text, kind: commentLabel(text) === null ? "caller_visible_bug" : labelKind(text) };
     });
   return [...dropped, ...replies, ...carried];
 }
@@ -1570,7 +1570,7 @@ export function createPageStore(link: HostLink) {
       const reply = state.review ? threadReplies(state.review).find((r) => r.id === finding) : undefined;
       const drafts = (await call("draft", [id, "remove", finding])) as Drafts;
       if (reply) {
-        const said = `Discarded. The reply to your comment ${reply.comment} won't post.`;
+        const said = `Discarded. The reply to ${reply.comment === "m" ? "your review message" : `your comment ${reply.comment}`} won't post.`;
         setState((s) => {
           if (s.review?.run_id !== id) return;
           s.review.drafts = drafts;

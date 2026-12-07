@@ -95,6 +95,15 @@ pub fn post_reply(
     )
 }
 
+/// Posts body as a comment in the conversation of repo's PR pr, as a reply to a review's message,
+/// which has no thread; GitHub's response, or why it failed, as post says.
+pub fn post_issue_comment(repo: &str, pr: &str, body: &str) -> std::result::Result<Value, String> {
+    post(
+        &format!("repos/{repo}/issues/{pr}/comments"),
+        &serde_json::json!({"body": body}),
+    )
+}
+
 /// POSTs input to GitHub's REST endpoint with gh api, and returns GitHub's response, or gh's error
 /// output and output when it fails.
 fn post(endpoint: &str, input: &Value) -> std::result::Result<Value, String> {

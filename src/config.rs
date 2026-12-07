@@ -375,8 +375,10 @@ pub fn check(values: &Object) -> Result<Limits> {
 pub struct SyncSettings {
     pub interval_minutes: i64,
     pub skip_closed: bool,
-    /// The logins of [github] review_bots, whose replies in the user's threads queue no follow-up.
+    /// The logins of [github] review_bots, whose replies to the user's review queue no follow-up.
     pub bots: Vec<String>,
+    /// [user] github_login, the user, whose own comments in a PR's conversation queue no follow-up.
+    pub login: String,
 }
 
 /// Reads [sync], with Whooper's defaults for what it leaves out, and fails on a value it cannot use.
@@ -398,18 +400,28 @@ pub fn read_sync(values: &Object) -> Result<SyncSettings> {
             config_path().display()
         )
     };
-    let bots = table(values, "github")
+    let login = table(values, "user")
+        .get("github_login")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    Ok(SyncSettings {
+        interval_minutes,
+        skip_closed,
+        bots: review_bots(values),
+        login,
+    })
+}
+
+/// The logins of [github] review_bots.
+pub fn review_bots(values: &Object) -> Vec<String> {
+    table(values, "github")
         .get("review_bots")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .filter_map(|b| b["login"].as_str().map(String::from))
-        .collect();
-    Ok(SyncSettings {
-        interval_minutes,
-        skip_closed,
-        bots,
-    })
+        .collect()
 }
 
 /// The config's [schedule], with Whooper's defaults for what it leaves out.
