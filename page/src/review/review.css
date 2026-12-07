@@ -2695,7 +2695,8 @@ button.walk-stack-box:focus-visible {
 }
 
 /* Each status's word says it; its color repeats it: green for a fix or answer that holds, red for one
-   that doesn't, orange for a comment still open or not checked. */
+   that doesn't, orange for a comment still open or not checked. A review message that asks nothing
+   (no_ask) keeps the text's color. */
 .walk-your-comments li[data-status="fixed"] .walk-comment-status,
 .walk-your-comments li[data-status="answered"] .walk-comment-status {
   color: var(--s-success);

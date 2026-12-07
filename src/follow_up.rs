@@ -16,14 +16,21 @@
 //! re-reviews the PR at the head. The walkthrough's Your comments and the list's row ("follow-up · 2 of
 //! 4 addressed · 1 doesn't hold") read the two together.
 //!
-//! New replies queue a follow-up too, with no code change: each sync reads the review threads of the
-//! open PRs whose newest posted review is a comment (THREAD_FIELDS), and a reply in a thread of that
-//! review that the newest review of the PR has not seen, by someone other than the user and no bot,
-//! queues a follow-up at the PR's head (queue_replies). Its record is named by the newest such reply
-//! too (crate::work::record_path), so a later reply queues another; a code change and replies at once
-//! queue one follow-up (queue). The agent judges whether each answer and fix holds, and for one that
-//! does not, drafts a reply in its thread (findings.json's thread_replies), which whooper submit posts
-//! as a reply there.
+//! New replies queue a follow-up too, with no code change: each sync reads the review threads and
+//! the conversation comments of the open PRs whose newest posted review is a comment (REPLY_FIELDS),
+//! and a reply in a thread of that review, or for a review with a message, a comment in the PR's
+//! conversation after it, that the newest review of the PR has not seen, by someone other than the
+//! user and no bot, queues a follow-up at the PR's head (queue_replies). Its record is named by the
+//! newest such reply too (crate::work::record_path), so a later reply queues another; a code change
+//! and replies at once queue one follow-up (queue). The agent judges whether each answer and fix
+//! holds, and for one that does not, drafts a reply in its thread (findings.json's thread_replies),
+//! which whooper submit posts as a reply there.
+//!
+//! The review's message is checked too, as item m (REVIEW_MESSAGE), when it is not empty: its replies
+//! are the comments in the PR's conversation after the review, by someone other than the user and no
+//! bot, and the agent may say it asks nothing (no_ask), which leaves it out of the counts. A review
+//! message has no thread, so a reply drafted for it posts as a comment in the PR's conversation that
+//! quotes the message.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -114,10 +121,35 @@ pub struct NewReplies {
     pub newest: i64,
 }
 
+/// The ID the prompt and the overview give the posted review's message (follow-up.json's
+/// review_message), apart from its comments c1, c2, ...
+pub const REVIEW_MESSAGE: &str = "m";
+
 /// What a sync reads of a PR whose newest posted review is a comment: its newest 100 review threads,
-/// each with its first 100 comments, the thread's own first. GitHub counts about 1 point a PR for it.
-/// A thread past them goes unread, which only a PR with more than 100 threads or replies meets.
-pub const THREAD_FIELDS: &str = "reviewThreads(last: 100) { nodes { comments(first: 100) { nodes { databaseId createdAt author { __typename login } pullRequestReview { databaseId } } } } }";
+/// each with its first 100 comments, the thread's own first, and its newest 100 conversation comments.
+/// GitHub counts about 1 point a PR for it. A thread or comment past them goes unread, which only a PR
+/// with more than 100 threads, replies, or conversation comments meets.
+pub const REPLY_FIELDS: &str = "reviewThreads(last: 100) { nodes { comments(first: 100) { nodes { databaseId createdAt author { __typename login } pullRequestReview { databaseId } } } } } comments(last: 100) { nodes { databaseId createdAt author { __typename login } } }";
+
+/// Whether author, a GitHub actor as {__typename, login} or a login alone, is a bot: GitHub's Bot
+/// accounts and the logins in bots, [github] review_bots, with or without GitHub's [bot] suffix.
+pub fn is_bot(author: &Value, bots: &[String]) -> bool {
+    let login = author["login"]
+        .as_str()
+        .or(author.as_str())
+        .unwrap_or_default();
+    author["__typename"] == "Bot"
+        || bots
+            .iter()
+            .any(|b| b == login || b == login.trim_end_matches("[bot]"))
+}
+
+/// The posted review's message, from run's submit.json, when it says anything.
+fn message_of(submit: &Object) -> Option<&str> {
+    submit["request"]["body"]
+        .as_str()
+        .filter(|m| !m.trim().is_empty())
+}
 
 /// Each PR, as (repo, pr), that the user posted a review of with whooper submit, from one look at every
 /// run folder's submit.json, so a sync calls watches only for those PRs and lists the run folders once.
@@ -147,29 +179,38 @@ fn review_id(run: &Path) -> Option<i64> {
     read_object(&run.join("submit.json"))?["response"]["id"].as_i64()
 }
 
-/// The replies, in pr, a pullRequest of THREAD_FIELDS, that queue a follow-up of newest's PR: those in
+/// The replies, in pr, a pullRequest of REPLY_FIELDS, that queue a follow-up of newest's PR: those in
 /// a thread the user's newest posted review started, a comment, by anyone but the thread's first
-/// commenter, the user, and but a bot (GitHub's Bot accounts and the logins in bots, [github]
-/// review_bots), that newest, the PR's newest review, has not seen: not in its github.json, and
-/// written after it started. None when there is none, or no such posted review.
-pub fn new_replies(state: &Path, newest: &Path, pr: &Value, bots: &[String]) -> Option<NewReplies> {
+/// commenter, the user, and but a bot (is_bot), and when that review has a message, the PR's
+/// conversation comments written after it was posted by anyone but login, the user, and a bot; each
+/// one that newest, the PR's newest review, has not seen: not in its github.json, and written after it
+/// started. None when there is none, or no such posted review.
+pub fn new_replies(
+    state: &Path,
+    newest: &Path,
+    pr: &Value,
+    bots: &[String],
+    login: &str,
+) -> Option<NewReplies> {
     let posted = posted_comment(state, newest)?;
-    let review = review_id(&posted.run)?;
-    let seen: HashSet<i64> = fsx::read_json(&newest.join("github.json"))
+    let submit = read_object(&posted.run.join("submit.json"))?;
+    let review = submit["response"]["id"].as_i64()?;
+    let github = fsx::read_json(&newest.join("github.json"));
+    let seen: HashSet<i64> = github
+        .as_ref()
         .and_then(|g| g["reviews"].as_array().cloned())
         .into_iter()
         .flatten()
         .flat_map(|r| r["comments"].as_array().cloned().unwrap_or_default())
+        .chain(
+            github
+                .as_ref()
+                .and_then(|g| g["comments"].as_array().cloned())
+                .unwrap_or_default(),
+        )
         .filter_map(|c| c["id"].as_i64())
         .collect();
     let started = crate::status::parse_run_id(&fsx::name_of(newest)).map(|(at, _)| at);
-    let bot = |author: &Value| {
-        let login = author["login"].as_str().unwrap_or_default();
-        author["__typename"] == "Bot"
-            || bots
-                .iter()
-                .any(|b| b == login || b == login.trim_end_matches("[bot]"))
-    };
     let mut found = NewReplies {
         count: 0,
         newest: 0,
@@ -197,9 +238,34 @@ pub fn new_replies(state: &Path, newest: &Path, pr: &Value, bots: &[String]) -> 
             let written = reply["createdAt"].as_str().and_then(fsx::parse_time);
             let before = matches!((written, started), (Some(w), Some(s)) if w <= s);
             if reply["author"]["login"] == *user
-                || bot(&reply["author"])
+                || is_bot(&reply["author"], bots)
                 || seen.contains(&id)
                 || before
+            {
+                continue;
+            }
+            found.count += 1;
+            found.newest = found.newest.max(id);
+        }
+    }
+    // A comment in the conversation answers the review's message, which has no thread, so it counts
+    // only for a review with one, and only once the review was posted.
+    let posted_at = submit["response"]["submitted_at"]
+        .as_str()
+        .and_then(fsx::parse_time);
+    if message_of(&submit).is_some() {
+        for comment in pr["comments"]["nodes"].as_array().into_iter().flatten() {
+            let Some(id) = comment["databaseId"].as_i64() else {
+                continue;
+            };
+            let written = comment["createdAt"].as_str().and_then(fsx::parse_time);
+            let before =
+                |at: Option<jiff::Timestamp>| matches!((written, at), (Some(w), Some(a)) if w <= a);
+            if comment["author"]["login"] == login
+                || is_bot(&comment["author"], bots)
+                || seen.contains(&id)
+                || before(started)
+                || before(posted_at)
             {
                 continue;
             }
@@ -211,8 +277,8 @@ pub fn new_replies(state: &Path, newest: &Path, pr: &Value, bots: &[String]) -> 
 }
 
 const CODE_REASON: &str = "The author pushed code changes after you posted your review's comments, so this run follows up on them.";
-const BOTH_REASON: &str = "The author pushed code changes after you posted your review's comments, and there are new replies in their threads, so this run follows up on them.";
-const REPLIES_REASON: &str = "There are new replies in your review's threads since its last review, so this run checks whether they answer your comments.";
+const BOTH_REASON: &str = "The author pushed code changes after you posted your review's comments, and there are new replies to your review, so this run follows up on them.";
+const REPLIES_REASON: &str = "There are new replies to your review since its last review, so this run checks whether they answer it.";
 
 /// For whooper sync: puts a follow-up on the recheck list when the newest review the user posted of
 /// the PR of newest, its newest review, is a comment (posted_comment), and the PR's code changed since
@@ -467,12 +533,72 @@ pub fn since_head(follow_up: &Value) -> Option<&str> {
         .or(follow_up["head_sha"].as_str())
 }
 
+/// The posted review's message as the item the follow-up checks (REVIEW_MESSAGE), or None for a review
+/// without one: its link and text, its replies, the comments in the PR's conversation written after
+/// the review was posted, oldest first, by anyone but login, the user, and a bot (is_bot), and whether
+/// the PR's body changed since the review read it (body_changed; null when either body is unknown).
+/// github is this run's github.json and posted_github the posted review's.
+fn review_message(
+    submit: &Object,
+    github: Option<&Value>,
+    posted_github: Option<&Value>,
+    login: &str,
+    bots: &[String],
+) -> Option<Value> {
+    let message = message_of(submit)?;
+    let review_id = &submit["response"]["id"];
+    // When GitHub dated the review: its conversation's date, else the one submit got back.
+    let posted_at = github
+        .and_then(|g| g["reviews"].as_array())
+        .and_then(|reviews| {
+            reviews
+                .iter()
+                .find(|r| !review_id.is_null() && &r["id"] == review_id)
+        })
+        .map(|r| &r["submitted_at"])
+        .unwrap_or(&submit["response"]["submitted_at"])
+        .as_str()
+        .and_then(fsx::parse_time);
+    let mut replies: Vec<&Value> = github
+        .and_then(|g| g["comments"].as_array())
+        .into_iter()
+        .flatten()
+        .filter(|c| {
+            let written = c["created_at"].as_str().and_then(fsx::parse_time);
+            let after = matches!((written, posted_at), (Some(w), Some(p)) if w > p);
+            after && c["author"] != login && c["bot"] != true && !is_bot(&c["author"], bots)
+        })
+        .collect();
+    replies.sort_by_key(|c| c["created_at"].as_str().unwrap_or_default().to_string());
+    let replies: Vec<Value> = replies
+        .into_iter()
+        .map(|c| json!({"author": c["author"], "created_at": c["created_at"], "body": c["body"], "url": c["url"]}))
+        .collect();
+    let body = |g: Option<&Value>| g.and_then(|g| g["pr"]["body"].as_str().map(str::to_string));
+    let body_changed = match (body(posted_github), body(github)) {
+        (Some(then), Some(now)) => json!(then.trim() != now.trim()),
+        _ => Value::Null,
+    };
+    Some(json!({
+        "id": REVIEW_MESSAGE, "url": submit["response"]["html_url"], "body": message,
+        "replies": replies, "body_changed": body_changed,
+    }))
+}
+
 /// For whooper-review, once it saved github.json: saves FILE in run, what item's follow-up checks: the
 /// review it follows up on, the head the user posted it on, the head its diff starts at (since_head),
-/// the review's message and comments with their threads' replies (posted_comments), and how
-/// incremental_diff found the change since. Returns whether it saved one, which a review whose posted
-/// review's submit.json is gone can't.
-pub fn save(state: &Path, run: &Path, item: &Object, since: &Since) -> Result<bool> {
+/// the review's message and comments with their threads' replies (posted_comments), the message as an
+/// item to check with its replies in the PR's conversation (review_message; login is the user and bots
+/// [github] review_bots), and how incremental_diff found the change since. Returns whether it saved
+/// one, which a review whose posted review's submit.json is gone can't.
+pub fn save(
+    state: &Path,
+    run: &Path,
+    item: &Object,
+    since: &Since,
+    login: &str,
+    bots: &[String],
+) -> Result<bool> {
     let follow = item.get("follow_up").cloned().unwrap_or(Value::Null);
     let (Some(from), Some(posted)) = (follow["run_id"].as_str(), follow["head_sha"].as_str())
     else {
@@ -483,7 +609,15 @@ pub fn save(state: &Path, run: &Path, item: &Object, since: &Since) -> Result<bo
     };
     let github = fsx::read_json(&run.join("github.json"));
     let (comments, threads) = posted_comments(&submit, github.as_ref());
-    let saved = json!({
+    let posted_github = fsx::read_json(&state.join("runs").join(from).join("github.json"));
+    let message = review_message(
+        &submit,
+        github.as_ref(),
+        posted_github.as_ref(),
+        login,
+        bots,
+    );
+    let mut saved = json!({
         "run_id": from,
         "reviewed_head": posted,
         "since_head": since_head(&follow),
@@ -498,6 +632,10 @@ pub fn save(state: &Path, run: &Path, item: &Object, since: &Since) -> Result<bo
         // a follow-up of a code change alone.
         "new_replies": follow["new_replies"],
     });
+    // Left out for a review without a message, as an older Whooper leaves it out of every follow-up.
+    if let Some(message) = message {
+        saved["review_message"] = message;
+    }
     fsx::write_file(&run.join(FILE), &(fsx::pretty(&saved) + "\n"), false)?;
     Ok(true)
 }
@@ -507,41 +645,50 @@ pub fn read(run: &Path) -> Option<Object> {
     read_object(&run.join(FILE))
 }
 
-/// The IDs of the comments a follow-up checks, which the overview's follow_up may name; None for a
-/// review that is no follow-up.
+/// The IDs of the comments a follow-up checks, which the overview's follow_up may name, with
+/// REVIEW_MESSAGE when it checks the review's message too; None for a review that is no follow-up.
 pub fn ids(run: &Path) -> Option<HashSet<String>> {
-    Some(
-        read(run)?
-            .get("comments")?
-            .as_array()?
-            .iter()
-            .filter_map(|c| c["id"].as_str().map(String::from))
-            .collect(),
-    )
+    let saved = read(run)?;
+    let mut ids: HashSet<String> = saved
+        .get("comments")?
+        .as_array()?
+        .iter()
+        .filter_map(|c| c["id"].as_str().map(String::from))
+        .collect();
+    if saved.get("review_message").is_some_and(Value::is_object) {
+        ids.insert(REVIEW_MESSAGE.into());
+    }
+    Some(ids)
 }
 
-/// What the overview Whooper keeps (diff::read_overview) says of a follow-up's comments: how many were
-/// fixed or answered and hold, how many the user posted, and how many the author fixed or answered in
-/// a way that doesn't hold (fixed_incorrectly, answer_wrong); a comment the overview leaves out counts
-/// as not addressed. None for a review that is no follow-up or whose overview says nothing of its
-/// comments.
+/// What the overview Whooper keeps (diff::read_overview) says of a follow-up's comments and review
+/// message: how many were fixed or answered and hold, how many there are to address, how many the
+/// author fixed or answered in a way that doesn't hold (fixed_incorrectly, answer_wrong), and whether
+/// the review message is still open. A message that asks nothing (no_ask) is not one to address; a
+/// comment or message the overview leaves out counts as not addressed. None for a review that is no
+/// follow-up or whose overview says nothing of its comments.
 pub fn addressed(run: &Path) -> Option<Addressed> {
-    let total = ids(run)?.len();
+    let ids = ids(run)?;
     let patch = fsx::read_text(&run.join("diff.patch")).unwrap_or_default();
     let crate::diff::Overview::Kept { overview, .. } = crate::diff::read_overview(run, &patch)
     else {
         return None;
     };
-    let statuses: Vec<&str> = overview["follow_up"]["comments"]
-        .as_array()?
+    let entries = overview["follow_up"]["comments"].as_array()?;
+    let statuses: Vec<&str> = entries
         .iter()
         .filter_map(|c| c["status"].as_str())
         .collect();
     let count = |of: &[&str]| statuses.iter().filter(|s| of.contains(s)).count();
+    let message = entries
+        .iter()
+        .find(|c| c["id"] == REVIEW_MESSAGE)
+        .and_then(|c| c["status"].as_str());
     Some(Addressed {
         done: count(&["fixed", "answered"]),
-        total,
+        total: ids.len() - usize::from(message == Some("no_ask")),
         wrong: count(&["fixed_incorrectly", "answer_wrong"]),
+        message_open: message == Some("open"),
     })
 }
 
@@ -550,10 +697,12 @@ pub struct Addressed {
     pub done: usize,
     pub total: usize,
     pub wrong: usize,
+    pub message_open: bool,
 }
 
 impl Addressed {
-    /// The words the lists and notifications say, such as "2 of 4 addressed · 1 doesn't hold".
+    /// The words the lists and notifications say, such as "2 of 4 addressed · 1 doesn't hold" or
+    /// "3 of 4 addressed · review message still open".
     pub fn words(&self) -> String {
         let mut words = format!("{} of {} addressed", self.done, self.total);
         if self.wrong > 0 {
@@ -566,6 +715,9 @@ impl Addressed {
                     "don't hold"
                 }
             ));
+        }
+        if self.message_open {
+            words.push_str(" · review message still open");
         }
         words
     }
@@ -608,6 +760,70 @@ mod tests {
             .collect();
         assert_eq!(bodies, ["First.", "Later."]);
         assert_eq!(comments[1]["replies"], json!([]));
+    }
+
+    /// The review message's replies are the comments in the PR's conversation after the review was
+    /// posted, oldest first, without the user's and bots' (GitHub's Bot accounts and review_bots).
+    #[test]
+    fn the_review_messages_replies_are_later_conversation_comments_by_people_but_the_user() {
+        let mut posted = submit();
+        posted["request"]["body"] = json!("Did you consider a batch route?");
+        posted["response"]["html_url"] = json!("u7");
+        let comment = |id: i64, author: &str, bot: bool, at: &str| json!({"id": id, "url": format!("c{id}"), "author": author, "bot": bot, "created_at": at, "body": format!("b{id}")});
+        let github = json!({"pr": {"body": "new"},
+        "reviews": [{"id": 7, "submitted_at": "2031-07-27T01:00:00Z", "comments": []}],
+        "comments": [
+            comment(1, "alice", false, "2031-07-27T00:30:00Z"),
+            comment(2, "alice", false, "2031-07-28T02:00:00Z"),
+            comment(3, "sam", false, "2031-07-28T01:00:00Z"),
+            comment(4, "wandbot-3000", true, "2031-07-28T01:00:00Z"),
+            comment(5, "ci-review-bot", false, "2031-07-28T01:00:00Z"),
+            comment(6, "bob", false, "2031-07-28T01:00:00Z"),
+        ]});
+        let then = json!({"pr": {"body": "old"}});
+        let bots = vec!["ci-review-bot".to_string()];
+        let m = review_message(&posted, Some(&github), Some(&then), "sam", &bots).unwrap();
+        assert_eq!(
+            (&m["id"], &m["url"], &m["body"], &m["body_changed"]),
+            (
+                &json!("m"),
+                &json!("u7"),
+                &json!("Did you consider a batch route?"),
+                &json!(true)
+            )
+        );
+        let authors: Vec<&Value> = m["replies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| &r["author"])
+            .collect();
+        assert_eq!(authors, [&json!("bob"), &json!("alice")]);
+        assert_eq!(
+            review_message(&posted, Some(&github), None, "sam", &bots).unwrap()["body_changed"],
+            Value::Null
+        );
+        // A message of only spaces, or none, is no item to check.
+        posted["request"]["body"] = json!("  \n");
+        assert_eq!(
+            review_message(&posted, Some(&github), None, "sam", &bots),
+            None
+        );
+    }
+
+    #[test]
+    fn the_words_say_when_the_review_message_is_still_open() {
+        let words = |message_open| {
+            Addressed {
+                done: 3,
+                total: 4,
+                wrong: 0,
+                message_open,
+            }
+            .words()
+        };
+        assert_eq!(words(false), "3 of 4 addressed");
+        assert_eq!(words(true), "3 of 4 addressed · review message still open");
     }
 
     #[test]

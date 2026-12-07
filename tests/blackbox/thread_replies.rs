@@ -21,11 +21,16 @@ type Reply<'a> = (i64, &'a str, &'a str, &'a str);
 /// alice's answer to the user's comment, a day after the review.
 const ALICE: Reply = (80, "alice", "User", "2031-07-28T01:00:00Z");
 
-const REPLIES_REASON: &str = "There are new replies in your review's threads since its last review, so this run checks whether they answer your comments.";
+const REPLIES_REASON: &str = "There are new replies to your review since its last review, so this run checks whether they answer it.";
 
 /// Has gh answer a read of PR 12's review threads with the thread of the user's comment 70 of review 7
 /// with replies, and bob's thread of review 9, which alice answered too.
 fn threads(r: &Rebases, replies: &[Reply]) {
+    threads_and_comments(r, replies, &[]);
+}
+
+/// threads, and the PR's conversation comments, each a Reply too.
+fn threads_and_comments(r: &Rebases, replies: &[Reply], comments: &[Reply]) {
     let comment = |id: i64, login: &str, kind: &str, at: &str, review: i64| {
         json!({"databaseId": id, "createdAt": at, "author": {"__typename": kind, "login": login},
                "pullRequestReview": {"databaseId": review}})
@@ -40,8 +45,13 @@ fn threads(r: &Rebases, replies: &[Reply]) {
         comment(90, "bob", "User", "2031-07-27T02:00:00Z", 9),
         comment(91, "alice", "User", "2031-07-28T05:00:00Z", 10),
     ];
+    let conversation: Vec<Value> = comments
+        .iter()
+        .map(|(id, login, kind, at)| json!({"databaseId": id, "createdAt": at, "author": {"__typename": kind, "login": login}}))
+        .collect();
     let reply = json!({"data": {"rateLimit": {"limit": 5000, "remaining": 4900, "resetAt": "2031-07-27T02:00:00Z", "cost": 1},
-        "p0": {"pullRequest": {"reviewThreads": {"nodes": [{"comments": {"nodes": ours}}, {"comments": {"nodes": bobs}}]}}}}});
+        "p0": {"pullRequest": {"reviewThreads": {"nodes": [{"comments": {"nodes": ours}}, {"comments": {"nodes": bobs}}]},
+               "comments": {"nodes": conversation}}}}});
     fs::write(r.w.fakes.join("threads.json"), reply.to_string()).unwrap();
 }
 
@@ -198,7 +208,7 @@ fn a_code_change_and_new_replies_at_once_queue_one_follow_up() {
         listed(&r).unwrap(),
         json!({"kind": "follow_up", "repo": REPO, "pr": 12, "head_sha": second, "base_ref": "main",
                "source": "follow_up", "slack": null,
-               "reason": "The author pushed code changes after you posted your review's comments, and there are new replies in their threads, so this run follows up on them.",
+               "reason": "The author pushed code changes after you posted your review's comments, and there are new replies to your review, so this run follows up on them.",
                "follow_up": {"run_id": RUN_ID, "head_sha": first, "since_head": first, "new_replies": 1}})
     );
 }
@@ -233,10 +243,10 @@ esac"#,
     assert_eq!(read_json(&run.join("follow-up.json"))["new_replies"], 1);
     let prompt = fs::read_to_string(run.join("prompt.md")).unwrap();
     for line in [
-        "Since the last review, the comments' threads have 1 new reply, with no code change.",
+        "Since the last review, the review has 1 new reply, in its comments' threads or the PR's conversation, with no code change.",
         "- @alice, 2031-07-27T03:00:00Z:\n  > 15b explains it now.",
         &format!("The author pushed no commits since `{}`, so", &head[..12]),
-        "Do not take\n   a reply's or a commit's word for it",
+        "Do not take a reply's or a commit's word for it:",
         "- `fixed_incorrectly`:",
         "- `answer_wrong`:",
         "add it to `thread_replies` in\n   `findings.json`",
@@ -430,5 +440,198 @@ fn a_review_with_comments_posts_and_then_its_thread_replies() {
         String::from_utf8_lossy(&out.stderr).contains("nothing to submit"),
         "{}",
         String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// The message of the review posted_with_message posts.
+const MESSAGE: &str = "Did you consider a batch route instead of the queue?";
+
+/// posted, with MESSAGE as the review's message, which GitHub dated half an hour into the review.
+fn posted_with_message(run: &std::path::Path, head: &str) {
+    posted(run, head, "COMMENT");
+    let mut submit = read_json(&run.join("submit.json"));
+    submit["request"]["body"] = json!(MESSAGE);
+    submit["response"]["submitted_at"] = json!("2031-07-27T01:30:00Z");
+    fs::write(run.join("submit.json"), submit.to_string()).unwrap();
+}
+
+#[test]
+fn a_new_conversation_comment_after_a_review_with_a_message_queues_a_follow_up() {
+    let (r, run, head) = quiet_pr();
+    posted_with_message(&run, &head);
+    // The user's own comment, bots' (GitHub's Bot accounts and review_bots), and one written before
+    // the review was posted queue nothing.
+    let quiet = [
+        (95, LOGIN, "User", "2031-07-28T01:00:00Z"),
+        (96, "wandbot-3000", "Bot", "2031-07-28T01:00:00Z"),
+        (97, "ci-review-bot", "User", "2031-07-28T01:00:00Z"),
+        (98, "alice", "User", "2031-07-27T01:10:00Z"),
+    ];
+    threads_and_comments(&r, &[], &quiet);
+    let synced = sync(&r);
+    assert_eq!(listed(&r), None, "{synced}");
+
+    // alice's comment after the review queues one, named by her comment.
+    let mut answered = quiet.to_vec();
+    answered.push((99, "alice", "User", "2031-07-28T02:00:00Z"));
+    threads_and_comments(&r, &[], &answered);
+    let synced = sync(&r);
+    assert_eq!(synced["prs"][0]["new_replies"], 1, "{synced}");
+    assert_eq!(
+        listed(&r).unwrap()["follow_up"],
+        json!({"run_id": RUN_ID, "head_sha": head, "since_head": head,
+               "new_replies": 1, "reply_id": 99, "reply_head": head})
+    );
+
+    // A review without a message has nothing a conversation comment answers, so it queues none.
+    let (r, _, _) = quiet_pr();
+    threads_and_comments(&r, &[], &answered);
+    let synced = sync(&r);
+    assert_eq!(listed(&r), None, "{synced}");
+}
+
+#[test]
+fn a_follow_up_checks_the_review_message_as_m_with_the_conversation_comments_since() {
+    let (r, run, head) = quiet_pr();
+    posted_with_message(&run, &head);
+    threads_and_comments(&r, &[], &[(99, "alice", "User", "2031-07-28T02:00:00Z")]);
+    sync(&r);
+    r.w.fake_claude("");
+    r.w.fake(
+        "gh",
+        r#"case "$*" in
+  *conversation.graphql*) cat "${0%/*}/conversation.json" ;;
+  *) echo "fake gh: unexpected call: gh $*" >&2; exit 1 ;;
+esac"#,
+    );
+    let mut github = conversation();
+    let pr = &mut github["data"]["repository"]["pullRequest"];
+    pr["reviews"]["nodes"][0]["body"] = json!(MESSAGE);
+    let comment = |id: i64, login: &str, kind: &str, at: &str, body: &str| {
+        json!({"databaseId": id, "url": format!("https://github.com/{REPO}/pull/12#issuecomment-{id}"),
+               "author": {"__typename": kind, "login": login}, "createdAt": at, "lastEditedAt": null, "body": body})
+    };
+    let comments = vec![
+        comment(
+            96,
+            "wandbot-3000",
+            "Bot",
+            "2031-07-28T01:00:00Z",
+            "Code owners: ...",
+        ),
+        comment(
+            99,
+            "alice",
+            "User",
+            "2031-07-28T02:00:00Z",
+            "No, one per request is enough.",
+        ),
+    ];
+    pr["comments"] = json!({"totalCount": comments.len(), "nodes": comments});
+    fs::write(r.w.fakes.join("conversation.json"), github.to_string()).unwrap();
+    let item_path = r.w.root().join("item.json");
+    fs::write(&item_path, listed(&r).unwrap().to_string()).unwrap();
+    let out = r.w.run(&["review", item_path.to_str().unwrap()]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let follow = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+    let saved = read_json(&follow.join("follow-up.json"));
+    assert_eq!(
+        saved["review_message"],
+        json!({"id": "m", "url": format!("https://github.com/{REPO}/pull/12#pullrequestreview-7"),
+               "body": MESSAGE, "body_changed": null,
+               "replies": [{"author": "alice", "created_at": "2031-07-28T02:00:00Z",
+                            "body": "No, one per request is enough.",
+                            "url": format!("https://github.com/{REPO}/pull/12#issuecomment-99")}]})
+    );
+    let prompt = fs::read_to_string(follow.join("prompt.md")).unwrap();
+    for line in [
+        "and posted a review message and 1 comment on GitHub.",
+        &format!(
+            "#### m: the review's message ([on GitHub](https://github.com/{REPO}/pull/12#pullrequestreview-7))\n\n> {MESSAGE}"
+        ),
+        "- @alice, 2031-07-28T02:00:00Z:\n  > No, one per request is enough.",
+    ] {
+        assert!(prompt.contains(line), "{line}\n---\n{prompt}");
+    }
+    assert!(!prompt.contains("Code owners"), "{prompt}");
+
+    // The counts include m: still open, it says so on the row; asking nothing, it counts for none.
+    let run_id = follow.file_name().unwrap().to_str().unwrap().to_string();
+    let entry = |id: &str, status: &str| json!({"id": id, "summary": "s", "status": status, "evidence": "e"});
+    let overview = |m: &str| {
+        json!({"summary": "s", "verdict_reason": "r", "before_after": [], "places": [], "layers": [],
+               "flow": null, "checked": [], "not_checked": [],
+               "follow_up": {"summary": "Fixed c1.", "comments": [entry("m", m), entry("c1", "fixed")]}})
+    };
+    fs::write(follow.join("overview.json"), overview("open").to_string()).unwrap();
+    fs::remove_dir_all(&run).unwrap();
+    let detail = r.item_of(&run_id)["detail"].as_str().unwrap().to_string();
+    assert!(
+        detail.contains(" · follow-up · 1 of 2 addressed · review message still open · "),
+        "{detail}"
+    );
+    fs::write(follow.join("overview.json"), overview("no_ask").to_string()).unwrap();
+    let detail = r.item_of(&run_id)["detail"].as_str().unwrap().to_string();
+    assert!(
+        detail.contains(" · follow-up · 1 of 1 addressed · "),
+        "{detail}"
+    );
+}
+
+#[test]
+fn a_reply_to_the_review_message_posts_as_a_conversation_comment_that_quotes_it() {
+    let (r, _, head) = quiet_pr();
+    let run = follow_up_with_replies(&r, &head);
+    let id = FOLLOW_UP_ID;
+    let mut saved = read_json(&run.join("follow-up.json"));
+    saved["review_message"] = json!({"id": "m", "url": null, "body": "Why a queue?\n\nA batch route may do.",
+                                     "body_changed": false, "replies": []});
+    fs::write(run.join("follow-up.json"), saved.to_string()).unwrap();
+    let mut result = read_json(&run.join("findings.json"));
+    result["thread_replies"] = json!([{"comment": "m", "body": "Did you weigh the batch route?"}]);
+    fs::write(run.join("findings.json"), result.to_string()).unwrap();
+
+    let shown: Value = serde_json::from_str(&r.w.ok(&["show", id])).unwrap();
+    let kept = &shown["findings"]["thread_replies"];
+    assert_eq!(
+        (&kept[0]["id"], &kept[0]["github_id"], &kept[0]["path"]),
+        (&json!("reply-m"), &Value::Null, &Value::Null),
+        "{kept}"
+    );
+    fs::write(r.w.fakes.join("head"), format!("{head}\n")).unwrap();
+    r.w.ok(&["submit", id]);
+    assert!(!r.w.fakes.join("posted.json").exists());
+    let replies = fs::read_to_string(r.w.fakes.join("replies")).unwrap();
+    let (endpoint, body) = replies.trim().split_once(' ').unwrap();
+    assert_eq!(endpoint, format!("repos/{REPO}/issues/12/comments"));
+    assert_eq!(
+        serde_json::from_str::<Value>(body).unwrap(),
+        json!({"body": "AI comment (vetted)\n\n> Why a queue?\n>\n> A batch route may do.\n\n**issue:** Did you weigh the batch route?"})
+    );
+    let submit = read_json(&run.join("submit.json"));
+    assert_eq!(
+        submit["request"]["replies"][0]["issue_comment"], true,
+        "{submit}"
+    );
+
+    // A follow-up that checks no review message keeps no reply to one.
+    let (r, _, head) = quiet_pr();
+    let run = follow_up_with_replies(&r, &head);
+    let mut result = read_json(&run.join("findings.json"));
+    result["thread_replies"] = json!([{"comment": "m", "body": "**question:** Why?"}]);
+    fs::write(run.join("findings.json"), result.to_string()).unwrap();
+    let shown: Value = serde_json::from_str(&r.w.ok(&["show", id])).unwrap();
+    assert_eq!(shown["findings"]["thread_replies"], json!([]));
+    assert!(
+        shown["dropped_problems"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["reason"] == "the follow-up checks no review message"),
+        "{shown}"
     );
 }

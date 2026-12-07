@@ -13,12 +13,18 @@ const STATUS: Record<FollowUpStatus | "unchecked", string> = {
   answered: "Answered",
   answer_wrong: "Answer doesn't hold",
   open: "Still open",
+  no_ask: "No ask",
   unchecked: "Not checked",
 };
 
-/** One comment the user posted, with what the follow-up says became of it. */
+/** The ID follow-up.json and the overview give the review's message, apart from its comments c1, c2, ... */
+const MESSAGE = "m";
+
+/** One comment the user posted, or the review's message (id m), with what the follow-up says became of it. */
 export type YourComment = {
   id: string;
+  /** "Review message" for m; null for a comment. */
+  label: string | null;
   status: FollowUpStatus | "unchecked";
   summary: string;
   evidence: string | null;
@@ -32,39 +38,49 @@ export type YourComment = {
 const doesntHold = (status: YourComment["status"]) => status === "fixed_incorrectly" || status === "answer_wrong";
 
 /**
- * The comments a follow-up checks, in the order the user posted them, each with what the overview's
- * follow_up says became of it; one it says nothing of is not checked. Empty for a review that is no
- * follow-up.
+ * What a follow-up checks: the review's message first, when follow-up.json lists it as m, then the
+ * comments in the order the user posted them, each with what the overview's follow_up says became of
+ * it; one it says nothing of is not checked. Empty for a review that is no follow-up.
  */
 export function yourComments(followUp: FollowUp | null | undefined, overview: Overview | null | undefined): YourComment[] {
   if (!followUp) return [];
   const said = new Map((overview?.follow_up?.comments ?? []).map((comment) => [comment.id, comment]));
-  return followUp.comments.map((posted) => {
-    const entry = said.get(posted.id);
+  const firstLine = (body: string) => body.split("\n").find((line) => line.trim() && line.trim() !== "AI comment (vetted)")?.trim();
+  const posted = [
+    ...(followUp.review_message ? [{ ...followUp.review_message, id: MESSAGE, path: "" }] : []),
+    ...followUp.comments,
+  ];
+  return posted.map((item) => {
+    const entry = said.get(item.id);
     const where = entry?.path ? `${entry.path}${entry.line ? `:${entry.line}` : ""}` : null;
     return {
-      id: posted.id,
+      id: item.id,
+      label: item.id === MESSAGE ? "Review message" : null,
       status: entry?.status ?? "unchecked",
-      summary: entry?.summary ?? posted.body.split("\n").find((line) => line.trim() && line.trim() !== "AI comment (vetted)")?.trim() ?? posted.path,
+      summary: entry?.summary ?? firstLine(item.body) ?? item.path,
       evidence: entry?.evidence ?? null,
       problem: entry?.problem ?? null,
       at: where,
-      url: posted.url,
+      url: item.url,
     };
   });
 }
 
-/** "2 of 4 addressed · 1 doesn't hold": the comments fixed or answered in a way that holds, of all the
- * user posted, and those whose fix or answer doesn't hold. */
+/** "2 of 4 addressed · 1 doesn't hold · review message still open": the comments and review message
+ * fixed or answered in a way that holds, of all there are to address (a message that asks nothing is
+ * none), those whose fix or answer doesn't hold, and whether the review message is still open. */
 export const addressedText = (comments: YourComment[]) => {
   const done = comments.filter((comment) => comment.status === "fixed" || comment.status === "answered").length;
   const wrong = comments.filter((comment) => doesntHold(comment.status)).length;
-  return `${done} of ${comments.length} addressed${wrong > 0 ? ` · ${wrong} ${wrong === 1 ? "doesn't hold" : "don't hold"}` : ""}`;
+  const total = comments.filter((comment) => comment.status !== "no_ask").length;
+  const messageOpen = comments.some((comment) => comment.id === MESSAGE && comment.status === "open");
+  return `${done} of ${total} addressed${wrong > 0 ? ` · ${wrong} ${wrong === 1 ? "doesn't hold" : "don't hold"}` : ""}${messageOpen ? " · review message still open" : ""}`;
 };
 
-/** Your comments' body: the follow-up's summary, then each comment with its status word, what it
- * asked, the evidence, what is still wrong when its fix or answer doesn't hold, a link to its thread on
- * GitHub, and the reply the follow-up drafted in that thread (ThreadReplyDraft). */
+/** Your comments' body: the follow-up's summary, then the review message, when it checks one, and each
+ * comment, with its status word, what it asked, the evidence, what is still wrong when its fix or
+ * answer doesn't hold, a link to its thread (or the review) on GitHub, and the reply the follow-up
+ * drafted (ThreadReplyDraft). */
 export function YourComments(props: { store: PageStore; comments: YourComment[]; summary: string | null }) {
   const replyTo = (id: string) => {
     const review = props.store.state.review;
@@ -78,7 +94,9 @@ export function YourComments(props: { store: PageStore; comments: YourComment[];
           {(comment) => (
             <li data-status={comment.status}>
               <p>
-                <strong class="walk-comment-status">{STATUS[comment.status]}</strong> <Inline text={comment.summary} />
+                <strong class="walk-comment-status">{STATUS[comment.status]}</strong>{" "}
+                <Show when={comment.label}>{(label) => <span class="walk-comment-label">{label()}: </span>}</Show>
+                <Inline text={comment.summary} />
                 <Show when={comment.url}>
                   {(url) => (
                     <>
@@ -86,13 +104,13 @@ export function YourComments(props: { store: PageStore; comments: YourComment[];
                       <a
                         class="w-link"
                         href={url()}
-                        title="Open the comment's thread on GitHub"
+                        title={comment.label ? "Open your review on GitHub" : "Open the comment's thread on GitHub"}
                         onClick={(event) => {
                           event.preventDefault();
                           void props.store.openUrl(url()).catch(() => undefined);
                         }}
                       >
-                        Thread
+                        {comment.label ? "Review" : "Thread"}
                       </a>
                     </>
                   )}
@@ -124,7 +142,8 @@ export function YourComments(props: { store: PageStore; comments: YourComment[];
 
 /**
  * The reply the follow-up drafted in the thread of a comment whose fix or answer doesn't hold, which
- * whooper-submit posts as a reply in that thread: it starts included, and its buttons are Leave out
+ * whooper-submit posts as a reply in that thread, or to the review message, which it posts as a
+ * comment in the PR's conversation that quotes the message: it starts included, and its buttons are Leave out
  * (Include once left out), Edit, whose editor saves on ⌘↵ and cancels on Esc, and Discard, which takes
  * it out of the drafts (whooper draft remove). Each change goes to the host as a whooper-draft request,
  * and the card's line says what it did or why it failed. While the review takes no more changes, the
@@ -165,9 +184,15 @@ function ThreadReplyDraft(props: { store: PageStore; reply: ThreadReply }) {
   }
 
   return (
-    <section class="w-thread walk-thread-reply" aria-label={`Draft reply to your comment ${props.reply.comment}`} data-included={included() ? "yes" : "no"}>
+    <section
+      class="w-thread walk-thread-reply"
+      aria-label={props.reply.comment === MESSAGE ? "Draft reply to your review message" : `Draft reply to your comment ${props.reply.comment}`}
+      data-included={included() ? "yes" : "no"}
+    >
       <div class="w-thread-head">
-        <p class="w-thread-meta">Draft reply in this thread · {included() ? "included" : "left out"}</p>
+        <p class="w-thread-meta">
+          {props.reply.comment === MESSAGE ? "Draft comment on the PR, quoting your message" : "Draft reply in this thread"} · {included() ? "included" : "left out"}
+        </p>
         <Show when={!editing()}>
           <div class="w-thread-buttons">
             <Button disabled={off()} onClick={() => include(!included())}>

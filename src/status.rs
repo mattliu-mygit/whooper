@@ -324,16 +324,17 @@ fn summarize(run: &Path, schema: &Value) -> Value {
     })
 }
 
-/// For a follow-up review, how many of the comments it checks the overview Whooper keeps says were
-/// fixed or answered and hold, how many there are, and how many were fixed or answered in a way that
-/// doesn't hold, as {addressed, total, wrong}, or {} before it says; else null.
+/// For a follow-up review, how many of the comments and review message it checks the overview Whooper
+/// keeps says were fixed or answered and hold, how many there are to address, how many were fixed or
+/// answered in a way that doesn't hold, and whether the review message is still open, as {addressed,
+/// total, wrong, message_open}, or {} before it says; else null.
 fn follow_up_counts(run: &Path) -> Value {
     if crate::follow_up::read(run).is_none() {
         return Value::Null;
     }
     crate::follow_up::addressed(run).map_or(
         json!({}),
-        |a| json!({"addressed": a.done, "total": a.total, "wrong": a.wrong}),
+        |a| json!({"addressed": a.done, "total": a.total, "wrong": a.wrong, "message_open": a.message_open}),
     )
 }
 
@@ -2017,7 +2018,14 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
         let count = |key: &str| counts.get(key).and_then(Value::as_u64).map(|n| n as usize);
         let words = count("addressed").zip(count("total")).map(|(done, total)| {
             let wrong = count("wrong").unwrap_or(0);
-            crate::follow_up::Addressed { done, total, wrong }.words()
+            let message_open = counts.get("message_open") == Some(&json!(true));
+            crate::follow_up::Addressed {
+                done,
+                total,
+                wrong,
+                message_open,
+            }
+            .words()
         });
         detail.push(match words {
             Some(words) => format!("follow-up · {words}"),

@@ -38,7 +38,7 @@ query($owner: String!, $name: String!, $number: Int!) {
           }
         }
       }
-      comments(first: 100) { totalCount nodes { author { login } createdAt lastEditedAt body } }
+      comments(first: 100) { totalCount nodes { databaseId url author { __typename login } createdAt lastEditedAt body } }
     }
   }
 }

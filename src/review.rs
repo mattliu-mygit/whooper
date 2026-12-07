@@ -301,7 +301,9 @@ pub fn conversation(pr: &Value, as_of: Option<&str>) -> std::result::Result<Valu
             &c["lastEditedAt"]
         };
         if readable(edited) {
-            comments.push(json!({"author": author_login(&c["author"]), "created_at": c["createdAt"], "body": c["body"]}));
+            // A bot's comment says so (bot), so a follow-up can leave it out of the replies it checks.
+            comments.push(json!({"id": c["databaseId"], "url": c["url"], "author": author_login(&c["author"]),
+                                 "bot": c["author"]["__typename"] == "Bot", "created_at": c["createdAt"], "body": c["body"]}));
         }
     }
     Ok(json!({
@@ -913,9 +915,14 @@ impl Review {
             );
         }
         let stack_fetched = fetch_stack(&core, &run, pr.as_i64().unwrap_or_default())?;
-        // The comments a follow-up checks, with their threads' replies from github.json.
+        // The comments a follow-up checks, with their threads' replies from github.json, and the
+        // review's message with the comments in the PR's conversation since.
+        let bots = crate::config::review_bots(&self.whooper.values);
+        let login = self.whooper.login.as_str();
         let follow_up = match follow_up {
-            Some(since) if crate::follow_up::save(&state, &run, &self.item, &since)? => {
+            Some(since)
+                if crate::follow_up::save(&state, &run, &self.item, &since, login, &bots)? =>
+            {
                 prompt::review_follow_up(&self.whooper, &run)?
             }
             Some(_) => {

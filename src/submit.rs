@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::fail;
+use crate::follow_up::REVIEW_MESSAGE;
 use crate::fsx::{self, Exit, Object, Result, read_object, str_of};
 use crate::status::{findings_schema, run_dir, running_runs};
 use crate::{gh, work};
@@ -256,6 +257,9 @@ pub fn dropped_comments(result: &Value) -> (Vec<Value>, Vec<Value>) {
 /// follow-up.json (crate::follow_up), a title, and its body; and one problem for each other, as
 /// dropped_comments says them. A reply is skipped when it does not fit the schema's item, names no
 /// comment of follow-up.json that has a GitHub ID to reply to, or names one an earlier reply named.
+/// The reply to the review message (REVIEW_MESSAGE), reply-m, has no thread, path, or line: it posts
+/// as a comment in the PR's conversation, opened with quote, the message it answers, and needs a
+/// follow-up that checks that message.
 pub fn thread_replies(run: &Path, result: &Value) -> (Vec<Value>, Vec<Value>) {
     let problem = |at: String, reason: String| json!({"action": "couldn't read", "item": "thread reply", "at": at, "title": null, "reason": reason});
     let Some(list) = result.get("thread_replies") else {
@@ -272,29 +276,44 @@ pub fn thread_replies(run: &Path, result: &Value) -> (Vec<Value>, Vec<Value>) {
             return (vec![], vec![problem("thread_replies".into(), reason)]);
         }
     };
-    let posted: Vec<Value> = crate::follow_up::read(run)
-        .and_then(|f| f.get("comments").and_then(Value::as_array).cloned())
+    let saved = crate::follow_up::read(run).unwrap_or_default();
+    let posted: Vec<Value> = saved
+        .get("comments")
+        .and_then(Value::as_array)
+        .cloned()
         .unwrap_or_default();
+    let message = saved.get("review_message").filter(|m| m.is_object());
     let (mut kept, mut problems) = (Vec::<Value>::new(), vec![]);
     for (i, r) in list.iter().enumerate() {
         let at = format!("thread_replies[{i}]");
         let comment = r["comment"].as_str().unwrap_or_default();
         let checked = crate::schema::check(r, &item, &at).and_then(|()| {
-            let c = posted
-                .iter()
-                .find(|c| c["id"] == comment)
-                .ok_or_else(|| format!("the follow-up has no comment {comment}"))?;
-            if c["github_id"].is_null() {
-                return Err(format!(
-                    "Whooper couldn't find {comment} on GitHub to reply to"
-                ));
-            }
+            let c = if comment == REVIEW_MESSAGE {
+                message.ok_or("the follow-up checks no review message")?
+            } else {
+                let c = posted
+                    .iter()
+                    .find(|c| c["id"] == comment)
+                    .ok_or_else(|| format!("the follow-up has no comment {comment}"))?;
+                if c["github_id"].is_null() {
+                    return Err(format!(
+                        "Whooper couldn't find {comment} on GitHub to reply to"
+                    ));
+                }
+                c
+            };
             if kept.iter().any(|k| k["comment"] == comment) {
                 return Err(format!("an earlier reply answers {comment} too"));
             }
             Ok(c.clone())
         });
         match checked {
+            Ok(c) if comment == REVIEW_MESSAGE => kept.push(json!({
+                "id": format!("reply-{comment}"), "comment": comment, "github_id": null,
+                "url": c["url"], "path": null, "line": null, "side": null, "kind": "thread_reply",
+                "title": "a comment on the PR that answers your review message", "body": r["body"],
+                "quote": c["body"],
+            })),
             Ok(c) => kept.push(json!({
                 "id": format!("reply-{comment}"), "comment": comment, "github_id": c["github_id"],
                 "url": c["url"], "path": c["path"], "line": c["line"], "side": "RIGHT", "kind": "thread_reply",
@@ -512,9 +531,12 @@ fn labeled(text: &str, kind: &Value) -> String {
     }
 }
 
-/// Where a comment goes, as path:line, or the path alone for a left-out candidate on no line.
+/// Where a comment goes, as path:line, the path alone for a left-out candidate on no line, or the PR's
+/// conversation for the reply to the review message, which has no path.
 fn spot(f: &Value) -> String {
-    let path = f["path"].as_str().unwrap_or_default();
+    let Some(path) = f["path"].as_str() else {
+        return "the PR's conversation".into();
+    };
     match f["line"].as_i64() {
         Some(line) => format!("{path}:{line}"),
         None => path.to_string(),
@@ -877,10 +899,21 @@ fn review_comments(result: &Value, drafts: &Value) -> Vec<(Value, String)> {
     comments
 }
 
+/// What a reply (reply_posts) answers, as whooper-submit's messages name it: "your comment c1", or
+/// "your review message".
+fn answers(reply: &Value) -> String {
+    match reply["comment"].as_str().unwrap_or_default() {
+        REVIEW_MESSAGE => "your review message".into(),
+        comment => format!("your comment {comment}"),
+    }
+}
+
 /// The replies whooper-submit posts in the threads of the user's posted comments, as (reply, body)
 /// pairs in findings.json's order: each thread reply (thread_replies) the drafts include and the user
 /// did not discard, its body VETTED, a blank line, and the user's text or else the review's, opened
-/// with its Conventional Comments label, or **issue:** (labeled).
+/// with its Conventional Comments label, or **issue:** (labeled). The reply to the review message
+/// quotes the message after VETTED, since a comment in the PR's conversation has no thread to show
+/// what it answers.
 fn reply_posts(run: &Path, result: &Value, drafts: &Value) -> Vec<(Value, String)> {
     kept_replies(run, result, drafts)
         .into_iter()
@@ -893,7 +926,14 @@ fn reply_posts(run: &Path, result: &Value, drafts: &Value) -> Vec<(Value, String
                 .as_str()
                 .or(r["body"].as_str())
                 .unwrap_or_default();
-            let body = format!("{VETTED}\n\n{}", labeled(text, &r["kind"]));
+            let body = match r["quote"].as_str() {
+                Some(quote) => format!(
+                    "{VETTED}\n\n{}\n\n{}",
+                    crate::prompt::quoted(quote),
+                    labeled(text, &r["kind"])
+                ),
+                None => format!("{VETTED}\n\n{}", labeled(text, &r["kind"])),
+            };
             Some((r, body))
         })
         .collect()
@@ -1096,12 +1136,7 @@ pub fn submit(state: &Path, run_id: &str, flags: &SubmitFlags) -> Result<()> {
                 (place, body.as_str())
             })
             .chain(replies.iter().map(|(r, body)| {
-                let place = format!(
-                    "in the reply to your comment {} on {}:{}",
-                    r["comment"].as_str().unwrap_or_default(),
-                    r["path"].as_str().unwrap_or_default(),
-                    r["line"]
-                );
+                let place = format!("in the reply to {} on {}", answers(r), spot(r));
                 (place, body.as_str())
             }))
             .chain([("in the message".to_string(), message.as_str())]);
@@ -1139,11 +1174,15 @@ pub fn submit(state: &Path, run_id: &str, flags: &SubmitFlags) -> Result<()> {
         "comments": comments.iter().map(|(f, text)| json!({"path": f["path"], "line": f["line"], "side": f["side"], "body": text})).collect::<Vec<_>>(),
     });
     // The thread replies are part of what the fingerprint names, and post apart from the review, each
-    // as a reply to its comment; a request without any has no replies key, as before there were any.
+    // as a reply to its comment, and the reply to the review message as a comment in the PR's
+    // conversation (issue_comment); a request without any has no replies key, as before there were any.
     if !replies.is_empty() {
         request["replies"] = replies
             .iter()
-            .map(|(r, body)| json!({"comment_id": r["github_id"], "body": body}))
+            .map(|(r, body)| match r["comment"].as_str() {
+                Some(REVIEW_MESSAGE) => json!({"issue_comment": true, "body": body}),
+                _ => json!({"comment_id": r["github_id"], "body": body}),
+            })
             .collect();
     }
     // The fingerprint names these exact bytes, so the submit Prompting Time runs after its
@@ -1200,25 +1239,30 @@ pub fn submit(state: &Path, run_id: &str, flags: &SubmitFlags) -> Result<()> {
     let mut posted_replies = vec![];
     let mut failed = None;
     for (r, body) in &replies {
-        let id = r["github_id"].as_i64().unwrap_or_default();
-        match gh::post_reply(&repo, &pr, id, body) {
+        let answer = match r["comment"].as_str() {
+            Some(REVIEW_MESSAGE) => gh::post_issue_comment(&repo, &pr, body),
+            _ => gh::post_reply(
+                &repo,
+                &pr,
+                r["github_id"].as_i64().unwrap_or_default(),
+                body,
+            ),
+        };
+        match answer {
             Ok(answer) => posted_replies.push(answer),
             Err(printed) => {
-                failed = Some((
-                    r["comment"].as_str().unwrap_or_default().to_string(),
-                    printed,
-                ));
+                failed = Some((answers(r), printed));
                 break;
             }
         }
     }
-    if let Some((comment, printed)) = &failed
+    if let Some((what, printed)) = &failed
         && !posts_review
         && posted_replies.is_empty()
     {
         let _ = fs::remove_file(run.join("submit.json"));
         fail!(
-            "whooper-submit: posting the reply to your comment {comment} failed; unless GitHub answered with an error, check the PR before submitting again:\n{printed}"
+            "whooper-submit: posting the reply to {what} failed; unless GitHub answered with an error, check the PR before submitting again:\n{printed}"
         )
     }
     let mut posted = json!({"status": "posted", "request": request, "response": response});
@@ -1238,10 +1282,10 @@ pub fn submit(state: &Path, run_id: &str, flags: &SubmitFlags) -> Result<()> {
             answer["html_url"].as_str().unwrap_or_default()
         );
     }
-    if let Some((comment, printed)) = failed {
+    if let Some((what, printed)) = failed {
         let left = replies.len() - posted_replies.len();
         fail!(
-            "whooper-submit: posted {}, but posting the reply to your comment {comment} failed, so {} not posted; post {} on GitHub by hand:\n{printed}",
+            "whooper-submit: posted {}, but posting the reply to {what} failed, so {} not posted; post {} on GitHub by hand:\n{printed}",
             if posts_review {
                 "the review"
             } else {

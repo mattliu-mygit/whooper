@@ -835,8 +835,9 @@ pub fn check_written_explainer(written: Value) -> Result<(Option<Value>, Vec<Val
 /// Checks a follow-up's follow_up, as check_overview does a place: all of it goes when the review is no
 /// follow-up, as follow_up, the IDs of the comments it checks, is None, or when its summary does not
 /// fit; and each of its comments that does not fit, names no ID of follow_up, names one an earlier
-/// comment named, or says a fix or answer doesn't hold (fixed_incorrectly, answer_wrong) without the
-/// problem that says why.
+/// comment named, says a fix or answer doesn't hold (fixed_incorrectly, answer_wrong) without the
+/// problem that says why, or says a comment asks nothing (no_ask), which only the review message
+/// (crate::follow_up::REVIEW_MESSAGE) may.
 fn check_follow_up(
     overview: &mut Value,
     schema: &Value,
@@ -877,6 +878,11 @@ fn check_follow_up(
                     Err(format!("the facts list no comment {id}"))
                 } else if !seen.insert(id.to_string()) {
                     Err(format!("an earlier entry names {id} too"))
+                } else if comment["status"] == "no_ask" && id != crate::follow_up::REVIEW_MESSAGE {
+                    Err(format!(
+                        "{id} is no_ask, which only the review message {} may be",
+                        crate::follow_up::REVIEW_MESSAGE
+                    ))
                 } else if matches!(
                     comment["status"].as_str(),
                     Some("fixed_incorrectly" | "answer_wrong")
@@ -2024,6 +2030,21 @@ mod tests {
             ("follow_up.comments[2]", "an earlier entry names c1 too")
         );
         assert_eq!(reasons[2].0, "follow_up.comments[3]");
+
+        // The review message m may ask nothing (no_ask); a comment may not, and m counts only when
+        // the follow-up checks it.
+        let with_m: HashSet<String> = ["c1".to_string(), "m".to_string()].into();
+        let written = with(
+            json!({"summary": "s", "comments": [entry("m", "no_ask"), entry("c1", "no_ask")]}),
+        );
+        let (kept, problems) = check_overview(written.clone(), PATCH, Some(&with_m)).unwrap();
+        assert_eq!(kept["follow_up"]["comments"], json!([entry("m", "no_ask")]));
+        assert_eq!(
+            problems[0]["reason"],
+            "c1 is no_ask, which only the review message m may be"
+        );
+        let (kept, _) = check_overview(written, PATCH, Some(&ids)).unwrap();
+        assert_eq!(kept["follow_up"]["comments"], json!([]));
 
         let whole = json!({"summary": "Fixed one.", "comments": [entry("c1", "fixed")]});
         let (kept, problems) = check_overview(with(whole.clone()), PATCH, None).unwrap();

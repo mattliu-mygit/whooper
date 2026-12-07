@@ -756,7 +756,13 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       .filter((r) => choices.findings[r.id]?.included)
       .map((r) => {
         const text = (choices.findings[r.id].text ?? r.body).trim();
-        return { comment_id: r.github_id, body: `${VETTED}\n\n${/^\*\*[A-Za-z]+(?: \([^)]*\))?:\*\*/.test(text) ? text : `**issue:** ${text}`}` };
+        const labeled = /^\*\*[A-Za-z]+(?: \([^)]*\))?:\*\*/.test(text) ? text : `**issue:** ${text}`;
+        // The reply to the review message posts as a comment in the PR's conversation, quoting it.
+        if (r.quote !== undefined) {
+          const quoted = r.quote.trimEnd().split("\n").map((line) => `> ${line}`.trimEnd()).join("\n");
+          return { issue_comment: true, body: `${VETTED}\n\n${quoted}\n\n${labeled}` };
+        }
+        return { comment_id: r.github_id, body: `${VETTED}\n\n${labeled}` };
       });
     if (comments.length === 0 && threadReplies.length === 0 && choices.event === "COMMENT" && !choices.message.trim())
       throw new Error(
