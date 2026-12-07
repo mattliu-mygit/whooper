@@ -1317,6 +1317,51 @@ ul {
   color: var(--s-text-secondary);
 }
 
+/* Reviewing's queue: the line before the reviews that wait to start, quieter than a row; the handle
+   that drags a waiting row to another place, beside its ⋯ menu; the row a drag moves, dimmed; and the
+   line where it would go, between two entries, in the gap the rows leave. */
+.w-queue-head {
+  padding: var(--s-space-8) var(--s-space-12) 0;
+  color: var(--s-text-muted);
+  font-size: var(--s-size-xs);
+}
+
+.w-row .w-drag {
+  margin-inline-end: 0;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.w-row[data-dragging] {
+  opacity: 0.6;
+}
+
+.w-row[data-drop],
+.w-stack[data-drop] {
+  position: relative;
+}
+
+.w-row[data-drop]::before,
+.w-stack[data-drop]::before {
+  position: absolute;
+  inset-inline: 0;
+  block-size: 2px;
+  border-radius: 1px;
+  background: var(--s-primary);
+  content: "";
+  pointer-events: none;
+}
+
+[data-drop="before"]::before {
+  inset-block-start: -3px;
+}
+
+[data-drop="after"]::before {
+  inset-block-end: -3px;
+}
+
 /* The row j and k selected, which keeps its mark while the focus is elsewhere. */
 .w-row[data-selected] {
   background: var(--s-surface);

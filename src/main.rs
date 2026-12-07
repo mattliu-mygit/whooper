@@ -27,6 +27,7 @@ mod lock;
 mod poll;
 mod proc;
 mod prompt;
+mod queue_order;
 mod rebase;
 mod request;
 mod review;
@@ -178,6 +179,13 @@ enum Command {
         item: Vec<String>,
         run_id: Option<String>,
     },
+    /// Changes the order the reviews that wait start in: move <owner/repo#123> --before
+    /// <owner/repo#123> | --top | --bottom. Running reviews go on; the holds, the daily limit, the
+    /// hours, and which round starts a review stay as they were.
+    Queue {
+        #[command(subcommand)]
+        action: QueueAction,
+    },
     /// Runs one round now: fetch, poll, select, and a review of each selected item. Posts nothing.
     Round {
         /// Reviews only what the user queued, with no poll, as whooper run does once the user queues a review.
@@ -279,6 +287,26 @@ enum Command {
         /// The step's time limit in seconds instead of its own, for tests.
         #[arg(long, hide = true)]
         seconds: Option<f64>,
+    },
+}
+
+#[derive(Subcommand)]
+enum QueueAction {
+    /// Moves a PR's waiting review before another's, or to the top or the bottom of the queue.
+    #[command(group(clap::ArgGroup::new("to").required(true).args(["before", "top", "bottom"])))]
+    Move {
+        /// The PR whose review moves, as owner/repo#123.
+        pr: String,
+        /// The PR whose waiting review it goes ahead of.
+        #[arg(long)]
+        before: Option<String>,
+        #[arg(long)]
+        top: bool,
+        #[arg(long)]
+        bottom: bool,
+        /// Prints {"pr", "queued"}, the order it saved, as JSON.
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -483,6 +511,10 @@ fn run(cli: Cli) -> Result<()> {
                         .iter()
                         .filter_map(|r| r.as_ref().ok().map(|r| r.item.clone()))
                         .collect();
+                    // A rerun starts next, ahead of the order the user set; a failed write only leaves
+                    // the PR at its place in that order.
+                    let prs: Vec<String> = items.iter().map(round::pr_of).collect();
+                    let _ = queue_order::forget(&state, &prs);
                     let mut starts = if items.is_empty() {
                         vec![]
                     } else {
@@ -504,6 +536,26 @@ fn run(cli: Cli) -> Result<()> {
                     each(&runs_of(item, run_id, "remove")?, |run| {
                         work::remove(&state, run, undo)
                     })?
+                }
+                Command::Queue {
+                    action:
+                        QueueAction::Move {
+                            pr,
+                            before,
+                            top,
+                            bottom: _,
+                            json,
+                        },
+                } => {
+                    let place = match (before, top) {
+                        (Some(other), _) => queue_order::Place::Before(other),
+                        (None, true) => queue_order::Place::Top,
+                        (None, false) => queue_order::Place::Bottom,
+                    };
+                    let saved = queue_order::move_pr(&state, &pr, &place, || {
+                        status::queued_prs(&state, repos)
+                    })?;
+                    println!("{}", queue_order::moved_text(&pr, &place, &saved, json));
                 }
                 Command::Pause => {
                     std::fs::create_dir_all(&state)?;

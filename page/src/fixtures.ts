@@ -1,4 +1,4 @@
-import type { Cause, Connections, DescriptionImage, Drafts, Dot, Examples, FindingsResult, Overview, PrDetails, RequestedPr, SavedStack, Shown, StatusItem, StatusReview, TestGaps, WhooperStatus } from "./protocol";
+import type { Cause, Connections, DescriptionImage, Drafts, Dot, Examples, FindingsResult, Overview, PrDetails, QueuedReview, RequestedPr, SavedStack, Shown, StatusItem, StatusReview, TestGaps, WhooperStatus } from "./protocol";
 import { plural } from "./text";
 import REGIONS_PATCH_TEXT from "./regionsFixture.patch?raw";
 
@@ -1114,6 +1114,40 @@ const MANY_FAILURES = ["The review ran past its time limit", "The review agent l
  * and pages; and 3 older reviews that still wait on you. Today's are spread from midnight to now, so
  * the page's Today holds them whatever the time.
  */
+/** A review that waits to start, of example-org/widgets's PR pr, never reviewed before: in the running
+ * round's queue behind `ahead` others, or for the next round at 10:00. */
+export function queuedReview(pr: number, when: "this-round" | "next-round", ahead = 0): QueuedReview {
+  const thisRound = when === "this-round";
+  return {
+    repo: "example-org/widgets",
+    pr,
+    kind: "first review",
+    head_sha: "7e3952299338",
+    title: `PR ${pr}`,
+    author: null,
+    url: `https://github.com/example-org/widgets/pull/${pr}`,
+    reason: null,
+    run_id: null,
+    when,
+    start: thisRound ? "waits" : "scheduled",
+    ahead,
+    starts_at: thisRound ? null : "2031-07-28T10:00:00-07:00",
+    words: thisRound ? `first review · starts when a review finishes${ahead ? ` (${ahead} ahead)` : ""}` : "first review · starts at 10:00",
+    can_start: false,
+  };
+}
+
+/** The fixture's reviews, with PRs 150, 151, and 152 waiting in the running round's queue, behind PR
+ * 120's review, which runs, and PR 160 waiting for the next round. */
+export function queuedReviews(): Pick<WhooperStatus, "reviews" | "items" | "queued"> {
+  const base = status();
+  return {
+    reviews: base.reviews,
+    items: base.items,
+    queued: [queuedReview(150, "this-round", 0), queuedReview(151, "this-round", 1), queuedReview(152, "this-round", 2), queuedReview(160, "next-round")],
+  };
+}
+
 export function manyReviews(now = new Date()): Pick<WhooperStatus, "reviews" | "items"> {
   const done: Standing[] = ["approved", "commented", "skipped", "approved", "unsubmitted", "skipped", "approved", "commented"];
   const standings: Standing[] = [

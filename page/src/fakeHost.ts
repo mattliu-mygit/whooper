@@ -24,6 +24,7 @@ import {
   type PageMessage,
   type PrDetails,
   type QueuedRequest,
+  type QueuedReview,
   type RequestedPr,
   type RequestResult,
   type ReviewList,
@@ -1224,6 +1225,25 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
               ? `started ${counted}`
               : `${counted} wait for a free slot`;
         return { ...result, prs: [], start: { words } };
+      }
+      case "queue-move": {
+        // As whooper queue move: the PR goes before another's, or to the top or the bottom, and each
+        // round's reviews stay in their round, this round's first.
+        const queue = options.status?.queued ?? [];
+        const name = (q: QueuedReview) => `${q.repo}#${q.pr}`;
+        const moved = queue.find((q) => name(q) === runId);
+        if (!moved) throw new Error(`whooper queue move: ${runId} has no review waiting to start; whooper status lists those under queued`);
+        const before = rest[0] === "--before" ? rest[1] : null;
+        if (before !== null && !queue.some((q) => name(q) === before))
+          throw new Error(`whooper queue move: ${before} has no review waiting to start, so ${runId} can't go before it`);
+        const others = queue.filter((q) => q !== moved);
+        const at = rest[0] === "--top" ? 0 : before === null ? others.length : others.findIndex((q) => name(q) === before);
+        others.splice(at, 0, moved);
+        const rounds = ["this-round", "next-round", "tomorrow"];
+        const order = others.map((q, i) => ({ q, i })).sort((a, b) => rounds.indexOf(a.q.when ?? "") - rounds.indexOf(b.q.when ?? "") || a.i - b.i);
+        options.status = { ...options.status, queued: order.map(({ q }) => q) };
+        changed(["queue-order.json"]);
+        return { pr: runId, queued: options.status.queued!.map(name) };
       }
       case "pause":
       case "resume":

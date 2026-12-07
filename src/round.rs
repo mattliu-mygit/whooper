@@ -1,7 +1,8 @@
 //! whooper round and whooper run.
 //!
 //! A round syncs (src/sync.rs), fetches, polls, and selects, then reviews the selected items, up to
-//! [review] parallel at once, or fewer (parallel_for), starting them in the order select chose them, and runs [schedule] notify
+//! [review] parallel at once, or fewer (parallel_for), starting them in the order select chose them,
+//! or the order the user set (src/queue_order.rs), which it reads again before each start, and runs [schedule] notify
 //! as <notify> <title> <message> when a review finishes or fails, unless whooper skip stopped it; a
 //! finished follow-up (src/follow_up.rs) says so, with how many of the user's comments were addressed.
 //! When a review stops at a cause that stops every review, such as a setup script that cannot reach Docker,
@@ -217,12 +218,12 @@ fn user_queued(state: &Path) -> bool {
 }
 
 /// The PR of a work item, as owner/repo#123.
-fn pr_of(item: &Object) -> String {
+pub fn pr_of(item: &Object) -> String {
     format!("{}#{}", str_of(item, "repo").unwrap_or(""), item["pr"])
 }
 
 /// Whether the user asked for item's review (crate::select::asked_by_user).
-fn asked(state: &Path, item: &Object) -> bool {
+pub fn asked(state: &Path, item: &Object) -> bool {
     let record = read_object(&work::record_path(state, item));
     crate::select::asked_by_user(item, record.as_ref().and_then(|r| str_of(r, "status")))
 }
@@ -516,18 +517,31 @@ pub fn round(user: bool) -> Result<()> {
         let mut next = 0;
         // The item whose start the round said it holds back, so it says so once.
         let mut held: Option<usize> = None;
+        // The order the user set as the round last read it.
+        let mut last_order: Vec<String> = vec![];
         loop {
             // The reviews the user queued since the round started go ahead of the rest that wait.
             // round.json lists them once they started or wait for a slot, below, so start_now never
             // reads one as waiting that starts at once.
             let added = !proc::stopping()
                 && add_user_work(&whooper, &mut selected_items, next, &running) > 0;
-            if added {
+            // The reviews that wait start in the order the user set (crate::queue_order), which the
+            // round reads again each time it looks, so a move counts from the next free slot on.
+            let order = crate::queue_order::read(&state);
+            let mut reordered = false;
+            if added || order != last_order {
+                let waiting = selected_items.split_off(next.min(selected_items.len()));
+                let arranged = crate::queue_order::arrange_items(&state, &order, waiting.clone());
+                reordered = arranged != waiting;
+                selected_items.extend(arranged);
+                last_order = order;
+            }
+            if added || reordered {
                 held = None;
                 write_selected(&items, &selected_items)?;
                 record.insert("selected".into(), json!(selected_items.len()));
             }
-            // Reviews start in the order select chose them, while fewer than parallel_for run. Once one
+            // Reviews start in the queue's order, while fewer than parallel_for run. Once one
             // stopped at a cause that stops every review, the rest wait; those running go on.
             while next < selected_items.len() && !proc::stopping() {
                 if blocked.is_none() {
@@ -571,11 +585,18 @@ pub fn round(user: bool) -> Result<()> {
                 }
                 println!("--- review {pr} {kind}");
                 start_review(&file, index, done.clone())?;
+                if let Err(e) = crate::queue_order::forget(&state, std::slice::from_ref(&pr)) {
+                    println!(
+                        "=== {} could not take {pr} off the queue's order: {}",
+                        local_clock(),
+                        e.message
+                    );
+                }
                 running.insert(index, pr);
                 note(&mut record, &selected_items, next, &running);
                 save(&record_path, &Value::Object(record.clone()))?;
             }
-            if added {
+            if added || reordered {
                 note(&mut record, &selected_items, next, &running);
                 save(&record_path, &Value::Object(record.clone()))?;
             }
