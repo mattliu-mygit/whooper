@@ -2509,7 +2509,7 @@ pub fn show_asks(state: &Path, run_id: &str) -> Result<Value> {
         .iter()
         .filter_map(|p| crate::ask::read_ask(p))
         .collect();
-    Ok(json!({"run_id": run_id, "asks": asks}))
+    Ok(json!({"run_id": run_id, "asks": asks, "ask_queue": crate::ask::read_queue(&run)}))
 }
 
 /// The review's draft comments that sit on a line, as since::impact reads them: findings.json's
@@ -2680,6 +2680,7 @@ pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
         "failure": text("failure.txt"),
         "failure_log": failure_log(&run),
         "asks": asks,
+        "ask_queue": crate::ask::read_queue(&run),
         "submitted": review.posted,
         "cause": review.cause,
         "head_sha": head,

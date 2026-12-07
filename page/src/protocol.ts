@@ -457,6 +457,9 @@ export interface Shown {
   failure_log: string | null;
   /** whooper-ask's answers, oldest first. */
   asks: Ask[];
+  /** The follow-ups the Ask panel queued in each conversation, oldest first, by the number of the ask
+   * that started it, from asks/queue.json; an older Whooper leaves it out. */
+  ask_queue?: Record<string, string[]>;
   submitted: object | null;
   cause: Cause | null;
   head_sha: string | null;

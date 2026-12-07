@@ -294,6 +294,8 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
   /** Each run's saved asks once the page asked about it: the record's, or a test's in their place,
    * and the page's, which show-review lists. */
   const asks = new Map<string, Ask[]>();
+  /** Each run's Ask queues once the page saved one, as whooper ask --queue keeps asks/queue.json. */
+  const queues = new Map<string, Record<string, string[]>>();
   // whooper rewrite-places's records by run, and the overviews it rewrote.
   const rewrites = new Map<string, PlacesRewrite>();
   const rewritten = new Map<string, Overview>();
@@ -592,6 +594,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       failure: r.failure,
       failure_log: null,
       asks: structuredClone(r.asks),
+      ask_queue: {},
       submitted: submitted.has(runId) ? { status: "posted" } : posting.has(runId) ? { status: "posting" } : null,
       cause: r.cause,
       head_sha: r.head_sha,
@@ -610,6 +613,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       ...structuredClone(r.extras),
       ...structuredClone(options.shown?.[runId]),
       ...(asks.has(runId) ? { asks: structuredClone(asks.get(runId)!) } : {}),
+      ...(queues.has(runId) ? { ask_queue: structuredClone(queues.get(runId)!) } : {}),
       ...(rewritten.has(runId) ? { overview: structuredClone(rewritten.get(runId)!) } : {}),
       ...(rewrites.has(runId) ? { places_rewrite: structuredClone(rewrites.get(runId)!) } : {}),
       ...(explains.has(runId) ? { explain: structuredClone(explains.get(runId)!) } : {}),
@@ -876,12 +880,25 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
    * answers, waits for `wait`, then saves answered, or failed as `askFails` says; or Ask why, which
    * prints the answer. --retry <n> asks a saved ask that was interrupted, stopped, or failed again in
    * place. --stop <n> saves an ask being answered as stopped, keeping its answer so far and steps, and
-   * the ask's own call then fails. */
+   * the ask's own call then fails. --queue <n> saves the follow-ups queued in conversation n, each
+   * --queued, in order. */
   async function ask(args: string[]): Promise<unknown> {
     const refusal = options.refuse?.("ask", args);
     if (refusal) throw new Error(refusal);
     const [runId, ...rest] = args;
     const flag = (name: string) => (rest.includes(name) ? rest[rest.indexOf(name) + 1] : undefined);
+    const queue = flag("--queue");
+    if (queue !== undefined) {
+      if (!asksOf(runId).some((a) => a.id === Number(queue) && a.thread === a.id))
+        throw new Error(`whooper-ask: no saved ask ${queue} in the run's asks to follow up`);
+      const queued = rest.filter((_, i) => rest[i - 1] === "--queued");
+      const all = { ...(queues.get(runId) ?? structuredClone(options.shown?.[runId]?.ask_queue ?? {})) };
+      if (queued.length > 0) all[queue] = queued;
+      else delete all[queue];
+      queues.set(runId, all);
+      changed([`runs/${runId}/asks/queue.json`]);
+      return { thread: Number(queue), queued };
+    }
     const stop = flag("--stop");
     if (stop !== undefined) {
       const old = asksOf(runId).find((a) => a.id === Number(stop));
@@ -1101,7 +1118,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
           if (!saved || !("type" in saved)) throw new CallError(`whooper-show: the review's description has no saved image ${n}`);
           return { data_url: fixtures.fakeImage(n), path: `${FAKE_STATE}/runs/${runId}/description/${n + 1}.${EXTENSIONS[saved.type] ?? "img"}` };
         }
-        return rest[0] === "--asks" ? { run_id: runId, asks: show(runId).asks } : show(runId);
+        return rest[0] === "--asks" ? { run_id: runId, asks: show(runId).asks, ask_queue: show(runId).ask_queue } : show(runId);
       case "details": {
         // As whooper details reads the PR now: its pending checks have passed since, and a PR read
         // for the first time has no labels, reviewers, or checks.

@@ -58,7 +58,9 @@ const ASKING_AT_MOST: i64 = 24 * 60 * 60;
 /// and the record's files that changed since, while the conversation keeps its checkout folder;
 /// else a new session's prompt carries that conversation's quote and every question and answer so
 /// far (run_ask). --json prints the saved record instead of the answer. whooper ask <run-id> --stop
-/// <n> [--json] stops ask n while its agent answers (stop_ask). A review a live whooper review still runs gets no ask. A review stopped before it
+/// <n> [--json] stops ask n while its agent answers (stop_ask). whooper ask <run-id> --queue <n>
+/// [--queued <question>]... [--json] saves the follow-ups the page queued in conversation n
+/// (save_queue). A review a live whooper review still runs gets no ask. A review stopped before it
 /// wrote run.json left failure.txt and recorded no agent, so in a config from before `ai` without
 /// [jobs] ask, the reviews' AI answers about it. The new run works as a review's does, in a writable checkout of the review's
 /// head and merge base that its conversation keeps for its follow-ups (src/ask_workspace.rs), where it
@@ -72,12 +74,13 @@ const ASKING_AT_MOST: i64 = 24 * 60 * 60;
 pub fn ask(args: &[String]) -> Result<()> {
     let usage = || {
         die(
-            "usage: whooper ask <run-id> <question> [--finding <finding-id>] [--quote <text> [--from <where>]] [--thread <n>] [--json], or whooper ask <run-id> (--retry | --stop) <n> [--json]",
+            "usage: whooper ask <run-id> <question> [--finding <finding-id>] [--quote <text> [--from <where>]] [--thread <n>] [--json], or whooper ask <run-id> (--retry | --stop) <n> [--json], or whooper ask <run-id> --queue <n> [--queued <question>]... [--json]",
         )
     };
     let (mut run_id, mut question, mut finding) = (None, None, None);
     let (mut quote, mut from, mut thread, mut as_json) = (None, None, None, false);
     let (mut retry, mut stop) = (None, None);
+    let (mut queue, mut queued) = (None, Vec::new());
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         match arg.as_str() {
@@ -87,11 +90,31 @@ pub fn ask(args: &[String]) -> Result<()> {
             "--thread" => thread = Some(rest.next().ok_or_else(usage)?.clone()),
             "--retry" => retry = Some(rest.next().ok_or_else(usage)?.clone()),
             "--stop" => stop = Some(rest.next().ok_or_else(usage)?.clone()),
+            "--queue" => queue = Some(rest.next().ok_or_else(usage)?.clone()),
+            "--queued" => queued.push(rest.next().ok_or_else(usage)?.clone()),
             "--json" => as_json = true,
             _ if run_id.is_none() => run_id = Some(arg.clone()),
             _ if question.is_none() => question = Some(arg.clone()),
             _ => return Err(usage()),
         }
+    }
+    if queue.is_some()
+        && (question.is_some()
+            || finding.is_some()
+            || quote.is_some()
+            || from.is_some()
+            || thread.is_some()
+            || retry.is_some()
+            || stop.is_some())
+    {
+        return Err(die(
+            "--queue saves the follow-ups queued in a conversation, so it takes no question, --finding, --quote, --from, --thread, --retry, or --stop",
+        ));
+    }
+    if queue.is_none() && !queued.is_empty() {
+        return Err(die(
+            "--queued names a follow-up queued in a conversation, so it needs --queue",
+        ));
     }
     if stop.is_some()
         && (question.is_some()
@@ -136,6 +159,10 @@ pub fn ask(args: &[String]) -> Result<()> {
     if let Some(n) = stop {
         let run = crate::status::run_dir(&whooper.state, &run_id, "whooper-ask")?;
         return stop_ask(&run, &run_id, &n, as_json);
+    }
+    if let Some(n) = queue {
+        let run = crate::status::run_dir(&whooper.state, &run_id, "whooper-ask")?;
+        return save_queue(&run, &n, &queued, as_json);
     }
     let question = question.filter(|q| !q.is_empty());
     if retry.is_none() && question.is_none() {
@@ -421,6 +448,56 @@ pub fn ask(args: &[String]) -> Result<()> {
         println!("{}", fsx::pretty(&record));
     } else {
         println!("{text}");
+    }
+    Ok(())
+}
+
+/// The follow-ups the Ask panel queued in a run's conversations while an answer ran, by the number
+/// of the ask that started each conversation, oldest first: {"1": ["And from the API?"]}.
+const QUEUE: &str = "asks/queue.json";
+
+/// The follow-ups queued in each of run's conversations, as whooper show lists them as `ask_queue`;
+/// {} when none are.
+pub fn read_queue(run: &Path) -> Value {
+    Value::Object(fsx::read_object(&run.join(QUEUE)).unwrap_or_default())
+}
+
+/// whooper ask <run-id> --queue <n> [--queued <question>]... [--json]: saves the follow-ups queued in
+/// the conversation ask n started, in order, in place of what it held; none clears it. The page sends
+/// each one itself, as a follow-up, once the answer before it ends; the file only keeps the list
+/// across a reload of the page, such as when Prompting Time restarts. It refuses a number that names
+/// no conversation's first ask, and an empty question. It reads and writes the file without a lock:
+/// the page sends one of these at a time per run, and nothing else writes it.
+fn save_queue(run: &Path, n: &str, questions: &[String], as_json: bool) -> Result<()> {
+    let id = thread_asks(run, n)?[0]["id"].clone();
+    let thread = id.to_string();
+    if questions.iter().any(|q| q.trim().is_empty()) {
+        return Err(die("a --queued question is empty"));
+    }
+    let path = run.join(QUEUE);
+    let mut queue = fsx::read_object(&path).unwrap_or_default();
+    if questions.is_empty() {
+        queue.remove(&thread);
+    } else {
+        queue.insert(thread.clone(), json!(questions));
+    }
+    if queue.is_empty() {
+        match fs::remove_file(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => {}
+        }
+    } else {
+        fsx::write_file(&path, &fsx::pretty(&Value::Object(queue)), false)?;
+    }
+    if as_json {
+        println!("{}", json!({"thread": id, "queued": questions}));
+    } else if questions.is_empty() {
+        println!("Cleared the follow-ups queued in conversation {thread}.");
+    } else {
+        println!(
+            "Queued {} in conversation {thread}.",
+            fsx::plural(questions.len(), "follow-up", "follow-ups")
+        );
     }
     Ok(())
 }
