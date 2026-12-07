@@ -2081,52 +2081,21 @@ body.ask-resizing {
   overflow-wrap: anywhere;
 }
 
-.ask-panel-body {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: var(--s-space-12);
-  min-block-size: 0;
-  padding: var(--s-space-12);
-  overflow-y: auto;
+/* The conversation (solid-chat's Thread) fills the tab above the question box. */
+.ask-thread {
+  --sc-thread-padding: var(--s-space-12);
+  --sc-steps-font-size: var(--s-size-xs);
 }
 
 .ask-composer {
-  display: grid;
-  gap: var(--s-space-8);
   padding: var(--s-space-12);
   border-block-start: var(--s-border-thin) var(--s-border-style) var(--s-border);
 }
 
-.ask-context {
-  margin: 0;
-}
-
-.ask-context figcaption,
 .ask-comment-head {
   margin: 0 0 var(--s-space-4);
   color: var(--s-text-muted);
   font-size: var(--s-size-xs);
-}
-
-.ask-quote {
-  max-block-size: 8rem;
-  margin: 0;
-  padding: var(--s-space-4) var(--s-space-8);
-  overflow: auto;
-  border-inline-start: var(--s-border-medium) var(--s-border-style) var(--s-border-strong);
-  color: var(--s-text-muted);
-  white-space: pre-wrap;
-}
-
-.ask-question {
-  margin: 0;
-  font-weight: 600;
-  white-space: pre-wrap;
-}
-
-.ask-ai {
-  margin: 0;
 }
 
 .ask-answer {
@@ -2135,108 +2104,12 @@ body.ask-resizing {
   gap: var(--s-space-8);
 }
 
-.ask-panel-body > *,
 .ask-answer > * {
   min-inline-size: 0;
 }
 
-.ask-answer-text {
-  overflow-wrap: anywhere;
-}
-
-/* "Asking…" with Stop beside it. */
-.ask-asking {
-  display: flex;
-  align-items: center;
-  gap: var(--s-space-8);
-}
-
-.ask-asking > .w-notice {
-  flex: 1;
-  min-inline-size: 0;
-}
-
-.ask-steps {
-  display: grid;
-  gap: var(--s-space-4);
+.ask-queue-note {
   margin: 0;
-  padding: 0;
-  list-style: none;
-  color: var(--s-text-muted);
-  font-size: var(--s-size-xs);
-  overflow-wrap: anywhere;
-}
-
-/* The follow-ups queued under a conversation's answers, quieter than the answers. */
-.ask-queue {
-  display: grid;
-  gap: var(--s-space-4);
-}
-
-.ask-queue-head,
-.ask-queue-paused {
-  margin: 0;
-  color: var(--s-text-muted);
-  font-size: var(--s-size-xs);
-}
-
-.ask-queue-items {
-  display: grid;
-  gap: var(--s-space-4);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.ask-queued {
-  display: grid;
-  gap: 2px;
-  padding-inline-start: var(--s-space-8);
-  border-inline-start: var(--s-border-medium) var(--s-border-style) var(--s-border);
-}
-
-/* Two lines until a click shows the question whole. WebKit clamps no button, so the words inside do. */
-.ask-queued-text {
-  min-block-size: 24px;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: start;
-  cursor: pointer;
-}
-
-.ask-queued-words {
-  display: -webkit-box;
-  overflow: hidden;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-}
-
-.ask-queued-text[aria-expanded="true"] .ask-queued-words {
-  display: block;
-}
-
-.ask-queued-actions {
-  display: flex;
-  gap: var(--s-space-12);
-  font-size: var(--s-size-xs);
-}
-
-.ask-queued-actions .w-link,
-.ask-queue-paused .w-link {
-  min-block-size: 24px;
-  min-inline-size: 24px;
-  color: var(--s-text-muted);
-  font: inherit;
-}
-
-.ask-queued-edit {
-  display: grid;
-  gap: var(--s-space-4);
 }
 
 .ask-others summary {
@@ -2327,8 +2200,6 @@ body.ask-resizing {
 
 .ask-bar kbd,
 .ask-comment kbd,
-.ask-composer kbd,
-.ask-queued-edit kbd,
 .decide-open kbd,
 .decide-hide kbd {
   padding: 0 var(--s-space-4);

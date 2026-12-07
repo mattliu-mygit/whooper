@@ -163,7 +163,7 @@ describe("typing while running reviews change their files", () => {
         box.setSelectionRange(n + 2, n + 2);
         host.streamAsk(RUN, 1, so_far);
         await pause(500);
-        expect(panel.querySelector(".ask-partial")?.textContent).toBe(so_far);
+        expect(panel.querySelector(".sc-streaming")?.textContent).toBe(so_far);
         expect(document.activeElement).toBe(box);
         expect(box.isConnected).toBe(true);
         expect(box.value).toBe(typed);
@@ -283,7 +283,7 @@ describe("a re-read that changes the status", () => {
     await within(panel).findByText("It allows a--b.");
     await pause(800);
     const answer = within(panel).getByText("It allows a--b.");
-    const body = panel.querySelector<HTMLElement>(".ask-panel-body")!;
+    const body = panel.querySelector<HTMLElement>(".sc-thread-scroll")!;
     body.scrollTop = 40;
     const parts = [...document.querySelectorAll(".w-page-content section, .w-page-content li")];
     expect(parts.length).toBeGreaterThan(3);

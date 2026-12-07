@@ -110,7 +110,7 @@ describe("a comment beside the Ask panel", () => {
 describe("Markdown's tables and code", () => {
   it("keeps a table's words and headers whole, scrolling the table sideways, and breaks inline code at its spaces first", () => {
     const answer = document.createElement("div");
-    answer.className = "ask-answer-text";
+    answer.className = "sc-message-body";
     answer.innerHTML = `<div class="pt-markdown"><p>Run <code>grep -n "compatibility extends through"</code>.</p>
       <div class="pt-markdown-table"><table><thead><tr><th>Line</th><th>What it does</th></tr></thead>
       <tbody><tr><td>54</td><td>Keeps the old slug</td></tr></tbody></table></div></div>`;

@@ -1,6 +1,7 @@
 import { createContext, createEffect, createMemo, createSignal, For, onCleanup, Show, untrack, useContext } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { CloseIcon, IconButton, type FileDiffMetadata } from "@prompting-time/ui";
+import { Suggestions } from "solid-chat-ui";
 import type { CodeExplainRecord } from "../protocol";
 import { changeSpans, lineTexts, type Region, type Scan } from "../regions";
 import type { DiffLines } from "../Review";
@@ -327,19 +328,16 @@ export function ExplainRow(props: { store: PageStore; unit: ExplainUnit }) {
                     </For>
                   </ul>
                 </Show>
-                <Show when={scope.ask && explanation().questions.length > 0}>
-                  <p class="walk-eyebrow">Ask a follow-up</p>
-                  <ul class="code-explain-questions">
-                    <For each={explanation().questions}>
-                      {(question) => (
-                        <li>
-                          <button type="button" class="code-explain-question" onClick={() => scope.ask!(question, { text: props.unit.code, from: from() })}>
-                            <Inline text={question} />
-                          </button>
-                        </li>
-                      )}
-                    </For>
-                  </ul>
+                <Show when={scope.ask}>
+                  {(ask) => (
+                    <Suggestions
+                      class="code-explain-questions"
+                      label="Ask a follow-up"
+                      items={explanation().questions}
+                      onPick={(question) => ask()(question, { text: props.unit.code, from: from() })}
+                      render={(question) => <Inline text={question} />}
+                    />
+                  )}
                 </Show>
                 <p class="code-explain-dim code-explain-foot">
                   Explained at {shortSha(record()!.head) ?? "the review's head"}
