@@ -1875,7 +1875,6 @@ ul {
 }
 
 .code-explain-lens:focus-visible,
-.code-explain-question:focus-visible,
 .code-explain-card:focus-visible {
   outline: var(--s-focus-ring-width) solid var(--s-focus-ring-color);
   outline-offset: calc(-1 * var(--s-focus-ring-width));
@@ -1928,8 +1927,7 @@ ul {
   margin: var(--s-space-8) 0 0.125rem;
 }
 
-.code-explain-callers,
-.code-explain-questions {
+.code-explain-callers {
   margin: 0 0 var(--s-space-8);
   padding: 0;
   list-style: none;
@@ -1939,26 +1937,20 @@ ul {
   margin-block-end: var(--s-space-4);
 }
 
+/* Suggested questions (solid-chat's Suggestions) wrap as a row of short buttons. */
 .code-explain-questions {
+  margin: var(--s-space-8) 0;
+}
+
+.code-explain-questions .sc-suggestions-list {
   display: flex;
   flex-wrap: wrap;
   gap: var(--s-space-8);
 }
 
-.code-explain-question {
+.code-explain-questions .sc-suggestion {
+  inline-size: auto;
   min-block-size: 1.5rem;
-  padding: 0.125rem var(--s-space-8);
-  border: var(--s-border-thin) solid var(--s-border);
-  border-radius: var(--s-radius-sm);
-  background: none;
-  color: var(--s-text);
-  font: inherit;
-  text-align: start;
-  cursor: pointer;
-}
-
-.code-explain-question:hover {
-  background: color-mix(in oklch, var(--s-text) 6%, transparent);
 }
 
 .code-explain-foot {

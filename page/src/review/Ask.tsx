@@ -1,6 +1,7 @@
-import { createEffect, createMemo, createSignal, For, Match, onCleanup, onSettled, Show, Switch, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Match, onSettled, Show, Switch, untrack } from "solid-js";
 import { Button, ChevronsLeftIcon, ChevronsRightIcon, IconButton, Markdown } from "@prompting-time/ui";
-import { createFeedback, FeedbackLine, LineView, SLOW_MS } from "../feedback";
+import { Composer, EmptyState, ErrorNotice, Message, Queue, Quote, StatusLine, Step, Steps, StreamingText, Thread } from "solid-chat-ui";
+import { createFeedback, FeedbackLine, SLOW_MS } from "../feedback";
 import { readPatch, showsLine } from "../patch";
 import { askStatus, VETTED, type Ask, type Review } from "../protocol";
 import { createSameMemo } from "../same";
@@ -405,7 +406,7 @@ export function SelectionBar(props: { ask: AskState; root: () => HTMLElement | u
                 </button>
               </p>
             </Show>
-            <blockquote class="ask-quote">{at().text}</blockquote>
+            <Quote>{at().text}</Quote>
             <textarea
               class="w-textarea"
               aria-label="Comment"
@@ -434,24 +435,12 @@ export function SelectionBar(props: { ask: AskState; root: () => HTMLElement | u
   );
 }
 
-/** "Asking…" for an ask whose record says it is being answered, with "still working" once SLOW_MS
- * passed since it started, as an ask the user left and came back to has. */
-function AskingLine(props: { startedAt: string | undefined }) {
-  const left = untrack(() => (Date.parse(props.startedAt ?? "") || Date.now()) + SLOW_MS - Date.now());
-  const [slow, setSlow] = createSignal(left <= 0);
-  if (left > 0) {
-    const timer = setTimeout(() => setSlow(true), left);
-    onCleanup(() => clearTimeout(timer));
-  }
-  return <LineView line={{ pending: "Asking…", slow: slow() }} held={false} />;
-}
-
-/** One question in a conversation, as its saved ask stands: its answer, with Add as draft comment,
- * which saves it on the conversation's line of the diff, or else in the review's message under its
- * quote, either way marked as the answer to this ask; what the agent did so far and the answer so far
- * as the agent writes it, over "Asking…" and Stop, while whooper ask answers it; or "Interrupted" or
- * "Failed:" in red, or "Stopped", under what the answer and the steps got to, with Retry, which asks it
- * again in place. */
+/** One question in a conversation, as its saved ask stands: the question, then the agent's reply.
+ * The reply is its answer, with Add as draft comment, which saves it on the conversation's line of
+ * the diff, or else in the review's message under its quote, either way marked as the answer to this
+ * ask; what the agent did so far and the answer so far as the agent writes it, over "Asking…" and
+ * Stop, while whooper ask answers it; or "Interrupted" or "Failed:" in red, or "Stopped", under what
+ * the answer and the steps got to, with Retry, which asks it again in place. */
 function AskItem(props: { store: PageStore; ask: Ask; quote: string | null; from: string | null }) {
   const feedback = createFeedback();
   const retry = createFeedback();
@@ -474,9 +463,9 @@ function AskItem(props: { store: PageStore; ask: Ask; quote: string | null; from
   const partial = () => (
     <Show when={props.ask.partial}>
       {(text) => (
-        <div class="ask-answer-text ask-partial">
+        <StreamingText streaming={status() === "asking"}>
           <Markdown content={answerMarkdown(text())} />
-        </div>
+        </StreamingText>
       )}
     </Show>
   );
@@ -493,77 +482,77 @@ function AskItem(props: { store: PageStore; ask: Ask; quote: string | null; from
   };
   const steps = () => (
     <Show when={props.ask.steps?.length}>
-      <ol class="ask-steps" aria-label="What the agent did so far">
-        <For each={props.ask.steps}>{(step) => <li>{step}</li>}</For>
-      </ol>
+      <Steps label="What the agent did so far">
+        <For each={props.ask.steps}>{(step) => <Step title={step} />}</For>
+      </Steps>
     </Show>
+  );
+  const addDraft = () => (
+    <Button
+      disabled={feedback.pending()}
+      onClick={() =>
+        void feedback.run("Adding the answer as a draft…", async () => ({
+          text: (await saveDraft(props.store, anchor(), props.quote, props.ask.answer ?? "", props.ask.id)).said,
+        }))
+      }
+    >
+      {anchor() ? `Add as draft comment on ${anchor()!.path.split("/").at(-1)}:${anchor()!.line}` : "Add to the review's message"}
+    </Button>
   );
   return (
     <div class="ask-answer">
-      <p class="ask-question">{props.ask.question}</p>
-      <Show when={aiLabel(props.ask.agent)}>{(label) => <p class="w-hint ask-ai">{label()}</p>}</Show>
-      <Switch>
-        {/* Until the retried ask's record says it asks again, which then shows its steps and Stop. */}
-        <Match when={retry.pending() && (status() !== "asking" || props.ask.started_at === retried)}>
-          <FeedbackLine feedback={retry} held={false} />
-        </Match>
-        <Match when={status() === "answered"}>
-          <div class="ask-answer-text">
+      <Message role="user">
+        <p class="sc-plain">{props.ask.question}</p>
+      </Message>
+      <Message role="assistant" meta={aiLabel(props.ask.agent) ?? undefined} actions={status() === "answered" && !props.store.locked() ? addDraft() : undefined}>
+        <Switch>
+          {/* Until the retried ask's record says it asks again, which then shows its steps and Stop. */}
+          <Match when={retry.pending() && (status() !== "asking" || props.ask.started_at === retried)}>
+            <FeedbackLine feedback={retry} held={false} />
+          </Match>
+          <Match when={status() === "answered"}>
             <Markdown content={answerMarkdown(props.ask.answer ?? "")} />
-          </div>
-          <Show when={!props.store.locked()}>
-            <div class="w-thread-actions">
-              <Button
-                disabled={feedback.pending()}
-                onClick={() =>
-                  void feedback.run("Adding the answer as a draft…", async () => ({
-                    text: (await saveDraft(props.store, anchor(), props.quote, props.ask.answer ?? "", props.ask.id)).said,
-                  }))
-                }
-              >
-                {anchor() ? `Add as draft comment on ${anchor()!.path.split("/").at(-1)}:${anchor()!.line}` : "Add to the review's message"}
+          </Match>
+          <Match when={status() === "asking"}>
+            {/* The API sends a reply that follows a tool's result only once it ends, so an answer that
+                reads files streams in at the end; the steps show what the agent does until then. */}
+            {steps()}
+            {partial()}
+            {/* Esc in the panel presses Stop (AskPanel). Asking… says still working once SLOW_MS passed
+                since the ask started, as for an ask the user left and came back to. */}
+            <StatusLine label="Asking…" since={props.ask.started_at} slowAfter={SLOW_MS}>
+              <Button data-ask-stop disabled={stopping.pending()} onClick={stop}>
+                {stopping.pending() ? "Stopping…" : "Stop"} <kbd>Esc</kbd>
               </Button>
-            </div>
-          </Show>
-          <FeedbackLine feedback={feedback} held={false} />
-        </Match>
-        <Match when={status() === "asking"}>
-          {/* The API sends a reply that follows a tool's result only once it ends, so an answer that
-              reads files streams in at the end; the steps show what the agent does until then. */}
-          {steps()}
-          {partial()}
-          {/* Esc in the panel presses Stop (AskPanel). */}
-          <div class="ask-asking">
-            <AskingLine startedAt={props.ask.started_at} />
-            <Button data-ask-stop disabled={stopping.pending()} onClick={stop}>
-              {stopping.pending() ? "Stopping…" : "Stop"} <kbd>Esc</kbd>
-            </Button>
-          </div>
-          <Show when={!stopping.pending()}>
-            <FeedbackLine feedback={stopping} held={false} />
-          </Show>
-        </Match>
-        <Match when={status() === "stopped"}>
-          {steps()}
-          {partial()}
-          <p class="w-hint">Stopped before the answer finished.</p>
-          {retryButton()}
-        </Match>
-        <Match when={status() === "interrupted"}>
-          {partial()}
-          <p class="w-failed-line" role="alert">
-            <strong class="w-failed">Interrupted: the answer didn't finish.</strong>
-          </p>
-          {retryButton()}
-        </Match>
-        <Match when={status() === "failed"}>
-          {partial()}
-          <LineView line={{ failed: props.ask.error || "whooper ask gave no answer." }} held={false} />
-          {retryButton()}
-        </Match>
-      </Switch>
-      <Show when={!retry.pending() && props.ask.started_at === retried && status() !== "answered"}>
-        <FeedbackLine feedback={retry} held={false} />
+            </StatusLine>
+            <Show when={!stopping.pending()}>
+              <FeedbackLine feedback={stopping} held={false} />
+            </Show>
+          </Match>
+          <Match when={status() === "stopped"}>
+            {steps()}
+            {partial()}
+            <p class="w-hint">Stopped before the answer finished.</p>
+            {retryButton()}
+          </Match>
+          <Match when={status() === "interrupted"}>
+            {partial()}
+            <ErrorNotice title="Interrupted: the answer didn't finish." onRetry={again} />
+          </Match>
+          <Match when={status() === "failed"}>
+            {partial()}
+            <ErrorNotice title="Failed:" onRetry={again}>
+              {props.ask.error || "whooper ask gave no answer."}
+            </ErrorNotice>
+          </Match>
+        </Switch>
+        <Show when={!retry.pending() && props.ask.started_at === retried && status() !== "answered"}>
+          <FeedbackLine feedback={retry} held={false} />
+        </Show>
+      </Message>
+      {/* What Add as draft comment did, under its button. */}
+      <Show when={status() === "answered"}>
+        <FeedbackLine feedback={feedback} held={false} />
       </Show>
     </div>
   );
@@ -828,7 +817,8 @@ export function AskPanel(props: { ask: AskState; width?: AskWidth }) {
           }
         >
         <div class="ask-tab" role="tabpanel" id="ask-panel-ask" aria-labelledby="ask-tab-ask">
-        <div class="ask-panel-body">
+        {/* It keeps the newest text in view while the reader is at the end, as an answer streams in. */}
+        <Thread label="Conversation" class="ask-thread">
           <Show when={others().length > 0}>
             <details class="ask-others">
               <summary>Other conversations · {others().length}</summary>
@@ -848,10 +838,7 @@ export function AskPanel(props: { ask: AskState; width?: AskWidth }) {
           </Show>
           <Show when={quote()}>
             {(q) => (
-              <figure class="ask-context">
-                <figcaption>Selected in {q().from}</figcaption>
-                <blockquote class="ask-quote">{q().text}</blockquote>
-              </figure>
+              <Quote source={`Selected in ${q().from}`}>{q().text}</Quote>
             )}
           </Show>
           {/* By number, since a new read of the review brings new objects for the same asks, and each answer keeps its line. */}
@@ -865,8 +852,10 @@ export function AskPanel(props: { ask: AskState; width?: AskWidth }) {
           <Show when={followingUp()}>
             {(text) => (
               <div class="ask-answer">
-                <p class="ask-question">{text()}</p>
-                <LineView line={{ pending: "Asking…", slow: false }} held={false} />
+                <Message role="user">
+                  <p class="sc-plain">{text()}</p>
+                </Message>
+                <StatusLine label="Asking…" />
               </div>
             )}
           </Show>
@@ -887,49 +876,44 @@ export function AskPanel(props: { ask: AskState; width?: AskWidth }) {
             )}
           </Show>
           <Show when={!arrived()}>
-            <Show when={feedback.line() ? asked() : null}>{(text) => <p class="ask-question">{text()}</p>}</Show>
+            <Show when={feedback.line() ? asked() : null}>
+              {(text) => (
+                <Message role="user">
+                  <p class="sc-plain">{text()}</p>
+                </Message>
+              )}
+            </Show>
             <FeedbackLine feedback={feedback} held={false} />
           </Show>
           <Show when={!thread() && !quote() && !asked()}>
-            <p class="w-hint">Ask anything about this pull request, or select text in the review and press A. {TITLE}'s agent answers from the review's record. Nothing posts.</p>
+            <EmptyState>
+              Ask anything about this pull request, or select text in the review and press A. {TITLE}'s agent answers from the review's record. Nothing posts.
+            </EmptyState>
           </Show>
-        </div>
-        <form
+        </Thread>
+        {/* ⌘↵ sends, as everywhere on the page. While an answer runs, the button says Queue. */}
+        <Composer
           class="ask-composer"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void send();
+          label="Ask a question"
+          fieldLabel="Question"
+          rows={3}
+          sendKey="mod-enter"
+          placeholder={thread() ? "Ask a follow-up" : quote() ? "Ask about the selected text" : "Ask about this PR"}
+          value={question()}
+          onInput={setQuestion}
+          onSubmit={() => void send()}
+          submitLabel={thread() ? (queues() ? "Queue" : "Ask") : feedback.pending() ? "Asking…" : "Ask"}
+          submitDisabled={(!thread() && feedback.pending()) || !question().trim()}
+          textareaRef={(element) => (box = element)}
+          onKeyDown={(event) => {
+            // ↑ in an empty box edits the last queued follow-up, as a chat's ↑ edits the last message.
+            const last = queue()?.queued.at(-1);
+            if (event.key === "ArrowUp" && !question() && last && thread()) {
+              event.preventDefault();
+              setEditing({ thread: thread()![0].id, id: last.id });
+            }
           }}
-        >
-          <textarea
-            class="w-textarea"
-            aria-label="Question"
-            rows={3}
-            placeholder={thread() ? "Ask a follow-up" : quote() ? "Ask about the selected text" : "Ask about this PR"}
-            value={question()}
-            ref={(element: HTMLTextAreaElement) => {
-              box = element;
-            }}
-            onInput={(event) => setQuestion(event.currentTarget.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-                event.preventDefault();
-                void send();
-              }
-              // ↑ in an empty box edits the last queued follow-up, as a chat's ↑ edits the last message.
-              const last = queue()?.queued.at(-1);
-              if (event.key === "ArrowUp" && !question() && last && thread()) {
-                event.preventDefault();
-                setEditing({ thread: thread()![0].id, id: last.id });
-              }
-            }}
-          />
-          <div class="w-thread-actions">
-            <Button type="submit" variant="primary" disabled={(!thread() && feedback.pending()) || !question().trim()}>
-              {thread() ? (queues() ? "Queue" : "Ask") : feedback.pending() ? "Asking…" : "Ask"} <kbd>⌘↵</kbd>
-            </Button>
-          </div>
-        </form>
+        />
         </div>
         </Show>
       </aside>
@@ -941,10 +925,10 @@ export function AskPanel(props: { ask: AskState; width?: AskWidth }) {
 type Editing = { thread: number; id: number };
 
 /**
- * The follow-ups queued in a conversation, under its answers: "Queued · 2", then each one's question,
- * cut to two lines until a click on it shows it whole, with Send now, which stops the answer that runs
- * and asks this one next, Edit, and Remove. When a failure paused the queue, it says so, with Resume
- * and Clear. `editing` is the follow-up whose editor is open, and `done` closes it.
+ * The follow-ups queued in a conversation, under its answers (solid-chat's Queue): "Queued · 2", each
+ * one's question cut to two lines until a click shows it whole, with Send now, which stops the answer
+ * that runs and asks this one next, Edit, and Remove. When a failure paused the queue, it says so,
+ * with Resume and Clear. `editing` is the follow-up whose editor is open, and `done` closes it.
  */
 function AskQueueList(props: {
   store: PageStore;
@@ -956,130 +940,36 @@ function AskQueueList(props: {
   done: () => void;
 }) {
   const sending = createFeedback();
-  const [whole, setWhole] = createSignal<ReadonlySet<number>>(new Set());
-  const toggle = (id: number) =>
-    setWhole((ids) => {
-      const next = new Set(ids);
-      if (!next.delete(id)) next.add(id);
-      return next;
-    });
   return (
-    <section class="ask-queue" aria-label="Queued follow-ups">
-      <p class="ask-queue-head">Queued · {props.queue.queued.length}</p>
-      <Show when={props.paused !== null}>
-        <p class="ask-queue-paused">
-          <Show when={props.paused} fallback="Queue paused after a failure">
-            {(why) => (
-              <>
-                <strong class="w-failed">Queue paused:</strong> {why()}
-              </>
-            )}
-          </Show>
-          {" · "}
-          <button type="button" class="w-link" onClick={() => props.store.resumeQueue(props.thread)}>
-            Resume
-          </button>
-          {" · "}
-          <button type="button" class="w-link" onClick={() => props.store.clearQueue(props.thread)}>
-            Clear
-          </button>
-        </p>
-      </Show>
-      <ol class="ask-queue-items">
-        {/* By number, since each change of the queue draws new copies of its follow-ups, and an open
-            editor keeps what the user typed. */}
-        <For each={props.queue.queued} keyed={(item) => item.id}>
-          {(item) => (
-            <li class="ask-queued">
-              <Show
-                when={props.editing?.thread === props.thread && props.editing.id === item().id}
-                fallback={
-                  <>
-                    <button type="button" class="ask-queued-text" aria-expanded={whole().has(item().id) ? "true" : "false"} onClick={() => toggle(item().id)}>
-                      <span class="ask-queued-words">{item().question}</span>
-                    </button>
-                    <div class="ask-queued-actions">
-                      <button
-                        type="button"
-                        class="w-link"
-                        disabled={sending.pending()}
-                        onClick={() =>
-                          void sending.run("Sending…", async () => {
-                            await props.store.sendQueuedNow(props.thread, item().id);
-                            return {};
-                          })
-                        }
-                      >
-                        Send now
-                      </button>
-                      <button type="button" class="w-link" onClick={() => props.edit({ thread: props.thread, id: item().id })}>
-                        Edit
-                      </button>
-                      <button type="button" class="w-link" onClick={() => props.store.removeQueued(props.thread, item().id)}>
-                        Remove
-                      </button>
-                    </div>
-                  </>
-                }
-              >
-                <QueuedEditor
-                  question={item().question}
-                  save={(text) => {
-                    props.store.editQueued(props.thread, item().id, text);
-                    props.done();
-                  }}
-                  cancel={props.done}
-                />
-              </Show>
-            </li>
-          )}
-        </For>
-      </ol>
-      <FeedbackLine feedback={sending} held={false} />
-      <Show when={props.queue.saveFailed}>{(why) => <p class="w-hint ask-queue-head">Kept only until the page reloads: {why()}</p>}</Show>
-    </section>
-  );
-}
-
-/** The editor of a queued follow-up: ⌘↵ or Save keeps the new text, Esc or Cancel the old. */
-function QueuedEditor(props: { question: string; save: (text: string) => void; cancel: () => void }) {
-  const [text, setText] = createSignal(untrack(() => props.question));
-  const save = () => {
-    const now = text().trim();
-    if (now) props.save(now);
-  };
-  return (
-    <div class="ask-queued-edit">
-      <textarea
-        class="w-textarea"
-        aria-label="Queued follow-up"
-        rows={2}
-        value={text()}
-        ref={(element: HTMLTextAreaElement) =>
-          requestAnimationFrame(() => {
-            element.focus();
-            element.setSelectionRange(element.value.length, element.value.length);
-          })
-        }
-        onInput={(event) => setText(event.currentTarget.value)}
-        onKeyDown={(event) => {
-          if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-            event.preventDefault();
-            save();
-          } else if (event.key === "Escape") {
-            // Before the panel's Esc, which would stop the answer that runs.
-            event.preventDefault();
-            props.cancel();
-          }
-        }}
-      />
-      <div class="w-thread-actions">
-        <Button disabled={!text().trim()} onClick={save}>
-          Save <kbd>⌘↵</kbd>
-        </Button>
-        <Button onClick={() => props.cancel()}>Cancel</Button>
-      </div>
-    </div>
+    <Queue
+      label="Queued follow-ups"
+      editLabel="Queued follow-up"
+      items={props.queue.queued.map((item) => ({ id: item.id, text: item.question }))}
+      paused={props.paused}
+      onResume={() => props.store.resumeQueue(props.thread)}
+      onClear={() => props.store.clearQueue(props.thread)}
+      sendNowDisabled={sending.pending()}
+      onSendNow={(id) =>
+        void sending.run("Sending…", async () => {
+          await props.store.sendQueuedNow(props.thread, id);
+          return {};
+        })
+      }
+      onRemove={(id) => props.store.removeQueued(props.thread, id)}
+      editing={props.editing?.thread === props.thread ? props.editing.id : null}
+      onEdit={(id) => props.edit({ thread: props.thread, id: id })}
+      onSaveEdit={(id, text) => {
+        props.store.editQueued(props.thread, id, text);
+        props.done();
+      }}
+      onCancelEdit={props.done}
+      footer={
+        <>
+          <FeedbackLine feedback={sending} held={false} />
+          <Show when={props.queue.saveFailed}>{(why) => <p class="w-hint ask-queue-note">Kept only until the page reloads: {why()}</p>}</Show>
+        </>
+      }
+    />
   );
 }
 

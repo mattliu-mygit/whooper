@@ -428,7 +428,7 @@ describe("an ask the user leaves", () => {
     fireEvent.click(rail());
     fireEvent.click(within(panel()!).getByRole("button", { name: /Is the pattern right\?/ }));
     await waitFor(() => expect(panel()).toHaveTextContent("That is all."));
-    const answer = panel()!.querySelector<HTMLElement>(".ask-answer-text")!;
+    const answer = panel()!.querySelector<HTMLElement>(".sc-message[data-role=assistant] .sc-message-body")!;
     expect(answer.querySelectorAll("hr")).toHaveLength(3);
     expect(within(answer).getByText("★ Insight").tagName).toBe("STRONG");
     expect(answer.textContent).not.toContain("─");
@@ -475,7 +475,7 @@ describe("an ask the user leaves", () => {
 
     host.streamAsk(RUN, 1, "They hide");
     const partial = await waitFor(() => {
-      const text = panel()!.querySelector(".ask-partial");
+      const text = panel()!.querySelector(".sc-streaming");
       expect(text).toHaveTextContent("They hide");
       return text!;
     });
@@ -487,13 +487,13 @@ describe("an ask the user leaves", () => {
     expect(partial.querySelector("strong")).toHaveTextContent("a");
     // The answer grows in the element it started in, and only the asks were read again, not the
     // whole review or the lists.
-    expect(panel()!.querySelector(".ask-partial")).toBe(partial);
+    expect(panel()!.querySelector(".sc-streaming")).toBe(partial);
     expect(reads(true)).toBeGreaterThanOrEqual(2);
     expect([reads(false), host.calls("status").length + host.calls("reviews").length]).toEqual([reviews, lists]);
 
     asked.open();
     await within(panel()!).findByText(/from the reader\./);
-    expect(panel()!.querySelector(".ask-partial")).toBeNull();
+    expect(panel()!.querySelector(".sc-streaming")).toBeNull();
     expect(within(panel()!).queryByRole("status")).toBeNull();
   }, 30_000);
 
@@ -509,7 +509,7 @@ describe("an ask the user leaves", () => {
     fireEvent.input(askBox(), { target: { value: "And" } });
     const reviews = () => host.calls("show-review").filter((args) => args.length === 1).length;
     const before = reviews();
-    const steps = () => [...panel()!.querySelectorAll(".ask-steps li")].map((li) => li.textContent);
+    const steps = () => [...panel()!.querySelectorAll("[aria-label=\"What the agent did so far\"] li")].map((li) => li.textContent);
 
     host.stepAsk(RUN, 1, ["Reading diff.patch"]);
     await waitFor(() => expect(steps()).toEqual(["Reading diff.patch"]));
@@ -518,8 +518,8 @@ describe("an ask the user leaves", () => {
     host.stepAsk(RUN, 1, ["Reading diff.patch", "Searching for readConfig in head"]);
     await waitFor(() => expect(steps()).toEqual(["Reading diff.patch", "Searching for readConfig in head"]));
     host.streamAsk(RUN, 1, "It reads");
-    await waitFor(() => expect(panel()!.querySelector(".ask-partial")).toHaveTextContent("It reads"));
-    expect(follows(panel()!.querySelector(".ask-steps")!, panel()!.querySelector(".ask-partial")!)).toBe(true);
+    await waitFor(() => expect(panel()!.querySelector(".sc-streaming")).toHaveTextContent("It reads"));
+    expect(follows(panel()!.querySelector("[aria-label=\"What the agent did so far\"]")!, panel()!.querySelector(".sc-streaming")!)).toBe(true);
     // The review's own read waits while the user types; only the asks were read.
     expect(reviews()).toBe(before);
     expect((askBox() as HTMLTextAreaElement).value).toBe("And");
@@ -528,7 +528,7 @@ describe("an ask the user leaves", () => {
     askBox().blur();
     asked.open();
     await within(panel()!).findByText("It reads the config.");
-    expect(panel()!.querySelector(".ask-steps")).toBeNull();
+    expect(panel()!.querySelector("[aria-label=\"What the agent did so far\"]")).toBeNull();
   }, 30_000);
 
   it("shows the answer so far of a question still being answered when the review opens, and goes on streaming it", async () => {
@@ -536,10 +536,39 @@ describe("an ask the user leaves", () => {
     const host = openReview(RUN, { asks: [answered, asking] });
     await walkthrough();
     await waitFor(() => expect(panel()).toBeInTheDocument());
-    expect(panel()!.querySelector(".ask-partial")).toHaveTextContent("The handler");
+    expect(panel()!.querySelector(".sc-streaming")).toHaveTextContent("The handler");
     expect(within(panel()!).getByRole("status")).toHaveTextContent(/^Asking…/);
     host.streamAsk(RUN, 2, "The handler calls it");
-    await waitFor(() => expect(panel()!.querySelector(".ask-partial")).toHaveTextContent("The handler calls it"));
+    await waitFor(() => expect(panel()!.querySelector(".sc-streaming")).toHaveTextContent("The handler calls it"));
+  }, 30_000);
+
+  it("draws the conversation as a log of your questions and the agent's replies, the answer so far busy until it ends", async () => {
+    const asking: Ask = { id: 2, thread: 1, question: "And from the API?", finding: null, status: "asking", started_at: new Date().toISOString(), partial: "The handler", agent: "claude" };
+    openReview(RUN, { asks: [answered, asking] });
+    await walkthrough();
+    await waitFor(() => expect(panel()).toBeInTheDocument());
+    const log = within(panel()!).getByRole("log", { name: "Conversation" });
+    expect(within(log).getAllByRole("article", { name: "Your message" }).map((a) => a.textContent)).toEqual(["Is the pattern right?", "And from the API?"]);
+    const replies = within(log).getAllByRole("article", { name: "Assistant message" });
+    expect(replies).toHaveLength(2);
+    expect(replies[1]).toHaveTextContent(/^AI: /);
+    // Screen readers wait for the answer so far to settle, and Stop sits outside the status they read.
+    expect(replies[1].querySelector(".sc-streaming")).toHaveAttribute("aria-busy", "true");
+    expect(within(replies[1]).getByRole("status")).not.toContainElement(within(replies[1]).getByRole("button", { name: "Stop Esc" }));
+  }, 30_000);
+
+  it("sends with ⌘↵ alone: plain Enter in the question box types a newline", async () => {
+    const host = openReview(RUN, { asks: [answered] });
+    await walkthrough();
+    fireEvent.click(rail());
+    await waitFor(() => expect(panel()).toBeInTheDocument());
+    const box = within(panel()!).getByRole("textbox", { name: "Question" });
+    fireEvent.input(box, { target: { value: "first line" } });
+    const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+    box.dispatchEvent(enter);
+    expect(enter.defaultPrevented).toBe(false);
+    expect(host.calls("ask")).toEqual([]);
+    expect(within(panel()!).getByRole("button", { name: "Ask ⌘↵" })).toBeEnabled();
   }, 30_000);
 
   it("keeps the answer so far of an interrupted question over Interrupted and Retry", async () => {
@@ -547,8 +576,8 @@ describe("an ask the user leaves", () => {
     openReview(RUN, { asks: [answered, interrupted] });
     await walkthrough();
     await waitFor(() => expect(within(panel()!).getByRole("alert")).toHaveTextContent("Interrupted: the answer didn't finish."));
-    expect(panel()!.querySelector(".ask-partial")).toHaveTextContent("The handler calls it");
-    expect(follows(panel()!.querySelector(".ask-partial")!, within(panel()!).getByRole("alert"))).toBe(true);
+    expect(panel()!.querySelector(".sc-streaming")).toHaveTextContent("The handler calls it");
+    expect(follows(panel()!.querySelector(".sc-streaming")!, within(panel()!).getByRole("alert"))).toBe(true);
     expect(within(panel()!).getByRole("button", { name: "Retry" })).toBeInTheDocument();
   }, 30_000);
 
@@ -560,7 +589,7 @@ describe("an ask the user leaves", () => {
     await waitFor(() => expect(panel()).toBeInTheDocument());
     const alert = within(panel()!).getByRole("alert");
     expect(alert).toHaveTextContent("Interrupted: the answer didn't finish.");
-    expect(alert.querySelector(".w-failed")).toHaveTextContent("Interrupted: the answer didn't finish.");
+    expect(alert.querySelector(".sc-danger")).toHaveTextContent("Interrupted: the answer didn't finish.");
     fireEvent.click(within(panel()!).getByRole("button", { name: "Retry" }));
     // Retry says it asks the moment it is pressed.
     expect(within(panel()!).getByRole("status")).toHaveTextContent(/^Asking…/);
@@ -625,7 +654,7 @@ describe("an ask the user leaves", () => {
     await waitFor(() => expect(askBox()).toHaveAttribute("placeholder", "Ask a follow-up"));
     host.stepAsk(RUN, 1, ["Reading diff.patch"]);
     host.streamAsk(RUN, 1, "It reads");
-    await waitFor(() => expect(panel()!.querySelector(".ask-partial")).toHaveTextContent("It reads"));
+    await waitFor(() => expect(panel()!.querySelector(".sc-streaming")).toHaveTextContent("It reads"));
     const stop = within(panel()!).getByRole("button", { name: "Stop Esc" });
     expect(follows(within(panel()!).getByRole("status"), stop)).toBe(true);
 
@@ -634,17 +663,17 @@ describe("an ask the user leaves", () => {
     expect(within(panel()!).queryByRole("status")).toBeNull();
     expect(within(panel()!).queryByRole("alert")).toBeNull();
     expect(within(panel()!).queryByRole("button", { name: /^Stop/ })).toBeNull();
-    expect(panel()!.querySelector(".ask-partial")).toHaveTextContent("It reads");
-    expect([...panel()!.querySelectorAll(".ask-steps li")].map((li) => li.textContent)).toEqual(["Reading diff.patch"]);
+    expect(panel()!.querySelector(".sc-streaming")).toHaveTextContent("It reads");
+    expect([...panel()!.querySelectorAll("[aria-label=\"What the agent did so far\"] li")].map((li) => li.textContent)).toEqual(["Reading diff.patch"]);
     expect(askBox()).toHaveValue("");
 
     // Retry asks it again in place, with Stop while it runs, and its answer replaces what the stop kept.
     fireEvent.click(within(panel()!).getByRole("button", { name: "Retry" }));
     await within(panel()!).findByRole("button", { name: "Stop Esc" });
-    expect(panel()!.querySelector(".ask-steps")).toBeNull();
+    expect(panel()!.querySelector("[aria-label=\"What the agent did so far\"]")).toBeNull();
     asked.open();
     await within(panel()!).findByText("Answer to Where does it read the config?");
-    expect(panel()!.querySelector(".ask-partial")).toBeNull();
+    expect(panel()!.querySelector(".sc-streaming")).toBeNull();
     expect(host.calls("ask")).toEqual([
       [RUN, "Where does it read the config?", "--json"],
       [RUN, "--stop", "1", "--json"],
@@ -684,7 +713,7 @@ describe("follow-ups queued while an answer runs", () => {
   const rail = () => screen.getByRole("button", { name: "Ask · PR · A" });
   const queueButton = () => within(panel()!).getByRole("button", { name: /^Queue/ });
   const queueList = () => within(panel()!).queryByRole("region", { name: "Queued follow-ups" });
-  const queuedTexts = () => [...(queueList()?.querySelectorAll(".ask-queued-text") ?? [])].map((text) => text.textContent);
+  const queuedTexts = () => [...(queueList()?.querySelectorAll(".sc-queued-text") ?? [])].map((text) => text.textContent);
   const row = (text: string) => within(queueList()!).getByRole("button", { name: text }).closest("li")!;
   /** A fake whooper ask whose each answer waits for the test: `answer(n)` lets the n-th ask (from 0) end. */
   function answers() {
@@ -826,7 +855,7 @@ describe("follow-ups queued while an answer runs", () => {
     sendQuestion();
     await waitFor(() => expect(askBox()).toHaveAttribute("placeholder", "Ask a follow-up"));
     host.streamAsk(RUN, 1, "It reads");
-    await waitFor(() => expect(panel()!.querySelector(".ask-partial")).toHaveTextContent("It reads"));
+    await waitFor(() => expect(panel()!.querySelector(".sc-streaming")).toHaveTextContent("It reads"));
     for (const question of ["First?", "Second?", "Third?"]) {
       typeQuestion(question);
       fireEvent.click(queueButton());
@@ -859,7 +888,7 @@ describe("follow-ups queued while an answer runs", () => {
 
     fireEvent.click(within(row("Third, reworded?")).getByRole("button", { name: "Send now" }));
     await within(panel()!).findByText("Stopped before the answer finished.");
-    expect(panel()!.querySelector(".ask-partial")).toHaveTextContent("It reads");
+    expect(panel()!.querySelector(".sc-streaming")).toHaveTextContent("It reads");
     await waitFor(() => expect(asked(host).at(-1)).toEqual([RUN, "Third, reworded?", "--thread", "1", "--json"]));
     expect(queuedTexts()).toEqual(["First?"]);
     await turn.answer(1);
