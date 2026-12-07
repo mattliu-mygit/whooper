@@ -14,7 +14,7 @@ export interface Said {
 /** What an action's line says: its pending words while the call runs, then what it did. */
 export type Line = { pending: string; slow: boolean } | Said;
 
-const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+export const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
  * The line that says an action was pressed and then what it did: `run` shows its pending words the

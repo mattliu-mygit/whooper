@@ -744,6 +744,9 @@ struct Reader<'a> {
 /// author, when Whooper reviewed the PR before.
 struct Queued {
     item: Object,
+    /// Which round starts it: this-round, the running round's queue holds it; next-round; or
+    /// tomorrow, while the daily limit holds it.
+    when: &'static str,
     kind: &'static str,
     start: &'static str,
     ahead: usize,
@@ -760,9 +763,10 @@ impl Queued {
     }
 
     /// What whooper status and whooper reviews give of it in queued: {repo, pr, kind, head_sha,
-    /// title, author, url, reason, run_id, start, ahead, starts_at, words, can_start}. words is its
-    /// row's line after the PR, "follow-up · starts when a review finishes (2 ahead)" or "re-review ·
-    /// starts at 10:00"; can_start says whooper start <run_id> can start it now.
+    /// title, author, url, reason, run_id, when, start, ahead, starts_at, words, can_start}. words is
+    /// its row's line after the PR, "follow-up · starts when a review finishes (2 ahead)" or
+    /// "re-review · starts at 10:00"; can_start says whooper start <run_id> can start it now; when says
+    /// which round starts it, which whooper queue move does not change.
     fn to_json(&self) -> Value {
         let (repo, pr) = (&self.item["repo"], &self.item["pr"]);
         json!({
@@ -775,6 +779,7 @@ impl Queued {
             "url": format!("https://github.com/{}/pull/{pr}", repo.as_str().unwrap_or_default()),
             "reason": self.item.get("reason"),
             "run_id": self.run_id,
+            "when": self.when,
             "start": self.start,
             "ahead": self.ahead,
             "starts_at": self.starts_at.map(local_time),
@@ -826,7 +831,7 @@ impl<'a> Reader<'a> {
                         .unwrap_or_default()
                         .lines()
                         .filter_map(|l| serde_json::from_str::<Object>(l).ok())
-                        .collect()
+                        .collect::<Vec<Object>>()
                 })
             });
             (looping, pid, round, work)
@@ -840,6 +845,26 @@ impl<'a> Reader<'a> {
         );
         let round_pid = round_pid.filter(|&p| live.runs(p, "whooper-round"));
         let round_work = round_work.filter(|_| round_pid.is_some());
+        // The running round's queue in the order the user set (crate::queue_order), which the round
+        // takes up within 200 ms of a move, so a status read right after the move agrees with it.
+        let mut round = round;
+        if let (Some(record), Some(Some(work))) = (round.as_mut(), &round_work) {
+            let names: Vec<String> = record["queued"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|p| p.as_str().map(String::from))
+                .collect();
+            let asked = |name: &String| {
+                work.iter()
+                    .rev()
+                    .find(|i| crate::round::pr_of(i) == *name)
+                    .is_some_and(|i| crate::round::asked(state, i))
+            };
+            let order = crate::queue_order::read(state);
+            let names = crate::queue_order::arrange(&order, names, |n| (n.clone(), asked(n)));
+            record["queued"] = json!(names);
+        }
         let looping = looping.filter(|&p| live.runs(p, "whooper-run"));
         let next_round = looping
             .and_then(|_| fsx::read_text(&state.join("next-round")))
@@ -1108,8 +1133,9 @@ impl<'a> Reader<'a> {
     /// from items/selected.jsonl; then the recheck list's items a round would select now
     /// (crate::select::preview_listed), in its order, such as the follow-ups and re-reviews a sync
     /// queued, failed reviews' retries, and the reruns the user asked for; then the list's items the
-    /// daily limit holds until tomorrow. runs are the run folders, newest first. A poll's GitHub
-    /// requests and Slack asks show once a round selects them.
+    /// daily limit holds until tomorrow. Each part follows the order the user set (crate::queue_order).
+    /// runs are the run folders, newest first. A poll's GitHub requests and Slack asks show once a
+    /// round selects them.
     fn queue(&self, runs: &[RunFolder], repos: &Object) -> Vec<Queued> {
         let mut newest: HashMap<(String, i64), &RunFolder> = HashMap::new();
         for run in runs {
@@ -1125,6 +1151,7 @@ impl<'a> Reader<'a> {
             .flatten()
             .filter_map(|p| p.as_str().map(String::from))
             .collect();
+        let order = crate::queue_order::read(self.state);
         let mut from_round = vec![];
         if let (Some(Some(chosen)), Some(queued)) = (
             &self.round_work,
@@ -1135,27 +1162,33 @@ impl<'a> Reader<'a> {
                     .iter()
                     .rev()
                     .find(|i| format!("{}#{}", str_of(i, "repo").unwrap_or(""), i["pr"]) == name);
-                from_round.extend(found.map(|i| (i.clone(), false)));
+                from_round.extend(found.map(|i| (i.clone(), "this-round")));
             }
         }
         let (listed, later) = match crate::select::preview_listed(self.state, repos) {
             Some(selection) => {
                 let held = crate::select::daily_limit_reason();
-                let later: Vec<(Object, bool)> = selection
+                let later: Vec<Object> = selection
                     .drops
                     .into_iter()
                     .filter(|(_, why)| *why == held)
-                    .map(|(item, _)| (item, true))
+                    .map(|(item, _)| item)
                     .collect();
+                let later = crate::queue_order::arrange_items(self.state, &order, later);
                 (
-                    selection.work.into_iter().map(|i| (i, false)).collect(),
-                    later,
+                    selection
+                        .work
+                        .into_iter()
+                        .map(|i| (i, "next-round"))
+                        .collect(),
+                    later.into_iter().map(|i| (i, "tomorrow")).collect(),
                 )
             }
             None => (vec![], vec![]),
         };
         let mut out: Vec<Queued> = vec![];
-        for (item, held) in [from_round, listed, later].into_iter().flatten() {
+        for (item, when) in [from_round, listed, later].into_iter().flatten() {
+            let held = when == "tomorrow";
             let (Some(repo), Some(pr)) = (str_of(&item, "repo"), item["pr"].as_i64()) else {
                 continue;
             };
@@ -1178,6 +1211,7 @@ impl<'a> Reader<'a> {
                 None => me.map(|p| p[key].clone()).unwrap_or(Value::Null),
             };
             out.push(Queued {
+                when,
                 kind: self.kind_word(&item, run),
                 start,
                 ahead,
@@ -1504,6 +1538,17 @@ fn read_runs<'a>(state: &'a Path, repos: &Object) -> Result<(Vec<RunFolder>, Rea
     let mut reader = Reader::new(state)?;
     reader.queue = reader.queue(&runs, repos);
     Ok((runs, reader))
+}
+
+/// The PRs of the reviews that wait to start, owner/repo#12, in the order they start: whooper status's
+/// queued, which whooper queue move rearranges.
+pub fn queued_prs(state: &Path, repos: &Object) -> Result<Vec<String>> {
+    let (_, reader) = read_runs(state, repos)?;
+    Ok(reader
+        .queue
+        .iter()
+        .map(|q| crate::round::pr_of(&q.item))
+        .collect())
 }
 
 /// The reviews of the runs that started at or after since, newest first. Each PR's newest run says where

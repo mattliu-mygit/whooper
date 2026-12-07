@@ -26,6 +26,7 @@ mod lines;
 mod locks;
 mod not_reviewed;
 mod parallel;
+mod queue_order;
 mod queued;
 mod rebases;
 mod request;

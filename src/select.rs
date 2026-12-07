@@ -74,7 +74,8 @@ pub struct Selection {
 /// the fetch's look), or once the removal of its review drops it.
 ///
 /// The work comes in the order a round starts it (queue_class): what the user asked for first, then
-/// GitHub review requests, then the rest of the recheck list, then Slack asks.
+/// GitHub review requests, then the rest of the recheck list, then Slack asks; while the user set an
+/// order (crate::queue_order), it decides first.
 ///
 /// With write false it changes nothing, for whooper status: a running record whose review is gone
 /// counts as failed once more without being rewritten.
@@ -189,7 +190,11 @@ pub fn select_work(
         }
     }
     Ok(Selection {
-        work: queue_order(work),
+        work: crate::queue_order::arrange_items(
+            state,
+            &crate::queue_order::read(state),
+            queue_order(work),
+        ),
         drops,
         finished,
     })

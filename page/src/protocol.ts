@@ -374,6 +374,10 @@ export interface QueuedReview {
   reason: string | null;
   /** The PR's newest review, which Start now (start-now) names, or null for a PR Whooper never reviewed. */
   run_id: string | null;
+  /** Which round starts it: the running round's queue holds it, the next round takes it, or the limit
+   * of 3 a day holds it until tomorrow. A move in the queue (queue-move) keeps it in that round. An
+   * older Whooper leaves it out. */
+  when?: "this-round" | "next-round" | "tomorrow";
   /** How it starts, as NextReview's start; ahead counts the reviews before it in the running round's queue. */
   start: UserStart | "held" | "scheduled";
   ahead: number;

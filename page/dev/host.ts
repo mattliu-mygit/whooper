@@ -1,5 +1,5 @@
 import { createFakeHost } from "../src/fakeHost";
-import { HUNKS_PATCH, longFlow, manyReviews, MEDIA_DESCRIPTION, MEDIA_DESCRIPTION_HTML, mediaDescriptionImages, ownStack, REGIONS_PATCH, RETRY_RUN, retryExplainer, retryLeftOut, retryOverview, retryOverviewWithExtras, stackedReviews, widgetsStack, wrapFlow } from "../src/fixtures";
+import { HUNKS_PATCH, longFlow, manyReviews, MEDIA_DESCRIPTION, MEDIA_DESCRIPTION_HTML, mediaDescriptionImages, ownStack, queuedReviews, REGIONS_PATCH, RETRY_RUN, retryExplainer, retryLeftOut, retryOverview, retryOverviewWithExtras, stackedReviews, widgetsStack, wrapFlow } from "../src/fixtures";
 
 // Shows the page as Prompting Time will: in an iframe sandboxed to scripts only, so the page has an
 // opaque origin and talks to this window through postMessage alone, here with the fake host. As in
@@ -25,6 +25,8 @@ import { HUNKS_PATCH, longFlow, manyReviews, MEDIA_DESCRIPTION, MEDIA_DESCRIPTIO
 // and offers Explain this PR, which the fake answers.
 // ?drafts=left-out gives the retry review a draft comment of each kind: included, left out by the
 // user, and left out by Whooper.
+// ?reviews=queue lists the fake's own reviews with four that wait to start in Reviewing, three in the
+// running round's queue and one for the next round, to drag in the queue.
 // ?theme=dark or ?theme=light sets the theme, as Prompting Time's would. Explain this code answers
 // with PARSE_LIMIT_EXPLANATION for parseLimit; add ?slow=explain-code to see it explaining.
 // What Explain this code says of a function: of parseLimit in ?patch=regions's handler.go, an
@@ -83,7 +85,7 @@ const host = createFakeHost((message) => frame.contentWindow?.postMessage(messag
         }
       : {}),
   },
-  status: ({ many: manyReviews, stacks: stackedReviews, stack: ownStack } as Record<string, (() => ReturnType<typeof manyReviews>) | undefined>)[query.get("reviews") ?? ""]?.(),
+  status: ({ many: manyReviews, stacks: stackedReviews, stack: ownStack, queue: queuedReviews } as Record<string, (() => ReturnType<typeof manyReviews>) | undefined>)[query.get("reviews") ?? ""]?.(),
   refuse: (action, args) =>
     query.get("lines") === "gone" && action === "show-review" && args.includes("--file")
       ? `whooper-show: can't load more lines: commit ${args[0] === "20310727T010246Z-101" ? "4012ccf3a9d1" : "5e8f1a2b3c4d"} is not in the local copy of example-org/widgets`

@@ -13,7 +13,8 @@
 // underline, pick, and open for ⌘F, that the walkthrough's decision bar folds and opens with Hide
 // and d, that the Diff keeps its dense rows, that small quiet text and every draft comment's text
 // keep 4.5:1 or more on their backgrounds in both themes, and that a left-out draft comment's
-// background differs from an included one's. Run `npx playwright install webkit`
+// background differs from an included one's, and that a review waiting in Reviewing's queue drags
+// by its handle and moves with Alt+↑. Run `npx playwright install webkit`
 // once, then `npm run check:webkit`.
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { createServer } from "node:http";
@@ -441,6 +442,44 @@ async function main() {
     await regions.tab.keyboard.type("app/scope");
     await regions.until("⌘F opens the folded imports to show the match", async () => (await rowHeight(3)) > 0);
     console.log("ok: a TypeScript file's imports fold, its functions named most are underlined, a click on a name picks it, Esc clears it, and ⌘F opens a fold to show a match");
+
+    {
+      // Reviewing's queue: a mouse drag by a waiting row's handle shows a line where the row goes and
+      // moves it there, with whooper queue move; Alt+↑ moves the focused row up and keeps the focus on
+      // it; the running review has no handle; each handle is a 24px target or larger.
+      const queue = await open();
+      await queue.tab.goto(`${origin}/host/index.html?reviews=queue`);
+      const reviewing = queue.frame.getByRole("list", { name: "Reviewing" });
+      await reviewing.getByText("PR 152").waitFor();
+      const titles = () => reviewing.locator(".w-row-title").allTextContents();
+      const handle = (pr) => reviewing.getByRole("button", { name: `Reorder PR ${pr}`, exact: true });
+      if ((await reviewing.getByRole("button", { name: /^Reorder / }).count()) !== 4) throw new Error("Reviewing doesn't give each of its 4 waiting rows, and none else, a handle.");
+      await reviewing.locator('[data-row="queued:example-org/widgets#160"]').scrollIntoViewIfNeeded();
+      const handleBox = await handle(152).boundingBox();
+      if (!(handleBox.width >= 24 && handleBox.height >= 24)) throw new Error(`A queue handle is ${handleBox.width}x${handleBox.height} px, under 24x24.`);
+      const firstBox = await reviewing.locator('[data-row="queued:example-org/widgets#150"]').boundingBox();
+      await queue.tab.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2);
+      await queue.tab.mouse.down();
+      await queue.tab.mouse.move(handleBox.x + handleBox.width / 2, firstBox.y + 4, { steps: 6 });
+      const dropLine = await queue.pageFrame().evaluate(() => {
+        const target = document.querySelector('[data-drop="before"]');
+        const style = target && getComputedStyle(target, "::before");
+        return target ? { row: target.getAttribute("data-row"), height: style.height } : { dragging: document.querySelector("[data-dragging]")?.getAttribute("data-row") ?? null };
+      });
+      if (dropLine?.row !== "queued:example-org/widgets#150" || dropLine.height !== "2px") throw new Error(`Mid-drag the drop line is ${JSON.stringify(dropLine)}, not a 2px line before PR 150.`);
+      await queue.tab.mouse.up();
+      const dragged = ["PR 152", "PR 150", "PR 151", "PR 160"];
+      await queue.until("the drag moves PR 152 to the top of its round", async () => JSON.stringify((await titles()).slice(-4)) === JSON.stringify(dragged));
+      const moves = await queue.tab.evaluate(() => window.whooperHost.calls("queue-move"));
+      if (JSON.stringify(moves) !== JSON.stringify([["example-org/widgets#152", "--before", "example-org/widgets#150", "--json"]])) throw new Error(`The drag called queue-move with ${JSON.stringify(moves)}.`);
+      await reviewing.locator('[data-row="queued:example-org/widgets#151"] .w-row-open').focus();
+      await queue.tab.keyboard.press("Alt+ArrowUp");
+      await queue.until("Alt+↑ moves PR 151 above PR 150", async () => JSON.stringify((await titles()).slice(-4)) === JSON.stringify(["PR 152", "PR 151", "PR 150", "PR 160"]));
+      const focusedRow = await queue.pageFrame().evaluate(() => document.activeElement?.closest("[data-row]")?.getAttribute("data-row"));
+      if (focusedRow !== "queued:example-org/widgets#151") throw new Error(`After Alt+↑ the focus is on ${focusedRow}, not PR 151's row.`);
+      await queue.tab.close();
+      console.log("ok: a waiting row drags by its 24px handle with a drop line, and Alt+↑ moves it keeping the focus, in WebKit");
+    }
 
     // The Diff is as dense as GitHub's: 18px code rows, a gap's row of unchanged lines one code row
     // tall, and its buttons, the hidden lines' and a draft comment's, still 24px targets.

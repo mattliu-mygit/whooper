@@ -347,6 +347,10 @@ pub fn start(whooper: &crate::config::Whooper, runs: &[String]) -> Result<Vec<Re
         .collect();
     let key = |i: &Object| (i.get("repo").cloned(), i.get("pr").cloned());
     let wanted: Vec<_> = prs.iter().flatten().map(key).collect();
+    // Start now starts next, ahead of the order the user set (crate::queue_order); a failed write
+    // only leaves the PR at its place in that order.
+    let names: Vec<String> = prs.iter().flatten().map(crate::round::pr_of).collect();
+    let _ = crate::queue_order::forget(state, &names);
     let asked = crate::round::start_listed(whooper, |i| wanted.contains(&key(i)))?;
     Ok(prs
         .into_iter()

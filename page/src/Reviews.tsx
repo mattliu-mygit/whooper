@@ -14,13 +14,27 @@ import {
 import manifest from "../../prompting-time-plugin.json";
 import type { Dot, ListedReview, ListStack, QueuedRequest, QueuedReview, StatusItem, StatusReview } from "./protocol";
 import type { Outcome, PageStore, Span } from "./store";
-import { createFeedback, FeedbackLine, LineView } from "./feedback";
+import { createFeedback, FeedbackLine, LineView, message, type Line } from "./feedback";
 import { RequestReview } from "./RequestReview";
 import { findKey } from "./review/find";
 import type { StackPanelState } from "./StackPanel";
 import { notReviewed, prUrl, wholeStack, type StackList, type StackPr } from "./stacks";
 import { TabHeader } from "./TabHeader";
 import { plural, shortDate, sizeWords, startedText, startOf, startWords } from "./text";
+
+/** Six dots, the handle that drags a row to another place, drawn as @prompting-time/ui draws its icons. */
+function GripIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <circle cx="9" cy="5" r="1" />
+      <circle cx="9" cy="12" r="1" />
+      <circle cx="9" cy="19" r="1" />
+      <circle cx="15" cy="5" r="1" />
+      <circle cx="15" cy="12" r="1" />
+      <circle cx="15" cy="19" r="1" />
+    </svg>
+  );
+}
 
 /** The groups prompting-time-plugin.json declares for status format 2, the ones that wait on the user
  * first, then by their order: the Reviews tab's sections, in that order. */
@@ -141,6 +155,9 @@ interface Row {
   url?: string;
   /** The run its actions name, when that is not its id: a queued review's PR's newest review. */
   runId?: string;
+  /** For a review that waits to start in Reviewing, its PR, owner/repo#123, which a move in the queue
+   * names, and which round starts it, which a move keeps (QueuedReview's when). */
+  queue?: { pr: string; when: NonNullable<QueuedReview["when"]> };
 }
 
 /** The reviews of one status, as a list shows them under one header: its dot, name, and rows. */
@@ -562,6 +579,7 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters; stac
         text: `${title} ${detail} ${name}`,
         menu: queued.can_start && queued.run_id ? ["start"] : [],
         running: false,
+        queue: queued.when ? { pr: name, when: queued.when } : undefined,
       },
     };
   };
@@ -579,6 +597,12 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters; stac
       ];
       if (group.id !== "reviewing") {
         return { id: group.id, title: group.title, dot: GROUP_DOTS[group.id] ?? "idle", rows: own.sort((a, b) => b.at - a.at).map(({ row }) => row) };
+      }
+      // A review's own row that waits in the queue, such as a queued rerun's, moves in it too.
+      const waiting = new Map(queue.map((q) => [`${q.repo}#${q.pr}`, q.when]));
+      for (const entry of own) {
+        const when = waiting.get(entry.pr);
+        if (when && !entry.row.running) entry.row = { ...entry.row, queue: { pr: entry.pr, when } };
       }
       const shown = new Set(own.map(({ pr }) => pr));
       const queued = queue
@@ -861,6 +885,12 @@ export function leftWords(action: RowAction, left: Named[]): string {
  * reviews it worked on leave the selection; the ones whose call failed, or that it left alone, keep
  * theirs. The line counts and acts on only the checked rows the search and span find; a checked row
  * the search hides stays checked, unseen, until Escape or Clear.
+ *
+ * In Reviewing, a line, "Queued · they start in this order as the running reviews finish", comes
+ * before the reviews that wait, and each one outside a stack's group moves in the queue among those of
+ * its round: by a drag of its handle, by Alt+↑ and Alt+↓, or by Move to top, up, and down in its ⋯
+ * menu. The list shows the move at once (PageStore.moveQueued); a move that fails puts the row back,
+ * and a line under the list's says "Failed:" and why. The reviews that run have no handle.
  */
 function RowList(props: {
   store: PageStore;
@@ -1180,21 +1210,163 @@ function RowList(props: {
     actionsFor(section.rows)
       .filter((action) => action !== linkOf(section))
       .map((action) => ({ value: action, label: sectionLabel(section, action), disabled: blocked(action) }));
-  const menuItems = (row: Row): MenuItem[] => [
+  /** The moves a row's ⋯ menu offers in the queue, where it can go: Move to top, Move up, and Move down,
+   * each within its round, with the keys that do the same. */
+  const moveItems = (section: ShownSection | undefined, row: Row): MenuItem[] => {
+    if (!section || !row.queue) return [];
+    const { at, round } = placeIn(section, row);
+    if (at < 0) return [];
+    return [
+      ...(at > 0
+        ? [
+            { value: "top", label: "Move to top" },
+            { value: "up", label: "Move up", description: "⌥↑" },
+          ]
+        : []),
+      ...(at < round.length - 1 ? [{ value: "down", label: "Move down", description: "⌥↓" }] : []),
+    ];
+  };
+  const menuItems = (row: Row, section?: ShownSection): MenuItem[] => [
     { value: "open", label: "Open" },
     ...(selectable(row) ? [{ value: "select", label: "Select" }] : []),
+    ...moveItems(section, row),
     ...row.menu.map((action) => ({ value: action, label: ACTIONS[action].label, disabled: blocked(action) })),
   ];
-  const onMenu = (row: Row, value: string) => {
+  const onMenu = (row: Row, value: string, section?: ShownSection) => {
     if (value === "open") openRow(row);
     else if (value === "select") check(row, true, false);
-    else void run(value as RowAction, [row]);
+    else if (section && (value === "top" || value === "up" || value === "down")) {
+      const { at } = placeIn(section, row);
+      void moveTo(section, row, value === "top" ? 0 : value === "up" ? at - 1 : at + 2);
+    } else void run(value as RowAction, [row]);
+  };
+
+  /** One entry of Reviewing that waits in the queue, as a move names it: its key in the list, a row's
+   * id or a stack group's key; its PR; its round (QueuedReview's when); and whether it moves: a row
+   * out of any stack's group does, and a group only takes rows moved before it, so its PRs stay
+   * together, bottom first. */
+  type Waiting = { key: string; pr: string; when: string; movable: boolean };
+  const waitingIn = (section: ShownSection): Waiting[] =>
+    section.entries.flatMap((entry): Waiting[] => {
+      if (entry.row) return entry.row.queue ? [{ key: entry.row.id, ...entry.row.queue, movable: true }] : [];
+      const first = section.rows.find((row) => row.stack?.id === entry.group.id && row.queue);
+      return first?.queue ? [{ key: groupKey(entry.group), ...first.queue, movable: false }] : [];
+    });
+  /** The entries that wait in the same round as row, which a move keeps it among, and its place there. */
+  const placeIn = (section: ShownSection, row: Row) => {
+    const all = waitingIn(section);
+    const round = all.filter((w) => w.when === row.queue?.when);
+    return { all, round, at: round.findIndex((w) => w.key === row.id) };
+  };
+  /** The PR a move of row to `slot` among its round's entries (0 for the first, the count for after
+   * the last) puts it before, or null for the bottom of the queue; undefined when it stays put. */
+  function targetOf(section: ShownSection, row: Row, slot: number): string | null | undefined {
+    const { all, round, at } = placeIn(section, row);
+    if (at < 0 || slot < 0 || slot > round.length || slot === at || slot === at + 1) return undefined;
+    if (slot < round.length) return round[slot].pr;
+    return all[all.indexOf(round[round.length - 1]) + 1]?.pr ?? null;
+  }
+  // Why the last move in the queue failed, under the list's line, until the next move.
+  const [moveLine, setMoveLine] = createSignal<Line | null>(null);
+  /** Moves row to `slot` among its round's entries (targetOf): at once in the list, with the focus
+   * kept where it was and the row selected, then in Whooper's queue; a failure puts it back and says why. */
+  async function moveTo(section: ShownSection, row: Row, slot: number) {
+    const before = targetOf(section, row, slot);
+    if (before === undefined || !row.queue) return;
+    setMoveLine(null);
+    const focused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const moved = store.moveQueued(row.queue.pr, before);
+    view.setSelected(row.id);
+    // The row's element moved, which takes the focus off it in WebKit and Chrome.
+    flush();
+    if (focused?.isConnected && document.activeElement !== focused) focused.focus({ preventScroll: true });
+    body?.querySelector(`[data-row="${CSS.escape(row.id)}"]`)?.scrollIntoView?.({ block: "nearest" });
+    try {
+      await moved;
+    } catch (e) {
+      setMoveLine({ failed: `${quoted(row.title)} stays where it was: ${message(e)}` });
+    }
+  }
+  /** Alt+↑ and Alt+↓ on a row that waits in the queue move it up or down one place in its round. */
+  function moveKey(event: KeyboardEvent, section: ShownSection | undefined, row: Row) {
+    if (!section || !row.queue || !event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    event.preventDefault();
+    const { at } = placeIn(section, row);
+    void moveTo(section, row, event.key === "ArrowUp" ? at - 1 : at + 2);
+  }
+  // The row a drag moves, and where the drop line shows: before or after an entry, by its key.
+  const [dragging, setDragging] = createSignal<string | null>(null);
+  const [drop, setDrop] = createSignal<{ key: string; side: "before" | "after" } | null>(null);
+  const dropOn = (key: string) => (drop()?.key === key ? drop()!.side : undefined);
+  /**
+   * Drags row by its handle, with pointer events, which WebKit in Prompting Time delivers to a page in
+   * its sandbox where HTML drag and drop is unreliable: while the pointer moves, a line shows where
+   * the row would go among its round's entries, by which entry's middle the pointer passed; letting
+   * go moves it there, and Escape or a cancelled pointer leaves it.
+   */
+  function startDrag(event: PointerEvent, section: ShownSection, row: Row) {
+    if (event.button !== 0 || !row.queue) return;
+    event.preventDefault();
+    const { round, at } = placeIn(section, row);
+    const elements = round
+      .map((w) => body?.querySelector<HTMLElement>(w.key.startsWith("stack:") ? `[data-group="${CSS.escape(w.key)}"]` : `[data-row="${CSS.escape(w.key)}"]`))
+      .filter((element): element is HTMLElement => !!element);
+    let slot: number | null = null;
+    setDragging(row.id);
+    const move = (e: PointerEvent) => {
+      slot = elements.filter((element) => {
+        const box = element.getBoundingClientRect();
+        return box.top + box.height / 2 < e.clientY;
+      }).length;
+      if (slot === at || slot === at + 1) setDrop(null);
+      else if (slot < elements.length) setDrop({ key: round[slot].key, side: "before" });
+      else setDrop({ key: round[elements.length - 1].key, side: "after" });
+    };
+    const end = (commit: boolean) => {
+      document.removeEventListener("pointermove", move);
+      document.removeEventListener("pointerup", up);
+      document.removeEventListener("pointercancel", cancel);
+      document.removeEventListener("keydown", escape, true);
+      setDragging(null);
+      setDrop(null);
+      if (commit && slot !== null) void moveTo(section, row, slot);
+    };
+    const up = () => end(true);
+    const cancel = () => end(false);
+    const escape = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      end(false);
+    };
+    document.addEventListener("pointermove", move);
+    document.addEventListener("pointerup", up);
+    document.addEventListener("pointercancel", cancel);
+    document.addEventListener("keydown", escape, true);
+    (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
+  }
+  /** The key of section's first entry that waits to start, which the Queued line goes before: the first
+   * after the reviews that run. */
+  const firstQueued = (section: ShownSection) => {
+    if (section.id !== "reviewing" || !section.queued) return undefined;
+    const entry = section.entries.find((e) => (e.row ? !e.row.running : !e.group.rows.some((row) => row.running)));
+    return entry ? (entry.row ? entry.row.id : groupKey(entry.group)) : undefined;
   };
 
   /** One review's row: its checkbox, its title and detail line, which open it, and its ⋯ menu. In a
-   * stack's group, the line starts with its place in the stack, "2 of 4". */
-  const RowItem = (p: { row: Row; place?: string }) => (
-    <li class="w-row" data-row={p.row.id} data-selected={view.selected() === p.row.id ? "" : undefined}>
+   * stack's group, the line starts with its place in the stack, "2 of 4". A row that waits in
+   * Reviewing's queue, outside any stack's group (section given), also has a handle that drags it to
+   * another place in its round, and Alt+↑ and Alt+↓ move it. */
+  const RowItem = (p: { row: Row; place?: string; section?: ShownSection }) => (
+    <li
+      class="w-row"
+      data-row={p.row.id}
+      data-selected={view.selected() === p.row.id ? "" : undefined}
+      data-drop={dropOn(p.row.id)}
+      data-dragging={dragging() === p.row.id ? "" : undefined}
+      onKeyDown={(e) => moveKey(e, p.section, p.row)}
+    >
       <input
         type="checkbox"
         class="w-row-check"
@@ -1208,7 +1380,24 @@ function RowList(props: {
         <span class="w-row-title">{p.row.title}</span>
         <span class="w-row-detail">{[p.place, detailOf(p.row)].filter(Boolean).join(" · ")}</span>
       </button>
-      <Menu label={`Actions for ${p.row.title}`} icon={<EllipsisIcon />} items={menuItems(p.row)} onSelect={(value) => onMenu(p.row, value)} />
+      <Show when={p.section && p.row.queue}>
+        <button
+          type="button"
+          class="pt-icon-button w-drag"
+          aria-label={`Reorder ${p.row.title}`}
+          aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+          onFocus={() => view.setSelected(p.row.id)}
+          onPointerDown={(e) => startDrag(e, p.section!, p.row)}
+        >
+          <GripIcon />
+        </button>
+      </Show>
+      <Menu
+        label={`Actions for ${p.row.title}`}
+        icon={<EllipsisIcon />}
+        items={menuItems(p.row, p.section)}
+        onSelect={(value) => onMenu(p.row, value, p.section)}
+      />
     </li>
   );
 
@@ -1270,7 +1459,7 @@ function RowList(props: {
       ...(p.group.others.length > 0 ? [{ value: "whole-stack", label: "Select whole stack" }] : []),
     ];
     return (
-      <li class="w-stack" data-stack={p.group.id} data-group={groupKey(p.group)}>
+      <li class="w-stack" data-stack={p.group.id} data-group={groupKey(p.group)} data-drop={dropOn(groupKey(p.group))}>
         <div class="w-stack-head" data-selected={view.selected() === groupKey(p.group) ? "" : undefined}>
           <input
             type="checkbox"
@@ -1372,6 +1561,7 @@ function RowList(props: {
         <LineView line={props.store.state.notice} held={busy()} />
         <FeedbackLine feedback={feedback} held={busy()} />
         <FeedbackLine feedback={rewrites} held={busy()} />
+        <LineView line={moveLine()} held={busy()} />
       </div>
       <Show when={sections().length > 0} fallback={<p class="w-empty">{props.empty}</p>}>
         <div
@@ -1428,9 +1618,18 @@ function RowList(props: {
                   <ul class="w-rows" aria-label={section().title}>
                     <For each={entriesIn(section())} keyed={(entry) => (entry.row ? entry.row.id : groupKey(entry.group))}>
                       {(entry) => (
-                        <Show when={entry().group} fallback={<RowItem row={entry().row!} />}>
-                          {(group) => <StackItem group={group()} />}
-                        </Show>
+                        <>
+                          <Show when={firstQueued(section()) === (entry().row ? entry().row!.id : groupKey(entry().group!))}>
+                            <li role="presentation" class="w-queue-head">
+                              {section().rows.some((row) => row.running)
+                                ? "Queued · they start in this order as the running reviews finish"
+                                : "Queued · they start in this order"}
+                            </li>
+                          </Show>
+                          <Show when={entry().group} fallback={<RowItem row={entry().row!} section={section()} />}>
+                            {(group) => <StackItem group={group()} />}
+                          </Show>
+                        </>
                       )}
                     </For>
                   </ul>

@@ -15,6 +15,7 @@ import {
   type HeadCheck,
   type DraftChange,
   type Finding,
+  type QueuedReview,
   type Review,
   type RequestResult,
   type SavedImage,
@@ -521,8 +522,12 @@ export function createPageStore(link: HostLink) {
     return coalesce(key, async () => {
       if (span !== asked) return;
       const since = sinceOf(asked);
+      const movedBefore = movesSent;
       try {
         const listed = (await retried(key, () => readCall("reviews", since === null ? [] : ["--since", since]))) as ReviewList | null;
+        // A read that a move in the queue overtook may give the queue from before it, which the page
+        // already shows moved; the read after the last move gives it.
+        if (moving > 0 || movesSent !== movedBefore) return;
         if (!listed || span !== asked || same(state.listed, listed)) return;
         setState((s) => {
           s.listed = listed;
@@ -534,6 +539,51 @@ export function createPageStore(link: HostLink) {
           });
       }
     });
+  }
+
+  // The moves in the queue the page sent, how many wait for Whooper's answer, and the chain that sends
+  // them one after another, so Whooper applies them in the order the user made them.
+  let movesSent = 0;
+  let moving = 0;
+  let moveChain: Promise<unknown> = Promise.resolve();
+  /**
+   * Moves pr's waiting review, owner/repo#123, before `before`'s, or to the bottom of the queue for
+   * null: in the list at once, then with whooper queue move, after the moves sent before it. A move
+   * that fails puts the list's queue back as it was before it, unless a later move changed it since,
+   * and rejects with why; the lists read again once the last move ends, which gives Whooper's queue.
+   */
+  function moveQueued(pr: string, before: string | null): Promise<void> {
+    const was = state.listed ? (snapshot(state.listed) as ReviewList) : null;
+    const queue = was?.queued ?? [];
+    const name = (q: QueuedReview) => `${q.repo}#${q.pr}`;
+    const moved = queue.find((q) => name(q) === pr);
+    if (was && moved) {
+      const rest = queue.filter((q) => q !== moved);
+      const at = before === null ? rest.length : rest.findIndex((q) => name(q) === before);
+      rest.splice(at < 0 ? rest.length : at, 0, moved);
+      setState((s) => {
+        s.listed = { ...was, queued: rest };
+      });
+    }
+    movesSent++;
+    moving++;
+    const mine = movesSent;
+    const sent = moveChain.then(() => call("queue-move", [pr, ...(before === null ? ["--bottom"] : ["--before", before]), "--json"]));
+    moveChain = sent.catch(() => undefined);
+    return sent
+      .then(
+        () => undefined,
+        (e) => {
+          if (was && movesSent === mine)
+            setState((s) => {
+              s.listed = was;
+            });
+          throw e;
+        },
+      )
+      .finally(() => {
+        if (--moving === 0) readLists();
+      });
   }
 
   /** Reads Whooper's status and the lists' reviews again, as after anything that may change them. */
@@ -1448,6 +1498,7 @@ export function createPageStore(link: HostLink) {
     reviewAnyway: () => act("review-anyway", [runId()]),
     /** Skip, Remove, Rerun, or Review anyway for the runs a list checked, or the one its row's ⋯ menu acts on. */
     actOn,
+    moveQueued,
     /** Shows the lists' reviews from span on, which reads them again. */
     setSpan: (next: Span) => {
       if (next === span) return;

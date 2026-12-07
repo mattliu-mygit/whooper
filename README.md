@@ -314,7 +314,9 @@ so an item whose head only rebased the PR shows until the round drops it.
 Each entry has `repo`, `pr`, `kind` (`follow-up`, `re-review`, `rerun`, `full review`, `requested
 review`, `retry` for the newest review's own head and kind, or `first review`), `head_sha`, `title` and
 `author` from the PR's newest review or the request that queued it, `url`, `reason`, `run_id`, the PR's
-newest review or null, `start`, `ahead`, `starts_at`, `words`, and `can_start`, which say how it starts
+newest review or null, `when`, which round starts it (`this-round` for the running round's queue,
+`next-round`, or `tomorrow` while the limit of 3 a day holds it), `start`, `ahead`, `starts_at`,
+`words`, and `can_start`, which say how it starts
 as a review's `next_review` does ([Queued reviews a sync you run starts](#queued-reviews-a-sync-you-run-starts)).
 `words` follow the PR in its row, such as `follow-up · starts when a review finishes (2 ahead)`,
 `re-review · starts at 10:00`, or `re-review · Whooper is paused`. For example, while a round reviews
@@ -324,7 +326,39 @@ as a review's `next_review` does ([Queued reviews a sync you run starts](#queued
 that opens the PR on GitHub, with Start now while `can_start`; a PR that already has a row in Reviewing,
 such as a queued rerun or a review that waits, keeps that row alone, ordered by its place in the queue.
 Reviewing's header counts the rows apart, `Reviewing · 3 · 5 queued`. Once a queued review starts, it
-leaves `queued` and its review's running row takes its place.
+leaves `queued` and its review's running row takes its place. A line, `Queued · they start in this order
+as the running reviews finish`, sits between the reviews that run and those that wait.
+
+### The queue's order
+
+You can change the order the reviews that wait start in. `bin/whooper queue move owner/repo#12
+--before owner/repo#9` puts PR 12's waiting review ahead of PR 9's; `--top` and `--bottom` put it first
+or last; `--json` prints `{"pr", "queued"}`, the order it saved, and without it a line says `moved
+owner/repo#12 ahead of owner/repo#9`. It fails, changing nothing, when either PR has no review waiting,
+as for a review that runs now. Prompting Time runs it as the manifest's `queue-move` action.
+
+A move saves the whole of `queued` as whooper-status lists it, with the move applied, in
+`queue-order.json` in the state folder (`{"prs": ["owner/repo#12", ...]}`), under the state folder's
+lock; so the file holds only PRs that wait, and a PR that finished or left the queue since the last
+move drops out. A round takes a PR off as it starts its review, and Start now and Rerun take off the
+PRs they start, so those start next, as they did before any move.
+
+Rounds and whooper-status order the reviews that wait by the file: first the reviews you asked for that
+it leaves out, such as a rerun pressed after your last move; then its PRs, in its order; then the rest,
+in Whooper's usual order. The running round reads it again before it starts each review, so a move
+counts from the next free slot; the reviews that run go on. For example, while PR 12's review runs and
+PRs 13, 14, and 15 wait, `queue move owner/repo#15 --top` makes 15 start when 12 finishes, then 13,
+then 14. The order only orders what would start: the holds, the limit of 3 a day, the `[schedule]`
+hours, and which round starts a review stay as they were, so a review for the next round still starts
+after the running round's, and one the daily limit holds still waits for tomorrow.
+
+On [Whooper's page](#whoopers-page), each waiting row in Reviewing outside a stack's group has a handle
+beside its ⋯ menu. A drag by the handle shows a line where the row goes, among the rows of its round,
+and moves it there when you let go; Esc ends the drag where it began. Alt+↑ and Alt+↓ on the row move it
+up or down one place, keeping the focus on it, and its ⋯ menu has Move to top, Move up, and Move down
+where they apply. The list shows the move at once, then runs `queue-move`; when it fails, the row goes
+back and the list's line says `Failed:` and why. A stack's group keeps its PRs together, bottom first:
+its rows have no handle, and a row can move before the group.
 
 ```sh
 bin/whooper show <run-id>   # one review in full, for its review screen
