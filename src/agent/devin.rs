@@ -6,9 +6,15 @@
 //! in the folder it starts in, and findings.json itself for a review; its transcript, exported once the
 //! run ends, has no answer to show as it is written. Devin Desktop sets ACP_BACKEND and
 //! WINDSURF_EXT_HOST_PID in its shells; the CLI ignores its own login while ACP_BACKEND is set, and
-//! quits once the process WINDSURF_EXT_HOST_PID names exits, so Devin runs without both. Each Devin
-//! session is deleted once its transcript is saved, so runs don't fill Devin Desktop's session list,
-//! but for an ask's (see super::forget_session).
+//! quits once the process WINDSURF_EXT_HOST_PID names exits, so Devin runs without both.
+//!
+//! Devin keeps every session in one store, $XDG_DATA_HOME/devin/cli/sessions.db, which Devin Desktop
+//! lists; DEVIN_SESSIONS_DIR moves only that store, to <dir>/cli/sessions.db, keeping the login, the
+//! plugins, and the logs where they are. [agents.devin] sessions says where Whooper's runs keep theirs
+//! (Sessions): by default in a store of Whooper's own, <state>/devin-sessions, so they stay out of
+//! Desktop's list. Each session is deleted once its transcript is saved, but for an ask's, which its
+//! conversation's next ask resumes (see super::forget_session). whooper clean --devin-sessions deletes
+//! the sessions Whooper left in the user's store (devin_clean.rs).
 
 use std::fs;
 use std::io::{BufRead, Write};
@@ -23,6 +29,7 @@ use super::{
     ASK_TOOLS, Event, GH_ASK_READS, GH_READS, Job, Start, answered, file, home, tools_path,
     with_suffix,
 };
+use crate::config::Whooper;
 use crate::fsx::{self, Result};
 use crate::proc::{self, Ended};
 
@@ -57,11 +64,62 @@ fn config(allow_none: bool, deny: &[&str]) -> Value {
     config
 }
 
-fn devin() -> Command {
+/// The variable that moves Devin's session store.
+pub(super) const SESSIONS_DIR: &str = "DEVIN_SESSIONS_DIR";
+
+/// Where Whooper's Devin runs keep their sessions, and whether Whooper deletes them once no run
+/// needs them: [agents.devin] sessions, `separate` when left out.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Sessions {
+    /// In Whooper's own store (store), which Devin Desktop does not list; deleted when done. A run
+    /// stopped or past its limit leaves its session there, since only a run that exits deletes its own
+    /// (finish), and nothing deletes those yet: about 20 of 440 reviews left one in the user's store by
+    /// 2026-12-08, some 20 MB each. Sweep this store of sessions no conversation keeps once it holds
+    /// more than a few GB.
+    Separate,
+    /// In the user's store, which Desktop lists, until done, as Whooper kept them before `separate`.
+    Delete,
+    /// In the user's store, never deleted, so each run can be opened in Desktop.
+    Keep,
+}
+
+/// The values [agents.devin] sessions takes, which the config's check holds it to.
+pub const SESSIONS: [&str; 3] = ["separate", "delete", "keep"];
+
+fn sessions(whooper: &Whooper) -> Sessions {
+    match whooper.agent_setting("devin", "sessions").as_deref() {
+        Some("delete") => Sessions::Delete,
+        Some("keep") => Sessions::Keep,
+        _ => Sessions::Separate,
+    }
+}
+
+/// Whether Whooper's runs keep their sessions in the user's store, with `delete` or `keep`.
+pub(super) fn uses_user_store(whooper: &Whooper) -> bool {
+    sessions(whooper) != Sessions::Separate
+}
+
+/// Whooper's own session store, which DEVIN_SESSIONS_DIR names to each of its runs with `separate`.
+fn store(whooper: &Whooper) -> PathBuf {
+    whooper.state.join("devin-sessions")
+}
+
+/// The devin command, signed in as the user and with the user's session store.
+pub(super) fn cli() -> Command {
     let mut command = Command::new("devin");
     command
         .env_remove("ACP_BACKEND")
         .env_remove("WINDSURF_EXT_HOST_PID");
+    command
+}
+
+/// The devin command a run of Whooper's starts, deletes its session with, or resumes it with: with
+/// `separate`, on Whooper's own store, where every run of a conversation finds its session.
+fn devin(whooper: &Whooper) -> Command {
+    let mut command = cli();
+    if sessions(whooper) == Sessions::Separate {
+        command.env(SESSIONS_DIR, store(whooper));
+    }
     command
 }
 
@@ -80,7 +138,7 @@ fn mode(command: &mut Command, mode: &str, transcript: &Path) {
 
 pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
     let model = |key: &str| s.whooper.agent_required("devin", key);
-    let mut command = devin();
+    let mut command = devin(s.whooper);
     match *job {
         Job::Resolve { prompt, prefix, .. } => {
             // None of the user's allow rules, only gh's read-only PR commands, and every Slack tool denied;
@@ -272,16 +330,16 @@ pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
 }
 
 /// The session_id a Devin transcript names.
-fn transcript_session(transcript: &Path) -> Option<String> {
+pub(super) fn transcript_session(transcript: &Path) -> Option<String> {
     fsx::read_object(transcript)
         .as_ref()
         .and_then(|t| fsx::str_of(t, "session_id").map(str::to_string))
 }
 
 /// Deletes the Devin session a transcript names.
-fn rm(transcript: &Path) {
+fn rm(whooper: &Whooper, transcript: &Path) {
     if let Some(id) = transcript_session(transcript) {
-        forget(&id);
+        forget(whooper, &id);
     }
 }
 
@@ -307,7 +365,7 @@ pub(super) fn finish(s: &Start, job: &Job, status: i32) -> Result<Ended> {
                 );
             }
             if transcript.exists() {
-                rm(&transcript);
+                rm(s.whooper, &transcript);
             }
             Ok(Ended::Exited(status))
         }
@@ -318,7 +376,7 @@ pub(super) fn finish(s: &Start, job: &Job, status: i32) -> Result<Ended> {
             // An ask's session stays for its conversation's next ask; src/ask_workspace.rs deletes it
             // once the conversation lets its folder go.
             if !matches!(job, Job::Ask { .. }) {
-                rm(&with_suffix(prefix, ".transcript.json"));
+                rm(s.whooper, &with_suffix(prefix, ".transcript.json"));
             }
             if status != 0 {
                 return Ok(Ended::Exited(status));
@@ -343,17 +401,26 @@ pub(super) fn finish(s: &Start, job: &Job, status: i32) -> Result<Ended> {
 /// no longer has it: the ask then sends no prompt, and `devin -p` exits before it exports anything
 /// (seen on 2026-12-01).
 pub(super) fn session(prefix: &Path) -> Option<String> {
-    let acp = fsx::read_text(&with_suffix(prefix, ".transcript.jsonl")).and_then(|text| {
+    acp_session(&with_suffix(prefix, ".transcript.jsonl"))
+        .or_else(|| transcript_session(&with_suffix(prefix, ".transcript.json")))
+}
+
+/// The session an ACP transcript's prompt went to (converse).
+pub(super) fn acp_session(transcript: &Path) -> Option<String> {
+    fsx::read_text(transcript).and_then(|text| {
         crate::diff::json_lines(&text)
             .into_iter()
             .find(|line| line["method"] == "session/prompt")
             .and_then(|line| line["params"]["sessionId"].as_str().map(str::to_string))
-    });
-    acp.or_else(|| transcript_session(&with_suffix(prefix, ".transcript.json")))
+    })
 }
 
-pub(super) fn forget(id: &str) {
-    let _ = devin()
+/// Deletes a session from the store Whooper's runs use, but with `keep`.
+pub(super) fn forget(whooper: &Whooper, id: &str) {
+    if sessions(whooper) == Sessions::Keep {
+        return;
+    }
+    let _ = devin(whooper)
         .args(["rm", id, "--force"])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -438,8 +505,8 @@ const ACP_SETUP: Duration = Duration::from_secs(60);
 const ACP_EXIT: Duration = Duration::from_secs(10);
 
 impl Acp {
-    pub(super) fn command(&self) -> Command {
-        let mut command = devin();
+    pub(super) fn command(&self, whooper: &Whooper) -> Command {
+        let mut command = devin(whooper);
         command
             .arg("--config")
             .arg(&self.config)

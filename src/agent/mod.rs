@@ -32,6 +32,10 @@
 mod claude;
 mod codex;
 mod devin;
+mod devin_clean;
+
+pub use devin::SESSIONS as DEVIN_SESSIONS;
+pub use devin_clean::clean as clean_devin_sessions;
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -274,7 +278,7 @@ pub fn run(
     };
     let ended = match acp {
         Some(acp) => {
-            let mut server = acp.command();
+            let mut server = acp.command(whooper);
             prepare(&mut server);
             match devin::converse(&acp, server, limit) {
                 Some(ended) => ended,
@@ -309,10 +313,10 @@ pub fn ask_session(agent: &str, prefix: &Path) -> Option<String> {
 
 /// Deletes an agent's session no ask resumes any more, so runs don't fill the CLI's session list,
 /// where the CLI can delete one.
-pub fn forget_session(agent: &str, id: &str) {
+pub fn forget_session(whooper: &Whooper, agent: &str, id: &str) {
     match Agent::from_name(agent) {
         Some(Agent::Claude) => claude::forget(id),
-        Some(Agent::Devin) => devin::forget(id),
+        Some(Agent::Devin) => devin::forget(whooper, id),
         Some(Agent::Codex) => codex::forget(id),
         None => {}
     }

@@ -97,7 +97,8 @@
           "properties": {
             "review_model": { "title": "Review model", "type": "string" },
             "ask_model": { "title": "Model for Ask (optional; defaults to the review model)", "type": "string" },
-            "poll_model": { "title": "Poll model", "type": "string" }
+            "poll_model": { "title": "Poll model", "type": "string" },
+            "sessions": { "title": "Sessions", "description": "Where Whooper's Devin runs keep their sessions. separate (the default): in Whooper's own store, out of Devin Desktop's list. delete: in your store, each deleted once no run needs it. keep: in your store, never deleted.", "enum": ["separate", "delete", "keep"] }
           }
         },
         "codex": {

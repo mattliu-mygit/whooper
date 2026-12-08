@@ -400,3 +400,136 @@ fn a_round_trims_the_go_cache_after_each_review_not_only_at_its_end() {
         0
     );
 }
+
+/// whooper clean --devin-sessions lists the sessions Whooper's runs left in the user's Devin session
+/// store, which Devin Desktop lists: those Whooper's records name and those whose first prompt is one
+/// of Whooper's, wherever they ran, and not the user's own, even in a folder of Whooper's. It leaves a
+/// session a running devin holds, and, when Whooper's runs use the user's store, one an ask
+/// conversation resumes next. With --yes it deletes the rest with devin rm, from the user's store.
+#[test]
+fn clean_devin_sessions_deletes_only_whoopers_sessions_from_the_users_store() {
+    let w = Whooper::new();
+    let store = w.home.join(".local/share/devin/cli");
+    fs::create_dir_all(store.join("session_locks")).unwrap();
+    let checkout = w.root().join("cache/whooper/checkouts/o-r/0/head");
+    let sessions = [
+        ("old-review", "/tmp/gone", ""),
+        (
+            "lost-poll",
+            "/tmp/gone",
+            "You find review asks for one person in one Slack channel. The person's Slack user ID",
+        ),
+        ("an-ask", "/tmp/gone", ""),
+        ("mine", checkout.to_str().unwrap(), "Fix the flaky test"),
+        (
+            "running-review",
+            checkout.to_str().unwrap(),
+            "You review one pull request for the GitHub user sam (Sam) and return your findings",
+        ),
+        (
+            "stale-lock",
+            "/tmp/gone",
+            "You find review asks for one person in one Slack channel. The person's Slack user ID",
+        ),
+    ];
+    let mut sql = String::from(
+        "CREATE TABLE sessions (id TEXT PRIMARY KEY, working_directory TEXT NOT NULL, title TEXT, created_at INTEGER NOT NULL);
+         CREATE TABLE prompt_history (id INTEGER PRIMARY KEY AUTOINCREMENT, content TEXT NOT NULL, timestamp INTEGER NOT NULL, session_id TEXT NOT NULL);\n",
+    );
+    for (n, (id, folder, prompt)) in sessions.iter().enumerate() {
+        sql.push_str(&format!(
+            "INSERT INTO sessions VALUES ('{id}', '{folder}', 'Title of {id}', {});\n",
+            1_800_000_000 + n
+        ));
+        if !prompt.is_empty() {
+            sql.push_str(&format!(
+                "INSERT INTO prompt_history (content, timestamp, session_id) VALUES ('{}', 0, '{id}');\n",
+                prompt.replace('\'', "''")
+            ));
+        }
+    }
+    let made = std::process::Command::new("sqlite3")
+        .arg(store.join("sessions.db"))
+        .arg(sql)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    // A review's exported transcript names old-review, and an ask's ACP transcript an-ask.
+    let run = w.state.join("runs/20310727T010000Z-12");
+    fs::create_dir_all(run.join("asks")).unwrap();
+    fs::write(
+        run.join("transcript.json"),
+        r#"{"session_id": "old-review", "steps": []}"#,
+    )
+    .unwrap();
+    fs::write(
+        run.join("asks/1.transcript.jsonl"),
+        r#"{"jsonrpc":"2.0","id":5,"method":"session/prompt","params":{"sessionId":"an-ask","prompt":[]}}"#,
+    )
+    .unwrap();
+    // A running devin holds running-review; stale-lock's lock names a process that is not devin.
+    let hold = w.root().join("hold");
+    fs::create_dir_all(&hold).unwrap();
+    std::os::unix::fs::symlink("/bin/sleep", hold.join("devin")).unwrap();
+    let devin = Started::spawn(std::process::Command::new(hold.join("devin")).arg("30"));
+    let other = Started::spawn(std::process::Command::new("sleep").arg("30"));
+    let lock = |id: &str, pid: u32| {
+        fs::write(
+            store.join(format!("session_locks/{id}.lock")),
+            pid.to_string(),
+        )
+        .unwrap()
+    };
+    lock("running-review", devin.id());
+    lock("stale-lock", other.id());
+    w.fake(
+        "devin",
+        &format!(
+            "printf '%s %s\\n' \"$*\" \"${{DEVIN_SESSIONS_DIR:-}}\" >> '{}'",
+            w.fakes.join("removed").display()
+        ),
+    );
+    let listed = |out: &str| -> Vec<String> {
+        out.lines()
+            .filter(|l| l.starts_with("  "))
+            .map(|l| l.split_whitespace().nth(3).unwrap().to_string())
+            .collect()
+    };
+
+    let out = w.ok(&["clean", "--devin-sessions"]);
+    assert_eq!(
+        listed(&out),
+        ["old-review", "lost-poll", "an-ask", "stale-lock"],
+        "{out}"
+    );
+    assert!(out.contains("By job: 1 ask, 2 poll, 1 review."), "{out}");
+    assert!(
+        out.contains("Left alone: running-review (a running devin has it open)."),
+        "{out}"
+    );
+    assert!(!w.fakes.join("removed").exists());
+
+    // With `delete`, Whooper's runs use the user's store, where a conversation keeps an-ask for its
+    // next ask.
+    w.set_config(
+        "review_model = \"devin-review-model\"\n",
+        "review_model = \"devin-review-model\"\nsessions = \"delete\"\n",
+    );
+    let ask = w.root().join("cache/whooper/checkouts/o-r/ask-0");
+    fs::create_dir_all(&ask).unwrap();
+    fs::write(
+        ask.join("ask.json"),
+        r#"{"session": {"agent": "devin", "id": "an-ask", "asked_at": 0}}"#,
+    )
+    .unwrap();
+    let out = w.ok(&["clean", "--devin-sessions", "--yes"]);
+    assert!(
+        out.contains("Left alone: an-ask (an ask conversation resumes it next)."),
+        "{out}"
+    );
+    assert!(out.contains("Deleted 3 sessions."), "{out}");
+    assert_eq!(
+        fs::read_to_string(w.fakes.join("removed")).unwrap(),
+        "rm old-review --force \nrm lost-poll --force \nrm stale-lock --force \n"
+    );
+}

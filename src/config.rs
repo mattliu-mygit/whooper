@@ -84,7 +84,8 @@ pub fn config_path() -> PathBuf {
         .join("config.toml")
 }
 
-fn base(variable: &str, default: &str) -> PathBuf {
+/// An XDG base folder: $variable, else ~/default.
+pub fn base(variable: &str, default: &str) -> PathBuf {
     env::var_os(variable)
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
@@ -264,6 +265,20 @@ pub fn check(values: &Object) -> Result<Limits> {
                 config_path().display()
             );
         }
+    }
+    if let Some(sessions) = table(table(values, "agents"), "devin")
+        .get("sessions")
+        .filter(|v| {
+            !v.as_str()
+                .is_some_and(|s| crate::agent::DEVIN_SESSIONS.contains(&s))
+        })
+    {
+        fail!(
+            "whooper: [agents.devin] sessions names {}; it takes {}; see {}",
+            shown(sessions),
+            fsx::joined(&crate::agent::DEVIN_SESSIONS, "or"),
+            config_path().display()
+        );
     }
     let poll = match table(values, "poll").get("timeout_minutes") {
         None => Some(POLL_TIMEOUT_MINUTES),
@@ -1182,6 +1197,25 @@ mod tests {
             with("jobs", json!({"rewrite_places": 3})).unwrap_err(),
             format!(
                 "whooper: [jobs] rewrite_places names 3, which Whooper cannot run; it takes claude, devin, or codex{see}"
+            )
+        );
+    }
+
+    #[test]
+    fn devin_sessions_must_be_separate_delete_or_keep() {
+        let with = |sessions: Value| {
+            let v = values(json!({"review": {"timeout_minutes": 45},
+                                  "agents": {"devin": {"sessions": sessions}}}));
+            check(&v).map(|_| ()).map_err(|e| e.message)
+        };
+        for ok in crate::agent::DEVIN_SESSIONS {
+            assert!(with(json!(ok)).is_ok(), "{ok}");
+        }
+        assert_eq!(
+            with(json!("hidden")).unwrap_err(),
+            format!(
+                "whooper: [agents.devin] sessions names 'hidden'; it takes separate, delete, or keep; see {}",
+                config_path().display()
             )
         );
     }

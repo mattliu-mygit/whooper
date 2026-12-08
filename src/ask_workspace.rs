@@ -97,7 +97,14 @@ impl Workspace {
     /// Saves id as the session of the conversation's asks, which agent ran from asked_at, a Unix time in
     /// milliseconds, on, with the review's draft comments then (prompt::draft_comments); a session it
     /// replaces is deleted (agent::forget_session).
-    pub fn keep_session(&self, agent: &str, id: &str, asked_at: i64, drafts: Option<&Value>) {
+    pub fn keep_session(
+        &self,
+        whooper: &Whooper,
+        agent: &str,
+        id: &str,
+        asked_at: i64,
+        drafts: Option<&Value>,
+    ) {
         let path = self.folder.join(RECORD);
         let Some(mut record) = fsx::read_json(&path) else {
             return;
@@ -105,7 +112,11 @@ impl Workspace {
         if let Some(old) = record["session"]["id"].as_str()
             && old != id
         {
-            crate::agent::forget_session(record["session"]["agent"].as_str().unwrap_or(""), old);
+            crate::agent::forget_session(
+                whooper,
+                record["session"]["agent"].as_str().unwrap_or(""),
+                old,
+            );
         }
         record["session"] =
             json!({"agent": agent, "id": id, "asked_at": asked_at, "drafts": drafts});
@@ -117,6 +128,18 @@ impl Workspace {
     pub fn tear_down(&self, whooper: &Whooper) {
         tear_down(whooper, &self.folder);
     }
+}
+
+/// The sessions agent's conversations keep for their next ask, in every repo's ask folders.
+pub fn kept_sessions(agent: &str) -> Vec<String> {
+    fsx::entries(&crate::checkouts::checkouts_dir())
+        .iter()
+        .flat_map(|top| fsx::entries(top))
+        .filter(|folder| fsx::name_of(folder).starts_with("ask-"))
+        .filter_map(|folder| fsx::read_json(&folder.join(RECORD)))
+        .filter(|record| record["session"]["agent"] == agent)
+        .filter_map(|record| record["session"]["id"].as_str().map(str::to_string))
+        .collect()
 }
 
 /// A conversation's agent session: its ID, and when the ask that last ran in it started, as a Unix
@@ -280,7 +303,11 @@ fn let_go(whooper: &Whooper, folder: &Path) {
     if let Some(record) = fsx::read_json(&folder.join(RECORD))
         && let Some(id) = record["session"]["id"].as_str()
     {
-        crate::agent::forget_session(record["session"]["agent"].as_str().unwrap_or(""), id);
+        crate::agent::forget_session(
+            whooper,
+            record["session"]["agent"].as_str().unwrap_or(""),
+            id,
+        );
     }
     let _ = fs::remove_file(folder.join(RECORD));
 }

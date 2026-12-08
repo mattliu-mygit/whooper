@@ -337,7 +337,7 @@ pub fn go_cache_cap(whooper: &Whooper) -> u64 {
 }
 
 /// path with the home folder shown as ~, for whooper clean's report.
-fn shown(path: &Path) -> String {
+pub(crate) fn shown(path: &Path) -> String {
     let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
     match path.strip_prefix(&home) {
         Ok(rest) if !home.as_os_str().is_empty() => format!("~/{}", rest.display()),
