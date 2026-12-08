@@ -30,7 +30,7 @@ fn answer() -> Value {
         "baseRefName": "main",
         "headRefName": "sam/retry",
         "reviewRequests": {"nodes": [{"requestedReviewer": {"__typename": "Team", "combinedSlug": "example-org/storage"}}]},
-        "latestReviews": {"nodes": [{"author": {"login": "ana"}, "state": "APPROVED"}, {"author": {"login": "sam-example"}, "state": "PENDING"}]},
+        "latestReviews": {"nodes": [{"author": {"login": "ana"}, "state": "APPROVED", "commit": {"oid": "b".repeat(40)}}, {"author": {"login": "sam-example"}, "state": "PENDING"}]},
         "checksAt": {"nodes": [{"commit": {"oid": "c".repeat(40), "statusCheckRollup": {"state": "FAILURE", "contexts": {"totalCount": 4, "nodes": [
             {"__typename": "CheckRun", "name": "test", "status": "COMPLETED", "conclusion": "FAILURE",
              "detailsUrl": "https://github.com/example-org/example-repo/actions/runs/1", "title": "1 test failed",
@@ -90,10 +90,10 @@ fn details_reads_the_pr_once_saves_its_details_in_the_run_folder_and_show_gives_
     assert_eq!(saved["base_ref"], "main");
     assert_eq!(saved["head_ref"], "sam/retry");
     assert_eq!(saved["head_sha"], "c".repeat(40));
-    // The user's own pending review is no review yet.
+    // The user's own pending review is no review yet; each review names the head it read.
     assert_eq!(
         saved["reviewers"],
-        json!([{"login": "ana", "state": "approved"}])
+        json!([{"login": "ana", "state": "approved", "commit": "b".repeat(40)}])
     );
     assert_eq!(saved["requested_reviewers"], json!(["example-org/storage"]));
     assert_eq!(saved["checks"]["state"], "failure");

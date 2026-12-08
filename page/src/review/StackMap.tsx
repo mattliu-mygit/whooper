@@ -1,6 +1,7 @@
 import { For, Show } from "solid-js";
 import type { Overview, SavedStack } from "../protocol";
 import type { PageStore } from "../store";
+import { githubOf, reviewOfPr } from "../stacks";
 
 /** The most characters of a GitHub title a box shows when the overview gives the PR no label. */
 const SHORT_TITLE = 40;
@@ -39,23 +40,25 @@ export function stackEntries(stack: SavedStack, labels: Overview["stack_labels"]
 /**
  * The stack map: where the PR sits in its stack, the PRs below it plain, it with a heavy border and
  * "This PR", and the PRs built on it dashed and grey, in one column per area when the overview gives
- * every PR an area, else in one chain. A box opens that PR's review when the lists have one, else the
- * PR on GitHub, and says "not reviewed" when Whooper has no review of it nor one queued; the stack's
- * panel offers Request review for it.
+ * every PR an area, else in one chain. A box opens that PR's newest review when Whooper has one, else
+ * the PR on GitHub, and says "not reviewed" when neither Whooper nor the user on GitHub reviewed it;
+ * the stack's panel offers Request review for it.
  */
 export function StackMap(props: { store: PageStore; entries: Entry[]; repo: string; cut: boolean }) {
   const areas = () => [...new Set(props.entries.flatMap((e) => (e.area ? [e.area] : [])))];
   const open = (pr: number) => {
-    const listed = props.store.state.listed?.reviews.find((review) => review.repo === props.repo && review.pr === pr);
-    if (listed) props.store.open(`/reviews/${listed.run_id}`);
+    const listed = props.store.state.listed;
+    const review = listed ? reviewOfPr(listed, props.repo, pr) : undefined;
+    if (review) props.store.open(`/reviews/${review.run_id}`);
     else void props.store.openUrl(`https://github.com/${props.repo}/pull/${pr}`).catch(() => undefined);
   };
-  /** Whether Whooper has no review of pr in either list, nor one queued, so its box says so. */
+  /** Whether nobody reviewed pr: Whooper has no review of it, in the lists or before their span, nor
+   * one queued, and the user has no review of it on GitHub, so its box says so. */
   const unreviewed = (pr: number) => {
     const listed = props.store.state.listed;
     if (!listed) return false;
-    const of = (p: { repo?: string | null; pr: number }) => p.repo === props.repo && p.pr === pr;
-    return !listed.reviews.some(of) && !(listed.requests ?? []).some(of);
+    const queued = (listed.requests ?? []).some((p) => p.repo === props.repo && p.pr === pr);
+    return !reviewOfPr(listed, props.repo, pr) && !queued && !githubOf(listed, props.repo, pr);
   };
   const Box = (boxProps: { entry: Entry }) => {
     const notes = () => [boxProps.entry.note, boxProps.entry.kind !== "this" && unreviewed(boxProps.entry.pr) ? "not reviewed" : null].filter(Boolean);

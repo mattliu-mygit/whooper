@@ -1387,10 +1387,22 @@ never reviewed, splits its stack there. A stack linked only by its PRs' descript
 shows in the lists only as far as their branches link it.
 
 whooper-reviews also gives `stacks`: for `reviews` and `past`, each stack of that list by `id`, with
-`prs`, its PRs bottom first, each `repo`, `pr`, and the `title` and `draft` its `stack.json` saved
-(null without one), and `cut`, true when a read that saved one of them stopped at 40 PRs. The page
-shows each stack as one block in each section, its rows at their places in the whole stack, and the
-stack's panel lists every PR of it, with Request review for one Whooper never reviewed.
+`prs`, its PRs bottom first, each `repo`, `pr`, the `title` and `draft` its `stack.json` saved
+(null without one), and `github`, your own review of the PR on GitHub, or null; and `cut`, true when
+a read that saved one of them stopped at 40 PRs. `github` is `state` (`approved`, `commented`, or
+`changes_requested`), `commit`, the head your review read, `head_moved`, whether the PR's head moved
+past it since, and `new_commits`, how many commits came after it by the last sync, or null. Whooper
+takes the newest of what it knows: the reviews you posted with whooper submit, the reviewers in the
+`pr-details.json` that reviews and syncs read, and the reviews in the newest `stack.json`; a read
+that no longer finds yours, as after GitHub dismissed it, makes it null. Beside them,
+`stack_reviews` gives the newest review of each PR of those stacks that `reviews` leaves out, as one
+from before `--since` that waits on no one, removed or not.
+
+The page shows each stack as one block in each section, its rows at their places in the whole stack,
+and the stack's panel lists every PR of it: a PR Whooper reviewed opens its newest review, whatever
+the span; its status is your GitHub review when you have one, such as `Approved` or `Approved · 2 new
+commits since`, else its section's; and only a PR neither Whooper nor you reviewed says `Not
+reviewed`, with Request review.
 
 ### A review's stack
 
@@ -1400,7 +1412,9 @@ whooper request does ([Request a review](#request-a-review)): the open PRs below
 head branch the base branch of the one above, down to the trunk, and the open PRs built on it, up to
 the tip, at most 40 PRs in all. `stack.json` holds `prs`, bottom first, the PRs below the PR, the
 PR, and those built on it, children by number, each with `pr`, `title`, `state` (`open`, `merged`,
-or `closed`), `draft`, `base_ref`, `head_ref`, and `head_sha`; `cut`, true when the read stopped at
+or `closed`), `draft`, `base_ref`, `head_ref`, `head_sha`, and `reviews`, each reviewer's newest
+review as `login`, `state` in lowercase, and `commit`, the head it read, leaving out a pending one;
+`cut`, true when the read stopped at
 40 PRs; and `fetched_at`. A PR on another branch of the stack, built on a PR below this one but not on
 this one, is left out. A PR in no stack saves a stack of one, and the prompt names `stack.json` only
 for a stack of two or more, for the overview's `stack_labels`. When the read fails, the review goes on
@@ -1430,8 +1444,8 @@ bin/whooper details <run-id>   # reads the review's PR from GitHub now, for the 
 ```
 
 whooper-details reads, with one GraphQL read (`gh api graphql`) with your gh login, the review's
-PR's description, labels, base and head branches, reviewers (each one's latest review, leaving out
-your own pending one) and requested reviewers, and the CI checks on its head commit: each check
+PR's description, labels, base and head branches, reviewers (each one's latest review and the head it
+read, leaving out your own pending one) and requested reviewers, and the CI checks on its head commit: each check
 run or commit status in GitHub's status rollup, at most 100, with its name, its workflow, its state
 (`passed`, `failed`, `pending` until a check run completes, or `skipped` for a skipped, neutral, or
 stale one), its link, and for a failed one how it failed when that isn't a plain failure, such as

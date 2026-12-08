@@ -16,6 +16,7 @@ import {
   type FindingsResult,
   type HostMessage,
   type HostUpdate,
+  type ListedReview,
   type Overview,
   type PlacesRewrite,
   type ExplainRecord,
@@ -500,6 +501,10 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     const all = marked();
     const items = new Map(all.items.map((item) => [item.id, item]));
     const prs = new Set<string>();
+    // As whooper reviews leaves out a PR's newest review before since that waits on no one, and gives
+    // it in stack_reviews when the PR is in one of the stacks.
+    const left: ListedReview[] = [];
+    const inStacks = new Set(Object.values(options.stacks ?? {}).flatMap((stacks) => Object.values(stacks).flatMap((stack) => stack.prs.map((p) => `${p.repo}#${p.pr}`))));
     return {
       since,
       requests: [...requested.values()].map((r) => {
@@ -513,9 +518,11 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         prs.add(pr);
         const item = items.get(review.run_id) ?? null;
         const inSpan = since === null || Date.parse(review.started_at) >= Date.parse(since);
-        return inSpan || (item !== null && NEEDS_YOU.has(item.group)) ? [{ ...review, item }] : [];
+        if (inSpan || (item !== null && NEEDS_YOU.has(item.group))) return [{ ...review, item }];
+        if (inStacks.has(pr)) left.push({ ...review, item, stack: null });
+        return [];
       }),
-      ...(options.stacks ? { stacks: options.stacks } : {}),
+      ...(options.stacks ? { stacks: options.stacks, stack_reviews: left } : {}),
     };
   }
 

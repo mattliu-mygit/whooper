@@ -563,9 +563,14 @@ fn run(cli: Cli) -> Result<()> {
                 )?,
                 Command::Reviews { since } => {
                     let since = since.as_deref().map(status::since_time).transpose()?;
+                    let login = config::table(&config.values, "user")
+                        .get("github_login")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default()
+                        .to_string();
                     println!(
                         "{}",
-                        fsx::pretty(&status::list_reviews(&state, repos, since)?)
+                        fsx::pretty(&status::list_reviews(&state, repos, &login, since)?)
                     )
                 }
                 Command::Rerun {
