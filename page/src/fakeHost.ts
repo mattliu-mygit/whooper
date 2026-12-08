@@ -28,6 +28,8 @@ import {
   type RequestedPr,
   type RequestResult,
   type ReviewList,
+  type MessageEdit,
+  type PostedMessage,
   type Shown,
   type UserStart,
   type WhooperStatus,
@@ -55,6 +57,10 @@ export interface FakeHostOptions {
    * --print wrote, and returns whether the user confirmed. Without it every submit is cancelled. A
    * request whooper-submit --print refuses never reaches it. */
   confirmSubmit?: (text: string) => boolean | Promise<boolean>;
+  /** Prompting Time's confirmation of an edit of the posted review's message: gets the text it would
+   * show for the request whooper review-message edit --print wrote, and returns whether the user
+   * confirmed. Without it every edit is cancelled. */
+  confirmEdit?: (text: string) => boolean | Promise<boolean>;
   /** GitHub's answer to a confirmed submit, after whooper-submit claimed submit.json, saying posting,
    * which the page hears of as a changed file: resolves once it posted, or rejects with why posting
    * failed, after which the claim is gone as whooper-submit deletes it; without it, it posts at once. */
@@ -318,6 +324,12 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     changed([`runs/${runId}/asks/${ask.id}.json`]);
   }
   const submitted = new Map<string, string>();
+  /** The event and message each submit posted, by run. */
+  const postedRequests = new Map<string, { event: "APPROVE" | "COMMENT"; body: string }>();
+  /** GitHub's copy of each posted review's message, once the fake read or changed it, by run. */
+  const github = new Map<string, string>();
+  /** submit.json's message_edits, by run. */
+  const messageEdits = new Map<string, MessageEdit[]>();
   /** The runs whose submit claimed submit.json and posts. */
   const posting = new Set<string>();
   // The reviews the status starts with marked as skipped or removed stay so until the page undoes it.
@@ -587,8 +599,14 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     return base;
   }
 
-  /** What bin/whooper-show <run-id> prints. */
+  /** What bin/whooper-show <run-id> prints, with the edits of the posted message in its submitted. */
   function show(runId: string): Shown {
+    const shown = shownAsSaved(runId);
+    if (messageEdits.has(runId) && shown.submitted) shown.submitted = { ...shown.submitted, message_edits: structuredClone(messageEdits.get(runId)!) };
+    return shown;
+  }
+
+  function shownAsSaved(runId: string): Shown {
     const r = record(runId);
     return {
       run_id: runId,
@@ -604,7 +622,11 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       failure_log: null,
       asks: structuredClone(r.asks),
       ask_queue: {},
-      submitted: submitted.has(runId) ? { status: "posted" } : posting.has(runId) ? { status: "posting" } : null,
+      submitted: submitted.has(runId)
+        ? { status: "posted", request: postedRequests.get(runId), response: { id: 1, html_url: `https://github.com/${r.repo}/pull/${r.pr}#pullrequestreview-1` } }
+        : posting.has(runId)
+          ? { status: "posting" }
+          : null,
       cause: r.cause,
       head_sha: r.head_sha,
       skipped_by_user: skipped.has(runId),
@@ -727,7 +749,10 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
    * or its refusal of an included comment on a line outside the PR's diff (exit 14), and without the
    * flag that allows it, of an approval of a run that is not safe to approve (exit 11) or of an
    * @-mention (exit 12), which it checks in that order. */
-  function submitRequest(runId: string, flags: string[]): { text: string } | { refused: 11 | 12 | 14; stderr: string } {
+  function submitRequest(
+    runId: string,
+    flags: string[],
+  ): { text: string; request: { event: "APPROVE" | "COMMENT"; body: string } } | { refused: 11 | 12 | 14; stderr: string } {
     if (submitted.has(runId) || posting.has(runId)) throw new Error(`whooper-submit: ${runId} was already submitted; see its submit.json`);
     const { repo, pr } = record(runId, "whooper-submit");
     const findings = findingsOf(runId, "whooper-submit");
@@ -798,7 +823,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       comments,
       ...(threadReplies.length > 0 ? { replies: threadReplies } : {}),
     };
-    return { text: [`Submit this review to ${repo}#${pr}?`, JSON.stringify(request, null, 2)].join("\n") };
+    return { text: [`Submit this review to ${repo}#${pr}?`, JSON.stringify(request, null, 2)].join("\n"), request };
   }
 
   /** Marks or unmarks a run as whooper-skip and whooper-remove do, and prints what it did. */
@@ -1190,8 +1215,30 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         posting.delete(runId);
         const printed = `posted the review: https://github.com/${repo}/pull/${pr}#pullrequestreview-1`;
         submitted.set(runId, printed);
+        postedRequests.set(runId, { event: preview.request.event, body: preview.request.body });
         changed([`runs/${runId}/submit.json`]);
         return `${printed}\n`;
+      }
+      case "review-message":
+        return postedMessage(runId);
+      case "edit-review-message": {
+        if (args.some((arg) => arg.startsWith("--print") || arg.startsWith("--expect")))
+          throw new Error("edit-review-message asks to confirm first, so Prompting Time adds --print and --expect itself.");
+        // [run-id, --was, <sha>, <text>], as the page sends them.
+        const [, was, text] = rest;
+        const now = postedMessage(runId);
+        if (was !== now.was)
+          throw new CallError(`whooper review-message: nothing posted: the review's message changed on GitHub since you opened it, so saving would overwrite that change. It now says:\n${now.body}`, {
+            stage: "preview",
+            exit_code: 13,
+            stderr: "",
+          });
+        const request = { review_id: now.review_id, url: now.url, body: text.trimEnd(), replaces: now.body };
+        if (!(await options.confirmEdit?.(JSON.stringify(request, null, 2)))) throw new CallError("Nothing ran: the confirmation was cancelled.", { stage: "cancelled" });
+        github.set(runId, request.body);
+        messageEdits.set(runId, [...(messageEdits.get(runId) ?? []), { at: new Date().toISOString(), old: now.body, new: request.body }]);
+        changed([`runs/${runId}/submit.json`]);
+        return `saved the review's message on GitHub: ${now.url}\n`;
       }
       case "get-settings":
         return structuredClone(settings);
@@ -1282,9 +1329,38 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     }
   }
 
+  /** whooper review-message show: the posted review's message as the fake GitHub has it, which starts
+   * as the one submit.json says Whooper last set, or its refusal of a run with no posted review. */
+  function postedMessage(runId: string): PostedMessage {
+    const submittedNow = show(runId).submitted;
+    if (submittedNow?.status !== "posted" || submittedNow.response?.id == null)
+      throw new CallError(`whooper review-message: nothing was posted from ${runId}: it has no submit.json; submit the review first`, { stage: "run", exit_code: 1 });
+    const posted = submittedNow.message_edits?.at(-1)?.new ?? submittedNow.request?.body ?? "";
+    if (!github.has(runId)) github.set(runId, posted);
+    const body = github.get(runId)!;
+    return {
+      run_id: runId,
+      review_id: submittedNow.response.id,
+      url: submittedNow.response.html_url ?? "",
+      event: submittedNow.request?.event ?? "COMMENT",
+      state: submittedNow.request?.event === "APPROVE" ? "APPROVED" : "COMMENTED",
+      body,
+      posted,
+      changed_on_github: body.trimEnd() !== posted.trimEnd(),
+      // A stand-in for the SHA-256 whooper prints; the page only hands it back.
+      was: `sha-of:${body}`,
+      edits: structuredClone(submittedNow.message_edits ?? []),
+    };
+  }
+
   return {
     received,
     refusals,
+    /** Changes the message of run runId's posted review on the fake GitHub, as the user would on
+     * github.com, which says nothing to the page. */
+    editOnGithub(runId: string, body: string) {
+      github.set(runId, body);
+    },
     limited,
     opened,
     openedFiles,

@@ -13,6 +13,7 @@ import {
   type DroppedComment,
   type FileLines,
   type HeadCheck,
+  type PostedMessage,
   type DraftChange,
   type Finding,
   type QueuedReview,
@@ -1261,6 +1262,14 @@ export function createPageStore(link: HostLink) {
       setDrafts(id, drafts);
       return drafts;
     },
+    /** Reads the open review's posted message from GitHub now, with whooper review-message show,
+     * before the user edits it, so an edit starts from GitHub's copy. */
+    readPostedMessage: async () => (await readCall("review-message", [runId()])) as PostedMessage,
+    /** Asks Prompting Time to replace the posted review's message on GitHub with text, which it does
+     * only after the user confirms; `was` is what readPostedMessage printed, so whooper refuses, with
+     * exit 13, a message that changed on GitHub since. Resolves with what it printed. */
+    editPostedMessage: async (text: string, was: string) =>
+      String(await holding(() => call("edit-review-message", [runId(), "--was", was, text]))).trim(),
     /** Asks Prompting Time to run whooper-submit, which it does only after the user confirms, with
      * flags such as --approve-anyway that the user chose after the page asked or after a refusal. A comment review stays open
      * and says what whooper-submit printed. An approval goes back to the list as Back to the list does,

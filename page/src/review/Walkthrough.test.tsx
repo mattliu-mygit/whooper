@@ -657,6 +657,10 @@ describe("a review's walkthrough", () => {
     expect(await within(bar).findByText(/Whooper flagged a bug on this PR: The delay overflows/)).toBeInTheDocument();
     fireEvent.click(await enabled(() => within(bar).getByRole("button", { name: "Post as comment" })));
     expect(await screen.findByText(/Submitted\. Whooper says: posted the review/)).toBeInTheDocument();
+    // The decision bar's place then shows the review as posted, with its message to edit.
+    const posted = await screen.findByRole("region", { name: "Your review on GitHub" }, SLOW);
+    expect(posted).toHaveTextContent("Your review on GitHub · Commented");
+    expect(within(posted).getByRole("button", { name: "Add a message" })).toBeInTheDocument();
     expect(host.calls("draft").filter((args) => args.length > 1)).toEqual([[RUN, "approve"], [RUN, "comment"]]);
     expect(host.calls("submit")).toEqual([[RUN]]);
     expect(confirmed(confirmSubmit).event).toBe("COMMENT");

@@ -269,8 +269,13 @@ describe("Whooper's page with the fake host", () => {
     expect(request.comments[0].body).toMatch(/^AI comment \(vetted\)\n\n\*\*nit:\*\* /);
     // Opened again, the review takes no more changes.
     host.open(`/reviews/${RUN}`);
+    // Its bar shows the review as posted, with its message to edit, in place of Submit review.
     const again = await screen.findByRole("region", { name: "Submit review" }, SLOW);
-    await waitFor(() => expect(within(again).getByRole("button", { name: "Submit review" })).toBeDisabled());
+    const posted = await within(again).findByRole("region", { name: "Your review on GitHub" }, SLOW);
+    expect(posted).toHaveTextContent("Approved");
+    expect(posted).toHaveTextContent("Pre-approving to unblock");
+    expect(within(posted).getByRole("button", { name: "Edit message" })).toBeInTheDocument();
+    expect(within(again).queryByRole("button", { name: "Submit review" })).not.toBeInTheDocument();
     const locked = await thread("config_test.go:18");
     expect(within(locked).getByRole("button", { name: "Leave out" })).toBeDisabled();
     expect(within(locked).getByRole("button", { name: "Edit" })).toBeDisabled();

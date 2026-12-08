@@ -78,6 +78,12 @@
 //                              keeping its answer so far and steps; prints the saved Ask
 //   submit <run-id> [--approve-anyway] [--allow-mentions]
 //                              bin/whooper-submit, after Prompting Time's confirmation
+//   review-message <run-id>    bin/whooper review-message show: the posted review's message as
+//                              GitHub has it now, a PostedMessage, before the user edits it
+//   edit-review-message <run-id> --was <sha256> <text>
+//                              bin/whooper review-message edit, after Prompting Time's confirmation:
+//                              replaces the posted review's message on GitHub; exit 13 when GitHub's
+//                              message changed since review-message printed was
 //   stop <run-id>              bin/whooper stop: stops a stalled review, which nothing retries
 //   skip <run-id> [--undo], remove <run-id> [--undo], retry <run-id>
 //                              bin/whooper-skip, bin/whooper-remove, bin/whooper-rerun (retry is
@@ -468,6 +474,41 @@ export interface Rebased {
   by: "select" | "sync";
 }
 
+/** One edit of the posted review's message made from Whooper, from submit.json's message_edits:
+ * when, GitHub's message before, and the new one. */
+export interface MessageEdit {
+  at: string;
+  old: string;
+  new: string;
+}
+
+/** submit.json once whooper-submit posted: the request it posted (event and message), GitHub's
+ * answer, null when it posted only thread replies, and the edits of the message since, oldest first;
+ * a review submitted before edits has none. */
+export interface Submitted {
+  status: "posted" | "posting";
+  request?: { event?: "APPROVE" | "COMMENT"; body?: string };
+  response?: { id?: number; html_url?: string; submitted_at?: string } | null;
+  message_edits?: MessageEdit[];
+}
+
+/** `bin/whooper review-message show <run-id>`: the posted review as GitHub has it now: its message
+ * (body), the one Whooper last set (posted), whether someone changed it on GitHub since, the
+ * SHA-256 of GitHub's message that edit-review-message's --was takes (was), and the edits made from
+ * Whooper. */
+export interface PostedMessage {
+  run_id: string;
+  review_id: number;
+  url: string;
+  event: "APPROVE" | "COMMENT";
+  state: string;
+  body: string;
+  posted: string;
+  changed_on_github: boolean;
+  was: string;
+  edits: MessageEdit[];
+}
+
 /** `bin/whooper-show <run-id>`; its header describes each field. */
 export interface Shown {
   run_id: string;
@@ -490,7 +531,8 @@ export interface Shown {
   /** The follow-ups the Ask panel queued in each conversation, oldest first, by the number of the ask
    * that started it, from asks/queue.json; an older Whooper leaves it out. */
   ask_queue?: Record<string, string[]>;
-  submitted: object | null;
+  /** submit.json once whooper-submit posted. */
+  submitted: Submitted | null;
   cause: Cause | null;
   head_sha: string | null;
   /** rebased.json, with where each finding and added comment sits at the new head by ID, or null for

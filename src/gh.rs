@@ -104,17 +104,59 @@ pub fn post_issue_comment(repo: &str, pr: &str, body: &str) -> std::result::Resu
     )
 }
 
+/// Reads review review_id of repo's pull request pr from GitHub now: GitHub's review, with its body
+/// and state, or gh's error output and output when it fails, which says (HTTP 404) when GitHub has
+/// no such review.
+pub fn review(repo: &str, pr: &str, review_id: i64) -> std::result::Result<Value, String> {
+    send(
+        &[
+            "api",
+            &format!("repos/{repo}/pulls/{pr}/reviews/{review_id}"),
+        ],
+        None,
+    )
+}
+
+/// Replaces the message of submitted review review_id of repo's pull request pr with body, with
+/// GitHub's update-a-review endpoint; GitHub's response, or why it failed, as post says.
+pub fn update_review_body(
+    repo: &str,
+    pr: &str,
+    review_id: i64,
+    body: &str,
+) -> std::result::Result<Value, String> {
+    let endpoint = format!("repos/{repo}/pulls/{pr}/reviews/{review_id}");
+    send(
+        &["api", "--method", "PUT", &endpoint],
+        Some(&serde_json::json!({"body": body})),
+    )
+}
+
 /// POSTs input to GitHub's REST endpoint with gh api, and returns GitHub's response, or gh's error
 /// output and output when it fails.
 fn post(endpoint: &str, input: &Value) -> std::result::Result<Value, String> {
-    let mut file = tempfile::NamedTempFile::new().map_err(|e| e.to_string())?;
-    file.write_all(serde_json::to_string_pretty(input).unwrap().as_bytes())
-        .map_err(|e| e.to_string())?;
-    let path = file.path().to_string_lossy().into_owned();
-    let out = Command::new("gh")
-        .args(["api", "--method", "POST", endpoint, "--input", &path])
+    send(&["api", "--method", "POST", endpoint], Some(input))
+}
+
+/// Runs gh with args, and with --input of a file holding input when there is one, and returns the JSON
+/// it printed, or gh's error output and output when it fails.
+fn send(args: &[&str], input: Option<&Value>) -> std::result::Result<Value, String> {
+    let mut command = Command::new("gh");
+    command.args(args);
+    // The file lives until gh ends.
+    let mut file = None;
+    if let Some(input) = input {
+        let mut f = tempfile::NamedTempFile::new().map_err(|e| e.to_string())?;
+        f.write_all(serde_json::to_string_pretty(input).unwrap().as_bytes())
+            .map_err(|e| e.to_string())?;
+        command.arg("--input").arg(f.path());
+        file = Some(f);
+    }
+    let out = command
+        .stdin(Stdio::null())
         .output()
         .map_err(|e| e.to_string())?;
+    drop(file);
     let (stdout, stderr) = (
         String::from_utf8_lossy(&out.stdout).into_owned(),
         String::from_utf8_lossy(&out.stderr).into_owned(),

@@ -146,9 +146,7 @@ pub fn is_bot(author: &Value, bots: &[String]) -> bool {
 
 /// The posted review's message, from run's submit.json, when it says anything.
 fn message_of(submit: &Object) -> Option<&str> {
-    submit["request"]["body"]
-        .as_str()
-        .filter(|m| !m.trim().is_empty())
+    crate::review_message::message_now(submit).filter(|m| !m.trim().is_empty())
 }
 
 /// Each PR, as (repo, pr), that the user posted a review of with whooper submit, from one look at every

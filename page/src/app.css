@@ -2025,3 +2025,22 @@ ul {
   margin-block-end: 0;
   font-size: var(--s-size-xs);
 }
+
+/* The submitted review as it stands on GitHub: its head line, its message, and Edit message; in the
+   diff's submit bar it takes the rest of the bar's line. */
+.w-posted {
+  display: grid;
+  flex: 1;
+  gap: var(--s-space-8);
+  min-inline-size: 0;
+}
+
+.w-posted p {
+  margin: 0;
+}
+
+.w-posted-body {
+  max-inline-size: 70ch;
+  padding: var(--s-space-4) var(--s-space-8);
+  border-inline-start: var(--s-border-thin) var(--s-border-style) var(--s-border);
+}
