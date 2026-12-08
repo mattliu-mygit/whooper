@@ -342,8 +342,9 @@ as the running reviews finish`, sits between the reviews that run and those that
 ### The queue's order
 
 You can change the order the reviews that wait start in. `bin/whooper queue move owner/repo#12
---before owner/repo#9` puts PR 12's waiting review ahead of PR 9's; `--top` and `--bottom` put it first
-or last; `--json` prints `{"pr", "queued"}`, the order it saved, and without it a line says `moved
+--before owner/repo#9` puts PR 12's waiting review ahead of PR 9's; `--after owner/repo#9` puts it right
+after PR 9's; `--top` and `--bottom` put it first or last; `--json` prints `{"pr", "queued", "pulled"}`,
+the order it saved and whether the review joined the running round, and without it a line says `moved
 owner/repo#12 ahead of owner/repo#9`. It fails, changing nothing, when either PR has no review waiting,
 as for a review that runs now. Prompting Time runs it as the manifest's `queue-move` action.
 
@@ -358,17 +359,37 @@ it leaves out, such as a rerun pressed after your last move; then its PRs, in it
 in Whooper's usual order. The running round reads it again before it starts each review, so a move
 counts from the next free slot; the reviews that run go on. For example, while PR 12's review runs and
 PRs 13, 14, and 15 wait, `queue move owner/repo#15 --top` makes 15 start when 12 finishes, then 13,
-then 14. The order only orders what would start: the holds, the limit of 3 a day, the `[schedule]`
-hours, and which round starts a review stay as they were, so a review for the next round still starts
-after the running round's, and one the daily limit holds still waits for tomorrow.
+then 14. The order only orders what would start: the holds, the limit of 3 a day, and the `[schedule]`
+hours stay as they were, and each review stays in its round, with one exception.
+
+A review that waits for the next round, or for tomorrow, moved before or after a review in the running
+round's queue, or to the top while that queue holds one, joins the running round at that place: the
+move asks for it to start now, as Start now does, and waits up to 3 seconds for the round to take it
+into its queue. For example, while PR 12's review runs and PR 13 waits in the round's queue, a sync
+queues a follow-up of PR 14 for the next round; `queue move owner/repo#14 --top` makes 14 start when 12
+finishes, then 13. Something can hold it back, and then the move fails, saving nothing, with `whooper
+queue move: owner/repo#14 can't start this round:` and why: `Whooper is paused`; `outside review hours
+(10:00–18:00)` or `outside review days (mon, tue, wed, thu, fri)`, while the round is a scheduled one
+(a round whooper run started for reviews you asked for runs whatever the hours, as Start now does); `3
+reviews of other heads already today`, for a review the daily limit holds until tomorrow; or a PR below
+it in its stack that waits for a later round, since a stack's PRs start bottom first. A review the
+queue lists at all is not skipped, removed, merged, or closed, as whooper-status leaves those out. While
+no round runs, no review is in the running round's queue, so a move only orders. A move never takes a
+review out of the running round: one moved past the round's last stays the round's last, since Whooper
+has no way to hold a review the round already took for a later round.
 
 On [Whooper's page](#whoopers-page), each waiting row in Reviewing outside a stack's group has a handle
 beside its ⋯ menu. A drag by the handle shows a line where the row goes, among the rows of its round,
-and moves it there when you let go; Esc ends the drag where it began. Alt+↑ and Alt+↓ on the row move it
-up or down one place, keeping the focus on it, and its ⋯ menu has Move to top, Move up, and Move down
-where they apply. The list shows the move at once, then runs `queue-move`; when it fails, the row goes
-back and the list's line says `Failed:` and why. A stack's group keeps its PRs together, bottom first:
-its rows have no handle, and a row can move before the group.
+or, for a row of a later round, also among the running round's queue above it, and moves it there when
+you let go; Esc ends the drag where it began. Alt+↑ and Alt+↓ on the row move it up or down one place,
+keeping the focus on it, and Alt+↑ on a later round's first row moves it to the end of the running
+round's queue; its ⋯ menu has Move to top, Move up, and Move down where they apply, Move to top and Move
+up reaching into the running round's queue the same way. The list shows the move at once, then runs
+`queue-move`; when it fails, the row goes back and the list's line says `Failed:` and why, or, when
+something held a later round's review out of the running round, the row says why in place of its
+detail line, such as `Can't start this round: outside review hours (10:00–18:00)`, until the next move.
+A stack's group keeps its PRs together, bottom first: its rows have no handle, and a row can move before
+or after the group.
 
 ```sh
 bin/whooper show <run-id>   # one review in full, for its review screen

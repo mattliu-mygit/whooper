@@ -6,8 +6,10 @@ import { renderWithFakeHost } from "./test/connect";
 
 // The reviews that wait to start in Reviewing move in the queue: a drag by a row's handle, with a line
 // where it would go, Alt+↑ and Alt+↓ on the row, and Move to top, up, and down in its ⋯ menu, each
-// within its round. The list shows the move at once, then whooper queue move saves it; a move that
-// fails puts the row back and says why. A running review has no handle: it finishes first.
+// within its round, and a later round's up into the running round's, which Whooper pulls it into. The
+// list shows the move at once, then whooper queue move saves it; a move that fails puts the row back
+// and says why, on the row when Whooper held it out of the running round. A running review has no
+// handle: it finishes first.
 
 const click = (element: Element) => (dom.click(element), flush());
 const PR = (pr: number) => `example-org/widgets#${pr}`;
@@ -138,7 +140,8 @@ describe("moving reviews in the queue", () => {
       return names;
     };
     expect(await items(150)).toEqual(["Open", "Move down⌥↓"]);
-    expect(await items(160)).toEqual(["Open"]);
+    // The next round's only review moves up into the running round's queue.
+    expect(await items(160)).toEqual(["Open", "Move to top", "Move up⌥↑"]);
     click(within(rowOf(reviewing, 152)).getByRole("button", { name: "Actions for PR 152" }));
     click(await screen.findByRole("menuitem", { name: /^Move to top/ }));
     await waitFor(() => expect(titles(reviewing).slice(1)).toEqual(["PR 152", "PR 150", "PR 151", "PR 160"]));
@@ -162,5 +165,88 @@ describe("moving reviews in the queue", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Failed: “PR 152” stays where it was: whooper queue move: example-org/widgets#152 has no review waiting to start",
     );
+  });
+
+  it("drags a next round's row up into the running round's queue, or to its end", async () => {
+    const { host, reviewing } = await open();
+    layOut();
+    const handle = within(rowOf(reviewing, 160)).getByRole("button", { name: "Reorder PR 160" });
+    // Entries: 120 at 0, 150 at 50, 151 at 100, 152 at 150, 160 at 200, each 40 high.
+    dom.pointerDown(handle, { button: 0, pointerId: 1, clientY: 220 });
+    // Just under PR 152, the running round's last: its end.
+    dom.pointerMove(document, { pointerId: 1, clientY: 192 });
+    flush();
+    expect(rowOf(reviewing, 152)).toHaveAttribute("data-drop", "after");
+    // Just over its own top: it stays.
+    dom.pointerMove(document, { pointerId: 1, clientY: 199 });
+    flush();
+    expect(reviewing.querySelector("[data-drop]")).toBeNull();
+    dom.pointerMove(document, { pointerId: 1, clientY: 102 });
+    flush();
+    expect(rowOf(reviewing, 151)).toHaveAttribute("data-drop", "before");
+    dom.pointerUp(document, { pointerId: 1, clientY: 102 });
+    flush();
+    expect(titles(reviewing).slice(1)).toEqual(["PR 150", "PR 160", "PR 151", "PR 152"]);
+    await waitFor(() => expect(host.calls("queue-move")).toEqual([[PR(160), "--before", PR(151), "--json"]]));
+    // Whooper's queue, read again, holds it in the running round, where it now moves like the rest.
+    await waitFor(() => expect(within(rowOf(reviewing, 160)).getByText(/starts when a review finishes/)).toBeInTheDocument());
+    expect(titles(reviewing).slice(1)).toEqual(["PR 150", "PR 160", "PR 151", "PR 152"]);
+    click(within(rowOf(reviewing, 160)).getByRole("button", { name: "Actions for PR 160" }));
+    await screen.findByRole("menuitem", { name: "Open" });
+    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Open", "Move to top", "Move up⌥↑", "Move down⌥↓"]);
+  });
+
+  it("moves the next round's top row to the end of the running round's queue with Alt+↑, and Move to top puts it first", async () => {
+    const { host, reviewing } = await open();
+    const button = rowOf(reviewing, 160).querySelector(".w-row-open") as HTMLButtonElement;
+    button.focus();
+    dom.keyDown(button, { key: "ArrowUp", altKey: true });
+    flush();
+    expect(titles(reviewing).slice(1)).toEqual(["PR 150", "PR 151", "PR 152", "PR 160"]);
+    expect(document.activeElement).toBe(button);
+    await waitFor(() => expect(host.calls("queue-move")).toEqual([[PR(160), "--after", PR(152), "--json"]]));
+    // In the running round now, Alt+↑ moves it among that round's reviews.
+    dom.keyDown(button, { key: "ArrowUp", altKey: true });
+    flush();
+    expect(titles(reviewing).slice(1)).toEqual(["PR 150", "PR 151", "PR 160", "PR 152"]);
+    await waitFor(() => expect(host.calls("queue-move")[1]).toEqual([PR(160), "--before", PR(152), "--json"]));
+    // Down past the running round's last it stays in that round: no move reaches the next round.
+    dom.keyDown(button, { key: "ArrowDown", altKey: true });
+    dom.keyDown(button, { key: "ArrowDown", altKey: true });
+    flush();
+    await waitFor(() => expect(host.calls("queue-move")).toHaveLength(3));
+    expect(host.calls("queue-move")[2]).toEqual([PR(160), "--bottom", "--json"]);
+    await waitFor(() => expect(titles(reviewing).slice(1)).toEqual(["PR 150", "PR 151", "PR 152", "PR 160"]));
+    expect(rowOf(reviewing, 160).querySelector(".w-drag")).not.toBeNull();
+  });
+
+  it("puts the next round's row first with Move to top", async () => {
+    const { host, reviewing } = await open();
+    click(within(rowOf(reviewing, 160)).getByRole("button", { name: "Actions for PR 160" }));
+    click(await screen.findByRole("menuitem", { name: /^Move to top/ }));
+    await waitFor(() => expect(titles(reviewing).slice(1)).toEqual(["PR 160", "PR 150", "PR 151", "PR 152"]));
+    await waitFor(() => expect(host.calls("queue-move")).toEqual([[PR(160), "--before", PR(150), "--json"]]));
+  });
+
+  it("puts a next round's row back and says on it why Whooper kept it out of the running round", async () => {
+    const { host, reviewing } = await open({
+      refuse: (action, args) =>
+        action === "queue-move" && args.includes("--after")
+          ? "whooper queue move: example-org/widgets#160 can't start this round: outside review hours (10:00–18:00)"
+          : null,
+    });
+    const button = rowOf(reviewing, 160).querySelector(".w-row-open") as HTMLButtonElement;
+    button.focus();
+    dom.keyDown(button, { key: "ArrowUp", altKey: true });
+    flush();
+    await waitFor(() => expect(host.calls("queue-move")).toHaveLength(1));
+    await waitFor(() => expect(within(rowOf(reviewing, 160)).getByText("Can't start this round: outside review hours (10:00–18:00)")).toBeInTheDocument());
+    expect(titles(reviewing).slice(1)).toEqual(["PR 150", "PR 151", "PR 152", "PR 160"]);
+    expect(screen.queryByRole("alert")).toBeNull();
+    // The next move clears it.
+    click(within(rowOf(reviewing, 160)).getByRole("button", { name: "Actions for PR 160" }));
+    click(await screen.findByRole("menuitem", { name: /^Move to top/ }));
+    await waitFor(() => expect(within(rowOf(reviewing, 160)).queryByText(/Can't start this round/)).toBeNull());
+    await waitFor(() => expect(host.calls("queue-move")[1]).toEqual([PR(160), "--before", PR(150), "--json"]));
   });
 });

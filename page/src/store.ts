@@ -385,6 +385,10 @@ const same = <T>(before: T, next: T) => {
  * rejects with the host's error message. The page shows the route Prompting Time opens, and reads
  * again when files in Whooper's state folder change.
  */
+/** Where a move in the queue puts a review (PageStore.moveQueued): before another PR's review, or at
+ * the bottom of the queue for null, or after another PR's review; each PR as owner/repo#123. */
+export type QueueTo = { before: string | null } | { after: string };
+
 export function createPageStore(link: HostLink) {
   const [state, setState] = createStore<PageState>({
     route: null,
@@ -560,20 +564,25 @@ export function createPageStore(link: HostLink) {
   let moving = 0;
   let moveChain: Promise<unknown> = Promise.resolve();
   /**
-   * Moves pr's waiting review, owner/repo#123, before `before`'s, or to the bottom of the queue for
-   * null: in the list at once, then with whooper queue move, after the moves sent before it. A move
-   * that fails puts the list's queue back as it was before it, unless a later move changed it since,
-   * and rejects with why; the lists read again once the last move ends, which gives Whooper's queue.
+   * Moves pr's waiting review, owner/repo#123, to `to`: before another PR's review, to the bottom of
+   * the queue for before null, or after another PR's review. The list shows it at once, in the running
+   * round when `to` is next to a review of that round and pr's waits for a later one, as Whooper pulls
+   * it in; then whooper queue move saves it, after the moves sent before it. A move that fails puts the
+   * list's queue back as it was before it, unless a later move changed it since, and rejects with why;
+   * the lists read again once the last move ends, which gives Whooper's queue.
    */
-  function moveQueued(pr: string, before: string | null): Promise<void> {
+  function moveQueued(pr: string, to: QueueTo): Promise<void> {
     const was = state.listed ? (snapshot(state.listed) as ReviewList) : null;
     const queue = was?.queued ?? [];
     const name = (q: QueuedReview) => `${q.repo}#${q.pr}`;
     const moved = queue.find((q) => name(q) === pr);
+    const next = "after" in to ? to.after : to.before;
     if (was && moved) {
       const rest = queue.filter((q) => q !== moved);
-      const at = before === null ? rest.length : rest.findIndex((q) => name(q) === before);
-      rest.splice(at < 0 ? rest.length : at, 0, moved);
+      const target = rest.findIndex((q) => name(q) === next);
+      const at = target < 0 ? rest.length : "after" in to ? target + 1 : target;
+      const joins = moved.when !== "this-round" && rest[target]?.when === "this-round";
+      rest.splice(at, 0, joins ? { ...moved, when: "this-round" } : moved);
       setState((s) => {
         s.listed = { ...was, queued: rest };
       });
@@ -581,7 +590,8 @@ export function createPageStore(link: HostLink) {
     movesSent++;
     moving++;
     const mine = movesSent;
-    const sent = moveChain.then(() => call("queue-move", [pr, ...(before === null ? ["--bottom"] : ["--before", before]), "--json"]));
+    const args = "after" in to ? ["--after", to.after] : to.before === null ? ["--bottom"] : ["--before", to.before];
+    const sent = moveChain.then(() => call("queue-move", [pr, ...args, "--json"]));
     moveChain = sent.catch(() => undefined);
     return sent
       .then(

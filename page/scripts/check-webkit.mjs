@@ -14,8 +14,8 @@
 // and d, that the Diff keeps its dense rows, that small quiet text and every draft comment's text
 // keep 4.5:1 or more on their backgrounds in both themes, and that a left-out draft comment's
 // background differs from an included one's, and that a review waiting in Reviewing's queue drags
-// by its handle and moves with Alt+↑. Run `npx playwright install webkit`
-// once, then `npm run check:webkit`.
+// by its handle and moves with Alt+↑, and the next round's drags up into the running round's. Run
+// `npx playwright install webkit` once, then `npm run check:webkit`.
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -477,8 +477,20 @@ async function main() {
       await queue.until("Alt+↑ moves PR 151 above PR 150", async () => JSON.stringify((await titles()).slice(-4)) === JSON.stringify(["PR 152", "PR 151", "PR 150", "PR 160"]));
       const focusedRow = await queue.pageFrame().evaluate(() => document.activeElement?.closest("[data-row]")?.getAttribute("data-row"));
       if (focusedRow !== "queued:example-org/widgets#151") throw new Error(`After Alt+↑ the focus is on ${focusedRow}, not PR 151's row.`);
+      // The next round's PR 160 drags up into the running round's queue, before PR 150.
+      const nextBox = await handle(160).boundingBox();
+      const targetBox = await reviewing.locator('[data-row="queued:example-org/widgets#150"]').boundingBox();
+      await queue.tab.mouse.move(nextBox.x + nextBox.width / 2, nextBox.y + nextBox.height / 2);
+      await queue.tab.mouse.down();
+      await queue.tab.mouse.move(nextBox.x + nextBox.width / 2, targetBox.y + 2, { steps: 6 });
+      const pullLine = await queue.pageFrame().evaluate(() => document.querySelector('[data-drop="before"]')?.getAttribute("data-row") ?? null);
+      if (pullLine !== "queued:example-org/widgets#150") throw new Error(`Mid-drag of PR 160 the drop line is before ${pullLine}, not PR 150.`);
+      await queue.tab.mouse.up();
+      await queue.until("the drag pulls PR 160 into the running round, before PR 150", async () => JSON.stringify((await titles()).slice(-4)) === JSON.stringify(["PR 152", "PR 151", "PR 160", "PR 150"]));
+      const pulled = (await queue.tab.evaluate(() => window.whooperHost.calls("queue-move"))).at(-1);
+      if (JSON.stringify(pulled) !== JSON.stringify(["example-org/widgets#160", "--before", "example-org/widgets#150", "--json"])) throw new Error(`The drag of PR 160 called queue-move with ${JSON.stringify(pulled)}.`);
       await queue.tab.close();
-      console.log("ok: a waiting row drags by its 24px handle with a drop line, and Alt+↑ moves it keeping the focus, in WebKit");
+      console.log("ok: a waiting row drags by its 24px handle with a drop line, Alt+↑ moves it keeping the focus, and the next round's row drags up into the running round, in WebKit");
     }
 
     // The Diff is as dense as GitHub's: 18px code rows, a gap's row of unchanged lines one code row

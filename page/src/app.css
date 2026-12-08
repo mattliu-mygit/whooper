@@ -1017,6 +1017,11 @@ ul {
   font-size: var(--s-size-sm);
 }
 
+/* Why Whooper kept a later round's review out of the running round, on the review's row. */
+.w-row-detail[data-refused] {
+  color: var(--s-error);
+}
+
 /* A stack's group among a section's rows: a header like a row's, with its checkbox, how many of the
    stack's PRs it holds and the branch it merges into, which folds it, then where the stack's other
    reviews are, and its ⋯ menu; then its rows, bottom first, indented behind a thin line so they read

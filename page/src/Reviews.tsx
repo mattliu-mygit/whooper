@@ -13,7 +13,7 @@ import {
 } from "@prompting-time/ui";
 import manifest from "../../prompting-time-plugin.json";
 import type { Dot, ListedReview, ListStack, Progress, QueuedRequest, QueuedReview, StatusItem, StatusReview } from "./protocol";
-import type { Outcome, PageStore, Span } from "./store";
+import type { Outcome, PageStore, QueueTo, Span } from "./store";
 import { createFeedback, FeedbackLine, LineView, message, type Line } from "./feedback";
 import { RequestReview } from "./RequestReview";
 import { findKey } from "./review/find";
@@ -905,9 +905,11 @@ export function leftWords(action: RowAction, left: Named[]): string {
  *
  * In Reviewing, a line, "Queued · they start in this order as the running reviews finish", comes
  * before the reviews that wait, and each one outside a stack's group moves in the queue among those of
- * its round: by a drag of its handle, by Alt+↑ and Alt+↓, or by Move to top, up, and down in its ⋯
- * menu. The list shows the move at once (PageStore.moveQueued); a move that fails puts the row back,
- * and a line under the list's says "Failed:" and why. The reviews that run have no handle.
+ * its round, and a later round's up into the running round's: by a drag of its handle, by Alt+↑ and
+ * Alt+↓, or by Move to top, up, and down in its ⋯ menu. The list shows the move at once
+ * (PageStore.moveQueued); a move that fails puts the row back, and a line under the list's says
+ * "Failed:" and why, or, when Whooper held a later round's review out of the running round, its row
+ * says "Can't start this round:" and why. The reviews that run have no handle.
  */
 function RowList(props: {
   store: PageStore;
@@ -1232,20 +1234,17 @@ function RowList(props: {
     actionsFor(section.rows)
       .filter((action) => action !== linkOf(section))
       .map((action) => ({ value: action, label: sectionLabel(section, action), disabled: blocked(action) }));
-  /** The moves a row's ⋯ menu offers in the queue, where it can go: Move to top, Move up, and Move down,
-   * each within its round, with the keys that do the same. */
+  /** The moves a row's ⋯ menu offers in the queue, where it can go (spotsOf): Move to top, Move up,
+   * and Move down, with the keys that do the same. A row of a later round moves up into the running
+   * round's queue. */
   const moveItems = (section: ShownSection | undefined, row: Row): MenuItem[] => {
     if (!section || !row.queue) return [];
-    const { at, round } = placeIn(section, row);
+    const { spots, at } = spotsOf(section, row);
     if (at < 0) return [];
     return [
-      ...(at > 0
-        ? [
-            { value: "top", label: "Move to top" },
-            { value: "up", label: "Move up", description: "⌥↑" },
-          ]
-        : []),
-      ...(at < round.length - 1 ? [{ value: "down", label: "Move down", description: "⌥↓" }] : []),
+      ...(spots[0]?.to ? [{ value: "top", label: "Move to top" }] : []),
+      ...(spots[at - 1]?.to ? [{ value: "up", label: "Move up", description: "⌥↑" }] : []),
+      ...(spots[at + 2]?.to ? [{ value: "down", label: "Move down", description: "⌥↓" }] : []),
     ];
   };
   const menuItems = (row: Row, section?: ShownSection): MenuItem[] => [
@@ -1258,46 +1257,65 @@ function RowList(props: {
     if (value === "open") openRow(row);
     else if (value === "select") check(row, true, false);
     else if (section && (value === "top" || value === "up" || value === "down")) {
-      const { at } = placeIn(section, row);
-      void moveTo(section, row, value === "top" ? 0 : value === "up" ? at - 1 : at + 2);
+      const { spots, at } = spotsOf(section, row);
+      void moveTo(row, spots[value === "top" ? 0 : value === "up" ? at - 1 : at + 2]);
     } else void run(value as RowAction, [row]);
   };
 
   /** One entry of Reviewing that waits in the queue, as a move names it: its key in the list, a row's
-   * id or a stack group's key; its PR; its round (QueuedReview's when); and whether it moves: a row
-   * out of any stack's group does, and a group only takes rows moved before it, so its PRs stay
-   * together, bottom first. */
-  type Waiting = { key: string; pr: string; when: string; movable: boolean };
+   * id or a stack group's key; its first PR and its last, which differ for a group; and its round
+   * (QueuedReview's when). A row out of any stack's group moves; a group only takes rows moved before
+   * or after it, so its PRs stay together, bottom first. */
+  type Waiting = { key: string; pr: string; last: string; when: string };
   const waitingIn = (section: ShownSection): Waiting[] =>
     section.entries.flatMap((entry): Waiting[] => {
-      if (entry.row) return entry.row.queue ? [{ key: entry.row.id, ...entry.row.queue, movable: true }] : [];
-      const first = section.rows.find((row) => row.stack?.id === entry.group.id && row.queue);
-      return first?.queue ? [{ key: groupKey(entry.group), ...first.queue, movable: false }] : [];
+      if (entry.row) return entry.row.queue ? [{ key: entry.row.id, ...entry.row.queue, last: entry.row.queue.pr }] : [];
+      const rows = section.rows.filter((row) => row.stack?.id === entry.group.id && row.queue);
+      const [first, last] = [rows[0]?.queue, rows[rows.length - 1]?.queue];
+      return first && last ? [{ key: groupKey(entry.group), ...first, last: last.pr }] : [];
     });
-  /** The entries that wait in the same round as row, which a move keeps it among, and its place there. */
-  const placeIn = (section: ShownSection, row: Row) => {
+  /**
+   * A place a move can put a row that waits, in the list's order: where it goes in Whooper's queue
+   * (QueueTo), none for the two places beside the row, where it stays; the drop line a drag shows
+   * there; and the entry and edge the line sits on, which a drag measures the pointer against.
+   */
+  type Spot = { to?: QueueTo; line: { key: string; side: "before" | "after" } };
+  /**
+   * Where row can go, and where it is (at, the spot just before it): before each entry of its round,
+   * then after the round's last. A row of a later round can also go into the running round's queue,
+   * which comes first: before each entry the running round holds, then after the last. A row of the
+   * running round has no spot in a later round: Whooper keeps it in the round that holds it.
+   */
+  const spotsOf = (section: ShownSection, row: Row): { spots: Spot[]; at: number } => {
     const all = waitingIn(section);
-    const round = all.filter((w) => w.when === row.queue?.when);
-    return { all, round, at: round.findIndex((w) => w.key === row.id) };
+    const when = row.queue?.when;
+    const round = all.filter((w) => w.when === when);
+    const ahead = when === "this-round" ? [] : all.filter((w) => w.when === "this-round");
+    const own = round.findIndex((w) => w.key === row.id);
+    if (own < 0) return { spots: [], at: -1 };
+    const spots: Spot[] = ahead.map((w) => ({ to: { before: w.pr }, line: { key: w.key, side: "before" } }));
+    if (ahead.length > 0) spots.push({ to: { after: ahead[ahead.length - 1].last }, line: { key: ahead[ahead.length - 1].key, side: "after" } });
+    const base = spots.length;
+    const last = round[round.length - 1];
+    round.forEach((w, i) => spots.push({ to: i === own || i === own + 1 ? undefined : { before: w.pr }, line: { key: w.key, side: "before" } }));
+    const next = all[all.indexOf(last) + 1];
+    spots.push({ to: own === round.length - 1 ? undefined : { before: next?.pr ?? null }, line: { key: last.key, side: "after" } });
+    return { spots, at: base + own };
   };
-  /** The PR a move of row to `slot` among its round's entries (0 for the first, the count for after
-   * the last) puts it before, or null for the bottom of the queue; undefined when it stays put. */
-  function targetOf(section: ShownSection, row: Row, slot: number): string | null | undefined {
-    const { all, round, at } = placeIn(section, row);
-    if (at < 0 || slot < 0 || slot > round.length || slot === at || slot === at + 1) return undefined;
-    if (slot < round.length) return round[slot].pr;
-    return all[all.indexOf(round[round.length - 1]) + 1]?.pr ?? null;
-  }
   // Why the last move in the queue failed, under the list's line, until the next move.
   const [moveLine, setMoveLine] = createSignal<Line | null>(null);
-  /** Moves row to `slot` among its round's entries (targetOf): at once in the list, with the focus
-   * kept where it was and the row selected, then in Whooper's queue; a failure puts it back and says why. */
-  async function moveTo(section: ShownSection, row: Row, slot: number) {
-    const before = targetOf(section, row, slot);
-    if (before === undefined || !row.queue) return;
+  // Why Whooper kept the row of a later round out of the running round, on that row, until the next move.
+  const [refused, setRefused] = createSignal<{ id: string; why: string } | null>(null);
+  /** Moves row to spot: at once in the list, with the focus kept where it was and the row selected,
+   * then in Whooper's queue. A failure puts it back; when Whooper held a later round's review out of
+   * the running round, the row says why, "Can't start this round: Whooper is paused", and otherwise a
+   * line under the list's does. */
+  async function moveTo(row: Row, spot: Spot | undefined) {
+    if (!spot?.to || !row.queue) return;
     setMoveLine(null);
+    setRefused(null);
     const focused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const moved = store.moveQueued(row.queue.pr, before);
+    const moved = store.moveQueued(row.queue.pr, spot.to);
     view.setSelected(row.id);
     // The row's element moved, which takes the focus off it in WebKit and Chrome.
     flush();
@@ -1306,16 +1324,19 @@ function RowList(props: {
     try {
       await moved;
     } catch (e) {
-      setMoveLine({ failed: `${quoted(row.title)} stays where it was: ${message(e)}` });
+      const held = /can't start this round: (.+)$/s.exec(message(e));
+      if (held) setRefused({ id: row.id, why: `Can't start this round: ${held[1].trim()}` });
+      else setMoveLine({ failed: `${quoted(row.title)} stays where it was: ${message(e)}` });
     }
   }
-  /** Alt+↑ and Alt+↓ on a row that waits in the queue move it up or down one place in its round. */
+  /** Alt+↑ and Alt+↓ on a row that waits in the queue move it up or down one place (spotsOf); up from
+   * the top of a later round goes to the end of the running round's queue. */
   function moveKey(event: KeyboardEvent, section: ShownSection | undefined, row: Row) {
     if (!section || !row.queue || !event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
     if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
     event.preventDefault();
-    const { at } = placeIn(section, row);
-    void moveTo(section, row, event.key === "ArrowUp" ? at - 1 : at + 2);
+    const { spots, at } = spotsOf(section, row);
+    void moveTo(row, spots[event.key === "ArrowUp" ? at - 1 : at + 2]);
   }
   // The row a drag moves, and where the drop line shows: before or after an entry, by its key.
   const [dragging, setDragging] = createSignal<string | null>(null);
@@ -1323,27 +1344,30 @@ function RowList(props: {
   const dropOn = (key: string) => (drop()?.key === key ? drop()!.side : undefined);
   /**
    * Drags row by its handle, with pointer events, which WebKit in Prompting Time delivers to a page in
-   * its sandbox where HTML drag and drop is unreliable: while the pointer moves, a line shows where
-   * the row would go among its round's entries, by which entry's middle the pointer passed; letting
-   * go moves it there, and Escape or a cancelled pointer leaves it.
+   * its sandbox where HTML drag and drop is unreliable: while the pointer moves, a line shows at the
+   * spot (spotsOf) nearest the pointer, each spot at the top or bottom edge of its entry; letting go
+   * moves the row there, and Escape or a cancelled pointer leaves it.
    */
   function startDrag(event: PointerEvent, section: ShownSection, row: Row) {
     if (event.button !== 0 || !row.queue) return;
     event.preventDefault();
-    const { round, at } = placeIn(section, row);
-    const elements = round
-      .map((w) => body?.querySelector<HTMLElement>(w.key.startsWith("stack:") ? `[data-group="${CSS.escape(w.key)}"]` : `[data-row="${CSS.escape(w.key)}"]`))
-      .filter((element): element is HTMLElement => !!element);
-    let slot: number | null = null;
+    const { spots } = spotsOf(section, row);
+    const elementOf = (key: string) =>
+      body?.querySelector<HTMLElement>(key.startsWith("stack:") ? `[data-group="${CSS.escape(key)}"]` : `[data-row="${CSS.escape(key)}"]`);
+    const placed = spots.flatMap((spot) => {
+      const element = elementOf(spot.line.key);
+      return element ? [{ spot, element }] : [];
+    });
+    let chosen: Spot | undefined;
     setDragging(row.id);
     const move = (e: PointerEvent) => {
-      slot = elements.filter((element) => {
+      let nearest = Infinity;
+      for (const { spot, element } of placed) {
         const box = element.getBoundingClientRect();
-        return box.top + box.height / 2 < e.clientY;
-      }).length;
-      if (slot === at || slot === at + 1) setDrop(null);
-      else if (slot < elements.length) setDrop({ key: round[slot].key, side: "before" });
-      else setDrop({ key: round[elements.length - 1].key, side: "after" });
+        const distance = Math.abs((spot.line.side === "before" ? box.top : box.bottom) - e.clientY);
+        if (distance < nearest) [nearest, chosen] = [distance, spot];
+      }
+      setDrop(chosen?.to ? chosen.line : null);
     };
     const end = (commit: boolean) => {
       document.removeEventListener("pointermove", move);
@@ -1352,7 +1376,7 @@ function RowList(props: {
       document.removeEventListener("keydown", escape, true);
       setDragging(null);
       setDrop(null);
-      if (commit && slot !== null) void moveTo(section, row, slot);
+      if (commit) void moveTo(row, chosen);
     };
     const up = () => end(true);
     const cancel = () => end(false);
@@ -1400,7 +1424,16 @@ function RowList(props: {
       />
       <button type="button" class="w-row-open" onFocus={() => view.setSelected(p.row.id)} onClick={() => openRow(p.row)}>
         <span class="w-row-title">{p.row.title}</span>
-        <span class="w-row-detail">{[p.place, detailOf(p.row)].filter(Boolean).join(" · ")}</span>
+        <Show
+          when={refused()?.id === p.row.id && refused()}
+          fallback={<span class="w-row-detail">{[p.place, detailOf(p.row)].filter(Boolean).join(" · ")}</span>}
+        >
+          {(said) => (
+            <span class="w-row-detail" data-refused="">
+              {said().why}
+            </span>
+          )}
+        </Show>
       </button>
       <Show when={p.section && p.row.queue}>
         <button

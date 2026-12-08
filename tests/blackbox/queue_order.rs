@@ -1,13 +1,15 @@
 //! Black-box tests of whooper queue move, the order the user sets for the reviews that wait to start:
 //! a running round starts the PR the user moved up in its next free slot, while the running review
 //! goes on; whooper status lists the queue in the new order at once; the order never lets a review
-//! past the daily limit or the [schedule] hours; and Start now takes its PR off the order.
+//! past the daily limit or the [schedule] hours; and Start now takes its PR off the order. A review
+//! that waits for the next round, moved among the running round's queue, joins that round and starts
+//! there, unless a pause, the hours, or the daily limit holds it back, which the move says.
 
 use std::fs;
 
 use crate::common::*;
 use crate::parallel::{counted, fake_prs, lines, started_reviews};
-use crate::run_now::{earlier_review, history};
+use crate::run_now::{earlier_review, history, outside_hours};
 use crate::sync_start::waiting_run;
 use serde_json::{Value, json};
 
@@ -58,7 +60,7 @@ fn a_running_round_starts_the_pr_moved_to_the_top_in_its_next_free_slot_and_the_
         serde_json::from_str(&w.ok(&["queue", "move", &name(15), "--top", "--json"])).unwrap();
     assert_eq!(
         moved,
-        json!({"pr": name(15), "queued": [name(15), name(13), name(14)]})
+        json!({"pr": name(15), "queued": [name(15), name(13), name(14)], "pulled": false})
     );
     // whooper status gives the new order at once, with how many wait ahead of each.
     let status = w.status();
@@ -142,6 +144,8 @@ fn the_order_never_lets_a_review_past_the_daily_limit_or_the_hours_and_start_now
     w.ok(&["queue", "move", &name(14), "--top"]);
     w.ok(&["queue", "move", &name(13), "--top"]);
     assert_eq!(order(&w), json!({"prs": [name(13), name(14), name(12)]}));
+    // No round runs, so a move only orders: it starts nothing.
+    assert!(!w.state.join("start-now").exists());
     // PR 13 stays held for tomorrow, and both others still wait for the next round within the hours;
     // only their order changed.
     assert_eq!(
@@ -165,4 +169,154 @@ fn the_order_never_lets_a_review_past_the_daily_limit_or_the_hours_and_start_now
         started_reviews(&fs::read_to_string(&log).unwrap()),
         [name(12)]
     );
+}
+
+/// A review run's lines of sh, as counted's for 0.2 seconds, except that PR 12's runs until <folder>/go
+/// exists, so the round runs on while a test moves the reviews that wait.
+fn held_review(folder: &std::path::Path) -> String {
+    format!(
+        "{}\ncase \"$WHOOPER_RUN_ID\" in *-12) while [ ! -e '{}/go' ]; do sleep 0.1; done ;; esac",
+        counted(folder, 0.2),
+        folder.display()
+    )
+}
+
+/// A round runs PR 12's review, which runs until <root>/agents/go exists, one review at a time, with
+/// PR 13, a GitHub request, waiting in its queue; then a sync queues re-reviews of prs on the recheck
+/// list, which wait for the next round. Returns whooper run and its log.
+fn round_with_later_reviews(w: &Whooper, prs: &[i64]) -> (Started, std::path::PathBuf) {
+    let agents = w.root().join("agents");
+    let all: Vec<i64> = [12, 13].iter().chain(prs).copied().collect();
+    let head = fake_prs(w, &all, 1, &held_review(&agents));
+    // GitHub requests only PRs 12 and 13.
+    let requested: String = [12, 13]
+        .iter()
+        .map(|pr| format!("https://github.com/sample-org/plain-repo/pull/{pr}\n"))
+        .collect();
+    fs::write(w.fakes.join("requested"), requested).unwrap();
+    let log = w.root().join("log");
+    let run = w.start(&["run"], &log);
+    wait_for("PR 12's review to run", || {
+        lines(&agents.join("order")).len() == 1
+    });
+    fs::create_dir_all(w.state.join("rechecks")).unwrap();
+    for &pr in prs {
+        let mut item = work_item("sample-org/plain-repo", pr, &head);
+        item["source"] = json!("reviewed_by_user");
+        fs::write(
+            w.state
+                .join(format!("rechecks/sample-org-plain-repo-{pr}.json")),
+            item.to_string(),
+        )
+        .unwrap();
+    }
+    (run, log)
+}
+
+#[test]
+fn a_next_round_review_moved_to_the_top_of_the_running_rounds_queue_joins_the_round_and_starts_next()
+ {
+    let w = Whooper::new();
+    let (_run, log) = round_with_later_reviews(&w, &[14]);
+    assert_eq!(
+        queue(&w.status()),
+        vec![
+            entry(13, "this-round", "waits", 0),
+            entry(14, "next-round", "scheduled", 0),
+        ]
+    );
+    let moved: Value =
+        serde_json::from_str(&w.ok(&["queue", "move", &name(14), "--top", "--json"])).unwrap();
+    assert_eq!(
+        moved,
+        json!({"pr": name(14), "queued": [name(14), name(13)], "pulled": true})
+    );
+    // The move waited for the round to take PR 14 into its queue, ahead of PR 13.
+    assert_eq!(
+        queue(&w.status()),
+        vec![
+            entry(14, "this-round", "waits", 0),
+            entry(13, "this-round", "waits", 1),
+        ]
+    );
+    // A review of the running round moved past its last stays in the round.
+    assert_eq!(
+        w.ok(&["queue", "move", &name(14), "--after", &name(13)]),
+        format!("moved {} after {}\n", name(14), name(13))
+    );
+    assert_eq!(
+        queue(&w.status()),
+        vec![
+            entry(13, "this-round", "waits", 0),
+            entry(14, "this-round", "waits", 1),
+        ]
+    );
+    fs::write(w.root().join("agents/go"), "").unwrap();
+    wait_for("the round to end", || !history(&w).is_empty());
+    let text = fs::read_to_string(&log).unwrap();
+    assert_eq!(
+        started_reviews(&text),
+        [name(12), name(13), name(14)],
+        "{text}"
+    );
+    assert_eq!(history(&w).len(), 1, "{text}");
+}
+
+#[test]
+fn a_later_review_that_a_pause_the_hours_or_the_daily_limit_holds_back_stays_out_of_the_running_round()
+ {
+    let w = Whooper::new();
+    // PR 15 had three reviews of other heads today, so it waits for tomorrow.
+    let folder = w.state.join("prs/sample-org-plain-repo-15");
+    fs::create_dir_all(&folder).unwrap();
+    for n in 1..=3 {
+        fs::write(
+            folder.join(format!("{}.first_review.json", n.to_string().repeat(40))),
+            json!({"status": "done", "failures": 0, "started_at": jiff::Timestamp::now().to_string()})
+                .to_string(),
+        )
+        .unwrap();
+    }
+    let (_run, log) = round_with_later_reviews(&w, &[14, 15]);
+    let before = vec![
+        entry(13, "this-round", "waits", 0),
+        entry(14, "next-round", "scheduled", 0),
+        entry(15, "tomorrow", "held", 0),
+    ];
+    assert_eq!(queue(&w.status()), before);
+    let refused = |pr: i64| {
+        let out = w.run(&["queue", "move", &name(pr), "--before", &name(13)]);
+        assert!(!out.status.success());
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    let why = |pr: i64, why: &str| {
+        format!(
+            "whooper queue move: {} can't start this round: {why}\n",
+            name(pr)
+        )
+    };
+    assert_eq!(
+        refused(15),
+        why(15, "3 reviews of other heads already today")
+    );
+    w.ok(&["pause"]);
+    assert_eq!(refused(14), why(14, "Whooper is paused"));
+    w.ok(&["resume"]);
+    outside_hours(&w);
+    let message = refused(14);
+    assert!(
+        message.starts_with(&format!(
+            "whooper queue move: {} can't start this round: outside review days (",
+            name(14)
+        )),
+        "{message}"
+    );
+    // Each refused move left the queue, the order, and the round as they were.
+    assert_eq!(queue(&w.status()), before);
+    assert_eq!(order(&w), Value::Null);
+    assert!(!w.state.join("start-now").exists());
+    fs::write(w.root().join("agents/go"), "").unwrap();
+    wait_for("the round to end", || !history(&w).is_empty());
+    let text = fs::read_to_string(&log).unwrap();
+    assert_eq!(started_reviews(&text), [name(12), name(13)], "{text}");
 }
