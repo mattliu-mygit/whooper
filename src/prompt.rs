@@ -275,68 +275,78 @@ pub fn quoted(text: &str) -> String {
 }
 
 /// The follow-up section of a review's prompt, prompts/review-follow-up.md filled in from the
-/// follow-up.json saved in run (crate::follow_up): the review the user posted, its message as item m
-/// with the comments in the PR's conversation since, when it has one, each of its comments with an ID
-/// and its thread's replies, and how follow-up.patch holds what changed since.
+/// follow-up.json saved in run (crate::follow_up): the rounds of the user's reviews, each item still to
+/// check, newest round first, with its text, its thread's replies or for a message the comments in the
+/// PR's conversation since, its thread's state on GitHub, and what the last check said of it; the
+/// settled items, a line each; and how follow-up.patch holds what changed since.
 pub fn review_follow_up(whooper: &Whooper, run: &Path) -> Result<String> {
     let Some(saved) = crate::follow_up::read(run) else {
         return Ok(String::new());
     };
-    let short = |key: &str| {
-        let sha = saved.get(key).and_then(Value::as_str).unwrap_or_default();
-        sha[..sha.len().min(12)].to_string()
-    };
+    let short = |sha: &str| sha[..sha.len().min(12)].to_string();
+    let sha = |key: &str| short(saved.get(key).and_then(Value::as_str).unwrap_or_default());
     // since_head, where follow-up.patch starts, is the posted head, or a later one the PR's newest
     // review read, as a follow-up the user did not post.
-    let (reviewed, since_head, head) = (
-        short("reviewed_head"),
-        short("since_head"),
-        short("head_sha"),
-    );
-    let comments: Vec<Value> = saved
-        .get("comments")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let mut listed: Vec<String> = comments
-        .iter()
-        .map(|c| {
-            let link = c["url"]
+    let (reviewed, since_head, head) = (sha("reviewed_head"), sha("since_head"), sha("head_sha"));
+    let mut items = crate::follow_up::items(&saved);
+    // The newest round first, and in a round its message, then its comments in order.
+    items.sort_by_key(|i| std::cmp::Reverse(i["round"].as_u64().unwrap_or(0)));
+    let (settled, to_check): (Vec<&Value>, Vec<&Value>) =
+        items.iter().partition(|i| i["settled"] == true);
+    // The github.json of the run a message was posted from, which says the PR's body then; a follow-up
+    // from before rounds checks only the message of the run it follows up on.
+    let posted_github = |item: &Value| {
+        let older = || {
+            saved
+                .get("run_id")?
                 .as_str()
-                .map(|u| format!(" ([on GitHub]({u}))"))
-                .unwrap_or_default();
-            let mut text = format!(
-                "#### {}: `{}` line {} at `{reviewed}`{link}\n\n{}",
-                c["id"].as_str().unwrap_or_default(),
-                c["path"].as_str().unwrap_or_default(),
-                c["line"],
-                quoted(c["body"].as_str().unwrap_or_default())
-            );
-            let replies = c["replies"].as_array().cloned().unwrap_or_default();
-            if replies.is_empty() {
-                text.push_str("\n\nNo replies in its thread.");
-            } else {
-                text.push_str("\n\nReplies in its thread, oldest first:\n");
-                text.push_str(&listed_replies(&replies));
-            }
-            text
+                .filter(|_| item["round"].is_null())
+        };
+        let from = item["posted_run"].as_str().or_else(older)?;
+        Some(run.parent()?.join(from).join("github.json"))
+    };
+    let mut listed: Vec<String> = to_check
+        .iter()
+        .map(|item| match item["kind"].as_str() {
+            Some("message") => message_item(item, posted_github(item).as_deref()),
+            _ => comment_item(item, &reviewed),
         })
         .collect();
-    // The review's message comes first, as item m, when it said anything.
-    let review_message = saved.get("review_message").filter(|m| m.is_object());
-    if let Some(m) = review_message {
-        let posted_github = saved
-            .get("run_id")
-            .and_then(Value::as_str)
-            .and_then(|id| Some(run.parent()?.join(id).join("github.json")));
-        listed.insert(0, message_item(m, posted_github.as_deref()));
+    if to_check.is_empty() {
+        listed.push("Every item is settled: check that the settled ones below still hold.".into());
     }
-    if comments.is_empty() {
-        listed.push("The review posted no comment on a line, only its message.".into());
+    if !items.iter().any(|i| i["kind"] == "comment") {
+        listed.push("The reviews posted no comment on a line, only messages.".into());
     }
     if saved.get("threads_read") != Some(&Value::Bool(true)) {
-        listed.push("Whooper couldn't find the posted review in `github.json`, so the comments above come from what Whooper posted, with no replies: look for their threads in `github.json`.".into());
+        listed.push("Whooper couldn't find the posted review in `github.json`, so the items above come from what Whooper posted, with no replies: look for their threads in `github.json`.".into());
     }
+    let settled_text = if settled.is_empty() {
+        String::new()
+    } else {
+        let lines: Vec<String> = settled
+            .iter()
+            .map(|item| {
+                let earlier = &item["earlier"];
+                let at = match item["path"].as_str() {
+                    Some(path) => format!(", `{path}` line {}", item["line"]),
+                    None => String::new(),
+                };
+                format!(
+                    "- {}{at}: {} at the follow-up {} (head `{}`): {}",
+                    item["id"].as_str().unwrap_or_default(),
+                    earlier["status"].as_str().unwrap_or_default(),
+                    earlier["run_id"].as_str().unwrap_or_default(),
+                    short(earlier["head"].as_str().unwrap_or_default()),
+                    earlier["summary"].as_str().unwrap_or_default(),
+                )
+            })
+            .collect();
+        format!(
+            "### Settled\n\nAn earlier follow-up found these fixed or answered, or a message that asks nothing, and nothing changed since: no one replied in their threads, GitHub did not reopen them, and the PR did not change their files. Do not check them again or add entries for them, unless what you read shows one no longer holds: then add an entry for it as for the items above.\n\n{}",
+            lines.join("\n")
+        )
+    };
     let patch = run.join(crate::follow_up::PATCH).display().to_string();
     let since = match saved.get("since").and_then(Value::as_str) {
         Some("same_base") if since_head == head => format!(
@@ -356,12 +366,12 @@ pub fn review_follow_up(whooper: &Whooper, run: &Path) -> Result<String> {
         ),
     };
     let mut values = names(whooper)?;
+    let user = values["user_name"].clone();
     let again = if since_head == reviewed {
         String::new()
     } else {
         format!(
-            " Whooper reviewed the PR again at `{since_head}`, and {} did not post that review, so what changed since `{since_head}` is what is new; check each comment against the code at the head all the same.",
-            values["user_name"]
+            " Whooper reviewed the PR again at `{since_head}`, and {user} did not post that review, so what changed since `{since_head}` is what is new; check each item against the code at the head all the same."
         )
     };
     // Why sync queued it: new commits that change the code, new replies in the comments' threads or
@@ -374,25 +384,129 @@ pub fn review_follow_up(whooper: &Whooper, run: &Path) -> Result<String> {
     let why = match (replies, since_head == head) {
         (0, _) => "The author has since pushed commits that change the PR's code.".to_string(),
         (_, true) => format!(
-            "Since the last review, the review has {new_replies}, in its comments' threads or the PR's conversation, with no code change."
+            "Since the last review, {user}'s reviews have {new_replies}, in their comments' threads or the PR's conversation, with no code change."
         ),
         (_, false) => format!(
-            "The author has since pushed commits that change the PR's code, and the review has {new_replies}, in its comments' threads or the PR's conversation."
+            "The author has since pushed commits that change the PR's code, and {user}'s reviews have {new_replies}, in their comments' threads or the PR's conversation."
         ),
     };
-    values.insert("reviewed_head", reviewed);
+    values.insert("rounds", rounds_text(&saved, &items, &user, &reviewed));
     values.insert("since_head", since_head);
     values.insert("again", again);
     values.insert("why", why);
-    let count = fsx::plural(comments.len(), "comment", "comments");
-    let count = match review_message {
-        Some(_) => format!("a review message and {count}"),
-        None => count,
-    };
-    values.insert("count", count);
     values.insert("comments", listed.join("\n\n"));
+    values.insert("settled", settled_text);
     values.insert("since", since);
     fill(&template("review-follow-up")?, &values)
+}
+
+/// What the user posted in each round, such as "a review message and 2 comments", from items.
+fn posted_count(items: &[&Value]) -> String {
+    let comments = items.iter().filter(|i| i["kind"] == "comment").count();
+    let count = fsx::plural(comments, "comment", "comments");
+    if items.iter().any(|i| i["kind"] == "message") {
+        format!("a review message and {count}")
+    } else {
+        count
+    }
+}
+
+/// The follow-up section's opening sentence: the head the user reviewed and what they posted, or for
+/// several rounds, each round's head, date, and what it posted.
+fn rounds_text(saved: &crate::fsx::Object, items: &[Value], user: &str, reviewed: &str) -> String {
+    let rounds = saved
+        .get("rounds")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if rounds.len() <= 1 {
+        let all: Vec<&Value> = items.iter().collect();
+        return format!(
+            "{user} reviewed this PR at head `{reviewed}` and posted {} on GitHub.",
+            posted_count(&all)
+        );
+    }
+    let each: Vec<String> = rounds
+        .iter()
+        .map(|r| {
+            let n = r["round"].as_u64().unwrap_or_default();
+            let of: Vec<&Value> = items.iter().filter(|i| i["round"] == n).collect();
+            let commit = r["commit"].as_str().unwrap_or_default();
+            let day = r["submitted_at"].as_str().unwrap_or_default();
+            format!(
+                "round {n} at `{}` on {} ({})",
+                &commit[..commit.len().min(12)],
+                &day[..day.len().min(10)],
+                posted_count(&of)
+            )
+        })
+        .collect();
+    format!(
+        "{user} reviewed this PR in {} rounds and posted each on GitHub: {}. An item's ID names its round: r1-c2 is round 1's second comment, r2-m round 2's message. A comment from an earlier round counts as much as one from the newest: one the author never answered is still open.",
+        rounds.len(),
+        each.join(", ")
+    )
+}
+
+/// One of the user's comments, in the follow-up section: its ID, file and line at the head its review
+/// read, link, text, its thread's replies, its thread's state on GitHub, and what the last check said
+/// of it and why it is checked again. reviewed is the posted head, for a comment from before rounds.
+fn comment_item(c: &Value, reviewed: &str) -> String {
+    let link = c["url"]
+        .as_str()
+        .map(|u| format!(" ([on GitHub]({u}))"))
+        .unwrap_or_default();
+    let commit = c["commit"].as_str().unwrap_or(reviewed);
+    let mut text = format!(
+        "#### {}: `{}` line {} at `{}`{link}\n\n{}",
+        c["id"].as_str().unwrap_or_default(),
+        c["path"].as_str().unwrap_or_default(),
+        c["line"],
+        &commit[..commit.len().min(12)],
+        quoted(c["body"].as_str().unwrap_or_default())
+    );
+    let replies = c["replies"].as_array().cloned().unwrap_or_default();
+    if replies.is_empty() {
+        text.push_str("\n\nNo replies in its thread.");
+    } else {
+        text.push_str("\n\nReplies in its thread, oldest first:\n");
+        text.push_str(&listed_replies(&replies));
+    }
+    match (c["resolved"] == true, c["outdated"] == true) {
+        (true, outdated) => text.push_str(&format!(
+            "\n\nGitHub shows its thread resolved{}. Resolving takes a click: check the code all the same, and a thread resolved without a fix is still open.",
+            if outdated { " and outdated" } else { "" }
+        )),
+        (false, true) => text.push_str(
+            "\n\nGitHub shows its thread outdated: the code at its line changed since the comment.",
+        ),
+        _ => {}
+    }
+    text.push_str(&earlier_text(c));
+    text
+}
+
+/// What the last check said of item, and why it is checked again, for the follow-up section; empty for
+/// an item no follow-up checked before.
+fn earlier_text(item: &Value) -> String {
+    let earlier = &item["earlier"];
+    let Some(status) = earlier["status"].as_str() else {
+        return String::new();
+    };
+    let head = earlier["head"].as_str().unwrap_or_default();
+    let mut text = format!(
+        "\n\nThe last check, the follow-up {} at head `{}`, said `{status}`: {}",
+        earlier["run_id"].as_str().unwrap_or_default(),
+        &head[..head.len().min(12)],
+        earlier["evidence"].as_str().unwrap_or_default()
+    );
+    if let Some(problem) = earlier["problem"].as_str() {
+        text.push_str(&format!(" Still wrong then: {problem}"));
+    }
+    if let Some(why) = item["why"].as_str() {
+        text.push_str(&format!(" Checked again: {why}."));
+    }
+    text
 }
 
 /// replies, of a thread or of the PR's conversation, as the follow-up section lists them: each on a
@@ -411,17 +525,21 @@ fn listed_replies(replies: &[Value]) -> String {
         .collect()
 }
 
-/// Item m of the follow-up section: the posted review's message, follow-up.json's review_message, with
-/// the comments in the PR's conversation since it was posted, and whether the PR's body changed since
-/// the posted review read it, from posted_github, that review's github.json.
+/// A review message, in the follow-up section: its ID and round, link, text, the comments in the PR's
+/// conversation since it was posted, whether the PR's body changed since the posted review read it,
+/// from posted_github, that review's github.json, and what the last check said of it.
 fn message_item(m: &Value, posted_github: Option<&Path>) -> String {
     let link = m["url"]
         .as_str()
         .map(|u| format!(" ([on GitHub]({u}))"))
         .unwrap_or_default();
+    let whose = match m["round"].as_u64() {
+        Some(n) => format!("round {n}'s review message"),
+        None => "the review's message".into(),
+    };
     let mut text = format!(
-        "#### {}: the review's message{link}\n\n{}",
-        crate::follow_up::REVIEW_MESSAGE,
+        "#### {}: {whose}{link}\n\n{}",
+        m["id"].as_str().unwrap_or(crate::follow_up::REVIEW_MESSAGE),
         quoted(m["body"].as_str().unwrap_or_default())
     );
     let replies = m["replies"].as_array().cloned().unwrap_or_default();
@@ -439,6 +557,7 @@ fn message_item(m: &Value, posted_github: Option<&Path>) -> String {
             then.display()
         ));
     }
+    text.push_str(&earlier_text(m));
     text
 }
 
@@ -1824,7 +1943,59 @@ notes = "notes.md"
             text.contains(&format!("compare the body in `{}`", then.display())),
             "{text}"
         );
-        assert!(text.contains("`no_ask`, only for `m`"), "{text}");
+        assert!(
+            text.contains("`no_ask`, only for a review message"),
+            "{text}"
+        );
+    }
+
+    /// A follow-up of several rounds lists every item still to check, newest round first, with its
+    /// thread's state on GitHub and what the last check said, and each settled item in a line.
+    #[test]
+    fn a_follow_up_of_two_rounds_lists_round_1s_open_comment_and_its_settled_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let w = whooper(dir.path());
+        let run = dir.path().join("runs").join("20310729T020000Z-12");
+        fs::create_dir_all(&run).unwrap();
+        let earlier = |status: &str| {
+            json!({"status": status, "summary": "Explain 3", "evidence": "`a.txt:3` still says 3.",
+                                            "run_id": "20310728T060000Z-12", "head": "h1h1h1h1h1h1h1"})
+        };
+        let saved = json!({"run_id": "20310728T060000Z-12", "reviewed_head": "h1", "since_head": "h1",
+            "head_sha": "h2", "message": "", "threads_read": true, "since": "same_base", "patch": "follow-up.patch",
+            "new_replies": null,
+            "rounds": [
+                {"round": 1, "review_id": 7, "url": null, "submitted_at": "2031-07-27T01:00:00Z", "commit": "h7"},
+                {"round": 2, "review_id": 12, "url": null, "submitted_at": "2031-07-29T01:00:00Z", "commit": "h1"}],
+            "items": [
+                {"id": "r1-c1", "round": 1, "kind": "comment", "github_id": 70, "url": "u70", "path": "a.txt", "line": 3,
+                 "commit": "h7", "body": "Why 3?", "replies": [], "resolved": true, "outdated": false,
+                 "earlier": earlier("open"), "settled": false},
+                {"id": "r1-c2", "round": 1, "kind": "comment", "github_id": 71, "url": "u71", "path": "b.txt", "line": 4,
+                 "commit": "h7", "body": "Typo.", "replies": [], "resolved": null, "outdated": null,
+                 "earlier": earlier("fixed"), "settled": true},
+                {"id": "r2-c1", "round": 2, "kind": "comment", "github_id": 120, "url": "u120", "path": "c.txt", "line": 5,
+                 "commit": "h1", "body": "And here?", "replies": [], "resolved": false, "outdated": true, "settled": false}]});
+        fs::write(run.join(crate::follow_up::FILE), saved.to_string()).unwrap();
+        let text = review_follow_up(&w, &run).unwrap();
+        for line in [
+            "Sam reviewed this PR in 2 rounds and posted each on GitHub: round 1 at `h7` on 2031-07-27 (2 comments), round 2 at `h1` on 2031-07-29 (1 comment).",
+            "#### r1-c1: `a.txt` line 3 at `h7` ([on GitHub](u70))\n\n> Why 3?",
+            "GitHub shows its thread resolved. Resolving takes a click: check the code all the same, and a thread resolved without a fix is still open.",
+            "The last check, the follow-up 20310728T060000Z-12 at head `h1h1h1h1h1h1`, said `open`: `a.txt:3` still says 3.",
+            "GitHub shows its thread outdated: the code at its line changed since the comment.",
+            "### Settled",
+            "- r1-c2, `b.txt` line 4: fixed at the follow-up 20310728T060000Z-12 (head `h1h1h1h1h1h1`): Explain 3",
+        ] {
+            assert!(text.contains(line), "{line}\n---\n{text}");
+        }
+        // The newest round first, and the settled comment only in its line.
+        assert!(
+            text.find("#### r2-c1").unwrap() < text.find("#### r1-c1").unwrap(),
+            "{text}"
+        );
+        assert!(!text.contains("#### r1-c2"), "{text}");
+        assert!(!text.contains("{{"), "{text}");
     }
 
     /// The candidates the review left out reach the user as left-out draft comments, so the prompt

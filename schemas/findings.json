@@ -64,13 +64,13 @@
     },
     "thread_replies": {
       "type": "array",
-      "description": "Only in a follow-up: a reply in the thread of each posted comment whose fix or answer does not hold (fixed_incorrectly or answer_wrong), at most one per comment, and to the review message m when its fix or answer does not hold or it is still open. The user chooses whether to post each; Whooper posts a comment's reply in its thread, and the reply to m as a comment in the PR's conversation that quotes the message. Whooper checks each on its own and skips one that does not fit, so a bad one never fails the run.",
+      "description": "Only in a follow-up: a reply in the thread of each posted comment whose fix or answer does not hold (fixed_incorrectly or answer_wrong), at most one per comment, and to a review message (such as r2-m) when its fix or answer does not hold or it is still open, from any round. The user chooses whether to post each; Whooper posts a comment's reply in its thread, and the reply to a message as a comment in the PR's conversation that quotes it. Whooper checks each on its own and skips one that does not fit, so a bad one never fails the run.",
       "items": {
         "type": "object",
         "required": ["comment", "body"],
         "additionalProperties": false,
         "properties": {
-          "comment": { "type": "string", "pattern": "^(c[1-9][0-9]*|m)$", "description": "The posted comment's ID in the prompt, such as c1, or m for the review message." },
+          "comment": { "type": "string", "pattern": "^(r[1-9][0-9]*-)?(c[1-9][0-9]*|m)$", "description": "The item's ID in the prompt: a posted comment such as r1-c2, or a review message such as r2-m." },
           "body": { "type": "string", "minLength": 1, "maxLength": 3000, "description": "The reply as the user would post it, opened with its Conventional Comments label, such as **issue:**." }
         }
       }

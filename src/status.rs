@@ -332,18 +332,14 @@ fn summarize(run: &Path, schema: &Value) -> Value {
     })
 }
 
-/// For a follow-up review, how many of the comments and review message it checks the overview Whooper
-/// keeps says were fixed or answered and hold, how many there are to address, how many were fixed or
-/// answered in a way that doesn't hold, and whether the review message is still open, as {addressed,
-/// total, wrong, message_open}, or {} before it says; else null.
+/// For a follow-up review, what follow_up::addressed counts of the comments and review messages of
+/// every round it checks, as {addressed, total, wrong, message_open, earlier_open, resolved_unfixed}
+/// (Addressed::to_json), or {} before its overview says; else null.
 fn follow_up_counts(run: &Path) -> Value {
     if crate::follow_up::read(run).is_none() {
         return Value::Null;
     }
-    crate::follow_up::addressed(run).map_or(
-        json!({}),
-        |a| json!({"addressed": a.done, "total": a.total, "wrong": a.wrong, "message_open": a.message_open}),
-    )
+    crate::follow_up::addressed(run).map_or(json!({}), |a| a.to_json())
 }
 
 /// Why the review's verdict is what it is, as the review page's verdict banner says it: the reason in
@@ -2041,19 +2037,8 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
         detail.push(format!("@{author}"));
     }
     // A follow-up of the user's posted comments says so, with how many the author addressed.
-    if let Some(counts) = review.get("follow_up").and_then(Value::as_object) {
-        let count = |key: &str| counts.get(key).and_then(Value::as_u64).map(|n| n as usize);
-        let words = count("addressed").zip(count("total")).map(|(done, total)| {
-            let wrong = count("wrong").unwrap_or(0);
-            let message_open = counts.get("message_open") == Some(&json!(true));
-            crate::follow_up::Addressed {
-                done,
-                total,
-                wrong,
-                message_open,
-            }
-            .words()
-        });
+    if let Some(counts) = review.get("follow_up").filter(|c| c.is_object()) {
+        let words = crate::follow_up::Addressed::from_json(counts).map(|a| a.words());
         detail.push(match words {
             Some(words) => format!("follow-up · {words}"),
             None => "follow-up".into(),

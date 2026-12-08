@@ -2724,3 +2724,19 @@ button.walk-stack-box:focus-visible {
   font-size: var(--s-size-sm);
   color: var(--s-text-secondary);
 }
+
+/* Your comments' settled items, folded under one line: an earlier follow-up found them fixed or
+   answered, and nothing changed since. */
+.walk-settled {
+  margin-block-start: var(--s-space-8);
+}
+
+.walk-settled summary {
+  cursor: pointer;
+  color: var(--s-text-secondary);
+  font-size: var(--s-size-sm);
+}
+
+.walk-settled .walk-your-comments {
+  margin-block-start: var(--s-space-8);
+}

@@ -7,32 +7,41 @@
 //! code, a later posted approval, a review the user skipped, a newest review they removed without
 //! posting it (sync does not read its PR), and a merged or closed PR get none.
 //!
-//! Before the run starts, whooper-review saves what the follow-up checks: follow-up.json, the comments
-//! the user posted with each thread's replies, from the review's github.json, and follow-up.patch, what
-//! the author changed since the PR's newest review, the posted one or a follow-up of it
-//! (incremental_diff). prompts/review-follow-up.md shows them to the agent, which says in the
-//! overview's follow_up whether each comment was fixed, answered in its thread, or is still open,
-//! whether a fix or an answer holds, and
-//! re-reviews the PR at the head. The walkthrough's Your comments and the list's row ("follow-up · 2 of
-//! 4 addressed · 1 doesn't hold") read the two together.
+//! Before the run starts, whooper-review saves what the follow-up checks: follow-up.json, and
+//! follow-up.patch, what the author changed since the PR's newest review, the posted one or a follow-up
+//! of it (incremental_diff). follow-up.json holds every round of the user's reviews of the PR, not
+//! only the newest: each review of theirs that is no approval and starts a thread or has a message,
+//! from the run's github.json, posted with Whooper or not. Each round's message is item r<n>-m and
+//! each thread it started r<n>-c1, r<n>-c2, ..., with the thread's replies, whether GitHub shows the
+//! thread resolved or outdated, and what the newest earlier follow-up said of it (judgments, by GitHub
+//! ID). An item an earlier follow-up found fixed or answered, or a message asking nothing, is settled
+//! while no one replied in its thread since, GitHub did not reopen it, and the PR did not change its
+//! file since that follow-up's head (settle): the prompt lists it in a line without asking for a new
+//! judgment. Every other item is checked again: one still open or whose fix or answer did not hold,
+//! one never checked, as a comment of an earlier round the user posted outside Whooper, and one that
+//! something unsettled. prompts/review-follow-up.md shows them to the agent, which says in the
+//! overview's follow_up whether each was fixed, answered in its thread, or is still open, whether a fix
+//! or an answer holds, and re-reviews the PR at the head. The walkthrough's Your comments and the
+//! list's row ("follow-up · 5 of 8 addressed · 2 from round 1 still open") read them together and
+//! count every round, settled items by the status that settled them.
 //!
-//! New replies queue a follow-up too, with no code change: each sync reads the review threads and
-//! the conversation comments of the open PRs whose newest posted review is a comment (REPLY_FIELDS),
-//! and a reply in a thread of that review, or for a review with a message, a comment in the PR's
-//! conversation after it, that the newest review of the PR has not seen, by someone other than the
-//! user and no bot, queues a follow-up at the PR's head (queue_replies). Its record is named by the
-//! newest such reply too (crate::work::record_path), so a later reply queues another; a code change
-//! and replies at once queue one follow-up (queue). The agent judges whether each answer and fix
-//! holds, and for one that does not, drafts a reply in its thread (findings.json's thread_replies),
-//! which whooper submit posts as a reply there.
+//! New replies queue a follow-up too, with no code change: each sync reads the review threads, the
+//! conversation comments, and the reviews of the open PRs whose newest posted review is a comment
+//! (REPLY_FIELDS), and a reply in any thread the user started, or a comment in the PR's conversation
+//! after the user's first review with a message, that the newest review of the PR has not seen, by
+//! someone other than the user and no bot, queues a follow-up at the PR's head (queue_replies). Its
+//! record is named by the newest such reply too (crate::work::record_path), so a later reply queues
+//! another; a code change and replies at once queue one follow-up (queue). The agent judges whether
+//! each answer and fix holds, and for one that does not, drafts a reply in its thread (findings.json's
+//! thread_replies), which whooper submit posts as a reply there, whatever its round.
 //!
-//! The review's message is checked too, as item m (REVIEW_MESSAGE), when it is not empty: its replies
-//! are the comments in the PR's conversation after the review, by someone other than the user and no
-//! bot, and the agent may say it asks nothing (no_ask), which leaves it out of the counts. A review
-//! message has no thread, so a reply drafted for it posts as a comment in the PR's conversation that
-//! quotes the message.
+//! A message's replies are the comments in the PR's conversation after its review, by someone other
+//! than the user and no bot, and the agent may say it asks nothing (no_ask), which leaves it out of the
+//! counts. A review message has no thread, so a reply drafted for it posts as a comment in the PR's
+//! conversation that quotes the message. A follow-up from before rounds named the newest review's
+//! comments c1, c2, ... and its message m; items reads it in the same form, and it still shows.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -121,15 +130,16 @@ pub struct NewReplies {
     pub newest: i64,
 }
 
-/// The ID the prompt and the overview give the posted review's message (follow-up.json's
-/// review_message), apart from its comments c1, c2, ...
+/// The ID the prompt and the overview give a review's message: m alone in a follow-up from before
+/// rounds, the end of r1-m, r2-m, ... since.
 pub const REVIEW_MESSAGE: &str = "m";
 
 /// What a sync reads of a PR whose newest posted review is a comment: its newest 100 review threads,
-/// each with its first 100 comments, the thread's own first, and its newest 100 conversation comments.
-/// GitHub counts about 1 point a PR for it. A thread or comment past them goes unread, which only a PR
-/// with more than 100 threads, replies, or conversation comments meets.
-pub const REPLY_FIELDS: &str = "reviewThreads(last: 100) { nodes { comments(first: 100) { nodes { databaseId createdAt author { __typename login } pullRequestReview { databaseId } } } } } comments(last: 100) { nodes { databaseId createdAt author { __typename login } } }";
+/// each with its first 100 comments, the thread's own first, its newest 100 conversation comments, and
+/// its newest 100 reviews, to find the user's with a message. GitHub counts about 1 point a PR for it.
+/// A thread, comment, or review past them goes unread, which only a PR with more than 100 of them
+/// meets.
+pub const REPLY_FIELDS: &str = "reviewThreads(last: 100) { nodes { comments(first: 100) { nodes { databaseId createdAt author { __typename login } pullRequestReview { databaseId state } } } } } comments(last: 100) { nodes { databaseId createdAt author { __typename login } } } reviews(last: 100) { nodes { databaseId state submittedAt author { login } body } }";
 
 /// Whether author, a GitHub actor as {__typename, login} or a login alone, is a bot: GitHub's Bot
 /// accounts and the logins in bots, [github] review_bots, with or without GitHub's [bot] suffix.
@@ -177,12 +187,13 @@ fn review_id(run: &Path) -> Option<i64> {
     read_object(&run.join("submit.json"))?["response"]["id"].as_i64()
 }
 
-/// The replies, in pr, a pullRequest of REPLY_FIELDS, that queue a follow-up of newest's PR: those in
-/// a thread the user's newest posted review started, a comment, by anyone but the thread's first
-/// commenter, the user, and but a bot (is_bot), and when that review has a message, the PR's
-/// conversation comments written after it was posted by anyone but login, the user, and a bot; each
-/// one that newest, the PR's newest review, has not seen: not in its github.json, and written after it
-/// started. None when there is none, or no such posted review.
+/// The replies, in pr, a pullRequest of REPLY_FIELDS, that queue a follow-up of newest's PR, in any
+/// round of the user's reviews: those in a thread the user started, by login or in a review they
+/// posted with whooper submit, in a review that is no approval, by anyone but the thread's first
+/// commenter and a bot (is_bot); and the PR's conversation comments written after the user's first
+/// review with a message that is no approval, by anyone but login and a bot. Each counts when newest,
+/// the PR's newest review, has not seen it: not in its github.json, and written after it started. None
+/// when there is none, or no posted comment of the user's is the PR's newest posted review.
 pub fn new_replies(
     state: &Path,
     newest: &Path,
@@ -191,8 +202,10 @@ pub fn new_replies(
     login: &str,
 ) -> Option<NewReplies> {
     let posted = posted_comment(state, newest)?;
-    let submit = read_object(&posted.run.join("submit.json"))?;
-    let review = submit["response"]["id"].as_i64()?;
+    let ours = posted_runs(state, &posted.repo, posted.pr);
+    let mine = |author: &Value, review: &Value| {
+        author["login"] == login || review.as_i64().is_some_and(|id| ours.contains_key(&id))
+    };
     let github = fsx::read_json(&newest.join("github.json"));
     let seen: HashSet<i64> = github
         .as_ref()
@@ -225,7 +238,8 @@ pub fn new_replies(
         let Some((first, replies)) = comments.split_first() else {
             continue;
         };
-        if first["pullRequestReview"]["databaseId"].as_i64() != Some(review) {
+        let review = &first["pullRequestReview"];
+        if !mine(&first["author"], &review["databaseId"]) || review["state"] == "APPROVED" {
             continue;
         }
         let user = &first["author"]["login"];
@@ -246,12 +260,28 @@ pub fn new_replies(
             found.newest = found.newest.max(id);
         }
     }
-    // A comment in the conversation answers the review's message, which has no thread, so it counts
-    // only for a review with one, and only once the review was posted.
-    let posted_at = submit["response"]["submitted_at"]
-        .as_str()
-        .and_then(fsx::parse_time);
-    if message_of(&submit).is_some() {
+    // A comment in the conversation answers a review's message, which has no thread, so it counts only
+    // once the user posted a review with one, after the first such review: of the PR's reviews and
+    // those whooper submit posted, whose submit.json may hold the time GitHub's newest 100 reviews no
+    // longer do. With no time known, every comment counts.
+    let on_github = pr["reviews"]["nodes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|r| mine(&r["author"], &r["databaseId"]) && r["state"] != "APPROVED")
+        .filter(|r| r["body"].as_str().is_some_and(|b| !b.trim().is_empty()))
+        .map(|r| r["submittedAt"].as_str().and_then(fsx::parse_time));
+    let submitted = ours.values().filter_map(|run| {
+        let submit = read_object(&run.join("submit.json"))?;
+        (submit["request"]["event"] != "APPROVE" && message_of(&submit).is_some()).then(|| {
+            submit["response"]["submitted_at"]
+                .as_str()
+                .and_then(fsx::parse_time)
+        })
+    });
+    let messages: Vec<Option<jiff::Timestamp>> = on_github.chain(submitted).collect();
+    if !messages.is_empty() {
+        let posted_at = messages.iter().flatten().min().copied();
         for comment in pr["comments"]["nodes"].as_array().into_iter().flatten() {
             let Some(id) = comment["databaseId"].as_i64() else {
                 continue;
@@ -470,59 +500,6 @@ pub fn replayed_from(
     })
 }
 
-/// The posted review's comments, each with an ID the prompt and the overview name it by, c1, c2, ...,
-/// in the order they were posted, from github.json, the conversation the review read: the comments of
-/// the review whose ID submit.json's response gives, and each reply in their threads, oldest first.
-/// Without that review in github.json, the comments submit.json posted, with no replies or links.
-fn posted_comments(submit: &Object, github: Option<&Value>) -> (Vec<Value>, bool) {
-    let review_id = &submit["response"]["id"];
-    let reviews = github
-        .and_then(|g| g["reviews"].as_array())
-        .cloned()
-        .unwrap_or_default();
-    let posted = reviews
-        .iter()
-        .find(|r| !review_id.is_null() && &r["id"] == review_id);
-    let Some(posted) = posted else {
-        let comments = submit["request"]["comments"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .enumerate()
-            .map(|(i, c)| {
-                json!({"id": format!("c{}", i + 1), "github_id": null, "url": null, "path": c["path"],
-                       "line": c["line"], "side": c["side"], "body": c["body"], "replies": []})
-            })
-            .collect();
-        return (comments, false);
-    };
-    let all: Vec<&Value> = reviews
-        .iter()
-        .flat_map(|r| r["comments"].as_array().into_iter().flatten())
-        .collect();
-    let comments = posted["comments"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|c| c["reply_to"].is_null())
-        .enumerate()
-        .map(|(i, c)| {
-            let mut replies: Vec<&&Value> = all
-                .iter()
-                .filter(|r| !c["id"].is_null() && r["reply_to"] == c["id"])
-                .collect();
-            replies.sort_by_key(|r| r["created_at"].as_str().unwrap_or_default().to_string());
-            let replies: Vec<Value> = replies
-                .into_iter()
-                .map(|r| json!({"author": r["author"], "created_at": r["created_at"], "body": r["body"], "url": r["url"]}))
-                .collect();
-            json!({"id": format!("c{}", i + 1), "github_id": c["id"], "url": c["url"], "path": c["path"],
-                   "line": c["line"], "side": "RIGHT", "body": c["body"], "replies": replies})
-        })
-        .collect();
-    (comments, true)
-}
-
 /// The head a follow-up's work item diffs from (incremental_diff): the head its PR's newest review
 /// applied to when sync listed it, else, for an item listed before Whooper saved that, the posted head.
 pub fn since_head(follow_up: &Value) -> Option<&str> {
@@ -531,69 +508,433 @@ pub fn since_head(follow_up: &Value) -> Option<&str> {
         .or(follow_up["head_sha"].as_str())
 }
 
-/// The posted review's message as the item the follow-up checks (REVIEW_MESSAGE), or None for a review
-/// without one: its link and text, its replies, the comments in the PR's conversation written after
-/// the review was posted, oldest first, by anyone but login, the user, and a bot (is_bot), and whether
-/// the PR's body changed since the review read it (body_changed; null when either body is unknown).
-/// github is this run's github.json and posted_github the posted review's.
-fn review_message(
-    submit: &Object,
-    github: Option<&Value>,
-    posted_github: Option<&Value>,
-    login: &str,
-    bots: &[String],
-) -> Option<Value> {
-    let message = message_of(submit)?;
-    let review_id = &submit["response"]["id"];
-    // When GitHub dated the review: its conversation's date, else the one submit got back.
-    let posted_at = github
-        .and_then(|g| g["reviews"].as_array())
-        .and_then(|reviews| {
-            reviews
-                .iter()
-                .find(|r| !review_id.is_null() && &r["id"] == review_id)
+/// Whether id, an item of follow-up.json, is a review's message: m in a follow-up from before rounds,
+/// r1-m, r2-m, ... since.
+pub fn is_message(id: &str) -> bool {
+    id == REVIEW_MESSAGE || id.ends_with("-m")
+}
+
+/// How Whooper's messages name item id: "your comment c1" and "your review message" in a follow-up
+/// from before rounds, "your round 1 comment c2" and "your round 2 review message" since.
+pub fn named(id: &str) -> String {
+    let (round, rest) = match id.split_once('-') {
+        Some((r, rest)) => (r.strip_prefix('r'), rest),
+        None => (None, id),
+    };
+    match (round, rest) {
+        (Some(n), "m") => format!("your round {n} review message"),
+        (None, "m") => "your review message".into(),
+        (Some(n), c) => format!("your round {n} comment {c}"),
+        (None, c) => format!("your comment {c}"),
+    }
+}
+
+/// The statuses that settle an item: an earlier follow-up found it fixed or answered, or a message
+/// that asks nothing, and nothing changed since (settle).
+const SETTLED: [&str; 3] = ["fixed", "answered", "no_ask"];
+
+/// The files the PR changed since each head an earlier follow-up judged the user's comments at, by
+/// that head, which settle reads: None for a head git could not read or diff from.
+pub type Changed = HashMap<String, Option<HashSet<String>>>;
+
+/// What the newest earlier follow-up of a PR said of one of the user's comments or review messages:
+/// its overview entry, the run, the head that run read, when it started, and whether GitHub showed the
+/// comment's thread resolved then (null when that follow-up did not save it).
+struct Judgment {
+    entry: Value,
+    run_id: String,
+    head: String,
+    at: Option<jiff::Timestamp>,
+    resolved: Value,
+}
+
+/// An item's key across follow-ups: whether it is a review message, and its GitHub ID (the review's
+/// for a message, the comment's for a comment), which stays the same while its ID in follow-up.json
+/// changes from c1 to r1-c1.
+type Key = (bool, i64);
+
+/// The key of item, of follow-up.json saved, read from the run folder run: its GitHub ID, or for a
+/// message from before rounds, the ID of the review the follow-up followed up on.
+fn key_of(state: &Path, saved: &Object, item: &Value) -> Option<Key> {
+    let message = item["kind"] == "message";
+    let id = match item["github_id"].as_i64() {
+        Some(id) => id,
+        None if message => {
+            let from = saved.get("run_id")?.as_str()?;
+            review_id(&state.join("runs").join(from))?
+        }
+        None => return None,
+    };
+    Some((message, id))
+}
+
+/// The run folders of repo's PR pr, oldest first, by run ID.
+fn runs_of(state: &Path, repo: &str, pr: i64) -> Vec<PathBuf> {
+    fsx::entries(&state.join("runs"))
+        .into_iter()
+        .filter(|run| {
+            crate::status::parse_run_id(&fsx::name_of(run)).is_some_and(|(_, n)| n == pr)
+                && read_object(&run.join("run.json"))
+                    .is_some_and(|r| str_of(&r, "repo") == Some(repo))
         })
-        .map(|r| &r["submitted_at"])
-        .unwrap_or(&submit["response"]["submitted_at"])
-        .as_str()
-        .and_then(fsx::parse_time);
-    let mut replies: Vec<&Value> = github
+        .collect()
+}
+
+/// What the follow-ups of repo's PR pr other than the run this, which starts now, said of each item,
+/// by its key: the newest overview Whooper keeps with an entry for it, by run ID. A follow-up leaves
+/// settled items out of its overview, so the judgment of a settled item stays the one that settled it.
+fn judgments(state: &Path, repo: &str, pr: i64, this: &str) -> HashMap<Key, Judgment> {
+    let mut found = HashMap::new();
+    for run in runs_of(state, repo, pr) {
+        let run_id = fsx::name_of(&run);
+        if run_id == this {
+            continue;
+        }
+        let Some(saved) = read(&run) else { continue };
+        let patch = fsx::read_text(&run.join("diff.patch")).unwrap_or_default();
+        let crate::diff::Overview::Kept { overview, .. } = crate::diff::read_overview(&run, &patch)
+        else {
+            continue;
+        };
+        let entries = overview["follow_up"]["comments"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        for item in items(&saved) {
+            let entry = entries.iter().find(|e| e["id"] == item["id"]);
+            let (Some(entry), Some(key)) = (entry, key_of(state, &saved, &item)) else {
+                continue;
+            };
+            found.insert(
+                key,
+                Judgment {
+                    entry: entry.clone(),
+                    run_id: run_id.clone(),
+                    head: str_of(&saved, "head_sha").unwrap_or_default().to_string(),
+                    at: crate::status::parse_run_id(&run_id).map(|(at, _)| at),
+                    resolved: item["resolved"].clone(),
+                },
+            );
+        }
+    }
+    found
+}
+
+/// The heads earlier follow-ups of item's PR judged its items at, which run, a follow-up starting,
+/// diffs the PR's head from (changed_since) for settle.
+pub fn judged_heads(state: &Path, run: &Path, item: &Object) -> HashSet<String> {
+    let (Some(repo), Some(pr)) = (str_of(item, "repo"), item.get("pr").and_then(Value::as_i64))
+    else {
+        return HashSet::new();
+    };
+    judgments(state, repo, pr, &fsx::name_of(run))
+        .into_values()
+        .map(|j| j.head)
+        .filter(|h| !h.is_empty())
+        .collect()
+}
+
+/// The files the PR changed from `from`, a head an earlier follow-up read, to head, with since's
+/// replay when the base moved (replayed_from), and each renamed file under both names; None when git
+/// cannot read `from`, which it fetches when the clone lacks it. The clone must be this review's.
+pub fn changed_since(
+    clone: &Path,
+    from: &str,
+    head: &str,
+    base: &str,
+    merge_base: &str,
+) -> Option<HashSet<String>> {
+    let commit = format!("{from}^{{commit}}");
+    if git(clone, &["cat-file", "-e", &commit]).is_none() {
+        // No ref holds it: git keeps it until its next gc, and a later follow-up fetches it again.
+        let fetch = ["fetch", "--quiet", "--no-write-fetch-head", "origin", from];
+        git(clone, &fetch)?;
+        git(clone, &["cat-file", "-e", &commit])?;
+    }
+    let (start, _) = replayed_from(clone, from, base, merge_base)?;
+    let names = git(
+        clone,
+        &["diff", "--name-only", "--no-renames", &start, head],
+    )?;
+    Some(names.lines().map(String::from).collect())
+}
+
+/// Whether item, one of the user's comments or review messages, is settled, and says so in item: its
+/// last judgment (earlier) says it was fixed, answered, or asks nothing (SETTLED), no one replied
+/// since, GitHub did not reopen its thread, and changed, the files the PR changed since that judgment's
+/// head, holds neither the comment's file nor the one the judgment pointed at; for a message, only a
+/// fix depends on code, and then any change counts, as a message names no file. why says what
+/// unsettled one that was: new replies, the code, a reopened thread, or a head git could not diff from.
+/// It reads files, not lines: an edit anywhere in the file checks the comment again, which costs a
+/// judgment and never hides a broken fix; read hunks if that rechecks too much in large files.
+fn settle(item: &mut Value, judgment: Option<&Judgment>, changed: &Changed) {
+    item["settled"] = json!(false);
+    let Some(j) = judgment else {
+        return;
+    };
+    let entry = &j.entry;
+    let mut earlier = json!({"status": entry["status"], "summary": entry["summary"], "evidence": entry["evidence"],
+                             "run_id": j.run_id, "head": j.head});
+    for key in ["problem", "path", "line"] {
+        if let Some(value) = entry.get(key) {
+            earlier[key] = value.clone();
+        }
+    }
+    item["earlier"] = earlier;
+    let status = entry["status"].as_str().unwrap_or_default();
+    if !SETTLED.contains(&status) {
+        return;
+    }
+    let after = |at: &Value| matches!((at.as_str().and_then(fsx::parse_time), j.at), (Some(w), Some(a)) if w > a);
+    let replied = item["replies"]
+        .as_array()
+        .is_some_and(|rs| rs.iter().any(|r| after(&r["created_at"])));
+    let message = item["kind"] == "message";
+    let files: Vec<&str> = [item["path"].as_str(), entry["path"].as_str()]
+        .into_iter()
+        .flatten()
+        .collect();
+    let touched = match changed.get(&j.head) {
+        _ if message && status != "fixed" => Ok(None),
+        Some(Some(set)) if message => Ok((!set.is_empty()).then(|| "the code".to_string())),
+        Some(Some(set)) => Ok(files
+            .iter()
+            .find(|f| set.contains(**f))
+            .map(|f| format!("`{f}`"))),
+        _ => Err(()),
+    };
+    let why = if replied {
+        "new replies since the last check".to_string()
+    } else if j.resolved == true && item["resolved"] == false {
+        "reopened on GitHub since the last check".to_string()
+    } else {
+        match touched {
+            Ok(None) => {
+                item["settled"] = json!(true);
+                return;
+            }
+            Ok(Some(what)) => format!("{what} changed since the last check"),
+            Err(()) => "Whooper couldn't tell what changed since the last check".to_string(),
+        }
+    };
+    item["why"] = json!(why);
+}
+
+/// The user's reviews of the PR in github, a run's github.json, oldest first, that a follow-up checks
+/// as rounds: those by user that are no approval, as an approval ends follow-ups and its comments
+/// block nothing, and that start a thread or have a message. A reply the user posted in a thread is a
+/// review of its own on GitHub, with no message, and is no round.
+fn user_reviews<'a>(github: &'a Value, user: &str) -> Vec<&'a Value> {
+    let mut reviews: Vec<&Value> = github["reviews"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|r| r["author"] == user && r["state"] != "APPROVED")
+        .filter(|r| {
+            let starts = r["comments"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|c| c["reply_to"].is_null());
+            starts || r["body"].as_str().is_some_and(|b| !b.trim().is_empty())
+        })
+        .collect();
+    reviews.sort_by_key(|r| {
+        (
+            r["submitted_at"].as_str().unwrap_or_default().to_string(),
+            r["id"].as_i64().unwrap_or_default(),
+        )
+    });
+    reviews
+}
+
+/// replies as follow-up.json keeps them: author, time, text, and link, oldest first.
+fn kept_replies(mut replies: Vec<&Value>) -> Vec<Value> {
+    replies.sort_by_key(|r| r["created_at"].as_str().unwrap_or_default().to_string());
+    replies
+        .into_iter()
+        .map(|r| json!({"author": r["author"], "created_at": r["created_at"], "body": r["body"], "url": r["url"]}))
+        .collect()
+}
+
+/// The replies to a review message posted at posted_at: the comments in github's PR conversation
+/// written after it, by anyone but user and a bot (is_bot; bots is [github] review_bots).
+fn message_replies(
+    github: Option<&Value>,
+    posted_at: Option<jiff::Timestamp>,
+    user: &str,
+    bots: &[String],
+) -> Vec<Value> {
+    let replies: Vec<&Value> = github
         .and_then(|g| g["comments"].as_array())
         .into_iter()
         .flatten()
         .filter(|c| {
             let written = c["created_at"].as_str().and_then(fsx::parse_time);
             let after = matches!((written, posted_at), (Some(w), Some(p)) if w > p);
-            after && c["author"] != login && c["bot"] != true && !is_bot(&c["author"], bots)
+            after && c["author"] != user && c["bot"] != true && !is_bot(&c["author"], bots)
         })
         .collect();
-    replies.sort_by_key(|c| c["created_at"].as_str().unwrap_or_default().to_string());
-    let replies: Vec<Value> = replies
-        .into_iter()
-        .map(|c| json!({"author": c["author"], "created_at": c["created_at"], "body": c["body"], "url": c["url"]}))
-        .collect();
+    kept_replies(replies)
+}
+
+/// Whether the PR's body changed between then and now, two runs' github.json; null when either is
+/// unknown.
+fn body_changed(then: Option<&Value>, now: Option<&Value>) -> Value {
     let body = |g: Option<&Value>| g.and_then(|g| g["pr"]["body"].as_str().map(str::to_string));
-    let body_changed = match (body(posted_github), body(github)) {
+    match (body(then), body(now)) {
         (Some(then), Some(now)) => json!(then.trim() != now.trim()),
         _ => Value::Null,
-    };
-    Some(json!({
-        "id": REVIEW_MESSAGE, "url": submit["response"]["html_url"], "body": message,
-        "replies": replies, "body_changed": body_changed,
-    }))
+    }
+}
+
+/// The review IDs of the reviews posted from repo's PR pr's runs with whooper submit, each with its
+/// run folder.
+fn posted_runs(state: &Path, repo: &str, pr: i64) -> HashMap<i64, PathBuf> {
+    runs_of(state, repo, pr)
+        .into_iter()
+        .filter_map(|run| Some((review_id(&run)?, run)))
+        .collect()
+}
+
+/// The rounds and items of a follow-up, from github, this run's github.json: each review of the user's
+/// (user_reviews) is a round, r1 the oldest, with its message as item r<n>-m when it has one, its
+/// replies the comments in the PR's conversation since (message_replies), and each thread it started
+/// as r<n>-c1, r<n>-c2, ..., in the order GitHub lists them, with the thread's replies oldest first
+/// and whether GitHub shows the thread resolved and outdated (null when unknown). posted maps the
+/// reviews posted with whooper submit to their runs, whose github.json tells whether the PR's body
+/// changed since; a message names that run (posted_run), whose github.json the prompt points at.
+fn from_github(
+    github: &Value,
+    user: &str,
+    bots: &[String],
+    posted: &HashMap<i64, PathBuf>,
+) -> (Vec<Value>, Vec<Value>) {
+    let all: Vec<&Value> = github["reviews"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|r| r["comments"].as_array().into_iter().flatten())
+        .collect();
+    let threads = github["threads"].as_array().cloned().unwrap_or_default();
+    let pr_url = github["pr"]["url"].as_str().unwrap_or_default();
+    let (mut rounds, mut items) = (vec![], vec![]);
+    for (i, review) in user_reviews(github, user).into_iter().enumerate() {
+        let n = i + 1;
+        let url = review["id"]
+            .as_i64()
+            .map(|id| json!(format!("{pr_url}#pullrequestreview-{id}")))
+            .unwrap_or(Value::Null);
+        rounds.push(json!({"round": n, "review_id": review["id"], "url": url,
+                           "submitted_at": review["submitted_at"], "commit": review["commit"]}));
+        if let Some(body) = review["body"].as_str().filter(|b| !b.trim().is_empty()) {
+            let posted_at = review["submitted_at"].as_str().and_then(fsx::parse_time);
+            let from = review["id"].as_i64().and_then(|id| posted.get(&id));
+            let then = from.and_then(|run| fsx::read_json(&run.join("github.json")));
+            items.push(json!({
+                "id": format!("r{n}-{REVIEW_MESSAGE}"), "round": n, "kind": "message",
+                "github_id": review["id"], "url": url, "body": body,
+                "replies": message_replies(Some(github), posted_at, user, bots),
+                "body_changed": body_changed(then.as_ref(), Some(github)),
+                "posted_run": from.map(|run| fsx::name_of(run)),
+            }));
+        }
+        let started = review["comments"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|c| c["reply_to"].is_null());
+        for (k, c) in started.enumerate() {
+            let replies = all
+                .iter()
+                .copied()
+                .filter(|r| !c["id"].is_null() && r["reply_to"] == c["id"])
+                .collect();
+            let thread = threads.iter().find(|t| t["comment"] == c["id"]);
+            let state = |key: &str| thread.map_or(Value::Null, |t| t[key].clone());
+            items.push(json!({
+                "id": format!("r{n}-c{}", k + 1), "round": n, "kind": "comment",
+                "github_id": c["id"], "url": c["url"], "path": c["path"], "line": c["line"],
+                "side": "RIGHT", "commit": c["commit"], "body": c["body"], "replies": kept_replies(replies),
+                "resolved": state("resolved"), "outdated": state("outdated"),
+            }));
+        }
+    }
+    (rounds, items)
+}
+
+/// The rounds and items of a follow-up when github, this run's github.json, lacks the review posted
+/// from the run `from` (submit, its submit.json): only that review, from what Whooper posted, as round
+/// n, its place among the reviews the user posted as comments from the PR's runs, with no thread
+/// replies or links; its message's replies come from github when there is one.
+fn from_submit(
+    state: &Path,
+    from: &Path,
+    submit: &Object,
+    github: Option<&Value>,
+    user: &str,
+    bots: &[String],
+) -> (Vec<Value>, Vec<Value>) {
+    let ran = read_object(&from.join("run.json")).unwrap_or_default();
+    let (repo, pr) = (
+        str_of(&ran, "repo").unwrap_or_default(),
+        ran.get("pr").and_then(Value::as_i64).unwrap_or_default(),
+    );
+    let name = fsx::name_of(from);
+    let n = runs_of(state, repo, pr)
+        .iter()
+        .filter(|run| fsx::name_of(run) <= name && commented_head(run).is_some())
+        .count()
+        .max(1);
+    let url = &submit["response"]["html_url"];
+    let rounds = vec![
+        json!({"round": n, "review_id": submit["response"]["id"], "url": url,
+                             "submitted_at": submit["response"]["submitted_at"], "commit": submit["request"]["commit_id"]}),
+    ];
+    let mut items = vec![];
+    if let Some(body) = message_of(submit) {
+        let posted_at = submit["response"]["submitted_at"]
+            .as_str()
+            .and_then(fsx::parse_time);
+        let then = fsx::read_json(&from.join("github.json"));
+        items.push(json!({
+            "id": format!("r{n}-{REVIEW_MESSAGE}"), "round": n, "kind": "message",
+            "github_id": submit["response"]["id"], "url": url, "body": body,
+            "replies": message_replies(github, posted_at, user, bots),
+            "body_changed": body_changed(then.as_ref(), github),
+            "posted_run": name,
+        }));
+    }
+    for (k, c) in submit["request"]["comments"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        items.push(json!({
+            "id": format!("r{n}-c{}", k + 1), "round": n, "kind": "comment",
+            "github_id": null, "url": null, "path": c["path"], "line": c["line"], "side": c["side"],
+            "commit": submit["request"]["commit_id"], "body": c["body"], "replies": [],
+            "resolved": null, "outdated": null,
+        }));
+    }
+    (rounds, items)
 }
 
 /// For whooper-review, once it saved github.json: saves FILE in run, what item's follow-up checks: the
 /// review it follows up on, the head the user posted it on, the head its diff starts at (since_head),
-/// the review's message and comments with their threads' replies (posted_comments), the message as an
-/// item to check with its replies in the PR's conversation (review_message; login is the user and bots
-/// [github] review_bots), and how incremental_diff found the change since. Returns whether it saved
-/// one, which a review whose posted review's submit.json is gone can't.
+/// every round of the user's reviews of the PR with their items (from_github, or from_submit when
+/// github.json lacks the posted review), each with what the newest earlier follow-up said of it and
+/// whether that settles it (settle, with changed, the files the PR changed since each judged head),
+/// and how incremental_diff found the change since. login is the user, when github.json does not name
+/// the posted review's author, and bots [github] review_bots. Returns whether it saved one, which a
+/// review whose posted review's submit.json is gone can't.
 pub fn save(
     state: &Path,
     run: &Path,
     item: &Object,
     since: &Since,
+    changed: &Changed,
     login: &str,
     bots: &[String],
 ) -> Result<bool> {
@@ -602,38 +943,55 @@ pub fn save(
     else {
         return Ok(false);
     };
-    let Some(submit) = read_object(&state.join("runs").join(from).join("submit.json")) else {
+    let from_run = state.join("runs").join(from);
+    let Some(submit) = read_object(&from_run.join("submit.json")) else {
         return Ok(false);
     };
     let github = fsx::read_json(&run.join("github.json"));
-    let (comments, threads) = posted_comments(&submit, github.as_ref());
-    let posted_github = fsx::read_json(&state.join("runs").join(from).join("github.json"));
-    let message = review_message(
-        &submit,
-        github.as_ref(),
-        posted_github.as_ref(),
-        login,
-        bots,
+    let review = &submit["response"]["id"];
+    let found = github
+        .as_ref()
+        .and_then(|g| g["reviews"].as_array())
+        .and_then(|reviews| {
+            reviews
+                .iter()
+                .find(|r| !review.is_null() && &r["id"] == review)
+        });
+    let user = found
+        .and_then(|r| r["author"].as_str())
+        .unwrap_or(login)
+        .to_string();
+    let (repo, pr) = (
+        str_of(item, "repo").unwrap_or_default(),
+        item.get("pr").and_then(Value::as_i64).unwrap_or_default(),
     );
-    let mut saved = json!({
+    let (rounds, mut items) = match (github.as_ref(), found) {
+        (Some(g), Some(_)) => from_github(g, &user, bots, &posted_runs(state, repo, pr)),
+        _ => from_submit(state, &from_run, &submit, github.as_ref(), &user, bots),
+    };
+    let judged = judgments(state, repo, pr, &fsx::name_of(run));
+    for i in items.iter_mut() {
+        let key = i["github_id"]
+            .as_i64()
+            .map(|id| (i["kind"] == "message", id));
+        settle(i, key.and_then(|k| judged.get(&k)), changed);
+    }
+    let saved = json!({
         "run_id": from,
         "reviewed_head": posted,
         "since_head": since_head(&follow),
         "head_sha": item.get("head_sha"),
         "review_url": submit["response"]["html_url"],
         "message": submit["request"]["body"],
-        "comments": comments,
-        "threads_read": threads,
+        "rounds": rounds,
+        "items": items,
+        "threads_read": found.is_some(),
         "since": since.word(),
         "patch": if matches!(since, Since::Missing) { Value::Null } else { json!(PATCH) },
         // How many replies in the threads were new when sync queued it, which it checks too; null for
         // a follow-up of a code change alone.
         "new_replies": follow["new_replies"],
     });
-    // Left out for a review without a message, as an older Whooper leaves it out of every follow-up.
-    if let Some(message) = message {
-        saved["review_message"] = message;
-    }
     fsx::write_file(&run.join(FILE), &(fsx::pretty(&saved) + "\n"), false)?;
     Ok(true)
 }
@@ -643,64 +1001,107 @@ pub fn read(run: &Path) -> Option<Object> {
     read_object(&run.join(FILE))
 }
 
-/// The IDs of the comments a follow-up checks, which the overview's follow_up may name, with
-/// REVIEW_MESSAGE when it checks the review's message too; None for a review that is no follow-up.
-pub fn ids(run: &Path) -> Option<HashSet<String>> {
-    let saved = read(run)?;
-    let mut ids: HashSet<String> = saved
-        .get("comments")?
-        .as_array()?
-        .iter()
-        .filter_map(|c| c["id"].as_str().map(String::from))
-        .collect();
-    if saved.get("review_message").is_some_and(Value::is_object) {
-        ids.insert(REVIEW_MESSAGE.into());
+/// The items a follow-up checks, from saved, its FILE: its items, or in a follow-up from before rounds,
+/// its review message as m, then its comments c1, c2, ..., each with its kind, message or comment.
+pub fn items(saved: &Object) -> Vec<Value> {
+    if let Some(items) = saved.get("items").and_then(Value::as_array) {
+        return items.clone();
     }
-    Some(ids)
+    let message = saved.get("review_message").filter(|m| m.is_object());
+    let comments = saved.get("comments").and_then(Value::as_array);
+    let kinds = message
+        .map(|m| (m, "message"))
+        .into_iter()
+        .chain(comments.into_iter().flatten().map(|c| (c, "comment")));
+    kinds
+        .map(|(item, kind)| {
+            let mut item = item.clone();
+            item["kind"] = json!(kind);
+            item
+        })
+        .collect()
 }
 
-/// What the overview Whooper keeps (diff::read_overview) says of a follow-up's comments and review
-/// message: how many were fixed or answered and hold, how many there are to address, how many the
-/// author fixed or answered in a way that doesn't hold (fixed_incorrectly, answer_wrong), and whether
-/// the review message is still open. A message that asks nothing (no_ask) is not one to address; a
-/// comment or message the overview leaves out counts as not addressed. None for a review that is no
-/// follow-up or whose overview says nothing of its comments.
+/// The IDs of the items a follow-up checks, which the overview's follow_up may name, settled ones too,
+/// in case the agent finds one no longer holds; None for a review that is no follow-up.
+pub fn ids(run: &Path) -> Option<HashSet<String>> {
+    let saved = read(run)?;
+    Some(
+        items(&saved)
+            .iter()
+            .filter_map(|c| c["id"].as_str().map(String::from))
+            .collect(),
+    )
+}
+
+/// What the overview Whooper keeps (diff::read_overview) says of a follow-up's items, every round's:
+/// each item's status is its entry's, else for a settled item the one that settled it, else none.
+/// How many were fixed or answered and hold, how many there are to address (a message that asks
+/// nothing, no_ask, is none), how many the author fixed or answered in a way that doesn't hold
+/// (fixed_incorrectly, answer_wrong), whether the newest round's message is still open, how many items
+/// of each earlier round are still open or unchecked, and how many GitHub shows resolved whose fix or
+/// answer is missing or doesn't hold. None for a review that is no follow-up or whose overview says
+/// nothing of its items.
 pub fn addressed(run: &Path) -> Option<Addressed> {
-    let ids = ids(run)?;
+    let saved = read(run)?;
     let patch = fsx::read_text(&run.join("diff.patch")).unwrap_or_default();
     let crate::diff::Overview::Kept { overview, .. } = crate::diff::read_overview(run, &patch)
     else {
         return None;
     };
     let entries = overview["follow_up"]["comments"].as_array()?;
-    let statuses: Vec<&str> = entries
-        .iter()
-        .filter_map(|c| c["status"].as_str())
-        .collect();
-    let count = |of: &[&str]| statuses.iter().filter(|s| of.contains(s)).count();
-    let message = entries
-        .iter()
-        .find(|c| c["id"] == REVIEW_MESSAGE)
-        .and_then(|c| c["status"].as_str());
-    Some(Addressed {
-        done: count(&["fixed", "answered"]),
-        total: ids.len() - usize::from(message == Some("no_ask")),
-        wrong: count(&["fixed_incorrectly", "answer_wrong"]),
-        message_open: message == Some("open"),
-    })
+    let items = items(&saved);
+    let newest = items.iter().filter_map(|i| i["round"].as_u64()).max();
+    let mut counts = Addressed {
+        done: 0,
+        total: 0,
+        wrong: 0,
+        message_open: false,
+        earlier_open: vec![],
+        resolved_unfixed: 0,
+    };
+    for item in &items {
+        let status = match entries.iter().find(|e| e["id"] == item["id"]) {
+            Some(entry) => entry["status"].as_str(),
+            None if item["settled"] == true => item["earlier"]["status"].as_str(),
+            None => None,
+        };
+        let open = matches!(status, None | Some("open"));
+        let wrong = matches!(status, Some("fixed_incorrectly" | "answer_wrong"));
+        counts.done += usize::from(matches!(status, Some("fixed" | "answered")));
+        counts.total += usize::from(status != Some("no_ask"));
+        counts.wrong += usize::from(wrong);
+        counts.resolved_unfixed += usize::from(item["resolved"] == true && (open || wrong));
+        let round = item["round"].as_u64();
+        match round.filter(|r| Some(*r) < newest) {
+            Some(r) if open => match counts.earlier_open.iter_mut().find(|(n, _)| *n == r) {
+                Some((_, count)) => *count += 1,
+                None => counts.earlier_open.push((r, 1)),
+            },
+            Some(_) => {}
+            None => counts.message_open |= item["kind"] == "message" && status == Some("open"),
+        }
+    }
+    counts.earlier_open.sort();
+    Some(counts)
 }
 
 /// What addressed counts.
+#[derive(Debug, PartialEq)]
 pub struct Addressed {
     pub done: usize,
     pub total: usize,
     pub wrong: usize,
     pub message_open: bool,
+    /// For each earlier round with items still open or unchecked, (round, how many), oldest first.
+    pub earlier_open: Vec<(u64, usize)>,
+    pub resolved_unfixed: usize,
 }
 
 impl Addressed {
-    /// The words the lists and notifications say, such as "2 of 4 addressed · 1 doesn't hold" or
-    /// "3 of 4 addressed · review message still open".
+    /// The words the lists and notifications say, such as "2 of 4 addressed · 1 doesn't hold",
+    /// "3 of 4 addressed · review message still open", or "5 of 8 addressed · 2 from round 1 still
+    /// open · 1 resolved on GitHub but not fixed".
     pub fn words(&self) -> String {
         let mut words = format!("{} of {} addressed", self.done, self.total);
         if self.wrong > 0 {
@@ -714,63 +1115,474 @@ impl Addressed {
                 }
             ));
         }
+        if !self.earlier_open.is_empty() {
+            let rounds: Vec<String> = self
+                .earlier_open
+                .iter()
+                .map(|(round, count)| format!("{count} from round {round}"))
+                .collect();
+            words.push_str(&format!(" · {} still open", rounds.join(" and ")));
+        }
+        if self.resolved_unfixed > 0 {
+            words.push_str(&format!(
+                " · {} resolved on GitHub but not fixed",
+                self.resolved_unfixed
+            ));
+        }
         if self.message_open {
             words.push_str(" · review message still open");
         }
         words
+    }
+
+    /// The counts as whooper show gives them to the lists (status::follow_up_counts).
+    pub fn to_json(&self) -> Value {
+        json!({"addressed": self.done, "total": self.total, "wrong": self.wrong,
+               "message_open": self.message_open, "earlier_open": self.earlier_open,
+               "resolved_unfixed": self.resolved_unfixed})
+    }
+
+    /// The counts to_json gave, or None without addressed and total.
+    pub fn from_json(counts: &Value) -> Option<Addressed> {
+        let count = |key: &str| counts[key].as_u64().map(|n| n as usize);
+        Some(Addressed {
+            done: count("addressed")?,
+            total: count("total")?,
+            wrong: count("wrong").unwrap_or(0),
+            message_open: counts["message_open"] == true,
+            earlier_open: counts["earlier_open"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|pair| Some((pair[0].as_u64()?, pair[1].as_u64()? as usize)))
+                .collect(),
+            resolved_unfixed: count("resolved_unfixed").unwrap_or(0),
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
-    fn submit() -> Object {
-        json!({"status": "posted", "request": {"commit_id": "a", "event": "COMMENT", "body": "",
-               "comments": [{"path": "a.txt", "line": 3, "side": "RIGHT", "body": "Why 3?"}]},
-               "response": {"id": 7}})
-        .as_object()
-        .unwrap()
-        .clone()
+    const PR_URL: &str = "https://github.com/o/r/pull/12";
+
+    fn comment(
+        id: i64,
+        reply_to: Option<i64>,
+        author: &str,
+        at: &str,
+        path: &str,
+        body: &str,
+    ) -> Value {
+        json!({"id": id, "url": format!("u{id}"), "reply_to": reply_to, "author": author, "created_at": at,
+               "path": path, "line": 3, "commit": "c1", "body": body})
+    }
+
+    /// The PR's conversation across two rounds of sam's: round 1 (review 7) on 2031-07-27 with a
+    /// message and comments 70 and 71, which alice answered in review 8; a reply sam posted in 70's
+    /// thread later (review 10, no round); bob's review 9; sam's approval 11, no round either; and
+    /// round 2 (review 12) on 2031-07-29 with comment 120. GitHub shows 71's thread resolved.
+    fn two_rounds() -> Value {
+        let review = |id: i64,
+                      author: &str,
+                      state: &str,
+                      at: &str,
+                      body: &str,
+                      comments: Vec<Value>| {
+            json!({"id": id, "author": author, "state": state, "submitted_at": at, "commit": format!("h{id}"),
+                   "body": body, "comments": comments})
+        };
+        json!({"pr": {"url": PR_URL, "body": "b"},
+            "reviews": [
+                review(7, "sam", "COMMENTED", "2031-07-27T01:00:00Z", "Why a queue?", vec![
+                    comment(70, None, "sam", "2031-07-27T01:00:00Z", "a.txt", "Why 3?"),
+                    comment(71, None, "sam", "2031-07-27T01:00:00Z", "b.txt", "Typo."),
+                ]),
+                review(8, "alice", "COMMENTED", "2031-07-28T01:00:00Z", "", vec![
+                    comment(80, Some(71), "alice", "2031-07-28T01:00:00Z", "b.txt", "Fixed."),
+                ]),
+                review(9, "bob", "COMMENTED", "2031-07-28T02:00:00Z", "", vec![
+                    comment(90, None, "bob", "2031-07-28T02:00:00Z", "a.txt", "Looks fine."),
+                ]),
+                review(10, "sam", "COMMENTED", "2031-07-28T03:00:00Z", "", vec![
+                    comment(100, Some(70), "sam", "2031-07-28T03:00:00Z", "a.txt", "Still 3?"),
+                ]),
+                review(11, "sam", "APPROVED", "2031-07-28T04:00:00Z", "LGTM", vec![
+                    comment(110, None, "sam", "2031-07-28T04:00:00Z", "a.txt", "nit: 4"),
+                ]),
+                review(12, "sam", "COMMENTED", "2031-07-29T01:00:00Z", "", vec![
+                    comment(120, None, "sam", "2031-07-29T01:00:00Z", "c.txt", "And here?"),
+                ]),
+            ],
+            "comments": [
+                {"id": 5, "url": "ic5", "author": "alice", "bot": false, "created_at": "2031-07-28T05:00:00Z", "body": "No queue needed."},
+            ],
+            "threads": [{"comment": 70, "resolved": false, "outdated": true},
+                        {"comment": 71, "resolved": true, "outdated": false}]})
     }
 
     #[test]
-    fn the_posted_comments_come_with_their_threads_replies_oldest_first() {
-        let github = json!({"reviews": [
-            {"id": 7, "comments": [
-                {"id": 70, "reply_to": null, "url": "u70", "path": "a.txt", "line": 3, "body": "Why 3?"},
-                {"id": 71, "reply_to": null, "url": "u71", "path": "b.txt", "line": 1, "body": "Typo."}]},
-            {"id": 8, "comments": [{"id": 80, "reply_to": 70, "author": "alice", "created_at": "2031-07-28T02:00:00Z", "body": "Later.", "url": "u80"}]},
-            {"id": 9, "comments": [{"id": 90, "reply_to": 70, "author": "alice", "created_at": "2031-07-28T01:00:00Z", "body": "First.", "url": "u90"}]},
-        ]});
-        let (comments, threads) = posted_comments(&submit(), Some(&github));
-        assert!(threads);
-        assert_eq!(comments.len(), 2);
-        assert_eq!(
-            (&comments[0]["id"], &comments[0]["url"]),
-            (&json!("c1"), &json!("u70"))
-        );
-        let bodies: Vec<&str> = comments[0]["replies"]
-            .as_array()
-            .unwrap()
+    fn every_round_of_the_users_reviews_is_listed_with_its_threads_replies_and_state() {
+        let (rounds, items) = from_github(&two_rounds(), "sam", &[], &HashMap::new());
+        let numbered: Vec<(&Value, &Value)> = rounds
             .iter()
-            .map(|r| r["body"].as_str().unwrap())
+            .map(|r| (&r["round"], &r["review_id"]))
             .collect();
-        assert_eq!(bodies, ["First.", "Later."]);
-        assert_eq!(comments[1]["replies"], json!([]));
+        assert_eq!(numbered, [(&json!(1), &json!(7)), (&json!(2), &json!(12))]);
+        let ids: Vec<&str> = items.iter().map(|i| i["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["r1-m", "r1-c1", "r1-c2", "r2-c1"]);
+        let m = &items[0];
+        assert_eq!(
+            (&m["kind"], &m["github_id"], &m["url"], &m["body"]),
+            (
+                &json!("message"),
+                &json!(7),
+                &json!(format!("{PR_URL}#pullrequestreview-7")),
+                &json!("Why a queue?")
+            )
+        );
+        assert_eq!(m["replies"][0]["body"], "No queue needed.");
+        // The user's own later reply is in the thread too, and the thread's state comes with it.
+        let c1 = &items[1];
+        assert_eq!(
+            (
+                &c1["github_id"],
+                &c1["replies"][0]["body"],
+                &c1["resolved"],
+                &c1["outdated"]
+            ),
+            (&json!(70), &json!("Still 3?"), &json!(false), &json!(true))
+        );
+        assert_eq!(
+            (&items[2]["replies"][0]["author"], &items[2]["resolved"]),
+            (&json!("alice"), &json!(true))
+        );
+        assert_eq!(
+            (&items[3]["round"], &items[3]["resolved"]),
+            (&json!(2), &Value::Null)
+        );
     }
 
-    /// The review message's replies are the comments in the PR's conversation after the review was
+    fn judgment(status: &str, path: Option<&str>) -> Judgment {
+        let mut entry = json!({"id": "c1", "summary": "s", "status": status, "evidence": "e"});
+        if let Some(path) = path {
+            entry["path"] = json!(path);
+        }
+        Judgment {
+            entry,
+            run_id: "20310728T060000Z-12".into(),
+            head: "h1".into(),
+            at: fsx::parse_time("2031-07-28T06:00:00Z"),
+            resolved: json!(false),
+        }
+    }
+
+    fn changed(files: &[&str]) -> Changed {
+        HashMap::from([(
+            "h1".to_string(),
+            Some(files.iter().map(|f| f.to_string()).collect()),
+        )])
+    }
+
+    /// An item an earlier follow-up found fixed stays settled while nothing changed since; new
+    /// replies, an edit to its file or the one the judgment pointed at, a reopened thread, or a head git
+    /// could not diff from check it again, and an item that was open, or never checked, is never
+    /// settled.
+    #[test]
+    fn a_fixed_item_is_settled_until_a_reply_its_code_or_its_thread_changes() {
+        let (_, items) = from_github(&two_rounds(), "sam", &[], &HashMap::new());
+        let c2 = items[2].clone();
+        let settled = |item: &Value, j: Option<&Judgment>, changed: &Changed| {
+            let mut item = item.clone();
+            settle(&mut item, j, changed);
+            (
+                item["settled"] == true,
+                item["why"].as_str().map(String::from),
+            )
+        };
+        let fixed = judgment("fixed", Some("lib.txt"));
+        assert_eq!(
+            settled(&c2, Some(&fixed), &changed(&["z.txt"])),
+            (true, None)
+        );
+        let mut item = c2.clone();
+        settle(&mut item, Some(&fixed), &changed(&[]));
+        assert_eq!(
+            (
+                &item["earlier"]["status"],
+                &item["earlier"]["head"],
+                &item["earlier"]["path"]
+            ),
+            (&json!("fixed"), &json!("h1"), &json!("lib.txt"))
+        );
+        for (file, why) in [("b.txt", "`b.txt`"), ("lib.txt", "`lib.txt`")] {
+            assert_eq!(
+                settled(&c2, Some(&fixed), &changed(&[file])),
+                (false, Some(format!("{why} changed since the last check")))
+            );
+        }
+        let mut replied = c2.clone();
+        replied["replies"] =
+            json!([{"author": "alice", "created_at": "2031-07-28T07:00:00Z", "body": "Undid it."}]);
+        assert_eq!(
+            settled(&replied, Some(&fixed), &changed(&[])),
+            (false, Some("new replies since the last check".into()))
+        );
+        let mut reopened = c2.clone();
+        reopened["resolved"] = json!(false);
+        let was_resolved = Judgment {
+            resolved: json!(true),
+            ..judgment("fixed", None)
+        };
+        assert_eq!(
+            settled(&reopened, Some(&was_resolved), &changed(&[])),
+            (
+                false,
+                Some("reopened on GitHub since the last check".into())
+            )
+        );
+        assert_eq!(
+            settled(
+                &c2,
+                Some(&fixed),
+                &HashMap::from([("h1".to_string(), None)])
+            ),
+            (
+                false,
+                Some("Whooper couldn't tell what changed since the last check".into())
+            )
+        );
+        assert_eq!(
+            settled(&c2, Some(&judgment("open", None)), &changed(&[])),
+            (false, None)
+        );
+        assert_eq!(settled(&c2, None, &changed(&[])), (false, None));
+        // A message answered stays settled through code changes; one fixed does not.
+        let m = &items[0];
+        assert_eq!(
+            settled(m, Some(&judgment("answered", None)), &changed(&["a.txt"])),
+            (true, None)
+        );
+        assert_eq!(
+            settled(m, Some(&judgment("fixed", None)), &changed(&["a.txt"])),
+            (false, Some("the code changed since the last check".into()))
+        );
+    }
+
+    /// A state folder with PR 12's runs: round 1 posted from run 1 (review 7) and judged by follow-up
+    /// run 2, which found c1 (comment 70) open and c2 (comment 71) fixed, round 2 posted from run 2
+    /// (review 12), and run 3, the follow-up of round 2, reading two_rounds.
+    fn state_with_rounds() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let runs = dir.path().join("runs");
+        let run = |name: &str, files: &[(&str, Value)]| {
+            let folder = runs.join(name);
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(
+                folder.join("run.json"),
+                json!({"repo": "o/r", "pr": 12, "head_sha": "h"}).to_string(),
+            )
+            .unwrap();
+            for (file, body) in files {
+                fs::write(folder.join(file), body.to_string()).unwrap();
+            }
+            folder
+        };
+        let posted = |id: i64, head: &str| {
+            json!({"status": "posted", "request": {"commit_id": head, "event": "COMMENT", "body": "", "comments": []},
+                   "response": {"id": id, "html_url": format!("{PR_URL}#pullrequestreview-{id}")}})
+        };
+        run("20310727T000000Z-12", &[("submit.json", posted(7, "h7"))]);
+        // The follow-up from before rounds that judged round 1, by c1 and c2.
+        let entry = |id: &str, status: &str| json!({"id": id, "summary": "s", "status": status, "evidence": "e"});
+        run(
+            "20310728T060000Z-12",
+            &[
+                ("submit.json", posted(12, "h1")),
+                (
+                    "follow-up.json",
+                    json!({"run_id": "20310727T000000Z-12", "head_sha": "h1", "comments": [
+                {"id": "c1", "github_id": 70, "path": "a.txt", "line": 3, "body": "Why 3?", "replies": []},
+                {"id": "c2", "github_id": 71, "path": "b.txt", "line": 3, "body": "Typo.", "replies": []}]}),
+                ),
+                (
+                    "overview.json",
+                    json!({"summary": "s", "verdict_reason": "r", "before_after": [], "places": [],
+                "layers": [], "flow": null, "checked": [], "not_checked": [],
+                "follow_up": {"summary": "s", "comments": [entry("c1", "open"), entry("c2", "fixed")]}}),
+                ),
+            ],
+        );
+        let follow = run("20310729T020000Z-12", &[("github.json", two_rounds())]);
+        (dir, follow)
+    }
+
+    fn saved_items(state: &Path, follow: &Path, changed: &Changed) -> Vec<Value> {
+        let item = json!({"kind": KIND, "repo": "o/r", "pr": 12, "head_sha": "h2",
+                          "follow_up": {"run_id": "20310728T060000Z-12", "head_sha": "h1", "since_head": "h1"}});
+        assert!(
+            save(
+                state,
+                follow,
+                item.as_object().unwrap(),
+                &Since::SameBase,
+                changed,
+                "sam",
+                &[]
+            )
+            .unwrap()
+        );
+        items(&read(follow).unwrap())
+    }
+
+    /// After round 2 is posted, round 1's comment that was still open stays in the follow-up, and the
+    /// one an earlier follow-up found fixed is settled while its file did not change, by its GitHub ID
+    /// though that follow-up named it c2.
+    #[test]
+    fn a_follow_up_of_round_2_keeps_round_1s_open_comment_and_settles_its_fixed_one() {
+        let (dir, follow) = state_with_rounds();
+        assert_eq!(
+            judged_heads(
+                dir.path(),
+                &follow,
+                json!({"repo": "o/r", "pr": 12}).as_object().unwrap()
+            ),
+            HashSet::from(["h1".to_string()])
+        );
+        let items = saved_items(dir.path(), &follow, &changed(&["c.txt"]));
+        let state: Vec<(&str, bool, Option<&str>)> = items
+            .iter()
+            .map(|i| {
+                (
+                    i["id"].as_str().unwrap(),
+                    i["settled"] == true,
+                    i["earlier"]["status"].as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            state,
+            [
+                ("r1-m", false, None),
+                ("r1-c1", false, Some("open")),
+                ("r1-c2", true, Some("fixed")),
+                ("r2-c1", false, None)
+            ]
+        );
+        assert_eq!(
+            read(&follow).unwrap()["rounds"].as_array().unwrap().len(),
+            2
+        );
+        // Once the PR changes b.txt again, round 1's fixed comment is checked again.
+        let items = saved_items(dir.path(), &follow, &changed(&["b.txt"]));
+        assert_eq!(
+            (&items[2]["settled"], &items[2]["why"]),
+            (
+                &json!(false),
+                &json!("`b.txt` changed since the last check")
+            )
+        );
+        assert_eq!(
+            ids(&follow).unwrap(),
+            HashSet::from(["r1-m", "r1-c1", "r1-c2", "r2-c1"].map(String::from))
+        );
+    }
+
+    /// The counts take in every round: a settled item counts by the status that settled it, an earlier
+    /// round's open or unchecked item says its round, and a thread GitHub shows resolved whose fix
+    /// doesn't hold says so.
+    #[test]
+    fn the_counts_cover_every_round_and_name_the_earlier_rounds_still_open() {
+        let (dir, follow) = state_with_rounds();
+        saved_items(dir.path(), &follow, &changed(&[]));
+        let entry = |id: &str, status: &str| json!({"id": id, "summary": "s", "status": status, "evidence": "e", "problem": "p"});
+        let overview = |entries: Vec<Value>| {
+            json!({"summary": "s", "verdict_reason": "r", "before_after": [], "places": [], "layers": [],
+                   "flow": null, "checked": [], "not_checked": [], "follow_up": {"summary": "s", "comments": entries}})
+        };
+        fs::write(
+            follow.join("overview.json"),
+            overview(vec![
+                entry("r1-m", "open"),
+                entry("r1-c1", "open"),
+                entry("r2-c1", "fixed"),
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let counts = addressed(&follow).unwrap();
+        assert_eq!(
+            counts,
+            Addressed {
+                done: 2,
+                total: 4,
+                wrong: 0,
+                message_open: false,
+                earlier_open: vec![(1, 2)],
+                resolved_unfixed: 0
+            }
+        );
+        assert_eq!(
+            counts.words(),
+            "2 of 4 addressed · 2 from round 1 still open"
+        );
+        assert_eq!(Addressed::from_json(&counts.to_json()), Some(counts));
+
+        // Round 1's c2 checked again, its thread resolved on GitHub but the fix doesn't hold.
+        saved_items(dir.path(), &follow, &changed(&["b.txt"]));
+        fs::write(
+            follow.join("overview.json"),
+            overview(vec![
+                entry("r1-m", "no_ask"),
+                entry("r1-c2", "fixed_incorrectly"),
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let counts = addressed(&follow).unwrap();
+        assert_eq!(
+            counts.words(),
+            "0 of 3 addressed · 1 doesn't hold · 1 from round 1 still open · 1 resolved on GitHub but not fixed"
+        );
+    }
+
+    #[test]
+    fn the_words_say_when_the_newest_review_message_is_still_open() {
+        let words = |message_open| {
+            Addressed {
+                done: 3,
+                total: 4,
+                wrong: 0,
+                message_open,
+                earlier_open: vec![],
+                resolved_unfixed: 0,
+            }
+            .words()
+        };
+        assert_eq!(words(false), "3 of 4 addressed");
+        assert_eq!(words(true), "3 of 4 addressed · review message still open");
+        let several = Addressed {
+            done: 5,
+            total: 8,
+            wrong: 0,
+            message_open: false,
+            earlier_open: vec![(1, 2), (2, 1)],
+            resolved_unfixed: 0,
+        };
+        assert_eq!(
+            several.words(),
+            "5 of 8 addressed · 2 from round 1 and 1 from round 2 still open"
+        );
+    }
+
+    /// A review message's replies are the comments in the PR's conversation after the review was
     /// posted, oldest first, without the user's and bots' (GitHub's Bot accounts and review_bots).
     #[test]
-    fn the_review_messages_replies_are_later_conversation_comments_by_people_but_the_user() {
-        let mut posted = submit();
-        posted["request"]["body"] = json!("Did you consider a batch route?");
-        posted["response"]["html_url"] = json!("u7");
+    fn a_review_messages_replies_are_later_conversation_comments_by_people_but_the_user() {
         let comment = |id: i64, author: &str, bot: bool, at: &str| json!({"id": id, "url": format!("c{id}"), "author": author, "bot": bot, "created_at": at, "body": format!("b{id}")});
-        let github = json!({"pr": {"body": "new"},
-        "reviews": [{"id": 7, "submitted_at": "2031-07-27T01:00:00Z", "comments": []}],
-        "comments": [
+        let github = json!({"comments": [
             comment(1, "alice", false, "2031-07-27T00:30:00Z"),
             comment(2, "alice", false, "2031-07-28T02:00:00Z"),
             comment(3, "sam", false, "2031-07-28T01:00:00Z"),
@@ -778,61 +1590,124 @@ mod tests {
             comment(5, "ci-review-bot", false, "2031-07-28T01:00:00Z"),
             comment(6, "bob", false, "2031-07-28T01:00:00Z"),
         ]});
-        let then = json!({"pr": {"body": "old"}});
         let bots = vec!["ci-review-bot".to_string()];
-        let m = review_message(&posted, Some(&github), Some(&then), "sam", &bots).unwrap();
-        assert_eq!(
-            (&m["id"], &m["url"], &m["body"], &m["body_changed"]),
-            (
-                &json!("m"),
-                &json!("u7"),
-                &json!("Did you consider a batch route?"),
-                &json!(true)
-            )
+        let replies = message_replies(
+            Some(&github),
+            fsx::parse_time("2031-07-27T01:00:00Z"),
+            "sam",
+            &bots,
         );
-        let authors: Vec<&Value> = m["replies"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|r| &r["author"])
-            .collect();
+        let authors: Vec<&Value> = replies.iter().map(|r| &r["author"]).collect();
         assert_eq!(authors, [&json!("bob"), &json!("alice")]);
         assert_eq!(
-            review_message(&posted, Some(&github), None, "sam", &bots).unwrap()["body_changed"],
-            Value::Null
+            body_changed(
+                Some(&json!({"pr": {"body": "old"}})),
+                Some(&json!({"pr": {"body": "new"}}))
+            ),
+            json!(true)
         );
-        // A message of only spaces, or none, is no item to check.
-        posted["request"]["body"] = json!("  \n");
-        assert_eq!(
-            review_message(&posted, Some(&github), None, "sam", &bots),
-            None
-        );
+        assert_eq!(body_changed(None, Some(&github)), Value::Null);
     }
 
-    #[test]
-    fn the_words_say_when_the_review_message_is_still_open() {
-        let words = |message_open| {
-            Addressed {
-                done: 3,
-                total: 4,
-                wrong: 0,
-                message_open,
-            }
-            .words()
-        };
-        assert_eq!(words(false), "3 of 4 addressed");
-        assert_eq!(words(true), "3 of 4 addressed · review message still open");
-    }
-
+    /// Without the posted review in github.json, the follow-up lists what Whooper posted as its round,
+    /// counted among the reviews the user posted as comments, with no replies or links.
     #[test]
     fn without_the_review_in_the_conversation_the_posted_comments_come_from_submit_json() {
-        let (comments, threads) = posted_comments(&submit(), None);
-        assert!(!threads);
+        let (dir, _) = state_with_rounds();
+        let from = dir.path().join("runs/20310728T060000Z-12");
+        let mut submit = read_object(&from.join("submit.json")).unwrap();
+        submit["request"]["comments"] =
+            json!([{"path": "a.txt", "line": 3, "side": "RIGHT", "body": "Why 3?"}]);
+        let (rounds, items) = from_submit(dir.path(), &from, &submit, None, "sam", &[]);
+        assert_eq!(rounds[0]["round"], 2);
         assert_eq!(
-            comments,
+            items,
             vec![
-                json!({"id": "c1", "github_id": null, "url": null, "path": "a.txt", "line": 3, "side": "RIGHT", "body": "Why 3?", "replies": []})
+                json!({"id": "r2-c1", "round": 2, "kind": "comment", "github_id": null, "url": null,
+                        "path": "a.txt", "line": 3, "side": "RIGHT", "commit": "h1", "body": "Why 3?",
+                        "replies": [], "resolved": null, "outdated": null})
             ]
         );
+    }
+
+    /// A follow-up from before rounds reads as items too: m first, then c1, c2, ...
+    #[test]
+    fn a_follow_up_from_before_rounds_reads_as_items() {
+        let saved =
+            json!({"review_message": {"id": "m", "body": "Why?"}, "comments": [{"id": "c1"}]});
+        let ids: Vec<(Value, Value)> = items(saved.as_object().unwrap())
+            .into_iter()
+            .map(|i| (i["id"].clone(), i["kind"].clone()))
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                (json!("m"), json!("message")),
+                (json!("c1"), json!("comment"))
+            ]
+        );
+        assert!(is_message("m") && is_message("r2-m") && !is_message("r2-c1"));
+        assert_eq!(named("r1-c2"), "your round 1 comment c2");
+        assert_eq!(named("r2-m"), "your round 2 review message");
+        assert_eq!(named("m"), "your review message");
+        assert_eq!(named("c1"), "your comment c1");
+    }
+
+    /// A sync queues a follow-up for a reply in a thread of an earlier round, and for a comment in the
+    /// conversation after round 1's message, though the newest posted review, round 2, has neither.
+    #[test]
+    fn a_reply_in_round_1s_thread_queues_a_follow_up_after_round_2() {
+        let (dir, _) = state_with_rounds();
+        let newest = dir.path().join("runs/20310728T060000Z-12");
+        let node = |id: i64, login: &str, at: &str, review: i64, state: &str| {
+            json!({"databaseId": id, "createdAt": at, "author": {"__typename": "User", "login": login},
+                   "pullRequestReview": {"databaseId": review, "state": state}})
+        };
+        let pr = |replies: Vec<Value>, comments: Vec<Value>, approved: bool| {
+            let state = if approved { "APPROVED" } else { "COMMENTED" };
+            let mut thread = vec![node(70, "sam", "2031-07-27T00:00:00Z", 7, state)];
+            thread.extend(replies);
+            json!({"reviewThreads": {"nodes": [{"comments": {"nodes": thread}}]},
+                   "comments": {"nodes": comments},
+                   "reviews": {"nodes": [{"databaseId": 7, "state": "COMMENTED", "submittedAt": "2031-07-27T00:00:00Z",
+                                          "author": {"login": "sam"}, "body": "Why a queue?"}]}})
+        };
+        let alice = node(81, "alice", "2031-07-29T00:00:00Z", 13, "COMMENTED");
+        let found = new_replies(
+            dir.path(),
+            &newest,
+            &pr(vec![alice.clone()], vec![], false),
+            &[],
+            "sam",
+        );
+        assert_eq!(found.map(|f| (f.count, f.newest)), Some((1, 81)));
+        // A thread of an approval queues none.
+        assert!(
+            new_replies(
+                dir.path(),
+                &newest,
+                &pr(vec![alice], vec![], true),
+                &[],
+                "sam"
+            )
+            .is_none()
+        );
+        let comment = json!({"databaseId": 99, "createdAt": "2031-07-29T00:00:00Z", "author": {"__typename": "User", "login": "alice"}});
+        let found = new_replies(
+            dir.path(),
+            &newest,
+            &pr(vec![], vec![comment.clone()], false),
+            &[],
+            "sam",
+        );
+        assert_eq!(found.map(|f| f.newest), Some(99));
+        // A review with a message but no date still lets the comment count.
+        let mut undated = pr(vec![], vec![comment.clone()], false);
+        undated["reviews"]["nodes"][0]["submittedAt"] = Value::Null;
+        assert!(new_replies(dir.path(), &newest, &undated, &[], "sam").is_some());
+        // With no review message, a conversation comment answers nothing.
+        let mut silent = pr(vec![], vec![comment], false);
+        silent["reviews"]["nodes"][0]["body"] = json!("");
+        assert!(new_replies(dir.path(), &newest, &silent, &[], "sam").is_none());
     }
 }

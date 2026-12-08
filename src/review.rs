@@ -313,6 +313,20 @@ pub fn conversation(pr: &Value, as_of: Option<&str>) -> std::result::Result<Valu
                                  "bot": c["author"]["__typename"] == "Bot", "created_at": c["createdAt"], "body": c["body"]}));
         }
     }
+    // Whether each review thread is resolved on GitHub, and outdated, by its first comment's ID: today's
+    // state even in a replay, since GitHub keeps no history of it. A follow-up shows it with each of
+    // the user's comments. The first 100 threads; one past them reads as unknown.
+    let threads: Vec<Value> = pr["reviewThreads"]["nodes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|t| {
+            let first = t["comments"]["nodes"][0]["databaseId"].as_i64()?;
+            Some(
+                json!({"comment": first, "resolved": t["isResolved"], "outdated": t["isOutdated"]}),
+            )
+        })
+        .collect();
     Ok(json!({
         "pr": {"url": pr["url"], "number": pr["number"], "title": pr["title"], "author": author_login(&pr["author"]), "body": body},
         "as_of": match cutoff {
@@ -321,6 +335,7 @@ pub fn conversation(pr: &Value, as_of: Option<&str>) -> std::result::Result<Valu
         },
         "reviews": reviews,
         "comments": comments,
+        "threads": threads,
     }))
 }
 
@@ -845,14 +860,32 @@ impl Review {
             .and_then(crate::follow_up::since_head)
             .filter(|_| str_of(&self.item, "kind") == Some(crate::follow_up::KIND))
             .map(|since| {
-                crate::follow_up::incremental_diff(
+                let base = format!("refs/whooper/{}/base", self.run_id);
+                let found = crate::follow_up::incremental_diff(
                     &core,
                     &run,
                     since,
                     &head_sha,
-                    &format!("refs/whooper/{}/base", self.run_id),
+                    &base,
                     &merge_base,
-                )
+                );
+                // What changed since each head an earlier follow-up judged the user's comments at,
+                // which tells which of them are settled.
+                let changed: crate::follow_up::Changed =
+                    crate::follow_up::judged_heads(&state, &run, &self.item)
+                        .into_iter()
+                        .map(|from| {
+                            let files = crate::follow_up::changed_since(
+                                &core,
+                                &from,
+                                &head_sha,
+                                &base,
+                                &merge_base,
+                            );
+                            (from, files)
+                        })
+                        .collect();
+                (found, changed)
             });
         // The user's drafts from the PR's previous review, with how their files' lines moved since. A
         // replay of a past review carries none: they are from after it.
@@ -969,13 +1002,15 @@ impl Review {
             );
         }
         let stack_fetched = fetch_stack(&core, &run, pr.as_i64().unwrap_or_default())?;
-        // The comments a follow-up checks, with their threads' replies from github.json, and the
-        // review's message with the comments in the PR's conversation since.
+        // The comments and review messages a follow-up checks, every round's, with their threads'
+        // replies from github.json, and which an earlier follow-up settled.
         let bots = crate::config::review_bots(&self.whooper.values);
         let login = self.whooper.login.as_str();
         let follow_up = match follow_up {
-            Some(since)
-                if crate::follow_up::save(&state, &run, &self.item, &since, login, &bots)? =>
+            Some((since, changed))
+                if crate::follow_up::save(
+                    &state, &run, &self.item, &since, &changed, login, &bots,
+                )? =>
             {
                 prompt::review_follow_up(&self.whooper, &run)?
             }

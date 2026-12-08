@@ -1832,11 +1832,13 @@ did not post, as a follow-up that waits or one you read, takes a listed follow-u
 syncs then leave the PR alone, as for any review you removed without posting it, until a new review
 request.
 
-Before its run starts, the follow-up's review saves `follow-up.json` in its run folder: the posted
-review's comments, c1, c2, ..., in the order you posted them, each with its file and line, its link on
-GitHub, and the replies in its thread, oldest first, from the conversation it reads into
-`github.json`, and the review's message. When GitHub's conversation lacks the posted review, the
-comments come from `submit.json`, without links or replies. It also saves `follow-up.patch`, what the
+Before its run starts, the follow-up's review saves `follow-up.json` in its run folder: every round
+of your reviews of the PR, not only the newest ([Rounds](#rounds)), and each round's message and
+comments, `r1-m`, `r1-c1`, `r1-c2`, ..., in the order you posted them, each with its file and line,
+its link on GitHub, the replies in its thread, oldest first, and whether GitHub shows the thread
+resolved or outdated, from the conversation it reads into `github.json`. When GitHub's conversation
+lacks the posted review, the items come from `submit.json`'s comments alone, without links or
+replies. It also saves `follow-up.patch`, what the
 author changed since `since_head`, the head you commented on or the one a follow-up you did not post
 read: `git diff` from that head to the new one when the PR's merge base did not move, and when it
 moved, as after a rebase, the diff from that head's change replayed onto the new merge base (`git merge-tree`) to the new head, which leaves out what the base
@@ -1847,9 +1849,9 @@ word, whether each is `fixed`, with the file and line at the new head, `fixed_in
 that doesn't hold, `answered` in its thread, quoting the reply, `answer_wrong`, an answer that
 doesn't hold, or still `open`, in the overview's `follow_up`, with `problem`, what is still wrong,
 for the two that don't hold. For each of those with a link on GitHub, it drafts a reply in its thread
-in findings.json's `thread_replies` (`comment`, such as `c1`, and `body`). It also reviews the PR
+in findings.json's `thread_replies` (`comment`, such as `r1-c2`, and `body`), whatever its round. It also reviews the PR
 again at the head for new findings, looking hardest at what changed since. Whooper leaves out an
-entry of `follow_up` that does not fit `schemas/overview.json`, names no comment of `follow-up.json`,
+entry of `follow_up` that does not fit `schemas/overview.json`, names no item of `follow-up.json`,
 names one twice, or doesn't hold without a `problem`, and all of `follow_up` in a review that is no
 follow-up; it skips a thread reply that does not fit, names no comment with a GitHub ID, or answers a
 comment an earlier reply answers, and says why among the review's problems.
@@ -1860,7 +1862,7 @@ status word in its color, Fixed or Answered (green), Fix doesn't hold or Answer 
 Still open or Not checked for one the overview says nothing of (orange), what it asked, the evidence,
 what's still wrong for one that doesn't hold, a link to its thread on GitHub, and the reply drafted in
 its thread. A thread reply starts included, with Leave out, Edit, and Discard; whooper draft takes its
-ID, `reply-c1`, as it takes a finding's, and `remove` discards it. Included, it counts against
+ID, `reply-r1-c2`, as it takes a finding's, and `remove` discards it. Included, it counts against
 approving unless its label is `nit`, and one with no label posts as an issue. whooper-submit names
 each included reply in the request it fingerprints, as `replies` (`comment_id`, the comment's GitHub
 ID, and `body`, with the `AI comment (vetted)` line), posts the review, then posts each reply with
@@ -1870,35 +1872,39 @@ replies, with `response` null; such a submit counts as no posted review, so the 
 checks the review you posted. When a reply fails, the replies after it are not posted, and
 whooper-submit says which.
 
-The review's message is checked too, when it says anything. `follow-up.json`'s `review_message`
-holds it as item `m`, with its link on GitHub and its replies: the comments in the PR's conversation
+Each round's message is checked too, when it says anything, as item `r<n>-m`, with its link on
+GitHub and its replies: the comments in the PR's conversation
 written after you posted the review, by anyone but you and but a bot, and `body_changed`, whether the
-author edited the PR's body since the review read it. The prompt lists `m` first. The agent judges it
+author edited the PR's body since the review read it. The prompt lists a round's message before its
+comments. The agent judges it
 with the same statuses, or `no_ask` for a message that asks nothing, such as thanks or a summary of
 the line comments, which leaves it out of the counts. A message's design question counts as
 `answered` only when someone answers that question, not when the author fixes the line comments. For
-an `m` that doesn't hold or is still `open`, the agent drafts a reply with `comment` `m`. A review
+a message that doesn't hold or is still `open`, the agent drafts a reply with `comment` set to its
+ID, such as `r2-m`. A review
 message has no thread, so whooper-submit posts that reply as a comment in the PR's conversation with
 `POST repos/<o>/<r>/issues/<n>/comments`, its body the `AI comment (vetted)` line, the message quoted,
 and the reply; the request names it as `{"issue_comment": true, "body": ...}`. Your comments shows
-`m` first as Review message, with a link to the review. For example, your review of #12 asked
+it as Review message, with a link to the review. For example, your review of #12 asked
 "Did you consider a batch route instead of the queue?" and left 3 line comments; the author fixed
-the 3 and never answered; the follow-up says `3 of 4 addressed · review message still open`. A follow-up from before this has no `review_message`, and its counts cover its
-comments alone.
+the 3 and never answered; the follow-up says `3 of 4 addressed · review message still open`.
 
 Its row in the lists says `follow-up · 2 of 4 addressed · 1 doesn't hold`, and its notification, when
 `[schedule] notify` names a script, is titled `Whooper followed up on <repo>#<pr>` and starts with
 `Your comments: 2 of 4 addressed · 1 doesn't hold.` Other reviews show none of this. whooper-status
 gives each review `follow_up`: null for a review that is no follow-up, else `addressed`, `total`,
-`wrong`, and `message_open`, true when the review message is still open, which adds `· review message
-still open` to the row, or `{}` while it runs or before its overview says; whooper-show gives `follow_up`, what
+`wrong`, `message_open`, true when the newest round's message is still open, which adds `· review
+message still open` to the row, `earlier_open`, `[round, count]` pairs for the earlier rounds' items
+still open or not checked, which add `· 2 from round 1 still open`, and `resolved_unfixed`, the items
+GitHub shows resolved whose fix is missing or doesn't hold, which add `· 1 resolved on GitHub but not
+fixed`, or `{}` while it runs or before its overview says; whooper-show gives `follow_up`, what
 `follow-up.json` holds, or null, and `findings`' `thread_replies` as Whooper keeps them.
 
 New replies queue a follow-up too, with no code change. For each open PR whose newest posted review
-is a comment, each sync reads the PR's newest 100 review threads and newest 100 conversation
-comments, 8 PRs a read, about 1 point of GitHub's rate limit a PR. A reply in a thread that review
-started, or, when the review has a message, a comment in the PR's conversation written after you
-posted it, by anyone but you (`[user] github_login`) and but a bot (a GitHub Bot account or a login
+is a comment, each sync reads the PR's newest 100 review threads, newest 100 conversation comments,
+and newest 100 reviews, 8 PRs a read, about 1 point of GitHub's rate limit a PR. A reply in any
+thread you started, in any round, in a review that is no approval, or a comment in the PR's
+conversation written after the first of your reviews with a message, by anyone but you (`[user] github_login`) and but a bot (a GitHub Bot account or a login
 in `[github] review_bots`), that the PR's newest review has not seen
 (not in its `github.json`, and written after it started), queues a follow-up at the PR's head with
 `follow_up`'s `new_replies`, `reply_id`, the newest such reply's GitHub ID, and `reply_head`. Its
@@ -1910,8 +1916,35 @@ says `new_replies`. For example, you post a comment on #12; alice replies "15 is
 sync logs `nothing changed; 1 PR open, 1 follow-up queued`, and the follow-up judges whether her
 answer holds.
 
-A follow-up checks the comments of the newest review you posted as a comment, not those of earlier
-ones. When `since_head` is not the head you posted on, the prompt says that Whooper reviewed the PR
+#### Rounds
+
+A follow-up checks every round of your reviews of the PR, so a comment from an earlier round that no
+one answered stays open after you post a newer review. A round is a review of yours on GitHub, posted
+with Whooper or not, that is no approval and starts a thread or has a message, numbered from 1, the
+oldest; a reply you post in a thread is none. An item an earlier follow-up found `fixed` or
+`answered`, or a message it found `no_ask`, is settled while nothing changed since: no reply in its
+thread (or for a message, no comment in the conversation) after that follow-up started, GitHub did not
+reopen its thread, and the PR did not change the comment's file, or the one that follow-up's evidence
+named, since that follow-up's head (for a message, only a `fixed` one depends on the code). Whooper
+finds that follow-up's judgment by the item's GitHub ID, so it carries over from a follow-up from
+before rounds, which named items `c1` and `m`. The prompt lists a settled item in one line without
+asking for a new judgment, and `follow-up.json` gives it `settled` and `earlier`, that judgment. Every
+other item is checked again with evidence: one still open or whose fix or answer didn't hold, one no
+follow-up checked, and one that something unsettled, with `why`, such as ``"`b.txt` changed since the
+last check"``. A thread resolved on GitHub is no fix: an item resolved without one counts as `1
+resolved on GitHub but not fixed`. Settled items count by the status that settled them. For example,
+round 1 of #12 left 6 comments, and a follow-up found 3 fixed and 3 open; you post round 2 with 1
+comment; the author pushes a change to round 2's file only; the next follow-up checks round 1's 3
+open comments and round 2's comment, settles round 1's 3 fixed ones, and its row says `4 of 7
+addressed · 3 from round 1 still open` when only round 2's comment is now fixed.
+
+Your comments lists the items still waiting on the author first (doesn't hold, still open, not
+checked), then those this follow-up found addressed, the newest round first in each, with `Round 2 ·`
+before each when there are several rounds and `Resolved on GitHub, but not fixed ·` where it holds,
+and folds the settled items under `Settled earlier · 3`, each with when it was checked. A follow-up
+from before rounds shows as it did.
+
+When `since_head` is not the head you posted on, the prompt says that Whooper reviewed the PR
 again there and you did not post that review, so what changed since is what is new, while it checks
 each comment against the code at the new head.
 

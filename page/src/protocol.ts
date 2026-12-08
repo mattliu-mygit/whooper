@@ -592,12 +592,10 @@ export interface Shown {
 
 /** follow-up.json: the review a follow-up checks, the head the user posted it on, the head its diff
  * starts at (since_head: the posted head, or a later one a follow-up the user did not post read; left
- * out by an older Whooper), and each comment the user posted there, by the ID the overview's follow_up
- * names it by, with its link on GitHub and its thread's replies; the link is null when Whooper
- * couldn't find the posted review on GitHub. review_message is the review's message as the item m the
- * follow-up checks too, with the comments in the PR's conversation since as its replies, and whether
- * the author edited the PR's body since (null when unknown); left out for a review without a message,
- * and by an older Whooper. */
+ * out by an older Whooper), and what it checks. Since rounds, `rounds` lists each review of the user's
+ * that is no approval, oldest first, and `items` every round's review message (r1-m, ...) and comments
+ * (r1-c1, ...), by the ID the overview's follow_up names them by. A follow-up from before rounds has
+ * `comments` (c1, c2, ...) and `review_message` (m) instead, from the newest review alone. */
 export interface FollowUp {
   run_id: string;
   reviewed_head: string;
@@ -605,8 +603,37 @@ export interface FollowUp {
   head_sha: string;
   review_url: string | null;
   message: string;
-  comments: { id: string; url: string | null; path: string; line: number | null; body: string; replies: FollowUpReply[] }[];
+  rounds?: FollowUpRound[];
+  items?: FollowUpItem[];
+  comments?: { id: string; url: string | null; path: string; line: number | null; body: string; replies: FollowUpReply[] }[];
   review_message?: { id: "m"; url: string | null; body: string; replies: FollowUpReply[]; body_changed?: boolean | null };
+}
+
+/** One review of the user's that a follow-up checks: its number, oldest first from 1, GitHub's ID, its
+ * link, when it was posted, and the head it read. */
+export type FollowUpRound = { round: number; review_id: number | null; url: string | null; submitted_at: string | null; commit: string | null };
+
+/** One item a follow-up checks: a review message (kind message, ID r<n>-m, whose replies are the
+ * comments in the PR's conversation since) or a comment that started a thread (kind comment, ID
+ * r<n>-c<k>), with whether GitHub shows its thread resolved (null when unknown), what the newest
+ * earlier follow-up said of it (earlier), and whether that settles it: it was fixed, answered, or asks
+ * nothing, and nothing changed since, so this follow-up did not check it again. `why` says what
+ * unsettled one that was. */
+export interface FollowUpItem {
+  id: string;
+  round: number;
+  kind: "message" | "comment";
+  github_id: number | null;
+  url: string | null;
+  path?: string | null;
+  line?: number | null;
+  body: string;
+  replies: FollowUpReply[];
+  resolved?: boolean | null;
+  outdated?: boolean | null;
+  earlier?: { status: FollowUpStatus; summary: string; evidence: string; problem?: string; path?: string | null; line?: number | null; run_id: string; head: string };
+  settled?: boolean;
+  why?: string;
 }
 
 /** A reply in a posted comment's thread, or a comment in the PR's conversation after the review. */
@@ -614,7 +641,7 @@ export type FollowUpReply = { author: string; created_at: string; body: string; 
 
 /** What a follow-up review says became of one comment the user posted: fixed and answered when the
  * fix or answer holds, fixed_incorrectly and answer_wrong when it doesn't, which an older follow-up
- * never says, and for the review message m alone, no_ask when it asks nothing. */
+ * never says, and for a review message alone (m, r1-m, ...), no_ask when it asks nothing. */
 export type FollowUpStatus = "fixed" | "fixed_incorrectly" | "answered" | "answer_wrong" | "open" | "no_ask";
 
 /** One image of a PR's description: its type, such as image/png, once Whooper saved it, or why it
@@ -757,20 +784,21 @@ export interface DroppedComment {
  * hold, from findings.json's thread_replies as whooper-show keeps it: whooper-submit posts it as a
  * reply in that thread on GitHub. */
 export interface ThreadReply {
-  /** reply-c1 for the reply to c1, reply-m for the reply to the review message. */
+  /** reply-r1-c2 for the reply to r1-c2, reply-r2-m for the reply to round 2's review message (reply-c1
+   * and reply-m from before rounds). */
   id: string;
-  /** The comment it answers, by its ID in follow-up.json, such as c1, or m for the review message. */
+  /** The item it answers, by its ID in follow-up.json, such as r1-c2, or r2-m for a review message. */
   comment: string;
-  /** That comment's GitHub ID and link; null for m, which has no thread. */
+  /** That comment's GitHub ID and link; null for a review message, which has no thread. */
   github_id: number | null;
   url: string | null;
-  /** null for m, whose reply posts as a comment in the PR's conversation. */
+  /** null for a review message, whose reply posts as a comment in the PR's conversation. */
   path: string | null;
   line: number | null;
   title: string;
   /** The reply as it would post, opened with its Conventional Comments label. */
   body: string;
-  /** For m, the message the reply quotes above its body when it posts. */
+  /** For a review message, the message the reply quotes above its body when it posts. */
   quote?: string;
 }
 
@@ -932,8 +960,8 @@ export interface Overview {
    * uses. A review from before it has none, and one from before its point has only what, why,
    * how_it_fits, and glossary, until whooper explain writes one. */
   explainer?: Explainer;
-  /** For a follow-up review, what became of each comment the user posted, and of the review message
-   * as m, by its ID in follow-up.json. */
+  /** For a follow-up review, what became of each comment and review message the user posted that it
+   * checked, by its ID in follow-up.json; a settled item has no entry. */
   follow_up?: {
     summary: string;
     /** problem says what is still wrong, for fixed_incorrectly and answer_wrong. */
