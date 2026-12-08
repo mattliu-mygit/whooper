@@ -775,7 +775,8 @@ impl Queued {
     /// title, author, url, reason, run_id, when, start, ahead, starts_at, words, can_start}. words is
     /// its row's line after the PR, "follow-up · starts when a review finishes (2 ahead)" or
     /// "re-review · starts at 10:00"; can_start says whooper start <run_id> can start it now; when says
-    /// which round starts it, which whooper queue move does not change.
+    /// which round starts it, which whooper queue move changes only to pull a later round's review into
+    /// the running round (crate::queue_order::move_pr).
     fn to_json(&self) -> Value {
         let (repo, pr) = (&self.item["repo"], &self.item["pr"]);
         json!({
@@ -1554,14 +1555,18 @@ fn read_runs<'a>(state: &'a Path, repos: &Object) -> Result<(Vec<RunFolder>, Rea
     Ok((runs, reader))
 }
 
-/// The PRs of the reviews that wait to start, owner/repo#12, in the order they start: whooper status's
-/// queued, which whooper queue move rearranges.
-pub fn queued_prs(state: &Path, repos: &Object) -> Result<Vec<String>> {
+/// The reviews that wait to start, in the order they start: whooper status's queued, which whooper
+/// queue move rearranges.
+pub fn queued(state: &Path, repos: &Object) -> Result<Vec<crate::queue_order::Waiting>> {
     let (_, reader) = read_runs(state, repos)?;
     Ok(reader
         .queue
-        .iter()
-        .map(|q| crate::round::pr_of(&q.item))
+        .into_iter()
+        .map(|q| crate::queue_order::Waiting {
+            pr: crate::round::pr_of(&q.item),
+            when: q.when,
+            item: q.item,
+        })
         .collect())
 }
 

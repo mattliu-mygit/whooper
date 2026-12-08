@@ -1308,23 +1308,26 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         return { ...result, prs: [], start: { words } };
       }
       case "queue-move": {
-        // As whooper queue move: the PR goes before another's, or to the top or the bottom, and each
-        // round's reviews stay in their round, this round's first.
+        // As whooper queue move: the PR goes before or after another's, or to the top or the bottom,
+        // and each round's reviews stay in their round, this round's first, except that a later
+        // round's review moved next to one of the running round's joins that round.
         const queue = options.status?.queued ?? [];
         const name = (q: QueuedReview) => `${q.repo}#${q.pr}`;
         const moved = queue.find((q) => name(q) === runId);
         if (!moved) throw new Error(`whooper queue move: ${runId} has no review waiting to start; whooper status lists those under queued`);
-        const before = rest[0] === "--before" ? rest[1] : null;
-        if (before !== null && !queue.some((q) => name(q) === before))
-          throw new Error(`whooper queue move: ${before} has no review waiting to start, so ${runId} can't go before it`);
+        const side = rest[0] === "--before" || rest[0] === "--after" ? rest[0].slice(2) : null;
+        const other = side ? queue.find((q) => name(q) === rest[1]) : undefined;
+        if (side && !other) throw new Error(`whooper queue move: ${rest[1]} has no review waiting to start, so ${runId} can't go ${side} it`);
         const others = queue.filter((q) => q !== moved);
-        const at = rest[0] === "--top" ? 0 : before === null ? others.length : others.findIndex((q) => name(q) === before);
-        others.splice(at, 0, moved);
+        const joins = moved.when !== "this-round" && (side ? other?.when === "this-round" : rest[0] === "--top" && others.some((q) => q.when === "this-round"));
+        const at = rest[0] === "--top" ? 0 : !other ? others.length : others.indexOf(other) + (side === "after" ? 1 : 0);
+        const joined: QueuedReview = { ...moved, when: "this-round", start: "waits", starts_at: null, words: `${moved.kind} · starts when a review finishes` };
+        others.splice(at, 0, joins ? joined : moved);
         const rounds = ["this-round", "next-round", "tomorrow"];
         const order = others.map((q, i) => ({ q, i })).sort((a, b) => rounds.indexOf(a.q.when ?? "") - rounds.indexOf(b.q.when ?? "") || a.i - b.i);
         options.status = { ...options.status, queued: order.map(({ q }) => q) };
         changed(["queue-order.json"]);
-        return { pr: runId, queued: options.status.queued!.map(name) };
+        return { pr: runId, queued: options.status.queued!.map(name), pulled: joins };
       }
       case "pause":
       case "resume":
