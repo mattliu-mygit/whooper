@@ -23,6 +23,11 @@ pub const DAYS: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 pub const POLL_TIMEOUT_MINUTES: i64 = 10;
 /// whooper-ask's time limit when the config's [ask] leaves out timeout_minutes.
 pub const ASK_TIMEOUT_MINUTES: i64 = 30;
+/// How long a review, and an ask, may show no activity before its watchdog calls it stalled
+/// (src/watch.rs), when the config's [review] or [ask] leaves out stall_minutes. An ask's is shorter:
+/// the user waits on it, and Devin gives up a silent stream after 4 minutes on its own.
+pub const REVIEW_STALL_MINUTES: f64 = 10.0;
+pub const ASK_STALL_MINUTES: f64 = 5.0;
 /// How many reviews a round runs at once when the config's [review] leaves out parallel, and the most
 /// it may set: each review holds two worktrees and its setup script's services, such as databases, and
 /// its steps start language servers and test runs.
@@ -216,6 +221,9 @@ pub struct Limits {
     pub poll: i64,
     pub review: i64,
     pub ask: f64,
+    /// [review] and [ask] stall_minutes.
+    pub review_stall: f64,
+    pub ask_stall: f64,
     pub parallel: usize,
     pub busy_load_per_cpu: f64,
     pub go_cache_gb: f64,
@@ -370,6 +378,22 @@ pub fn check(values: &Object) -> Result<Limits> {
             config_path().display()
         )
     };
+    let stall = |section: &str, default: f64| -> Result<f64> {
+        let given = match table(values, section).get("stall_minutes") {
+            None => Some(default),
+            Some(v) if v.is_number() => v.as_f64(),
+            Some(_) => None,
+        };
+        match given.filter(|&n| n > 0.0) {
+            Some(n) => Ok(n),
+            None => fail!(
+                "whooper: [{section}] stall_minutes takes a number of minutes above 0; see {}",
+                config_path().display()
+            ),
+        }
+    };
+    let review_stall = stall("review", REVIEW_STALL_MINUTES)?;
+    let ask_stall = stall("ask", ASK_STALL_MINUTES)?;
     read_sync(values)?;
     crate::skills::check(values)?;
     crate::skill_source::check(values)?;
@@ -377,6 +401,8 @@ pub fn check(values: &Object) -> Result<Limits> {
         poll,
         review,
         ask,
+        review_stall,
+        ask_stall,
         parallel: parallel as usize,
         busy_load_per_cpu,
         go_cache_gb,
@@ -699,14 +725,14 @@ pub fn read_settings(values: &Object) -> Result<Value> {
     );
     with(
         "review",
-        json!({"parallel": REVIEW_PARALLEL})
+        json!({"parallel": REVIEW_PARALLEL, "stall_minutes": REVIEW_STALL_MINUTES})
             .as_object()
             .cloned()
             .unwrap(),
     );
     with(
         "ask",
-        json!({"timeout_minutes": ASK_TIMEOUT_MINUTES})
+        json!({"timeout_minutes": ASK_TIMEOUT_MINUTES, "stall_minutes": ASK_STALL_MINUTES})
             .as_object()
             .cloned()
             .unwrap(),
@@ -1395,6 +1421,8 @@ mod tests {
                 poll: 10,
                 review: 45,
                 ask: 10.0,
+                review_stall: REVIEW_STALL_MINUTES,
+                ask_stall: ASK_STALL_MINUTES,
                 parallel: 3,
                 busy_load_per_cpu: 1.5,
                 go_cache_gb: 20.0,

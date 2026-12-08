@@ -249,7 +249,8 @@ tests run side by side instead of one file after another; a new file there needs
 `bin/whooper settings get` prints the settings `schemas/settings.json` describes as JSON, with
 Whooper's defaults for what the config leaves out. They are the ones a settings form may edit:
 the AI each job runs on, `[schedule]`, `[poll] timeout_minutes`, each AI's models, `[review]`
-`timeout_minutes`, `parallel`, and `skills`, `[ask] timeout_minutes`, and `[sync]`.
+`timeout_minutes`, `stall_minutes`, `parallel`, and `skills`, `[ask] timeout_minutes` and
+`stall_minutes`, and `[sync]`.
 `bin/whooper settings set '{"schedule": {"interval_minutes": 30}}'` saves part of them. It checks
 the values against the schema, and the config as it would be saved with the checks Whooper runs
 when it starts, and only then rewrites the lines of those keys, keeping the file's comments. On a
@@ -525,6 +526,7 @@ the cause stops every review until you fix it, and `pr` when it stops only this 
 | `repo_not_configured` | Whooper isn't set up for this repo | `pr` | The cache has no clone of the repo. |
 | `agent_no_findings` | The review agent left no usable findings | `pr` | The agent ended without `findings.json`, or with findings that do not fit the schema. |
 | `time_limit` | The review ran past its time limit | `pr` | The run passed `[review] timeout_minutes`. |
+| `stopped_by_user` | You stopped the review | `pr` | `bin/whooper stop`, or the page's Stop, stopped it. Nothing retries it on its own. |
 | `unknown` | The review stopped unexpectedly | `pr` | Anything else, such as an interrupt or another failed command. |
 
 whooper-review saves the cause in `failure.json` as it stops the review. A review from before then
@@ -650,6 +652,38 @@ stop it. It refuses a review that is still running, since a Devin review may sti
 `findings.json`, a review that did not finish, a run whose `run.json` it cannot read, a review that
 includes no comment, has no message, and does not approve, and a run it already submitted, so a
 review never posts twice.
+
+## See a stuck review or answer
+
+While a review runs, its watchdog keeps `progress.json` in the run directory: the step (`fetch`,
+`prepare`, `setup`, `test-gaps`, `agent`, `connections`, `examples`, `mutation`, `teardown`,
+`cleanup`), when it started, the command it waits on, and its last activity. Activity is a change in
+the run directory, CPU time used by what the review started (over 1% of the time), or for an ask any
+line of its transcript but a connection retry. whooper-status gives a running review's `progress`,
+and its row says the step, such as `Agent since 3:42 PM`; the page counts it on, `Agent · 12 min ·
+last activity 20 s ago`.
+
+A step with no activity for `[review] stall_minutes` (10) is stalled: its row says `No progress
+since 3:42 PM · waiting on git fetch --quiet origin`, with the dot of something to look at, Stop,
+and Rerun review, and [schedule] notify runs once. The watchdog checks GitHub and the agent's
+service with a HEAD request each, every 2 minutes once activity stops. When the agent runs, the Mac
+is online, and the connection dropped meanwhile or the agent runs no command of its own, it stops
+the agent and starts it again from its prompt, at most twice per review, within `[review]
+timeout_minutes`. While the Mac is offline the row says `Offline · will retry when back` and no
+restart is used. A `devin -p` that gives up on the connection (`send a message to continue
+retrying`) starts again the same way once online.
+
+An ask works the same way with `[ask] stall_minutes` (5), in `asks/<n>.progress.json`, which
+whooper show gives as the ask's `progress`; it resumes its session, told its last turn was cut, and
+its steps add `Connection dropped · resumed at 3:42 PM`. Devin's ACP server ends a turn with a
+retryable connection error after about 10 minutes offline, after which the ask resumes once online.
+`bin/whooper ask <run-id> --resume <n>`, the Ask panel's Retry on a stalled answer, resumes it at
+once without using one of the two.
+
+`bin/whooper stop <run-id>` stops a running review: it leaves `stopped-by-user` in the run
+directory, which makes the review fail as `stopped_by_user` and keeps it off the recheck list, and
+waits up to a minute for it to end. `bin/whooper rerun` of a stalled review stops it the same way
+first; of a running review that is not stalled, it still refuses.
 
 ## Skip a review
 

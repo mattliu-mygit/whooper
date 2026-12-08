@@ -42,6 +42,7 @@ mod stack;
 mod status;
 mod submit;
 mod sync;
+mod watch;
 mod work;
 
 use std::ffi::OsString;
@@ -121,6 +122,13 @@ enum Command {
         #[arg(long)]
         force_full: bool,
     },
+    /// Stops running reviews, which then show as stopped by you, and nothing retries on its own;
+    /// Rerun review starts one again.
+    Stop {
+        #[arg(long = "item")]
+        item: Vec<String>,
+        run_id: Option<String>,
+    },
     /// Marks reviews skipped, or with --undo unmarks them.
     Skip {
         #[arg(long = "item")]
@@ -192,7 +200,7 @@ enum Command {
         #[arg(long, hide = true)]
         user: bool,
     },
-    /// Answers a question about a review: <run-id> <question> [--finding <finding-id>] [--quote <text> [--from <where>]] [--thread <n>] [--json], or asks an interrupted, stopped, or failed one again: <run-id> --retry <n> [--json], or stops one that runs: <run-id> --stop <n> [--json].
+    /// Answers a question about a review: <run-id> <question> [--finding <finding-id>] [--quote <text> [--from <where>]] [--thread <n>] [--json], or asks an interrupted, stopped, or failed one again: <run-id> --retry <n> [--json], or stops one that runs: <run-id> --stop <n> [--json], or starts its agent again in the same session, as for an answer that stalled: <run-id> --resume <n> [--json].
     Ask {
         #[arg(allow_hyphen_values = true, num_args = 0..)]
         args: Vec<String>,
@@ -536,6 +544,9 @@ fn run(cli: Cli) -> Result<()> {
                         .collect();
                     print_each(&runs, done)?
                 }
+                Command::Stop { item, run_id } => each(&runs_of(item, run_id, "stop")?, |run| {
+                    work::stop(&state, run)
+                })?,
                 Command::Skip { item, run_id, undo } => {
                     each(&runs_of(item, run_id, "skip")?, |run| {
                         work::skip(&state, run, undo)
@@ -595,6 +606,7 @@ fn usage(command: &str) -> Option<&'static str> {
         }
         "reviews" => "usage: whooper reviews [--since <time>]",
         "rerun" | "retry" => "usage: whooper rerun (<run-id> | --item <run-id>...) [--force-full]",
+        "stop" => "usage: whooper stop (<run-id> | --item <run-id>...)",
         "skip" => "usage: whooper skip (<run-id> | --item <run-id>...) [--undo]",
         "remove" => "usage: whooper remove (<run-id> | --item <run-id>...) [--undo]",
         "settings" => "usage: whooper settings get | set <json>",

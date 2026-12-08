@@ -311,6 +311,8 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     return asks.get(runId)!;
   }
   /** Saves ask `id` of run `runId` changed, as whooper-ask rewrites asks/<id>.json. */
+  /** The runs whooper stop stopped. */
+  const stopped = new Set<string>();
   function saveAsk(runId: string, ask: Ask) {
     asks.set(runId, asksOf(runId).map((a) => (a.id === ask.id ? ask : a)));
     changed([`runs/${runId}/asks/${ask.id}.json`]);
@@ -514,6 +516,12 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       review.removed_by_user = removed.has(review.run_id);
       if (submitted.has(review.run_id)) review.submitted = { event: draftsOf(review.run_id).event, at: "2031-07-27T15:40:00-07:00" };
       if (review.skipped_by_user || review.removed_by_user || review.submitted) review.needs_you = false;
+      // A review whooper stop stopped fails, as stopped by the user, with no progress.
+      if (stopped.has(review.run_id)) {
+        review.outcome = "failed";
+        review.progress = null;
+        review.cause = { id: "stopped_by_user", summary: "You stopped the review", scope: "pr" };
+      }
       // The fake runs no review, so a rerun stays queued, starting as userStart says. A skip after it
       // holds it back.
       const rerun = review.skipped_by_user ? undefined : reruns.get(review.run_id);
@@ -837,6 +845,10 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         return mark(skipped, "whooper-skip", "skipped", runId, ...flags);
       case "remove":
         return mark(removed, "whooper-remove", "removed", runId, ...flags);
+      case "stop":
+        stopped.add(runId);
+        changed([`runs/${runId}/stopped-by-user`]);
+        return `stopped ${runId}; Whooper won't retry it on its own, and bin/whooper rerun ${runId} starts it again`;
       case "start-now": {
         const all = marked();
         const review = all.reviews.find((r) => r.run_id === runId);
@@ -905,6 +917,14 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       queues.set(runId, all);
       changed([`runs/${runId}/asks/queue.json`]);
       return { thread: Number(queue), queued };
+    }
+    const resume = flag("--resume");
+    if (resume !== undefined) {
+      const old = asksOf(runId).find((a) => a.id === Number(resume));
+      if (!old || old.status !== "asking") throw new Error(`whooper-ask: ask ${resume} is not being answered`);
+      const { progress: _, ...going } = old;
+      saveAsk(runId, going);
+      return structuredClone(going);
     }
     const stop = flag("--stop");
     if (stop !== undefined) {
@@ -1108,7 +1128,8 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         roundsRunning -= 1;
       }
     } else await options.wait?.(action, args);
-    if (action === "skip" || action === "remove" || action === "retry" || action === "review-anyway" || action === "start-now") return actOnRuns(action, args);
+    if (action === "skip" || action === "stop" || action === "remove" || action === "retry" || action === "review-anyway" || action === "start-now")
+      return actOnRuns(action, args);
     const refusal = options.refuse?.(action, args);
     if (refusal) throw new Error(refusal);
     const [runId, ...rest] = args;

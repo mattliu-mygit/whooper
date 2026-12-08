@@ -865,6 +865,17 @@ export function createPageStore(link: HostLink) {
     }
   }
 
+  /** Starts ask `ask`'s stalled agent again in its session (whooper ask --resume), keeping its
+   * answer so far and steps; its watchdog takes the request within seconds. */
+  async function resumeAsk(ask: number) {
+    const id = runId();
+    try {
+      await call("ask", [id, "--resume", String(ask), "--json"]);
+    } finally {
+      if (openRun() === id) await readAsks(id);
+    }
+  }
+
   function readDrafts(id: string) {
     return coalesce(`draft ${id}`, async () => {
       if (openRun() !== id) return;
@@ -1147,7 +1158,7 @@ export function createPageStore(link: HostLink) {
    * one after another, such as 32, 32, and 18 for "Remove all 82"; after each call but the last,
    * progress hears how many runs it has acted on of how many. */
   async function actOn(
-    action: "skip" | "remove" | "retry" | "review-anyway" | "start-now",
+    action: "skip" | "stop" | "remove" | "retry" | "review-anyway" | "start-now",
     ids: readonly string[],
     flags: string[] = [],
     progress?: (done: number, total: number) => void,
@@ -1324,6 +1335,7 @@ export function createPageStore(link: HostLink) {
       }
     },
     stopAsk,
+    resumeAsk,
     /** Conversation `thread`'s queue in the review shown, or undefined before anything was queued or
      * asked in it this page load. */
     askQueue: (thread: number): AskQueue | undefined => {
@@ -1492,6 +1504,8 @@ export function createPageStore(link: HostLink) {
     skip: (undo = false) => act("skip", [runId(), ...(undo ? ["--undo"] : [])]),
     remove: (undo = false) => act("remove", [runId(), ...(undo ? ["--undo"] : [])]),
     retry: () => act("retry", [runId()]),
+    /** Stop: stops the open review, which stalled, and which then nothing retries on its own. */
+    stop: () => act("stop", [runId()]),
     /** Start now: starts the re-review or follow-up queued for the open review's PR now. */
     startNow: () => act("start-now", [runId()]),
     /** Review anyway: queues a full review of the open review's PR, which the agent declined. */

@@ -50,6 +50,11 @@ use crate::config::{self, Whooper};
 use crate::fsx::{self, Result};
 use crate::proc::{self, Ended};
 
+/// The exit code of a run whose CLI gave up reaching the model and says a new prompt retries, as
+/// Devin's ACP server does after about 10 minutes without a connection (devin::converse): an ask
+/// resumes its session once the Mac is online again (src/watch.rs).
+pub const DROPPED: i32 = 75;
+
 /// The gh commands a request's resolution may run, each of which only reads.
 const GH_READS: [&str; 3] = ["gh pr list", "gh pr view", "gh search prs"];
 /// The commands an ask's agent runs by their short names (tools_path): whooper ask-read and whooper
@@ -219,6 +224,10 @@ pub enum Event {
     /// A tool call, by Claude Code's name of the tool, such as Read or Bash, with its input as Claude
     /// Code gives it, such as {"command": "gh pr view 1"}.
     Tool { name: String, input: Value },
+    /// The CLI lost its connection to the model and sends the request again: the message it was
+    /// writing starts over, so its text so far goes (Devin's `_cognition.ai/connection_retry`, which
+    /// Devin 3000.11.234 sends 4 minutes into a silent stream and then for each new try).
+    Retry,
 }
 
 /// The agent name names, or a failure for one Whooper cannot run, which the config's check rules out.
@@ -240,7 +249,26 @@ pub fn run(
     folder: Option<&Path>,
     env: &[(String, String)],
 ) -> Result<Ended> {
+    run_watched(whooper, agent_name, job, limit, folder, env, None)
+}
+
+/// run, telling watch the agent's process ID as it starts, so the watchdog can find the command it
+/// waits on and stop it to start it again (src/watch.rs).
+pub fn run_watched(
+    whooper: &Whooper,
+    agent_name: &str,
+    job: &Job,
+    limit: Duration,
+    folder: Option<&Path>,
+    env: &[(String, String)],
+    watch: Option<&crate::watch::Watch>,
+) -> Result<Ended> {
     let agent = agent(agent_name)?;
+    let started = |pid: u32| {
+        if let Some(watch) = watch {
+            watch.started(pid as i32);
+        }
+    };
     let mut s = Start {
         whooper,
         env,
@@ -270,7 +298,10 @@ pub fn run(
     };
     prepare(&mut command);
     let spawn_and_wait = |command: &mut std::process::Command| match proc::spawn(command) {
-        Ok(mut child) => proc::wait(&mut child, Some(limit)),
+        Ok(mut child) => {
+            started(child.id());
+            proc::wait(&mut child, Some(limit))
+        }
         Err(e) => {
             eprintln!("whooper: could not start {agent_name}: {e}");
             Ended::Exited(127)
@@ -280,7 +311,7 @@ pub fn run(
         Some(acp) => {
             let mut server = acp.command(whooper);
             prepare(&mut server);
-            match devin::converse(&acp, server, limit) {
+            match devin::converse(&acp, server, limit, &started) {
                 Some(ended) => ended,
                 None => {
                     eprintln!("whooper: devin acp did not start; running devin -p instead");
@@ -331,6 +362,17 @@ pub fn streams(agent: &str, ask: bool) -> bool {
         Some(Agent::Claude | Agent::Codex) => true,
         Some(Agent::Devin) => ask,
         None => false,
+    }
+}
+
+/// The host of the service each agent's CLI reaches its model at, which the watchdog's connection
+/// check reaches too (src/watch.rs): Devin's as its CLI 3000.11.234 reaches it.
+pub fn host(agent: &str) -> &'static str {
+    match Agent::from_name(agent) {
+        Some(Agent::Claude) => "api.anthropic.com",
+        Some(Agent::Devin) => "server.codeium.com",
+        Some(Agent::Codex) => "api.openai.com",
+        None => "api.github.com",
     }
 }
 

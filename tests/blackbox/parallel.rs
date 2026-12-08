@@ -130,13 +130,13 @@ fn a_round_runs_parallel_reviews_at_once_in_the_order_it_chose_them_and_no_more(
     let head = fake_prs(&w, &prs, 2, &counted(&agents, 4.0));
     let log = w.root().join("log");
     let mut round = w.start(&["round"], &log);
-    // While two run, the round lists both, and each has its row in Reviewing.
+    // While two run, the round lists both, and each has its row in Reviewing, which says its step.
     let rows = |status: &Value| {
         status["items"]
             .as_array()
             .unwrap()
             .iter()
-            .filter(|i| i["detail"].as_str().unwrap().contains("reviewing since "))
+            .filter(|i| i["group"] == "reviewing" && i["dot"] == "running")
             .count()
     };
     let mut two = Value::Null;

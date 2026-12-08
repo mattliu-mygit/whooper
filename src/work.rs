@@ -1,5 +1,5 @@
 //! Review work: the PR records under prs/, the recheck list under rechecks/, and the commands that
-//! change what a run means: rerun, skip, remove, and a review that waits.
+//! change what a run means: rerun, stop, skip, remove, and a review that waits.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -8,7 +8,10 @@ use serde_json::{Value, json};
 
 use crate::fail;
 use crate::fsx::{self, Object, Result, read_object, str_of};
-use crate::status::{REMOVED_BY_USER, SKIPPED_BY_USER, parse_run_id, run_dir, running_runs};
+use crate::status::{
+    PROGRESS, REMOVED_BY_USER, SKIPPED_BY_USER, STOPPED_BY_USER, parse_run_id, run_dir,
+    running_runs,
+};
 
 /// Records fail at most this many times at one head before select stops retrying it.
 pub const MAX_FAILURES: i64 = 3;
@@ -220,6 +223,39 @@ fn run_to_change(state: &Path, run_id: &str, command: &str, verb: &str) -> Resul
     Ok(run)
 }
 
+/// How long whooper stop waits for a review it stopped to end: its cleanup runs the teardown script
+/// and cleans its checkouts, and its agent gets 4 seconds to end before a SIGKILL (proc::stop_tree).
+const STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// whooper stop: stops a running review, which then says the user stopped it, and which nothing
+/// retries on its own (it leaves STOPPED_BY_USER, which the review's cleanup reads), and waits up to
+/// STOP_WAIT for it to end. Rerun review starts it again.
+pub fn stop(state: &Path, run_id: &str) -> Result<String> {
+    let run = run_dir(state, run_id, "whooper-stop")?;
+    let item = read_object(&run.join("run.json")).unwrap_or_default();
+    let name = named(run_id, &item);
+    let Some(pid) = running_runs(state).get(run_id).copied() else {
+        return Ok(format!("{name} is not running"));
+    };
+    fs::write(run.join(STOPPED_BY_USER), "")?;
+    unsafe { libc::kill(pid as i32, libc::SIGTERM) };
+    let deadline = std::time::Instant::now() + STOP_WAIT;
+    while running_runs(state).contains_key(run_id) && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    if running_runs(state).contains_key(run_id) {
+        fail!("whooper-stop: asked {name} to stop, but it still cleans up after a minute");
+    }
+    Ok(format!(
+        "stopped {name}; Whooper won't retry it on its own, and bin/whooper rerun {run_id} starts it again"
+    ))
+}
+
+/// Whether a running review's watchdog says it stalled (src/watch.rs).
+fn stalled(run: &Path) -> bool {
+    crate::watch::read(&run.join(PROGRESS))["stalled_since"].is_string()
+}
+
 fn named(run_id: &str, item: &Object) -> String {
     match (str_of(item, "repo"), item.get("pr")) {
         (Some(repo), Some(pr)) => format!("{run_id} ({repo}#{pr})"),
@@ -270,8 +306,9 @@ impl Rerun {
 /// whatever earlier reviews did there. Records keep the word retry from before the command became
 /// rerun, so a record an older Whooper wrote still counts. A removed run is unmarked. With force_full,
 /// as Review anyway passes, the item says force_full, and the review's prompt tells the agent the user
-/// asked for a full review, which it may not skip; without it, a rerun asks for none. The caller asks
-/// whooper run to start it now (crate::round::start_now).
+/// asked for a full review, which it may not skip; without it, a rerun asks for none. A review that
+/// still runs is refused, unless its watchdog says it stalled: that one stops first, as whooper stop
+/// stops it. The caller asks whooper run to start it now (crate::round::start_now).
 pub fn rerun(state: &Path, run_id: &str, force_full: bool) -> Result<Rerun> {
     let run = run_dir(state, run_id, "whooper-rerun")?;
     let Some(item) = read_object(&run.join("run.json"))
@@ -286,7 +323,14 @@ pub fn rerun(state: &Path, run_id: &str, force_full: bool) -> Result<Rerun> {
         str_of(&item, "repo").unwrap_or_default(),
         &item["pr"].to_string(),
     )?;
-    let run = run_to_change(state, run_id, "whooper-rerun", "rerun")?;
+    // A stalled review stops first, as whooper stop stops it, and is then rerun.
+    let run = match run_dir(state, run_id, "whooper-rerun")? {
+        run if running_runs(state).contains_key(run_id) && stalled(&run) => {
+            stop(state, run_id)?;
+            run
+        }
+        _ => run_to_change(state, run_id, "whooper-rerun", "rerun")?,
+    };
     let mut at_head = item.clone();
     // The parent's head a request reviewed against holds only at the head it was asked at.
     if str_of(&item, "head_sha") != Some(&head_now) {

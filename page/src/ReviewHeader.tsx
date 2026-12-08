@@ -1,4 +1,4 @@
-import { createMemo, For, Show } from "solid-js";
+import { createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 import { ArrowLeftIcon, Button, Menu, type MenuItem } from "@prompting-time/ui";
 import { createFeedback, FeedbackLine, type Said } from "./feedback";
 import { readPatch } from "./patch";
@@ -7,7 +7,7 @@ import type { ReviewMode } from "./review/OverviewReview";
 import { REVIEW_VIEWS, viewHasData, viewListed, type ReviewViews } from "./review/views";
 import type { PageStore } from "./store";
 import { SinceImpactLine } from "./SinceImpact";
-import { aiLabel, shortDate, shortSha, sizeWords, startedText, startOf } from "./text";
+import { aiLabel, PROGRESS_TICK_MS, progressWords, recoveryWords, shortDate, shortSha, sizeWords, startedText, startOf } from "./text";
 
 /** "Review 2 · dc0c0bf · 3:12 PM": the version, the commit it reviewed, and when it ended or started. */
 export function versionLabel(review: StatusReview, number: number): string {
@@ -19,7 +19,9 @@ export function versionLabel(review: StatusReview, number: number): string {
  * lacks. A review the agent declined offers Review anyway in its body instead. */
 export function rerunnable(store: PageStore): boolean {
   const review = store.entry();
-  return !!review && !store.earlier() && review.outcome !== "running" && !review.skipped && review.repo !== null && review.head_sha !== null;
+  // A stalled review reruns too: whooper rerun stops it first.
+  const idle = review?.outcome !== "running" || !!review?.progress?.stalled_since;
+  return !!review && !store.earlier() && idle && !review.skipped && review.repo !== null && review.head_sha !== null;
 }
 
 /** The pull request's page on GitHub: whooper-status's url, or for a review that has none, the
@@ -112,6 +114,10 @@ export function ReviewHeader(props: {
     void opening.run("Opening the pull request on GitHub…", async () => (await store.openUrl(url), {}));
   };
   const busy = () => store.held() || feedback.pending();
+  // A running review's progress counts on by the second while the review stays open.
+  const [clock, setClock] = createSignal(Date.now());
+  const ticking = setInterval(() => setClock(Date.now()), PROGRESS_TICK_MS);
+  onCleanup(() => clearInterval(ticking));
 
   /** Says pending at once, runs task, then says what `said` makes of what it printed, or why it failed. */
   function run(pending: string, task: () => Promise<string>, said: (printed: string) => Said) {
@@ -143,6 +149,9 @@ export function ReviewHeader(props: {
         const newest = () => versions()[versions().length - 1] ?? review();
         const earlier = () => store.earlier();
         const running = () => review().outcome === "running";
+        // A running review whose watchdog saw no activity for [review] stall_minutes (src/watch.rs).
+        const stalled = () => running() && !!review().progress?.stalled_since;
+        const stop = () => run("Stopping this review…", () => store.stop(), () => ({ text: "Stopped this review. Whooper won't retry it on its own." }));
         const problem = () => review().outcome === "failed" || review().outcome === "waiting";
         const removed = () => !earlier() && review().removed_by_user;
         const canRerun = () => rerunnable(store);
@@ -208,8 +217,10 @@ export function ReviewHeader(props: {
                 {(label) => <span class="w-hint w-review-ai">{label()}</span>}
               </Show>
               <span class="w-spacer" />
-              <Show when={running() && !earlier()}>
-                <span class="w-hint">Reviewing… started {shortDate(review().started_at)}</span>
+              <Show when={running() && !earlier() && !stalled()}>
+                <span class="w-hint">
+                  {review().progress ? progressWords(review().progress!, clock()) : `Reviewing… started ${shortDate(review().started_at)}`}
+                </span>
               </Show>
               <Show when={canSkip()}>
                 <Show when={review().skipped_by_user} fallback={
@@ -235,7 +246,7 @@ export function ReviewHeader(props: {
                   Remove
                 </Button>
               </Show>
-              <Show when={canRerun()}>
+              <Show when={canRerun() && !stalled()}>
                 <Button variant={problem() || newCommits() ? "primary" : "plain"} disabled={busy()} onClick={rerun}>
                   Rerun review
                 </Button>
@@ -269,6 +280,25 @@ export function ReviewHeader(props: {
               </Show>
             </div>
             <TitleRow store={store} entry={review()} onOpen={openPullRequest} />
+            <Show when={stalled() && !earlier() ? review().progress : null}>
+              {(progress) => (
+                <div class="w-banner w-stalled" role="alert">
+                  <span>
+                    <strong>{progressWords(progress(), clock())}</strong>
+                    <Show when={recoveryWords(progress())}>{(words) => <> · {words()}</>}</Show>
+                    <Show when={!progress().offline && progress().recoveries_left === 0}> · Whooper won't restart it again on its own</Show>
+                  </span>
+                  <span class="w-banner-actions">
+                    <Button disabled={busy()} onClick={stop}>
+                      Stop
+                    </Button>
+                    <Button variant="primary" disabled={busy()} onClick={rerun}>
+                      Rerun review
+                    </Button>
+                  </span>
+                </div>
+              )}
+            </Show>
             <Show when={removed()}>
               <div class="w-banner" role="note">
                 <span>

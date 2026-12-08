@@ -1319,6 +1319,8 @@ notes = "notes.md"
                 poll: 10,
                 review: 45,
                 ask: 10.0,
+                review_stall: config::REVIEW_STALL_MINUTES,
+                ask_stall: config::ASK_STALL_MINUTES,
                 parallel: 3,
                 busy_load_per_cpu: 1.5,
                 go_cache_gb: 20.0,

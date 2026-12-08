@@ -1,4 +1,4 @@
-import { createMemo, createSignal, flush, For, onSettled, Show, untrack } from "solid-js";
+import { createMemo, createSignal, flush, For, onCleanup, onSettled, Show, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import {
   Button,
@@ -12,7 +12,7 @@ import {
   type MenuItem,
 } from "@prompting-time/ui";
 import manifest from "../../prompting-time-plugin.json";
-import type { Dot, ListedReview, ListStack, QueuedRequest, QueuedReview, StatusItem, StatusReview } from "./protocol";
+import type { Dot, ListedReview, ListStack, Progress, QueuedRequest, QueuedReview, StatusItem, StatusReview } from "./protocol";
 import type { Outcome, PageStore, Span } from "./store";
 import { createFeedback, FeedbackLine, LineView, message, type Line } from "./feedback";
 import { RequestReview } from "./RequestReview";
@@ -20,7 +20,7 @@ import { findKey } from "./review/find";
 import type { StackPanelState } from "./StackPanel";
 import { notReviewed, prUrl, wholeStack, type StackList, type StackPr } from "./stacks";
 import { TabHeader } from "./TabHeader";
-import { plural, shortDate, sizeWords, startedText, startOf, startWords } from "./text";
+import { plural, PROGRESS_TICK_MS, progressWords, shortDate, sizeWords, startedText, startOf, startWords } from "./text";
 
 /** Six dots, the handle that drags a row to another place, drawn as @prompting-time/ui draws its icons. */
 function GripIcon() {
@@ -150,6 +150,9 @@ interface Row {
   menu: RowAction[];
   /** Whether its review still runs, which keeps Remove and Rerun from it. */
   running: boolean;
+  /** A running review's progress, and the words of its detail that the page replaces with what the
+   * progress says now, "Agent · 12 min · last activity 20 s ago". */
+  progress?: { words: string; value: Progress };
   /** The PR on GitHub, which the row opens instead of a route: a review whooper request queued that
    * has no review of its own yet, or a queued review. */
   url?: string;
@@ -274,7 +277,7 @@ function groupStacks(sections: Section[], whole: (id: string) => StackPr[] | nul
   });
 }
 
-export type RowAction = "skip" | "unskip" | "remove" | "restore" | "retry" | "anyway" | "start" | "rewrite";
+export type RowAction = "skip" | "unskip" | "stop" | "remove" | "restore" | "retry" | "anyway" | "start" | "rewrite";
 
 /** What each row action calls, and how its notice words what it did: `what` is the review's quoted
  * title, or "3 reviews". Skip and Remove offer Undo, which is Undo skip and Restore. `counted` puts how
@@ -288,7 +291,7 @@ export const ACTIONS: Record<
     counted(count: string): string;
     verb: string;
     asks: string;
-    command: "skip" | "remove" | "retry" | "review-anyway" | "start-now" | "rewrite-places";
+    command: "skip" | "stop" | "remove" | "retry" | "review-anyway" | "start-now" | "rewrite-places";
     flags: string[];
     done(what: string, outcomes: Outcome[]): string;
     /** What the list's line says the moment the action is pressed, for `what` of `count` reviews. */
@@ -320,6 +323,18 @@ export const ACTIONS: Record<
     done: (what, outcomes) => `${what} ${outcomes.length === 1 ? "is" : "are"} no longer skipped.`,
     pending: (what) => `Undoing skip for ${what}…`,
     row: "undoing skip…",
+  },
+  // Stop, for a review that stalled: whooper stop stops it, and nothing retries it on its own.
+  stop: {
+    label: "Stop",
+    counted: (count) => `Stop ${count}`,
+    verb: "Stop",
+    asks: "Their reviews stop and move to Review failed, and Whooper doesn't retry them on its own; Rerun starts one again.",
+    command: "stop",
+    flags: [],
+    done: (what) => `Stopped ${what}.`,
+    pending: (what) => `Stopping ${what}…`,
+    row: "stopping…",
   },
   remove: {
     label: "Remove from the list",
@@ -492,6 +507,7 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters; stac
     const menu: RowAction[] = [];
     if (actions.includes("skip")) menu.push("skip");
     else if (review.skipped_by_user) menu.push("unskip");
+    if (actions.includes("stop")) menu.push("stop");
     if (actions.includes("remove")) menu.push("remove");
     if (actions.includes("retry")) menu.push("retry");
     if (actions.includes("review-anyway")) menu.push("anyway");
@@ -508,6 +524,7 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters; stac
       text: searchText(item.title, item.detail ?? "", review),
       menu,
       running: review.outcome === "running",
+      progress: review.progress && item.progress_words ? { words: item.progress_words, value: review.progress } : undefined,
     };
   };
   const current = () => (store.state.listed?.reviews ?? []).filter((review): review is Current => review.item !== null);
@@ -1099,6 +1116,10 @@ function RowList(props: {
   // a skip or a removal, and why any of it failed. The rows it runs on say so in their detail line.
   const feedback = createFeedback();
   const [acting, setActing] = createSignal<{ ids: ReadonlySet<string>; words: string } | null>(null);
+  // A running review's progress counts on by the second while the list stays open (progressWords).
+  const [clock, setClock] = createSignal(Date.now());
+  const ticking = setInterval(() => setClock(Date.now()), PROGRESS_TICK_MS);
+  onCleanup(() => clearInterval(ticking));
   /** Whether the action controls are disabled: while an action runs, and the store's hold after it. */
   const busy = () => store.held() || feedback.pending();
   // Rewrite places takes minutes, so it has a line of its own and leaves the other actions free while
@@ -1189,7 +1210,8 @@ function RowList(props: {
    * to it now. */
   const detailOf = (row: Row) => {
     const now = acting();
-    return [row.detail, row.size, row.day, now?.ids.has(row.id) ? now.words : null, rewriting().has(row.id) ? ACTIONS.rewrite.row : null]
+    const detail = row.progress ? row.detail.replace(row.progress.words, progressWords(row.progress.value, clock())) : row.detail;
+    return [detail, row.size, row.day, now?.ids.has(row.id) ? now.words : null, rewriting().has(row.id) ? ACTIONS.rewrite.row : null]
       .filter(Boolean)
       .join(" · ");
   };
