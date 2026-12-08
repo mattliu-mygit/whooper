@@ -268,7 +268,12 @@ fn the_manifest_names_only_bin_whooper_and_files_in_the_checkout() {
     assert_eq!(manifest["start"], json!(["bin/whooper", "run"]));
     for action in manifest["actions"].as_array().unwrap() {
         assert_eq!(action["command"][0], "bin/whooper");
-        assert_eq!(action["confirm"], action["name"] == "submit");
+        // The actions that write to GitHub, and only they, ask the user to confirm first.
+        let posts = matches!(
+            action["name"].as_str(),
+            Some("submit" | "edit-review-message")
+        );
+        assert_eq!(action["confirm"], posts, "{}", action["name"]);
     }
     assert!(root.join(manifest["settings"].as_str().unwrap()).is_file());
     let commands: Vec<&str> = manifest["prerequisites"]

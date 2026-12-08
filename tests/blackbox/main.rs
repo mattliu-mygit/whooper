@@ -33,6 +33,7 @@ mod request;
 mod rereviews;
 mod rerun;
 mod retries;
+mod review_message;
 mod reviews;
 mod rewrite;
 mod run_now;

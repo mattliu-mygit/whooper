@@ -27,6 +27,8 @@ import { HUNKS_PATCH, longFlow, manyReviews, MEDIA_DESCRIPTION, MEDIA_DESCRIPTIO
 // user, and left out by Whooper.
 // ?reviews=queue lists the fake's own reviews with four that wait to start in Reviewing, three in the
 // running round's queue and one for the next round, to drag in the queue.
+// ?submitted=on shows review 101 and the retry review as submitted, an approval with a message and a
+// comment without one, to edit their messages on GitHub, which window.confirm stands in for.
 // ?theme=dark or ?theme=light sets the theme, as Prompting Time's would. Explain this code answers
 // with PARSE_LIMIT_EXPLANATION for parseLimit; add ?slow=explain-code to see it explaining.
 // What Explain this code says of a function: of parseLimit in ?patch=regions's handler.go, an
@@ -61,10 +63,17 @@ const TABLE_ANSWER = [
 ].join("\n");
 const host = createFakeHost((message) => frame.contentWindow?.postMessage(message, "*"), {
   confirmSubmit: (text) => window.confirm(text),
+  confirmEdit: (text) => window.confirm(text),
   openUrl: (url) => window.open(url, "_blank", "noopener"),
   theme: query.get("theme") === "light" || query.get("theme") === "dark" ? (query.get("theme") as "light" | "dark") : undefined,
   openOnReady: query.get("route") ?? (query.has("review") ? `/reviews/${query.get("review")}` : "/"),
   shown: {
+    ...(query.get("submitted") === "on"
+      ? {
+          "20310727T010246Z-101": { submitted: { status: "posted", request: { event: "APPROVE", body: "Looks good. The cache split reads well." }, response: { id: 7001, html_url: "https://github.com/example-org/widgets/pull/101#pullrequestreview-7001" } } },
+          [RETRY_RUN]: { submitted: { status: "posted", request: { event: "COMMENT", body: "" }, response: { id: 7002, html_url: "https://github.com/example-org/widgets/pull/97#pullrequestreview-7002" } } },
+        }
+      : {}),
     ...(flow ? { [RETRY_RUN]: { overview: { ...retryOverview(), flow } } } : {}),
     ...(query.get("description") === "media"
       ? { [RETRY_RUN]: { description: MEDIA_DESCRIPTION, description_html: MEDIA_DESCRIPTION_HTML, description_images: mediaDescriptionImages() } }

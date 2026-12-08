@@ -31,6 +31,7 @@ mod queue_order;
 mod rebase;
 mod request;
 mod review;
+mod review_message;
 mod rewrite;
 mod round;
 mod schema;
@@ -104,6 +105,11 @@ enum Command {
         approve_anyway: bool,
         #[arg(long)]
         expect: Option<String>,
+    },
+    /// Reads, or replaces, the message of the review whooper submit posted, on GitHub.
+    ReviewMessage {
+        #[command(subcommand)]
+        action: ReviewMessageAction,
     },
     /// Prints each PR's newest review that started since a time, and each older one that still waits on you, as JSON.
     Reviews {
@@ -300,6 +306,31 @@ enum Command {
         /// The step's time limit in seconds instead of its own, for tests.
         #[arg(long, hide = true)]
         seconds: Option<f64>,
+    },
+}
+
+#[derive(Subcommand)]
+enum ReviewMessageAction {
+    /// Prints the posted review's message as GitHub has it now, with the one Whooper last set and
+    /// the edits Whooper made, as JSON. Reads GitHub; posts nothing.
+    Show { run_id: String },
+    /// Replaces the posted review's message on GitHub with the text, as written.
+    #[command(group(clap::ArgGroup::new("message").required(true).args(["text", "file"])))]
+    Edit {
+        run_id: String,
+        /// The new message.
+        #[arg(allow_hyphen_values = true)]
+        text: Option<String>,
+        /// A file holding the new message.
+        #[arg(long)]
+        file: Option<std::path::PathBuf>,
+        /// The `was` show printed: refuses, and posts nothing, when GitHub's message changed since.
+        #[arg(long)]
+        was: Option<String>,
+        #[arg(long)]
+        print: bool,
+        #[arg(long)]
+        expect: Option<String>,
     },
 }
 
@@ -506,6 +537,30 @@ fn run(cli: Cli) -> Result<()> {
                         expect,
                     },
                 )?,
+                Command::ReviewMessage {
+                    action: ReviewMessageAction::Show { run_id },
+                } => println!("{}", fsx::pretty(&review_message::show(&state, &run_id)?)),
+                Command::ReviewMessage {
+                    action:
+                        ReviewMessageAction::Edit {
+                            run_id,
+                            text,
+                            file,
+                            was,
+                            print,
+                            expect,
+                        },
+                } => review_message::edit(
+                    &state,
+                    &run_id,
+                    &review_message::EditFlags {
+                        text,
+                        file,
+                        was,
+                        print,
+                        expect,
+                    },
+                )?,
                 Command::Reviews { since } => {
                     let since = since.as_deref().map(status::since_time).transpose()?;
                     println!(
@@ -605,6 +660,9 @@ fn usage(command: &str) -> Option<&'static str> {
             "whooper-submit: usage: whooper submit <run-id> [--print] [--allow-mentions] [--approve-anyway] [--expect <fingerprint>]"
         }
         "reviews" => "usage: whooper reviews [--since <time>]",
+        "review-message" => {
+            "usage: whooper review-message show <run-id> | edit <run-id> (<text> | --file <path>) [--was <sha256>] [--print] [--expect <fingerprint>]"
+        }
         "rerun" | "retry" => "usage: whooper rerun (<run-id> | --item <run-id>...) [--force-full]",
         "stop" => "usage: whooper stop (<run-id> | --item <run-id>...)",
         "skip" => "usage: whooper skip (<run-id> | --item <run-id>...) [--undo]",

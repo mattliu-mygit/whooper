@@ -10,6 +10,7 @@ import { createNarrowFold } from "./narrowFold";
 import { readPatch, showsLine, type PatchFile } from "./patch";
 import { createSameMemo } from "./same";
 import { createDecision, SubmitRefusal } from "./decision";
+import { PostedMessage, postedReview } from "./PostedMessage";
 import type { Finding, Review } from "./protocol";
 import { draftFindings, type PageStore } from "./store";
 import { provideHidden } from "./review/find";
@@ -343,30 +344,34 @@ function SubmitBar(props: { store: PageStore }) {
 
   return (
     <section class="w-submit" aria-label="Submit review">
-      <span>{decision.counts()}</span>
-      <span class="w-radios" role="radiogroup" aria-label="Review">
-        <label>
-          <input type="radio" name="event" checked={event() === "COMMENT"} disabled={busy() || locked()} onChange={() => decision.choose("COMMENT")} />
-          Comment
-        </label>
-        <label>
-          <input type="radio" name="event" checked={event() === "APPROVE"} disabled={busy() || locked()} onChange={() => decision.choose("APPROVE")} />
-          Approve
-        </label>
-      </span>
-      <input
-        class="w-message"
-        aria-label="Review message"
-        placeholder={decision.placeholder()}
-        value={decision.message()}
-        disabled={locked()}
-        onInput={(e) => decision.typeMessage(e.currentTarget.value)}
-        onChange={() => decision.saveMessage()}
-      />
-      <Button variant="primary" disabled={busy() || store.held() || locked() || decision.nothing()} onClick={() => decision.submit()}>
-        {busy() ? "Submitting…" : "Submit review"}
-      </Button>
-      <SubmitRefusal store={store} decision={decision} class="w-submit-line" />
+      {/* Once the review is on GitHub, the bar shows it, with its message to edit, in place of the
+          decision's counts and controls. */}
+      <Show when={!postedReview(store)} fallback={<PostedMessage store={store} submitted={postedReview(store)!} />}>
+        <span>{decision.counts()}</span>
+        <span class="w-radios" role="radiogroup" aria-label="Review">
+          <label>
+            <input type="radio" name="event" checked={event() === "COMMENT"} disabled={busy() || locked()} onChange={() => decision.choose("COMMENT")} />
+            Comment
+          </label>
+          <label>
+            <input type="radio" name="event" checked={event() === "APPROVE"} disabled={busy() || locked()} onChange={() => decision.choose("APPROVE")} />
+            Approve
+          </label>
+        </span>
+        <input
+          class="w-message"
+          aria-label="Review message"
+          placeholder={decision.placeholder()}
+          value={decision.message()}
+          disabled={locked()}
+          onInput={(e) => decision.typeMessage(e.currentTarget.value)}
+          onChange={() => decision.saveMessage()}
+        />
+        <Button variant="primary" disabled={busy() || store.held() || locked() || decision.nothing()} onClick={() => decision.submit()}>
+          {busy() ? "Submitting…" : "Submit review"}
+        </Button>
+        <SubmitRefusal store={store} decision={decision} class="w-submit-line" />
+      </Show>
       <Show when={store.state.submitted}>{(text) => <p class="w-hint w-submit-line">Submitted. Whooper says: {text()}</p>}</Show>
       <Show when={store.state.draftsSaid}>
         {(text) => (

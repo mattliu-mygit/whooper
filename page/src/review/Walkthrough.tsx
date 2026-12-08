@@ -11,6 +11,7 @@ import { createMoreLines, MoreLinesBar } from "../MoreLines";
 import { excerptWindows } from "../lineWindows";
 import { createFeedback, FeedbackLine } from "../feedback";
 import { GlossaryProvider, Inline, plural, TITLE } from "../text";
+import { PostedMessage, postedReview } from "../PostedMessage";
 import { createNarrowFold } from "../narrowFold";
 import type { DiffLines } from "../Review";
 import { createSameMemo } from "../same";
@@ -1247,6 +1248,13 @@ function WalkthroughView(props: Props) {
             <p class="decide-bar" role="status">
               Submitted. {TITLE} says: {text()}
             </p>
+          )}
+        </Show>
+        <Show when={postedReview(props.store)}>
+          {(submitted) => (
+            <div class="decide-bar">
+              <PostedMessage store={props.store} submitted={submitted()} />
+            </div>
           )}
         </Show>
       </div>

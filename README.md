@@ -653,6 +653,23 @@ stop it. It refuses a review that is still running, since a Devin review may sti
 includes no comment, has no message, and does not approve, and a run it already submitted, so a
 review never posts twice.
 
+### Edit the posted message
+
+`bin/whooper review-message edit <run-id> <text>` (or `--file <path>`) replaces the message of the
+review whooper-submit posted, Comment or Approve, on GitHub, with the user's gh login. The text
+posts as written: no `AI comment (vetted)` line is added, and one the text keeps stays. It records
+each edit in submit.json's `message_edits` (`at`, the `old` message GitHub had, and the `new` one);
+what submit posted stays in `request`, and a follow-up checks the newest message.
+`bin/whooper review-message show <run-id>` reads the message from GitHub now and prints it with the
+one Whooper last set, `changed_on_github` when someone edited it on GitHub since, and `was`, its
+SHA-256. The page's Edit message reads it first and edits GitHub's copy, and passes `--was`, so a
+message that changed on GitHub meanwhile refuses with exit 13 and is not overwritten. An edit
+confirms like submit: `--print` writes `message-edit-request.json` (the review, the new message,
+and the one it replaces) and prints its fingerprint, and `--expect` posts only that request. Both
+refuse a run with no posted review, a submit still posting, one that posted only thread replies,
+and a review GitHub no longer has or dismissed; a merged or closed PR's review can still be edited.
+A review posted without a message can get one.
+
 ## See a stuck review or answer
 
 While a review runs, its watchdog keeps `progress.json` in the run directory: the step (`fetch`,
