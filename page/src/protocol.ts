@@ -305,13 +305,27 @@ export interface ReviewList {
    * reviews saved (stack.json), those it leaves out, as the other list's and those Whooper never
    * reviewed. An older Whooper leaves it out. */
   stacks?: Record<"reviews" | "past", Record<string, ListedStack>>;
+  /** The newest review of each PR of those stacks that reviews leaves out, as one from before since
+   * that waits on no one, which the stack panel opens. An older Whooper leaves it out. */
+  stack_reviews?: ListedReview[];
 }
 
 /** One stack of a list, as whooper reviews gives it: prs, bottom first, each with the title and
- * draft its stack.json saved, null for a PR none saved; cut, when the read stopped at 40 PRs. */
+ * draft its stack.json saved, null for a PR none saved, and the user's own review of it on GitHub,
+ * null without one (an older Whooper leaves it out); cut, when the read stopped at 40 PRs. */
 export interface ListedStack {
-  prs: { repo: string; pr: number; title: string | null; draft: boolean | null }[];
+  prs: { repo: string; pr: number; title: string | null; draft: boolean | null; github?: GithubReview | null }[];
   cut: boolean;
+}
+
+/** The user's own review of a PR on GitHub, as Whooper last read it: its state; commit, the head it
+ * read, null when unknown; head_moved, whether the PR's head moved past that commit since; and
+ * new_commits, how many commits came after it by the last sync, null when unknown. */
+export interface GithubReview {
+  state: "approved" | "commented" | "changes_requested";
+  commit: string | null;
+  head_moved: boolean;
+  new_commits: number | null;
 }
 
 /** How a review the user queued starts (see rerun_start). */
@@ -675,8 +689,9 @@ export interface PrDetails {
   labels: string[];
   base_ref: string | null;
   head_ref: string | null;
-  /** Each reviewer's latest review, lowercase: approved, changes_requested, commented, or dismissed. */
-  reviewers: { login: string; state: string }[];
+  /** Each reviewer's latest review, lowercase: approved, changes_requested, commented, or dismissed,
+   * and the head it read; an older Whooper leaves commit out. */
+  reviewers: { login: string; state: string; commit?: string | null }[];
   /** The users and teams (org/team) asked to review who have not yet. */
   requested_reviewers: string[];
   /** The checks GitHub's status rollup lists, the first 100 of `total`, and the rollup's state. */

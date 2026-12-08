@@ -6,7 +6,7 @@ import { ACTIONS, failedWords, GROUPS, leftWords, whatOf, type ListFilters } fro
 import { ResizeHandle } from "./review/Ask";
 import { askWidth, fitAskWidth } from "./review/askWidth";
 import type { Outcome, PageStore } from "./store";
-import { inList, prUrl, wholeStack, type StackList, type StackPr } from "./stacks";
+import { githubWords, inList, prUrl, wholeStack, type StackList, type StackPr } from "./stacks";
 import { plural, sizeWords, startedText, type Started } from "./text";
 
 export type { StackList };
@@ -70,8 +70,8 @@ interface Member {
   url: string | null;
   /** The review's route; null for a queued PR or one never reviewed, whose title opens it on GitHub. */
   route: string | null;
-  /** Its section's name, as the lists say its status, beside the section's dot; "Not reviewed" for a
-   * PR Whooper never reviewed. */
+  /** The user's own review on GitHub, "Approved", when they have one, else its section's name, as the
+   * lists say its status, beside the section's dot; "Not reviewed" for a PR nobody reviewed. */
   status: string;
   dot: Dot;
   size_words: string | null;
@@ -87,7 +87,7 @@ interface Member {
   running: boolean;
   /** Whether the list holds it, its review or its queued request, so Rerun stack weighs it. */
   own: boolean;
-  /** For a PR Whooper never reviewed, owner/repo#123, which Request review queues. */
+  /** For a PR nobody reviewed, owner/repo#123, which Request review queues. */
   request: string | null;
 }
 
@@ -143,11 +143,21 @@ function requestMember(request: QueuedRequest, position: number, size: number): 
 }
 
 /** A member of a whole stack's PR: its review in the list, a queued request, its review in the other
- * list, which opens but takes no action of this list's, or a PR Whooper never reviewed. */
+ * list or before the list's span, which opens but takes no action of this list's, or a PR Whooper
+ * never reviewed. Its status is the user's own review on GitHub when they have one, "Approved · 2 new
+ * commits since", except while Whooper reviews it; a PR nobody reviewed is "Not reviewed", which
+ * alone offers Request review. */
 function memberOf(p: StackPr, list: StackList, size: number): Member {
-  if (p.review) return reviewMember(p.review, true, list, p.position, size);
-  if (p.request) return requestMember(p.request, p.position, size);
-  if (p.elsewhere) return reviewMember(p.elsewhere, false, list, p.position, size);
+  const github = p.github ? githubWords(p.github) : null;
+  const other = p.elsewhere ?? p.outside;
+  const whooper = p.review
+    ? reviewMember(p.review, true, list, p.position, size)
+    : p.request
+      ? requestMember(p.request, p.position, size)
+      : other
+        ? reviewMember(other, false, list, p.position, size)
+        : null;
+  if (whooper) return github && !p.request && !whooper.running ? { ...whooper, status: github } : whooper;
   const ref = `${p.repo}#${p.pr}`;
   return {
     key: `pr:${ref}`,
@@ -158,7 +168,7 @@ function memberOf(p: StackPr, list: StackList, size: number): Member {
     ref: `${p.repo.split("/").pop()}#${p.pr}`,
     url: prUrl(p.repo, p.pr),
     route: null,
-    status: "Not reviewed",
+    status: github ?? "Not reviewed",
     dot: "idle",
     size_words: null,
     reason: null,
@@ -167,7 +177,7 @@ function memberOf(p: StackPr, list: StackList, size: number): Member {
     rerun: false,
     running: false,
     own: false,
-    request: ref,
+    request: github ? null : ref,
   };
 }
 
@@ -195,10 +205,12 @@ const typing = (event: KeyboardEvent) =>
 /**
  * The panel at the right that shows one stack of PRs whole, bottom first, which a stack's header in
  * a list, or the Stack chip of an open review in a stack, opens: per PR its place, "2 of 5", its title,
- * which opens its review, or a queued PR or one never reviewed on GitHub, its author, its status as
- * its section names it, "Removed" in Past reviews, or "Not reviewed", its size, its draft comments,
- * its repo#123, which opens it on GitHub, and the review's reason in one sentence; a PR never reviewed
- * has Request review, which queues a review of it. Under the title, how many Whooper never reviewed. The open review's PR is marked, and the panel stays open as the user opens one review
+ * which opens its newest review, whatever the list's span, or a queued PR or one never reviewed on
+ * GitHub, its author, its status: the user's own review on GitHub, "Approved · 2 new commits since",
+ * else as its section names it, "Removed" in Past reviews, or "Not reviewed"; its size, its draft
+ * comments, its repo#123, which opens it on GitHub, and the review's reason in one sentence; a PR
+ * nobody reviewed has Request review, which queues a review of it. Under the title, how many nobody
+ * reviewed. The open review's PR is marked, and the panel stays open as the user opens one review
  * after another. With the focus in the panel, j and k move it to the next and previous PR, Enter
  * opens it, and Esc closes the panel; the chevrons at its top close it too, and its left edge resizes
  * it, sharing the Ask panel's width, since only one of the two shows at a time.
@@ -309,8 +321,8 @@ export function StackPanel(props: { store: PageStore; panel: StackPanelState; fi
     const size = members()[0]?.size;
     return size ? ["Stack", plural(size, "PR"), base()].filter(Boolean).join(" · ") : "Stack";
   };
-  /** How many of the stack's PRs Whooper reviewed, when it never reviewed some: "Whooper reviewed 28 · 12 not reviewed". */
-  const counts = () => (unreviewed() > 0 ? `Whooper reviewed ${members().length - unreviewed()} · ${unreviewed()} not reviewed` : null);
+  /** How many of the stack's PRs Whooper or the user reviewed, when nobody reviewed some: "28 reviewed · 12 not reviewed". */
+  const counts = () => (unreviewed() > 0 ? `${members().length - unreviewed()} reviewed · ${unreviewed()} not reviewed` : null);
 
   /** Queues a review of a PR Whooper never reviewed with whooper request, which reads its stack again
    * and asks whooper run to start it now, and says whether it started. */

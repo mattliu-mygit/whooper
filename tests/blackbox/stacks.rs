@@ -62,6 +62,18 @@ fn a_review_saves_its_whole_stack_names_it_in_the_prompt_and_show_gives_it_to_th
             },
         ],
     );
+    // The user approved 13; their review still pending on 12 is no review yet.
+    let reviewed = |pr: i64, state: &str| {
+        let path = w
+            .fakes
+            .join(format!("github/pr/sample-org-plain-repo-{pr}.json"));
+        let mut node = read_json(&path);
+        node["latestReviews"] = json!({"nodes": [{"author": {"login": "sam-example"}, "state": state,
+                                                  "commit": {"oid": head_of(pr)}}]});
+        fs::write(&path, node.to_string()).unwrap();
+    };
+    reviewed(12, "PENDING");
+    reviewed(13, "APPROVED");
     let out = w.run(&["review", item.to_str().unwrap()]);
     assert!(
         out.status.success(),
@@ -74,7 +86,11 @@ fn a_review_saves_its_whole_stack_names_it_in_the_prompt_and_show_gives_it_to_th
     assert_eq!(
         stack["prs"][2],
         json!({"pr": 12, "title": "Change 12", "state": "open", "draft": false,
-               "base_ref": "s/11", "head_ref": "pr-12", "head_sha": head_of(12)})
+               "base_ref": "s/11", "head_ref": "pr-12", "head_sha": head_of(12), "reviews": []})
+    );
+    assert_eq!(
+        stack["prs"][3]["reviews"],
+        json!([{"login": "sam-example", "state": "approved", "commit": head_of(13)}])
     );
     assert_eq!(stack["cut"], false);
     assert!(stack["fetched_at"].is_string());
@@ -674,4 +690,113 @@ echo '{{"type":"turn.completed","usage":{{"input_tokens":10,"output_tokens":2}}}
         "{prompt}"
     );
     assert!(prompt.contains("Then write the findings to `findings.json` in the run directory"));
+}
+
+#[test]
+fn the_lists_give_each_stack_pr_the_users_github_review_and_the_newest_review_of_one_they_leave_out()
+ {
+    let w = Whooper::new();
+    // 10 <- 11 <- ... <- 14 by branch. 13 was reviewed in the span; 11 a week before, approved with
+    // whooper submit, then removed; 14 before the span too, approved, then the approval dismissed; 10
+    // and 12 never reviewed by Whooper, though the user approved 12 on GitHub.
+    let (a, c, d) = ("a".repeat(40), "c".repeat(40), "d".repeat(40));
+    let old = |pr: i64| format!("20310720T010000Z-{pr}");
+    let run11 = w.finished_run(&old(11), REPO, 11, findings(vec![], "safe"));
+    let run13 = w.finished_run(&run_id(13), REPO, 13, findings(vec![], "look_first"));
+    let run14 = w.finished_run(&old(14), REPO, 14, findings(vec![], "safe"));
+    let approve = json!({"status": "posted",
+                         "request": {"event": "APPROVE", "body": "", "comments": [], "commit_id": a},
+                         "response": {"state": "APPROVED", "commit_id": a, "submitted_at": "2031-07-20T02:00:00Z"}});
+    for run in [&run11, &run14] {
+        fs::write(run.join("submit.json"), approve.to_string()).unwrap();
+    }
+    w.ok(&["remove", &old(11)]);
+    let mine = |state: &str, commit: &str| json!({"login": "sam-example", "state": state, "commit": commit});
+    let entry = |pr: i64, head: &str, reviews: Value| {
+        json!({"pr": pr, "title": format!("Change {pr}"), "state": "open", "draft": false,
+               "base_ref": if pr == 10 { "main".to_string() } else { format!("s/{}", pr - 1) },
+               "head_ref": format!("s/{pr}"), "head_sha": head, "reviews": reviews})
+    };
+    let stack = json!({"prs": [
+        entry(10, &c, json!([])),
+        // 11's head moved after the approval.
+        entry(11, &d, json!([mine("approved", &a)])),
+        entry(12, &c, json!([mine("approved", &c), {"login": "ana", "state": "changes_requested", "commit": c}])),
+        entry(13, &a, json!([])),
+        entry(14, &a, json!([mine("dismissed", &a)])),
+    ], "cut": false, "fetched_at": "2031-07-27T01:30:00Z"});
+    fs::write(run13.join("stack.json"), stack.to_string()).unwrap();
+    // The user commented on 13 since that read, as the newer pr-details.json says.
+    let details = json!({"fetched_at": "2031-07-27T02:00:00Z", "head_sha": a,
+                         "reviewers": [{"login": "sam-example", "state": "commented", "commit": a}]});
+    fs::write(run13.join("pr-details.json"), details.to_string()).unwrap();
+    // The last sync counted 11's 2 commits since the approval's head.
+    fs::create_dir_all(w.state.join("sync")).unwrap();
+    let last = json!({"ended_at": "2031-07-27T01:00:00Z", "prs": [
+        {"repo": REPO, "pr": 11, "run_id": old(11), "state": "open", "head_sha": d, "reviewed_head": a, "new_commits": 2}]});
+    fs::write(w.state.join("sync/last.json"), last.to_string()).unwrap();
+
+    let listed: Value = serde_json::from_str(&w.ok(&["reviews", "--since", "2031-07-25"])).unwrap();
+    let pr_numbers = |list: &Value| -> Vec<i64> {
+        list.as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["pr"].as_i64().unwrap())
+            .collect()
+    };
+    assert_eq!(pr_numbers(&listed["reviews"]), [13]);
+    // The span leaves out 11 and 14, so the stack's PRs keep their newest reviews, removed or not.
+    let mut outside: Vec<(i64, Value, Value)> = listed["stack_reviews"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            (
+                r["pr"].as_i64().unwrap(),
+                r["run_id"].clone(),
+                r["removed_by_user"].clone(),
+            )
+        })
+        .collect();
+    outside.sort_by_key(|(pr, _, _)| *pr);
+    assert_eq!(
+        outside,
+        [
+            (11, json!(old(11)), json!(true)),
+            (14, json!(old(14)), json!(false))
+        ]
+    );
+    let github = |pr: i64| {
+        listed["stacks"]["reviews"][format!("{REPO}#10")]["prs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["pr"] == pr)
+            .unwrap()["github"]
+            .clone()
+    };
+    assert_eq!(github(10), Value::Null, "no review of the user's");
+    assert_eq!(
+        github(11),
+        json!({"state": "approved", "commit": a, "head_moved": true, "new_commits": 2})
+    );
+    assert_eq!(
+        github(12),
+        json!({"state": "approved", "commit": c, "head_moved": false, "new_commits": null}),
+        "approved on GitHub without a Whooper review"
+    );
+    assert_eq!(
+        github(13),
+        json!({"state": "commented", "commit": a, "head_moved": false, "new_commits": null}),
+        "the newer read wins"
+    );
+    assert_eq!(github(14), Value::Null, "the approval was dismissed since");
+
+    // With every review in the list, none is left out.
+    let listed: Value = serde_json::from_str(&w.ok(&["reviews"])).unwrap();
+    assert_eq!(listed["stack_reviews"], json!([]));
+    assert_eq!(
+        listed["stacks"]["past"][format!("{REPO}#10")]["prs"][1]["github"]["state"],
+        "approved"
+    );
 }

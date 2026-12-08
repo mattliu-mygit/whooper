@@ -21,7 +21,7 @@ pub const FILE: &str = "pr-details.json";
 
 /// The fields of a GraphQL pullRequest that details_of reads beside CHECKS, which whooper sync asks
 /// for beside its own. Each list is one page.
-pub const FIELDS: &str = "body bodyHTML labels(first: 50) { nodes { name } } baseRefName headRefName reviewRequests(first: 50) { nodes { requestedReviewer { __typename ... on User { login } ... on Bot { login } ... on Mannequin { login } ... on Team { combinedSlug } } } } latestReviews(first: 50) { nodes { author { login } state } }";
+pub const FIELDS: &str = "body bodyHTML labels(first: 50) { nodes { name } } baseRefName headRefName reviewRequests(first: 50) { nodes { requestedReviewer { __typename ... on User { login } ... on Bot { login } ... on Mannequin { login } ... on Team { combinedSlug } } } } latestReviews(first: 50) { nodes { author { login } state commit { oid } } }";
 
 /// The CI checks on the PR's head that details_of reads, as one page: a PR with more than 100 checks
 /// has a count of them but only the first 100, and the page links the rest on GitHub. GitHub takes
@@ -119,17 +119,8 @@ pub fn details_of(pr: &Value) -> Value {
                 .map(|s| json!(s))
         })
         .collect();
-    // The user's own review in progress is no review yet.
-    let reviewers: Vec<Value> = nodes(&pr["latestReviews"])
-        .iter()
-        .filter(|n| n["state"] != "PENDING")
-        .map(|n| {
-            json!({
-                "login": n["author"]["login"].as_str().unwrap_or("ghost"),
-                "state": n["state"].as_str().unwrap_or_default().to_lowercase(),
-            })
-        })
-        .collect();
+    // The user's own review in progress is no review yet; commit is the head each review read.
+    let reviewers = crate::request::reviews_of(&pr["latestReviews"]);
     let commit = &pr["checksAt"]["nodes"][0]["commit"];
     let rollup = &commit["statusCheckRollup"];
     let checks: Vec<Value> = nodes(&rollup["contexts"]).iter().map(check_of).collect();

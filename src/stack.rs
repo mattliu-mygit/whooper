@@ -1,5 +1,6 @@
 //! A review's whole stack, which the walkthrough's Stack section draws: the PRs below the review's PR
-//! down to the trunk and the PRs built on it, each with its number, title, state, and branches, read
+//! down to the trunk and the PRs built on it, each with its number, title, state, branches, and each
+//! reviewer's newest review, from which the stack panel takes the user's (status::github_review), read
 //! from GitHub as whooper request reads a stack (request::tree_of), at most 40 PRs, and saved as
 //! stack.json in the run folder. whooper review saves it as it fetches the PR's details, and whooper
 //! sync reads it again for each newest review in a stack, and for a few open PRs' newest reviews that

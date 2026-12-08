@@ -51,6 +51,17 @@ describe("the walkthrough's stack map", () => {
     expect(host.opened).toHaveLength(1);
   }, 30_000);
 
+  it("calls no PR the user reviewed on GitHub not reviewed", async () => {
+    const approved = { state: "approved" as const, commit: null, head_moved: false, new_commits: null };
+    const prs = widgetsStack().prs.map((p) => ({ repo: "example-org/widgets", pr: p.pr, title: p.title, draft: p.draft, github: p.pr === 135 ? approved : null }));
+    const stacks = { reviews: { "example-org/widgets#101": { prs, cut: false } }, past: {} };
+    openReview(RETRY_RUN, { overview: retryOverviewWithExtras(), stack: widgetsStack() }, { status: ownStack(), stacks });
+    await walkthrough();
+    // The Stack chip shows once the lists are read, which say whether 135 was reviewed.
+    await screen.findByRole("button", { name: "Stack · 4 of 5" }, SLOW);
+    expect(box(135).textContent).toBe("6 · #135 · draftShow each retry's wait");
+  }, 30_000);
+
   it("shows one chain, with GitHub's titles cut short where no label is, when a PR has no area", async () => {
     withStack({ overview: retryOverviewWithExtras(false) });
     await walkthrough();

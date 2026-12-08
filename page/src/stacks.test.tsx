@@ -1,7 +1,8 @@
 import { fireEvent as dom, screen, waitFor, within } from "@testing-library/dom";
 import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ListStack, StatusItem, StatusReview, WhooperStatus } from "./protocol";
+import type { GithubReview, ListStack, StatusItem, StatusReview, WhooperStatus } from "./protocol";
+import { githubWords } from "./stacks";
 import * as fixtures from "./fixtures";
 import { renderWithFakeHost } from "./test/connect";
 
@@ -340,7 +341,7 @@ describe("stacks Whooper saved whole", () => {
     await opened();
     click(within(elsewhere("look")).getByRole("button", { name: "4 not reviewed" }));
     expect(panel()).toBeInTheDocument();
-    expect(panel()!.querySelector(".stack-panel-count")).toHaveTextContent(/^Whooper reviewed 5 · 4 not reviewed$/);
+    expect(panel()!.querySelector(".stack-panel-count")).toHaveTextContent(/^5 reviewed · 4 not reviewed$/);
     expect(members().map((m) => m.querySelector(".stack-member-place")!.textContent)).toEqual(Array.from({ length: 9 }, (_, i) => `${i + 1} of 9`));
     expect(members().map((m) => m.querySelector(".stack-member-open")!.textContent)).toEqual([
       "Change number 11",
@@ -362,5 +363,62 @@ describe("stacks Whooper saved whole", () => {
     // Once queued, 14 shows as under review, and Request review leaves it.
     await waitFor(() => expect(members()[3].querySelector(".stack-member-meta")).toHaveTextContent(/^Reviewing/));
     expect(asks()).toHaveLength(3);
+  });
+
+  it("opens a PR's newest review before the span, and says the user's own review on GitHub, offering Request review only where nobody reviewed", async () => {
+    // Yesterday Whooper reviewed 14, the user approved it, and removed the review, so today's span
+    // leaves it out; 14's head moved by 2 commits since. The user approved 15 on GitHub without
+    // Whooper, commented on 17, asked for changes on 12, which Whooper's review in the list still
+    // shows as needing a look, and never reviewed 19.
+    const yesterday = new Date(2031, 6, 26, 9, 0).toISOString();
+    const reviewed: Record<number, GithubReview> = {
+      12: { state: "changes_requested", commit: "1111111", head_moved: false, new_commits: null },
+      14: { state: "approved", commit: "1111111", head_moved: true, new_commits: 2 },
+      15: { state: "approved", commit: "2222222", head_moved: false, new_commits: null },
+      17: { state: "commented", commit: null, head_moved: false, new_commits: null },
+    };
+    const known = prs.map((p) => ({ ...p, github: reviewed[p.pr] ?? null }));
+    const saved = { reviews: { [`${REPO}#11`]: { prs: known, cut: false } }, past: { [`${REPO}#11`]: { prs: known, cut: false } } };
+    const old = "20310726T160000Z-14";
+    const host = renderWithFakeHost({
+      openOnReady: "/",
+      stacks: saved,
+      status: statusOf(
+        review(11, "ready", 1, { stack: inStack(11, 9) }),
+        review(12, "look", 2, { stack: inStack(12, 9) }),
+        review(13, "look", 3, { stack: inStack(13, 9), removed_by_user: true }),
+        review(14, "ready", 0, { run_id: old, started_at: yesterday, ended_at: yesterday, removed_by_user: true, submitted: { event: "APPROVE", at: yesterday } }),
+        review(16, "look", 6, { stack: inStack(16, 9) }),
+        review(18, "look", 8, { stack: inStack(18, 9) }),
+      ),
+    });
+    await opened();
+    // Only 19 is not reviewed now: 14 has Whooper's review, 15 and 17 the user's.
+    expect(elsewhere("look")).toHaveTextContent(/^1 more in Ready to approve, 1 in Past reviews, 1 not reviewed$/);
+    expect(gaps("look")).toEqual([]);
+    click(within(elsewhere("look")).getByRole("button", { name: "1 not reviewed" }));
+    expect(panel()!.querySelector(".stack-panel-count")).toHaveTextContent(/^8 reviewed · 1 not reviewed$/);
+    const meta = (i: number) => members()[i].querySelector(".stack-member-meta");
+    expect(meta(1)).toHaveTextContent(/^Changes requested · @alex · 1 draft comment · widgets#12$/);
+    expect(members()[3].dataset.member).toBe(old);
+    expect(meta(3)).toHaveTextContent(/^Approved · 2 new commits since · @alex · 1 draft comment · widgets#14$/);
+    expect(meta(4)).toHaveTextContent(/^Approved · widgets#15$/);
+    expect(meta(6)).toHaveTextContent(/^Commented · draft · widgets#17$/);
+    expect(meta(8)).toHaveTextContent(/^Not reviewed · widgets#19$/);
+    const asks = () => members().filter((m) => within(m).queryByRole("button", { name: "Request review" }));
+    expect(asks().map((m) => m.dataset.member)).toEqual([`pr:${REPO}#19`]);
+    // 14's title opens its review, not the PR on GitHub as for a PR Whooper never reviewed.
+    click(within(members()[3]).getByRole("button", { name: "Change number 14" }));
+    await waitFor(() => expect(members()[3]).toHaveAttribute("aria-current", "true"));
+    expect(host.opened).toEqual([]);
+  });
+
+  it("words the user's own review on GitHub", () => {
+    const approved: GithubReview = { state: "approved", commit: "1111111", head_moved: false, new_commits: null };
+    expect(githubWords(approved)).toBe("Approved");
+    expect(githubWords({ ...approved, head_moved: true, new_commits: 1 })).toBe("Approved · 1 new commit since");
+    expect(githubWords({ ...approved, head_moved: true })).toBe("Approved · new commits since");
+    expect(githubWords({ ...approved, state: "commented" })).toBe("Commented");
+    expect(githubWords({ ...approved, state: "changes_requested" })).toBe("Changes requested");
   });
 });

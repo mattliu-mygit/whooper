@@ -31,8 +31,9 @@ const MAX_PRS: usize = 40;
 /// The children one read lists for a PR's head branch.
 const CHILDREN: usize = 20;
 
-/// The fields every read asks of a pull request.
-const FIELDS: &str = "fragment P on PullRequest { number url title body state isDraft isCrossRepository baseRefName headRefName headRefOid additions deletions changedFiles author { login } repository { nameWithOwner defaultBranchRef { name } } }";
+/// The fields every read asks of a pull request. latestReviews, each reviewer's newest review, gives
+/// the stack panel the user's own review of each PR of a stack (stack.json, status::github_review).
+const FIELDS: &str = "fragment P on PullRequest { number url title body state isDraft isCrossRepository baseRefName headRefName headRefOid additions deletions changedFiles author { login } repository { nameWithOwner defaultBranchRef { name } } latestReviews(first: 20) { nodes { author { login } state commit { oid } } } }";
 
 fn die(message: impl Into<String>) -> Exit {
     Exit::new(1, format!("whooper-request: {}", message.into()))
@@ -89,6 +90,25 @@ pub fn parse_refs(text: &str, default: Option<&str>) -> (Vec<Ref>, Vec<String>) 
     (refs, notes)
 }
 
+/// Each reviewer's newest review in a GraphQL latestReviews, as {login, state, commit}: state in
+/// lowercase, such as approved, and commit the head it reviewed. A review still pending, which only
+/// its author sees, is left out, as details_of leaves it out.
+pub fn reviews_of(latest: &Value) -> Vec<Value> {
+    latest["nodes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|n| n["state"].is_string() && n["state"] != "PENDING")
+        .map(|n| {
+            json!({
+                "login": n["author"]["login"].as_str().unwrap_or("ghost"),
+                "state": n["state"].as_str().unwrap_or_default().to_lowercase(),
+                "commit": n["commit"]["oid"],
+            })
+        })
+        .collect()
+}
+
 /// A pull request as GitHub described it.
 #[derive(Clone, Debug)]
 struct Pr {
@@ -109,6 +129,8 @@ struct Pr {
     additions: Option<i64>,
     deletions: Option<i64>,
     changed_files: Option<i64>,
+    /// Each reviewer's newest review, as reviews_of reads it.
+    reviews: Vec<Value>,
 }
 
 impl Pr {
@@ -133,6 +155,7 @@ impl Pr {
             additions: node["additions"].as_i64(),
             deletions: node["deletions"].as_i64(),
             changed_files: node["changedFiles"].as_i64(),
+            reviews: reviews_of(&node["latestReviews"]),
         })
     }
 
@@ -524,6 +547,7 @@ pub fn list_stacks(prs: &[Branches]) -> HashMap<Ref, Value> {
                 additions: None,
                 deletions: None,
                 changed_files: None,
+                reviews: vec![],
             })
             .collect(),
         notes: vec![],
@@ -582,8 +606,9 @@ impl Tree {
 
     /// The line of the stack through repo's PR pr, bottom first, as stack.json saves it: the PRs below
     /// it down to the bottom, it, and the PRs built on it, children by number, each {pr, title, state,
-    /// draft, base_ref, head_ref, head_sha}; a PR on another branch of the stack, which neither builds
-    /// on it nor lies under it, is left out. cut says the read stopped at MAX_PRS, so PRs may be missing.
+    /// draft, base_ref, head_ref, head_sha, reviews}, reviews as reviews_of gives them; a PR on another
+    /// branch of the stack, which neither builds on it nor lies under it, is left out. cut says the read
+    /// stopped at MAX_PRS, so PRs may be missing.
     pub fn line(&self, repo: &str, pr: i64) -> Value {
         let me = Ref {
             repo: repo.to_string(),
@@ -619,7 +644,8 @@ impl Tree {
             .filter_map(|r| self.found.get(r))
             .map(|p| {
                 json!({"pr": p.number, "title": p.title, "state": p.state, "draft": p.draft,
-                       "base_ref": p.base_ref, "head_ref": p.head_ref, "head_sha": p.head_sha})
+                       "base_ref": p.base_ref, "head_ref": p.head_ref, "head_sha": p.head_sha,
+                       "reviews": p.reviews})
             })
             .collect();
         json!({"prs": prs, "cut": self.found.cut})

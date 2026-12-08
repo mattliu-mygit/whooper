@@ -608,7 +608,8 @@ pub fn branches_of(repo: &str, pr: i64, entry: &Value) -> Option<Branches> {
 
 /// The open PRs of the stacks Whooper saved for some runs (stack.json, src/stack.rs), each once, as
 /// the newest read of them has it: branches, which link them as set_stacks does the listed PRs; info,
-/// each one's saved entry, for its title and draft; and cut, those of a read that stopped at 40 PRs.
+/// each one's saved entry, for its title, draft, head, and reviews, with the read's fetched_at; and
+/// cut, those of a read that stopped at 40 PRs.
 /// A stack that links its PRs only by their descriptions, as ghstack's does, doesn't link here, since
 /// list_stacks reads no descriptions; save its parent links in stack.json should such stacks show.
 #[derive(Default)]
@@ -647,7 +648,10 @@ impl SavedStacks {
                     saved.cut.insert(r.clone());
                 }
                 saved.branches.push(branches);
-                saved.info.insert(r, entry.clone());
+                // When the read was, which says how new its head and reviews are (github_review).
+                let mut info = entry.clone();
+                info["fetched_at"] = stack["fetched_at"].clone();
+                saved.info.insert(r, info);
             }
         }
         saved
@@ -1631,8 +1635,15 @@ pub fn since_time(text: &str) -> Result<Timestamp> {
 /// whooper-status, it lists them all. It prints the whole window at once, about 1 KB a review, so
 /// Prompting Time's 8 MiB output limit holds about 8,000; page the output if a window nears that.
 /// Beside them it gives the queued requests, the reviews that start soon (queued, as whooper-status
-/// gives them), and the lists' stacks.
-pub fn list_reviews(state: &Path, repos: &Object, since: Option<Timestamp>) -> Result<Value> {
+/// gives them), and the lists' stacks, each PR with the user's own GitHub review of it (github,
+/// github_review); and stack_reviews, the newest review of each PR in those stacks that reviews leaves
+/// out, before since and waiting on no one, which the stack panel opens. login is [user] github_login.
+pub fn list_reviews(
+    state: &Path,
+    repos: &Object,
+    login: &str,
+    since: Option<Timestamp>,
+) -> Result<Value> {
     let (runs, reader) = read_runs(state, repos)?;
     let now = fsx::now();
     let mut newer = HashSet::new();
@@ -1659,6 +1670,7 @@ pub fn list_reviews(state: &Path, repos: &Object, since: Option<Timestamp>) -> R
         .into_iter()
         .filter_map(|r| r.as_object().cloned())
         .collect();
+    let listed_prs: HashSet<(Option<String>, i64)> = listed_runs.iter().map(|r| pr_of(r)).collect();
     // The stacks of each list apart: Reviews, with the queued requests, and Past reviews; both take
     // the PRs of every stack the listed runs saved.
     let saved = SavedStacks::of(listed_runs);
@@ -1667,17 +1679,186 @@ pub fn list_reviews(state: &Path, repos: &Object, since: Option<Timestamp>) -> R
         .map(|(review, run)| (review, *run))
         .partition(|(review, _)| !review["item"].is_null());
     current.extend(requests.iter_mut().map(|r| (r, None)));
-    let stacks = json!({
+    let mut stacks = json!({
         "reviews": reader.set_stacks(&mut current, &saved),
         "past": reader.set_stacks(&mut past, &saved),
     });
+    // Each stack PR's user review on GitHub, and the newest review of each stack PR the lists leave
+    // out, as one before since that waits on no one, which the stack panel opens rather than calling
+    // the PR not reviewed.
+    let mut by_pr: HashMap<(Option<String>, i64), Vec<&RunFolder>> = HashMap::new();
+    for run in &runs {
+        by_pr.entry(pr_of(run)).or_default().push(run);
+    }
+    let mut github: HashMap<(String, i64), Value> = HashMap::new();
+    let mut stack_reviews = vec![];
+    for list in ["reviews", "past"] {
+        let entries = stacks[list]
+            .as_object_mut()
+            .into_iter()
+            .flat_map(|s| s.values_mut())
+            .filter_map(|stack| stack["prs"].as_array_mut())
+            .flatten();
+        for entry in entries {
+            let (Some(repo), Some(pr)) = (
+                entry["repo"].as_str().map(String::from),
+                entry["pr"].as_i64(),
+            ) else {
+                continue;
+            };
+            let pr_runs = by_pr
+                .get(&(Some(repo.clone()), pr))
+                .map_or(&[][..], Vec::as_slice);
+            let key = (repo, pr);
+            if !github.contains_key(&key) {
+                let r = Ref {
+                    repo: key.0.clone(),
+                    pr,
+                };
+                let found =
+                    github_review(login, pr_runs, saved.info.get(&r), reader.synced.get(&key));
+                github.insert(key.clone(), found);
+                if let Some(run) = pr_runs
+                    .first()
+                    .filter(|run| !listed_prs.contains(&pr_of(run)))
+                {
+                    let mut review = reader.record(run, false);
+                    let item = review_group(&review).map(|group| review_item(&review, group, &now));
+                    review.insert("item".into(), item.unwrap_or(Value::Null));
+                    review.insert("stack".into(), Value::Null);
+                    stack_reviews.push(review);
+                }
+            }
+            entry["github"] = github[&key].clone();
+        }
+    }
     Ok(json!({
         "since": since.map(|s| local_time(s.as_second())),
         "reviews": listed.into_iter().map(|(r, _)| r).collect::<Vec<_>>(),
         "requests": requests,
         "queued": reader.queue.iter().map(Queued::to_json).collect::<Vec<_>>(),
         "stacks": stacks,
+        "stack_reviews": stack_reviews,
     }))
+}
+
+/// The states of the user's own GitHub review that the stack panel names; a dismissed review is none.
+const REVIEW_STATES: [&str; 3] = ["approved", "commented", "changes_requested"];
+
+/// The user's own review of a PR on GitHub, as Whooper last read it, which the stack panel shows:
+/// {state, commit, head_moved, new_commits}. state is approved, commented, or changes_requested;
+/// commit, the head the review read, null when unknown; head_moved, whether the PR's head has moved
+/// past that commit since; new_commits, how many commits came after it by the last sync, null when
+/// unknown. Null when, as far as Whooper knows, the user has no such review of the PR.
+///
+/// Whooper learns of the review three ways, and the newest wins: each review the user posted with
+/// whooper submit (submit.json's response, at GitHub's time); the reviewers in the pr-details.json of
+/// the PR's newest run that has one, which the review and each sync read (src/details.rs); and the
+/// reviews in the newest stack.json read of the PR (info), which every stack read gives
+/// (request::reviews_of). A read without a review of the user's counts too, as after their review
+/// was dismissed; a stack.json from before stacks saved reviews tells nothing, nor does a read
+/// without login, [user] github_login. The PR's head is likewise the newest of what those reads and
+/// the review itself saw. runs are the PR's runs, newest first; synced, the last sync's entry for
+/// the PR.
+fn github_review(
+    login: &str,
+    runs: &[&RunFolder],
+    info: Option<&Value>,
+    synced: Option<&Object>,
+) -> Value {
+    let time = |v: &Value| v.as_str().and_then(fsx::parse_time);
+    let mine = |list: &Value| {
+        list.as_array()
+            .into_iter()
+            .flatten()
+            .find(|r| r["login"] == login)
+            .map(|r| {
+                (
+                    r["state"].as_str().unwrap_or_default().to_string(),
+                    r["commit"].clone(),
+                )
+            })
+    };
+    let mut reviews: Vec<(Timestamp, Option<(String, Value)>)> = vec![];
+    let mut heads: Vec<(Timestamp, String)> = vec![];
+    // A follow-up that posted only replies has no response, since it posted no review.
+    for run in runs {
+        let Some(posted) = read_object(&run.path.join("submit.json"))
+            .filter(|s| str_of(s, "status") == Some("posted"))
+        else {
+            continue;
+        };
+        let response = &posted["response"];
+        if let (Some(at), Some(state)) =
+            (time(&response["submitted_at"]), response["state"].as_str())
+        {
+            reviews.push((
+                at,
+                Some((state.to_lowercase(), response["commit_id"].clone())),
+            ));
+        }
+    }
+    let reads = [
+        runs.iter()
+            .find_map(|run| fsx::read_json(&run.path.join(crate::details::FILE)))
+            .map(|d| {
+                (
+                    d["reviewers"].clone(),
+                    d["head_sha"].clone(),
+                    d["fetched_at"].clone(),
+                )
+            }),
+        info.map(|i| {
+            (
+                i.get("reviews").cloned().unwrap_or(Value::Null),
+                i["head_sha"].clone(),
+                i["fetched_at"].clone(),
+            )
+        }),
+    ];
+    for (list, head, at) in reads.into_iter().flatten() {
+        let Some(at) = time(&at) else {
+            continue;
+        };
+        if !login.is_empty() && list.is_array() {
+            reviews.push((at, mine(&list)));
+        }
+        if let Some(head) = head.as_str() {
+            heads.push((at, head.to_string()));
+        }
+    }
+    reviews.sort_by_key(|(at, _)| *at);
+    let Some((at, Some((state, mut commit)))) = reviews.last().cloned() else {
+        return Value::Null;
+    };
+    if !REVIEW_STATES.contains(&state.as_str()) {
+        return Value::Null;
+    }
+    // A read from before reads saved each review's commit takes it from the newest older one of the
+    // same state, such as the approval whooper submit posted.
+    if commit.is_null() {
+        commit = reviews
+            .iter()
+            .rev()
+            .filter_map(|(_, r)| r.as_ref())
+            .find(|(s, c)| *s == state && c.is_string())
+            .map_or(Value::Null, |(_, c)| c.clone());
+    }
+    // The review read its commit as the head, unless a read as new or newer saw another.
+    let head = match heads.into_iter().max_by_key(|(at, _)| *at) {
+        Some((read, head)) if read >= at => Some(head),
+        _ => commit.as_str().map(String::from),
+    };
+    let head_moved = commit
+        .as_str()
+        .zip(head.as_deref())
+        .is_some_and(|(c, h)| c != h);
+    let new_commits = synced
+        .filter(|e| head_moved && e.get("reviewed_head") == Some(&commit))
+        .filter(|e| str_of(e, "head_sha") == head.as_deref())
+        .and_then(|e| e.get("new_commits").cloned())
+        .unwrap_or(Value::Null);
+    json!({"state": state, "commit": commit, "head_moved": head_moved, "new_commits": new_commits})
 }
 
 /// What stops every review: while the newest review that ended or waits stopped at a cause whose

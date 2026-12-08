@@ -187,8 +187,8 @@ function countOf(section: Section): string {
  * bottom PR's owner/repo#123; section, the section's id; base, the branch the bottom PR merges into;
  * size, how many PRs the whole stack has; rows, bottom first; others, how many of the stack's reviews
  * each other section holds, in the sections' order; elsewhere, how many the other list holds; gaps,
- * for each row after the first, the PRs Whooper never reviewed between it and the row before;
- * unreviewed, how many PRs of the whole stack Whooper never reviewed; and hidden, how many of the
+ * for each row after the first, the PRs nobody reviewed between it and the row before;
+ * unreviewed, how many PRs of the whole stack neither Whooper nor the user on GitHub reviewed; and hidden, how many of the
  * list's PRs of the stack the search or the span leaves out. */
 interface StackGroup {
   id: string;
@@ -1425,7 +1425,7 @@ function RowList(props: {
 
   /** Where a group's stack has its other PRs, as the group's header says it: each other section
    * that holds some, which `to` names for the link to its group, "1 more in Needs a look", "2 in
-   * Reviewing"; how many the other list holds, "8 in Past reviews"; how many Whooper never reviewed,
+   * Reviewing"; how many the other list holds, "8 in Past reviews"; how many nobody reviewed,
    * "12 not reviewed", which opens the stack's panel (`panel`); then how many of the list's PRs the
    * search or the span leaves out, "1 not shown". */
   const elsewhereOf = (group: StackGroup): { words: string; to?: string; panel?: boolean }[] => [
@@ -1435,7 +1435,7 @@ function RowList(props: {
     ...(group.hidden > 0 ? [{ words: `${group.hidden} not shown` }] : []),
   ];
 
-  /** Between two rows of a stack's group, the PRs Whooper never reviewed: "3 not reviewed · 7–9 of
+  /** Between two rows of a stack's group, the PRs nobody reviewed: "3 not reviewed · 7–9 of
    * 40", which opens the stack's panel, where each has Request review; one PR alone links to GitHub. */
   const GapItem = (g: { group: StackGroup; between: StackPr[] }) => {
     const first = () => g.between[0];
