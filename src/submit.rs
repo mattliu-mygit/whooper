@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::fail;
-use crate::follow_up::REVIEW_MESSAGE;
+use crate::follow_up::{is_message, named};
 use crate::fsx::{self, Exit, Object, Result, read_object, str_of};
 use crate::status::{findings_schema, run_dir, running_runs};
 use crate::{gh, work};
@@ -251,15 +251,15 @@ pub fn dropped_comments(result: &Value) -> (Vec<Value>, Vec<Value>) {
     (kept, problems)
 }
 
-/// The replies a follow-up drafted in the threads of the user's posted comments, from findings.json's
-/// thread_replies (result), that Whooper keeps, each as a draft with its ID, reply-<comment> such as
-/// reply-c1, the comment it answers with that comment's GitHub ID, link, path, and line from the run's
-/// follow-up.json (crate::follow_up), a title, and its body; and one problem for each other, as
-/// dropped_comments says them. A reply is skipped when it does not fit the schema's item, names no
-/// comment of follow-up.json that has a GitHub ID to reply to, or names one an earlier reply named.
-/// The reply to the review message (REVIEW_MESSAGE), reply-m, has no thread, path, or line: it posts
-/// as a comment in the PR's conversation, opened with quote, the message it answers, and needs a
-/// follow-up that checks that message.
+/// The replies a follow-up drafted in the threads of the user's posted comments, of any round, from
+/// findings.json's thread_replies (result), that Whooper keeps, each as a draft with its ID,
+/// reply-<item> such as reply-r1-c2, the item it answers with that comment's GitHub ID, link, path, and
+/// line from the run's follow-up.json (crate::follow_up::items), a title, and its body; and one problem
+/// for each other, as dropped_comments says them. A reply is skipped when it does not fit the schema's
+/// item, names no item of follow-up.json, names a comment without a GitHub ID to reply to, or names one
+/// an earlier reply named. A reply to a review message (follow_up::is_message), such as reply-r2-m,
+/// has no thread, path, or line: it posts as a comment in the PR's conversation, opened with quote, the
+/// message it answers.
 pub fn thread_replies(run: &Path, result: &Value) -> (Vec<Value>, Vec<Value>) {
     let problem = |at: String, reason: String| json!({"action": "couldn't read", "item": "thread reply", "at": at, "title": null, "reason": reason});
     let Some(list) = result.get("thread_replies") else {
@@ -277,47 +277,41 @@ pub fn thread_replies(run: &Path, result: &Value) -> (Vec<Value>, Vec<Value>) {
         }
     };
     let saved = crate::follow_up::read(run).unwrap_or_default();
-    let posted: Vec<Value> = saved
-        .get("comments")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let message = saved.get("review_message").filter(|m| m.is_object());
+    let posted = crate::follow_up::items(&saved);
     let (mut kept, mut problems) = (Vec::<Value>::new(), vec![]);
     for (i, r) in list.iter().enumerate() {
         let at = format!("thread_replies[{i}]");
         let comment = r["comment"].as_str().unwrap_or_default();
         let checked = crate::schema::check(r, &item, &at).and_then(|()| {
-            let c = if comment == REVIEW_MESSAGE {
-                message.ok_or("the follow-up checks no review message")?
-            } else {
-                let c = posted
-                    .iter()
-                    .find(|c| c["id"] == comment)
-                    .ok_or_else(|| format!("the follow-up has no comment {comment}"))?;
-                if c["github_id"].is_null() {
-                    return Err(format!(
-                        "Whooper couldn't find {comment} on GitHub to reply to"
-                    ));
+            let c = posted.iter().find(|c| c["id"] == comment);
+            let c = match c {
+                None if is_message(comment) => {
+                    return Err(format!("the follow-up checks no review message {comment}"));
                 }
-                c
+                None => return Err(format!("the follow-up has no comment {comment}")),
+                Some(c) => c,
             };
+            if !is_message(comment) && c["github_id"].is_null() {
+                return Err(format!(
+                    "Whooper couldn't find {comment} on GitHub to reply to"
+                ));
+            }
             if kept.iter().any(|k| k["comment"] == comment) {
                 return Err(format!("an earlier reply answers {comment} too"));
             }
             Ok(c.clone())
         });
         match checked {
-            Ok(c) if comment == REVIEW_MESSAGE => kept.push(json!({
+            Ok(c) if is_message(comment) => kept.push(json!({
                 "id": format!("reply-{comment}"), "comment": comment, "github_id": null,
                 "url": c["url"], "path": null, "line": null, "side": null, "kind": "thread_reply",
-                "title": "a comment on the PR that answers your review message", "body": r["body"],
+                "title": format!("a comment on the PR that answers {}", named(comment)), "body": r["body"],
                 "quote": c["body"],
             })),
             Ok(c) => kept.push(json!({
                 "id": format!("reply-{comment}"), "comment": comment, "github_id": c["github_id"],
                 "url": c["url"], "path": c["path"], "line": c["line"], "side": "RIGHT", "kind": "thread_reply",
-                "title": format!("a reply in the thread of your comment {comment}"), "body": r["body"],
+                "title": format!("a reply in the thread of {}", named(comment)), "body": r["body"],
             })),
             Err(reason) => problems.push(problem(at, reason)),
         }
@@ -899,13 +893,10 @@ fn review_comments(result: &Value, drafts: &Value) -> Vec<(Value, String)> {
     comments
 }
 
-/// What a reply (reply_posts) answers, as whooper-submit's messages name it: "your comment c1", or
-/// "your review message".
+/// What a reply (reply_posts) answers, as whooper-submit's messages name it, such as "your round 1
+/// comment c2" or "your round 2 review message" (follow_up::named).
 fn answers(reply: &Value) -> String {
-    match reply["comment"].as_str().unwrap_or_default() {
-        REVIEW_MESSAGE => "your review message".into(),
-        comment => format!("your comment {comment}"),
-    }
+    named(reply["comment"].as_str().unwrap_or_default())
 }
 
 /// The replies whooper-submit posts in the threads of the user's posted comments, as (reply, body)
@@ -1180,7 +1171,7 @@ pub fn submit(state: &Path, run_id: &str, flags: &SubmitFlags) -> Result<()> {
         request["replies"] = replies
             .iter()
             .map(|(r, body)| match r["comment"].as_str() {
-                Some(REVIEW_MESSAGE) => json!({"issue_comment": true, "body": body}),
+                Some(id) if is_message(id) => json!({"issue_comment": true, "body": body}),
                 _ => json!({"comment_id": r["github_id"], "body": body}),
             })
             .collect();
@@ -1240,7 +1231,7 @@ pub fn submit(state: &Path, run_id: &str, flags: &SubmitFlags) -> Result<()> {
     let mut failed = None;
     for (r, body) in &replies {
         let answer = match r["comment"].as_str() {
-            Some(REVIEW_MESSAGE) => gh::post_issue_comment(&repo, &pr, body),
+            Some(id) if is_message(id) => gh::post_issue_comment(&repo, &pr, body),
             _ => gh::post_reply(
                 &repo,
                 &pr,

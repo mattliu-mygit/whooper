@@ -312,9 +312,10 @@ esac"#,
 
     let saved = read_json(&follow.join("follow-up.json"));
     assert_eq!(saved["since"], "replayed");
-    assert_eq!(saved["comments"].as_array().unwrap().len(), 1);
+    // Only the user's thread is an item: bob's comment is no round of theirs.
+    assert_eq!(saved["items"].as_array().unwrap().len(), 1);
     assert_eq!(
-        saved["comments"][0]["url"],
+        saved["items"][0]["url"],
         format!("https://github.com/{REPO}/pull/12#discussion_r70")
     );
     let patch = fs::read_to_string(follow.join("follow-up.patch")).unwrap();
@@ -331,9 +332,9 @@ esac"#,
             "Sam reviewed this PR at head `{}` and posted 1 comment on GitHub.",
             &first[..12]
         ),
+        // The line is counted at the commit GitHub says the comment was made on.
         format!(
-            "#### c1: `a.txt` line 16 at `{}` ([on GitHub](https://github.com/{REPO}/pull/12#discussion_r70))\n\n> AI comment (vetted)\n>\n> **question:** Why 15?",
-            &first[..12]
+            "#### r1-c1: `a.txt` line 16 at `c` ([on GitHub](https://github.com/{REPO}/pull/12#discussion_r70))\n\n> AI comment (vetted)\n>\n> **question:** Why 15?"
         ),
         "- @alice, 2031-07-27T03:00:00Z:\n  > 15b explains it now.".into(),
         format!(
@@ -354,18 +355,18 @@ esac"#,
     let overview = json!({"summary": "s", "verdict_reason": "r", "before_after": [], "places": [], "layers": [],
         "flow": null, "checked": [], "not_checked": [],
         "follow_up": {"summary": "Explained 15b.", "comments": [
-            {"id": "c1", "summary": "Why 15", "status": "fixed", "evidence": "`a.txt:21` explains it.", "path": "a.txt", "line": 21},
+            {"id": "r1-c1", "summary": "Why 15", "status": "fixed", "evidence": "`a.txt:21` explains it.", "path": "a.txt", "line": 21},
             {"id": "c2", "summary": "Made up", "status": "open", "evidence": "None."}]}});
     fs::write(follow.join("overview.json"), overview.to_string()).unwrap();
     let shown: Value = serde_json::from_str(&r.w.ok(&["show", &run_id])).unwrap();
-    assert_eq!(shown["follow_up"]["comments"][0]["id"], "c1");
+    assert_eq!(shown["follow_up"]["items"][0]["id"], "r1-c1");
     let kept: Vec<&Value> = shown["overview"]["follow_up"]["comments"]
         .as_array()
         .unwrap()
         .iter()
         .map(|c| &c["id"])
         .collect();
-    assert_eq!(kept, [&json!("c1")]);
+    assert_eq!(kept, [&json!("r1-c1")]);
     let problems = shown["overview_problems"].as_array().unwrap();
     assert!(
         problems
@@ -461,7 +462,7 @@ esac"#,
         )
     );
     assert_eq!(
-        saved["comments"][0]["url"],
+        saved["items"][0]["url"],
         format!("https://github.com/{REPO}/pull/12#discussion_r70")
     );
     let patch = fs::read_to_string(run.join("follow-up.patch")).unwrap();

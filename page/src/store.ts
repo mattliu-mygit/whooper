@@ -191,6 +191,18 @@ export function droppedComments(review: Review): DroppedComment[] {
   return (review.findings.dropped ?? []).filter((d) => !discarded.includes(d.id));
 }
 
+/** Whether id, an item of follow-up.json, is a review message: m from before rounds, r1-m, r2-m, ... since. */
+export const isMessage = (id: string) => id === "m" || id.endsWith("-m");
+
+/** How the page names item id: "your comment c1" and "your review message" from before rounds, "your
+ * round 1 comment c2" and "your round 2 review message" since, as whooper-submit does. */
+export function itemName(id: string): string {
+  const match = /^r(\d+)-(.+)$/.exec(id);
+  const [round, rest] = match ? [match[1], match[2]] : [null, id];
+  if (rest === "m") return round ? `your round ${round} review message` : "your review message";
+  return round ? `your round ${round} comment ${rest}` : `your comment ${rest}`;
+}
+
 /** A follow-up's replies in the threads of the user's comments that the user hasn't discarded, in
  * findings.json's order; none for any other review. */
 export function threadReplies(review: Review): ThreadReply[] {
@@ -1593,7 +1605,7 @@ export function createPageStore(link: HostLink) {
       const reply = state.review ? threadReplies(state.review).find((r) => r.id === finding) : undefined;
       const drafts = (await call("draft", [id, "remove", finding])) as Drafts;
       if (reply) {
-        const said = `Discarded. The reply to ${reply.comment === "m" ? "your review message" : `your comment ${reply.comment}`} won't post.`;
+        const said = `Discarded. The reply to ${itemName(reply.comment)} won't post.`;
         setState((s) => {
           if (s.review?.run_id !== id) return;
           s.review.drafts = drafts;

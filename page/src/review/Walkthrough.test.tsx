@@ -98,13 +98,14 @@ describe("a follow-up review's walkthrough", () => {
     expect(sectionFold("your-comments")).toHaveTextContent("Your comments 2 of 3 addressed");
     expect(section).toHaveTextContent("Fixed the overflow and answered the question about tries; the typo is still there.");
     const items = [...section.querySelectorAll("li")];
-    expect(items.map((item) => item.querySelector(".walk-comment-status")?.textContent)).toEqual(["Fixed", "Answered", "Not checked"]);
-    expect(items[0]).toHaveTextContent("The delay overflows past 63 tries · Thread");
-    expect(items[0]).toHaveTextContent("src/retry.rs:8 · delay now saturates at 30 s.");
+    // What still waits on the author comes first.
+    expect(items.map((item) => item.querySelector(".walk-comment-status")?.textContent)).toEqual(["Not checked", "Fixed", "Answered"]);
+    expect(items[1]).toHaveTextContent("The delay overflows past 63 tries · Thread");
+    expect(items[1]).toHaveTextContent("src/retry.rs:8 · delay now saturates at 30 s.");
     // A comment the follow-up said nothing of shows its own first line, and one with no link no Thread.
-    expect(items[2]).toHaveTextContent("**nit:** Typo in sned.");
-    expect(within(items[2]).queryByRole("link")).toBeNull();
-    fireEvent.click(within(items[1]).getByRole("link", { name: "Thread" }));
+    expect(items[0]).toHaveTextContent("**nit:** Typo in sned.");
+    expect(within(items[0]).queryByRole("link")).toBeNull();
+    fireEvent.click(within(items[2]).getByRole("link", { name: "Thread" }));
     await waitFor(() => expect(openUrl).toHaveBeenCalledWith("https://github.com/example-org/widgets/pull/131#discussion_r71"));
     expect(screen.getByRole("navigation", { name: "Walkthrough" })).toHaveTextContent("Your comments");
   }, 30_000);
@@ -201,7 +202,63 @@ describe("a follow-up review's walkthrough", () => {
     await walkthrough();
     expect(sectionFold("your-comments")).toHaveTextContent("Your comments 1 of 3 addressed");
     const items = [...document.querySelectorAll<HTMLElement>('[data-part="your-comments"] ul > li')];
-    expect(items.map((item) => item.querySelector(".walk-comment-status")?.textContent)).toEqual(["No ask", "Fixed", "Not checked", "Not checked"]);
+    expect(items.map((item) => item.querySelector(".walk-comment-status")?.textContent)).toEqual(["Not checked", "Not checked", "No ask", "Fixed"]);
+  }, 30_000);
+
+  it("lists every round's comments, those still open first, names an earlier round's open ones in the count, and folds the settled ones", async () => {
+    const url = (id: number) => `https://github.com/example-org/widgets/pull/131#discussion_r${id}`;
+    const item = (id: string, round: number, githubId: number, path: string, body: string) =>
+      ({ id, round, kind: "comment" as const, github_id: githubId, url: url(githubId), path, line: 7, body, replies: [] });
+    const followUp = {
+      ...FOLLOW_UP,
+      comments: undefined,
+      rounds: [
+        { round: 1, review_id: 7, url: null, submitted_at: "2031-07-26T01:00:00Z", commit: "a".repeat(40) },
+        { round: 2, review_id: 12, url: null, submitted_at: "2031-07-28T01:00:00Z", commit: "c".repeat(40) },
+      ],
+      items: [
+        { ...item("r1-c1", 1, 70, "src/retry.rs", "**issue:** The delay overflows."), resolved: true },
+        {
+          ...item("r1-c2", 1, 71, "src/client.rs", "**nit:** Typo in `sned`."),
+          settled: true,
+          earlier: { status: "fixed" as const, summary: "Typo in sned", evidence: "`client.rs:3` says send.", path: "src/client.rs", line: 3, run_id: "20310727T020000Z-131", head: "b".repeat(40) },
+        },
+        { id: "r2-m", round: 2, kind: "message" as const, github_id: 12, url: FOLLOW_UP.review_url, body: "Please look at my other threads too.", replies: [] },
+        item("r2-c1", 2, 120, "src/retry.rs", "**question:** Why 5 tries?"),
+      ],
+    };
+    const overview = {
+      ...retryOverview(),
+      follow_up: {
+        summary: "Answered round 2's question; round 1's overflow is still open.",
+        comments: [
+          { id: "r2-m", summary: "Look at the other threads", status: "open" as const, evidence: "No one answered." },
+          { id: "r2-c1", summary: "Why 5 tries", status: "answered" as const, evidence: "alice answered." },
+          { id: "r1-c1", summary: "The delay overflows", status: "open" as const, evidence: "`retry.rs:9` still multiplies first.", path: "src/retry.rs", line: 9 },
+        ],
+      },
+    };
+    const reply = { id: "reply-r1-c1", comment: "r1-c1", github_id: 70, url: url(70), path: "src/retry.rs", line: 7, title: "a reply in the thread of your round 1 comment c1", body: "**issue:** Still overflows." };
+    renderReview({ overview, follow_up: followUp, findings: { ...findingsOf("nit"), thread_replies: [reply] } });
+    await walkthrough();
+    expect(sectionFold("your-comments")).toHaveTextContent(
+      "Your comments 2 of 4 addressed · 1 from round 1 still open · 1 resolved on GitHub but not fixed · review message still open",
+    );
+    const section = document.querySelector<HTMLElement>('[data-part="your-comments"]')!;
+    const checked = [...section.querySelector("ul.walk-your-comments")!.querySelectorAll<HTMLElement>(":scope > li")];
+    expect(checked.map((li) => li.querySelector("p")?.textContent?.replace(/ · (Thread|Review)$/, ""))).toEqual([
+      "Still open Round 2 · Review message: Look at the other threads",
+      "Still open Round 1 · Resolved on GitHub, but not fixed · The delay overflows",
+      "Answered Round 2 · Why 5 tries",
+    ]);
+    expect(within(checked[1]).getByRole("region", { name: "Draft reply to your round 1 comment c1" })).toHaveTextContent("Draft reply in this thread · included");
+    // The settled comment is folded under one line, with when it was checked.
+    const fold = section.querySelector<HTMLDetailsElement>("details.walk-settled")!;
+    expect(fold.open).toBe(false);
+    expect(fold.querySelector("summary")).toHaveTextContent("Settled earlier · 1");
+    const settled = fold.querySelector<HTMLElement>("li")!;
+    expect(settled).toHaveTextContent("Fixed Round 1 · Typo in sned · Thread");
+    expect(settled).toHaveTextContent("Checked 2031-07-27 · src/client.rs:3 · client.rs:3 says send.");
   }, 30_000);
 
   it("counts an included thread reply against approving, as a finding that is no nit", () => {

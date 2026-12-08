@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 type Reply<'a> = (i64, &'a str, &'a str, &'a str);
 
 /// alice's answer to the user's comment, a day after the review.
-const ALICE: Reply = (80, "alice", "User", "2031-07-28T01:00:00Z");
+pub(crate) const ALICE: Reply = (80, "alice", "User", "2031-07-28T01:00:00Z");
 
 const REPLIES_REASON: &str = "There are new replies to your review since its last review, so this run checks whether they answer it.";
 
@@ -30,7 +30,7 @@ fn threads(r: &Rebases, replies: &[Reply]) {
 }
 
 /// threads, and the PR's conversation comments, each a Reply too.
-fn threads_and_comments(r: &Rebases, replies: &[Reply], comments: &[Reply]) {
+pub(crate) fn threads_and_comments(r: &Rebases, replies: &[Reply], comments: &[Reply]) {
     let comment = |id: i64, login: &str, kind: &str, at: &str, review: i64| {
         json!({"databaseId": id, "createdAt": at, "author": {"__typename": kind, "login": login},
                "pullRequestReview": {"databaseId": review}})
@@ -57,7 +57,7 @@ fn threads_and_comments(r: &Rebases, replies: &[Reply], comments: &[Reply]) {
 
 /// PR 12 reviewed at its head, the review posted as a comment, and GitHub reading the PR open at that
 /// head: no code change since.
-fn quiet_pr() -> (Rebases, PathBuf, String) {
+pub(crate) fn quiet_pr() -> (Rebases, PathBuf, String) {
     let r = Rebases::new();
     let changed = lines().replace("line 15\n", "line fifteen\nline 15b\n");
     let head = r.commit("pr-12", &[("a.txt", &changed)], "the PR");
@@ -243,10 +243,10 @@ esac"#,
     assert_eq!(read_json(&run.join("follow-up.json"))["new_replies"], 1);
     let prompt = fs::read_to_string(run.join("prompt.md")).unwrap();
     for line in [
-        "Since the last review, the review has 1 new reply, in its comments' threads or the PR's conversation, with no code change.",
+        "Since the last review, Sam's reviews have 1 new reply, in their comments' threads or the PR's conversation, with no code change.",
         "- @alice, 2031-07-27T03:00:00Z:\n  > 15b explains it now.",
         &format!("The author pushed no commits since `{}`, so", &head[..12]),
-        "Do not take a reply's or a commit's word for it:",
+        "Do not take a reply's or a commit's word for it,",
         "- `fixed_incorrectly`:",
         "- `answer_wrong`:",
         "add it to `thread_replies` in\n   `findings.json`",
@@ -540,18 +540,20 @@ esac"#,
     let follow = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
     let saved = read_json(&follow.join("follow-up.json"));
     assert_eq!(
-        saved["review_message"],
-        json!({"id": "m", "url": format!("https://github.com/{REPO}/pull/12#pullrequestreview-7"),
-               "body": MESSAGE, "body_changed": null,
+        saved["items"][0],
+        json!({"id": "r1-m", "round": 1, "kind": "message", "github_id": 7,
+               "url": format!("https://github.com/{REPO}/pull/12#pullrequestreview-7"),
+               "body": MESSAGE,
                "replies": [{"author": "alice", "created_at": "2031-07-28T02:00:00Z",
                             "body": "No, one per request is enough.",
-                            "url": format!("https://github.com/{REPO}/pull/12#issuecomment-99")}]})
+                            "url": format!("https://github.com/{REPO}/pull/12#issuecomment-99")}],
+               "body_changed": null, "posted_run": RUN_ID, "settled": false})
     );
     let prompt = fs::read_to_string(follow.join("prompt.md")).unwrap();
     for line in [
         "and posted a review message and 1 comment on GitHub.",
         &format!(
-            "#### m: the review's message ([on GitHub](https://github.com/{REPO}/pull/12#pullrequestreview-7))\n\n> {MESSAGE}"
+            "#### r1-m: round 1's review message ([on GitHub](https://github.com/{REPO}/pull/12#pullrequestreview-7))\n\n> {MESSAGE}"
         ),
         "- @alice, 2031-07-28T02:00:00Z:\n  > No, one per request is enough.",
     ] {
@@ -565,7 +567,7 @@ esac"#,
     let overview = |m: &str| {
         json!({"summary": "s", "verdict_reason": "r", "before_after": [], "places": [], "layers": [],
                "flow": null, "checked": [], "not_checked": [],
-               "follow_up": {"summary": "Fixed c1.", "comments": [entry("m", m), entry("c1", "fixed")]}})
+               "follow_up": {"summary": "Fixed c1.", "comments": [entry("r1-m", m), entry("r1-c1", "fixed")]}})
     };
     fs::write(follow.join("overview.json"), overview("open").to_string()).unwrap();
     fs::remove_dir_all(&run).unwrap();
@@ -631,7 +633,7 @@ fn a_reply_to_the_review_message_posts_as_a_conversation_comment_that_quotes_it(
             .as_array()
             .unwrap()
             .iter()
-            .any(|p| p["reason"] == "the follow-up checks no review message"),
+            .any(|p| p["reason"] == "the follow-up checks no review message m"),
         "{shown}"
     );
 }

@@ -836,8 +836,8 @@ pub fn check_written_explainer(written: Value) -> Result<(Option<Value>, Vec<Val
 /// follow-up, as follow_up, the IDs of the comments it checks, is None, or when its summary does not
 /// fit; and each of its comments that does not fit, names no ID of follow_up, names one an earlier
 /// comment named, says a fix or answer doesn't hold (fixed_incorrectly, answer_wrong) without the
-/// problem that says why, or says a comment asks nothing (no_ask), which only the review message
-/// (crate::follow_up::REVIEW_MESSAGE) may.
+/// problem that says why, or says a comment asks nothing (no_ask), which only a review message
+/// (crate::follow_up::is_message) may.
 fn check_follow_up(
     overview: &mut Value,
     schema: &Value,
@@ -878,10 +878,9 @@ fn check_follow_up(
                     Err(format!("the facts list no comment {id}"))
                 } else if !seen.insert(id.to_string()) {
                     Err(format!("an earlier entry names {id} too"))
-                } else if comment["status"] == "no_ask" && id != crate::follow_up::REVIEW_MESSAGE {
+                } else if comment["status"] == "no_ask" && !crate::follow_up::is_message(id) {
                     Err(format!(
-                        "{id} is no_ask, which only the review message {} may be",
-                        crate::follow_up::REVIEW_MESSAGE
+                        "{id} is no_ask, which only a review message, such as r1-m, may be"
                     ))
                 } else if matches!(
                     comment["status"].as_str(),
@@ -2041,7 +2040,7 @@ mod tests {
         assert_eq!(kept["follow_up"]["comments"], json!([entry("m", "no_ask")]));
         assert_eq!(
             problems[0]["reason"],
-            "c1 is no_ask, which only the review message m may be"
+            "c1 is no_ask, which only a review message, such as r1-m, may be"
         );
         let (kept, _) = check_overview(written, PATCH, Some(&ids)).unwrap();
         assert_eq!(kept["follow_up"]["comments"], json!([]));
