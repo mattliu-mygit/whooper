@@ -846,8 +846,8 @@ fn run_ask(
     // without a folder to keep it in starts anew each time, as before sessions were kept.
     if let Some(id) = crate::agent::ask_session(agent, prefix) {
         match workspace.as_ref() {
-            Some(w) => w.keep_session(agent, &id, started, drafts.as_ref()),
-            None => crate::agent::forget_session(agent, &id),
+            Some(w) => w.keep_session(whooper, agent, &id, started, drafts.as_ref()),
+            None => crate::agent::forget_session(whooper, agent, &id),
         }
     }
     let code = match ended? {

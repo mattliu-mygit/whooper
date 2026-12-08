@@ -62,6 +62,16 @@ impl Processes {
     pub fn runs(&self, pid: i64, command: &str) -> bool {
         self.0.get(&pid).is_some_and(|line| names(line, command))
     }
+
+    /// Whether process pid runs program, by the file name of its command line's first word, such as
+    /// devin for /opt/homebrew/bin/devin acp.
+    pub fn runs_program(&self, pid: i64, program: &str) -> bool {
+        self.0.get(&pid).is_some_and(|line| {
+            line.split_whitespace()
+                .next()
+                .is_some_and(|word| word.rsplit('/').next() == Some(program))
+        })
+    }
 }
 
 /// Whether process pid runs the Whooper command named (see Processes::runs).

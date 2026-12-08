@@ -247,11 +247,16 @@ enum Command {
     Cache { action: String },
     /// Lists the checkouts that reviews which no longer run left, with sizes, and the sizes of the
     /// caches and run folders; with --yes removes those checkouts, trims the reviews' Go build cache, and
-    /// drops the file contents a repo's clone fetched once it takes more than [cache] clone_gb.
+    /// drops the file contents a repo's clone fetched once it takes more than [cache] clone_gb. With
+    /// --devin-sessions it lists the sessions Whooper's runs left in Devin's session list instead, and
+    /// with --yes deletes them.
     Clean {
         /// Removes what it lists instead of only listing it.
         #[arg(long)]
         yes: bool,
+        /// Lists the Devin sessions Whooper's runs left in the user's session store.
+        #[arg(long)]
+        devin_sessions: bool,
     },
     /// Fetches the file contents of the last [cache] history_days days of each repo's default branch
     /// into its clone, in batches, and drops the contents a clone fetched once it takes more than
@@ -373,7 +378,11 @@ fn run(cli: Cli) -> Result<()> {
         Command::Run => return round::run(),
         Command::Cache { action } if action == "clear" => return cache::clear(),
         Command::Cache { .. } => fail!("usage: whooper cache clear"),
-        Command::Clean { yes } => {
+        Command::Clean {
+            yes,
+            devin_sessions: true,
+        } => return agent::clean_devin_sessions(yes),
+        Command::Clean { yes, .. } => {
             proc::catch_signals();
             return clean::clean(yes);
         }
@@ -593,7 +602,7 @@ fn usage(command: &str) -> Option<&'static str> {
         "start" => "usage: whooper start (<run-id> | --item <run-id>...)",
         "cache" => "usage: whooper cache clear",
         "check-overview" => "usage: whooper check-overview <overview.json or run directory>",
-        "clean" => "usage: whooper clean [--yes]",
+        "clean" => "usage: whooper clean [--devin-sessions] [--yes]",
         "backfill" => "usage: whooper backfill [--quiet]",
         "request" => {
             "usage: whooper request <PR links, owner/repo#123, #123, or a description> [--queue] [--pick <owner/repo#123>]..."

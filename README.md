@@ -115,6 +115,15 @@ What differs between them:
   fail there. Polls and rewriting places can only read files: rewriting places can't run `gh` or
   `whooper ask-read`, only read the review's record and search the web. Asks have full access, as on
   the other AIs.
+- Devin keeps every session in one store, which Devin Desktop lists. Whooper's Devin runs keep
+  theirs in a store of Whooper's own, `~/.local/state/whooper/devin-sessions`, by setting
+  `DEVIN_SESSIONS_DIR` for each run, so reviews, asks, and polls stay out of Desktop's list; the
+  login, plugins, and config stay the user's. `[agents.devin] sessions` picks this: `"separate"`
+  (the default), `"delete"` (the user's store, each session deleted once no run needs it, as before),
+  or `"keep"` (the user's store, nothing deleted, so each run can be opened in Desktop). In both
+  stores Whooper deletes a run's session once its transcript is saved, and an ask's once its
+  conversation ends. `bin/whooper clean --devin-sessions` lists the sessions Whooper's runs left in
+  the user's store, and with `--yes` deletes them ([Disk use](#disk-use)).
 
 ## Run it
 
@@ -786,8 +795,9 @@ answer so far, and its steps start with "Starting a new session: the old one exp
 agent no longer has the session, the resumed run exits at once without starting one; whooper ask then
 starts a new session the same way, with the step "Starting a new session: the old one could not be
 resumed". An ask without a workspace starts a new session each time. Whooper deletes a Devin
-session once its conversation ends, so asks don't fill Devin Desktop's session list; Claude Code
-deletes its own sessions after its `cleanupPeriodDays`, 30 days by default.
+session once its conversation ends; Devin's ask sessions live in Whooper's own session store, out of
+Devin Desktop's list, unless `[agents.devin] sessions` says otherwise. Claude Code deletes its own
+sessions after its `cleanupPeriodDays`, 30 days by default.
 
 whooper-ask refuses a review that is still running, and says so: one whose whooper-review holds the
 PR's lock with the run's ID in it. A lock whose process is gone, as after a `kill -9`, or whose
@@ -2140,8 +2150,9 @@ Whooper's devin review run (`src/agent/devin.rs`) runs `devin -p` in `dangerous`
 approval; the run writes `findings.json` and `overview.json` itself, and the cost line is in ACUs,
 Devin's billing unit. Its config for the run, saved as `devin-config.json`, is your
 `~/.config/devin/config.json` plus Whooper's hook and deny rules for every Slack tool, which hold in
-that mode. When the run ends, the launcher deletes its Devin session with `devin rm`, so runs don't
-fill Devin Desktop's session list; `transcript.json` keeps the conversation. An ask's session stays
+that mode. The run keeps its session in Whooper's own session store ([`[agents.devin]
+sessions`](#choosing-the-ai)), and when it ends, the launcher deletes it with `devin rm`;
+`transcript.json` keeps the conversation. An ask's session stays
 until its conversation ends ([Ask about a review](#ask-about-a-review)). Whooper's devin poll run (`src/agent/devin.rs`)
 does the same for each poll.
 Whooper's codex review run (`src/agent/codex.rs`) runs `codex exec --json` in Codex's
@@ -2371,7 +2382,18 @@ the file contents a clone fetched once it takes more than `[cache] clone_gb`, as
 deletes the asks' read-only checkouts in `~/.cache/whooper/ask-trees` not used in the last hour. A new
 checkout already deletes the least recently used ones once they all take more than 5 GB, about 15 of
 example-org/widgets's, keeping those used in the last hour, which an ask may still read. It deletes no run
-folder, since those are the review history. For example:
+folder, since those are the review history.
+
+`bin/whooper clean --devin-sessions` lists, instead, the sessions Whooper's Devin runs left in your
+Devin session store (`~/.local/share/devin/cli/sessions.db`), which Devin Desktop lists: those from
+before Whooper kept its own store, and those of runs stopped before they could delete theirs. A
+session counts as Whooper's when Whooper's records name it (a transcript in a run folder, `poll/`,
+or `requests/`) or its first prompt starts as one of Whooper's prompts does; a session of yours
+stays, even in a folder of Whooper's. It reads the store with `sqlite3`, read-only, and leaves a
+session a running `devin` has open and, with `"delete"` or `"keep"`, one an ask conversation resumes
+next. `--yes` deletes the sessions it lists with `devin rm`.
+
+For example, `bin/whooper clean`:
 
 ```
 Would remove 4 folders of reviews that no longer run, 5.2 GB:

@@ -607,8 +607,51 @@ fn a_devin_ask_runs_on_its_acp_server_with_the_users_config_and_streams_its_step
         json!({"jsonrpc": "2.0", "id": "perm-1",
                "result": {"outcome": {"outcome": "selected", "optionId": "yes-always"}}})
     );
-    // With no workspace to keep it for a follow-up, the session goes.
+    // With no workspace to keep it for a follow-up, the session goes, from Whooper's own session
+    // store, where the server kept it, out of Devin Desktop's list.
     assert_eq!(a.recorded("removed"), ["rm acp-1 --force"]);
+    let store = a.w.state.join("devin-sessions").display().to_string();
+    assert!(
+        a.recorded("env.1")
+            .contains(&format!("DEVIN_SESSIONS_DIR={store}"))
+    );
+    assert_eq!(a.recorded("removed-from"), [store]);
+}
+
+/// [agents.devin] sessions = "delete" keeps an ask's session in the user's store, which Devin Desktop
+/// lists, until no ask needs it, and "keep" deletes none, so each run can be opened in Desktop.
+#[test]
+fn devin_sessions_delete_and_keep_use_the_users_store() {
+    for (mode, removed) in [("delete", vec!["rm acp-1 --force"]), ("keep", vec![])] {
+        let a = Ask::new();
+        let mut ran = read_json(&a.run.join("run.json"));
+        ran["agent"] = json!("devin");
+        fs::write(a.run.join("run.json"), ran.to_string()).unwrap();
+        acp_devin(&a);
+        fs::write(a.w.fakes.join("go"), "").unwrap();
+        a.w.set_config(
+            "review_model = \"devin-review-model\"\n",
+            &format!("review_model = \"devin-review-model\"\nsessions = \"{mode}\"\n"),
+        );
+        assert_eq!(text(&a.ask(&[RUN_ID, QUESTION])).0, Some(0), "{mode}");
+        assert!(
+            !a.recorded("env.1")
+                .iter()
+                .any(|l| l.starts_with("DEVIN_SESSIONS_DIR=")),
+            "{mode}"
+        );
+        let lines = |name: &str| -> Vec<String> {
+            fs::read_to_string(a.w.fakes.join(name))
+                .unwrap_or_default()
+                .lines()
+                .map(String::from)
+                .collect()
+        };
+        assert_eq!(lines("removed"), removed, "{mode}");
+        if mode == "delete" {
+            assert_eq!(lines("removed-from"), [""]);
+        }
+    }
 }
 
 #[test]
@@ -662,6 +705,13 @@ fn a_devin_ask_runs_devin_p_when_the_acp_server_does_not_start() {
     );
     assert!(!a.run.join("asks/1.transcript.jsonl").exists());
     assert_eq!(a.recorded("removed"), ["rm devin-2 --force"]);
+    // `devin -p` keeps its session in Whooper's own store too.
+    let store = a.w.state.join("devin-sessions").display().to_string();
+    assert!(
+        a.recorded("env.2")
+            .contains(&format!("DEVIN_SESSIONS_DIR={store}"))
+    );
+    assert_eq!(a.recorded("removed-from"), [store]);
 }
 
 #[test]
@@ -1263,7 +1313,7 @@ const DELTAS: [&str; 5] = [
 /// writes the answer where its prompt file is and exports its transcript, as Devin does. Each call
 /// records its arguments, environment, folder, and files as args.<call>, env.<call>, cwd.<call>, and
 /// files.<call>, and each server what it received as received.<call>; devin rm records what it
-/// deletes in removed. The server starts a process of its own, whose ID is grandchild.pid, and fails
+/// deletes in removed, and the session store it deletes from, its DEVIN_SESSIONS_DIR, in removed-from. The server starts a process of its own, whose ID is grandchild.pid, and fails
 /// at once while the file acp-fails exists. Its new session is acp-<call>, which it lists in sessions,
 /// and it loads only one listed there, replaying an old turn first. A turn reads diff.patch, says "Let
 /// me read the diff.", asks for permission, recording the reply in permission.<call>, runs gh pr view
@@ -1328,7 +1378,9 @@ fn acp_devin(a: &Ask) {
         "devin",
         &format!(
             r#"fakes="${{0%/*}}"
-if [ "$1" = rm ]; then echo "$@" >> "$fakes/removed"; exit 0; fi
+if [ "$1" = rm ]; then
+  echo "$@" >> "$fakes/removed"; printf '%s\n' "${{DEVIN_SESSIONS_DIR:-}}" >> "$fakes/removed-from"; exit 0
+fi
 n=$(($(cat "$fakes/calls" 2>/dev/null || echo 0) + 1))
 echo "$n" > "$fakes/calls"
 printf '%s\n' "$@" > "$fakes/args.$n"
@@ -2379,6 +2431,13 @@ fn a_devin_conversation_resumes_its_session_on_its_ask_model_and_deletes_it_once
     let sent2 = sent(2);
     assert_eq!(sent2[1]["params"].get("_meta"), None);
     assert_eq!(sent2[2]["params"]["sessionId"], "acp-1");
+    // It loads the session from the store the first ask kept it in, Whooper's own.
+    let store = format!(
+        "DEVIN_SESSIONS_DIR={}",
+        a.w.state.join("devin-sessions").display()
+    );
+    assert!(a.recorded("env.1").contains(&store));
+    assert!(a.recorded("env.2").contains(&store));
     assert_eq!(
         [&sent2[3]["params"], &sent2[4]["params"]],
         [

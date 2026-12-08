@@ -42,6 +42,10 @@ poll_model = "claude-haiku-5-5"
 review_model = "claude-opus-5-5-high"
 # ask_model = "claude-opus-5-5-high-fast"
 poll_model = "claude-sonnet-5-5-low"
+# Where Whooper's Devin runs keep their sessions: "separate" (the default) in Whooper's own store,
+# out of Devin Desktop's list; "delete" in yours, each deleted once no run needs it; "keep" in yours,
+# never deleted.
+# sessions = "separate"
 
 # Codex needs no models here: left out, it uses the model of ~/.codex/config.toml, or for polls,
 # request lookups, and rewriting places, which load none of that config, Codex's default model.

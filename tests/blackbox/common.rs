@@ -179,7 +179,9 @@ impl Whooper {
             .env("GIT_COMMITTER_EMAIL", "sam@example.com")
             .env("GOTELEMETRY", "off")
             .env("GOCACHE", go_cache())
-            .env_remove("WHOOPER_RUN");
+            .env_remove("WHOOPER_RUN")
+            .env_remove("DEVIN_SESSIONS_DIR")
+            .env_remove("XDG_DATA_HOME");
         command
     }
 
