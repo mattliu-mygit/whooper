@@ -73,8 +73,12 @@
 //   ask <run-id> --stop <n> --json
 //                              bin/whooper-ask: stops ask n while its agent answers, keeping its
 //                              answer so far and steps; prints the saved Ask, stopped
+//   ask <run-id> --resume <n> --json
+//                              bin/whooper-ask: starts ask n's stalled agent again in its session,
+//                              keeping its answer so far and steps; prints the saved Ask
 //   submit <run-id> [--approve-anyway] [--allow-mentions]
 //                              bin/whooper-submit, after Prompting Time's confirmation
+//   stop <run-id>              bin/whooper stop: stops a stalled review, which nothing retries
 //   skip <run-id> [--undo], remove <run-id> [--undo], retry <run-id>
 //                              bin/whooper-skip, bin/whooper-remove, bin/whooper-rerun (retry is
 //                              Rerun's action, under its name from before the rename), which queue a
@@ -153,6 +157,8 @@ export interface WhooperStatus {
     skipped: boolean;
     findings: number;
     safe_to_approve: boolean;
+    /** A running review's progress, else null; an older Whooper leaves it out. */
+    progress?: Progress | null;
     submitted: { event: "APPROVE" | "COMMENT"; at: string } | null;
     needs_you: boolean;
     cause: Cause | null;
@@ -248,6 +254,26 @@ export interface StatusItem {
   /** /reviews/<run-id> */
   route: string;
   actions?: string[];
+  /** For a running review, the part of detail its progress gave, "Agent since 3:42", which the page
+   * replaces with words that change by the second (progressWords). An older Whooper leaves it out. */
+  progress_words?: string | null;
+}
+
+/** What the watchdog of a running review, or of an ask being answered, says (src/watch.rs): its step,
+ * by name and in words; when that step started; the command it waits on, if any; its newest activity;
+ * whether it shows none since stalled_since, for stall_minutes or more; whether the Mac is offline
+ * meanwhile; and when and why the watchdog started the agent again. Times are ISO 8601 in UTC. */
+export interface Progress {
+  phase: string;
+  label: string;
+  phase_started_at: string;
+  command: string | null;
+  last_activity_at: string;
+  stall_minutes: number;
+  stalled_since: string | null;
+  offline: boolean;
+  recoveries: { at: string; why: string }[];
+  recoveries_left: number;
 }
 
 /** One review in the reviews of `bin/whooper-status --json`. */
@@ -633,6 +659,8 @@ export interface Ask {
    * asks/<id>.steps.txt, while it asks and after the user stopped it; absent otherwise, and for a
    * Devin ask that fell back to `devin -p`. */
   steps?: string[];
+  /** While it asks, what its watchdog says, such as that it stalled; absent otherwise. */
+  progress?: Progress;
   /** Why it failed. */
   error?: string | null;
   /** When it started, in UTC; a retry starts it again. */

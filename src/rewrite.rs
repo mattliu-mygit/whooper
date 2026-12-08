@@ -536,6 +536,7 @@ pub(crate) fn read_agent(
             with(".steps.txt"),
             vec![run.to_path_buf()],
             Vec::new(),
+            None,
         )
     });
     let env = vec![

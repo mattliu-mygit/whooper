@@ -148,18 +148,22 @@ fn local_clock() -> String {
 }
 
 fn notify(whooper: &Whooper, title: &str, message: &str) {
-    if let Some(script) = whooper.notify() {
-        let ok = Command::new(&script)
-            .args([title, message])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success());
-        if !ok {
-            println!("notify failed: {title}");
-        }
+    if let Some(script) = whooper.notify()
+        && !run_notify(&script, title, message)
+    {
+        println!("notify failed: {title}");
     }
+}
+
+/// Runs the [schedule] notify script as <script> <title> <message>, and says whether it succeeded.
+pub fn run_notify(script: &Path, title: &str, message: &str) -> bool {
+    Command::new(script)
+        .args([title, message])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
 }
 
 fn save(path: &Path, value: &Value) -> Result<()> {

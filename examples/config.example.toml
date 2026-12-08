@@ -60,6 +60,9 @@ timeout_minutes = 10               # whooper-poll stops a poll run that runs lon
 [review]
 timeout_minutes = 45               # whooper-review stops a review that runs longer, on any agent
 parallel = 3                       # how many reviews a round runs at once, 1 to 8
+# A review whose step shows no activity this long gets a warning on its row and one notification; when
+# its agent waits on a dropped connection, Whooper starts the agent again, at most twice.
+stall_minutes = 10
 # Reviews build Go in their own GOCACHE, ~/.cache/whooper/go-build unless go_cache names another
 # folder, and a round trims it to 3/4 of go_cache_gb once it holds more, after each review.
 # go_cache = "~/.cache/whooper/go-build"
@@ -89,6 +92,8 @@ ref = "v1"
 
 [ask]
 timeout_minutes = 30               # whooper-ask stops a run that takes longer to answer, on any agent
+stall_minutes = 5                  # an answer with no activity this long says so, with Retry, and
+                                   # resumes on its own after a dropped connection, at most twice
 
 # When bin/whooper run polls: a round starts interval_minutes after the last one ended, at or after
 # start and before end (24-hour local times) on these days. These four are the defaults.

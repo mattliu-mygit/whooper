@@ -58,7 +58,8 @@ const ASKING_AT_MOST: i64 = 24 * 60 * 60;
 /// and the record's files that changed since, while the conversation keeps its checkout folder;
 /// else a new session's prompt carries that conversation's quote and every question and answer so
 /// far (run_ask). --json prints the saved record instead of the answer. whooper ask <run-id> --stop
-/// <n> [--json] stops ask n while its agent answers (stop_ask). whooper ask <run-id> --queue <n>
+/// <n> [--json] stops ask n while its agent answers (stop_ask), and --resume <n> starts its agent again
+/// in the same session, as its watchdog does on its own for an answer that stalled (resume_ask). whooper ask <run-id> --queue <n>
 /// [--queued <question>]... [--json] saves the follow-ups the page queued in conversation n
 /// (save_queue). A review a live whooper review still runs gets no ask. A review stopped before it
 /// wrote run.json left failure.txt and recorded no agent, so in a config from before `ai` without
@@ -74,12 +75,12 @@ const ASKING_AT_MOST: i64 = 24 * 60 * 60;
 pub fn ask(args: &[String]) -> Result<()> {
     let usage = || {
         die(
-            "usage: whooper ask <run-id> <question> [--finding <finding-id>] [--quote <text> [--from <where>]] [--thread <n>] [--json], or whooper ask <run-id> (--retry | --stop) <n> [--json], or whooper ask <run-id> --queue <n> [--queued <question>]... [--json]",
+            "usage: whooper ask <run-id> <question> [--finding <finding-id>] [--quote <text> [--from <where>]] [--thread <n>] [--json], or whooper ask <run-id> (--retry | --stop | --resume) <n> [--json], or whooper ask <run-id> --queue <n> [--queued <question>]... [--json]",
         )
     };
     let (mut run_id, mut question, mut finding) = (None, None, None);
     let (mut quote, mut from, mut thread, mut as_json) = (None, None, None, false);
-    let (mut retry, mut stop) = (None, None);
+    let (mut retry, mut stop, mut resume) = (None, None, None);
     let (mut queue, mut queued) = (None, Vec::new());
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
@@ -90,6 +91,7 @@ pub fn ask(args: &[String]) -> Result<()> {
             "--thread" => thread = Some(rest.next().ok_or_else(usage)?.clone()),
             "--retry" => retry = Some(rest.next().ok_or_else(usage)?.clone()),
             "--stop" => stop = Some(rest.next().ok_or_else(usage)?.clone()),
+            "--resume" => resume = Some(rest.next().ok_or_else(usage)?.clone()),
             "--queue" => queue = Some(rest.next().ok_or_else(usage)?.clone()),
             "--queued" => queued.push(rest.next().ok_or_else(usage)?.clone()),
             "--json" => as_json = true,
@@ -114,6 +116,19 @@ pub fn ask(args: &[String]) -> Result<()> {
     if queue.is_none() && !queued.is_empty() {
         return Err(die(
             "--queued names a follow-up queued in a conversation, so it needs --queue",
+        ));
+    }
+    if resume.is_some()
+        && (stop.is_some()
+            || question.is_some()
+            || finding.is_some()
+            || quote.is_some()
+            || from.is_some()
+            || thread.is_some()
+            || retry.is_some())
+    {
+        return Err(die(
+            "--resume starts an ask's agent again while it runs, so it takes no question, --finding, --quote, --from, --thread, --retry, or --stop",
         ));
     }
     if stop.is_some()
@@ -159,6 +174,10 @@ pub fn ask(args: &[String]) -> Result<()> {
     if let Some(n) = stop {
         let run = crate::status::run_dir(&whooper.state, &run_id, "whooper-ask")?;
         return stop_ask(&run, &run_id, &n, as_json);
+    }
+    if let Some(n) = resume {
+        let run = crate::status::run_dir(&whooper.state, &run_id, "whooper-ask")?;
+        return resume_ask(&run, &run_id, &n, as_json);
     }
     if let Some(n) = queue {
         let run = crate::status::run_dir(&whooper.state, &run_id, "whooper-ask")?;
@@ -276,6 +295,9 @@ pub fn ask(args: &[String]) -> Result<()> {
             for old_file in fsx::entries(&asks) {
                 let name = fsx::name_of(&old_file);
                 if name.starts_with(&format!("{n}.transcript."))
+                    || name.starts_with(&format!("{n}.cut-"))
+                    || name == format!("{n}.{PROGRESS}")
+                    || name == format!("{n}.{RESUME}")
                     || name == format!("{n}.partial.md")
                     || name == format!("{n}.steps.txt")
                     || name == format!("{n}.stop")
@@ -585,6 +607,35 @@ fn stop_ask(run: &Path, run_id: &str, n: &str, as_json: bool) -> Result<()> {
     Ok(())
 }
 
+/// whooper ask --resume <n>: asks the watchdog of ask n, while its agent answers, to stop the agent
+/// and resume its session now, as for a stalled answer (src/watch.rs): leaves asks/<n>.resume, which
+/// the watchdog takes at its next look, within 15 seconds.
+fn resume_ask(run: &Path, run_id: &str, n: &str, as_json: bool) -> Result<()> {
+    let asks = run.join("asks");
+    let missing = || die(format!("no saved ask {n} in {} to resume", asks.display()));
+    let n: u64 = n.parse().map_err(|_| missing())?;
+    let record = read_ask(&asks.join(format!("{n}.json"))).ok_or_else(missing)?;
+    let status = record["status"].as_str().unwrap_or_default();
+    if status != "asking" {
+        return Err(die(format!(
+            "ask {n} is not being answered; it is {status}, and --retry {n} asks it again"
+        )));
+    }
+    let pid = record["pid"].as_i64().unwrap_or_default();
+    if !started_for(pid, run_id, &record) {
+        return Err(die(format!(
+            "process {pid} is not ask {n}'s whooper ask, so nothing resumes"
+        )));
+    }
+    fsx::write_file(&asks.join(format!("{n}.{RESUME}")), "", false)?;
+    if as_json {
+        println!("{}", fsx::pretty(&record));
+    } else {
+        println!("ask {n} starts its agent again in a moment");
+    }
+    Ok(())
+}
+
 /// Whether process pid is the whooper ask that wrote the asking record of an ask about run run_id: its
 /// command line names the run, and it started no later than the record says the ask did, so a process
 /// that took the ID of an ask killed since does not count.
@@ -679,6 +730,14 @@ fn scratch(asks: &Path, n: u64) -> PathBuf {
 const SESSION_EXPIRED: &str = "Starting a new session: the old one expired";
 /// The step a follow-up shows when the agent no longer has the session its conversation saved.
 const SESSION_LOST: &str = "Starting a new session: the old one could not be resumed";
+/// The file beside an ask's record, asks/<n>.progress.json, where its watchdog keeps its progress
+/// while its agent runs (src/watch.rs).
+pub const PROGRESS: &str = "progress.json";
+/// The file whooper ask --resume leaves beside a running ask's record, asks/<n>.resume, which asks its
+/// watchdog to stop the agent and resume its session now.
+const RESUME: &str = "resume";
+/// What a session the watchdog cut is told as it resumes.
+const CONTINUE: &str = "Your last turn was cut off: Whooper lost the connection to you, or saw no progress for a long time. Continue the work from where you left off. Then give your whole answer as your last message, not only the part after the cut.\n";
 
 /// Runs ask n's agent on its prompt, asks/<n>.prompt.md, with its workspace (src/ask_workspace.rs),
 /// which it leaves in workspace for the caller to let go, and returns its answer, trimmed, or why it
@@ -795,8 +854,24 @@ fn run_ask(
         .chain(workspace.as_ref().map(|w| w.folder.clone()))
         .collect();
     let steps = asks.join(format!("{n}.steps.txt"));
-    let attempt = |resume: Option<&str>, note: Option<&str>| {
-        let first: Vec<String> = note.into_iter().map(String::from).collect();
+    // The watchdog, which stops an agent that shows no activity for [ask] stall_minutes so it resumes
+    // below, or at the user's Retry (whooper ask --resume), and keeps asks/<n>.progress.json.
+    let watch = crate::watch::Watch::start(crate::watch::Setup {
+        file: asks.join(format!("{n}.{PROGRESS}")),
+        settings: crate::watch::Settings {
+            stall: Duration::from_secs_f64(whooper.limits.ask_stall * 60.0),
+        },
+        notice: crate::watch::Notice {
+            title: "Whooper: answer stalled".into(),
+            name: format!("ask {n} of {}", ask.run_id),
+        },
+        notify: whooper.notify(),
+        hosts: vec!["api.github.com".into(), crate::agent::host(agent).into()],
+        resume: Some(asks.join(format!("{n}.{RESUME}"))),
+    });
+    watch.phase("agent", true);
+    let deadline = std::time::Instant::now() + Duration::from_secs_f64(minutes * 60.0);
+    let attempt = |resume: Option<&str>, first: Vec<String>| {
         if !first.is_empty() {
             let _ = fsx::write_file(&steps, &first.join("\n"), false);
         }
@@ -810,38 +885,98 @@ fn run_ask(
                 steps.clone(),
                 roots.clone(),
                 first,
+                Some(watch.progress_clock()),
             )
         });
-        let ended = crate::agent::run(
-            whooper,
-            agent,
-            &crate::agent::Job::Ask {
-                prompt: &prompt,
-                answer,
-                prefix,
-                run,
-                workspace: workspace.as_ref().map(|w| w.folder.as_path()),
-                resume,
-            },
-            Duration::from_secs_f64(minutes * 60.0),
-            None,
-            &env,
-        );
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        let ended = if left.is_zero() {
+            Ok(Ended::TimedOut)
+        } else {
+            crate::agent::run_watched(
+                whooper,
+                agent,
+                &crate::agent::Job::Ask {
+                    prompt: &prompt,
+                    answer,
+                    prefix,
+                    run,
+                    workspace: workspace.as_ref().map(|w| w.folder.as_path()),
+                    resume,
+                },
+                left,
+                None,
+                &env,
+                Some(&watch),
+            )
+        };
         if let Some(streaming) = streaming {
             streaming.stop();
         }
         ended
     };
-    let mut ended = attempt(session.as_ref().map(|s| s.id.as_str()), note);
+    let mut ended = attempt(
+        session.as_ref().map(|s| s.id.as_str()),
+        note.into_iter().map(String::from).collect(),
+    );
     // The agent no longer has the session, as when Claude Code deleted it after 30 days: the run exits
     // at once, having started none (agent::ask_session).
     if session.is_some()
         && matches!(ended, Ok(Ended::Exited(code)) if code != 0)
         && crate::agent::ask_session(agent, prefix).is_none()
+        && watch.recoveries() == 0
     {
         fsx::write_file(&prompt, &whole(), false)?;
-        ended = attempt(None, Some(SESSION_LOST));
+        ended = attempt(None, vec![SESSION_LOST.into()]);
     }
+    // The watchdog stopped a stalled agent, or the user asked to retry it: the agent resumes the
+    // session the cut run was in, told its last turn was cut, with the steps so far and a line that
+    // says so; the answer so far stays until the new run writes text. Without a session to resume, it
+    // starts anew with the whole prompt. The cut run's transcript keeps its name with .cut-<k>, which
+    // no record names.
+    loop {
+        let why = match watch.take_restart() {
+            Some(why) => why,
+            // The CLI gave up reaching the model: once the Mac is online, the session resumes.
+            None if matches!(ended, Ok(Ended::Exited(crate::agent::DROPPED))) => {
+                match watch.wait_online(deadline) {
+                    Some(why) => why,
+                    None => break,
+                }
+            }
+            None => break,
+        };
+        if matches!(ended, Ok(Ended::Stopped)) {
+            break;
+        }
+        let k = watch.recoveries();
+        let cut_session = crate::agent::ask_session(agent, prefix);
+        for file in fsx::entries(asks) {
+            let name = fsx::name_of(&file);
+            if let Some(rest) = name.strip_prefix(&format!("{n}.transcript.")) {
+                let _ = fs::rename(&file, asks.join(format!("{n}.cut-{k}.transcript.{rest}")));
+            }
+        }
+        let mut first: Vec<String> = fsx::read_text(&steps)
+            .unwrap_or_default()
+            .lines()
+            .filter(|l| !l.is_empty())
+            .map(String::from)
+            .collect();
+        let clock = crate::status::clock(&fsx::now());
+        first.push(match &cut_session {
+            Some(_) => format!("{why} · resumed at {clock}"),
+            None => format!("{why} · started again at {clock}"),
+        });
+        match &cut_session {
+            Some(_) => fsx::write_file(&prompt, CONTINUE, false)?,
+            None => fsx::write_file(&prompt, &whole(), false)?,
+        }
+        eprintln!("whooper-ask: {}", first.last().unwrap());
+        ended = attempt(cut_session.as_deref(), first);
+    }
+    drop(watch);
+    let _ = fs::remove_file(asks.join(format!("{n}.{PROGRESS}")));
+    let _ = fs::remove_file(asks.join(format!("{n}.{RESUME}")));
     // Whatever the run ended with, the conversation's next ask resumes the session it ran in; one
     // without a folder to keep it in starts anew each time, as before sessions were kept.
     if let Some(id) = crate::agent::ask_session(agent, prefix) {
@@ -858,6 +993,11 @@ fn run_ask(
                 fsx::number(minutes),
                 prefix.display()
             )));
+        }
+        Ended::Exited(crate::agent::DROPPED) => {
+            return Err(die(
+                "the agent lost its connection to the model, and Whooper could not resume it; Retry asks again",
+            ));
         }
         Ended::Exited(code) => code,
     };
@@ -952,6 +1092,13 @@ pub fn read_ask(path: &Path) -> Option<Value> {
     {
         object.insert("steps".into(), json!(text.lines().collect::<Vec<_>>()));
     }
+    // What the watchdog of an ask being answered says, such as that it stalled (src/watch.rs).
+    if object["status"] == "asking" {
+        let progress = crate::watch::read(&path.with_file_name(format!("{n}.{PROGRESS}")));
+        if !progress.is_null() {
+            object.insert("progress".into(), progress);
+        }
+    }
     Some(saved)
 }
 
@@ -1001,7 +1148,12 @@ struct AnswerSoFar {
     steps: Vec<String>,
     /// Bytes of the transcript after its last whole line.
     rest: Vec<u8>,
+    /// Whether a line other than a connection retry came since the last look (Streaming's clock).
+    progressed: bool,
 }
+
+/// The step an ask shows while its agent tries to reach the model again (Event::Retry).
+const RETRYING: &str = "Connection dropped · the agent is trying again";
 
 impl AnswerSoFar {
     /// Takes in bytes agent's transcript gained, and says whether the text changed. roots are the
@@ -1018,11 +1170,21 @@ impl AnswerSoFar {
             let Ok(line) = serde_json::from_str::<Value>(line) else {
                 continue;
             };
-            for event in crate::agent::events(agent, &line) {
+            let events = crate::agent::events(agent, &line);
+            // Any line but a connection retry shows the agent at work.
+            self.progressed |= !events.contains(&Event::Retry);
+            for event in events {
                 match event {
                     Event::Message => {
                         self.text.clear();
                         started = true;
+                    }
+                    Event::Retry => {
+                        self.text.clear();
+                        started = true;
+                        if self.steps.last().map(String::as_str) != Some(RETRYING) {
+                            self.steps.push(RETRYING.into());
+                        }
                     }
                     Event::Text(text) => self.text.push_str(&text),
                     Event::Tool { name, input } => self.steps.push(step(&name, &input, roots)),
@@ -1092,7 +1254,8 @@ impl Streaming {
     /// with the steps so far, at most every PARTIAL_EVERY. A new message's text replaces the last
     /// message's only once it has some, so the answer so far never goes blank. roots are the folders
     /// the steps name files in by their paths there (AnswerSoFar::take); first are steps Whooper took
-    /// before the agent's, which the list starts with.
+    /// before the agent's, which the list starts with; clock, when given, gets the time of each read
+    /// that found the agent at work (watch::Watch::progress_clock).
     pub(crate) fn start(
         agent: &str,
         transcript: PathBuf,
@@ -1100,6 +1263,7 @@ impl Streaming {
         steps: PathBuf,
         roots: Vec<PathBuf>,
         first: Vec<String>,
+        clock: Option<std::sync::Arc<std::sync::atomic::AtomicI64>>,
     ) -> Streaming {
         use std::io::{Read, Seek, SeekFrom};
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -1123,6 +1287,14 @@ impl Streaming {
                     {
                         read += bytes.len() as u64;
                         answer.take(&agent, &bytes, &roots);
+                        if std::mem::take(&mut answer.progressed)
+                            && let Some(clock) = &clock
+                        {
+                            clock.store(
+                                jiff::Timestamp::now().as_millisecond(),
+                                std::sync::atomic::Ordering::SeqCst,
+                            );
+                        }
                     }
                 }
                 let due = last_look || last.elapsed() >= PARTIAL_EVERY;

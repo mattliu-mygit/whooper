@@ -100,8 +100,8 @@ fn settings_get_fills_in_whoopers_defaults() {
             "ai": {"use": "Claude Code", "advanced": {"review": "Claude Code", "ask": SAME, "poll": "Claude Code", "rewrite_places": SAME}},
             "agents": {"claude": {"review_model": "review-model", "poll_model": "poll-model", "budget_usd": 15},
                        "devin": {"review_model": "devin-review-model", "poll_model": "devin-poll-model"}},
-            "review": {"timeout_minutes": 45, "parallel": 3, "skills": ["review-skill", "language-skill"]},
-            "ask": {"timeout_minutes": 30},
+            "review": {"timeout_minutes": 45, "parallel": 3, "stall_minutes": 10.0, "skills": ["review-skill", "language-skill"]},
+            "ask": {"timeout_minutes": 30, "stall_minutes": 5.0},
             "sync": {"interval_minutes": 15, "skip_closed": true},
             "runs_on": {"review": "claude", "ask": "claude", "poll": "claude", "rewrite_places": "claude"},
         })

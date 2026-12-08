@@ -125,6 +125,12 @@
           "type": "integer",
           "minimum": 1
         },
+        "stall_minutes": {
+          "title": "Call a review stalled after (minutes without progress)",
+          "description": "A review whose step shows no activity this long gets a warning on its row and one notification. When its agent waits on a dropped connection, Whooper starts the agent again, at most twice. Any number above 0; 10 when left out.",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
         "parallel": {
           "title": "Reviews at once",
           "description": "How many reviews a round runs at the same time, in the order it chose them. Each holds two checkouts of the repository and whatever its setup script starts, such as databases. From 1 to 8; 3 when left out.",
@@ -148,6 +154,12 @@
         "timeout_minutes": {
           "title": "Stop an answer after (minutes)",
           "description": "whooper-ask stops a run that takes longer to answer a question about a review, and saves no answer. Any number above 0, such as 2.5.",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "stall_minutes": {
+          "title": "Call an answer stalled after (minutes without progress)",
+          "description": "An answer whose agent shows no activity this long says so, with Retry. When the agent waits on a dropped connection, Whooper resumes its session, at most twice. Any number above 0; 5 when left out.",
           "type": "number",
           "exclusiveMinimum": 0
         }

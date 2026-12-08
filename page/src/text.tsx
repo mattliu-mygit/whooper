@@ -1,6 +1,6 @@
 import { createContext, createMemo, createSignal, For, Show, useContext } from "solid-js";
 import manifest from "../../prompting-time-plugin.json";
-import type { Finding, Verdict } from "./protocol";
+import type { Finding, Progress, Verdict } from "./protocol";
 
 /** The page's name for Whooper in its sentences, from one place: the manifest's title. */
 export const TITLE = manifest.title;
@@ -55,6 +55,38 @@ export function ago(iso: string, now = new Date()): string {
   if (minutes < 60) return `${minutes} min ago`;
   if (minutes < 24 * 60) return `${Math.floor(minutes / 60)} h ago`;
   return `on ${shortDate(iso, now)}`;
+}
+
+/** How often a running review's or ask's progress line counts on. */
+export const PROGRESS_TICK_MS = 5_000;
+
+/** A span as a progress line counts it: "20 s", "12 min", "1 h 5 min". */
+export function spanWords(ms: number): string {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  if (seconds < 60) return `${seconds} s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes} min`;
+  return `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+}
+
+/** What a running review's or ask's progress says now (Progress): "Agent · 12 min · last activity
+ * 20 s ago"; once it stalled, "No progress for 12 min · waiting on git fetch --quiet origin"; while the
+ * Mac is offline meanwhile, "Offline · will retry when back". */
+export function progressWords(progress: Progress, now: number): string {
+  if (progress.offline) return "Offline · will retry when back";
+  const quiet = now - Date.parse(progress.last_activity_at);
+  if (progress.stalled_since) {
+    const minutes = Math.max(Math.floor(quiet / 60_000), Math.floor(progress.stall_minutes));
+    return `No progress for ${minutes} min${progress.command ? ` · waiting on ${progress.command}` : ""}`;
+  }
+  return `${progress.label} · ${spanWords(now - Date.parse(progress.phase_started_at))} · last activity ${spanWords(quiet)} ago`;
+}
+
+/** The newest time the watchdog started an agent again, and why: "Connection dropped · restarted at
+ * 3:42 PM"; null before any. */
+export function recoveryWords(progress: Progress, verb = "restarted"): string | null {
+  const last = progress.recoveries.at(-1);
+  return last ? `${last.why} · ${verb} at ${shortDate(last.at)}` : null;
 }
 
 /** "36 reviews waiting", "1 review waiting", or "no reviews waiting". */

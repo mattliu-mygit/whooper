@@ -38,6 +38,13 @@
 //! its checkout folder, which the next review to take it cleans; and its tmp/ and other scratch folders
 //! and refs, which the next round, or whooper run as it starts, removes (src/clean.rs).
 //!
+//! While it runs, a watchdog (src/watch.rs) keeps progress.json in the run directory: the step the
+//! review is at, the command that step waits on, and its last activity. A step with no activity for
+//! [review] stall_minutes is marked stalled, with one notification; an agent that stalled waiting on
+//! the model, or whose CLI gave up on the connection, starts again from its prompt once the Mac is
+//! online, at most twice, within the review's time limit. whooper stop stops a review, which then
+//! fails as stopped by the user and is not retried on its own.
+//!
 //! Reviews of different PRs run side by side, as whooper round runs up to [review] parallel at once:
 //! each has its own run directory, checkout folder, lock, and environment for its setup script. They
 //! take turns at the repo's clone for the fetch and checkouts and for cleaning them, and at most
@@ -55,7 +62,7 @@ use serde_json::{Value, json};
 use crate::config::{self, Whooper};
 use crate::fsx::{self, Exit, Object, Result, read_object, str_of};
 use crate::proc::{self, Ended};
-use crate::status::{SKIPPED_BY_USER, failure_cause};
+use crate::status::{PROGRESS, SKIPPED_BY_USER, STOPPED_BY_USER, failure_cause};
 use crate::work::{list_failed, mark_new_commits, write_record};
 use crate::{agent, checkouts, lock, prompt};
 
@@ -461,6 +468,8 @@ struct Review {
     slot: Option<checkouts::Slot>,
     /// The user's drafts from the PR's previous review that the review carries in (src/carried.rs).
     carry: Option<crate::carried::Carry>,
+    /// The watchdog, once the run directory exists, which keeps progress.json (src/watch.rs).
+    watch: Option<crate::watch::Watch>,
 }
 
 /// A step that runs beside the review in a thread of its own: the thread, and the flag that stops the
@@ -567,6 +576,7 @@ pub fn review(item_path: &Path, as_of: Option<&str>) -> Result<()> {
         beside: None,
         slot: None,
         carry: None,
+        watch: None,
     };
     let result = review.go(as_of);
     review.cleanup(result)
@@ -621,12 +631,22 @@ impl Review {
         Ok((ended?, out, err))
     }
 
+    /// Tells the watchdog the review moved on to step name, which it does not restart.
+    fn phase(&self, name: &str) {
+        if let Some(watch) = &self.watch {
+            watch.phase(name, false);
+        }
+    }
+
     /// Runs a program in a session of its own with the review's environment, and waits for it; a stop
     /// stops it and the review.
     fn run_script(&self, mut command: Command) -> Result<i32> {
         command.envs(self.env.iter().map(|(k, v)| (k, v)));
         command.stdin(Stdio::null());
         let mut child = proc::spawn(&mut command)?;
+        if let Some(watch) = &self.watch {
+            watch.started(child.id() as i32);
+        }
         match proc::wait(&mut child, None) {
             Ended::Exited(code) => Ok(code),
             _ => Err(proc::stopped()),
@@ -648,6 +668,7 @@ impl Review {
     /// Runs a step (step_command) in a session of its own and waits for it. Whatever it finds, and even
     /// if it fails, the review goes on.
     fn run_step(&self, name: &str, what: &str) -> Result<()> {
+        self.phase(name);
         if self.run_script(self.step_command(name)?)? != 0 {
             eprintln!("whooper-review: the {name} step failed, so the review has no {what}");
         }
@@ -669,6 +690,7 @@ impl Review {
         let state = self.whooper.state.clone();
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stop = cancel.clone();
+        let exclude = self.watch.as_ref().map(|w| w.excluder());
         let thread = std::thread::spawn(move || {
             let Ok(_slot) = lock::wait_slot(&state, "connections", LANGUAGE_SERVERS, &stop) else {
                 return;
@@ -683,6 +705,9 @@ impl Review {
                 return;
             };
             let group = child.id() as i32;
+            if let Some(exclude) = &exclude {
+                exclude(group);
+            }
             let ended = proc::wait_ticking(&mut child, None, false, &mut || {
                 if stop.load(std::sync::atomic::Ordering::SeqCst) {
                     proc::stop_tree(group);
@@ -720,6 +745,33 @@ impl Review {
         self.has_run = true;
         // whooper round reads why a review that fails stopped from its run directory.
         println!("{}", run.display());
+        let watch = crate::watch::Watch::start(crate::watch::Setup {
+            file: run.join(PROGRESS),
+            settings: crate::watch::Settings {
+                stall: Duration::from_secs_f64(self.whooper.limits.review_stall * 60.0),
+            },
+            notice: crate::watch::Notice {
+                title: "Whooper: review stalled".into(),
+                name: format!(
+                    "{}#{}",
+                    str_of(&self.item, "repo")
+                        .unwrap_or_default()
+                        .rsplit('/')
+                        .next()
+                        .unwrap_or_default(),
+                    self.item["pr"]
+                ),
+            },
+            notify: self.whooper.notify(),
+            hosts: vec![
+                "api.github.com".into(),
+                agent::host(&self.whooper.agent("review")).into(),
+            ],
+            resume: None,
+        });
+        // What the review and its agent write in the run directory, such as setup.log and log.md.
+        watch.watch_files(vec![run.clone(), run.join("tmp")]);
+        self.watch = Some(watch);
         let state = self.whooper.state.clone();
         write_record(&state, &self.item, "running")?;
         proc::check()?;
@@ -753,6 +805,7 @@ impl Review {
         // The fetch is the review's first use of the user's GitHub login, so its error output shows when
         // gh is signed out.
         self.step = "fetch".into();
+        self.phase("fetch");
         let log = work.join("fetch.log");
         self.step_log = Some(log.clone());
         let fetched = git(&core)
@@ -768,6 +821,7 @@ impl Review {
             return Err(Exit::new(proc::code(fetched), ""));
         }
         self.step = "prepare".into();
+        self.phase("prepare");
         self.step_log = None;
         let merge_base = checked(git(&core).args([
             "merge-base",
@@ -961,6 +1015,7 @@ impl Review {
             // script removes it. The run directory keeps what it printed as setup.log. When it fails, its
             // last line on stderr ends the reason, and failure.txt and failure.json keep its last lines.
             self.step = "setup".into();
+            self.phase("setup");
             self.step_log = Some(run.join("setup.log"));
             let (code, out, text) = self.run_repo_script(&script, "setup")?;
             setup = out.trim_end_matches('\n').to_string();
@@ -1043,19 +1098,54 @@ impl Review {
 
         let minutes = self.whooper.limits.review;
         let env: Vec<(String, String)> = sealed(&run).into_iter().chain(self.env.clone()).collect();
-        let ended = agent::run(
-            &self.whooper,
-            &agent_name,
-            &agent::Job::Review {
-                prompt: &run.join("prompt.md"),
-                run: &run,
-                base: &base,
-                work: &work,
-            },
-            Duration::from_secs(minutes as u64 * 60),
-            Some(&head),
-            &env,
-        )?;
+        // The time limit holds for the agent's runs together: one the watchdog stopped as stalled
+        // starts again, from its prompt, with the time left (src/watch.rs). A review's agent writes
+        // findings.json and overview.json only at its end, so the files a cut run left go first.
+        if let Some(watch) = &self.watch {
+            watch.phase("agent", true);
+        }
+        let deadline = std::time::Instant::now() + Duration::from_secs(minutes as u64 * 60);
+        let ended = loop {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                break Ended::TimedOut;
+            }
+            let ended = agent::run_watched(
+                &self.whooper,
+                &agent_name,
+                &agent::Job::Review {
+                    prompt: &run.join("prompt.md"),
+                    run: &run,
+                    base: &base,
+                    work: &work,
+                },
+                left,
+                Some(&head),
+                &env,
+                self.watch.as_ref(),
+            )?;
+            // The watchdog stopped a stalled agent, or the CLI gave up reaching the model, after
+            // which the agent starts again once the Mac is online.
+            let restart = self.watch.as_ref().and_then(|w| {
+                w.take_restart().or_else(|| {
+                    (ended == Ended::Exited(agent::DROPPED))
+                        .then(|| w.wait_online(deadline))
+                        .flatten()
+                })
+            });
+            match restart {
+                Some(why) if ended != Ended::Stopped => {
+                    eprintln!(
+                        "whooper-review: started the review agent again: {}",
+                        why.to_lowercase()
+                    );
+                    for cut in ["findings.json", "overview.json"] {
+                        let _ = fs::remove_file(run.join(cut));
+                    }
+                }
+                _ => break ended,
+            }
+        };
         if ended == Ended::Stopped {
             return Err(proc::stopped());
         }
@@ -1089,6 +1179,7 @@ impl Review {
             );
         }
         if let Some(beside) = self.beside.take() {
+            self.phase("connections");
             beside.end(false);
         }
         proc::check()?;
@@ -1201,7 +1292,10 @@ impl Review {
             if !e.message.is_empty() {
                 eprintln!("{}", e.message);
             }
-            let reason = if e.code == 130 {
+            let stopped_by_user = self.run.join(STOPPED_BY_USER).exists();
+            let reason = if e.code == 130 && stopped_by_user {
+                "you stopped the review; Rerun review starts it again".to_string()
+            } else if e.code == 130 {
                 "the review was interrupted".to_string()
             } else if let Some(reason) = e.message.strip_prefix("whooper-review: ") {
                 reason.to_string()
@@ -1210,15 +1304,20 @@ impl Review {
             };
             let mut this = self;
             if e.code == 130 {
-                this.step = "interrupted".into();
+                this.step = if stopped_by_user {
+                    "stopped"
+                } else {
+                    "interrupted"
+                }
+                .into();
                 this.step_log = None;
             }
             if this.has_run && !this.run.join("failure.txt").exists() {
                 this.save_failure(&reason);
             }
             let _ = write_record(&this.whooper.state, &this.item, "failed");
-            // A review the user skipped is not retried; any other goes on the recheck list.
-            if !this.run.join(SKIPPED_BY_USER).exists() {
+            // A review the user skipped or stopped is not retried; any other goes on the recheck list.
+            if !this.run.join(SKIPPED_BY_USER).exists() && !stopped_by_user {
                 let _ = list_failed(&this.whooper.state, &this.item);
             }
             this.finish();
@@ -1238,6 +1337,7 @@ impl Review {
         if let Some(teardown) = &self.repo.teardown
             && !self.env.is_empty()
         {
+            self.phase("teardown");
             // The run directory keeps what it printed as teardown.log.
             match self.run_repo_script(teardown, "teardown") {
                 Ok((0, out, err)) => eprint!("{out}{err}"),
@@ -1253,6 +1353,7 @@ impl Review {
             }
             proc::clear();
         }
+        self.phase("cleanup");
         let core = &self.repo.clone;
         // Under the clone's flock, as the review's checkouts; a new stop meanwhile, or another command
         // that holds the flock for CLEANUP_LOCK_WAIT, cleans them without it, so a review that is done
@@ -1290,6 +1391,8 @@ impl Review {
             let _ = fs::remove_dir_all(folder);
         }
         let _ = &self.item_path;
+        // The watchdog stops before the lock goes, so no progress.json is written after.
+        drop(self.watch.take());
         lock::release(&self.lock);
     }
 }

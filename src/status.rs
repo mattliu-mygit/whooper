@@ -31,6 +31,11 @@ const ROUND_RESULTS: [&str; 4] = ["done", "poll_failed", "interrupted", "skipped
 const STATUS_ITEMS: usize = 50;
 /// The empty file whooper-skip leaves in the folder of a run the user marked skipped.
 pub const SKIPPED_BY_USER: &str = "skipped-by-user";
+/// The empty file whooper-stop leaves in the folder of a running review it stops, so the review says
+/// the user stopped it and nothing retries it on its own.
+pub const STOPPED_BY_USER: &str = "stopped-by-user";
+/// The file a running review's watchdog keeps its progress in (src/watch.rs).
+pub const PROGRESS: &str = "progress.json";
 /// The empty file whooper-remove leaves in the folder of a run the user removed from their lists.
 pub const REMOVED_BY_USER: &str = "removed-by-user";
 
@@ -107,7 +112,7 @@ fn running_of(held: Vec<(i64, String)>, live: &lock::Processes) -> HashMap<Strin
 
 /// What stops a review, by the cause's ID: a summary, and whether it stops every review ("all") or
 /// only its PR's ("pr").
-const CAUSES: [(&str, &str, &str); 7] = [
+const CAUSES: [(&str, &str, &str); 8] = [
     ("docker_unavailable", "Docker isn't running", "all"),
     ("setup_failed", "The repo's setup script failed", "all"),
     ("gh_signed_out", "gh isn't signed in to GitHub", "all"),
@@ -122,13 +127,15 @@ const CAUSES: [(&str, &str, &str); 7] = [
         "pr",
     ),
     ("time_limit", "The review ran past its time limit", "pr"),
+    ("stopped_by_user", "You stopped the review", "pr"),
     ("unknown", "The review stopped unexpectedly", "pr"),
 ];
 
 /// What stopped a review, as {id, summary, scope}, from the step of whooper-review it stopped at and
 /// that step's error output: the setup script's failure is docker_unavailable when it could not reach
 /// Docker and setup_failed otherwise, and the fetch's is gh_signed_out when GitHub refused it for want
-/// of a login. Any other step, such as an interrupt, is unknown.
+/// of a login; a stop the user asked for (step stopped) is stopped_by_user. Any other step, such as an
+/// interrupt, is unknown.
 pub fn failure_cause(step: &str, output: &str) -> Value {
     static DOCKER: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)Cannot connect to the Docker daemon|failed to connect to the docker API|Is the docker daemon running").unwrap()
@@ -147,6 +154,7 @@ pub fn failure_cause(step: &str, output: &str) -> Value {
         "clone" => "repo_not_configured",
         "time-limit" => "time_limit",
         "findings" => "agent_no_findings",
+        "stopped" => "stopped_by_user",
         _ => "unknown",
     };
     let (_, summary, scope) = CAUSES.iter().find(|(c, ..)| *c == id).unwrap();
@@ -1450,7 +1458,10 @@ impl<'a> Reader<'a> {
             && !removed
             && not_reviewed.is_null();
         let local = |at: &Value| at.as_i64().map(local_time);
-        json!({
+        // What a running review's watchdog says: its step, the command it waits on, its last
+        // activity, and whether it stalled (src/watch.rs).
+        let progress = crate::watch::read(&run.path.join(PROGRESS));
+        let mut record = json!({
             "run_id": fsx::name_of(&run.path),
             "repo": repo,
             "pr": pr,
@@ -1512,10 +1523,12 @@ impl<'a> Reader<'a> {
                 .as_ref()
                 .filter(|_| !superseded && rerun_at.is_none())
                 .and_then(|r| self.next_review(run, r, item, outcome)),
-        })
-        .as_object()
-        .cloned()
-        .unwrap()
+        });
+        // Past serde_json's json! limit of keys in one object; only a running review has it.
+        if running && !progress.is_null() {
+            record["progress"] = progress;
+        }
+        record.as_object().cloned().unwrap()
     }
 }
 
@@ -1726,7 +1739,7 @@ fn zoned(iso: &str, now: &Zoned) -> Zoned {
 }
 
 /// A time of day as Prompting Time's rows show it, such as 3:45 PM.
-fn clock(when: &Zoned) -> String {
+pub fn clock(when: &Zoned) -> String {
     let hour = when.hour();
     format!(
         "{}:{:02} {}",
@@ -1893,6 +1906,9 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
     // A queued rerun's line replaces what the run it reruns says, such as why it failed, which
     // whooper-show still gives as the previous attempt.
     let rerun = group == "reviewing" && rerun_queued(review);
+    let progress_words = (outcome == "running" && !rerun)
+        .then(|| crate::watch::words(review.get("progress").unwrap_or(&Value::Null), now))
+        .flatten();
     // A queued review that starts within moments shows as running.
     let runs_now = review.get("rerun_start") == Some(&json!("starting"))
         || review.get("rerun_start").is_none_or(Value::is_null)
@@ -1927,6 +1943,8 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
             .and_then(Value::as_str)
             .unwrap_or("skipped")
             .into()
+    } else if let Some(words) = &progress_words {
+        words.clone()
     } else if outcome == "running" {
         format!(
             "reviewing since {}",
@@ -1965,12 +1983,17 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
             n => format!("{n} findings"),
         }
     };
+    let stalled = outcome == "running"
+        && review
+            .get("progress")
+            .is_some_and(|p| p["stalled_since"].is_string());
     let dot = if rerun {
         if runs_now { "running" } else { "idle" }
     } else if !review["submitted"].is_null() || review["skipped_by_user"] == true {
         "idle"
     } else {
         match outcome {
+            "running" if stalled => "attention",
             "running" => "running",
             "waiting" => "idle",
             "failed" => "error",
@@ -1993,6 +2016,10 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
         } else {
             "retry"
         });
+    }
+    // A stalled review offers Stop, and Rerun review, which stops it first (work::rerun).
+    if stalled {
+        actions.extend(["stop", "retry"]);
     }
     if review["submitted"].is_null() && review["skipped_by_user"] == false {
         actions.push("skip");
@@ -2080,7 +2107,7 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
                 Some(review["ended_at"].clone())
             }
         });
-    json!({
+    let mut item = json!({
         "id": review["run_id"],
         "group": group,
         "title": title,
@@ -2090,7 +2117,13 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
         "updated_at": updated.unwrap_or_else(|| review["started_at"].clone()),
         "route": format!("/reviews/{}", review["run_id"].as_str().unwrap_or_default()),
         "actions": actions,
-    })
+    });
+    // The part of detail a running review's progress gave, which the page replaces with words that
+    // change by the second (src/watch.rs); Prompting Time ignores it.
+    if let Some(words) = progress_words {
+        item["progress_words"] = json!(words);
+    }
+    item
 }
 
 /// The fields of Prompting Time's status format 2: Whooper's agent row, the causes that stop every
@@ -2859,6 +2892,7 @@ mod tests {
                 {"id": "repo_not_configured", "summary": "Whooper isn't set up for this repo", "scope": "pr"},
                 {"id": "agent_no_findings", "summary": "The review agent left no usable findings", "scope": "pr"},
                 {"id": "time_limit", "summary": "The review ran past its time limit", "scope": "pr"},
+                {"id": "stopped_by_user", "summary": "You stopped the review", "scope": "pr"},
                 {"id": "unknown", "summary": "The review stopped unexpectedly", "scope": "pr"},
             ])
         );

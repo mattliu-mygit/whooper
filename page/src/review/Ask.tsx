@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, Match, onSettled, Show, Switch, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Match, onCleanup, onSettled, Show, Switch, untrack } from "solid-js";
 import { Button, ChevronsLeftIcon, ChevronsRightIcon, IconButton, Markdown } from "@prompting-time/ui";
 import { Composer, EmptyState, ErrorNotice, Message, Queue, Quote, StatusLine, Step, Steps, StreamingText, Thread } from "solid-chat-ui";
 import { createFeedback, FeedbackLine, SLOW_MS } from "../feedback";
@@ -6,7 +6,7 @@ import { readPatch, showsLine } from "../patch";
 import { askStatus, VETTED, type Ask, type Review } from "../protocol";
 import { createSameMemo } from "../same";
 import { askThreads, type AskQueue, type PageStore } from "../store";
-import { aiLabel, answerMarkdown, TITLE } from "../text";
+import { aiLabel, answerMarkdown, PROGRESS_TICK_MS, progressWords, TITLE } from "../text";
 import { ASK_WIDTH, askWidth, fitAskWidth, type AskWidth } from "./askWidth";
 import { EDIT_DRAFT } from "../DraftThread";
 import { placeCommentBox } from "./commentBox";
@@ -480,6 +480,22 @@ function AskItem(props: { store: PageStore; ask: Ask; quote: string | null; from
       return {};
     });
   };
+  // An answer whose watchdog saw no activity for [ask] stall_minutes, or that waits for the Mac to be
+  // online again, says so, with Retry, which starts the agent again in its session (src/watch.rs).
+  const resuming = createFeedback();
+  const [clock, setClock] = createSignal(Date.now());
+  const ticking = setInterval(() => setClock(Date.now()), PROGRESS_TICK_MS);
+  onCleanup(() => clearInterval(ticking));
+  const stalled = () => {
+    const progress = props.ask.progress;
+    return progress && (progress.stalled_since || progress.offline) ? progress : null;
+  };
+  const resume = () => {
+    void resuming.run("Starting the agent again…", async () => {
+      await props.store.resumeAsk(props.ask.id);
+      return {};
+    });
+  };
   const steps = () => (
     <Show when={props.ask.steps?.length}>
       <Steps label="What the agent did so far">
@@ -518,6 +534,19 @@ function AskItem(props: { store: PageStore; ask: Ask; quote: string | null; from
                 reads files streams in at the end; the steps show what the agent does until then. */}
             {steps()}
             {partial()}
+            <Show when={stalled()}>
+              {(progress) => (
+                <div class="ask-stalled" role="alert">
+                  <span>{progressWords(progress(), clock())}</span>
+                  <Show when={!progress().offline}>
+                    <Button disabled={resuming.pending()} onClick={resume}>
+                      Retry
+                    </Button>
+                  </Show>
+                </div>
+              )}
+            </Show>
+            <FeedbackLine feedback={resuming} held={false} />
             {/* Esc in the panel presses Stop (AskPanel). Asking… says still working once SLOW_MS passed
                 since the ask started, as for an ask the user left and came back to. */}
             <StatusLine label="Asking…" since={props.ask.started_at} slowAfter={SLOW_MS}>

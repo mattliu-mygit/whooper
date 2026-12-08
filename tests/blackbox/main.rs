@@ -40,6 +40,7 @@ mod runs;
 mod since;
 mod skills;
 mod stacks;
+mod stalls;
 mod steps;
 mod stops;
 mod submit;

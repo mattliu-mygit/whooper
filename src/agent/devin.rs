@@ -33,6 +33,11 @@ use crate::config::Whooper;
 use crate::fsx::{self, Result};
 use crate::proc::{self, Ended};
 
+/// What `devin -p` prints on its error output as it exits 1 once it gave up reaching the model, as
+/// Devin 3000.11.234 did after 49 minutes without a connection: "Error: Agent error: Connection error,
+/// send a message to continue retrying".
+const GAVE_UP: &str = "send a message to continue retrying";
+
 /// Every tool of the two Slack servers Devin can load.
 const SLACK: [&str; 2] = ["mcp__slack-remote__*", "mcp__slack__*"];
 
@@ -367,7 +372,10 @@ pub(super) fn finish(s: &Start, job: &Job, status: i32) -> Result<Ended> {
             if transcript.exists() {
                 rm(s.whooper, &transcript);
             }
-            Ok(Ended::Exited(status))
+            // `devin -p` that gave up reaching the model exits 1 and says so on its error output.
+            let dropped = status != 0
+                && fsx::read_text(&run.join("stderr.log")).is_some_and(|e| e.contains(GAVE_UP));
+            Ok(Ended::Exited(if dropped { super::DROPPED } else { status }))
         }
         Job::Poll { answer, prefix, .. }
         | Job::Ask { answer, prefix, .. }
@@ -433,6 +441,9 @@ pub(super) fn forget(whooper: &Whooper, id: &str) {
 /// are; an MCP tool as mcp__<server>__<tool>; and another by Devin's name, such as get_output. The
 /// history a loaded session replays is not in the transcript (converse).
 pub(super) fn events(line: &Value) -> Vec<Event> {
+    if line["method"] == "_cognition.ai/connection_retry" {
+        return vec![Event::Retry];
+    }
     if line["method"] != "session/update" {
         return Vec::new();
     }
@@ -524,6 +535,10 @@ enum Turn {
     NotLoaded,
     /// The turn ended, with the answer file written when its last message has text.
     Ended { answered: bool },
+    /// The server gave up reaching the model and ended the turn with an error it says a new prompt
+    /// retries: "Connection error, send a message to continue retrying", which Devin 3000.11.234
+    /// sends after 3 tries of about 3 minutes each with no connection.
+    Dropped,
     /// The server exited, or was stopped, mid-turn.
     Cut,
 }
@@ -540,7 +555,12 @@ enum Turn {
 /// the turn ends. Each permission request the server still makes, as an organization's policy may
 /// require, is approved, as an ask has full access; any other request of the server's is refused, as
 /// the client offers no files or terminals of its own.
-pub(super) fn converse(acp: &Acp, mut command: Command, limit: Duration) -> Option<Ended> {
+pub(super) fn converse(
+    acp: &Acp,
+    mut command: Command,
+    limit: Duration,
+    started: &dyn Fn(u32),
+) -> Option<Ended> {
     let stderr = fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -552,6 +572,7 @@ pub(super) fn converse(acp: &Acp, mut command: Command, limit: Duration) -> Opti
         .stdout(Stdio::piped())
         .stderr(stderr);
     let mut child = proc::spawn(&mut command).ok()?;
+    started(child.id());
     let stdout = child.stdout.take().expect("stdout is piped");
     let (lines, received) = mpsc::channel();
     let reader = std::thread::spawn(move || {
@@ -581,6 +602,7 @@ pub(super) fn converse(acp: &Acp, mut command: Command, limit: Duration) -> Opti
     match (ended, turn) {
         (Ended::Exited(_), Turn::NotStarted) if !proc::stopping() => None,
         (Ended::Exited(_), Turn::Ended { answered: true }) => Some(Ended::Exited(0)),
+        (Ended::Exited(_), Turn::Dropped) => Some(Ended::Exited(super::DROPPED)),
         (Ended::Exited(_), _) => Some(Ended::Exited(1)),
         (ended, _) => Some(ended),
     }
@@ -740,6 +762,9 @@ impl Talk {
                 continue;
             };
             if message["id"] == PROMPT && message.get("method").is_none() {
+                if message["error"]["data"]["cognition.ai/retryable"] == true {
+                    return Turn::Dropped;
+                }
                 if message["result"]["stopReason"] != "end_turn" {
                     return Turn::Ended { answered: false };
                 }
@@ -749,7 +774,8 @@ impl Talk {
             for event in events(&message) {
                 match event {
                     Event::Text(more) => text.push_str(&more),
-                    Event::Message => text.clear(),
+                    // A retried stream writes the message again from its start.
+                    Event::Message | Event::Retry => text.clear(),
                     Event::Tool { .. } => {}
                 }
             }

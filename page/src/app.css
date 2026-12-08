@@ -603,6 +603,29 @@ ul {
   font-size: var(--s-size-xs);
 }
 
+/* An answer that shows no progress, with Retry. */
+.ask-stalled {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-space-8);
+  padding: var(--s-space-4) var(--s-space-8);
+  border: 1px solid var(--s-warning);
+  border-radius: var(--s-radius-sm);
+  font-size: var(--s-size-xs);
+}
+
+/* A running review that shows no progress, with Stop and Rerun review. */
+.w-stalled {
+  border-color: var(--s-warning);
+}
+
+.w-banner-actions {
+  display: flex;
+  flex: none;
+  gap: var(--s-space-4);
+}
+
 /* A review that runs, waits, or failed, and a cause that stops every review. */
 .w-column {
   display: grid;
