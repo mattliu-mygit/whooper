@@ -197,6 +197,47 @@ mod tests {
     }
 
     #[test]
+    fn a_pr_quiet_long_enough_starts_now_and_one_whose_activity_is_in_the_future_waits_from_now() {
+        let state = tempfile::tempdir().unwrap();
+        let mut item = json!({"repo": "example-org/repo", "pr": 12, "head_sha": "a".repeat(40),
+                              "kind": "re_review", "queued_by": SYNC})
+        .as_object()
+        .unwrap()
+        .clone();
+        let listed = crate::work::recheck_path(state.path(), &item);
+        std::fs::create_dir_all(listed.parent().unwrap()).unwrap();
+        std::fs::write(&listed, Value::Object(item.clone()).to_string()).unwrap();
+        let now = 2_000_000_000;
+        let look = |activity: i64| crate::sync::Look {
+            repo: "example-org/repo".into(),
+            pr: 12,
+            state: "open".into(),
+            head: "a".repeat(40),
+            base: crate::base_change::BaseNow {
+                base_ref: "main".into(),
+                base_oid: None,
+                trunk: Some("main".into()),
+                parent: None,
+                merged: None,
+            },
+            activity: Some(activity),
+        };
+        // Last activity 6 minutes ago, with a 5-minute wait: it starts now.
+        assert_eq!(
+            check(state.path(), &mut item, Some(&look(now - 360)), 5, now).unwrap(),
+            None
+        );
+        // A committer clock ahead of this Mac's dates the head commit an hour from now: the wait
+        // counts from now, not from that hour.
+        assert_eq!(
+            check(state.path(), &mut item, Some(&look(now + 3600)), 5, now).unwrap(),
+            Some(now + 300)
+        );
+        assert_eq!(item[FIELD], json!(now + 300));
+        assert_eq!(read_object(&listed).unwrap()[FIELD], json!(now + 300));
+    }
+
+    #[test]
     fn activity_is_the_newest_commit_comment_or_edit_by_someone_but_the_user_and_bots() {
         let bots = vec!["ci-review-bot".to_string()];
         let comment = |at: &str, who: Value| json!({"createdAt": at, "author": who});
