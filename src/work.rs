@@ -72,6 +72,17 @@ pub fn recheck_path(state: &Path, item: &Object) -> PathBuf {
     ))
 }
 
+/// Takes item's PR off the recheck list, with its start-now file, under the list folder's lock, as
+/// select does once GitHub merged or closed the PR.
+pub fn unlist(state: &Path, item: &Object) -> Result<()> {
+    let list = state.join("rechecks");
+    fs::create_dir_all(&list)?;
+    let _lock = fsx::folder_lock(&list)?;
+    let _ = fs::remove_file(recheck_path(state, item));
+    let _ = fs::remove_file(start_path(state, item));
+    Ok(())
+}
+
 /// Puts a run's work item on the recheck list at head, replacing the list's item for the PR, under the
 /// list folder's lock, which select holds from its read of the list to its deletes.
 pub fn list_again(state: &Path, item: &Object, head: &str) -> Result<()> {

@@ -556,6 +556,43 @@ describe("Whooper's page with the fake host", () => {
     expect(screen.getByText(log)).toBeInTheDocument();
   });
 
+  it("shows where a review's whole error output is when it stopped at an unexpected error", async () => {
+    const failed = "20310727T005510Z-109";
+    const log = "/state/runs/20310727T005510Z-109/whooper-review.log";
+    renderWithFakeHost({
+      openOnReady: `/reviews/${failed}`,
+      shown: {
+        [failed]: {
+          failure: `the review stopped at an unexpected error; see whooper-review's error output\n\nThe last lines of ${log}, which holds all it printed:\nfatal: unable to access 'https://github.com/sample-org/gadgets.git/'\n`,
+          failure_log: log,
+          cause: { id: "unknown", summary: "The review stopped unexpectedly", scope: "pr" },
+        },
+      },
+    });
+    expect(await screen.findByRole("heading", { name: "Review failed" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Why it failed")).toHaveTextContent("fatal: unable to access");
+    expect(screen.getByText(log)).toBeInTheDocument();
+  });
+
+  it("shows a review of a PR GitHub merged before it started as nothing to review, not as failed", async () => {
+    const merged = "20310727T005510Z-109";
+    renderWithFakeHost({
+      openOnReady: `/reviews/${merged}`,
+      shown: {
+        [merged]: {
+          outcome: "not_reviewed",
+          nothing_to_review: "Merged before the review started · nothing to review",
+          failure: null,
+          failure_log: null,
+          cause: null,
+        },
+      },
+    });
+    expect(await screen.findByRole("heading", { name: "Merged before the review started · nothing to review" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Review failed" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Ask why" })).not.toBeInTheDocument();
+  });
+
   it("links a review that waits to the cause that stops every review, and the cause back to it", async () => {
     const waits = "20310727T013000Z-115";
     renderWithFakeHost({ openOnReady: `/reviews/${waits}` });

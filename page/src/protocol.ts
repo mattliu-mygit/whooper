@@ -132,7 +132,7 @@ export interface WhooperStatus {
     ended_at: string;
     result: "done" | "poll_failed" | "interrupted";
     selected: number | null;
-    reviews: { pr: string; outcome: "reviewed" | "failed" | "interrupted" | "waiting" }[];
+    reviews: { pr: string; outcome: "reviewed" | "failed" | "interrupted" | "waiting" | "not_reviewed" }[];
   } | null;
   /** The last sync, without its PRs, or null before the first, and how many PRs a sync would ask
    * GitHub about now. An older Whooper leaves it out. */
@@ -155,7 +155,12 @@ export interface WhooperStatus {
     url: string | null;
     started_at: string;
     ended_at: string | null;
-    outcome: "running" | "waiting" | "reviewed" | "failed";
+    /** not_reviewed when GitHub merged or closed the PR before the review got its commits; an older
+     * Whooper never says it. */
+    outcome: "running" | "waiting" | "reviewed" | "failed" | "not_reviewed";
+    /** For a not_reviewed review, what its row says, such as "Merged before the review started ·
+     * nothing to review"; else null. An older Whooper leaves it out. */
+    nothing_to_review?: string | null;
     verdict: Verdict | null;
     /** Why the verdict is what it is, as the review's verdict banner says it: the overview's reason,
      * else findings.json's; null without findings. An older Whooper leaves it out. */
@@ -531,7 +536,11 @@ export interface Shown {
   run: { repo: string; pr: number; head_sha?: string; agent?: string } | null;
   title: string | null;
   author: string | null;
-  outcome: "running" | "waiting" | "reviewed" | "failed";
+  /** not_reviewed when GitHub merged or closed the PR before the review got its commits. */
+  outcome: "running" | "waiting" | "reviewed" | "failed" | "not_reviewed";
+  /** For a not_reviewed review, what it says, such as "Merged before the review started · nothing to
+   * review"; else null. An older Whooper leaves it out. */
+  nothing_to_review?: string | null;
   findings: FindingsResult | null;
   safe_to_approve: boolean;
   drafts: Drafts | null;

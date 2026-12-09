@@ -62,6 +62,9 @@ const COMMITS: usize = 100;
 /// A gh call that takes longer is stopped, so a hung network never holds the sync lock; GitHub itself
 /// gives up on a read after about 10 seconds.
 const GH_SECONDS: u64 = 30;
+/// How long the look at whether PRs are still open, just before their reviews start (look_closed), may
+/// take: the review waits on it, and a look that fails lets the review start anyway.
+const LOOK_SECONDS: u64 = 10;
 /// A sync stops before its next read when GitHub's GraphQL rate limit has fewer points left than
 /// this, leaving the rest for the user's own gh.
 const RESERVE: i64 = 100;
@@ -321,10 +324,11 @@ fn first_line(text: &str) -> &str {
     html.find(line).map_or(line, |m| &line[..m.start()]).trim()
 }
 
-fn read(query: &str) -> Result<Read> {
+/// Runs query with gh, stopping gh after seconds.
+fn read(query: &str, seconds: u64) -> Result<Read> {
     let captured = crate::proc::run_captured(
         Command::new("gh").args(["api", "graphql", "-f", &format!("query={query}")]),
-        Some(Duration::from_secs(GH_SECONDS)),
+        Some(Duration::from_secs(seconds)),
     )?;
     crate::proc::check()?;
     // gh prints GitHub's answer even when it exits 1 for errors inside it, such as one PR not found.
@@ -343,7 +347,7 @@ fn read(query: &str) -> Result<Read> {
         .filter_map(|e| e["message"].as_str().map(String::from))
         .collect();
     let why = if captured.code.is_none() {
-        format!("gh api graphql took longer than {GH_SECONDS} seconds")
+        format!("gh api graphql took longer than {seconds} seconds")
     } else if !said.is_empty() {
         said.join("; ")
     } else {
@@ -419,7 +423,7 @@ impl Reads {
                 continue;
             }
             self.calls += 1;
-            match read(&query(&chunk))? {
+            match read(&query(&chunk), GH_SECONDS)? {
                 Read::Answer(answer) => {
                     self.count(&answer);
                     for (i, target) in chunk.iter().enumerate() {
@@ -1070,6 +1074,103 @@ pub fn check_one(state: &Path, settings: &SyncSettings, run_id: &str) -> Result<
     entry["checked_at"] = json!(fsx::iso(&fsx::now()));
     save_one(state, target, &entry, branch, reads.calls)?;
     Ok(json!({"run_id": run_id, "checked": true, "why": null, "entry": entry}))
+}
+
+/// A PR GitHub merged or closed, as look_closed found it: its repo, number, and state, merged or
+/// closed.
+pub struct Closed {
+    pub repo: String,
+    pub pr: i64,
+    pub state: String,
+}
+
+/// Reads whether each of prs, (<owner>/<repo>, number), is still open on GitHub, as a review is about
+/// to start, with one small read of at most CHUNK PRs that gh gets LOOK_SECONDS for, and returns the
+/// merged and closed ones. A PR GitHub returned nothing for counts as open; a read that failed returns
+/// why, and its PRs count as open too, so their reviews start as before. Each merged or closed PR
+/// with a review in the lists is saved in last.json as check_one saves it, which marks its newest
+/// review skipped as a sync would, unless a sync holds the sync lock, since that sync saves it.
+pub fn look_closed(
+    state: &Path,
+    settings: &SyncSettings,
+    prs: &[(String, i64)],
+) -> std::result::Result<Vec<Closed>, String> {
+    // Targets with no run, as head_query reads only their repo and number.
+    let asked: Vec<Target> = prs
+        .iter()
+        .filter(|(repo, _)| VALID_REPO.is_match(repo))
+        .map(|(repo, pr)| Target {
+            repo: repo.clone(),
+            pr: *pr,
+            run: PathBuf::new(),
+            run_id: String::new(),
+            head: None,
+        })
+        .collect();
+    let mut closed = vec![];
+    for chunk in asked.iter().collect::<Vec<_>>().chunks(CHUNK) {
+        let answer = match read(&head_query(chunk), LOOK_SECONDS).map_err(|e| e.message)? {
+            Read::Answer(answer) => answer,
+            Read::Failed { why, .. } => return Err(why),
+        };
+        for (i, target) in chunk.iter().enumerate() {
+            if let Ok(found) = pull_request(&answer, &format!("p{i}")).and_then(|pr| found(&pr))
+                && found.state != "open"
+            {
+                closed.push((target.repo.clone(), target.pr, found));
+            }
+        }
+    }
+    if !closed.is_empty()
+        && let Err(e) = save_closed(state, settings, &closed)
+    {
+        eprintln!(
+            "whooper: couldn't save what GitHub said of the merged or closed PRs: {}",
+            e.message
+        );
+    }
+    Ok(closed
+        .into_iter()
+        .map(|(repo, pr, found)| Closed {
+            repo,
+            pr,
+            state: found.state,
+        })
+        .collect())
+}
+
+/// Saves each merged or closed PR of look_closed with a review in the lists in last.json, as check_one
+/// does: apply marks the PR's newest review, and its entry and branches replace the PR's. It saves
+/// nothing while a sync or select holds the sync lock.
+fn save_closed(
+    state: &Path,
+    settings: &SyncSettings,
+    closed: &[(String, i64, Found)],
+) -> Result<()> {
+    fs::create_dir_all(folder(state))?;
+    let Some(_held) = crate::lock::try_exclusive(&folder(state))? else {
+        return Ok(());
+    };
+    let (all, _) = targets(state);
+    let before = previous(state);
+    let running = running_runs(state);
+    for (repo, pr, found) in closed {
+        let Some(target) = all.iter().find(|t| t.repo == *repo && t.pr == *pr) else {
+            continue;
+        };
+        let mut entry = Value::Object(apply(
+            target,
+            found,
+            before.get(&key(repo, *pr)),
+            settings,
+            &running,
+        )?);
+        entry["checked_at"] = json!(fsx::iso(&fsx::now()));
+        let branch = json!({"state": found.state, "base_ref": found.base_ref,
+                            "head_ref": found.head_ref, "fork": found.fork});
+        save_one(state, target, &entry, branch, 1)?;
+    }
+    Ok(())
 }
 
 /// whooper sync: reads the PRs, marks their reviews, saves last.json, and returns what it saves. It

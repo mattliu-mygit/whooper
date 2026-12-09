@@ -218,6 +218,8 @@ impl Reviews {
             "rerun_start": null, "rerun_ahead": null, "rerun_words": null,
             "stack_words": null, "retry": null, "next_review": null, "not_reviewed_reason": null,
             "stack": null});
+        // Past json!'s limit of keys in one object.
+        r["nothing_to_review"] = Value::Null;
         for (k, v) in fields.as_object().unwrap() {
             r[k] = v.clone();
         }
@@ -979,7 +981,7 @@ fn show_prints_a_finished_review() {
     assert_eq!(
         shown,
         json!({"run_id": Reviews::name(&run), "run": read_json(&run.join("run.json")), "title": TITLE, "author": "alice",
-            "outcome": "reviewed", "findings": findings_json("look_first", findings, ""),
+            "outcome": "reviewed", "nothing_to_review": null, "findings": findings_json("look_first", findings, ""),
             "safe_to_approve": false, "drafts": {"event": "COMMENT", "message": "", "findings": {"1": {"included": true}}},
             "diff": DIFF, "failure": null, "failure_log": null, "asks": [], "ask_queue": {}, "submitted": null, "cause": null, "head_sha": "h1",
             "rebased": null, "skipped_by_user": false, "removed_by_user": false, "overview": null, "overview_problems": [],
@@ -994,7 +996,7 @@ fn show_prints_a_finished_review() {
 #[test]
 fn show_prints_a_review_that_failed_stopped_early_or_still_runs() {
     let r = Reviews::new();
-    let nothing = json!({"findings": null, "safe_to_approve": false, "drafts": null, "failure_log": null, "asks": [], "ask_queue": {}, "submitted": null, "rebased": null,
+    let nothing = json!({"nothing_to_review": null, "findings": null, "safe_to_approve": false, "drafts": null, "failure_log": null, "asks": [], "ask_queue": {}, "submitted": null, "rebased": null,
         "overview": null, "overview_problems": [], "overview_dropped": null, "dropped_problems": [], "commits_since_review": null, "since_impact": null, "co_change": [], "connections": null,
         "test_gaps": null, "examples": null, "places_patch": null, "places_rewrite": null, "explain": null, "code_explains": [], "description": "", "description_html": null, "description_images": [], "pr_details": null, "stack": null, "follow_up": null});
     let with = |extra: Value| {

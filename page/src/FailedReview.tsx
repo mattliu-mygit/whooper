@@ -228,6 +228,36 @@ export function NotReviewed(props: { store: PageStore; shown: Shown }) {
   );
 }
 
+/**
+ * A review whose PR GitHub merged or closed before the review got its commits: nothing was left to
+ * review, which is no failure, so the card says so in Whooper's words, such as "Merged before the
+ * review started · nothing to review", with no Ask why or Rerun.
+ */
+export function NothingToReview(props: { shown: Shown }) {
+  return (
+    <section class="w-column" aria-labelledby="nothing-to-review-title">
+      <header>
+        <h1 id="nothing-to-review-title">{prTitle(props.shown)}</h1>
+        <Show when={props.shown.run}>
+          {(run) => (
+            <p class="w-meta">
+              {run().repo}#{run().pr}
+              {props.shown.author ? ` · ${props.shown.author}` : ""}
+            </p>
+          )}
+        </Show>
+      </header>
+      <section class="w-card w-failed" aria-labelledby="nothing-to-review-heading">
+        <h2 id="nothing-to-review-heading">
+          <StatusDot status="idle" />
+          {props.shown.nothing_to_review ?? "Merged or closed before the review started · nothing to review"}
+        </h2>
+        <p>GitHub no longer had the pull request open when Whooper went to fetch its commits, so Whooper didn't review it.</p>
+      </section>
+    </section>
+  );
+}
+
 /** The review that runs: its findings open here once it finishes. */
 export function RunningReview(props: { shown: Shown }) {
   return (
