@@ -324,7 +324,7 @@ mod tests {
 
     #[test]
     fn an_exclusive_minimum_takes_only_numbers_above_it() {
-        // schemas/settings.json takes an [ask] limit of any number of minutes above 0.
+        // schemas/settings.json takes an [ask] limit of any number of minutes above 0, up to 60.
         let schema = json!({"type": "number", "exclusiveMinimum": 0});
         for value in [json!(0.05), json!(2.5), json!(10)] {
             check(&value, &schema, "settings.ask.timeout_minutes").unwrap();
@@ -356,6 +356,11 @@ mod tests {
                 a
             })
             .collect();
+        let with_timeout = |seconds: Value| -> Value {
+            let mut actions = manifest["actions"].clone();
+            actions[0]["timeout_seconds"] = seconds;
+            actions
+        };
         let mut format_1 = manifest["status"].clone();
         format_1["format"] = json!(1);
         let mut upper_group = manifest["status"].clone();
@@ -414,6 +419,21 @@ mod tests {
                 upper_group,
             ),
             ("an unexpected key", "socket", json!("whooper.sock")),
+            (
+                "a time limit of 0 seconds",
+                "actions",
+                with_timeout(json!(0)),
+            ),
+            (
+                "a time limit past a day",
+                "actions",
+                with_timeout(json!(86401)),
+            ),
+            (
+                "a time limit with a fraction",
+                "actions",
+                with_timeout(json!(120.5)),
+            ),
         ] {
             let mut broken = manifest.clone();
             broken[key] = value;
@@ -422,5 +442,40 @@ mod tests {
         let mut no_page = manifest.clone();
         no_page.as_object_mut().unwrap().remove("page");
         assert!(check(&no_page, &schema, "manifest").is_err());
+    }
+
+    /// The actions that run until their work ends, which can't be bounded: a round reviews every PR it
+    /// selects and the reviews added while it runs, and rewrite-places and explain run a batch of
+    /// --items in waves of [review] parallel agents. Prompting Time gives them its 6-hour backstop.
+    const UNBOUNDED: [&str; 3] = ["round", "rewrite-places", "explain"];
+
+    /// The actions that run an agent for up to [ask] timeout_minutes (Limits::ask).
+    const ASK_AGENTS: [&str; 3] = ["ask", "explain-code", "request"];
+
+    #[test]
+    fn each_action_declares_a_time_limit_that_outlasts_its_own_agents_limit() {
+        let manifest: Value = serde_json::from_str(
+            &std::fs::read_to_string(crate::config::root().join("prompting-time-plugin.json"))
+                .unwrap(),
+        )
+        .unwrap();
+        for action in manifest["actions"].as_array().unwrap() {
+            let name = action["name"].as_str().unwrap();
+            let limit = action["timeout_seconds"].as_u64();
+            assert_eq!(
+                limit.is_none(),
+                UNBOUNDED.contains(&name),
+                "{name} declares timeout_seconds unless it is unbounded"
+            );
+            // Prompting Time's SIGKILL misses the agent, which runs in a session of its own, so the
+            // action must stop its agent itself first, with time left for its checkout and cleanup.
+            if ASK_AGENTS.contains(&name) {
+                let room = limit.unwrap() as f64 - crate::config::MAX_ASK_MINUTES * 60.0;
+                assert!(
+                    room >= 30.0 * 60.0,
+                    "{name} leaves {room} s after its agent's limit"
+                );
+            }
+        }
     }
 }
