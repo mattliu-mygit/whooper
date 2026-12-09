@@ -32,6 +32,7 @@ mod queue_order;
 mod rebase;
 mod request;
 mod review;
+mod review_decision;
 mod review_message;
 mod rewrite;
 mod round;
@@ -113,6 +114,12 @@ enum Command {
     ReviewMessage {
         #[command(subcommand)]
         action: ReviewMessageAction,
+    },
+    /// Reads, or changes, the decision of the review whooper submit posted: approves the PR with a new
+    /// review, or withdraws an approval, since GitHub can't change a submitted review's state.
+    ReviewDecision {
+        #[command(subcommand)]
+        action: ReviewDecisionAction,
     },
     /// Prints each PR's newest review that started since a time, and each older one that still waits on you, as JSON.
     Reviews {
@@ -351,6 +358,46 @@ enum ReviewMessageAction {
         #[arg(allow_hyphen_values = true)]
         text: Option<String>,
         /// A file holding the comment.
+        #[arg(long)]
+        file: Option<std::path::PathBuf>,
+        #[arg(long)]
+        print: bool,
+        #[arg(long)]
+        expect: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum ReviewDecisionAction {
+    /// Prints the posted review's decision now, the changes made, the commit it was on, and the PR's
+    /// head on GitHub now, as JSON. Reads GitHub; posts nothing.
+    Show { run_id: String },
+    /// Approves the PR with a new review at its head now, for a posted review that does not approve.
+    Approve {
+        run_id: String,
+        /// The approval's message; none by default.
+        #[arg(long, allow_hyphen_values = true, conflicts_with = "file")]
+        message: Option<String>,
+        /// A file holding the approval's message.
+        #[arg(long)]
+        file: Option<std::path::PathBuf>,
+        /// The PR head the user saw: refuses, and posts nothing, when the head is another now.
+        #[arg(long)]
+        head: Option<String>,
+        #[arg(long)]
+        print: bool,
+        #[arg(long)]
+        expect: Option<String>,
+    },
+    /// Withdraws the approval: dismisses it, or when GitHub refuses that, requests changes, which
+    /// replaces it. GitHub requires the message for both.
+    #[command(group(clap::ArgGroup::new("text").required(true).args(["message", "file"])))]
+    Withdraw {
+        run_id: String,
+        /// Why you withdraw the approval.
+        #[arg(long, allow_hyphen_values = true)]
+        message: Option<String>,
+        /// A file holding the message.
         #[arg(long)]
         file: Option<std::path::PathBuf>,
         #[arg(long)]
@@ -608,6 +655,49 @@ fn run(cli: Cli) -> Result<()> {
                     &run_id,
                     &review_message::Message {
                         text,
+                        file,
+                        print,
+                        expect,
+                    },
+                )?,
+                Command::ReviewDecision {
+                    action: ReviewDecisionAction::Show { run_id },
+                } => println!("{}", fsx::pretty(&review_decision::show(&state, &run_id)?)),
+                Command::ReviewDecision {
+                    action:
+                        ReviewDecisionAction::Approve {
+                            run_id,
+                            message,
+                            file,
+                            head,
+                            print,
+                            expect,
+                        },
+                } => review_decision::approve(
+                    &state,
+                    &run_id,
+                    &review_message::Message {
+                        text: message,
+                        file,
+                        print,
+                        expect,
+                    },
+                    head.as_deref(),
+                )?,
+                Command::ReviewDecision {
+                    action:
+                        ReviewDecisionAction::Withdraw {
+                            run_id,
+                            message,
+                            file,
+                            print,
+                            expect,
+                        },
+                } => review_decision::withdraw(
+                    &state,
+                    &run_id,
+                    &review_message::Message {
+                        text: message,
                         file,
                         print,
                         expect,

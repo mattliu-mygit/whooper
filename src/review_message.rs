@@ -24,13 +24,13 @@ const REQUEST_FILE: &str = "message-edit-request.json";
 const COMMENT_REQUEST_FILE: &str = "pr-comment-request.json";
 
 /// The review whooper submit posted from a run, as submit.json records it.
-struct Posted {
-    run: PathBuf,
-    repo: String,
-    pr: String,
-    review_id: i64,
-    url: String,
-    submit: Object,
+pub(crate) struct Posted {
+    pub(crate) run: PathBuf,
+    pub(crate) repo: String,
+    pub(crate) pr: String,
+    pub(crate) review_id: i64,
+    pub(crate) url: String,
+    pub(crate) submit: Object,
 }
 
 /// The posted review's message as Whooper last set it: the newest edit's, else the one submit posted.
@@ -51,13 +51,13 @@ fn same(a: &str, b: &str) -> bool {
 }
 
 /// The SHA-256 of a message as GitHub has it, which show prints as `was` and edit --was compares.
-fn digest(text: &str) -> String {
+pub(crate) fn digest(text: &str) -> String {
     format!("{:x}", Sha256::digest(text.as_bytes()))
 }
 
 /// The review run_id's submit posted, or why there is none to edit: no submit.json, a submit still
 /// posting, or one that posted only thread replies.
-fn posted(state: &Path, run_id: &str, command: &str) -> Result<Posted> {
+pub(crate) fn posted(state: &Path, run_id: &str, command: &str) -> Result<Posted> {
     let given = run_dir(state, run_id, command)?;
     let run = fs::canonicalize(&given).unwrap_or(given);
     let Some(item) = read_object(&run.join("run.json"))
@@ -165,7 +165,7 @@ fn no_message_to_edit(command: &str, run_id: &str) -> Exit {
 
 /// The message's text, as written but for the blanks it ends with; refuses an empty one, saying
 /// `empty` for why.
-fn text_of(message: &Message, command: &str, empty: &str) -> Result<String> {
+pub(crate) fn text_of(message: &Message, command: &str, empty: &str) -> Result<String> {
     let text = match (&message.text, &message.file) {
         (Some(text), None) => text.clone(),
         (None, Some(file)) => fs::read_to_string(file)
@@ -183,7 +183,7 @@ fn text_of(message: &Message, command: &str, empty: &str) -> Result<String> {
 /// (the SHA-256 of these exact bytes) and returns false, so nothing posts; with an --expect that
 /// isn't the fingerprint, refuses with CHANGED_EXIT; else returns true, as the request Prompting
 /// Time's confirmation showed is the one about to post.
-fn confirmed(
+pub(crate) fn confirmed(
     run: &Path,
     file: &str,
     request: &Value,
@@ -198,7 +198,7 @@ fn confirmed(
         return Err(Exit::new(
             CHANGED_EXIT,
             format!(
-                "{command}: nothing posted: the request changed since --print showed it, as the text or GitHub's copy of the message changed, so its fingerprint is now {fingerprint}, not {expect}. Run with --print to show it again."
+                "{command}: nothing posted: the request changed since --print showed it, as the text or what Whooper read from GitHub changed, so its fingerprint is now {fingerprint}, not {expect}. Run with --print to show it again."
             ),
         ));
     }
@@ -217,7 +217,7 @@ fn confirmed(
 
 /// Appends entry to the list under key in the run's submit.json. Two posts from one run at once both
 /// reach GitHub; the folder lock keeps both in the list.
-fn record(p: Posted, key: &str, entry: Value) -> Result<()> {
+pub(crate) fn record(p: Posted, key: &str, entry: Value) -> Result<()> {
     let _lock = fsx::folder_lock(&p.run)?;
     let mut submit = read_object(&p.run.join("submit.json")).unwrap_or(p.submit);
     match submit.get_mut(key).and_then(Value::as_array_mut) {

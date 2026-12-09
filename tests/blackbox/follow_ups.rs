@@ -525,3 +525,64 @@ fn no_chained_follow_up_after_a_later_approval_a_skip_or_removing_the_unposted_f
     assert_eq!(synced["prs"], json!([]), "{synced}");
     assert_eq!(listed(&r), None);
 }
+
+/// Adds change to the decision_changes of run's submit.json, as whooper review-decision records it.
+fn decided(run: &Path, change: Value) {
+    let path = run.join("submit.json");
+    let mut submit = read_json(&path);
+    submit["response"]["submitted_at"] = json!("2031-07-27T02:00:00Z");
+    let mut changes = submit["decision_changes"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    changes.push(change);
+    submit["decision_changes"] = json!(changes);
+    fs::write(path, submit.to_string()).unwrap();
+}
+
+#[test]
+fn follow_ups_follow_the_newest_decision_a_withdrawn_approval_gets_them_and_a_later_approval_ends_them()
+ {
+    // An approval withdrawn since, by a dismissal or by a review that requests changes, is no approval.
+    for (to, method) in [
+        ("DISMISSED", "dismiss"),
+        ("REQUEST_CHANGES", "request_changes"),
+    ] {
+        let (r, run, first, second) = changed_pr();
+        posted(&run, &first, "APPROVE");
+        decided(
+            &run,
+            json!({"at": "2031-07-27T03:00:00+00:00", "from": "APPROVE", "to": to, "method": method,
+                   "review_id": 8000, "commit_id": first, "message": "Found a bug."}),
+        );
+        on_github(&r, "OPEN", &second);
+        let synced = sync(&r);
+        assert_eq!(synced["prs"][0]["follow_up_queued"], true, "{to}: {synced}");
+        assert_eq!(
+            listed(&r).unwrap()["follow_up"],
+            json!({"run_id": RUN_ID, "head_sha": first, "since_head": first}),
+            "{to}"
+        );
+    }
+
+    // A comment approved since with a new review is an approval: no follow-up.
+    let (r, run, first, second) = changed_pr();
+    posted(&run, &first, "COMMENT");
+    decided(
+        &run,
+        json!({"at": "2031-07-27T03:00:00+00:00", "from": "COMMENT", "to": "APPROVE", "method": "approve",
+               "review_id": 8000, "commit_id": first, "message": ""}),
+    );
+    on_github(&r, "OPEN", &second);
+    let synced = sync(&r);
+    assert_eq!(listed(&r), None, "{synced}");
+    assert!(!synced["message"].as_str().unwrap().contains("follow-up"));
+
+    // Withdrawn again, the approval no longer holds them back.
+    decided(
+        &run,
+        json!({"at": "2031-07-27T04:00:00+00:00", "from": "APPROVE", "to": "DISMISSED", "method": "dismiss",
+               "review_id": 8000, "commit_id": first, "message": "Too soon."}),
+    );
+    assert_eq!(sync(&r)["prs"][0]["follow_up_queued"], true);
+}

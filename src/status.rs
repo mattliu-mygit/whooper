@@ -349,7 +349,7 @@ fn summarize(run: &Path, schema: &Value) -> Value {
         "nothing_to_review": nothing_to_review(run),
         "findings": f.map(|f| f["findings"].as_array().map_or(0, Vec::len)).unwrap_or(0),
         "safe": review.safe,
-        "posted": review.posted.as_ref().map(|s| json!({"event": s["request"]["event"], "at": modified_unix(&run.join("submit.json"))})),
+        "posted": review.posted.as_ref().map(|s| json!({"event": crate::review_decision::decision(s), "at": modified_unix(&run.join("submit.json"))})),
         "cause": review.cause,
         "skipped": review.skipped,
         "removed": review.removed,
@@ -1822,6 +1822,18 @@ fn github_review(
                 Some((state.to_lowercase(), response["commit_id"].clone())),
             ));
         }
+        // Each change of the decision since (crate::review_decision): a dismissal leaves no review.
+        let changes = posted.get(crate::review_decision::CHANGES);
+        for change in changes.and_then(Value::as_array).into_iter().flatten() {
+            let state = match change["to"].as_str() {
+                Some("APPROVE") => "approved",
+                Some("REQUEST_CHANGES") => "changes_requested",
+                _ => "dismissed",
+            };
+            if let Some(at) = time(&change["at"]) {
+                reviews.push((at, Some((state.into(), change["commit_id"].clone()))));
+            }
+        }
     }
     let reads = [
         runs.iter()
@@ -2135,10 +2147,11 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
             None => words.to_string(),
         }
     } else if let Some(submitted) = review["submitted"].as_object() {
-        let verb = if submitted["event"] == "APPROVE" {
-            "approved"
-        } else {
-            "commented"
+        let verb = match submitted["event"].as_str() {
+            Some("APPROVE") => "approved",
+            Some("REQUEST_CHANGES") => "requested changes",
+            Some("DISMISSED") => "withdrew approval",
+            _ => "commented",
         };
         match submitted["at"].as_str() {
             Some(at) => format!("{verb} {}", short_date(at, now)),

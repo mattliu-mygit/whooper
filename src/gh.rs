@@ -132,6 +132,23 @@ pub fn update_review_body(
     )
 }
 
+/// Dismisses review review_id of repo's pull request pr with message, which GitHub requires, with
+/// GitHub's dismiss-a-review endpoint; GitHub's response, or why it failed, as post says. On a
+/// protected branch GitHub lets only admins and the people the branch's rules name dismiss a review,
+/// and refuses anyone else (HTTP 403 or 422).
+pub fn dismiss_review(
+    repo: &str,
+    pr: &str,
+    review_id: i64,
+    message: &str,
+) -> std::result::Result<Value, String> {
+    let endpoint = format!("repos/{repo}/pulls/{pr}/reviews/{review_id}/dismissals");
+    send(
+        &["api", "--method", "PUT", &endpoint],
+        Some(&serde_json::json!({"message": message, "event": "DISMISS"})),
+    )
+}
+
 /// POSTs input to GitHub's REST endpoint with gh api, and returns GitHub's response, or gh's error
 /// output and output when it fails.
 fn post(endpoint: &str, input: &Value) -> std::result::Result<Value, String> {

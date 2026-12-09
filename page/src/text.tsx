@@ -1,6 +1,6 @@
 import { createContext, createMemo, createSignal, For, Show, useContext } from "solid-js";
 import manifest from "../../prompting-time-plugin.json";
-import type { Finding, Progress, Verdict } from "./protocol";
+import type { Decision, Finding, Progress, Verdict } from "./protocol";
 
 /** The page's name for Whooper in its sentences, from one place: the manifest's title. */
 export const TITLE = manifest.title;
@@ -310,9 +310,17 @@ export function FirstSentence(props: { text: string }) {
 /** "at 3:12 PM" today, "on Nov 24" before. */
 export const whenText = (iso: string, now = new Date()) => `${shortDate(iso, now).includes(":") ? "at" : "on"} ${shortDate(iso, now)}`;
 
-/** What the user submitted: "approved at 3:12 PM" or "commented on Nov 24". */
-export const submittedText = (submitted: { event: "APPROVE" | "COMMENT"; at: string }, now = new Date()) =>
-  `${submitted.event === "APPROVE" ? "approved" : "commented"} ${whenText(submitted.at, now)}`;
+/** The user's decision on GitHub as a row words it, as whooper status does. */
+const DECIDED: Record<Decision, string> = {
+  APPROVE: "approved",
+  COMMENT: "commented",
+  REQUEST_CHANGES: "requested changes",
+  DISMISSED: "withdrew approval",
+};
+
+/** What the user submitted, as it stands now: "approved at 3:12 PM", "commented on Nov 24", or after a
+ * change from Whooper, "withdrew approval at 4:05 PM". */
+export const submittedText = (submitted: { event: Decision; at: string }, now = new Date()) => `${DECIDED[submitted.event] ?? "commented"} ${whenText(submitted.at, now)}`;
 
 /** The kinds of finding other than a nit, in the order the reasons name them, with the words for one and for several. */
 const CONCERNS: ReadonlyArray<readonly [kind: Finding["kind"], one: string, several: string]> = [

@@ -60,32 +60,44 @@ pub const PATCH: &str = "follow-up.patch";
 pub const REF: &str = "reviewed";
 
 /// The head the user posted run's review on as a comment, from its submit.json: the head the review
-/// read, or the one a no-op rebase carried it to. None for a review not posted, or posted as approval.
+/// read, or the one a no-op rebase carried it to; for an approval the user withdrew since
+/// (crate::review_decision), which counts as no approval, the head of that change. None for a review
+/// not posted, or whose decision now is an approval, as posted or changed to.
 pub fn commented_head(run: &Path) -> Option<String> {
     let submit = read_object(&run.join("submit.json"))?;
-    let request = submit.get("request")?;
-    (str_of(&submit, "status") == Some("posted") && request["event"] == "COMMENT")
-        .then(|| request["commit_id"].as_str().map(String::from))
+    (str_of(&submit, "status") == Some("posted")
+        && crate::review_decision::decision(&submit) != "APPROVE")
+        .then(|| crate::review_decision::decision_head(&submit).map(String::from))
         .flatten()
 }
 
-/// The run of repo's PR pr with the newest run ID, the time its review started, that the user posted a
-/// review from with whooper submit, as an approval or a comment; a submit that posted only replies in
-/// threads (thread_replies) posted no review and does not count. It lists every run folder, once for
-/// each PR whose code changed since a sync's last look and for each a sync reads the threads of; an
-/// index of posted runs is worth it only if that listing shows in a sync's time.
+/// The run of repo's PR pr whose posted review the user decided on last, with whooper submit, as an
+/// approval or a comment, or since with whooper review-decision (crate::review_decision::decided_at),
+/// so a newer decision on an older run's review, such as an approval of the first review after a
+/// follow-up posted, counts; a run whose time is unknown counts at the time its review started, and
+/// of two at one time the newer run ID wins. A submit that posted only replies in threads
+/// (thread_replies) posted no review and does not count. It lists every run folder, once for each PR
+/// whose code changed since a sync's last look and for each a sync reads the threads of; an index of
+/// posted runs is worth it only if that listing shows in a sync's time.
 fn newest_posted(state: &Path, repo: &str, pr: i64) -> Option<PathBuf> {
     fsx::entries(&state.join("runs"))
         .into_iter()
-        .rev()
-        .find(|run| {
-            crate::status::parse_run_id(&fsx::name_of(run)).is_some_and(|(_, n)| n == pr)
-                && read_object(&run.join("run.json"))
+        .filter_map(|run| {
+            let (started, n) = crate::status::parse_run_id(&fsx::name_of(&run))?;
+            if n != pr
+                || !read_object(&run.join("run.json"))
                     .is_some_and(|r| str_of(&r, "repo") == Some(repo))
-                && read_object(&run.join("submit.json")).is_some_and(|s| {
-                    str_of(&s, "status") == Some("posted") && !s["response"]["id"].is_null()
-                })
+            {
+                return None;
+            }
+            let submit = read_object(&run.join("submit.json")).filter(|s| {
+                str_of(s, "status") == Some("posted") && !s["response"]["id"].is_null()
+            })?;
+            let at = crate::review_decision::decided_at(&submit).unwrap_or(started);
+            Some(((at, fsx::name_of(&run)), run))
         })
+        .max_by(|(a, _), (b, _)| a.cmp(b))
+        .map(|(_, run)| run)
 }
 
 /// The review a follow-up of newest's PR checks: the newest review the user posted of the PR, when it is
@@ -273,11 +285,12 @@ pub fn new_replies(
         .map(|r| r["submittedAt"].as_str().and_then(fsx::parse_time));
     let submitted = ours.values().filter_map(|run| {
         let submit = read_object(&run.join("submit.json"))?;
-        (submit["request"]["event"] != "APPROVE" && message_of(&submit).is_some()).then(|| {
-            submit["response"]["submitted_at"]
-                .as_str()
-                .and_then(fsx::parse_time)
-        })
+        (crate::review_decision::decision(&submit) != "APPROVE" && message_of(&submit).is_some())
+            .then(|| {
+                submit["response"]["submitted_at"]
+                    .as_str()
+                    .and_then(fsx::parse_time)
+            })
     });
     let messages: Vec<Option<jiff::Timestamp>> = on_github.chain(submitted).collect();
     if !messages.is_empty() {

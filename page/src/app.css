@@ -2051,6 +2051,26 @@ ul {
   border-inline-start: var(--s-border-thin) var(--s-border-style) var(--s-border);
 }
 
+/* The changes of the review's decision, oldest first, and the form that approves or withdraws an
+   approval, whose warning says the commit it approves is not the one the review was on. */
+.w-posted-decisions {
+  display: grid;
+  gap: var(--s-space-4);
+  margin: 0;
+  padding-inline-start: var(--s-space-16);
+}
+
+.w-posted-decide {
+  display: grid;
+  gap: var(--s-space-8);
+}
+
+.w-posted-warn {
+  max-inline-size: 70ch;
+  padding: var(--s-space-4) var(--s-space-8);
+  border: 1px solid var(--s-warning);
+}
+
 /* A comment posted on the PR in place of a message: its line, then its text. */
 .w-posted-comment {
   display: grid;
