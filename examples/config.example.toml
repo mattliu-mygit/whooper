@@ -109,10 +109,14 @@ notify = "notify.sh"
 # A sync reads whether each listed review's pull request is open, merged, or closed, and whether it
 # has new commits; it only reads GitHub. Each round starts with one, and bin/whooper run syncs every
 # interval_minutes besides, also outside the [schedule] hours; 0 syncs only at each round. A sync
-# skips the review of a merged pull request, and of a closed one with skip_closed. The defaults.
+# skips the review of a merged pull request, and of a closed one with skip_closed. A re-review or
+# follow-up a sync queued starts once its pull request had no new commit, reply, conversation
+# comment, or description edit from anyone but you and the review bots for settle_minutes; Rerun and
+# Start now start at once, and 0 never waits. The defaults.
 [sync]
 interval_minutes = 15
 skip_closed = true
+settle_minutes = 5
 
 # One table per repo Whooper reviews. Paths are relative to this file's directory. All three are
 # optional: setup and teardown run around each review (see examples/setup.example.sh), and notes

@@ -41,7 +41,7 @@ fn a_sync_queues_one_re_review_for_each_new_head_that_changes_the_code_of_an_unp
     assert_eq!(
         listed(&r).unwrap(),
         json!({"kind": "first_review", "repo": REPO, "pr": 12, "head_sha": second, "base_ref": "main",
-               "source": "github_request", "slack": null, "reason": REASON})
+               "source": "github_request", "slack": null, "reason": REASON, "queued_by": "sync"})
     );
 
     // A later sync finds the same head listed and lists nothing again.

@@ -1461,6 +1461,7 @@ impl Review {
             repo: str_of(&self.item, "repo")?.to_string(),
             pr: self.item["pr"].as_i64()?,
             base_ref: str_of(&self.item, "base_ref").unwrap_or("").to_string(),
+            activity: false,
         };
         match crate::sync::look(&self.whooper.state, &settings, &[asked]) {
             Ok(found) => found.into_iter().next(),

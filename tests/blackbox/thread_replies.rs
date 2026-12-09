@@ -97,7 +97,8 @@ fn a_new_reply_in_a_posted_comments_thread_queues_a_follow_up_with_no_code_chang
         json!({"kind": "follow_up", "repo": REPO, "pr": 12, "head_sha": head, "base_ref": "main",
                "source": "follow_up", "slack": null, "reason": REPLIES_REASON,
                "follow_up": {"run_id": RUN_ID, "head_sha": head, "since_head": head,
-                             "new_replies": 1, "reply_id": 80, "reply_head": head}})
+                             "new_replies": 1, "reply_id": 80, "reply_head": head},
+               "queued_by": "sync"})
     );
 
     // A later sync finds it listed and lists nothing again; the next round reviews it.
@@ -209,7 +210,8 @@ fn a_code_change_and_new_replies_at_once_queue_one_follow_up() {
         json!({"kind": "follow_up", "repo": REPO, "pr": 12, "head_sha": second, "base_ref": "main",
                "source": "follow_up", "slack": null,
                "reason": "The author pushed code changes after you posted your review's comments, and there are new replies to your review, so this run follows up on them.",
-               "follow_up": {"run_id": RUN_ID, "head_sha": first, "since_head": first, "new_replies": 1}})
+               "follow_up": {"run_id": RUN_ID, "head_sha": first, "since_head": first, "new_replies": 1},
+               "queued_by": "sync"})
     );
 }
 

@@ -376,7 +376,7 @@ fn list(
     let item = json!({
         "kind": KIND, "repo": posted.repo, "pr": posted.pr, "head_sha": head_now,
         "base_ref": base_ref, "source": "follow_up", "slack": null,
-        "reason": reason, "follow_up": follow,
+        "reason": reason, "follow_up": follow, (crate::settle::QUEUED_BY): crate::settle::SYNC,
     });
     let item = item.as_object().unwrap();
     if crate::work::record_path(state, item).exists() {

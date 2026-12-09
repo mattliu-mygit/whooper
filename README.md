@@ -167,7 +167,8 @@ start now, not at the next round, whatever the `[schedule]` hours: once the comm
 `<state>/run-now`, which whooper-run looks for every 200 ms. While no round runs, whooper-run then
 takes the file and starts `bin/whooper round --user`, a round of the reviews you queued alone: the
 recheck list's items whose record says `retry`, or whose start-now file asks for them, and that no
-review started since. It skips the
+review started since, and the items whose wait for their PR to settle ended ([Wait for a quiet
+PR](#wait-for-a-quiet-pr)). It skips the
 cleanup, the sync, the fetch, and the Slack poll, so the reviews start within a second; it uses
 `[review] parallel` and the limit of 2 at once for reviews you asked for as any round does; it leaves
 `last-round.json` to the scheduled rounds and adds itself to the history, with the reason `reviews
@@ -1398,9 +1399,11 @@ their head and kind while their record is missing or last started before you ask
 ends that ask, and select deletes the file with the item. A pause holds them until `whooper resume`; a
 sync whose every read failed starts none, since their reviews would read GitHub too. Its output adds
 `start`: `reviews`, each started item's `repo`, `pr`, `kind`, `head_sha`, and `start` (`started`,
-`waits`, `paused`, `stopped`, or `pending`), and `words`, which the page's Sync line adds after the
-sync's message, such as `Synced: 1 with new commits, 1 re-review queued · started 1 re-review` or
-`· 3 re-reviews queued (Whooper is paused)`, or null when it started none; `last.json` leaves it out.
+`waits`, `settles` while it waits for its PR to settle ([Wait for a quiet PR](#wait-for-a-quiet-pr)),
+`paused`, `stopped`, or `pending`), and `words`, which the page's Sync line adds after the
+sync's message, such as `Synced: 1 with new commits, 1 re-review queued · started 1 re-review`,
+`· 1 follow-up queued until activity on the PR settles`, or `· 3 re-reviews queued (Whooper is
+paused)`, or null when it started none; `last.json` leaves it out.
 
 whooper-run's own syncs run `bin/whooper sync --no-start`, so the reviews they queue wait for a round
 within the hours, and `bin/whooper sync --run <run-id>`, the page's check as a review opens, starts
@@ -1419,11 +1422,42 @@ holds for its PR at a newer head or of another kind until it starts, taken from 
 `follow-up`), `head_sha`, `start`, `ahead`, `starts_at`, `words`, and `can_start`. `start` is how it
 starts: as a queued rerun's (`starting`, `waits` behind `ahead` others, `paused`, `stopped`) once you
 asked it to start now, the running round's queue holds it, or the running round has yet to select
-its work; else `held` while the PR had 3 reviews
+its work; `settles` at `starts_at` while it waits for its PR to settle ([Wait for a quiet
+PR](#wait-for-a-quiet-pr)), which Start now skips; else `held` while the PR had 3 reviews
 today, `paused`, `stopped` while whooper-run isn't running, or `scheduled` at `starts_at`, the next
 round. Its row's line ends with `words`, such as `re-review queued · starts at 10:00` or `re-review
 queued · 3 reviews of this PR today, so it starts tomorrow`, and while `can_start` its row offers
 Start now, as does the banner the review's header shows with the same words.
+
+### Wait for a quiet PR
+
+An author often pushes a fix and then answers your comments a minute later. So a re-review or
+follow-up a sync queued starts only once its PR had no activity for `[sync] settle_minutes` (5 by
+default; 0 never waits), and the one follow-up sees the push and the answers. The sync marks such
+items with `"queued_by": "sync"`. Right before one would start, the round's look at GitHub, which
+already reads whether the PR is open and what its base is, also reads the PR's newest activity: the
+newest of the head commit's committer date, the last 5 comments of each of its newest 100 review
+threads, its last 20 conversation comments, and the last edit of its description, leaving out yours
+and those of bots (`[github] review_bots` and GitHub's Bot accounts). GitHub keeps no time a commit
+was pushed (`Commit.pushedDate` is always null), so the committer date stands for it: a commit made
+well before its push counts from when it was made, and only the activity after it holds the review
+back. When the look finds a newer head than the item's, the item moves to that head first, so the
+review covers the new commits too. A look that fails starts the review, as before.
+
+While the PR's newest activity is less than `settle_minutes` old, the item stays on the recheck list
+with `settles_at`, the Unix time it may start, the round goes on without it and logs `---
+owner/repo#12 follow_up waits for activity on the PR to settle: starts after 15:47:00`, and later
+rounds pass it over without a look until then. whooper-run looks at the list every second and, once a
+`settles_at` passes, writes `<state>/run-now`, so a round of the reviews that wait to start, or the
+running round, takes the item and looks at GitHub again: activity in the meantime sets a later
+`settles_at`, and the review starts once the PR stayed quiet. For example, with the default 5
+minutes, a commit at 3:40 PM and a reply at 3:42 PM start the follow-up at 3:47 PM; a second reply at
+3:45 PM moves it to 3:50 PM.
+
+The wait holds scheduled rounds, Poll now's round, and the reviews a sync you run starts. It does
+not hold what you ask for one review: Rerun and Review anyway, whose record says `retry`, and Start
+now and a drag into the running round, whose start-now file says `"skips_settle": true`. The row
+says `follow-up · waits for activity to settle · starts after 3:47 PM`, and offers Start now.
 
 ### Stacks in the lists
 

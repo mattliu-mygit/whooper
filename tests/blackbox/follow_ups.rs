@@ -73,7 +73,8 @@ fn a_sync_queues_one_follow_up_for_each_new_head_once_the_code_changed_after_a_p
         json!({"kind": "follow_up", "repo": REPO, "pr": 12, "head_sha": second, "base_ref": "main",
                "source": "follow_up", "slack": null,
                "reason": "The author pushed code changes after you posted your review's comments, so this run follows up on them.",
-               "follow_up": {"run_id": RUN_ID, "head_sha": first, "since_head": first}})
+               "follow_up": {"run_id": RUN_ID, "head_sha": first, "since_head": first},
+               "queued_by": "sync"})
     );
 
     // A later sync finds the same head listed and lists nothing again.

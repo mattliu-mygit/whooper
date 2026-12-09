@@ -11,8 +11,9 @@
 //! GitHub in one read whether their PRs are still open, and what each one's base is now (look_now): a
 //! merged or closed PR's review does not start, which is no failure and sends no notification, and a
 //! review whose base changed since it was queued, as after its parent PR merged, fetches the base
-//! GitHub has now (src/base_change.rs). Only one round runs at a time: it holds
-//! <state>/round.lock, whose round.json holds when the round started and the PRs it reviews now. When
+//! GitHub has now (src/base_change.rs), and a re-review or follow-up a sync queued waits, off the
+//! round's queue, until its PR had no activity for [sync] settle_minutes (src/settle.rs). Only one
+//! round runs at a time: it holds <state>/round.lock, whose round.json holds when the round started and the PRs it reviews now. When
 //! the round ends it writes last-round.json and adds the round to rounds.jsonl with a reason. It exits
 //! 0 when the poll steps succeeded and 1 when one failed.
 //!
@@ -289,8 +290,9 @@ fn add_user_work(
     added
 }
 
-/// What GitHub says now of the PR of items[next], whose review is about to start: its state and base
-/// (sync::Look), or None when GitHub couldn't say. Unless looked holds the PR already, it asks, in one
+/// What GitHub says now of the PR of items[next], whose review is about to start: its state, head, and
+/// base, with settles its activity for those that wait for their PR to settle (sync::Look), or None
+/// when GitHub couldn't say. Unless looked holds the PR already, it asks, in one
 /// read (sync::look), about the PRs of the free items from next on, the reviews that start now, and
 /// notes what it found in looked; a read that fails says why once and lets their reviews start as
 /// before.
@@ -299,6 +301,7 @@ fn look_now(
     items: &[Object],
     next: usize,
     free: usize,
+    settles: bool,
     looked: &mut BTreeMap<String, Option<sync::Look>>,
 ) -> Option<sync::Look> {
     let pr = pr_of(&items[next]);
@@ -309,6 +312,7 @@ fn look_now(
                 repo: str_of(i, "repo").unwrap_or("").to_string(),
                 pr: i["pr"].as_i64().unwrap_or(0),
                 base_ref: str_of(i, "base_ref").unwrap_or("").to_string(),
+                activity: settles && crate::settle::applies(&whooper.state, i),
             })
             .collect();
         let found = config::read_sync(&whooper.values)
@@ -340,6 +344,26 @@ fn look_now(
         }
     }
     looked.get(&pr).cloned().flatten()
+}
+
+/// When item, a sync's re-review or follow-up, may start once its PR settled (crate::settle::check),
+/// or None when it starts now; a list write that fails says so and lets it start.
+fn settle_at(
+    state: &Path,
+    item: &mut Object,
+    look: Option<&sync::Look>,
+    minutes: i64,
+) -> Option<i64> {
+    let now = jiff::Timestamp::now().as_second();
+    crate::settle::check(state, item, look, minutes, now).unwrap_or_else(|e| {
+        println!(
+            "=== {} could not save that {} waits for its PR to settle, so it starts now: {}",
+            local_clock(),
+            pr_of(item),
+            e.message
+        );
+        None
+    })
 }
 
 /// Writes the round's queue to items/selected.jsonl, which whooper status reads for the PRs the round
@@ -378,6 +402,8 @@ pub enum Start {
     Started,
     /// It waits in the running round's queue for a review to finish, behind this many.
     Waits(usize),
+    /// It waits for activity on its PR to settle, until this Unix time (src/settle.rs).
+    Settles(i64),
     /// Whooper is paused; whooper resume starts it.
     Paused,
     /// whooper run is not running; it starts once whooper run does.
@@ -393,8 +419,9 @@ const START_WAIT: Duration = Duration::from_secs(3);
 /// starts. It writes RUN_NOW, which whooper run takes within 200 ms to start a round of the user's
 /// reviews alone while no round runs, and which the round that runs takes to add them to its queue
 /// (add_user_work). It waits up to START_WAIT for each review to start, as its record leaving retry, a
-/// start-now ask ending (crate::select::start_waits), or round.json listing it as reviewing shows, or
-/// to wait in the round's queue. Whatever the [schedule] hours, but not while Whooper is paused.
+/// start-now ask ending (crate::select::start_waits), or round.json listing it as reviewing shows, to
+/// wait in the round's queue, or to wait for its PR to settle (src/settle.rs). Whatever the [schedule]
+/// hours, but not while Whooper is paused.
 pub fn start_now(state: &Path, items: &[Object]) -> Vec<Start> {
     let _ = fsx::write_file(
         &state.join(RUN_NOW),
@@ -426,6 +453,10 @@ pub fn start_now(state: &Path, items: &[Object]) -> Vec<Start> {
                     Start::Started
                 } else if let Some(ahead) = listed("queued", &pr) {
                     Start::Waits(ahead)
+                } else if let Some(at) =
+                    crate::settle::until(state, item, jiff::Timestamp::now().as_second())
+                {
+                    Start::Settles(at)
                 } else {
                     Start::Pending
                 }
@@ -450,13 +481,19 @@ pub struct Asked {
 /// start (crate::select::select_listed): it asks for each to start (crate::work::ask_start), then asks
 /// whooper run to start them (start_now). The list's holds stay, unlike a rerun's: select drops a
 /// skipped or removed review's item, and holds a PR with MAX_RECHECKS_PER_DAY reviews today; a pause
-/// holds them until whooper resume.
-pub fn start_listed(whooper: &Whooper, keep: impl Fn(&Object) -> bool) -> Result<Asked> {
+/// holds them until whooper resume. Without skips_settle, as for a sync the user runs, a sync's
+/// re-reviews and follow-ups still wait for their PRs to settle (src/settle.rs); whooper start passes
+/// it.
+pub fn start_listed(
+    whooper: &Whooper,
+    keep: impl Fn(&Object) -> bool,
+    skips_settle: bool,
+) -> Result<Asked> {
     let state = &whooper.state;
     let selection =
         crate::select::select_listed(state, config::table(&whooper.values, "repos"), keep)?;
     for item in &selection.work {
-        work::ask_start(state, item)?;
+        work::ask_start(state, item, skips_settle)?;
     }
     let starts = if selection.work.is_empty() {
         vec![]
@@ -572,6 +609,8 @@ pub fn round(user: bool) -> Result<()> {
         };
         let mut blocked: Option<Value> = None;
         let mut waited = 0;
+        // [sync] settle_minutes, which a config the sync could not read leaves at 0.
+        let settle_minutes = config::read_sync(&whooper.values).map_or(0, |s| s.settle_minutes);
         // The reviews running now, by their place in the selection, each with its PR.
         let mut running: BTreeMap<usize, String> = BTreeMap::new();
         let (done, finished) = mpsc::channel::<Finished>();
@@ -625,7 +664,27 @@ pub fn round(user: bool) -> Result<()> {
                         }
                         break;
                     }
-                    let look = look_now(&whooper, &selected_items, next, free, &mut looked);
+                    // A sync's re-review or follow-up waits for its PR to settle (src/settle.rs): one
+                    // whose settles_at is still to come waits without a look at GitHub.
+                    let settling =
+                        settle_minutes > 0 && crate::settle::applies(&state, &selected_items[next]);
+                    let mut settles = if settling {
+                        settle_at(&state, &mut selected_items[next], None, settle_minutes)
+                    } else {
+                        None
+                    };
+                    let look = if settles.is_some() {
+                        None
+                    } else {
+                        look_now(
+                            &whooper,
+                            &selected_items,
+                            next,
+                            free,
+                            settle_minutes > 0,
+                            &mut looked,
+                        )
+                    };
                     // A review of a PR GitHub merged or closed since the round's data was read does
                     // not start: there is nothing left to review, which is no failure.
                     if let Some(state_on_github) = look
@@ -648,6 +707,36 @@ pub fn round(user: bool) -> Result<()> {
                         }
                         held = None;
                         push(&mut record, &pr, "not_reviewed");
+                        write_selected(&items, &selected_items)?;
+                        record.insert("selected".into(), json!(selected_items.len()));
+                        note(&mut record, &selected_items, next, &running);
+                        save(&record_path, &Value::Object(record.clone()))?;
+                        continue;
+                    }
+                    if settling && settles.is_none() {
+                        settles = settle_at(
+                            &state,
+                            &mut selected_items[next],
+                            look.as_ref(),
+                            settle_minutes,
+                        );
+                    }
+                    // It stays on the recheck list, and whooper run asks for a round once it may
+                    // start (settle::Wake).
+                    if let Some(at) = settles {
+                        let item = selected_items.remove(next);
+                        println!(
+                            "--- {} {} waits for activity on the PR to settle: starts after {}",
+                            pr_of(&item),
+                            str_of(&item, "kind").unwrap_or(""),
+                            jiff::Timestamp::from_second(at)
+                                .map(|t| t
+                                    .to_zoned(jiff::tz::TimeZone::system())
+                                    .strftime("%H:%M:%S")
+                                    .to_string())
+                                .unwrap_or_default()
+                        );
+                        held = None;
                         write_selected(&items, &selected_items)?;
                         record.insert("selected".into(), json!(selected_items.len()));
                         note(&mut record, &selected_items, next, &running);
@@ -1201,6 +1290,8 @@ pub fn run() -> Result<()> {
     };
     let mut asks_looked: Option<std::time::Instant> = None;
     let mut backfills = Backfills::default();
+    // Asks for a round once a review's wait for its PR to settle ends (src/settle.rs).
+    let mut settles = crate::settle::Wake::new();
     let outcome = (|| -> Result<()> {
         // What reviews killed with an earlier whooper run left; the reviews of a round this process
         // started before it restarted in place go on, and keep their files.
@@ -1226,6 +1317,7 @@ pub fn run() -> Result<()> {
                         restart_if_asked(&state, &mut backfills);
                         backfills.tick();
                         free_idle_asks(&mut asks_looked);
+                        settles.tick(&state);
                     });
                     if how == Ended::Stopped {
                         return Err(proc::stopped());
@@ -1269,6 +1361,7 @@ pub fn run() -> Result<()> {
                 restart_if_asked(&state, &mut backfills);
                 backfills.tick();
                 free_idle_asks(&mut asks_looked);
+                settles.tick(&state);
                 if user_round_due(&state) {
                     user = true;
                     break;
@@ -1288,6 +1381,7 @@ pub fn run() -> Result<()> {
                     restart_if_asked(&state, &mut backfills);
                     backfills.tick();
                     free_idle_asks(&mut asks_looked);
+                    settles.tick(&state);
                 };
                 if proc::wait_ticking(&mut round, None, false, &mut tick) == Ended::Stopped {
                     return Err(proc::stopped());
@@ -1317,6 +1411,7 @@ pub fn run() -> Result<()> {
                     restart_if_asked(&state, &mut backfills);
                     backfills.tick();
                     free_idle_asks(&mut asks_looked);
+                    settles.tick(&state);
                 };
                 if proc::wait_ticking(&mut round, None, false, &mut tick) == Ended::Stopped {
                     return Err(proc::stopped());

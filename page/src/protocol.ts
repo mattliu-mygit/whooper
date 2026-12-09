@@ -437,7 +437,7 @@ export interface QueuedReview {
    * something holds it back. An older Whooper leaves it out. */
   when?: "this-round" | "next-round" | "tomorrow";
   /** How it starts, as NextReview's start; ahead counts the reviews before it in the running round's queue. */
-  start: UserStart | "held" | "scheduled";
+  start: UserStart | "held" | "scheduled" | "settles";
   ahead: number;
   starts_at: string | null;
   /** Its row's line after the PR, such as "follow-up · starts when a review finishes (2 ahead)". */
@@ -452,8 +452,10 @@ export interface NextReview {
   head_sha: string;
   /** How it starts: as a queued rerun does, once the user asked it to start now or the round that runs
    * reviews it; held while the PR had 3 reviews today; paused; stopped while whooper run isn't running;
-   * else scheduled, at starts_at, the next round's time, or null when unknown. */
-  start: UserStart | "held" | "scheduled";
+   * settles, until starts_at, while a re-review or follow-up a sync queued waits for its PR to have no
+   * new activity for [sync] settle_minutes, which Start now skips; else scheduled, at starts_at, the
+   * next round's time, or null when unknown. */
+  start: UserStart | "held" | "scheduled" | "settles";
   ahead: number;
   starts_at: string | null;
   /** How its row words it, such as "re-review queued · starts at 10:00". */

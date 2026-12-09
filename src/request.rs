@@ -908,7 +908,8 @@ fn start_word(start: crate::round::Start) -> (&'static str, Option<usize>) {
         Start::Waits(ahead) => ("waits", Some(ahead)),
         Start::Paused => ("paused", None),
         Start::NotRunning => ("stopped", None),
-        Start::Pending => ("pending", None),
+        // A request is no sync's item, so it never waits for its PR to settle (src/settle.rs).
+        Start::Pending | Start::Settles(_) => ("pending", None),
     }
 }
 

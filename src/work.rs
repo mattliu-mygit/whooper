@@ -131,6 +131,10 @@ fn put_on_list(
     ] {
         work.insert(key.into(), item.get(key).cloned().unwrap_or(Value::Null));
     }
+    // A sync's item waits for its PR to settle (src/settle.rs).
+    if let Some(by) = item.get(crate::settle::QUEUED_BY).filter(|v| !v.is_null()) {
+        work.insert(crate::settle::QUEUED_BY.into(), by.clone());
+    }
     // A request's place in its stack, which only requests carry.
     if let Some(stack) = item.get("stack").filter(|v| !v.is_null()) {
         work.insert("stack".into(), stack.clone());
@@ -172,13 +176,57 @@ pub fn start_path(state: &Path, item: &Object) -> PathBuf {
 
 /// Asks for item, the recheck list's item of its PR, to start now (start_asked). Unlike a rerun's retry
 /// record, it lifts no hold: select still drops the item of a skipped or removed review and holds a PR
-/// with MAX_RECHECKS_PER_DAY reviews today.
-pub fn ask_start(state: &Path, item: &Object) -> Result<()> {
-    let mark = json!({"head_sha": item.get("head_sha"), "kind": item.get("kind"),
-                      "at": fsx::iso(&fsx::now_utc())});
+/// with MAX_RECHECKS_PER_DAY reviews today. With skips_settle, as for Start now and a drag into the
+/// running round, the review does not wait for its PR to settle either (src/settle.rs); a sync the user
+/// runs leaves that wait.
+pub fn ask_start(state: &Path, item: &Object, skips_settle: bool) -> Result<()> {
+    let mut mark = json!({"head_sha": item.get("head_sha"), "kind": item.get("kind"),
+                          "at": fsx::iso(&fsx::now_utc())});
+    if skips_settle {
+        mark[crate::settle::SKIPS] = json!(true);
+    }
     let path = start_path(state, item);
     fs::create_dir_all(path.parent().unwrap())?;
     fsx::write_file(&path, &mark.to_string(), false)?;
+    Ok(())
+}
+
+/// Moves item, the recheck list's item of its PR, to head, a newer head GitHub has for the PR, as
+/// list_again lists it there, and moves a start-now file that asks for it along; returns the item as
+/// listed now.
+pub fn move_listed(state: &Path, item: &Object, head: &str) -> Result<Object> {
+    let asked = start_asked(state, item);
+    let mark = read_object(&start_path(state, item));
+    list_again(state, item, head)?;
+    let moved = read_object(&recheck_path(state, item)).unwrap_or_else(|| {
+        let mut moved = item.clone();
+        moved.insert("head_sha".into(), json!(head));
+        moved
+    });
+    if asked && let Some(mut mark) = mark {
+        mark.insert("head_sha".into(), json!(head));
+        fsx::write_file(
+            &start_path(state, item),
+            &Value::Object(mark).to_string(),
+            false,
+        )?;
+    }
+    Ok(moved)
+}
+
+/// Sets field to value in the recheck list's item of item's PR while it is item's, at its head and
+/// kind, under the list folder's lock.
+pub fn set_listed(state: &Path, item: &Object, field: &str, value: Value) -> Result<()> {
+    let path = recheck_path(state, item);
+    let _lock = fsx::folder_lock(path.parent().unwrap())?;
+    let Some(mut listed) = read_object(&path) else {
+        return Ok(());
+    };
+    if listed.get("head_sha") != item.get("head_sha") || listed.get("kind") != item.get("kind") {
+        return Ok(());
+    }
+    listed.insert(field.into(), value);
+    fsx::write_file(&path, &Value::Object(listed).to_string(), false)?;
     Ok(())
 }
 
@@ -301,6 +349,8 @@ fn start_line(what: &str, start: crate::round::Start) -> String {
             format!("queued {what}; whooper run is not running, and starts it once it runs")
         }
         Start::Pending => format!("queued {what}; it starts as a slot frees"),
+        // Rerun and Start now skip the wait for the PR to settle, so neither says this.
+        Start::Settles(_) => format!("queued {what}; it waits for activity on the PR to settle"),
     }
 }
 
@@ -410,7 +460,7 @@ pub fn start(whooper: &crate::config::Whooper, runs: &[String]) -> Result<Vec<Re
     // only leaves the PR at its place in that order.
     let names: Vec<String> = prs.iter().flatten().map(crate::round::pr_of).collect();
     let _ = crate::queue_order::forget(state, &names);
-    let asked = crate::round::start_listed(whooper, |i| wanted.contains(&key(i)))?;
+    let asked = crate::round::start_listed(whooper, |i| wanted.contains(&key(i)), true)?;
     Ok(prs
         .into_iter()
         .map(|listed| {
