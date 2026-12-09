@@ -2360,8 +2360,10 @@ stack](#a-reviews-stack)). Claude's run allows `Bash(ask-read *)` by name and re
 `~/.cache/whooper/ask-trees` through `--add-dir`; Devin's config adds `Exec(ask-read)`. Otherwise it loads
 what a normal session in the head worktree loads: user settings, and the PR's own settings, hooks,
 rules, skills, and MCP servers, so a PR's hook runs on this machine with your logins. Each launcher
-denies the Slack writes by name, so the run can post nothing. A run can still write outside its
-directory, for example to language package caches.
+denies the Slack writes by name. That keeps a run's ordinary commands from posting, but it is no
+sandbox: a command that unsets `GH_TOKEN` reaches your gh login in the keychain, and so can the PR's
+own code that the run's tests and probes run. A run can also write outside its directory, for
+example to language package caches.
 
 Each run also returns `approval`: `approve_once_ci_passes` when the run found nothing that needs the
 author and checked enough to trust the change, otherwise `look_first`, with a reason that says what

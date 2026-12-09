@@ -6,8 +6,10 @@
 //!
 //! What each job may do, on every CLI as far as it can say so:
 //!
-//! - A review starts in the PR's head worktree with no GitHub login and loads what a normal session
-//!   there loads, with every Slack write denied, so the run can post nothing. It reads the other PRs
+//! - A review starts in the PR's head worktree with GH_TOKEN=disabled (review::sealed) and loads what
+//!   a normal session there loads, with every Slack write denied, so its ordinary commands post
+//!   nothing. That is no sandbox: a command that unsets GH_TOKEN reaches the user's gh login in the
+//!   keychain, as the PR's own code that its tests run can. It reads the other PRs
 //!   of its stack as an ask does, with whooper ask-read and its read-only checkouts. Claude returns
 //!   the findings as its structured output, checked against schemas/findings.json; Devin and Codex
 //!   write findings.json themselves.
