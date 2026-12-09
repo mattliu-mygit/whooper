@@ -487,6 +487,39 @@ fn a_review_says_its_step_and_the_command_its_setup_waits_on_and_a_stall_offers_
     );
 }
 
+#[test]
+fn a_step_that_keeps_the_cpu_busy_without_writing_a_file_does_not_stall() {
+    let w = Whooper::new();
+    w.set_config("[review]\n", &format!("[review]\n{STALL}\n"));
+    w.fake_claude("exit 1;");
+    // A setup that computes for 6 seconds, past twice the stall time, and writes nothing meanwhile, as
+    // a long build or test run can: only its CPU time says it works.
+    let done = w.root().join("setup-done");
+    let item = with_setup(
+        &w,
+        &format!(
+            "while [ $SECONDS -lt 6 ]; do :; done\ntouch '{}'",
+            done.display()
+        ),
+    );
+    online(&w, true);
+    let log = w.root().join("log");
+    let mut review = start(&w, &["review", item.to_str().unwrap()], &log);
+    wait_for("the setup step to start", || {
+        w.status()["reviews"][0]["progress"]["phase"] == "setup"
+    });
+    while !done.exists() {
+        let status = w.status();
+        let progress = &status["reviews"][0]["progress"];
+        if progress["phase"] == "setup" {
+            assert!(progress["stalled_since"].is_null(), "{progress}");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    assert!(notifications(&w).is_empty(), "{:?}", notifications(&w));
+    assert!(ends(&mut review, 60).is_some());
+}
+
 fn fsx_name(path: &Path) -> String {
     path.file_name().unwrap().to_string_lossy().into_owned()
 }

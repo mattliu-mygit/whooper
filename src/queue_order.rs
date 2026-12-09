@@ -397,6 +397,9 @@ mod tests {
             assert_eq!(moved.saved, prs(&saved));
             assert_eq!(moved.pulled.unwrap()["pr"], 4);
             assert!(asked(dir.path(), 4));
+            // It starts at its place, even when a sync queued it to wait for its PR to settle.
+            let mark = fsx::read_json(&dir.path().join("start-now/example-org-repo-4.json"));
+            assert_eq!(mark.unwrap()[crate::settle::SKIPS], true);
             assert!(!asked(dir.path(), 3));
         }
         // Within its own round, or to the bottom, it stays in its round.
