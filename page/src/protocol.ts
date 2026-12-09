@@ -533,7 +533,11 @@ export interface PostedMessage {
 export interface Shown {
   run_id: string;
   /** run.json, or null when whooper-review stopped before it wrote the file. */
-  run: { repo: string; pr: number; head_sha?: string; agent?: string } | null;
+  /** The review's work item (run.json). base_change, when the round found the PR's base changed on
+   * GitHub since the review was queued, as after its parent PR merged, holds the note the review page
+   * shows, such as "Base changed since queued: #4510 merged, now based on master"; an older Whooper
+   * leaves it out. */
+  run: { repo: string; pr: number; head_sha?: string; agent?: string; base_change?: { note: string } | null } | null;
   title: string | null;
   author: string | null;
   /** not_reviewed when GitHub merged or closed the PR before the review got its commits. */
@@ -1165,6 +1169,9 @@ export interface Review {
   head_sha: string | null;
   /** The AI that ran the review, run.json's agent, such as codex; null or left out when it has none. */
   agent?: string | null;
+  /** What run.json's base_change says, such as "Base changed since queued: #4510 merged, now based on
+   * master", when the PR's base changed on GitHub after the review was queued; null or left out else. */
+  base_change?: string | null;
 }
 
 /** An overview's explainer: `point` or `what` always, and each other part that kept its rules.

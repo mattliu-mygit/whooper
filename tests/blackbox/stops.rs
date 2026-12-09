@@ -571,10 +571,7 @@ fn a_fetch_of_a_base_branch_github_deleted_names_the_branch_and_keeps_what_git_p
         err.contains("couldn't find remote ref no-such-branch"),
         "{err}"
     );
-    assert!(
-        err.contains("couldn't check whether the PR is still open on GitHub"),
-        "{err}"
-    );
+    assert!(err.contains("couldn't look at the PR on GitHub"), "{err}");
     let log = run.join("fetch.log");
     assert_eq!(
         fs::read_to_string(run.join("failure.txt")).unwrap(),

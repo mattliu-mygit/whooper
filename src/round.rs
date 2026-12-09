@@ -8,8 +8,10 @@
 //! When a review stops at a cause that stops every review, such as a setup script that cannot reach Docker,
 //! the round starts none of its remaining reviews: each waits, with that cause, and goes on the recheck
 //! list, while the reviews already running go on to their end. Right before reviews start, it asks
-//! GitHub in one read whether their PRs are still open (closed_now): a merged or closed PR's review
-//! does not start, which is no failure and sends no notification. Only one round runs at a time: it holds
+//! GitHub in one read whether their PRs are still open, and what each one's base is now (look_now): a
+//! merged or closed PR's review does not start, which is no failure and sends no notification, and a
+//! review whose base changed since it was queued, as after its parent PR merged, fetches the base
+//! GitHub has now (src/base_change.rs). Only one round runs at a time: it holds
 //! <state>/round.lock, whose round.json holds when the round started and the PRs it reviews now. When
 //! the round ends it writes last-round.json and adds the round to rounds.jsonl with a reason. It exits
 //! 0 when the poll steps succeeded and 1 when one failed.
@@ -287,33 +289,32 @@ fn add_user_work(
     added
 }
 
-/// Whether GitHub merged or closed the PR of items[next], whose review is about to start: the PR's
-/// state, merged or closed, or None while it is open or GitHub couldn't say. Unless looked holds the PR
-/// already, it asks, in one read (sync::look_closed), about the PRs of the free items from next on, the
-/// reviews that start now, and notes what it found in looked; a read that fails says why once and
-/// lets their reviews start as before.
-fn closed_now(
+/// What GitHub says now of the PR of items[next], whose review is about to start: its state and base
+/// (sync::Look), or None when GitHub couldn't say. Unless looked holds the PR already, it asks, in one
+/// read (sync::look), about the PRs of the free items from next on, the reviews that start now, and
+/// notes what it found in looked; a read that fails says why once and lets their reviews start as
+/// before.
+fn look_now(
     whooper: &Whooper,
     items: &[Object],
     next: usize,
     free: usize,
-    looked: &mut BTreeMap<String, Option<String>>,
-) -> Option<String> {
+    looked: &mut BTreeMap<String, Option<sync::Look>>,
+) -> Option<sync::Look> {
     let pr = pr_of(&items[next]);
     if !looked.contains_key(&pr) {
-        let batch: Vec<(String, i64)> = items[next..(next + free.max(1)).min(items.len())]
+        let batch: Vec<sync::Asked> = items[next..(next + free.max(1)).min(items.len())]
             .iter()
-            .map(|i| {
-                (
-                    str_of(i, "repo").unwrap_or("").to_string(),
-                    i["pr"].as_i64().unwrap_or(0),
-                )
+            .map(|i| sync::Asked {
+                repo: str_of(i, "repo").unwrap_or("").to_string(),
+                pr: i["pr"].as_i64().unwrap_or(0),
+                base_ref: str_of(i, "base_ref").unwrap_or("").to_string(),
             })
             .collect();
         let found = config::read_sync(&whooper.values)
             .map_err(|e| e.message)
-            .and_then(|settings| sync::look_closed(&whooper.state, &settings, &batch));
-        let closed = found.unwrap_or_else(|why| {
+            .and_then(|settings| sync::look(&whooper.state, &settings, &batch));
+        let found = found.unwrap_or_else(|why| {
             println!(
                 "=== {} could not check on GitHub that {} still open, so {} as before: {why}",
                 local_clock(),
@@ -330,12 +331,12 @@ fn closed_now(
             );
             vec![]
         });
-        for (repo, number) in &batch {
-            let state = closed
+        for asked in &batch {
+            let look = found
                 .iter()
-                .find(|c| c.repo == *repo && c.pr == *number)
-                .map(|c| c.state.clone());
-            looked.insert(format!("{repo}#{number}"), state);
+                .find(|l| l.repo == asked.repo && l.pr == asked.pr)
+                .cloned();
+            looked.insert(format!("{}#{}", asked.repo, asked.pr), look);
         }
     }
     looked.get(&pr).cloned().flatten()
@@ -580,8 +581,8 @@ pub fn round(user: bool) -> Result<()> {
         // The order the user set as the round last read it.
         let mut last_order: Vec<String> = vec![];
         // What GitHub said, as reviews were about to start, of each PR it was asked about since the
-        // round last looked for a free slot: its state once merged or closed, else None (closed_now).
-        let mut looked: BTreeMap<String, Option<String>> = BTreeMap::new();
+        // round last looked for a free slot: its state and base, else None (look_now).
+        let mut looked: BTreeMap<String, Option<sync::Look>> = BTreeMap::new();
         loop {
             looked.clear();
             // The reviews the user queued since the round started go ahead of the rest that wait.
@@ -624,10 +625,13 @@ pub fn round(user: bool) -> Result<()> {
                         }
                         break;
                     }
+                    let look = look_now(&whooper, &selected_items, next, free, &mut looked);
                     // A review of a PR GitHub merged or closed since the round's data was read does
                     // not start: there is nothing left to review, which is no failure.
-                    if let Some(state_on_github) =
-                        closed_now(&whooper, &selected_items, next, free, &mut looked)
+                    if let Some(state_on_github) = look
+                        .as_ref()
+                        .map(|l| l.state.clone())
+                        .filter(|s| s != "open")
                     {
                         let item = selected_items.remove(next);
                         let pr = pr_of(&item);
@@ -649,6 +653,14 @@ pub fn round(user: bool) -> Result<()> {
                         note(&mut record, &selected_items, next, &running);
                         save(&record_path, &Value::Object(record.clone()))?;
                         continue;
+                    }
+                    // A review fetches the base GitHub has now, as after its parent PR merged and
+                    // GitHub deleted the branch it was queued against.
+                    if let Some(look) = &look
+                        && let Some(note) =
+                            crate::base_change::refresh(&mut selected_items[next], &look.base)
+                    {
+                        println!("--- {} {note}", pr_of(&selected_items[next]));
                     }
                     if proc::stopping() {
                         break;

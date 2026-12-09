@@ -75,6 +75,16 @@ describe("Sync in the tab header", () => {
     expect(screen.queryByText("New commits since this review")).not.toBeInTheDocument();
   }, 30_000);
 
+  it("says on a review that its base changed since it was queued", async () => {
+    const run = "20310727T011502Z-107";
+    const note = "Base changed since queued: #106 merged, now based on main";
+    renderWithFakeHost({
+      openOnReady: `/reviews/${run}`,
+      shown: { [run]: { run: { repo: "sample-org/widgets", pr: 107, base_change: { note } } } },
+    });
+    expect((await screen.findByText(note)).closest("[role=note]")).toBeInTheDocument();
+  });
+
   it("says Not synced yet before the first sync", async () => {
     renderWithFakeHost({ openOnReady: "/", status: { sync: { last: null, to_ask: 0 } } });
     await screen.findByRole("list", { name: "Ready to approve" });

@@ -8,6 +8,7 @@ mod ask_read;
 mod ask_trees;
 mod ask_workspace;
 mod backfill;
+mod base_change;
 mod cache;
 mod carried;
 mod checkouts;
