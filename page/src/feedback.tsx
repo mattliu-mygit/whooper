@@ -92,7 +92,7 @@ export function LineView(props: { line: Line | null; held: boolean }) {
     <>
       <Show when={pending()}>
         {(now) => (
-          <div class="w-notice" role="status" aria-busy="true">
+          <div class="w-notice" role="status">
             <span>{now().slow ? `${now().pending} still working` : now().pending}</span>
           </div>
         )}

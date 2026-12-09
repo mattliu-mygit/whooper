@@ -101,8 +101,8 @@ export function AgentJob(props: {
             </>
           }
         >
-          <div class="agent-job-line" role="status" aria-busy="true">
-            <span>{props.record?.status === "queued" ? props.queuedText : props.workingText}</span>
+          <div class="agent-job-line">
+            <span role="status">{props.record?.status === "queued" ? props.queuedText : props.workingText}</span>
             <button type="button" class="walk-link" onClick={() => void stop()}>
               Stop
             </button>

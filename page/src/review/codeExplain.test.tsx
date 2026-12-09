@@ -76,6 +76,12 @@ describe("Explain this code", () => {
     const explained = within(card()).getByRole("region", { name: "What parseLimit does" });
     await waitFor(() => expect(explained).toHaveTextContent(/Explaining parseLimit… \d+ s/));
     expect(within(explained).getByRole("button", { name: "Stop" })).toBeInTheDocument();
+    // Screen readers read the words, which never say busy, without Stop, and not the clock's ticks.
+    const working = within(explained).getByRole("status");
+    expect(working).toHaveTextContent(/^Explaining parseLimit…/);
+    expect(working).not.toHaveAttribute("aria-busy");
+    expect(working).not.toContainElement(within(explained).getByRole("button", { name: "Stop" }));
+    expect(within(working).getByRole("timer")).toHaveTextContent(/^\d+ s$/);
     expect(host.calls("explain-code")).toEqual([[RUN, "--file", GO, "--name", "parseLimit", "--lines", "41-51"]]);
     await waitFor(() => expect(within(explained).getByRole("list", { name: "What the agent did so far" })).toHaveTextContent("Reading github.json"));
 

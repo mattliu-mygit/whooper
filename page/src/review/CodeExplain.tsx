@@ -279,9 +279,9 @@ export function ExplainRow(props: { store: PageStore; unit: ExplainUnit }) {
                   </div>
                 }
               >
-                <div class="agent-job-line" role="status" aria-busy="true">
-                  <span>
-                    Explaining <code>{props.unit.name}</code>… {seconds()} s
+                <div class="agent-job-line">
+                  <span role="status">
+                    Explaining <code>{props.unit.name}</code>… <span role="timer">{seconds()} s</span>
                   </span>
                   <button type="button" class="walk-link" onClick={() => void stop()}>
                     Stop

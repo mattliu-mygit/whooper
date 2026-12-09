@@ -24,7 +24,9 @@ describe("Rewrite in plain words, above Places to look", () => {
     fireEvent.click(await waitFor(() => rewriteButton()!, SLOW));
     await waitFor(() => expect(host.calls("rewrite-places")).toEqual([[RUN]]));
     const busy = await within(placesSection()).findByText("Rewriting in plain words…");
-    expect(busy.closest("[aria-busy]")).toBeInTheDocument();
+    // A status screen readers announce, never marked busy, which would hold its words back, and without Stop.
+    expect(busy.closest("[role=status]")).not.toHaveAttribute("aria-busy");
+    expect(busy.closest("[role=status]")).not.toContainElement(within(placesSection()).getByRole("button", { name: "Stop" }));
     expect(rewriteButton()).toBeNull();
     expect(within(placesSection()).getByRole("button", { name: "Stop" })).toBeInTheDocument();
 
