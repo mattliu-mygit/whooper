@@ -13,7 +13,8 @@
 //! The diff between the two commits stays as diff.patch, a plain patch whatever the user's git config
 //! says. Then the repo's setup script, if the config names one, prepares anything else the run
 //! needs, the connections step starts beside the rest, and the test-gaps step saves test_gaps.json. The
-//! run itself has no GitHub login, and its agent denies the Slack writes, so it can post nothing. Its
+//! run's gh and git get no GitHub login (sealed), and its agent denies the Slack writes, so its
+//! ordinary commands post nothing, though a command that unsets GH_TOKEN can still post (sealed). Its
 //! findings.json must fit schemas/findings.json, but for its dropped list, whose candidates that don't
 //! fit are skipped one by one (submit::dropped_comments), and a run that passes [review] timeout_minutes is
 //! stopped. Once the run ends: its overview is checked (overview.json, or overview.invalid.json with
@@ -142,8 +143,10 @@ fn fetch_failure(printed: &str, base: &str) -> String {
     }
 }
 
-/// The environment every program a review runs gets: no GitHub login, as gh sends the token "disabled"
-/// and git's credential helper (gh) hands git the same, and temporary files in the run directory.
+/// The environment every program a review runs gets: gh sends the token "disabled" and git's
+/// credential helper (gh) hands git the same, so a plain gh or git push fails, and temporary files go
+/// in the run directory. A program that unsets GH_TOKEN still reaches the user's gh login in the
+/// keychain, as ask-read's script does on purpose (agent::tools_path).
 fn sealed(run: &Path) -> Vec<(String, String)> {
     vec![
         ("GH_TOKEN".into(), "disabled".into()),
