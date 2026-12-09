@@ -92,8 +92,8 @@ describe("Request a review", () => {
     const row = reviewing.querySelector<HTMLElement>('[data-row="request:example-org/widgets#302"]')!;
     expect(row.querySelector(".w-row-title")).toHaveTextContent("Write ledger rows from the ingest worker");
     // The two queued PRs are one stack among the list's PRs, which shows as one group, bottom first.
-    expect(row.querySelector(".w-row-detail")).toHaveTextContent(/^1 of 2 · widgets#302 · @jamie · Review queued · starts when a review finishes · \+80 −2 · 3 files$/);
-    expect(reviewing.querySelector('[data-stack="example-org/widgets#302"] .w-stack-open')).toHaveTextContent("Stack · 2 PRs · jamie/ledger-rows-1");
+    expect(row.querySelector(".w-row-detail")).toHaveTextContent(/^1 of 2 · widgets#302 · Review queued · starts next · \+80 −2 · 3 files$/);
+    expect(reviewing.querySelector('[data-stack="example-org/widgets#302"] .w-stack-open')).toHaveTextContent(/^Stack · 2 PRs · jamie\/ledger-rows-1 · by @jamie$/);
     expect(reviewing.querySelector('[data-row="request:example-org/widgets#304"]')).toBeNull();
     expect(host.calls("round")).toEqual([]);
     // The row opens the PR on GitHub, since it has no review yet.

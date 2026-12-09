@@ -808,7 +808,7 @@ impl Queued {
 
     /// What whooper status and whooper reviews give of it in queued: {repo, pr, kind, head_sha,
     /// title, author, url, reason, run_id, when, start, ahead, starts_at, words, can_start}. words is
-    /// its row's line after the PR, "follow-up · starts when a review finishes (2 ahead)" or
+    /// its row's line after the PR, "follow-up · 2 ahead" or
     /// "re-review · starts at 10:00"; can_start says whooper start <run_id> can start it now; when says
     /// which round starts it, which whooper queue move changes only to pull a later round's review into
     /// the running round (crate::queue_order::move_pr).
@@ -1988,18 +1988,18 @@ pub fn short_time(iso: &str, now: &Zoned) -> String {
 }
 
 /// How a row words a review the user queued, from how it starts (Reader::user_start): "Rerun
-/// starting…", "Rerun queued · starts when a review finishes (2 ahead)", "Rerun queued · Whooper is
-/// paused", or "Rerun queued · Whooper isn't running", with word in place of Rerun.
+/// starting…", "Rerun queued · 2 ahead", "Rerun queued · Whooper is paused", or "Rerun queued ·
+/// Whooper isn't running", with word in place of Rerun.
 pub fn start_words(word: &str, start: &str, ahead: usize) -> String {
     waiting_words(word, true, start, ahead, None)
 }
 
 /// How a row words a review that waits to start, named word, from how it starts (Reader::starts):
 /// "re-review starting…" while it starts within moments; else word, with queued "re-review queued",
-/// then how it starts: "starts when a review finishes (2 ahead)", "Whooper is paused", "Whooper isn't
-/// running", "waits for activity to settle · starts after 3:47 PM" while it waits for its PR to
-/// settle (src/settle.rs), or "starts at 10:00" for starts_at, or "starts next round" when that is
-/// unknown. A queued review's own row says "follow-up · starts at 10:00"; a review's row, for its PR's
+/// then how it starts, in few words so the row fits: "starts next" when it starts as the next running
+/// review finishes, "2 ahead" behind 2 others, "Whooper is paused", "Whooper isn't running", "PR
+/// active · starts after 3:47 PM" while it waits for its PR to settle (src/settle.rs), or "starts at
+/// 10:00" for starts_at, or "starts next round" when that is unknown. A queued review's own row says "follow-up · starts at 10:00"; a review's row, for its PR's
 /// next review, "re-review queued · starts at 10:00".
 fn waiting_words(
     word: &str,
@@ -2009,12 +2009,12 @@ fn waiting_words(
     starts_at: Option<i64>,
 ) -> String {
     let how = match start {
-        "waits" if ahead > 0 => format!("starts when a review finishes ({ahead} ahead)"),
-        "waits" => "starts when a review finishes".into(),
+        "waits" if ahead > 0 => format!("{ahead} ahead"),
+        "waits" => "starts next".into(),
         "paused" => "Whooper is paused".into(),
         "stopped" => "Whooper isn't running".into(),
         "settles" => format!(
-            "waits for activity to settle · starts after {}",
+            "PR active · starts after {}",
             starts_at.map_or_else(String::new, |at| short_time(&local_time(at), &fsx::now()))
         ),
         "scheduled" => match starts_at {
@@ -2109,9 +2109,9 @@ fn retry_words(review: &Object) -> Option<String> {
             "retries next round at the new head".into()
         }
     } else if failures >= max {
-        format!("failed {failures} times at this head · rerun to try again")
+        format!("failed {failures} times at this head")
     } else {
-        "won't retry on its own · rerun to try again".into()
+        "won't retry on its own".into()
     })
 }
 
@@ -2268,9 +2268,9 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
     if let Some(author) = review["author"].as_str() {
         detail.push(format!("@{author}"));
     }
-    // A follow-up of the user's posted comments says so, with how many the author addressed.
+    // A follow-up of the user's posted comments says so, with how many still wait on the author.
     if let Some(counts) = review.get("follow_up").filter(|c| c.is_object()) {
-        let words = crate::follow_up::Addressed::from_json(counts).map(|a| a.words());
+        let words = crate::follow_up::Addressed::from_json(counts).and_then(|a| a.row_words());
         detail.push(match words {
             Some(words) => format!("follow-up · {words}"),
             None => "follow-up".into(),
@@ -2284,16 +2284,11 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
         .is_some_and(|h| review.get("pr_head_sha").and_then(Value::as_str) == Some(h));
     if group != "done" && !rerun && carried {
         // A no-op rebase carried the review forward to the PR's newest head.
-        let reviewed = review["ended_at"]
-            .as_str()
-            .or(review["started_at"].as_str())
-            .unwrap_or_default();
-        detail.push(format!(
-            "rebased, no code change · review from {} still applies",
-            short_time(reviewed, now)
-        ));
+        detail.push("rebased, no code change".into());
     } else if group != "done"
         && !rerun
+        // A queued re-review is of the new commits, so its words say enough.
+        && next_review["kind"] != "re-review"
         && review.get("pr_state").and_then(Value::as_str) == Some("open")
         && review["head_sha"] != review["pr_head_sha"]
     {
@@ -3388,13 +3383,13 @@ mod tests {
                 with_fields(failed.clone(), starts("waits", 2)),
                 "reviewing",
                 "idle",
-                "example-repo#12 · @alice · Rerun queued · starts when a review finishes (2 ahead)",
+                "example-repo#12 · @alice · Rerun queued · 2 ahead",
             ),
             (
                 with_fields(failed.clone(), starts("waits", 0)),
                 "reviewing",
                 "idle",
-                "example-repo#12 · @alice · Rerun queued · starts when a review finishes",
+                "example-repo#12 · @alice · Rerun queued · starts next",
             ),
             (
                 with_fields(failed.clone(), starts("paused", 0)),

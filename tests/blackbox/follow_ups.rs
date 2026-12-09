@@ -376,13 +376,13 @@ esac"#,
                 && p["reason"] == "the facts list no comment c2"),
         "{problems:?}"
     );
-    // The list's row says it is a follow-up, and how many comments the author addressed. The review
+    // The list's row says it is a follow-up, and how many comments still wait on the author. The review
     // it followed up on, dated 2031, would list as the PR's newest.
     fs::remove_dir_all(&run).unwrap();
     let row = r.item_of(&run_id);
     let detail = row["detail"].as_str().unwrap();
     assert!(
-        detail.contains(" · follow-up · 1 of 1 addressed · "),
+        detail.contains(" · follow-up · all addressed · "),
         "{detail}"
     );
 }

@@ -1091,15 +1091,13 @@ ul {
 }
 
 /* Where the stack's other reviews are, "1 more in Needs a look, 1 in Review failed", each section's a
-   link to its group, filling the header up to the ⋯ menu. */
+   link to its group, filling the header up to the ⋯ menu, and wrapping in a narrow window rather than
+   cutting a link off. */
 .w-stack-elsewhere {
   flex: 1;
   min-inline-size: 0;
-  overflow: hidden;
   color: var(--s-text-secondary);
   font-size: var(--s-size-sm);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .w-stack-rows {

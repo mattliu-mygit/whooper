@@ -581,7 +581,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       }
     }
     // A queued review the page started words how it starts, as Reader::queue does: "follow-up
-    // starting…", or "follow-up · starts when a review finishes (1 ahead)".
+    // starting…", or "follow-up · 1 ahead".
     base.queued = base.queued?.map((queued) => {
       if (!queued.run_id || !startsAsked.has(queued.run_id)) return queued;
       const { start, ahead } = userStart();
@@ -1421,7 +1421,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         const others = queue.filter((q) => q !== moved);
         const joins = moved.when !== "this-round" && (side ? other?.when === "this-round" : rest[0] === "--top" && others.some((q) => q.when === "this-round"));
         const at = rest[0] === "--top" ? 0 : !other ? others.length : others.indexOf(other) + (side === "after" ? 1 : 0);
-        const joined: QueuedReview = { ...moved, when: "this-round", start: "waits", starts_at: null, words: `${moved.kind} · starts when a review finishes` };
+        const joined: QueuedReview = { ...moved, when: "this-round", start: "waits", starts_at: null, words: `${moved.kind} · starts next` };
         others.splice(at, 0, joins ? joined : moved);
         const rounds = ["this-round", "next-round"];
         const order = others.map((q, i) => ({ q, i })).sort((a, b) => rounds.indexOf(a.q.when ?? "") - rounds.indexOf(b.q.when ?? "") || a.i - b.i);

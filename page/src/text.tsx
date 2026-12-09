@@ -105,10 +105,10 @@ export function sizeWords(pr: { additions?: number | null; deletions?: number | 
 export const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
 /** How a row words a review the user queued, from how it starts, as Whooper's status does
- * (start_words): "Rerun starting…", "Rerun queued · starts when a review finishes (2 ahead)", "Rerun
+ * (start_words): "Rerun starting…", "Rerun queued · starts next", "Rerun queued · 2 ahead", "Rerun
  * queued · Whooper is paused", or "Rerun queued · Whooper isn't running", with word in place of Rerun. */
 export function startWords(word: string, start: "starting" | "waits" | "paused" | "stopped", ahead = 0): string {
-  if (start === "waits") return `${word} queued · starts when a review finishes${ahead > 0 ? ` (${ahead} ahead)` : ""}`;
+  if (start === "waits") return `${word} queued · ${ahead > 0 ? `${ahead} ahead` : "starts next"}`;
   if (start === "paused") return `${word} queued · Whooper is paused`;
   if (start === "stopped") return `${word} queued · Whooper isn't running`;
   return `${word} starting…`;

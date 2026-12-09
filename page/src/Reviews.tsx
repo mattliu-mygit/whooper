@@ -141,6 +141,9 @@ interface Row {
   route: string;
   title: string;
   detail: string;
+  /** The PR's author, whose "@name" detail holds, which a stack's group by one author leaves to its
+   * header; null when unknown. */
+  author?: string | null;
   /** The PR's size, "+78 −1 · 2 files", which the detail line gives after detail; null when unknown. */
   size: string | null;
   /** The day its review started, for a review from before today. */
@@ -196,6 +199,9 @@ interface StackGroup {
   base: string;
   size: number;
   rows: Row[];
+  /** The author of each of its rows when one wrote them all, which its header says in place of each
+   * row's line; null otherwise. */
+  author: string | null;
   others: { section: string; title: string; count: number }[];
   elsewhere: number;
   gaps: Map<string, StackPr[]>;
@@ -265,6 +271,7 @@ function groupStacks(sections: Section[], whole: (id: string) => StackPr[] | nul
           base: stack.bottom_base_ref,
           size: stack.size,
           rows,
+          author: rows.length > 1 && rows[0].author && rows.every((r) => r.author === rows[0].author) ? rows[0].author : null,
           others,
           elsewhere: prs ? prs.filter((p) => p.elsewhere).length : 0,
           gaps,
@@ -519,6 +526,7 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters; stac
       route: item.route,
       title: item.title,
       detail: item.detail ?? "",
+      author: review.author,
       size: sizeWords(review),
       day: earlierDay(review.started_at),
       text: searchText(item.title, item.detail ?? "", review),
@@ -565,6 +573,7 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters; stac
         url: request.url,
         title,
         detail,
+        author: request.author,
         size: sizeWords(request),
         day: null,
         text: `${title} ${detail}`,
@@ -574,7 +583,7 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters; stac
     };
   };
   // The reviews that start soon, in Reviewing under the reviews that run, in the order they start:
-  // "follow-up · starts when a review finishes (2 ahead)", each opening its PR on GitHub, with Start
+  // "follow-up · 2 ahead", each opening its PR on GitHub, with Start
   // now while it can start. A PR whose own review or request already shows in Reviewing, as a queued
   // rerun or a review that waits, keeps that row alone.
   const queuedRow = (queued: QueuedReview): { at: number; pr: string; row: Row } => {
@@ -711,6 +720,7 @@ export function PastTab(props: { store: PageStore; filters: ListFilters; stackPa
       route: `/reviews/${review.run_id}`,
       title,
       detail,
+      author: review.author,
       size: sizeWords(review),
       day: null,
       text: searchText(title, detail, review),
@@ -1209,10 +1219,11 @@ function RowList(props: {
   }
 
   /** A row's detail line, with its PR's size, the day it started before today, and what an action does
-   * to it now. */
-  const detailOf = (row: Row) => {
+   * to it now; without its "@author" when its stack's group header names the author (byline). */
+  const detailOf = (row: Row, byline = false) => {
     const now = acting();
-    const detail = row.progress ? row.detail.replace(row.progress.words, progressWords(row.progress.value, clock())) : row.detail;
+    const said = row.progress ? row.detail.replace(row.progress.words, progressWords(row.progress.value, clock())) : row.detail;
+    const detail = byline && row.author ? said.split(" · ").filter((part) => part !== `@${row.author}`).join(" · ") : said;
     return [detail, row.size, row.day, now?.ids.has(row.id) ? now.words : null, rewriting().has(row.id) ? ACTIONS.rewrite.row : null]
       .filter(Boolean)
       .join(" · ");
@@ -1401,10 +1412,11 @@ function RowList(props: {
   };
 
   /** One review's row: its checkbox, its title and detail line, which open it, and its ⋯ menu. In a
-   * stack's group, the line starts with its place in the stack, "2 of 4". A row that waits in
+   * stack's group, the line starts with its place in the stack, "2 of 4", and leaves out the author
+   * when the group's header names it (byline). A row that waits in
    * Reviewing's queue, outside any stack's group (section given), also has a handle that drags it to
    * another place in its round, and Alt+↑ and Alt+↓ move it. */
-  const RowItem = (p: { row: Row; place?: string; section?: ShownSection }) => (
+  const RowItem = (p: { row: Row; place?: string; byline?: boolean; section?: ShownSection }) => (
     <li
       class="w-row"
       data-row={p.row.id}
@@ -1426,7 +1438,7 @@ function RowList(props: {
         <span class="w-row-title">{p.row.title}</span>
         <Show
           when={refused()?.id === p.row.id && refused()}
-          fallback={<span class="w-row-detail">{[p.place, detailOf(p.row)].filter(Boolean).join(" · ")}</span>}
+          fallback={<span class="w-row-detail">{[p.place, detailOf(p.row, p.byline)].filter(Boolean).join(" · ")}</span>}
         >
           {(said) => (
             <span class="w-row-detail" data-refused="">
@@ -1545,6 +1557,7 @@ function RowList(props: {
             onClick={(event) => props.stackPanel.toggle(props.list, p.group.id, event.currentTarget)}
           >
             Stack · {count() === p.group.size ? p.group.size : `${count()} of ${p.group.size}`} PRs · {p.group.base}
+            {p.group.author ? ` · by @${p.group.author}` : ""}
           </button>
           <span class="w-stack-elsewhere">
             <For each={elsewhereOf(p.group)}>
@@ -1586,7 +1599,7 @@ function RowList(props: {
               {(row) => (
                 <>
                   <Show when={p.group.gaps.get(row().id)}>{(between) => <GapItem group={p.group} between={between()} />}</Show>
-                  <RowItem row={row()} place={`${row().stack!.position} of ${p.group.size}`} />
+                  <RowItem row={row()} place={`${row().stack!.position} of ${p.group.size}`} byline={!!p.group.author} />
                 </>
               )}
             </For>

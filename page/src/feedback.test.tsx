@@ -144,8 +144,8 @@ describe("instant feedback on actions", () => {
     expect(detail(FAILED)).toHaveTextContent(/ · starting rerun…$/);
     reads.open();
     await said("Queued 2 reruns; they start as slots free.");
-    expect(detail(FAILED)).toHaveTextContent(/^gadgets#109 · @riley · Rerun queued · starts when a review finishes \(2 ahead\) · Jul 26, 2031$/);
-    expect(detail(WAITING)).toHaveTextContent(/^widgets#115 · Rerun queued · starts when a review finishes \(2 ahead\) · Jul 26, 2031$/);
+    expect(detail(FAILED)).toHaveTextContent(/^gadgets#109 · @riley · Rerun queued · 2 ahead · Jul 26, 2031$/);
+    expect(detail(WAITING)).toHaveTextContent(/^widgets#115 · Rerun queued · 2 ahead · Jul 26, 2031$/);
     expect([sectionOf(FAILED), sectionOf(WAITING)]).toEqual(["reviewing", "reviewing"]);
     expect(document.querySelector(".w-sections")).not.toHaveTextContent("starting rerun…");
     expect(document.querySelector('[data-section="failed"]')).toBeNull();
@@ -154,7 +154,7 @@ describe("instant feedback on actions", () => {
     click(document.querySelector<HTMLButtonElement>(`[data-row="${FAILED}"] .w-row-open`)!);
     const heading = await screen.findByRole("heading", { name: /Previous attempt · Review failed/ });
     const card = heading.closest("section")!;
-    expect(card).toHaveTextContent("Rerun queued · starts when a review finishes (2 ahead)");
+    expect(card).toHaveTextContent("Rerun queued · 2 ahead");
     expect(within(card).getByLabelText("Why it failed")).toHaveTextContent("the review run exited 0 without findings");
   });
 

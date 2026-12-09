@@ -242,10 +242,5 @@ fn a_follow_up_after_round_2_checks_round_1s_open_comment_and_settles_its_fixed_
     fs::remove_dir_all(r.w.state.join("runs").join(FOLLOW_UP_ID)).unwrap();
     let run_id = again.file_name().unwrap().to_str().unwrap().to_string();
     let detail = r.item_of(&run_id)["detail"].as_str().unwrap().to_string();
-    assert!(
-        detail.contains(
-            " · follow-up · 2 of 3 addressed · 1 from round 1 still open · 1 resolved on GitHub but not fixed · "
-        ),
-        "{detail}"
-    );
+    assert!(detail.contains(" · follow-up · 1 of 3 open · "), "{detail}");
 }

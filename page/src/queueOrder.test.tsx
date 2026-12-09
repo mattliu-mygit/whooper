@@ -189,7 +189,7 @@ describe("moving reviews in the queue", () => {
     expect(titles(reviewing).slice(1)).toEqual(["PR 150", "PR 160", "PR 151", "PR 152"]);
     await waitFor(() => expect(host.calls("queue-move")).toEqual([[PR(160), "--before", PR(151), "--json"]]));
     // Whooper's queue, read again, holds it in the running round, where it now moves like the rest.
-    await waitFor(() => expect(within(rowOf(reviewing, 160)).getByText(/starts when a review finishes/)).toBeInTheDocument());
+    await waitFor(() => expect(within(rowOf(reviewing, 160)).getByText(/starts next/)).toBeInTheDocument());
     expect(titles(reviewing).slice(1)).toEqual(["PR 150", "PR 160", "PR 151", "PR 152"]);
     click(within(rowOf(reviewing, 160)).getByRole("button", { name: "Actions for PR 160" }));
     await screen.findByRole("menuitem", { name: "Open" });

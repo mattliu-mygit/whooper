@@ -68,7 +68,7 @@ fn the_reviews_a_running_round_has_yet_to_start_are_listed_in_its_order_with_how
                 "first review",
                 "waits",
                 0,
-                "first review · starts when a review finishes",
+                "first review · starts next",
                 false
             ),
             entry(
@@ -76,7 +76,7 @@ fn the_reviews_a_running_round_has_yet_to_start_are_listed_in_its_order_with_how
                 "first review",
                 "waits",
                 1,
-                "first review · starts when a review finishes (1 ahead)",
+                "first review · 1 ahead",
                 false
             ),
             entry(
@@ -84,7 +84,7 @@ fn the_reviews_a_running_round_has_yet_to_start_are_listed_in_its_order_with_how
                 "first review",
                 "waits",
                 2,
-                "first review · starts when a review finishes (2 ahead)",
+                "first review · 2 ahead",
                 false
             ),
         ],

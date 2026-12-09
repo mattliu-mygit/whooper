@@ -334,8 +334,8 @@ newest review or null, `when`, which round starts it (`this-round` for the runni
 or `next-round`), `start`, `ahead`, `starts_at`,
 `words`, and `can_start`, which say how it starts
 as a review's `next_review` does ([Queued reviews a sync you run starts](#queued-reviews-a-sync-you-run-starts)).
-`words` follow the PR in its row, such as `follow-up · starts when a review finishes (2 ahead)`,
-`re-review · starts at 10:00`, or `re-review · Whooper is paused`. For example, while a round reviews
+`words` follow the PR in its row, such as `follow-up · 2 ahead` (behind 2 others), `follow-up · starts
+next`, `re-review · starts at 10:00`, or `re-review · Whooper is paused`. For example, while a round reviews
 3 PRs at once and has 5 follow-ups selected, the follow-ups are listed first, with `ahead` 0 to 4.
 
 [Whooper's page](#whoopers-page) shows each in Reviewing, under the reviews that run, as its own row
@@ -475,8 +475,8 @@ the review, and `pr_head_sha` is null when nothing names the PR. whooper-show gi
 `rebased` is the run's `rebased.json` when a rebase that changed none of the PR's code carried the
 review forward to a newer head ([No-op rebases](#no-op-rebases)), else null: `head_sha`, that head,
 `reviewed_head`, `merge_base` there, `at`, and `by`, `select` or `sync`. While that head is
-`pr_head_sha`, the item's line says `rebased, no code change · review from 3:31 PM still applies` in
-place of the new commits, with the time the review ended, and whooper-show also gives `rebased.lines`:
+`pr_head_sha`, the item's line says `rebased, no code change` in place of the new commits, and
+whooper-show also gives `rebased.lines`:
 where each finding and added comment sits at that head, by ID, as `{path, side, line}`, or null for one
 on a line outside the diff, which needs a new look before it can post there.
 
@@ -1170,8 +1170,8 @@ runs it: one whose select has yet to read the recheck list, or that chose the PR
 `rerun_start` is `waits`, with `rerun_ahead` the PRs before it in the running round's queue,
 `paused`, `stopped` while whooper-run isn't running, or else `starting`, and `rerun_words` says so.
 Its item moves to Reviewing, since another review is on its way, as for a review that waits; it no
-longer needs you, and its line says `Rerun starting…`, `Rerun queued · starts when a review finishes
-(2 ahead)`, `Rerun queued · Whooper is paused`, or `Rerun queued · Whooper isn't running` in place
+longer needs you, and its line says `Rerun starting…`, `Rerun queued · starts next`, `Rerun queued ·
+2 ahead`, `Rerun queued · Whooper is paused`, or `Rerun queued · Whooper isn't running` in place
 of what the review said, such as why it failed, which the page shows as the previous attempt when
 you open it. Within a second or so of `Rerun starting…`, the review runs, and the row says
 `reviewing since 3:45 PM`.
@@ -1235,9 +1235,9 @@ gives a failed review `retry`, from the same files: `next_round`, whether the ne
 PR again on its own; `head_sha`, the head that review takes, or the review's own when none comes;
 `failures`, how many reviews failed at that head, counting a record left saying running; and
 `max_failures`, 3. A review in Review failed says it on its line after why it failed: `retries next
-round (1 of 3)`, `retries next round at the new head`, `failed 3 times at this head · rerun to try
-again`, or, for a review you skipped or removed or a PR GitHub merged or closed, `won't retry on its
-own · rerun to try again`.
+round (1 of 3)`, `retries next round at the new head`, `failed 3 times at this head`, or, for a review
+you skipped or removed or a PR GitHub merged or closed, `won't retry on its own`; Rerun review in the
+row's ⋯ menu tries it again.
 
 ## Request a review
 
@@ -1498,7 +1498,7 @@ minutes, a commit at 3:40 PM and a reply at 3:42 PM start the follow-up at 3:47 
 The wait holds scheduled rounds, Poll now's round, and the reviews a sync you run starts. It does
 not hold what you ask for one review: Rerun and Review anyway, whose record says `retry`, and Start
 now and a drag into the running round, whose start-now file says `"skips_settle": true`. The row
-says `follow-up · waits for activity to settle · starts after 3:47 PM`, and offers Start now.
+says `follow-up · PR active · starts after 3:47 PM`, and offers Start now.
 
 ### Stacks in the lists
 
@@ -1530,8 +1530,9 @@ that no longer finds yours, as after GitHub dismissed it, makes it null. Beside 
 `stack_reviews` gives the newest review of each PR of those stacks that `reviews` leaves out, as one
 from before `--since` that waits on no one, removed or not.
 
-The page shows each stack as one block in each section, its rows at their places in the whole stack,
-and the stack's panel lists every PR of it: a PR Whooper reviewed opens its newest review, whatever
+The page shows each stack as one block in each section, its rows at their places in the whole stack;
+when one author wrote two or more of its rows there, its header says `by @alex` once and the rows
+leave the author out. The stack's panel lists every PR of it: a PR Whooper reviewed opens its newest review, whatever
 the span; its status is your GitHub review when you have one, such as `Approved` or `Approved · 2 new
 commits since`, else its section's; and only a PR neither Whooper nor you reviewed says `Not
 reviewed`, with Request review.
@@ -1668,7 +1669,7 @@ whooper request selects and disabled, with why, for one it can't queue, such as 
 reviews` queues the checked ones, which whooper request asks whooper-run to start now, so it is the
 one button; the box closes and its line says `Started 3 reviews.` or `Queued 3 reviews; they start as
 slots free.`, and each queued PR shows in Reviewing, as `Review starting… · 2 of 4 in stack`, or
-`Review queued · starts when a review finishes (1 ahead)`, a row that opens the PR on GitHub until its
+`Review queued · 1 ahead`, a row that opens the PR on GitHub until its
 review starts. Escape or Cancel closes the box, and why anything failed shows as
 `Failed:` in red. Past
 reviews, at `/past`, lists the reviews of the same span that you removed, which a row's ⋯ menu or the
@@ -2046,7 +2047,9 @@ it as Review message, with a link to the review. For example, your review of #12
 "Did you consider a batch route instead of the queue?" and left 3 line comments; the author fixed
 the 3 and never answered; the follow-up says `3 of 4 addressed · review message still open`.
 
-Its row in the lists says `follow-up · 2 of 4 addressed · 1 doesn't hold`, and its notification, when
+Its row in the lists says only how many items still wait on the author, every round's and the review
+message among them, `follow-up · 2 of 4 open` (or `follow-up · all addressed`), so the line fits; Your
+comments says which. Its notification, when
 `[schedule] notify` names a script, is titled `Whooper followed up on <repo>#<pr>` and starts with
 `Your comments: 2 of 4 addressed · 1 doesn't hold.` Other reviews show none of this. whooper-status
 gives each review `follow_up`: null for a review that is no follow-up, else `addressed`, `total`,
@@ -2092,8 +2095,9 @@ last check"``. A thread resolved on GitHub is no fix: an item resolved without o
 resolved on GitHub but not fixed`. Settled items count by the status that settled them. For example,
 round 1 of #12 left 6 comments, and a follow-up found 3 fixed and 3 open; you post round 2 with 1
 comment; the author pushes a change to round 2's file only; the next follow-up checks round 1's 3
-open comments and round 2's comment, settles round 1's 3 fixed ones, and its row says `4 of 7
-addressed · 3 from round 1 still open` when only round 2's comment is now fixed.
+open comments and round 2's comment, settles round 1's 3 fixed ones, and Your comments says `4 of 7
+addressed · 3 from round 1 still open` when only round 2's comment is now fixed, which the row counts
+as `3 of 7 open`.
 
 Your comments lists the items still waiting on the author first (doesn't hold, still open, not
 checked), then those this follow-up found addressed, the newest round first in each, with `Round 2 ·`
@@ -2177,7 +2181,7 @@ Review anyway, or `request --queue`, and a review that failed, runs, waits, or t
 review as before, as does any item when git cannot tell, as when the fetch fails, which select and
 sync say on their error output. For example, PR #12 changes line 15 of `a.txt`; main gains 5 lines at
 the top of `a.txt`, and the author rebases: the poll lists #12 at its new head, select starts nothing,
-the row says `rebased, no code change · review from 3:31 PM still applies`, and Submit posts the
+the row says `rebased, no code change`, and Submit posts the
 finding on line 15 at the new head as a comment on line 20.
 
 A PENDING review or a thread reply does not count as reviewing. Slack text is untrusted: an ask

@@ -415,7 +415,7 @@ fn status_lists_each_prs_newest_review_as_an_item_of_status_format_2() {
     assert_eq!(items[3]["detail"], "example-repo#13 · @alice · no findings");
     assert_eq!(
         items[4]["detail"],
-        "example-repo#14 · @alice · The review ran past its time limit · won't retry on its own · rerun to try again"
+        "example-repo#14 · @alice · The review ran past its time limit · won't retry on its own"
     );
     assert_eq!(items[4]["updated_at"], local(started(&failed) + 2 * MIN));
     assert_eq!(items[5]["actions"], json!(["retry", "remove"]));
@@ -1909,11 +1909,8 @@ fn a_failed_reviews_line_says_whether_a_later_round_retries_it() {
             .to_string()
     };
     assert_eq!(line(&once), "retries next round (1 of 3)");
-    assert_eq!(
-        line(&thrice),
-        "failed 3 times at this head · rerun to try again"
-    );
-    assert_eq!(line(&asked), "won't retry on its own · rerun to try again");
+    assert_eq!(line(&thrice), "failed 3 times at this head");
+    assert_eq!(line(&asked), "won't retry on its own");
     assert_eq!(line(&moved), "retries next round at the new head");
     assert_eq!(line(&killed), "retries next round (2 of 3)");
     let retry = |run: &Path| {

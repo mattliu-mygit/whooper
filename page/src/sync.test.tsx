@@ -62,12 +62,12 @@ describe("Sync in the tab header", () => {
     const reviews = status.reviews.map((review) => (review.run_id === run ? { ...review, new_commits: 3, rebased } : review));
     // whooper-status words the row's line.
     const items = status.items!.map((item) =>
-      item.id === run ? { ...item, detail: "widgets#107 · @jordan · 2 findings · rebased, no code change · review from 6:31 PM still applies" } : item
+      item.id === run ? { ...item, detail: "widgets#107 · @jordan · 2 findings · rebased, no code change" } : item
     );
     renderWithFakeHost({ openOnReady: "/", status: { reviews, items } });
     const look = await screen.findByRole("list", { name: "Needs a look" });
     expect(
-      within(look).getByText(/^widgets#107 · @jordan · 2 findings · rebased, no code change · review from 6:31 PM still applies( · .*)?$/)
+      within(look).getByText(/^widgets#107 · @jordan · 2 findings · rebased, no code change( · .*)?$/)
     ).toBeInTheDocument();
     fireEvent.click(within(look).getByText("fix(store): make writers honor version constraints"));
     const note = (await screen.findByText("Rebased, no code change")).closest("[role=note]");

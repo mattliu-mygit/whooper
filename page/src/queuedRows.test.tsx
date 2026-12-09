@@ -52,7 +52,7 @@ function queued(pr: number, fields: Partial<QueuedReview>): QueuedReview {
     start: "waits",
     ahead: 0,
     starts_at: null,
-    words: "follow-up · starts when a review finishes",
+    words: "follow-up · starts next",
     can_start: false,
     ...fields,
   };
@@ -62,7 +62,7 @@ function queued(pr: number, fields: Partial<QueuedReview>): QueuedReview {
  * 107's re-review for the next round at 10:00, which Start now can start. */
 const QUEUE: QueuedReview[] = [
   queued(150, { title: FOLLOW_UP, author: "sam", run_id: REMOVED }),
-  queued(151, { kind: "first review", ahead: 1, words: "first review · starts when a review finishes (1 ahead)" }),
+  queued(151, { kind: "first review", ahead: 1, words: "first review · 1 ahead" }),
   queued(107, {
     kind: "re-review",
     title: "fix(store): make writers honor version constraints",
@@ -87,8 +87,8 @@ describe("queued reviews in Reviewing", () => {
     await waitFor(() => expect(within(reviewing).getAllByRole("listitem")).toHaveLength(4));
     expect(rowLines(reviewing)).toEqual([
       "widgets#120 · @casey · reviewing since Jul 26 · Jul 26, 2031",
-      "widgets#150 · @sam · follow-up · starts when a review finishes",
-      "widgets#151 · first review · starts when a review finishes (1 ahead)",
+      "widgets#150 · @sam · follow-up · starts next",
+      "widgets#151 · first review · 1 ahead",
       "widgets#107 · @jordan · re-review · starts at 10:00",
     ]);
     expect(within(reviewing).getByText(FOLLOW_UP)).toBeInTheDocument();
@@ -136,13 +136,13 @@ describe("queued reviews in Reviewing", () => {
       when: "next-round",
       start: "settles",
       starts_at: "2031-07-27T15:47:00-07:00",
-      words: "follow-up · waits for activity to settle · starts after 3:47 PM",
+      words: "follow-up · PR active · starts after 3:47 PM",
       can_start: true,
     });
     const host = renderWithFakeHost({ openOnReady: "/", status: status([...QUEUE, settling]), userStart: { start: "started" } });
     const reviewing = await screen.findByRole("list", { name: "Reviewing" });
     const row = (await waitFor(() => reviewing.querySelector('[data-row="queued:example-org/widgets#152"]'))) as HTMLElement;
-    expect(row.querySelector(".w-row-detail")).toHaveTextContent("widgets#152 · @alice · follow-up · waits for activity to settle · starts after 3:47 PM");
+    expect(row.querySelector(".w-row-detail")).toHaveTextContent("widgets#152 · @alice · follow-up · PR active · starts after 3:47 PM");
     click(within(row).getByRole("button", { name: /^Actions for / }));
     click(await screen.findByRole("menuitem", { name: "Start now" }));
     await waitFor(() => expect(host.calls("start-now")).toEqual([["20310726T090000Z-152"]]));
@@ -176,7 +176,7 @@ describe("queued reviews in Reviewing", () => {
     expect(rowLines(reviewing)).toEqual([
       "widgets#150 · @sam · follow-up · reviewing since Jul 26 · Jul 26, 2031",
       "widgets#120 · @casey · reviewing since Jul 26 · Jul 26, 2031",
-      "widgets#151 · first review · starts when a review finishes (1 ahead)",
+      "widgets#151 · first review · 1 ahead",
       "widgets#107 · @jordan · re-review · starts at 10:00",
     ]);
     expect(reviewing.querySelector('[data-row="queued:example-org/widgets#150"]')).toBeNull();

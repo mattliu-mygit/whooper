@@ -126,7 +126,7 @@ fn a_failed_review_a_slack_ask_brought_in_is_retried_until_it_failed_3_times_at_
     let (review, detail) = a.status();
     assert_eq!(review["retry"]["next_round"], false);
     assert!(
-        detail.ends_with(" · failed 3 times at this head · rerun to try again"),
+        detail.ends_with(" · failed 3 times at this head"),
         "{detail}"
     );
     let (work, err) = a.select();
@@ -186,10 +186,7 @@ fn a_failed_review_of_a_pr_github_merged_is_dropped_not_retried() {
     a.poll(vec![]);
     let (review, detail) = a.status();
     assert_eq!(review["retry"]["next_round"], false);
-    assert!(
-        detail.ends_with(" · won't retry on its own · rerun to try again"),
-        "{detail}"
-    );
+    assert!(detail.ends_with(" · won't retry on its own"), "{detail}");
     let (work, err) = a.select();
     assert_eq!(work, Vec::<Value>::new());
     assert!(err.contains("merged on GitHub"), "{err}");

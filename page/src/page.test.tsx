@@ -533,7 +533,7 @@ describe("Whooper's page with the fake host", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Starting a rerun…");
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(/^Queued a rerun; it starts as a slot frees\.$/));
     expect(screen.queryByRole("button", { name: "Poll now" })).not.toBeInTheDocument();
-    expect(await screen.findByText("Rerun queued · starts when a review finishes")).toBeInTheDocument();
+    expect(await screen.findByText("Rerun queued · starts next")).toBeInTheDocument();
     expect(host.calls("round")).toEqual([]);
     expect(host.calls("retry")).toEqual([[failed]]);
   });

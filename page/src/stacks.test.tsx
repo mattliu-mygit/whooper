@@ -105,9 +105,10 @@ describe("stacks in the lists", () => {
     // A group of one still shows as the stack's, with the review's place in it.
     expect(title("ready")).toHaveTextContent(/^Stack · 1 of 5 PRs · main$/);
     expect(details("ready")).toEqual(["1 of 5 · widgets#11 · @alex"]);
-    expect(title("look")).toHaveTextContent(/^Stack · 2 of 5 PRs · main$/);
-    expect(details("look")).toEqual(["2 of 5 · widgets#12 · @alex · +78 −1 · 2 files", "4 of 5 · widgets#14 · @alex"]);
-    expect(title("reviewing")).toHaveTextContent(/^Stack · 2 of 5 PRs · main$/);
+    // A group of two or more by one author names the author once, in its header, not in each row.
+    expect(title("look")).toHaveTextContent(/^Stack · 2 of 5 PRs · main · by @alex$/);
+    expect(details("look")).toEqual(["2 of 5 · widgets#12 · +78 −1 · 2 files", "4 of 5 · widgets#14"]);
+    expect(title("reviewing")).toHaveTextContent(/^Stack · 2 of 5 PRs · main · by @alex$/);
     expect(details("reviewing").map((d) => d.split(" · ")[0])).toEqual(["3 of 5", "5 of 5"]);
     // Each group says where the stack's other reviews are, in the sections' order.
     expect(elsewhere("ready")).toHaveTextContent(/^2 more in Needs a look, 2 in Reviewing$/);
@@ -165,7 +166,7 @@ describe("stacks in the lists", () => {
     click(fold("look"));
     expect(fold("look")).toHaveAttribute("aria-expanded", "false");
     expect(group("look").querySelectorAll("[data-row]")).toHaveLength(0);
-    expect(title("look")).toHaveTextContent(/^Stack · 2 of 5 PRs · main$/);
+    expect(title("look")).toHaveTextContent(/^Stack · 2 of 5 PRs · main · by @alex$/);
     expect(elsewhere("look")).toHaveTextContent("1 more in Ready to approve, 2 in Reviewing");
     // The other sections' groups stay open.
     expect(group("reviewing").querySelectorAll("[data-row]")).toHaveLength(2);
@@ -263,6 +264,17 @@ describe("stacks in the lists", () => {
     expect(section("look").querySelector(".w-row-detail")).toHaveTextContent(/^widgets#12 · @alex · \+78 −1 · 2 files$/);
   });
 
+  it("keeps each row's author in a group whose PRs more than one author wrote", async () => {
+    const [r12, i12] = review(12, "look", 2, { stack: inStack(12), author: "sam" });
+    renderWithFakeHost({
+      openOnReady: "/",
+      status: statusOf(review(11, "look", 1, { stack: inStack(11) }), [r12, { ...i12!, detail: "widgets#12 · @sam · follow-up · 3 of 7 open" }]),
+    });
+    await screen.findByRole("list", { name: "Needs a look" });
+    expect(title("look")).toHaveTextContent(/^Stack · 2 of 5 PRs · main$/);
+    expect(details("look")).toEqual(["1 of 5 · widgets#11 · @alex", "2 of 5 · widgets#12 · @sam · follow-up · 3 of 7 open"]);
+  });
+
   it("groups a stack among the removed reviews in Past reviews", async () => {
     renderWithFakeHost({
       openOnReady: "/past",
@@ -275,7 +287,7 @@ describe("stacks in the lists", () => {
     await screen.findByRole("list", { name: "Removed" });
     expect(headings()).toEqual(["Removed · 3"]);
     expect(shownIn("removed")).toEqual(["Change number 30", "stack"]);
-    expect(title("removed")).toHaveTextContent(/^Stack · 2 PRs · main$/);
+    expect(title("removed")).toHaveTextContent(/^Stack · 2 PRs · main · by @alex$/);
     expect(elsewhere("removed")).toBeEmptyDOMElement();
     expect(details("removed").map((d) => d.split(" · ").slice(0, 2).join(" · "))).toEqual(["1 of 2 · example-org/widgets#11", "2 of 2 · example-org/widgets#12"]);
     click(screen.getByRole("button", { name: `Actions for the 2 PRs of stack ${REPO}#11 in Removed` }));
@@ -315,7 +327,7 @@ describe("stacks Whooper saved whole", () => {
     await opened();
     expect(title("ready")).toHaveTextContent(/^Stack · 1 of 9 PRs · main$/);
     expect(elsewhere("ready")).toHaveTextContent(/^3 more in Needs a look, 1 in Past reviews, 4 not reviewed$/);
-    expect(title("look")).toHaveTextContent(/^Stack · 3 of 9 PRs · main$/);
+    expect(title("look")).toHaveTextContent(/^Stack · 3 of 9 PRs · main · by @alex$/);
     expect(elsewhere("look")).toHaveTextContent(/^1 more in Ready to approve, 1 in Past reviews, 4 not reviewed$/);
     expect(details("look").map((d) => d.split(" · ")[0])).toEqual(["2 of 9", "6 of 9", "8 of 9"]);
     // 13, in Past reviews, makes no gap; 14 and 15 do, before 16, and 17 before 18, which links to GitHub.
