@@ -1022,10 +1022,13 @@ fn new_folder(parent: &Path) -> Result<PathBuf> {
 }
 
 /// The lines a review's prompt adds for a PR in a stack: where it sits, its parent and children, and
-/// which changes are its own.
+/// which changes are its own; and for any PR whose base changed since it was queued, how
+/// (crate::base_change).
 pub fn prompt_lines(item: &Object) -> String {
+    // How the base changed since the item was queued, which replaces what the stack says of it.
+    let changed = crate::base_change::prompt_line(item);
     let Some(stack) = item.get("stack").and_then(Value::as_object) else {
-        return String::new();
+        return changed.unwrap_or_default();
     };
     let prs: Vec<&Object> = stack
         .get("prs")
@@ -1075,6 +1078,7 @@ pub fn prompt_lines(item: &Object) -> String {
         list.join("\n")
     );
     match (&parent, str_of(item, "base_sha")) {
+        _ if changed.is_some() => text.push_str(changed.as_deref().unwrap_or_default()),
         (Some(parent), Some(sha)) => text.push_str(&format!(
             "\n- Its parent is {parent}, and the merge base above is taken from {parent}'s head, {sha}: the diff holds only this PR's own changes. Review those; the parent's changes are its own review's."
         )),

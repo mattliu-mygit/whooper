@@ -321,6 +321,13 @@ export function ReviewHeader(props: {
                 <Button onClick={() => store.open(`/reviews/${newest().run_id}`)}>Open review {versions().length}</Button>
               </div>
             </Show>
+            <Show when={shownReview()?.base_change}>
+              {(note) => (
+                <div class="w-banner" role="note">
+                  <span>{note()}</span>
+                </div>
+              )}
+            </Show>
             <Show when={rebased() && !props.modes}>
               <div class="w-banner" role="note">
                 <span>

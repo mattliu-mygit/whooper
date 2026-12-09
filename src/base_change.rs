@@ -1,0 +1,238 @@
+//! A queued review's base, refreshed from GitHub just before the review fetches it.
+//!
+//! A work item keeps the base branch (base_ref) it was queued with, and a PR in a stack that whooper
+//! request queued also keeps its parent PR's head (base_sha), which the review fetches as its base so
+//! the diff holds only the PR's own changes. When the parent merges and GitHub deletes its branch,
+//! GitHub moves the child PR onto the branch the parent merged into, usually the trunk, and a fetch of
+//! the old branch would fail. refresh points the item at the base GitHub has now, from the round's look
+//! at the PR right before its review starts (crate::sync::look), or the review's own look after its
+//! fetch failed. The item keeps what changed as base_change, which the review's prompt and page show.
+
+use serde_json::{Value, json};
+
+use crate::fsx::{Object, str_of};
+
+/// The work item's field that says how refresh changed its base: {from, to, parent, merged, base_sha,
+/// note}, parent and merged as owner/repo#123 or null.
+pub const FIELD: &str = "base_change";
+
+/// A PR GitHub merged from the branch a review was queued against: its number, its last head, and the
+/// branch it merged into.
+#[derive(Clone)]
+pub struct Merged {
+    pub pr: i64,
+    pub head: String,
+    pub into: String,
+}
+
+/// A PR's base as GitHub has it now: its base branch and that branch's commit, the repo's trunk, the
+/// open PR whose head branch the base is (its parent in a stack), and the newest PR merged from the
+/// branch the review was queued against.
+#[derive(Clone)]
+pub struct BaseNow {
+    pub base_ref: String,
+    pub base_oid: Option<String>,
+    pub trunk: Option<String>,
+    pub parent: Option<i64>,
+    pub merged: Option<Merged>,
+}
+
+fn is_sha(text: &str) -> bool {
+    text.len() == 40 && text.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Points item at its base as GitHub has it now and returns the note the review shows when the base
+/// branch changed since the item was queued, such as "Base changed since queued: #4510 merged, now
+/// based on master".
+///
+/// The review then fetches a base other than the trunk by commit, base_sha, so a branch GitHub deletes
+/// between this look and the fetch does not break the fetch; an item that already has a base_sha at an
+/// unchanged base keeps it. After the base changed, base_sha is the last head of the PR merged from the
+/// old base into the new one, when GitHub merged one, since GitHub squash-merges leave that PR's
+/// changes in the new base under other commits: in a stack main ← #1 ← #2, once #1 is squash-merged,
+/// the merge base of #2 with main is older than #1's changes, while the merge base with #1's last head
+/// leaves only #2's. Else it is the new base's commit. A PR in a stack gets its new parent in the
+/// stack's list, and the merged PR is marked merged there.
+pub fn refresh(item: &mut Object, now: &BaseNow) -> Option<String> {
+    let old = str_of(item, "base_ref").unwrap_or_default().to_string();
+    if now.base_ref.is_empty() {
+        return None;
+    }
+    if now.base_ref == old {
+        let pinned = str_of(item, "base_sha").is_some_and(is_sha);
+        if !pinned
+            && now.trunk.as_deref() != Some(old.as_str())
+            && let Some(oid) = now.base_oid.as_deref().filter(|o| is_sha(o))
+        {
+            item.insert("base_sha".into(), json!(oid));
+        }
+        return None;
+    }
+    let repo = str_of(item, "repo").unwrap_or_default().to_string();
+    let name = |n: i64| format!("{repo}#{n}");
+    let me = format!("{repo}#{}", item["pr"]);
+    let merged = now
+        .merged
+        .as_ref()
+        .filter(|m| m.into == now.base_ref && is_sha(&m.head));
+    let base_sha = merged
+        .map(|m| m.head.clone())
+        .or_else(|| now.base_oid.clone().filter(|o| is_sha(o)));
+    item.insert("base_ref".into(), json!(now.base_ref));
+    match &base_sha {
+        Some(sha) => item.insert("base_sha".into(), json!(sha)),
+        None => item.remove("base_sha"),
+    };
+    if let Some(prs) = item
+        .get_mut("stack")
+        .and_then(|s| s.get_mut("prs"))
+        .and_then(Value::as_array_mut)
+    {
+        for p in prs.iter_mut() {
+            let this = format!("{}#{}", p["repo"].as_str().unwrap_or_default(), p["pr"]);
+            if this == me {
+                p["base_ref"] = json!(now.base_ref);
+                p["parent"] = json!(now.parent.map(name));
+            } else if merged.is_some_and(|m| this == name(m.pr)) {
+                p["state"] = json!("merged");
+            }
+        }
+    }
+    let to = match now.parent {
+        Some(n) => format!("#{n} ({})", now.base_ref),
+        None => now.base_ref.clone(),
+    };
+    let note = match merged {
+        Some(m) => format!(
+            "Base changed since queued: #{} merged, now based on {to}",
+            m.pr
+        ),
+        None => format!("Base changed since queued: was {old}, now based on {to}"),
+    };
+    item.insert(
+        FIELD.into(),
+        json!({"from": old, "to": now.base_ref, "parent": now.parent.map(name),
+               "merged": merged.map(|m| name(m.pr)), "base_sha": base_sha, "note": note}),
+    );
+    Some(note)
+}
+
+/// The line a review's prompt gives for an item whose base refresh changed: what changed and what the
+/// merge base is taken from; None for any other item.
+pub fn prompt_line(item: &Object) -> Option<String> {
+    let change = item.get(FIELD)?.as_object()?;
+    let to = str_of(change, "to")?;
+    let from = str_of(change, "from").unwrap_or_default();
+    let merged = str_of(change, "merged");
+    let mut text = match merged {
+        Some(m) => format!(
+            "\n- Its base changed after Whooper queued it: its parent {m} merged into {to}, and GitHub now bases this PR on {to}."
+        ),
+        None => format!("\n- Its base changed after Whooper queued it: from {from} to {to}."),
+    };
+    if let Some(parent) = str_of(change, "parent") {
+        text.push_str(&format!(
+            " {to} is the head branch of {parent}, its parent now."
+        ));
+    }
+    match (merged, str_of(change, "base_sha")) {
+        (Some(m), Some(sha)) => text.push_str(&format!(
+            " The merge base above is taken from {m}'s last head, {sha}: the diff holds only this PR's own changes. Review those; {m}'s changes were its own review's."
+        )),
+        (None, Some(sha)) => text.push_str(&format!(
+            " The merge base above is taken from {to} at {sha}, as GitHub had it when the review started."
+        )),
+        _ => {}
+    }
+    Some(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sha(c: char) -> String {
+        c.to_string().repeat(40)
+    }
+
+    fn child() -> Object {
+        json!({"repo": "o/r", "pr": 2, "head_sha": sha('c'), "base_ref": "one", "base_sha": sha('a'),
+               "stack": {"position": 2, "size": 2, "prs": [
+                   {"repo": "o/r", "pr": 1, "base_ref": "main", "head_ref": "one", "state": "open", "parent": null},
+                   {"repo": "o/r", "pr": 2, "base_ref": "one", "head_ref": "two", "state": "open", "parent": "o/r#1"}]}})
+        .as_object()
+        .cloned()
+        .unwrap()
+    }
+
+    fn now(base: &str, parent: Option<i64>, merged: Option<Merged>) -> BaseNow {
+        BaseNow {
+            base_ref: base.into(),
+            base_oid: Some(sha('d')),
+            trunk: Some("main".into()),
+            parent,
+            merged,
+        }
+    }
+
+    #[test]
+    fn a_merged_parent_moves_the_base_to_the_trunk_and_diffs_from_the_parents_last_head() {
+        let mut item = child();
+        let merged = Merged {
+            pr: 1,
+            head: sha('b'),
+            into: "main".into(),
+        };
+        let note = refresh(&mut item, &now("main", None, Some(merged)));
+        assert_eq!(
+            note.as_deref(),
+            Some("Base changed since queued: #1 merged, now based on main")
+        );
+        assert_eq!(
+            (&item["base_ref"], &item["base_sha"]),
+            (&json!("main"), &json!(sha('b')))
+        );
+        let prs = &item["stack"]["prs"];
+        assert_eq!(
+            (&prs[0]["state"], &prs[1]["parent"]),
+            (&json!("merged"), &Value::Null)
+        );
+        let line = prompt_line(&item).unwrap();
+        assert!(line.contains("its parent o/r#1 merged into main"), "{line}");
+        assert!(
+            line.contains(&format!("o/r#1's last head, {}", sha('b'))),
+            "{line}"
+        );
+    }
+
+    #[test]
+    fn a_base_moved_to_another_pr_diffs_from_that_prs_head() {
+        let mut item = child();
+        let note = refresh(&mut item, &now("zero", Some(7), None));
+        assert_eq!(
+            note.as_deref(),
+            Some("Base changed since queued: was one, now based on #7 (zero)")
+        );
+        assert_eq!(
+            (&item["base_ref"], &item["base_sha"]),
+            (&json!("zero"), &json!(sha('d')))
+        );
+        assert_eq!(item["stack"]["prs"][1]["parent"], json!("o/r#7"));
+    }
+
+    #[test]
+    fn an_unchanged_base_keeps_its_commit_and_pins_one_it_lacks_off_the_trunk() {
+        let mut item = child();
+        assert_eq!(refresh(&mut item, &now("one", Some(1), None)), None);
+        assert_eq!(item["base_sha"], json!(sha('a')));
+        item.remove("base_sha");
+        refresh(&mut item, &now("one", Some(1), None));
+        assert_eq!(item["base_sha"], json!(sha('d')));
+        let mut on_trunk = child();
+        on_trunk.insert("base_ref".into(), json!("main"));
+        on_trunk.remove("base_sha");
+        refresh(&mut on_trunk, &now("main", None, None));
+        assert!(!on_trunk.contains_key("base_sha"));
+        assert!(!on_trunk.contains_key(FIELD));
+    }
+}

@@ -139,13 +139,16 @@ fn put_on_list(
     if let Some(review) = item.get("follow_up").filter(|v| !v.is_null()) {
         work.insert("follow_up".into(), review.clone());
     }
-    // The parent's head a request reviews against, and Review anyway's full review, hold for the head
-    // they were asked at, so new commits drop them: after a restack the PR's new head may not descend
+    // The parent's head a request reviews against, with how a refresh of the base changed it
+    // (src/base_change.rs), and Review anyway's full review, hold for the head they were asked at, so
+    // new commits drop them: after a restack the PR's new head may not descend
     // from the parent's old head, and its diff from there would hold the parent's changes too. The
     // review then diffs against base_ref, as a poll's item does.
     if str_of(item, "head_sha") == Some(head) {
-        if let Some(base) = item.get("base_sha").filter(|v| !v.is_null()) {
-            work.insert("base_sha".into(), base.clone());
+        for field in ["base_sha", crate::base_change::FIELD] {
+            if let Some(base) = item.get(field).filter(|v| !v.is_null()) {
+                work.insert(field.into(), base.clone());
+            }
         }
         if item.get("force_full") == Some(&json!(true)) {
             work.insert("force_full".into(), json!(true));
@@ -346,6 +349,7 @@ pub fn rerun(state: &Path, run_id: &str, force_full: bool) -> Result<Rerun> {
     // The parent's head a request reviewed against holds only at the head it was asked at.
     if str_of(&item, "head_sha") != Some(&head_now) {
         at_head.remove("base_sha");
+        at_head.remove(crate::base_change::FIELD);
     }
     at_head.insert("head_sha".into(), json!(head_now));
     at_head.remove("force_full");

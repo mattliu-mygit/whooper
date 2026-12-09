@@ -548,7 +548,7 @@ the cause stops every review until you fix it, and `pr` when it stops only this 
 | `docker_unavailable` | Docker isn't running | `all` | The repo's setup script could not reach Docker, such as `Cannot connect to the Docker daemon`. |
 | `setup_failed` | The repo's setup script failed | `all` | The setup script failed any other way. |
 | `gh_signed_out` | gh isn't signed in to GitHub | `all` | GitHub refused the fetch of the PR's commits for want of a login. |
-| `base_branch_gone` | The PR's base branch is gone from GitHub | `pr` | The fetch found no branch by the base's name (`couldn't find remote ref`), as after the parent PR merged and GitHub deleted its branch. |
+| `base_branch_gone` | The PR's base branch is gone from GitHub | `pr` | The fetch found no branch by the base's name (`couldn't find remote ref`), as after the parent PR merged and GitHub deleted its branch, and a look at the PR on GitHub right after did not give a base the fetch could get. |
 | `commit_gone` | A commit of the PR is gone from GitHub | `pr` | GitHub no longer has a commit the fetch asks for (`not our ref`), as after a force push. |
 | `repo_not_configured` | Whooper isn't set up for this repo | `pr` | The cache has no clone of the repo. |
 | `agent_no_findings` | The review agent left no usable findings | `pr` | The agent ended without `findings.json`, or with findings that do not fit the schema. |
@@ -1162,7 +1162,22 @@ GitHub, in one read of the PRs whose reviews start now (10 seconds at most), whe
 open: a merged or closed PR's review does not start, its round's log says so, with no failure and no
 notification, the PR leaves the recheck list, and its sync entry and newest review are saved and
 marked as a sync would ([Sync with GitHub](#sync-with-github)); a read that fails lets the reviews
-start as before. A review that fails at a cause that stops
+start as before.
+
+The same read gives each PR's base as GitHub has it now. When it differs from the base the review was
+queued against, as after the parent PR in a stack merged and GitHub deleted its branch and moved the
+PR onto the branch the parent merged into, the review takes the new base: the round's log says, for
+example, `--- example-org/widgets#4512 Base changed since queued: #4510 merged, now based on master`, the
+review page shows that line, and the prompt says what changed. The review then fetches as its base the
+merged parent's last head, which keeps the diff to the PR's own changes even when GitHub squash-merged
+the parent into master under another commit; without a merged parent it fetches the new base's commit.
+A review fetches any base other than the trunk by commit, the parent's head or the base branch's commit
+as the read found it, so a branch deleted between the read and the fetch does not break it. A fetch
+that fails anyway looks at the PR once more and, when that changes the base, fetches again before it
+fails as `base_branch_gone`. The work item keeps what changed as `base_change` ({`from`, `to`, `parent`,
+`merged`, `base_sha`, `note`}) at that head, as it keeps `base_sha`.
+
+A review that fails at a cause that stops
 every review leaves the round's other reviews waiting for the next round, as before. whooper-status
 gives a failed review `retry`, from the same files: `next_round`, whether the next round reviews the
 PR again on its own; `head_sha`, the head that review takes, or the review's own when none comes;

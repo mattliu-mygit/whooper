@@ -541,6 +541,9 @@ struct Review {
     carry: Option<crate::carried::Carry>,
     /// The watchdog, once the run directory exists, which keeps progress.json (src/watch.rs).
     watch: Option<crate::watch::Watch>,
+    /// What the review's own look at GitHub after a failed fetch found of the PR's state: merged or
+    /// closed, or None while open or when the look failed; unset until it looks (look_again).
+    looked: Option<Option<String>>,
 }
 
 /// A step that runs beside the review in a thread of its own: the thread, and the flag that stops the
@@ -648,6 +651,7 @@ pub fn review(item_path: &Path, as_of: Option<&str>) -> Result<()> {
         slot: None,
         carry: None,
         watch: None,
+        looked: None,
     };
     let result = review.go(as_of);
     review.cleanup(result)
@@ -853,14 +857,6 @@ impl Review {
         let repo = str_of(&self.item, "repo").unwrap_or("").to_string();
         let pr = self.item["pr"].clone();
         let head_sha = str_of(&self.item, "head_sha").unwrap_or("").to_string();
-        let base_ref = str_of(&self.item, "base_ref").unwrap_or("").to_string();
-        // A PR in a stack, which whooper request queued, is reviewed against its parent PR's head when
-        // its base branch is that parent's head branch, so the diff holds only its own changes even after
-        // the parent branch moved on.
-        let base_sha = str_of(&self.item, "base_sha")
-            .filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()))
-            .map(String::from);
-        let base_source = base_sha.clone().unwrap_or_else(|| base_ref.clone());
         if !core.join(".git").is_dir() {
             return Err(die(format!(
                 "no clone of {repo} at {}; see README.md",
@@ -880,26 +876,45 @@ impl Review {
         // The run directory keeps what git printed as fetch.log when the fetch fails.
         let log = run.join("fetch.log");
         self.step_log = Some(log.clone());
-        let fetched = git(&core)
-            .args(["fetch", "--quiet", "--no-write-fetch-head", "origin"])
-            .arg(format!("{head_sha}:refs/whooper/{}/head", self.run_id))
-            .arg(format!("{base_source}:refs/whooper/{}/base", self.run_id))
-            .stdin(Stdio::null())
-            .stderr(fs::File::create(&log)?)
-            .status()?;
-        let printed = fsx::read_text(&log).unwrap_or_default();
-        eprint!("{printed}");
-        proc::check()?;
-        if !fetched.success() {
+        let printed = loop {
+            // The base is the base branch, or a commit: for a PR in a stack, its parent PR's head,
+            // which keeps the diff to the PR's own changes even after the parent branch moved on or
+            // GitHub deleted it, or the base branch's commit as the round's look found it
+            // (src/base_change.rs).
+            let base_source = str_of(&self.item, "base_sha")
+                .filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+                .or(str_of(&self.item, "base_ref"))
+                .unwrap_or("")
+                .to_string();
+            let fetched = git(&core)
+                .args(["fetch", "--quiet", "--no-write-fetch-head", "origin"])
+                .arg(format!("{head_sha}:refs/whooper/{}/head", self.run_id))
+                .arg(format!("{base_source}:refs/whooper/{}/base", self.run_id))
+                .stdin(Stdio::null())
+                .stderr(fs::File::create(&log)?)
+                .status()?;
+            let printed = fsx::read_text(&log).unwrap_or_default();
+            eprint!("{printed}");
+            proc::check()?;
+            if fetched.success() {
+                break printed;
+            }
+            // The base may have changed on GitHub since the round looked, as when the parent PR
+            // merged and GitHub deleted its branch in between: one more look, and one more fetch
+            // when that look changed what the review fetches.
+            if self.looked.is_none() && self.look_again() {
+                continue;
+            }
             self.failure_detail = Some(("fetch.log".into(), tail(&printed, TAIL_LINES)));
             return Err(Exit::new(
                 proc::code(fetched),
                 format!("whooper-review: {}", fetch_failure(&printed, &base_source)),
             ));
-        }
+        };
         if printed.trim().is_empty() {
             let _ = fs::remove_file(&log);
         }
+        let base_ref = str_of(&self.item, "base_ref").unwrap_or("").to_string();
         self.step = "prepare".into();
         self.phase("prepare");
         self.step_log = None;
@@ -1439,20 +1454,56 @@ impl Review {
         result
     }
 
-    /// GitHub's state of the PR now, merged or closed, once it is no longer open; None while it is open
-    /// or when the look fails, which says why.
-    fn closed_on_github(&self) -> Option<String> {
+    /// What GitHub says of the PR now (crate::sync::look), or None when the look fails, which says why.
+    fn look(&self) -> Option<crate::sync::Look> {
         let settings = config::read_sync(&self.whooper.values).ok()?;
-        let repo = str_of(&self.item, "repo")?.to_string();
-        let pr = self.item["pr"].as_i64()?;
-        match crate::sync::look_closed(&self.whooper.state, &settings, &[(repo, pr)]) {
-            Ok(closed) => closed.into_iter().next().map(|c| c.state),
+        let asked = crate::sync::Asked {
+            repo: str_of(&self.item, "repo")?.to_string(),
+            pr: self.item["pr"].as_i64()?,
+            base_ref: str_of(&self.item, "base_ref").unwrap_or("").to_string(),
+        };
+        match crate::sync::look(&self.whooper.state, &settings, &[asked]) {
+            Ok(found) => found.into_iter().next(),
             Err(why) => {
-                eprintln!(
-                    "whooper-review: couldn't check whether the PR is still open on GitHub: {why}"
-                );
+                eprintln!("whooper-review: couldn't look at the PR on GitHub: {why}");
                 None
             }
+        }
+    }
+
+    /// After a failed fetch, looks at the PR on GitHub once, notes its state in looked, and points the
+    /// work item at the base GitHub has now (crate::base_change::refresh); returns whether that changed
+    /// what the review fetches as its base, so a fetch again may work.
+    fn look_again(&mut self) -> bool {
+        let look = self.look();
+        self.looked = Some(
+            look.as_ref()
+                .map(|l| l.state.clone())
+                .filter(|s| s != "open"),
+        );
+        let Some(look) = look.filter(|l| l.state == "open") else {
+            return false;
+        };
+        let base_of =
+            |item: &Object| (item.get("base_ref").cloned(), item.get("base_sha").cloned());
+        let before = base_of(&self.item);
+        if let Some(note) = crate::base_change::refresh(&mut self.item, &look.base) {
+            eprintln!("whooper-review: {note}");
+        }
+        let changed = before != base_of(&self.item);
+        if changed {
+            eprintln!("whooper-review: fetching again against the base GitHub has now");
+        }
+        changed
+    }
+
+    /// GitHub's state of the PR now, merged or closed, once it is no longer open; None while it is open
+    /// or when the look fails, which says why. The look the review took after its fetch failed answers,
+    /// so GitHub is asked once.
+    fn closed_on_github(&self) -> Option<String> {
+        match &self.looked {
+            Some(state) => state.clone(),
+            None => self.look().map(|l| l.state).filter(|s| s != "open"),
         }
     }
 

@@ -38,6 +38,7 @@ use std::time::{Duration, Instant, SystemTime};
 use regex::Regex;
 use serde_json::{Value, json};
 
+use crate::base_change::{BaseNow, Merged};
 use crate::config::SyncSettings;
 use crate::fsx::{self, Object, Result, read_object, str_of};
 use crate::status::{REMOVED_BY_USER, SKIPPED_BY_USER, parse_run_id, running_runs};
@@ -62,8 +63,8 @@ const COMMITS: usize = 100;
 /// A gh call that takes longer is stopped, so a hung network never holds the sync lock; GitHub itself
 /// gives up on a read after about 10 seconds.
 const GH_SECONDS: u64 = 30;
-/// How long the look at whether PRs are still open, just before their reviews start (look_closed), may
-/// take: the review waits on it, and a look that fails lets the review start anyway.
+/// How long the look at whether PRs are still open, and at their bases, just before their reviews start
+/// (look), may take: the review waits on it, and a look that fails lets the review start anyway.
 const LOOK_SECONDS: u64 = 10;
 /// A sync stops before its next read when GitHub's GraphQL rate limit has fewer points left than
 /// this, leaving the rest for the user's own gh.
@@ -669,6 +670,7 @@ fn check_rebases(
         item.insert("head_sha".into(), json!(found.head));
         item.insert("base_ref".into(), json!(found.base_ref));
         item.remove("base_sha");
+        item.remove(crate::base_change::FIELD);
         item.remove("force_full");
         if let Some(m) = crate::rebase::candidate(state, &item) {
             moves.push(m);
@@ -722,6 +724,7 @@ fn queue_rereview(state: &Path, target: &Target, found: &Found) -> Result<bool> 
     // The parent's head a request reviewed against, and Review anyway's full review, hold only at
     // the head they were asked at.
     item.remove("base_sha");
+    item.remove(crate::base_change::FIELD);
     item.remove("force_full");
     if crate::work::record_path(state, &item).exists() {
         return Ok(false);
@@ -1076,48 +1079,115 @@ pub fn check_one(state: &Path, settings: &SyncSettings, run_id: &str) -> Result<
     Ok(json!({"run_id": run_id, "checked": true, "why": null, "entry": entry}))
 }
 
-/// A PR GitHub merged or closed, as look_closed found it: its repo, number, and state, merged or
-/// closed.
-pub struct Closed {
+/// What look found of a PR as its review is about to start: its repo, number, state (open, merged, or
+/// closed), and base.
+#[derive(Clone)]
+pub struct Look {
     pub repo: String,
     pub pr: i64,
     pub state: String,
+    pub base: BaseNow,
 }
 
-/// Reads whether each of prs, (<owner>/<repo>, number), is still open on GitHub, as a review is about
-/// to start, with one small read of at most CHUNK PRs that gh gets LOOK_SECONDS for, and returns the
-/// merged and closed ones. A PR GitHub returned nothing for counts as open; a read that failed returns
-/// why, and its PRs count as open too, so their reviews start as before. Each merged or closed PR
-/// with a review in the lists is saved in last.json as check_one saves it, which marks its newest
-/// review skipped as a sync would, unless a sync holds the sync lock, since that sync saves it.
-pub fn look_closed(
+/// A PR look asks about: its repo, number, and the base branch its review was queued against, from
+/// which look also asks for the newest PR GitHub merged (crate::base_change::Merged).
+pub struct Asked {
+    pub repo: String,
+    pub pr: i64,
+    pub base_ref: String,
+}
+
+/// The look of the PRs in chunk: each one's state, head, commits, and branches as head_query reads
+/// them, its base's commit and the open PR whose head branch the base is, the repo's trunk, and the
+/// newest PR merged from the branch its review was queued against.
+fn look_query(chunk: &[&Asked]) -> String {
+    let mut text = String::from("query {\n  rateLimit { limit remaining resetAt cost }\n");
+    for (i, asked) in chunk.iter().enumerate() {
+        let (owner, name) = asked.repo.split_once('/').unwrap_or_default();
+        let merged = if asked.base_ref.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " merged: pullRequests(headRefName: {}, states: MERGED, first: 1, orderBy: {{field: UPDATED_AT, direction: DESC}}) {{ nodes {{ number headRefOid baseRefName }} }}",
+                json!(asked.base_ref)
+            )
+        };
+        text.push_str(&format!(
+            "  p{i}: repository(owner: {}, name: {}) {{ defaultBranchRef {{ name }} pullRequest(number: {}) {{ state headRefOid baseRefName headRefName isCrossRepository commits(last: {COMMITS}) {{ nodes {{ commit {{ oid }} }} }} baseRefOid baseRef {{ associatedPullRequests(states: OPEN, first: 2) {{ nodes {{ number }} }} }} }}{merged} }}\n",
+            json!(owner),
+            json!(name),
+            asked.pr,
+        ));
+    }
+    text.push('}');
+    text
+}
+
+/// The base of the PR asked, pr, as a look's answer under repo, the alias of its repository, gives it.
+fn base_now(repo: &Value, pr: &Value, asked: &Asked, found: &Found) -> BaseNow {
+    let merged = &repo["merged"]["nodes"][0];
+    BaseNow {
+        base_ref: found.base_ref.clone(),
+        base_oid: pr["baseRefOid"].as_str().map(String::from),
+        trunk: repo["defaultBranchRef"]["name"].as_str().map(String::from),
+        parent: pr["baseRef"]["associatedPullRequests"]["nodes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|n| n["number"].as_i64())
+            .find(|&n| n != asked.pr),
+        merged: match (
+            merged["number"].as_i64(),
+            merged["headRefOid"].as_str(),
+            merged["baseRefName"].as_str(),
+        ) {
+            (Some(pr), Some(head), Some(into)) => Some(Merged {
+                pr,
+                head: head.into(),
+                into: into.into(),
+            }),
+            _ => None,
+        },
+    }
+}
+
+/// Reads each PR of asked as GitHub has it now, as its review is about to start, with one small read
+/// of at most CHUNK PRs that gh gets LOOK_SECONDS for, and returns what it found of each PR GitHub
+/// answered for: its state and base (crate::base_change). A read that failed returns why, so the
+/// caller starts the reviews as before. Each merged or closed PR with a review in the lists is saved in
+/// last.json as check_one saves it, which marks its newest review skipped as a sync would, unless a
+/// sync holds the sync lock, since that sync saves it.
+pub fn look(
     state: &Path,
     settings: &SyncSettings,
-    prs: &[(String, i64)],
-) -> std::result::Result<Vec<Closed>, String> {
-    // Targets with no run, as head_query reads only their repo and number.
-    let asked: Vec<Target> = prs
+    asked: &[Asked],
+) -> std::result::Result<Vec<Look>, String> {
+    let asked: Vec<&Asked> = asked
         .iter()
-        .filter(|(repo, _)| VALID_REPO.is_match(repo))
-        .map(|(repo, pr)| Target {
-            repo: repo.clone(),
-            pr: *pr,
-            run: PathBuf::new(),
-            run_id: String::new(),
-            head: None,
-        })
+        .filter(|a| VALID_REPO.is_match(&a.repo))
         .collect();
-    let mut closed = vec![];
-    for chunk in asked.iter().collect::<Vec<_>>().chunks(CHUNK) {
-        let answer = match read(&head_query(chunk), LOOK_SECONDS).map_err(|e| e.message)? {
+    let (mut looks, mut closed) = (vec![], vec![]);
+    for chunk in asked.chunks(CHUNK) {
+        let answer = match read(&look_query(chunk), LOOK_SECONDS).map_err(|e| e.message)? {
             Read::Answer(answer) => answer,
             Read::Failed { why, .. } => return Err(why),
         };
-        for (i, target) in chunk.iter().enumerate() {
-            if let Ok(found) = pull_request(&answer, &format!("p{i}")).and_then(|pr| found(&pr))
-                && found.state != "open"
-            {
-                closed.push((target.repo.clone(), target.pr, found));
+        for (i, asked) in chunk.iter().enumerate() {
+            let alias = format!("p{i}");
+            let Ok(pr) = pull_request(&answer, &alias) else {
+                continue;
+            };
+            let Ok(found) = found(&pr) else {
+                continue;
+            };
+            looks.push(Look {
+                repo: asked.repo.clone(),
+                pr: asked.pr,
+                state: found.state.clone(),
+                base: base_now(&answer["data"][&alias], &pr, asked, &found),
+            });
+            if found.state != "open" {
+                closed.push((asked.repo.clone(), asked.pr, found));
             }
         }
     }
@@ -1129,17 +1199,10 @@ pub fn look_closed(
             e.message
         );
     }
-    Ok(closed
-        .into_iter()
-        .map(|(repo, pr, found)| Closed {
-            repo,
-            pr,
-            state: found.state,
-        })
-        .collect())
+    Ok(looks)
 }
 
-/// Saves each merged or closed PR of look_closed with a review in the lists in last.json, as check_one
+/// Saves each merged or closed PR of look with a review in the lists in last.json, as check_one
 /// does: apply marks the PR's newest review, and its entry and branches replace the PR's. It saves
 /// nothing while a sync or select holds the sync lock.
 fn save_closed(

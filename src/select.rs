@@ -101,7 +101,7 @@ pub fn select_work(
                 .iter()
                 .find(|r| key(r) == key(&item) && r.get("head_sha") == item.get("head_sha"))
             {
-                for field in ["stack", "base_sha", "force_full"] {
+                for field in ["stack", "base_sha", crate::base_change::FIELD, "force_full"] {
                     if let Some(value) = request.get(field).filter(|v| !v.is_null()) {
                         item.insert(field.into(), value.clone());
                     }
