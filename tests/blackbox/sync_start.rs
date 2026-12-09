@@ -181,8 +181,19 @@ fn a_pause_holds_the_reviews_a_sync_starts_until_resume() {
     );
     let resumed = Instant::now();
     w.ok(&["resume"]);
+    // whooper run starts the round at once; outside the hours nothing else would start it. The
+    // review's own startup, which a loaded Mac can stretch past seconds, is not timed.
+    wait_for("whooper run to start the reviews you queued", || {
+        fs::read_to_string(&log)
+            .unwrap()
+            .contains("starting the reviews you queued")
+    });
+    assert!(
+        resumed.elapsed() < Duration::from_secs(3),
+        "{:?}",
+        resumed.elapsed()
+    );
     wait_for("the re-review to start", || agents.join("order").exists());
-    assert!(resumed.elapsed() < Duration::from_secs(3));
     wait_for("the round to end", || !history(&w).is_empty());
 }
 
