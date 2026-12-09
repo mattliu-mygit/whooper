@@ -17,6 +17,9 @@ review_bots = [
   { login = "ci-review-bot", label = "the CI review bot" },
   { login = "assistant-bot", label = "the coding assistant" },
 ]
+# The agents' read-only GitHub token, a generic password in the login keychain; agents never get your
+# gh login. See README.md, GitHub access of agents.
+agent_token = "keychain:whooper-agent-github"
 
 [slack]
 workspace_url = "https://example.slack.com"

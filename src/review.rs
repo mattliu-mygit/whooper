@@ -13,8 +13,8 @@
 //! The diff between the two commits stays as diff.patch, a plain patch whatever the user's git config
 //! says. Then the repo's setup script, if the config names one, prepares anything else the run
 //! needs, the connections step starts beside the rest, and the test-gaps step saves test_gaps.json. The
-//! run's gh and git get no GitHub login (sealed), and its agent denies the Slack writes, so its
-//! ordinary commands post nothing, though a command that unsets GH_TOKEN can still post (sealed). Its
+//! setup and teardown scripts, the steps, and the run get only the agents' read-only GitHub token, or
+//! none, never the user's login (agent::github::seal), and the run's agent denies the Slack writes. Its
 //! findings.json must fit schemas/findings.json, but for its dropped list, whose candidates that don't
 //! fit are skipped one by one (submit::dropped_comments), and a run that passes [review] timeout_minutes is
 //! stopped. Once the run ends: its overview is checked (overview.json, or overview.invalid.json with
@@ -143,17 +143,9 @@ fn fetch_failure(printed: &str, base: &str) -> String {
     }
 }
 
-/// The environment every program a review runs gets: gh sends the token "disabled" and git's
-/// credential helper (gh) hands git the same, so a plain gh or git push fails, and temporary files go
-/// in the run directory. A program that unsets GH_TOKEN still reaches the user's gh login in the
-/// keychain, as ask-read's script does on purpose (agent::tools_path).
-fn sealed(run: &Path) -> Vec<(String, String)> {
-    vec![
-        ("GH_TOKEN".into(), "disabled".into()),
-        ("GIT_SSH_COMMAND".into(), "false".into()),
-        ("GIT_TERMINAL_PROMPT".into(), "0".into()),
-        ("TMPDIR".into(), run.join("tmp").display().to_string()),
-    ]
+/// The run's temporary folder, in the run directory, which the run and the steps get as TMPDIR.
+fn scratch(run: &Path) -> (String, String) {
+    ("TMPDIR".into(), run.join("tmp").display().to_string())
 }
 
 /// This process's error output, for a child's output.
@@ -716,10 +708,12 @@ impl Review {
         }
     }
 
-    /// Runs a program in a session of its own with the review's environment, and waits for it; a stop
-    /// stops it and the review.
+    /// Runs a program in a session of its own with the review's environment and only the agents'
+    /// GitHub access, since the setup script and the steps run the PR's code (agent::github::seal), and
+    /// waits for it; a stop stops it and the review.
     fn run_script(&self, mut command: Command) -> Result<i32> {
         command.envs(self.env.iter().map(|(k, v)| (k, v)));
+        agent::github::seal(&mut command, &self.whooper);
         command.stdin(Stdio::null());
         let mut child = proc::spawn(&mut command)?;
         if let Some(watch) = &self.watch {
@@ -738,7 +732,7 @@ impl Review {
         command
             .args(["step", name])
             .arg(&self.run)
-            .envs(sealed(&self.run))
+            .envs([scratch(&self.run)])
             .stdout(to_stderr());
         Ok(command)
     }
@@ -765,6 +759,7 @@ impl Review {
         command
             .envs(self.env.iter().map(|(k, v)| (k, v)))
             .stdin(Stdio::null());
+        agent::github::seal(&mut command, &self.whooper);
         let state = self.whooper.state.clone();
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stop = cancel.clone();
@@ -1215,7 +1210,9 @@ impl Review {
         fs::write(run.join("prompt.md"), text)?;
 
         let minutes = self.whooper.limits.review;
-        let env: Vec<(String, String)> = sealed(&run).into_iter().chain(self.env.clone()).collect();
+        let env: Vec<(String, String)> = std::iter::once(scratch(&run))
+            .chain(self.env.clone())
+            .collect();
         // The time limit holds for the agent's runs together: one the watchdog stopped as stalled
         // starts again, from its prompt, with the time left (src/watch.rs). A review's agent writes
         // findings.json and overview.json only at its end, so the files a cut run left go first.

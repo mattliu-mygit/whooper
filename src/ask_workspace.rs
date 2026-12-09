@@ -287,6 +287,8 @@ fn tear_down(whooper: &Whooper, folder: &Path) {
             .stdin(Stdio::null())
             .stdout(log)
             .stderr(err);
+        // With the GitHub access the setup script had, from the ask's agent (agent::github).
+        crate::agent::github::seal(&mut command, whooper);
         if let Ok(mut child) = proc::spawn(&mut command) {
             // A stop does not cut the teardown short: it removes what the setup script started.
             proc::wait_with(&mut child, Some(TEARDOWN_LIMIT), true);

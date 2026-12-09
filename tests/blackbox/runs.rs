@@ -60,7 +60,7 @@ fn a_review_keeps_its_diff_findings_and_connections_and_cleans_up() {
             "def total(cart):\n    return 2\n\n\ndef caller():\n    return total(None)\n",
         )],
     );
-    w.fake_claude("echo '# log' > \"$WHOOPER_RUN/log.md\"; [ \"$GH_TOKEN\" = disabled ] && pwd > \"$WHOOPER_RUN/cwd.txt\";");
+    w.fake_claude("echo '# log' > \"$WHOOPER_RUN/log.md\"; [ -z \"$GH_TOKEN\" ] && [ \"$GIT_SSH_COMMAND\" = false ] && pwd > \"$WHOOPER_RUN/cwd.txt\";");
     let (out, run) = review(&w, &item);
     assert!(out.status.success(), "{}", err(&out));
     assert!(

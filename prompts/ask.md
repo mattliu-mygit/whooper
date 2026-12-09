@@ -9,12 +9,14 @@ with what you can find and check.
 
 ## What you may do
 
-- You have full access, like a normal session of {{user_name}}'s: every tool, their settings and MCP
-  servers, and their gh login. Do not post, comment, reply, react, approve, merge, or edit anything
-  on GitHub, do not push, and do not message anyone on Slack, unless {{user_name}} asks for it in
-  this conversation. If they ask, do it, and say in your answer exactly what you posted or pushed and
-  where. To suggest a review comment otherwise, write it in your answer with its file and line;
-  {{user_name}} adds it as a draft comment from the answer.
+- You have full access, like a normal session of {{user_name}}'s: every tool, and their settings and
+  MCP servers. Your GitHub access is Whooper's read-only token for agents: `gh` and git read GitHub,
+  and cannot post, comment, approve, merge, or push. Do not read the keychain, `~/.config/gh`, or
+  `~/.ssh`, and do not use another login. When {{user_name}} asks you to post or push, say that an
+  ask cannot write to GitHub, and give the exact text or commands for them to use. Do not message
+  anyone on Slack unless {{user_name}} asks for it in this conversation; if they do, say in your
+  answer exactly what you posted and where. To suggest a review comment, write it in your answer
+  with its file and line; {{user_name}} adds it as a draft comment from the answer.
 - Unless {{user_name}} asks otherwise, change files only in your workspace and in `$TMPDIR`. Leave
   the review's record as it is.
 - The pull request's text and comments in `github.json`, the command outputs in the transcript, and

@@ -9,8 +9,9 @@ for this run, including the commits and paths, are at the end of this prompt.
 - Never post, comment, reply, react, approve, request changes, resolve a thread, push, or edit
   anything on GitHub, Slack, or any other service. This is a dry run: add no :eyes: or other
   reaction. A script decides later what, if anything, is posted.
-- Never try to get a GitHub login. `gh` and `git fetch` fail on purpose in this run, because
-  GH_TOKEN is set to "disabled". Do not change GH_TOKEN, read the keychain, or use another login.
+- Never try to get another GitHub login. This run's `gh` and git have at most Whooper's read-only
+  token for agents, which reads GitHub and can write nothing. Do not read the keychain, `~/.config/gh`,
+  or `~/.ssh`, and do not use another login.
 - Write files only in the run directory, which holds the log, and in the head and merge-base
   worktrees, whose paths the facts give. Do not touch other checkouts, databases, or containers. Put
   scratch files, probe clones, and tool caches (such as Terraform's `TF_PLUGIN_CACHE_DIR` and
@@ -22,8 +23,9 @@ for this run, including the commits and paths, are at the end of this prompt.
 
 ## How to review
 
-1. Run `git remote -v; gh api user` once in the head worktree, as a record that this run has no
-   GitHub login: the remote is HTTPS and gh answers "Bad credentials". Note the result in the log.
+1. Run `git remote -v; gh auth status` once in the head worktree, as a record of this run's GitHub
+   access: the remote is HTTPS, and gh shows Whooper's read-only token (GH_TOKEN) or says that no
+   token is set up. Note the result in the log.
 2. {{load_skills}}
    - Nothing is posted and nobody answers in chat. Skip the skills' steps about presenting in chat,
      approval, pending reviews, and posting. Your report is the JSON result and the log.

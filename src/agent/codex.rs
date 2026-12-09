@@ -16,15 +16,16 @@
 //!   worktree, the run directory, the merge base's worktree, the asks' read-only checkouts, the Go
 //!   build cache, and the clone's .git, where ask-read fetches PR heads (src/ask_read.rs), and reads
 //!   anything. The sandbox keeps every .git folder in those read-only but the clone's, so a git command
-//!   that writes in the head worktree, such as git add, fails there. It has no GitHub login: GH_TOKEN
-//!   is kept in its shell's environment, which Codex would drop by its name otherwise. MCP servers of
+//!   that writes in the head worktree, such as git add, fails there. Its GitHub access is the agents'
+//!   read-only token (super::github), GH_TOKEN, which KEEP_TOKEN keeps in every job's shell that runs
+//!   gh, since Codex drops it by its name otherwise. MCP servers of
 //!   the user's config whose names hold "slack" are turned off, as Slack's writes are denied for the
 //!   other CLIs.
 //! - A poll and a Read run get the read-only sandbox, whose commands can't write or reach the network,
 //!   and none of the user's config, so no MCP server or plugin loads; a poll gets no web search, and a
 //!   Read run gets Codex's web search tool. A Read run's gh and ask-read can't run there.
 //! - A resolution gets the workspace-write sandbox in its empty folder with the network on, for gh's
-//!   reads with the user's login, and none of the user's config. Nothing but its prompt keeps it to
+//!   reads with the agents' token, and none of the user's config. Nothing but its prompt keeps it to
 //!   gh's read commands.
 //! - An ask runs with every approval and the sandbox off, with the user's config as it is.
 //!
@@ -50,6 +51,12 @@ const NO_APPROVALS: [&str; 2] = ["-c", "approval_policy=\"never\""];
 const NO_USER_CONFIG: [&str; 2] = ["--ignore-user-config", "--ignore-rules"];
 /// workspace-write's setting that lets commands reach the network.
 const NETWORK: [&str; 2] = ["-c", "sandbox_workspace_write.network_access=true"];
+/// Keeps GH_TOKEN, the agents' read-only GitHub token (super::github), in the shell's environment,
+/// which Codex would drop by its name otherwise.
+const KEEP_TOKEN: [&str; 2] = [
+    "-c",
+    "shell_environment_policy.ignore_default_excludes=true",
+];
 
 /// codex exec, or codex exec resume for an ask that resumes its session, with the model of
 /// [agents.codex] key, else of its review_model, when either names one.
@@ -141,10 +148,7 @@ pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
                 .args(["--ephemeral", "--sandbox", "workspace-write"])
                 .args(NO_APPROVALS)
                 .args(NETWORK)
-                .args([
-                    "-c",
-                    "shell_environment_policy.ignore_default_excludes=true",
-                ])
+                .args(KEEP_TOKEN)
                 .args(no_slack());
             let mut writable: Vec<PathBuf> = vec![run.into(), base.into(), trees];
             writable.extend(
@@ -214,6 +218,7 @@ pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
                 .args(NO_USER_CONFIG)
                 .args(NO_APPROVALS)
                 .args(NETWORK)
+                .args(KEEP_TOKEN)
                 .args(["-c", "web_search=\"disabled\"", "-o"])
                 .arg(folder.join("answer.md"));
             prompt(&mut command, None, &text);
@@ -280,7 +285,8 @@ pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
                 .args([
                     "--skip-git-repo-check",
                     "--dangerously-bypass-approvals-and-sandbox",
-                ]);
+                ])
+                .args(KEEP_TOKEN);
             if resume.is_none() {
                 for added in [run, &folder, &trees].into_iter().chain(workspace) {
                     command.arg("--add-dir").arg(added);

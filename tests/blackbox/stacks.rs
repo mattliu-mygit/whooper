@@ -493,16 +493,6 @@ fn a_review_in_a_stack_reads_its_other_prs_with_ask_read_on_any_ai_and_its_promp
     );
     set_head(&w, 12, &head_12);
     set_head(&w, 13, &head_13);
-    // gh notes each call that gets the review's GH_TOKEN=disabled, which ask-read must not pass on.
-    let gh = fs::read_to_string(w.fakes.join("gh")).unwrap();
-    w.fake(
-        "gh",
-        &gh.replacen(
-            "#!/bin/bash --posix\n",
-            "if [ \"$GH_TOKEN\" = disabled ]; then echo \"$*\" >> \"${0%/*}/gh-disabled\"; fi\n",
-            1,
-        ),
-    );
     let whooper = fs::canonicalize(env!("CARGO_BIN_EXE_whooper")).unwrap();
     let trees = w.root().join("cache/whooper/ask-trees");
     let checked_out = |agent: &str| {
@@ -523,7 +513,6 @@ fn a_review_in_a_stack_reads_its_other_prs_with_ask_read_on_any_ai_and_its_promp
         let path = fs::read_to_string(w.fakes.join(format!("{agent}-path"))).unwrap();
         assert!(path.trim_end().ends_with("/bin/ask-read"), "{path}");
         assert!(!path.starts_with(w.fakes.to_str().unwrap()), "{path}");
-        assert!(!w.fakes.join("gh-disabled").exists());
     };
 
     // Claude: ask-read allowed by name, and the checkouts readable.
@@ -621,7 +610,7 @@ echo '{{"session_id": "s", "steps": []}}' > "$export""#,
 
     // Codex: the same script on its PATH, in the workspace-write sandbox with the network on, which
     // may write in the run directory, the merge base's worktree, the checkouts, the Go build cache, and
-    // the clone's .git, where ask-read fetches; GH_TOKEN stays in its shell's environment.
+    // the clone's .git, where ask-read fetches; GH_TOKEN, the agents' token, stays in its shell's environment.
     w.set_config("review = \"devin\"", "review = \"codex\"");
     w.fake(
         "codex",

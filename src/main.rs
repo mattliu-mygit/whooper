@@ -256,6 +256,13 @@ enum Command {
         #[arg(allow_hyphen_values = true, num_args = 0.., trailing_var_arg = true)]
         args: Vec<String>,
     },
+    /// Runs a command with only the GitHub access Whooper's agents get: the read-only agent token that
+    /// [github] agent_token names, or nothing. `whooper agent-env gh auth status` checks the token.
+    #[command(name = "agent-env")]
+    AgentEnv {
+        #[arg(allow_hyphen_values = true, num_args = 1.., trailing_var_arg = true, required = true)]
+        args: Vec<String>,
+    },
     /// Checks a review's overview.json, given it or its run directory, against the diff.patch beside
     /// it, as Whooper will once the review ends, and prints each part it would leave out or change;
     /// fails when it finds any. Reads only.
@@ -458,6 +465,7 @@ fn run(cli: Cli) -> Result<()> {
         Command::Ask { args } => return ask::ask(&args),
         Command::AskRead { args } => return ask_read::ask_read(&args),
         Command::AskSetup { args } => return ask_workspace::ask_setup(&args),
+        Command::AgentEnv { args } => return agent::github::agent_env(&args),
         Command::RewritePlaces { args } => return rewrite::rewrite_places(&args),
         Command::Explain { args } => return rewrite::explain(&args),
         Command::ExplainCode { args } => return code_explain::explain_code(&args),
