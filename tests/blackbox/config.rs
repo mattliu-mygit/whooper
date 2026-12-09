@@ -102,7 +102,7 @@ fn settings_get_fills_in_whoopers_defaults() {
                        "devin": {"review_model": "devin-review-model", "poll_model": "devin-poll-model"}},
             "review": {"timeout_minutes": 45, "parallel": 3, "stall_minutes": 10.0, "skills": ["review-skill", "language-skill"]},
             "ask": {"timeout_minutes": 30, "stall_minutes": 5.0},
-            "sync": {"interval_minutes": 15, "skip_closed": true},
+            "sync": {"interval_minutes": 15, "skip_closed": true, "settle_minutes": 5},
             "runs_on": {"review": "claude", "ask": "claude", "poll": "claude", "rewrite_places": "claude"},
         })
     );

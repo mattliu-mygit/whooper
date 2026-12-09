@@ -39,6 +39,9 @@ pub const BUSY_LOAD_PER_CPU: f64 = 1.5;
 /// How often whooper run syncs the reviews' PRs with GitHub when the config's [sync] leaves out
 /// interval_minutes.
 pub const SYNC_INTERVAL_MINUTES: i64 = 15;
+/// How long a PR stays quiet before a re-review or follow-up a sync queued for it starts, when the
+/// config's [sync] leaves out settle_minutes (src/settle.rs).
+pub const SETTLE_MINUTES: i64 = 5;
 /// The size in GB (1024^3 bytes) above which each round trims the reviews' Go build cache, when the
 /// config's [review] leaves out go_cache_gb (src/clean.rs).
 pub const GO_CACHE_GB: f64 = 20.0;
@@ -416,6 +419,9 @@ pub fn check(values: &Object) -> Result<Limits> {
 pub struct SyncSettings {
     pub interval_minutes: i64,
     pub skip_closed: bool,
+    /// How many minutes a PR stays quiet before a re-review or follow-up a sync queued starts; 0 starts
+    /// it at once (src/settle.rs).
+    pub settle_minutes: i64,
     /// The logins of [github] review_bots, whose replies to the user's review queue no follow-up.
     pub bots: Vec<String>,
     /// [user] github_login, the user, whose own comments in a PR's conversation queue no follow-up.
@@ -441,6 +447,16 @@ pub fn read_sync(values: &Object) -> Result<SyncSettings> {
             config_path().display()
         )
     };
+    let settle = match sync.get("settle_minutes") {
+        None => Some(SETTLE_MINUTES),
+        given => whole(given),
+    };
+    let Some(settle_minutes) = settle.filter(|&n| n >= 0) else {
+        fail!(
+            "whooper: [sync] settle_minutes takes a whole number of minutes, 0 or more; see {}",
+            config_path().display()
+        )
+    };
     let login = table(values, "user")
         .get("github_login")
         .and_then(Value::as_str)
@@ -449,6 +465,7 @@ pub fn read_sync(values: &Object) -> Result<SyncSettings> {
     Ok(SyncSettings {
         interval_minutes,
         skip_closed,
+        settle_minutes,
         bots: review_bots(values),
         login,
     })
@@ -739,7 +756,7 @@ pub fn read_settings(values: &Object) -> Result<Value> {
     );
     with(
         "sync",
-        json!({"interval_minutes": SYNC_INTERVAL_MINUTES, "skip_closed": true})
+        json!({"interval_minutes": SYNC_INTERVAL_MINUTES, "skip_closed": true, "settle_minutes": SETTLE_MINUTES})
             .as_object()
             .cloned()
             .unwrap(),

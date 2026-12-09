@@ -187,7 +187,7 @@ pub fn move_pr(
     }
     save(state, &prs)?;
     if let Some(item) = &pulled {
-        crate::work::ask_start(state, item)?;
+        crate::work::ask_start(state, item, true)?;
     }
     Ok(Moved { saved: prs, pulled })
 }

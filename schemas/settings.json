@@ -181,6 +181,12 @@
           "title": "Skip reviews of closed pull requests",
           "description": "A sync always skips the review of a merged pull request. With this on, it also skips the review of one closed without merging, and undoes that skip if the pull request reopens.",
           "type": "boolean"
+        },
+        "settle_minutes": {
+          "title": "Wait for a quiet pull request (minutes)",
+          "description": "A re-review or follow-up a sync queued starts only once its pull request has had no new commit, reply, conversation comment, or description edit from anyone but you and the review bots for this many minutes, so an author who pushes and then answers your comments gets one follow-up that sees both. Rerun and Start now start at once. 0 starts them without waiting.",
+          "type": "integer",
+          "minimum": 0
         }
       }
     }

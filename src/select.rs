@@ -428,11 +428,14 @@ pub fn start_waits(state: &Path, item: &Object) -> bool {
         || crate::work::start_asked(state, item)
 }
 
-/// The recheck list's items the user asked to start now (start_waits). A round started for the user
-/// (whooper round --user) reviews only these, and a round that runs adds them to its queue
-/// (crate::round). It needs no poll output.
+/// The recheck list's items the user asked to start now (start_waits), and those whose wait for their
+/// PR to settle came to its end (crate::settle::due). A round started for the user (whooper round
+/// --user) reviews only these, and a round that runs adds them to its queue (crate::round). It needs no
+/// poll output.
 pub fn select_user(state: &Path, repos: &Object) -> Result<Vec<Object>> {
-    Ok(select_from(state, &[], |item| start_waits(state, item), repos)?.work)
+    let now = jiff::Timestamp::now().as_second();
+    let keep = |item: &Object| start_waits(state, item) || crate::settle::due(item, now);
+    Ok(select_from(state, &[], keep, repos)?.work)
 }
 
 /// What a round would start now of the recheck list's items that keep, with no poll: its work, and

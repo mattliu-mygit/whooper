@@ -1109,7 +1109,9 @@ impl<'a> Reader<'a> {
             .and_then(|prs| prs.iter().position(|p| *p == name))
     }
 
-    /// How a review that waits to start, of work item item, starts: as user_start says once the user
+    /// How a review that waits to start, of work item item, starts: settles, until starts_at, while it
+    /// waits for its PR to settle (crate::settle::until), which Start now skips; as user_start says
+    /// once the user
     /// asked it to start now (crate::select::start_waits), the running round's queue holds it, or the
     /// running round has yet to select its work, which takes the recheck list's items; else held while
     /// the daily limit holds it (crate::select::daily_limit_reason), paused, stopped while whooper run
@@ -1124,6 +1126,13 @@ impl<'a> Reader<'a> {
         let asked = crate::select::start_waits(self.state, item);
         let round_takes =
             self.round_place(repo, pr).is_some() || matches!(self.round_work, Some(None));
+        // Start now starts it without waiting for its PR to settle.
+        if !held
+            && let Some(at) =
+                crate::settle::until(self.state, item, jiff::Timestamp::now().as_second())
+        {
+            return ("settles", 0, Some(at), true);
+        }
         let (start, ahead) = if asked || round_takes {
             self.user_start(repo, pr)
         } else if held {
@@ -2003,7 +2012,8 @@ pub fn start_words(word: &str, start: &str, ahead: usize) -> String {
 /// How a row words a review that waits to start, named word, from how it starts (Reader::starts):
 /// "re-review starting…" while it starts within moments; else word, with queued "re-review queued",
 /// then how it starts: "starts when a review finishes (2 ahead)", "Whooper is paused", "Whooper isn't
-/// running", "3 reviews of this PR today, so it starts tomorrow", or "starts at 10:00" for
+/// running", "3 reviews of this PR today, so it starts tomorrow", "waits for activity to settle · starts
+/// after 3:47 PM" while it waits for its PR to settle (src/settle.rs), or "starts at 10:00" for
 /// starts_at, or "starts next round" when that is unknown. A queued review's own row says "follow-up
 /// · starts at 10:00"; a review's row, for its PR's next review, "re-review queued · starts at 10:00".
 fn waiting_words(
@@ -2021,6 +2031,10 @@ fn waiting_words(
         "held" => format!(
             "{} reviews of this PR today, so it starts tomorrow",
             crate::select::MAX_RECHECKS_PER_DAY
+        ),
+        "settles" => format!(
+            "waits for activity to settle · starts after {}",
+            starts_at.map_or_else(String::new, |at| short_time(&local_time(at), &fsx::now()))
         ),
         "scheduled" => match starts_at {
             Some(at) => format!("starts at {}", short_time(&local_time(at), &fsx::now())),

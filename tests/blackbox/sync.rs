@@ -632,8 +632,10 @@ fn the_sync_settings_have_defaults_and_refuse_a_negative_interval() {
     let got: Value = serde_json::from_str(&w.ok(&["settings", "get"])).unwrap();
     assert_eq!(
         got["sync"],
-        json!({"interval_minutes": 15, "skip_closed": true})
+        json!({"interval_minutes": 15, "skip_closed": true, "settle_minutes": 5})
     );
+    let out = w.run(&["settings", "set", r#"{"sync": {"settle_minutes": -1}}"#]);
+    assert_eq!(out.status.code(), Some(1));
     w.ok(&[
         "settings",
         "set",
@@ -651,6 +653,14 @@ fn the_sync_settings_have_defaults_and_refuse_a_negative_interval() {
     assert!(
         String::from_utf8_lossy(&out.stderr)
             .contains("[sync] interval_minutes takes a whole number")
+    );
+    w.set_config(
+        "interval_minutes = 2.5",
+        "interval_minutes = 0\nsettle_minutes = 2.5",
+    );
+    let out = w.run(&["status"]);
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("[sync] settle_minutes takes a whole number")
     );
 }
 

@@ -721,6 +721,7 @@ fn queue_rereview(state: &Path, target: &Target, found: &Found) -> Result<bool> 
     item.insert("head_sha".into(), json!(found.head));
     item.insert("base_ref".into(), json!(found.base_ref));
     item.insert("reason".into(), json!(REREVIEW_REASON));
+    item.insert(crate::settle::QUEUED_BY.into(), json!(crate::settle::SYNC));
     // The parent's head a request reviewed against, and Review anyway's full review, hold only at
     // the head they were asked at.
     item.remove("base_sha");
@@ -1080,26 +1081,32 @@ pub fn check_one(state: &Path, settings: &SyncSettings, run_id: &str) -> Result<
 }
 
 /// What look found of a PR as its review is about to start: its repo, number, state (open, merged, or
-/// closed), and base.
+/// closed), head, and base, and, when asked, the Unix time of its newest activity
+/// (crate::settle::activity).
 #[derive(Clone)]
 pub struct Look {
     pub repo: String,
     pub pr: i64,
     pub state: String,
+    pub head: String,
     pub base: BaseNow,
+    pub activity: Option<i64>,
 }
 
 /// A PR look asks about: its repo, number, and the base branch its review was queued against, from
-/// which look also asks for the newest PR GitHub merged (crate::base_change::Merged).
+/// which look also asks for the newest PR GitHub merged (crate::base_change::Merged), and whether to
+/// read its activity too, for a review that waits for its PR to settle (src/settle.rs).
 pub struct Asked {
     pub repo: String,
     pub pr: i64,
     pub base_ref: String,
+    pub activity: bool,
 }
 
 /// The look of the PRs in chunk: each one's state, head, commits, and branches as head_query reads
 /// them, its base's commit and the open PR whose head branch the base is, the repo's trunk, and the
-/// newest PR merged from the branch its review was queued against.
+/// newest PR merged from the branch its review was queued against; and when asked, what
+/// crate::settle::ACTIVITY_FIELDS reads.
 fn look_query(chunk: &[&Asked]) -> String {
     let mut text = String::from("query {\n  rateLimit { limit remaining resetAt cost }\n");
     for (i, asked) in chunk.iter().enumerate() {
@@ -1112,8 +1119,13 @@ fn look_query(chunk: &[&Asked]) -> String {
                 json!(asked.base_ref)
             )
         };
+        let activity = if asked.activity {
+            format!(" {}", crate::settle::ACTIVITY_FIELDS)
+        } else {
+            String::new()
+        };
         text.push_str(&format!(
-            "  p{i}: repository(owner: {}, name: {}) {{ defaultBranchRef {{ name }} pullRequest(number: {}) {{ state headRefOid baseRefName headRefName isCrossRepository commits(last: {COMMITS}) {{ nodes {{ commit {{ oid }} }} }} baseRefOid baseRef {{ associatedPullRequests(states: OPEN, first: 2) {{ nodes {{ number }} }} }} }}{merged} }}\n",
+            "  p{i}: repository(owner: {}, name: {}) {{ defaultBranchRef {{ name }} pullRequest(number: {}) {{ state headRefOid baseRefName headRefName isCrossRepository commits(last: {COMMITS}) {{ nodes {{ commit {{ oid }} }} }} baseRefOid baseRef {{ associatedPullRequests(states: OPEN, first: 2) {{ nodes {{ number }} }} }}{activity} }}{merged} }}\n",
             json!(owner),
             json!(name),
             asked.pr,
@@ -1153,7 +1165,8 @@ fn base_now(repo: &Value, pr: &Value, asked: &Asked, found: &Found) -> BaseNow {
 
 /// Reads each PR of asked as GitHub has it now, as its review is about to start, with one small read
 /// of at most CHUNK PRs that gh gets LOOK_SECONDS for, and returns what it found of each PR GitHub
-/// answered for: its state and base (crate::base_change). A read that failed returns why, so the
+/// answered for: its state, head, and base (crate::base_change), and its activity where asked, without
+/// the user's and settings.bots' (crate::settle::activity). A read that failed returns why, so the
 /// caller starts the reviews as before. Each merged or closed PR with a review in the lists is saved in
 /// last.json as check_one saves it, which marks its newest review skipped as a sync would, unless a
 /// sync holds the sync lock, since that sync saves it.
@@ -1184,7 +1197,12 @@ pub fn look(
                 repo: asked.repo.clone(),
                 pr: asked.pr,
                 state: found.state.clone(),
+                head: found.head.clone(),
                 base: base_now(&answer["data"][&alias], &pr, asked, &found),
+                activity: asked
+                    .activity
+                    .then(|| crate::settle::activity(&pr, &settings.bots, &settings.login))
+                    .flatten(),
             });
             if found.state != "open" {
                 closed.push((asked.repo.clone(), asked.pr, found));
@@ -1436,14 +1454,17 @@ pub fn command(whooper: &crate::config::Whooper, run: Option<&str>, no_start: bo
 
 /// Starts the recheck list's items a round would start now (crate::round::start_listed), and says so as
 /// {reviews, words}: reviews, each started item's {repo, pr, kind, head_sha, start}, start one of
-/// started, waits, paused, stopped, or pending; words, what the page's Sync line adds, such as "started
-/// 2 re-reviews and 1 follow-up" or "3 re-reviews queued (Whooper is paused)", or null for none.
+/// started, waits, settles (it waits for its PR to settle, src/settle.rs), paused, stopped, or pending;
+/// words, what the page's Sync line adds, such as "started 2 re-reviews and 1 follow-up", "1 follow-up
+/// queued until activity on the PR settles", or "3 re-reviews queued (Whooper is paused)", or null for
+/// none.
 fn start_queued(whooper: &crate::config::Whooper) -> Result<Value> {
     use crate::round::Start;
-    let asked = crate::round::start_listed(whooper, |_| true)?;
+    let asked = crate::round::start_listed(whooper, |_| true, false)?;
     let word = |start: &Start| match start {
         Start::Started => "started",
         Start::Waits(_) => "waits",
+        Start::Settles(_) => "settles",
         Start::Paused => "paused",
         Start::NotRunning => "stopped",
         Start::Pending => "pending",
@@ -1477,6 +1498,7 @@ fn start_queued(whooper: &crate::config::Whooper) -> Result<Value> {
         ("started", "started {}"),
         ("waits", "{} wait for a free slot"),
         ("pending", "{} start soon"),
+        ("settles", "{} queued until activity on the PR settles"),
         ("paused", "{} queued (Whooper is paused)"),
         ("stopped", "{} queued (Whooper isn't running)"),
     ]

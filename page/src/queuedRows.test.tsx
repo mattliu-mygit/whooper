@@ -127,6 +127,27 @@ describe("queued reviews in Reviewing", () => {
     await waitFor(() => expect(row.querySelector(".w-row-detail")).toHaveTextContent("widgets#107 · @jordan · re-review starting…"));
   });
 
+  it("say when a follow-up a sync queued starts once its PR settles, and Start now starts it at once", async () => {
+    const settling = queued(152, {
+      kind: "follow-up",
+      title: "fix(api): retry the upload",
+      author: "alice",
+      run_id: "20310726T090000Z-152",
+      when: "next-round",
+      start: "settles",
+      starts_at: "2031-07-27T15:47:00-07:00",
+      words: "follow-up · waits for activity to settle · starts after 3:47 PM",
+      can_start: true,
+    });
+    const host = renderWithFakeHost({ openOnReady: "/", status: status([...QUEUE, settling]), userStart: { start: "started" } });
+    const reviewing = await screen.findByRole("list", { name: "Reviewing" });
+    const row = (await waitFor(() => reviewing.querySelector('[data-row="queued:example-org/widgets#152"]'))) as HTMLElement;
+    expect(row.querySelector(".w-row-detail")).toHaveTextContent("widgets#152 · @alice · follow-up · waits for activity to settle · starts after 3:47 PM");
+    click(within(row).getByRole("button", { name: /^Actions for / }));
+    click(await screen.findByRole("menuitem", { name: "Start now" }));
+    await waitFor(() => expect(host.calls("start-now")).toEqual([["20310726T090000Z-152"]]));
+  });
+
   it("become the review's running row once one starts", async () => {
     const host = renderWithFakeHost({ openOnReady: "/", status: status() });
     const reviewing = await screen.findByRole("list", { name: "Reviewing" });

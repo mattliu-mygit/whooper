@@ -37,6 +37,7 @@ mod rewrite;
 mod round;
 mod schema;
 mod select;
+mod settle;
 mod since;
 mod skill_source;
 mod skills;
