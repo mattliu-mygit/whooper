@@ -875,10 +875,9 @@ impl Review {
         let log = run.join("fetch.log");
         self.step_log = Some(log.clone());
         let printed = loop {
-            // The base is the base branch, or a commit: for a PR in a stack, its parent PR's head,
-            // which keeps the diff to the PR's own changes even after the parent branch moved on or
-            // GitHub deleted it, or the base branch's commit as the round's look found it
-            // (src/base_change.rs).
+            // The base is the base branch, or a commit: for a PR in a stack, its parent PR's head as
+            // the round's look found it, which keeps the diff to the PR's own changes even after GitHub
+            // deleted the parent branch, or the base branch's commit (src/base_change.rs).
             let base_source = str_of(&self.item, "base_sha")
                 .filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()))
                 .or(str_of(&self.item, "base_ref"))

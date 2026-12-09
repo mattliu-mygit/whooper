@@ -305,3 +305,137 @@ fn a_round_whose_look_fails_fetches_the_base_branch_as_before() {
     let failure = read_json(&runs[0].join("failure.json"));
     assert_eq!(failure["id"], json!("base_branch_gone"), "{text}");
 }
+
+/// Has the look say #12's parent, #11, has head now, beside what answer wrote.
+fn parent_head(w: &Whooper, head: &str) {
+    let path = w.fakes.join("look.json");
+    let mut look = read_json(&path);
+    look["data"]["p0"]["pullRequest"]["baseRef"]["associatedPullRequests"]["nodes"] =
+        json!([{"number": 11, "headRefOid": head}]);
+    fs::write(&path, look.to_string()).unwrap();
+}
+
+/// Puts #12's review at head on the recheck list against parent, with base_sha, the parent's head
+/// when whooper request queued it.
+fn queue_pinned(w: &Whooper, head: &str, base_sha: &str) {
+    let mut item = queue(w, head, "parent");
+    item["base_sha"] = json!(base_sha);
+    fs::write(
+        w.state.join("rechecks/sample-org-plain-repo-12.json"),
+        item.to_string(),
+    )
+    .unwrap();
+}
+
+/// After stack: #11 gets a commit with p2.txt, and #12 is rebased onto it. Returns the two new heads.
+fn parent_moves(w: &Whooper) -> Stack {
+    let origin = w.root().join("origin");
+    w.git(&origin, &["checkout", "--quiet", "parent"]);
+    fs::write(origin.join("p2.txt"), "parent again\n").unwrap();
+    w.git(&origin, &["add", "."]);
+    w.git(&origin, &["commit", "--quiet", "-m", "parent again"]);
+    let parent = w.git(&origin, &["rev-parse", "HEAD"]);
+    w.git(&origin, &["checkout", "--quiet", "child"]);
+    w.git(&origin, &["rebase", "--quiet", "parent"]);
+    let child = w.git(&origin, &["rev-parse", "HEAD"]);
+    w.git(&origin, &["checkout", "--quiet", "main"]);
+    fs::write(w.fakes.join("head"), format!("{child}\n")).unwrap();
+    Stack { parent, child }
+}
+
+#[test]
+fn a_review_whose_parent_got_commits_since_queued_diffs_from_the_parents_head_now() {
+    let w = Whooper::new();
+    let s = stack(&w);
+    fake_look(&w);
+    let moved = parent_moves(&w);
+    queue_pinned(&w, &moved.child, &s.parent);
+    // GitHub's baseRefOid can lag the base branch; the parent PR's own head is current.
+    answer(&w, &moved.child, "parent", &s.parent, Some(11), None);
+    parent_head(&w, &moved.parent);
+    let (text, run) = round(&w);
+    let note = format!(
+        "Parent #11 moved since queued: now at {}",
+        &moved.parent[..7]
+    );
+    assert!(
+        text.contains(&format!("--- sample-org/plain-repo#12 {note}")),
+        "{text}"
+    );
+    // Only the child's own file, not the parent's new p2.txt.
+    assert_eq!(changed(&run), ["c.txt"]);
+    let ran = read_json(&run.join("run.json"));
+    assert_eq!(
+        (&ran["base_ref"], &ran["base_sha"], &ran["merge_base"]),
+        (&json!("parent"), &json!(moved.parent), &json!(moved.parent))
+    );
+    assert_eq!(ran["base_change"]["note"], json!(note));
+    let prompt = fs::read_to_string(run.join("prompt.md")).unwrap();
+    assert!(
+        prompt.contains(
+            "Its parent sample-org/plain-repo#11 got new commits after Whooper queued it"
+        ),
+        "{prompt}"
+    );
+}
+
+#[test]
+fn a_review_without_a_pinned_parent_head_diffs_from_the_parents_head_over_githubs_stale_base_commit()
+ {
+    let w = Whooper::new();
+    let s = stack(&w);
+    fake_look(&w);
+    let moved = parent_moves(&w);
+    queue(&w, &moved.child, "parent");
+    answer(&w, &moved.child, "parent", &s.parent, Some(11), None);
+    parent_head(&w, &moved.parent);
+    let (text, run) = round(&w);
+    assert!(!text.contains("moved since queued"), "{text}");
+    assert_eq!(changed(&run), ["c.txt"]);
+    let ran = read_json(&run.join("run.json"));
+    assert_eq!(
+        (&ran["base_sha"], &ran["base_change"]),
+        (&json!(moved.parent), &Value::Null)
+    );
+}
+
+#[test]
+fn a_review_whose_parent_did_not_move_keeps_its_pinned_parent_head() {
+    let w = Whooper::new();
+    let s = stack(&w);
+    fake_look(&w);
+    queue_pinned(&w, &s.child, &s.parent);
+    answer(&w, &s.child, "parent", &s.parent, Some(11), None);
+    parent_head(&w, &s.parent);
+    let (text, run) = round(&w);
+    assert!(!text.contains("moved since queued"), "{text}");
+    assert_eq!(changed(&run), ["c.txt"]);
+    let ran = read_json(&run.join("run.json"));
+    assert_eq!(
+        (&ran["base_sha"], &ran["base_change"]),
+        (&json!(s.parent), &Value::Null)
+    );
+}
+
+#[test]
+fn a_round_whose_look_fails_keeps_the_pinned_parent_head_as_before() {
+    let w = Whooper::new();
+    let s = stack(&w);
+    let looks = fake_look(&w);
+    let moved = parent_moves(&w);
+    fs::write(w.fakes.join("look-fails"), "").unwrap();
+    queue_pinned(&w, &moved.child, &s.parent);
+    let (text, run) = round(&w);
+    assert!(
+        text.contains("could not check on GitHub that sample-org/plain-repo#12 is still open"),
+        "{text}"
+    );
+    assert_eq!(lines(&looks), ["look"], "{text}");
+    // As before the parent's head was read again: the diff from the queued parent head holds p2.txt.
+    assert_eq!(changed(&run), ["c.txt", "p2.txt"]);
+    let ran = read_json(&run.join("run.json"));
+    assert_eq!(
+        (&ran["base_sha"], &ran["base_change"]),
+        (&json!(s.parent), &Value::Null)
+    );
+}

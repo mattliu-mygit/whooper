@@ -1218,10 +1218,16 @@ review page shows that line, and the prompt says what changed. The review then f
 merged parent's last head, which keeps the diff to the PR's own changes even when GitHub squash-merged
 the parent into master under another commit; without a merged parent it fetches the new base's commit.
 A review fetches any base other than the trunk by commit, the parent's head or the base branch's commit
-as the read found it, so a branch deleted between the read and the fetch does not break it. A fetch
+as the read found it, so a branch deleted between the read and the fetch does not break it. The read
+takes the parent PR's head as GitHub has it now, not the base commit GitHub records on the PR, which
+GitHub refreshes only when the PR's own head moves. A PR in a stack that whooper request queued keeps
+its parent's head from then; when the parent got commits since, as after a restack, the review takes the
+parent's head now, so the diff still holds only the PR's own changes, and the log and the review page
+say, for example, `Parent #4510 moved since queued: now at 1a2b3c4`. A fetch
 that fails anyway looks at the PR once more and, when that changes the base, fetches again before it
 fails as `base_branch_gone`. The work item keeps what changed as `base_change` ({`from`, `to`, `parent`,
-`merged`, `base_sha`, `note`}) at that head, as it keeps `base_sha`.
+`merged`, `base_sha`, `note`, and `parent_moved` when only the parent's head moved}) at that head, as it
+keeps `base_sha`.
 
 A review that fails at a cause that stops
 every review leaves the round's other reviews waiting for the next round, as before. whooper-status
