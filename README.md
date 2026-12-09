@@ -4,7 +4,7 @@ Whooper finds the pull requests one GitHub user is expected to review or re-chec
 them with coding-agent runs; one setting picks the AI, Claude Code, Devin, or Codex CLI. It reads the user's review requests on GitHub and review asks in one
 Slack channel, reviews each PR in a run of its own, and keeps the findings and a draft review for the user. It posts nothing to
 GitHub on its own: `bin/whooper submit` posts one review built from the findings the user picked. Its
-agents read GitHub with a read-only token of their own, never the user's login
+agents hold no GitHub login: Whooper reads GitHub for them, read-only
 ([GitHub access of agents](#github-access-of-agents)).
 `bin/whooper run` repeats all of this on the schedule the config sets.
 
@@ -43,9 +43,9 @@ name search. A package's TypeScript 7, which has no JavaScript API, gets name se
    git clone --filter=blob:none --no-checkout https://github.com/<owner>/<repo>.git ~/.cache/whooper/repos/<owner>-<repo>
    ```
 
-4. Give the agents a read-only GitHub token ([GitHub access of agents](#github-access-of-agents)).
-   Without one, reviews still work from what Whooper reads for them, but the agents can't read
-   GitHub themselves.
+4. Sign gh in to GitHub (`gh auth login`). Whooper reads and posts with that login, and reads
+   GitHub for its agents with it, which hold no login of their own
+   ([GitHub access of agents](#github-access-of-agents)).
 
 Whooper follows the XDG Base Directory spec: the config is under `$XDG_CONFIG_HOME/whooper`
 (default `~/.config/whooper`, or set `WHOOPER_CONFIG` to the file), runs and records under
@@ -116,7 +116,7 @@ What differs between them:
   Codex message by message.
 - Codex has no rules that allow or block one command by name, so its sandbox limits each job
   instead. A review may write in its checkouts, the run folder, and Whooper's clone, and use the
-  network, with only the agents' read-only GitHub token; git commands that write in the PR's checkout, such as `git add`,
+  network, with no GitHub login, reading GitHub through Whooper; git commands that write in the PR's checkout, such as `git add`,
   fail there. Polls and rewriting places can only read files: rewriting places can't run `gh` or
   `whooper ask-read`, only read the review's record and search the web. Asks have full access, as on
   the other AIs, but for GitHub, which they only read.
@@ -852,7 +852,7 @@ also names the review agent's `stderr.log` and `stdout.log`, which may say why, 
 `findings.invalid.json`, the findings that did not fit the schema.
 
 The run works as in a normal Claude Code, Devin, or Codex session at the PR's head, with full access
-but for GitHub, which it reads with the agents' read-only token ([Approvals](#approvals)): it may build, run the tests, write a test, break a line to see whether a
+but for GitHub, which Whooper reads for it, read-only ([Approvals](#approvals)): it may build, run the tests, write a test, break a line to see whether a
 test fails, and run scripts, and its answer says each command it ran and the result. Before it starts, whooper ask gives the conversation a workspace:
 the PR's head and merge base as git worktrees of the repo's clone in
 `~/.cache/whooper/checkouts/<owner>-<repo>/ask-<n>/head` and `base`, beside the reviews' checkout
@@ -874,8 +874,10 @@ build Go in the reviews' Go build cache. When run.json names no head or merge ba
 check them out, the prompt says why and the run reads code with `whooper ask-read pr`.
 
 When the record does not settle a question, the run reads further: any PR, in the stack or not,
-reviewed or not, with `gh pr view`, `gh pr diff`, `gh pr list`, and `gh pr checks`; any GitHub REST
-endpoint with `whooper ask-read github <endpoint>`, which always sends a GET; the code at any PR's
+reviewed or not, with `gh pr view`, `gh pr diff`, `gh pr list`, `gh pr checks`, `gh issue view`, and
+`gh search prs`, which Whooper runs for it ([GitHub access of agents](#github-access-of-agents)); a
+REST endpoint of a repo Whooper reviews with `whooper ask-read github <endpoint>`, which always sends
+a GET; the code at any PR's
 head with `whooper ask-read pr <owner/repo> <n>`, which fetches the head into Whooper's clone of a
 repo it reviews, under the clone's lock, as `refs/whooper/ask/pr-<n>`, checks it out read-only in
 `ask-trees` as above, and prints its commit and that folder, and
@@ -1238,8 +1240,8 @@ and prints them as JSON. It reads GitHub with your gh login and posts nothing. T
 such as `https://github.com/example-org/widgets/pull/123`, `owner/repo#123`, and `#123`, which means the PR of
 the first repo the config's `[repos]` names. Text with none of those, such as `the ledger rows stack by
 jamie`, goes to the reviews' AI (with its `review_model`), in a run
-that may use only `gh pr list`, `gh pr view`, and `gh search prs`, which read GitHub with the agents'
-read-only token ([GitHub access of agents](#github-access-of-agents)), so it fails without one,
+that may use only `gh pr list`, `gh pr view`, and `gh search prs`, which Whooper runs for it with
+your gh login, in the repos it reviews ([GitHub access of agents](#github-access-of-agents)),
 and that answers with `owner/repo#number` lines, or `none:` and why, which fails the command with
 those words. That run's prompt, answer, and transcript stay in `<state>/requests/<time>/`, and it
 stops at `[ask] timeout_minutes`.
@@ -2387,10 +2389,11 @@ run writes `findings.json` and `overview.json` itself; `transcript.jsonl` holds 
 the cost line counts tokens. MCP servers of `~/.codex/config.toml` whose names hold "slack" are
 turned off for the run, and the run is not saved as a Codex session (`--ephemeral`).
 
-The run, the repo's setup and teardown scripts, and the steps get only the agents' GitHub access
-([GitHub access of agents](#github-access-of-agents)): the read-only token, or nothing. `ask-read`,
-a script first on the run's PATH that runs `whooper ask-read`, reads the other PRs of its stack with
-that token ([A review's stack](#a-reviews-stack)). Claude's run allows `Bash(ask-read *)` by name and reads
+The run holds no GitHub login and reads GitHub through Whooper, and the repo's setup and teardown
+scripts and the steps, which run the PR's code, get no GitHub access at all
+([GitHub access of agents](#github-access-of-agents)). `ask-read`, a script first on the run's PATH
+that runs `whooper ask-read`, reads the other PRs of its stack that way
+([A review's stack](#a-reviews-stack)). Claude's run allows `Bash(ask-read *)` by name and reads
 `~/.cache/whooper/ask-trees` through `--add-dir`; Devin's config adds `Exec(ask-read)`. Otherwise it loads
 what a normal session in the head worktree loads: user settings, and the PR's own settings, hooks,
 rules, skills, and MCP servers, so a PR's hook runs on this machine as you. Each launcher
@@ -2420,16 +2423,16 @@ Devin starts in an empty directory in accept-edits mode, where anything but writ
 needs an approval nobody gives. A poll run that passes `[poll] timeout_minutes` (10 by default) is
 stopped with everything it started, or kept from starting when the limit passes before it starts,
 and the cursor stays put, so the next poll reads the same posts.
-slackdump only reads. Review runs have only the agents' read-only GitHub token and every Slack write
-denied.
+slackdump only reads. Review runs hold no GitHub login, read GitHub only through Whooper, and have
+every Slack write denied.
 An ask run has full access, like your own Claude Code or Devin session
 ([Ask about a review](#ask-about-a-review)). Claude runs with `--permission-mode bypassPermissions`,
 which approves every call, and loads your settings, hooks, skills, and MCP servers as your own
 session does; it starts in the workspace's `head`, with the run directory, its tools folder,
 `~/.cache/whooper/ask-trees`, and the workspace added. Devin runs in Bypass Permissions mode on its
 ACP server, or dangerous mode with `devin -p`, either of which approves every call, with your Devin
-config as it is. Both read GitHub with the agents' read-only token, never your gh login or git
-credentials, so neither can post to GitHub or push
+config as it is. Both hold no GitHub login and read GitHub through Whooper, never with your gh login
+or git credentials themselves, so neither can post to GitHub or push
 ([GitHub access of agents](#github-access-of-agents)), and both shells have `ask-read` and
 `ask-setup` first on their PATH. An ask's agent can write to Slack: nothing but its prompt stops it,
 which tells it not to unless you ask for it in the conversation, and to say exactly what it posted
@@ -2453,76 +2456,75 @@ or withdraws that approval, each after Prompting Time's confirmation.
 
 Whooper's own commands use your gh login: sync, the fetches and clones, PR details, the conversation a
 review reads (`github.json`), submit, editing the posted message, and changing its decision. No
-agent gets it. Every program an agent job runs, and everything that program starts, gets the agents'
-read-only GitHub token or nothing: reviews, asks, explain, explain code, rewrite places, request lookups, and the poll, with
-`ask-read` and `ask-setup`, and also a review's setup and teardown scripts and its steps, since those
-run the PR's code. Whooper sets this up for each of them (`src/agent/github.rs`):
+agent gets it, or any other GitHub login. Every program an agent job runs, and everything that
+program starts, holds no GitHub credential: reviews, asks, explain, explain code, rewrite places,
+request lookups, and the poll, with `ask-read` and `ask-setup`, and also a review's setup and
+teardown scripts and its steps, since those run the PR's code. Whooper sets this up for each of them
+(`src/agent/github.rs`):
 
-- `GH_TOKEN` and `GITHUB_TOKEN` hold the agents' token, or are unset when there is none. Any of those
-  or `GH_ENTERPRISE_TOKEN` from Whooper's own environment is removed.
+- `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, and `GITHUB_ENTERPRISE_TOKEN` are removed.
 - `GH_CONFIG_DIR` is an empty folder gh can't write in, `~/.local/state/whooper/agent-github/gh`, so
   gh finds no account and so not your keychain login.
 - git reads Whooper's own config, `~/.local/state/whooper/agent-github/gitconfig`
   (`GIT_CONFIG_GLOBAL`), and not the system's (`GIT_CONFIG_NOSYSTEM=1`). It holds your git name and
-  email, for a commit an ask makes in its checkout, and a credential helper that hands git the agents'
-  token over HTTPS, so none of your credential helpers runs, such as `gh auth git-credential` or
-  `osxkeychain`. Whooper's clones fetch over HTTPS.
+  email, for a commit an ask makes in its checkout, and a credential helper that gives git no login
+  and says to read with `ask-read pr` and `ask-read git` instead, so none of your credential helpers
+  runs, such as `gh auth git-credential` or `osxkeychain`. Whooper's clones fetch over HTTPS.
 - `SSH_AUTH_SOCK` is unset and `GIT_SSH_COMMAND=false`, so git over ssh fails, and
   `GIT_TERMINAL_PROMPT=0`.
+- `gh` is Whooper's own, `~/.local/state/whooper/agent-github/bin/gh`, first on `PATH`, which runs
+  `whooper ask-read github` with gh's arguments.
 
 So a `gh pr comment`, `gh pr review --approve`, or `git push` that an agent runs, because it chose to,
 because a PR's text told it to, or because the PR's tests do, fails. The agents' own logins, such as
 Claude Code's and Devin's, stay as they are.
 
-### Make the agents' token
+### How agents read GitHub
 
-1. On GitHub, open Settings, then Developer settings, Personal access tokens, Fine-grained tokens, and
-   Generate new token (https://github.com/settings/personal-access-tokens/new).
-2. Name it, such as `whooper-agents`, and pick an expiration, such as 90 days; an organization can cap
-   it.
-3. Resource owner: the organization whose repos Whooper reviews, such as `wandb`. A token reads one
-   owner's repos, and Whooper takes one token.
-4. Repository access: Only select repositories, and pick each repo in the config's `[repos]`, such as
-   `example-org/widgets` and `example-org/other-repo`, and any other repo whose PRs you ask about.
-5. Repository permissions: Contents, Pull requests, and Metadata, each Read-only (GitHub adds
-   Metadata itself). Commit statuses and Actions, Read-only, are optional. GitHub gives these tokens no
-   Checks permission, so an agent's `gh pr checks` may fail; the PR details Whooper reads with your
-   login still show the checks.
-6. Generate the token and copy it. An organization that approves tokens, as wandb may, shows it as
-   pending until an owner approves it; until then it reads none of the organization's private repos.
-7. Store it in your login keychain. `security` asks for the token, so it stays out of your shell's
-   history:
+Whooper reads GitHub for its agents, with your gh login, and only reads (`src/agent/broker.rs`). Each
+agent job but the poll, whose prompt holds Slack posts, gets a reader of its own: the job's whooper
+process, which runs with your environment, listens on a Unix socket in `whooper-readers` in your
+temporary folder (`getconf DARWIN_USER_TEMP_DIR`), a folder only you may open, while the agent runs, and stops, with every read it runs, when the agent
+ends. The agent's programs get the socket and a random pass in `WHOOPER_GITHUB_READER`, and the reader
+answers only requests that carry that job's pass. `ask-read`, and so the agents' `gh`, sends its
+arguments there; the reader runs `whooper ask-read` with them, outside the agent's environment, and
+sends back what it prints and its exit code as it runs. A read that runs over 10 minutes, prints over
+64 MB, or whose caller is gone is stopped. Each read goes on a line of the job's audit log, with its
+arguments, its result (`ok`, `failed`, `refused`, `timed out`, `too large`, `caller gone`, or
+`stopped`), its exit code, and the bytes it printed: `github-reads.jsonl` in a review's run
+directory, `asks/<n>.github-reads.jsonl` for an ask, and `<prefix>.github-reads.jsonl` beside the
+other files of a request lookup, explain, explain code, or rewrite places run.
 
-   ```sh
-   security add-generic-password -a "$USER" -s whooper-agent-github -w
-   ```
+`whooper ask-read` reads only the repos the config has a `[repos]` table for, and only these, each
+option passed to gh as one `--name=value` argument and every other word after `--`, never through a
+shell (`src/gh_reads.rs`):
 
-8. Name it in the config, under `[github]`:
+- `gh pr view <n>` (`--json`, `--jq`, `--comments`), `gh pr diff <n>` (`--name-only`, `--patch`),
+  `gh pr checks <n>`, `gh pr list` (`--author`, `--state`, `--search`, `--limit`, and the like), and
+  `gh issue view <n>`, of one repo: `-R <owner/repo>`, the repo of a PR's URL, the repo the agent's
+  checkout fetches from, or the config's only repo.
+- `gh search prs <words>`, in the repos `--repo` names, or in every repo of the config. Its words, and
+  `gh pr list --search`, may not name a repo, org, or user (`repo:`, `org:`, `user:`), or use `OR`,
+  `AND`, `NOT`, or parentheses, any of which could widen the search past those repos.
+- `gh repo view <owner/repo>`.
+- `gh api <endpoint>`, or `ask-read github <endpoint>`, with GET, for a REST path under
+  `repos/<owner>/<repo>/`, such as `repos/example-org/widgets/pulls/12/files` or
+  `repos/example-org/widgets/contents/<path>?ref=<commit>`, with `--jq`, `--paginate`, `--slurp`, `--include`,
+  and `-f <key>=<value>` for query parameters. A path with `.`, `..`, a `%` escape, or a `{owner}`
+  placeholder is refused, and so are `-X`, `-H`, `--input`, `-F`, and every other option.
+- `ask-read pr <owner/repo> <n>`, which fetches PR n's head into Whooper's clone with your login, and
+  `ask-read git <owner/repo> <command>`, whose reads of old files fetch them the same way.
 
-   ```toml
-   agent_token = "keychain:whooper-agent-github"
-   ```
+Everything else is refused with exit code 2 and a message that lists these reads: every gh command
+that writes, such as `gh pr comment` or `gh pr merge`, `gh auth`, other repos, GraphQL (a query can
+name any repo, and gh sends it as a POST, which could hold a mutation), and a `--jq` expression that
+reads the environment, as gh's jq can with `$ENV` and `env`. A review's setup and teardown scripts and
+its steps get no reader, so their `gh` and `ask-read` say that they get no GitHub reads.
 
-9. Check it: `bin/whooper agent-env gh auth status` runs gh as an agent's program would, and should
-   say `Logged in to github.com account <you> (GH_TOKEN)`; `bin/whooper agent-env gh pr view <n> -R
-   example-org/widgets` should print the PR.
-
-Whooper reads the keychain each time it starts an agent's program, so a new token works at once, with
-no restart. To replace it, run the command of step 7 with `-U` added.
-
-### Without the token
-
-Until the token is set up, agents get no GitHub credential. gh and git's credential helper then say
-that the token is not set up and link here, and the agent passes that on. Reviews keep working from
-what Whooper reads for them first: `github.json`, the PR details, the diff, the checkouts, and the
-heads of the other PRs of a stack, which `ask-read git` reads in the clone. What fails:
-
-- a review's `ask-read pr` for a PR head the clone doesn't have yet, and `ask-read github`;
-- an ask's, explain's, explain code's, and rewrite places's `gh pr view`, `gh pr diff`, and
-  `gh pr checks`, and their `ask-read github` and `ask-read pr` reads of a PR the clone lacks; they
-  still read the review's record, the checkouts, the clone with `ask-read git`, and the web;
-- a request whose text names no PR, such as `the ledger rows stack by jamie`, since its lookup run reads
-  GitHub with gh. A PR URL, `owner/repo#123`, or `#123` still works: Whooper reads those itself.
+To check it, `bin/whooper agent-env <command>` runs a command as an agent's program would, with a
+reader of its own, whose log is `~/.local/state/whooper/agent-github/agent-env.github-reads.jsonl`:
+`bin/whooper agent-env gh pr view <n> -R example-org/widgets` prints the PR, and
+`bin/whooper agent-env gh api user` is refused.
 
 ### What this does not stop
 
@@ -2532,10 +2534,12 @@ still can, as checked on 2026-12-08:
 - `env -u GH_CONFIG_DIR /opt/homebrew/bin/gh ...` runs gh with its own config folder, which finds
   your keychain login.
 - `security find-generic-password -s gh:github.com -w` prints gh's token with no prompt, since gh
-  stores it through `security`, which the keychain item then trusts. The agents' token, and git's
-  `osxkeychain` entry (`git credential-osxkeychain get`), read the same way.
+  stores it through `security`, which the keychain item then trusts. git's `osxkeychain` entry
+  (`git credential-osxkeychain get`) reads the same way.
 - ssh reads key files without a passphrase in `~/.ssh` directly: with `GIT_SSH_COMMAND` unset, git over
   ssh uses your GitHub key.
+- The reader's pass keeps out other programs that don't know it, not one that reads it from an
+  agent's environment (`ps -E`), which then reads what that job's agent may read, while the job runs.
 
 What it stops is every ordinary use of gh and git: an agent that decides to post or push, an
 instruction in a PR's text to do so, and a PR's tests that call gh or git. An OS sandbox that denies the
@@ -2747,7 +2751,8 @@ the recheck list while the commands above write to it.
 
 - `agent-github/`: what agents' programs get in place of your GitHub login
   ([GitHub access of agents](#github-access-of-agents)): `gh/`, gh's empty config folder; `gitconfig`,
-  their git config; and, while no agent token is set up, `bin/gh`, which says how to set it up.
+  their git config; `bin/gh`, their gh, which runs `whooper ask-read github`; and
+  `agent-env.github-reads.jsonl`, the reads of `whooper agent-env`'s programs.
 - `poll/github.json`: whooper-fetch's latest output, one entry per PR as `queries/pr.graphql`
   returns it. whooper-fetch and whooper-poll look PRs up 25 to a gh call, so a fetch of the 20 PRs
   on a recheck list starts gh twice: once for the search and once for the lookups. GitHub can fail

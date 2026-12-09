@@ -610,7 +610,7 @@ echo '{{"session_id": "s", "steps": []}}' > "$export""#,
 
     // Codex: the same script on its PATH, in the workspace-write sandbox with the network on, which
     // may write in the run directory, the merge base's worktree, the checkouts, the Go build cache, and
-    // the clone's .git, where ask-read fetches; GH_TOKEN, the agents' token, stays in its shell's environment.
+    // the clone's .git.
     w.set_config("review = \"devin\"", "review = \"codex\"");
     w.fake(
         "codex",
@@ -663,8 +663,6 @@ echo '{{"type":"turn.completed","usage":{{"input_tokens":10,"output_tokens":2}}}
         "approval_policy=\"never\"",
         "-c",
         "sandbox_workspace_write.network_access=true",
-        "-c",
-        "shell_environment_policy.ignore_default_excludes=true",
     ]
     .iter()
     .enumerate()

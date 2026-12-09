@@ -1,6 +1,7 @@
-//! Black-box tests of whooper ask-read, the reads an ask's agent may make beyond the review's record:
-//! GitHub's REST API with GET only, a PR's head fetched into the cache's clone and checked out
-//! read-only, and git's read commands there. gh is a fake that records its arguments.
+//! Black-box tests of whooper ask-read as it runs in Whooper's own process, outside any agent: gh's
+//! allowlisted reads of the config's repos, a PR's head fetched into the cache's clone and checked out
+//! read-only, and git's read commands there. gh is a fake that records its arguments. An agent's
+//! ask-read, which goes through its job's broker, is in agent_github.rs.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -16,13 +17,13 @@ fn refused(w: &Whooper, args: &[&str], why: &str) {
     all.extend(args);
     let out = w.run(&all);
     let err = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(1), "{args:?}: {err}");
+    assert_eq!(out.status.code(), Some(2), "{args:?}: {err}");
     assert!(err.contains(why), "{args:?}: {err}");
     assert!(out.stdout.is_empty(), "{args:?}");
 }
 
 #[test]
-fn github_reads_any_rest_endpoint_with_get_and_refuses_anything_that_could_write() {
+fn github_runs_ghs_reads_of_the_configs_repos_and_refuses_anything_that_could_write() {
     let w = Whooper::new();
     w.fake(
         "gh",
@@ -31,7 +32,7 @@ fn github_reads_any_rest_endpoint_with_get_and_refuses_anything_that_could_write
     let out = w.ok(&[
         "ask-read",
         "github",
-        "repos/o/r/pulls/12",
+        "repos/sample-org/plain-repo/pulls/12",
         "--jq",
         ".title",
         "-f",
@@ -43,22 +44,34 @@ fn github_reads_any_rest_endpoint_with_get_and_refuses_anything_that_could_write
     let log = || fs::read_to_string(w.fakes.join("gh.log")).unwrap_or_default();
     assert_eq!(
         log(),
-        "api\n--method\nGET\nrepos/o/r/pulls/12\n--jq\n.title\n-f\nper_page=5\n--paginate\n--include\n"
+        "api\n--method=GET\n--jq=.title\n--raw-field=per_page=5\n--paginate\n--include\n--\nrepos/sample-org/plain-repo/pulls/12\n"
+    );
+    fs::remove_file(w.fakes.join("gh.log")).unwrap();
+    w.ok(&[
+        "ask-read", "github", "pr", "view", "12", "-R", REPO, "--json", "title",
+    ]);
+    assert_eq!(
+        log(),
+        format!("pr\nview\n--json=title\n--repo={REPO}\n--\n12\n")
     );
     let before = log();
     for args in [
         &["github", "repos/o/r/issues/12/comments", "-X", "POST"][..],
-        &["github", "repos/o/r/issues/12/comments", "--method=PATCH"],
-        &["github", "repos/o/r/pulls/12", "--input", "body.json"],
         &[
             "github",
-            "repos/o/r/issues/12/comments",
-            "-F",
-            "body=@/etc/passwd",
+            "repos/sample-org/plain-repo/issues/12/comments",
+            "-X",
+            "POST",
         ],
         &[
             "github",
-            "repos/o/r/pulls/12",
+            "repos/sample-org/plain-repo/pulls/12",
+            "--input",
+            "body.json",
+        ],
+        &[
+            "github",
+            "repos/sample-org/plain-repo/pulls/12",
             "-H",
             "X-HTTP-Method-Override: DELETE",
         ],
@@ -68,14 +81,28 @@ fn github_reads_any_rest_endpoint_with_get_and_refuses_anything_that_could_write
     refused(
         &w,
         &["github", "graphql", "-f", "query=mutation { x }"],
-        "ask-read reads only GitHub's REST API, with GET",
+        "is not a read Whooper makes for agents",
+    );
+    refused(
+        &w,
+        &["github", "api", "graphql", "-f", "query=mutation { x }"],
+        "ask-read reads GitHub's REST API with GET only, and no GraphQL",
     );
     refused(
         &w,
         &["github", "https://example.com/steal"],
-        "ask-read reads only GitHub's REST API, with GET",
+        "ask-read reads GitHub's REST API with GET only",
     );
-    refused(&w, &["github", "a", "b"], "one endpoint at a time");
+    refused(
+        &w,
+        &["github", "repos/other-org/other-repo/pulls/1"],
+        "other-org/other-repo is not a repo Whooper reviews",
+    );
+    refused(
+        &w,
+        &["github", "pr", "merge", "12", "-R", REPO],
+        "gh pr merge is not a read Whooper makes for agents",
+    );
     refused(&w, &["comment", "12"], "usage: whooper ask-read");
     assert_eq!(log(), before, "gh ran for a refused read");
 }

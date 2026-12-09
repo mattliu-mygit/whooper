@@ -24,6 +24,7 @@ mod follow_up;
 mod fsx;
 mod gaps;
 mod gh;
+mod gh_reads;
 mod lock;
 mod poll;
 mod proc;
@@ -246,10 +247,12 @@ enum Command {
         #[arg(allow_hyphen_values = true, num_args = 0..)]
         args: Vec<String>,
     },
-    /// Reads for an ask's agent, which writes nothing on GitHub: github <endpoint> [flags], any GitHub
-    /// REST endpoint with GET; pr <owner/repo> <n>, which fetches PR n's head into Whooper's clone and
-    /// prints its commit; or git <owner/repo> <log|show|diff|grep|ls-tree|blame|merge-base|rev-parse>
-    /// [args] in that clone.
+    /// Reads for an agent, which writes nothing on GitHub, of the config's repos only: github <gh read>,
+    /// one of gh's read commands such as pr view <n> -R <owner/repo>, or a REST endpoint under
+    /// repos/<owner>/<repo>/ with GET; pr <owner/repo> <n>, which fetches PR n's head into Whooper's
+    /// clone and prints its commit; or git <owner/repo>
+    /// <log|show|diff|grep|ls-tree|blame|merge-base|rev-parse> [args] in that clone. In an agent's
+    /// program it sends the read to its job's broker, which reads with your gh login.
     #[command(name = "ask-read")]
     AskRead {
         #[arg(allow_hyphen_values = true, num_args = 0.., trailing_var_arg = true)]
@@ -263,8 +266,9 @@ enum Command {
         #[arg(allow_hyphen_values = true, num_args = 0.., trailing_var_arg = true)]
         args: Vec<String>,
     },
-    /// Runs a command with only the GitHub access Whooper's agents get: the read-only agent token that
-    /// [github] agent_token names, or nothing. `whooper agent-env gh auth status` checks the token.
+    /// Runs a command with only the GitHub access Whooper's agents get: no login, and reads through a
+    /// broker of its own. `whooper agent-env gh pr view <n> -R <owner/repo>` reads through Whooper, and
+    /// `whooper agent-env gh api user` is refused.
     #[command(name = "agent-env")]
     AgentEnv {
         #[arg(allow_hyphen_values = true, num_args = 1.., trailing_var_arg = true, required = true)]

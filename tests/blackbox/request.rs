@@ -245,6 +245,57 @@ fn a_description_goes_to_the_review_agent_which_may_only_read_prs_with_gh() {
     );
 }
 
+/// A description's lookup run searches GitHub with gh through Whooper, which runs the search with the
+/// user's login, in the config's repos, while the run itself holds no login.
+#[test]
+fn a_descriptions_lookup_searches_prs_through_whooper_with_the_users_login() {
+    let w = Whooper::new();
+    four(&w);
+    let gh = fs::read_to_string(w.fakes.join("gh")).unwrap();
+    w.fake(
+        "gh",
+        &gh.replacen(
+            "#!/bin/bash --posix\n",
+            "case \"$1 $2\" in 'search prs') printf '%s|%s\\n' \"$GH_TOKEN\" \"$*\" >> \"${0%/*}/searches\"; echo '[{\"number\":102}]'; exit 0;; esac\n",
+            1,
+        ),
+    );
+    let found = w.root().join("found");
+    w.fake(
+        "claude",
+        &format!(
+            "echo \"$GH_TOKEN\" > '{found}'; gh search prs ledger rows --state open --json number >> '{found}' 2>&1\necho '{{\"type\": \"result\", \"subtype\": \"success\", \"result\": \"example-org/example-repo#102\"}}'",
+            found = found.display()
+        ),
+    );
+    let out: Value = serde_json::from_str(&String::from_utf8_lossy(
+        &w.command(&["request", "the", "ledger", "rows", "stack"])
+            .env("GH_TOKEN", "user-full-token")
+            .output()
+            .unwrap()
+            .stdout,
+    ))
+    .unwrap();
+    assert_eq!(out["resolved_by"], "agent");
+    assert_eq!(numbers(&out), [101, 102, 103, 104]);
+    assert_eq!(
+        fs::read_to_string(&found).unwrap(),
+        "\n[{\"number\":102}]\n"
+    );
+    assert_eq!(
+        fs::read_to_string(w.fakes.join("searches")).unwrap(),
+        "user-full-token|search prs --state=open --json=number --repo=example-org/example-repo --repo=sample-org/plain-repo -- ledger rows\n"
+    );
+    let folder = fs::read_dir(w.state.join("requests"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let log = fs::read_to_string(folder.join("resolve.github-reads.jsonl")).unwrap();
+    assert!(log.contains("\"result\":\"ok\""), "{log}");
+}
+
 #[test]
 fn a_description_goes_to_codex_in_its_own_folder_with_the_network_and_none_of_the_users_config() {
     let w = Whooper::new();

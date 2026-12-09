@@ -1883,16 +1883,11 @@ fn show_lists_the_candidates_whooper_keeps_and_why_it_skipped_each_other() {
     assert_eq!(shown["dropped_problems"], json!([]));
 }
 
-/// Submit posts with the user's own login, as in their shell, even when the config gives agents a
-/// read-only token (src/agent/github.rs), which only agents' programs get.
+/// Submit posts with the user's own login, as in their shell, never with the empty gh config of
+/// agents' programs (src/agent/github.rs).
 #[test]
-fn a_submit_posts_with_the_users_login_not_the_agents_token() {
+fn a_submit_posts_with_the_users_login() {
     let s = Submit::new();
-    s.w.fake("security", "echo agent-read-token");
-    s.w.set_config(
-        "[github]\n",
-        "[github]\nagent_token = \"keychain:whooper-agent-github\"\n",
-    );
     let gh = fs::read_to_string(s.w.fakes.join("gh")).unwrap();
     s.w.fake(
         "gh",
