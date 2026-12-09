@@ -107,7 +107,8 @@ enum Command {
         #[arg(long)]
         expect: Option<String>,
     },
-    /// Reads, or replaces, the message of the review whooper submit posted, on GitHub.
+    /// Reads, or replaces, the message of the review whooper submit posted, on GitHub, or posts a
+    /// comment on the PR for a review submitted without one.
     ReviewMessage {
         #[command(subcommand)]
         action: ReviewMessageAction,
@@ -328,6 +329,22 @@ enum ReviewMessageAction {
         /// The `was` show printed: refuses, and posts nothing, when GitHub's message changed since.
         #[arg(long)]
         was: Option<String>,
+        #[arg(long)]
+        print: bool,
+        #[arg(long)]
+        expect: Option<String>,
+    },
+    /// Posts the text, as written, as a comment on the PR, for a review submitted without a message,
+    /// which GitHub can't add one to.
+    #[command(group(clap::ArgGroup::new("message").required(true).args(["text", "file"])))]
+    Comment {
+        run_id: String,
+        /// The comment.
+        #[arg(allow_hyphen_values = true)]
+        text: Option<String>,
+        /// A file holding the comment.
+        #[arg(long)]
+        file: Option<std::path::PathBuf>,
         #[arg(long)]
         print: bool,
         #[arg(long)]
@@ -560,10 +577,29 @@ fn run(cli: Cli) -> Result<()> {
                 } => review_message::edit(
                     &state,
                     &run_id,
-                    &review_message::EditFlags {
+                    &review_message::Message {
                         text,
                         file,
-                        was,
+                        print,
+                        expect,
+                    },
+                    was.as_deref(),
+                )?,
+                Command::ReviewMessage {
+                    action:
+                        ReviewMessageAction::Comment {
+                            run_id,
+                            text,
+                            file,
+                            print,
+                            expect,
+                        },
+                } => review_message::comment(
+                    &state,
+                    &run_id,
+                    &review_message::Message {
+                        text,
+                        file,
                         print,
                         expect,
                     },
@@ -681,7 +717,7 @@ fn usage(command: &str) -> Option<&'static str> {
         }
         "reviews" => "usage: whooper reviews [--since <time>]",
         "review-message" => {
-            "usage: whooper review-message show <run-id> | edit <run-id> (<text> | --file <path>) [--was <sha256>] [--print] [--expect <fingerprint>]"
+            "usage: whooper review-message show <run-id> | edit <run-id> (<text> | --file <path>) [--was <sha256>] [--print] [--expect <fingerprint>] | comment <run-id> (<text> | --file <path>) [--print] [--expect <fingerprint>]"
         }
         "rerun" | "retry" => "usage: whooper rerun (<run-id> | --item <run-id>...) [--force-full]",
         "stop" => "usage: whooper stop (<run-id> | --item <run-id>...)",

@@ -83,7 +83,13 @@
 //   edit-review-message <run-id> --was <sha256> <text>
 //                              bin/whooper review-message edit, after Prompting Time's confirmation:
 //                              replaces the posted review's message on GitHub; exit 13 when GitHub's
-//                              message changed since review-message printed was
+//                              message changed since review-message printed was; refuses an empty
+//                              text and a review GitHub has without a message, which GitHub can't
+//                              add one to
+//   comment-on-pr <run-id> <text>
+//                              bin/whooper review-message comment, after Prompting Time's
+//                              confirmation: posts the text as a comment on the PR, in place of a
+//                              message for a review submitted without one
 //   stop <run-id>              bin/whooper stop: stops a stalled review, which nothing retries
 //   skip <run-id> [--undo], remove <run-id> [--undo], retry <run-id>
 //                              bin/whooper-skip, bin/whooper-remove, bin/whooper-rerun (retry is
@@ -502,14 +508,24 @@ export interface MessageEdit {
   new: string;
 }
 
+/** One comment posted on the PR from Whooper for a review submitted without a message, from
+ * submit.json's added_comments: when, its text, and its address on GitHub. */
+export interface PrComment {
+  at: string;
+  body: string;
+  url: string;
+}
+
 /** submit.json once whooper-submit posted: the request it posted (event and message), GitHub's
- * answer, null when it posted only thread replies, and the edits of the message since, oldest first;
- * a review submitted before edits has none. */
+ * answer, null when it posted only thread replies, the edits of the message since, and the comments
+ * posted on the PR in place of a message, each oldest first; a review submitted before edits or
+ * comments has none. */
 export interface Submitted {
   status: "posted" | "posting";
   request?: { event?: "APPROVE" | "COMMENT"; body?: string };
   response?: { id?: number; html_url?: string; submitted_at?: string } | null;
   message_edits?: MessageEdit[];
+  added_comments?: PrComment[];
 }
 
 /** `bin/whooper review-message show <run-id>`: the posted review as GitHub has it now: its message

@@ -717,7 +717,7 @@ describe("a review's walkthrough", () => {
     // The decision bar's place then shows the review as posted, with its message to edit.
     const posted = await screen.findByRole("region", { name: "Your review on GitHub" }, SLOW);
     expect(posted).toHaveTextContent("Your review on GitHub · Commented");
-    expect(within(posted).getByRole("button", { name: "Add a message" })).toBeInTheDocument();
+    expect(within(posted).getByRole("button", { name: "Add a comment" })).toBeInTheDocument();
     expect(host.calls("draft").filter((args) => args.length > 1)).toEqual([[RUN, "approve"], [RUN, "comment"]]);
     expect(host.calls("submit")).toEqual([[RUN]]);
     expect(confirmed(confirmSubmit).event).toBe("COMMENT");

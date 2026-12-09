@@ -699,7 +699,13 @@ confirms like submit: `--print` writes `message-edit-request.json` (the review, 
 and the one it replaces) and prints its fingerprint, and `--expect` posts only that request. Both
 refuse a run with no posted review, a submit still posting, one that posted only thread replies,
 and a review GitHub no longer has or dismissed; a merged or closed PR's review can still be edited.
-A review posted without a message can get one.
+GitHub can't add a message to a review submitted without one (it answers HTTP 422 "Could not edit
+a review with a missing body"), so edit refuses such a review, and an empty message, which would
+leave the review that way. `bin/whooper review-message comment <run-id> <text>` (or `--file`) posts
+the text as written as a comment in the PR's conversation instead, confirms with `--print`
+(`pr-comment-request.json`) and `--expect` the same way, and records it in submit.json's
+`added_comments` (`at`, `body`, and the comment's `url`). The page offers Add a comment in place of
+Edit message for a review without a message, and shows each comment posted with a link to it.
 
 ## See a stuck review or answer
 

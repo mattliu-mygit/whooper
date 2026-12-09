@@ -1293,6 +1293,10 @@ export function createPageStore(link: HostLink) {
      * exit 13, a message that changed on GitHub since. Resolves with what it printed. */
     editPostedMessage: async (text: string, was: string) =>
       String(await holding(() => call("edit-review-message", [runId(), "--was", was, text]))).trim(),
+    /** Asks Prompting Time to post text as a comment on the open review's PR, which it does only after
+     * the user confirms, for a review submitted without a message, which GitHub can't add one to.
+     * Resolves with what it printed. */
+    commentOnPr: async (text: string) => String(await holding(() => call("comment-on-pr", [runId(), text]))).trim(),
     /** Asks Prompting Time to run whooper-submit, which it does only after the user confirms, with
      * flags such as --approve-anyway that the user chose after the page asked or after a refusal. A comment review stays open
      * and says what whooper-submit printed. An approval goes back to the list as Back to the list does,
