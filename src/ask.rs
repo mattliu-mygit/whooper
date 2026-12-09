@@ -227,7 +227,7 @@ pub fn ask(args: &[String]) -> Result<()> {
     proc::catch_signals();
     let work = tempfile::tempdir()?;
     let asks = run.join("asks");
-    let started = now();
+    let started = fsx::utc_stamp();
     let asking = |n: u64, thread: u64, question: &str, quote, from, finding| {
         json!({
             "id": n,
@@ -410,7 +410,7 @@ pub fn ask(args: &[String]) -> Result<()> {
     }
     let object = record.as_object_mut().expect("the record is an object");
     object.remove("pid");
-    object.insert("ended_at".into(), json!(now()));
+    object.insert("ended_at".into(), json!(fsx::utc_stamp()));
     match &outcome {
         Ok(text) => {
             // Claude's, Codex's, and Devin's ACP transcript is <n>.transcript.jsonl, and the transcript
@@ -588,7 +588,7 @@ fn stop_ask(run: &Path, run_id: &str, n: &str, as_json: bool) -> Result<()> {
         {
             object.remove("pid");
             object.insert("status".into(), json!("stopped"));
-            object.insert("ended_at".into(), json!(now()));
+            object.insert("ended_at".into(), json!(fsx::utc_stamp()));
             fsx::write_file(&path, &fsx::pretty(&record), false)?;
         }
     }
@@ -1033,12 +1033,6 @@ fn take_workspace(
             }
         },
     )
-}
-
-fn now() -> String {
-    jiff::Timestamp::now()
-        .strftime("%Y-%m-%dT%H:%M:%SZ")
-        .to_string()
 }
 
 /// The asks among asks that have their answer, for a prompt's conversation so far.
