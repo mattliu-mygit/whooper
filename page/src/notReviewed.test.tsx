@@ -91,7 +91,7 @@ describe("Not reviewed in the Reviews tab", () => {
     expect(host.calls("review-anyway")).toEqual([[expect.stringMatching(/Z-3$/)]]);
     // The full review waits for a slot in Reviewing, and says so.
     await waitFor(() => expect(headings()).toEqual(["Needs a look · 1", "Not reviewed · 1", "Reviewing · 1 queued"]));
-    expect(section("reviewing").querySelector(".w-row-detail")).toHaveTextContent("widgets#3 · @alex · Full review queued · starts when a review finishes");
+    expect(section("reviewing").querySelector(".w-row-detail")).toHaveTextContent("widgets#3 · @alex · Full review queued · starts next");
   });
 
   it("asks before Review anyway all, then queues each with one call and reports each one's result", async () => {

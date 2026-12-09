@@ -1132,7 +1132,7 @@ export function queuedReview(pr: number, when: "this-round" | "next-round", ahea
     start: thisRound ? "waits" : "scheduled",
     ahead,
     starts_at: thisRound ? null : "2031-07-28T10:00:00-07:00",
-    words: thisRound ? `first review · starts when a review finishes${ahead ? ` (${ahead} ahead)` : ""}` : "first review · starts at 10:00",
+    words: thisRound ? `first review · ${ahead ? `${ahead} ahead` : "starts next"}` : "first review · starts at 10:00",
     can_start: false,
   };
 }

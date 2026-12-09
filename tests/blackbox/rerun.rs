@@ -549,15 +549,11 @@ fn reviews_and_status_show_a_queued_rerun_until_its_review_starts() {
     let holder = r.w.holder("whooper-round");
     r.w.hold(&round, holder.id());
     for (queued, paused, words) in [
-        (
-            vec!["example-org/example-repo#12"],
-            false,
-            "starts when a review finishes",
-        ),
+        (vec!["example-org/example-repo#12"], false, "starts next"),
         (
             vec!["example-org/example-repo#13", "example-org/example-repo#12"],
             false,
-            "starts when a review finishes (1 ahead)",
+            "1 ahead",
         ),
         (vec![], true, "Whooper is paused"),
     ] {

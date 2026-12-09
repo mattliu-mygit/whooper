@@ -105,7 +105,7 @@ fn a_sync_queued_review_starts_once_the_pr_stayed_quiet_and_activity_during_the_
         .unwrap();
     let words = row["detail"].as_str().unwrap();
     assert!(
-        words.contains("· re-review queued · waits for activity to settle · starts after "),
+        words.contains("· re-review queued · PR active · starts after "),
         "{words}"
     );
     assert!(
@@ -121,7 +121,7 @@ fn a_sync_queued_review_starts_once_the_pr_stayed_quiet_and_activity_during_the_
         queued["words"]
             .as_str()
             .unwrap()
-            .starts_with("re-review · waits for activity to settle · starts after "),
+            .starts_with("re-review · PR active · starts after "),
         "{queued}"
     );
 
@@ -184,9 +184,7 @@ fn poll_nows_round_waits_for_the_pr_to_settle_and_settle_minutes_0_never_waits()
     let out = w.run(&["round"]);
     assert!(out.status.success());
     assert_eq!(lines(&looks), ["activity"]);
-    assert!(
-        detail(&w, &id).contains("re-review queued · waits for activity to settle · starts after ")
-    );
+    assert!(detail(&w, &id).contains("re-review queued · PR active · starts after "));
 
     // With [sync] settle_minutes = 0, a sync the user runs starts it at once, and the look reads no
     // activity.

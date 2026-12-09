@@ -174,7 +174,7 @@ fn a_rerun_while_every_slot_is_busy_starts_next_ahead_of_the_reviews_that_wait()
     );
     assert_eq!(
         detail(&w, &id),
-        "plain-repo#12 · Rerun queued · starts when a review finishes"
+        "plain-repo#12 · Rerun queued · starts next"
     );
     wait_for("every review to start", || {
         lines(&agents.join("order")).len() == 4

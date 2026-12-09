@@ -570,14 +570,11 @@ esac"#,
     fs::write(follow.join("overview.json"), overview("open").to_string()).unwrap();
     fs::remove_dir_all(&run).unwrap();
     let detail = r.item_of(&run_id)["detail"].as_str().unwrap().to_string();
-    assert!(
-        detail.contains(" · follow-up · 1 of 2 addressed · review message still open · "),
-        "{detail}"
-    );
+    assert!(detail.contains(" · follow-up · 1 of 2 open · "), "{detail}");
     fs::write(follow.join("overview.json"), overview("no_ask").to_string()).unwrap();
     let detail = r.item_of(&run_id)["detail"].as_str().unwrap().to_string();
     assert!(
-        detail.contains(" · follow-up · 1 of 1 addressed · "),
+        detail.contains(" · follow-up · all addressed · "),
         "{detail}"
     );
 }

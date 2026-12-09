@@ -22,8 +22,8 @@
 //! something unsettled. prompts/review-follow-up.md shows them to the agent, which says in the
 //! overview's follow_up whether each was fixed, answered in its thread, or is still open, whether a fix
 //! or an answer holds, and re-reviews the PR at the head. The walkthrough's Your comments and the
-//! list's row ("follow-up · 5 of 8 addressed · 2 from round 1 still open") read them together and
-//! count every round, settled items by the status that settled them.
+//! list's row ("follow-up · 3 of 8 open") read them together and count every round, settled items by
+//! the status that settled them.
 //!
 //! New replies queue a follow-up too, with no code change: each sync reads the review threads, the
 //! conversation comments, and the reviews of the open PRs whose newest posted review is a comment
@@ -1148,6 +1148,19 @@ impl Addressed {
         words
     }
 
+    /// The short words a list's row says, so they fit it: how many items still wait on the author of
+    /// how many there are to address, "3 of 8 open", counting every round's and the review message,
+    /// and an item fixed or answered in a way that doesn't hold; "all addressed" once none waits.
+    /// None when nothing asks to be addressed. Your comments and the notifications say which (words).
+    pub fn row_words(&self) -> Option<String> {
+        let open = self.total.saturating_sub(self.done);
+        match (self.total, open) {
+            (0, _) => None,
+            (_, 0) => Some("all addressed".into()),
+            (total, open) => Some(format!("{open} of {total} open")),
+        }
+    }
+
     /// The counts as whooper show gives them to the lists (status::follow_up_counts).
     pub fn to_json(&self) -> Value {
         json!({"addressed": self.done, "total": self.total, "wrong": self.wrong,
@@ -1588,6 +1601,27 @@ mod tests {
             several.words(),
             "5 of 8 addressed · 2 from round 1 and 1 from round 2 still open"
         );
+    }
+
+    /// A row says only how many items still wait of how many, each round's, the message, and those
+    /// that don't hold among them, so the line fits; Your comments says which.
+    #[test]
+    fn a_rows_words_count_the_open_items_of_every_round() {
+        let counts = |done, total, wrong| Addressed {
+            done,
+            total,
+            wrong,
+            message_open: true,
+            earlier_open: vec![(1, 2)],
+            resolved_unfixed: 0,
+        };
+        assert_eq!(counts(4, 7, 0).row_words().as_deref(), Some("3 of 7 open"));
+        assert_eq!(counts(5, 6, 1).row_words().as_deref(), Some("1 of 6 open"));
+        assert_eq!(
+            counts(6, 6, 0).row_words().as_deref(),
+            Some("all addressed")
+        );
+        assert_eq!(counts(0, 0, 0).row_words(), None);
     }
 
     /// A review message's replies are the comments in the PR's conversation after the review was

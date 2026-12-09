@@ -240,14 +240,10 @@ fn a_rebase_that_changes_no_code_starts_no_review_and_carries_the_review_to_the_
         16
     );
 
-    // The row says the review still applies, in place of new commits.
+    // The row says the rebase changed no code, in place of new commits.
     let item = r.item_of(RUN_ID);
     let detail = item["detail"].as_str().unwrap();
-    assert!(
-        detail.contains(" · rebased, no code change · review from "),
-        "{detail}"
-    );
-    assert!(detail.ends_with(" still applies"), "{detail}");
+    assert!(detail.ends_with(" · rebased, no code change"), "{detail}");
     assert!(!detail.contains("new commit"), "{detail}");
     let review = r.w.status()["reviews"][0].clone();
     assert_eq!(

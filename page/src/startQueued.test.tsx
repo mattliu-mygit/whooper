@@ -60,7 +60,7 @@ describe("queued re-reviews", () => {
     click(within(note).getByRole("button", { name: "Start now" }));
     expect(await screen.findByText("Queued a re-review; it starts as a slot frees.")).toBeInTheDocument();
     expect(host.calls("start-now")).toEqual([[RUN]]);
-    await waitFor(() => expect(screen.getByText("Re-review queued · starts when a review finishes (1 ahead)")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("Re-review queued · 1 ahead")).toBeInTheDocument());
     expect(screen.queryByRole("button", { name: "Start now" })).toBeNull();
   }, 30_000);
 });

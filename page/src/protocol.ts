@@ -203,8 +203,8 @@ export interface WhooperStatus {
      * running. Null without a queued review; an older Whooper leaves them out. */
     rerun_start?: UserStart | null;
     rerun_ahead?: number | null;
-    /** How its row words that, such as "Rerun starting…" or "Rerun queued · starts when a review
-     * finishes (2 ahead)"; null without a queued review. An older Whooper leaves it out. */
+    /** How its row words that, such as "Rerun starting…" or "Rerun queued · 2 ahead"; null without a
+     * queued review. An older Whooper leaves it out. */
     rerun_words?: string | null;
     /** Whether whooper request queued that review, which its item's line says with its place in the
      * stack. An older Whooper leaves it out. */
@@ -441,7 +441,7 @@ export interface QueuedReview {
   start: UserStart | "scheduled" | "settles";
   ahead: number;
   starts_at: string | null;
-  /** Its row's line after the PR, such as "follow-up · starts when a review finishes (2 ahead)". */
+  /** Its row's line after the PR, such as "follow-up · 2 ahead". */
   words: string;
   /** Whether Start now can start it now. */
   can_start: boolean;
