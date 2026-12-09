@@ -1,26 +1,18 @@
-//! Black-box tests of the GitHub access of agents' programs (src/agent/github.rs): the read-only agent
-//! token when the config names one, nothing otherwise, and never the user's own login, which Whooper's
-//! own reads still use.
+//! Black-box tests of the GitHub access of agents' programs (src/agent/github.rs, src/agent/broker.rs):
+//! no GitHub login of their own, ever; an agent job's programs read GitHub through the job's broker,
+//! which Whooper's own process answers with the user's login for allowlisted reads only, and a review's
+//! setup script and steps get no GitHub access at all.
 
 use std::fs;
 use std::path::Path;
+use std::process::Output;
 
 use crate::common::*;
 
 /// The user's own credentials, as the user's shell has them.
 const USER_TOKEN: &str = "user-full-token";
 
-/// A fake security that holds the agents' token in the generic password whooper-agent-github.
-fn fake_keychain(w: &Whooper) {
-    w.fake(
-        "security",
-        "if [ \"$*\" = 'find-generic-password -s whooper-agent-github -w' ]; then echo agent-read-token; else exit 44; fi",
-    );
-    w.set_config(
-        "[github]\n",
-        "[github]\nagent_token = \"keychain:whooper-agent-github\"\n",
-    );
-}
+const REPO: &str = "sample-org/plain-repo";
 
 /// The user's git config hands git the user's login, as gh auth git-credential does.
 fn user_git_credentials(w: &Whooper) {
@@ -31,6 +23,15 @@ fn user_git_credentials(w: &Whooper) {
     .unwrap();
 }
 
+/// A fake gh that notes, for each call, the GH_TOKEN and GH_CONFIG_DIR it runs with and its arguments,
+/// in gh-calls, and prints "read <arguments>".
+fn recording_gh(w: &Whooper) {
+    w.fake(
+        "gh",
+        "{ printf '%s|%s|' \"$GH_TOKEN\" \"$GH_CONFIG_DIR\"; printf '%s ' \"$@\"; echo; } >> \"${0%/*}/gh-calls\"\necho \"read $*\"",
+    );
+}
+
 fn lines(path: &Path) -> Vec<String> {
     fs::read_to_string(path)
         .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
@@ -39,9 +40,17 @@ fn lines(path: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Checks that env, a program's `env` output, holds only the agents' token, if any, and none of the
-/// user's credentials.
-fn sealed(w: &Whooper, env: &[String], token: Option<&str>) {
+/// The JSON lines of a broker's audit log.
+fn audit(path: &Path) -> Vec<serde_json::Value> {
+    lines(path)
+        .iter()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+
+/// Checks that env, a program's `env` output, holds none of the user's credentials, and names the
+/// job's broker when reader, else none.
+fn sealed(w: &Whooper, env: &[String], reader: bool) {
     let has = |line: &str| env.iter().any(|l| l == line);
     let folder = w.state.join("agent-github");
     for line in [
@@ -53,43 +62,58 @@ fn sealed(w: &Whooper, env: &[String], token: Option<&str>) {
     ] {
         assert!(has(&line), "{line} not in {env:?}");
     }
-    match token {
-        Some(token) => {
-            assert!(has(&format!("GH_TOKEN={token}")), "{env:?}");
-            assert!(has(&format!("GITHUB_TOKEN={token}")), "{env:?}");
-        }
-        None => assert!(
-            !env.iter()
-                .any(|l| l.starts_with("GH_TOKEN=") || l.starts_with("GITHUB_TOKEN=")),
-            "{env:?}"
-        ),
-    }
-    for gone in ["SSH_AUTH_SOCK=", "GH_ENTERPRISE_TOKEN="] {
+    for gone in [
+        "GH_TOKEN=",
+        "GITHUB_TOKEN=",
+        "SSH_AUTH_SOCK=",
+        "GH_ENTERPRISE_TOKEN=",
+    ] {
         assert!(
             !env.iter().any(|l| l.starts_with(gone)),
             "{gone} in {env:?}"
         );
     }
     assert!(!env.iter().any(|l| l.contains(USER_TOKEN)), "{env:?}");
+    let value = env
+        .iter()
+        .find_map(|l| l.strip_prefix("WHOOPER_GITHUB_READER="))
+        .unwrap_or_else(|| panic!("no WHOOPER_GITHUB_READER in {env:?}"));
+    if reader {
+        let (pass, socket) = value.split_once('@').unwrap();
+        assert_eq!(pass.len(), 64, "{value}");
+        assert!(socket.ends_with(".sock"), "{value}");
+    } else {
+        assert_eq!(value, "");
+    }
+    let path = env.iter().find_map(|l| l.strip_prefix("PATH=")).unwrap();
+    assert!(
+        path.starts_with(&format!("{}:", folder.join("bin").display())),
+        "{path}"
+    );
     assert_eq!(fs::read_dir(folder.join("gh")).unwrap().count(), 0);
-    let gitconfig = fs::read_to_string(folder.join("gitconfig")).unwrap();
-    assert!(!gitconfig.contains("agent-read-token"), "{gitconfig}");
 }
 
-/// A review's setup script, its agent, and the ask-read the agent runs get the agents' token and none
-/// of the user's credentials: not the GH_TOKEN, GITHUB_TOKEN, or SSH agent of Whooper's environment,
-/// not gh's config folder, and not the user's git credential helper. git over HTTPS gets the agents'
-/// token from Whooper's own credential helper. Whooper's own gh reads keep the user's login.
+/// whooper agent-env sh -c script, with the user's credentials in Whooper's environment.
+fn agent_env(w: &Whooper, script: &str) -> Output {
+    w.command(&["agent-env", "sh", "-c", script])
+        .env("GH_TOKEN", USER_TOKEN)
+        .env("GITHUB_TOKEN", USER_TOKEN)
+        .env("SSH_AUTH_SOCK", w.root().join("user-agent.sock"))
+        .env("W", env!("CARGO_BIN_EXE_whooper"))
+        .output()
+        .unwrap()
+}
+
+/// A review's agent reads GitHub with gh through the review's broker, which runs gh with the user's
+/// login, and the audit log in the run directory notes each read; the agent's own environment, and the
+/// setup script's, hold none of the user's credentials, and the setup script, which runs the PR's
+/// code, gets no reads. git's credential helper gives the agent no login and says how to read instead.
 #[test]
-fn a_reviews_setup_agent_and_ask_read_get_the_agents_token_and_whooper_keeps_the_users_login() {
+fn a_reviews_agent_reads_github_through_whooper_and_its_setup_script_gets_no_github_access() {
     let w = Whooper::new();
     let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
-    fake_keychain(&w);
     user_git_credentials(&w);
-    w.fake(
-        "gh",
-        "{ printf '%s|%s|' \"$GH_TOKEN\" \"$GH_CONFIG_DIR\"; printf '%s' \"$*\" | tr '\\n' ' '; echo; } >> \"${0%/*}/gh-calls\"\nexit 1",
-    );
+    recording_gh(&w);
     w.set_config(
         "[repos.\"sample-org/plain-repo\"]\n",
         "[repos.\"sample-org/plain-repo\"]\nsetup = \"setup.sh\"\n",
@@ -97,10 +121,13 @@ fn a_reviews_setup_agent_and_ask_read_get_the_agents_token_and_whooper_keeps_the
     let root = w.root();
     script(
         &w.config.parent().unwrap().join("setup.sh"),
-        &format!("env > '{}'", root.join("setup-env").display()),
+        &format!(
+            "env > '{root}/setup-env'; gh pr view 12 -R {REPO} > '{root}/setup-gh' 2>&1; true",
+            root = root.display()
+        ),
     );
     w.fake_claude(&format!(
-        "env > '{root}/agent-env'; ask-read github user; printf 'protocol=https\\nhost=github.com\\n\\n' | git credential fill > '{root}/agent-git' 2>&1;",
+        "env > '{root}/agent-env'; gh pr view 12 -R {REPO} --json title > '{root}/agent-gh' 2>&1; gh api user > '{root}/agent-user' 2>&1; echo \"gh api user $?\" >> '{root}/agent-user'; printf 'protocol=https\\nhost=github.com\\n\\n' | git credential fill > '{root}/agent-git' 2>&1;",
         root = root.display()
     ));
     let out = w
@@ -111,93 +138,266 @@ fn a_reviews_setup_agent_and_ask_read_get_the_agents_token_and_whooper_keeps_the
         .env("SSH_AUTH_SOCK", root.join("user-agent.sock"))
         .output()
         .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
         out.status.success(),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    sealed(
-        &w,
-        &lines(&root.join("setup-env")),
-        Some("agent-read-token"),
-    );
-    sealed(
-        &w,
-        &lines(&root.join("agent-env")),
-        Some("agent-read-token"),
-    );
+    sealed(&w, &lines(&root.join("setup-env")), false);
+    sealed(&w, &lines(&root.join("agent-env")), true);
     assert_eq!(
-        lines(&root.join("agent-git")),
-        [
-            "protocol=https",
-            "host=github.com",
-            "username=x-access-token",
-            "password=agent-read-token"
-        ]
+        lines(&root.join("agent-gh")),
+        [format!("read pr view --json=title --repo={REPO} -- 12")]
     );
+    let user = fs::read_to_string(root.join("agent-user")).unwrap();
+    assert!(
+        user.contains("user is not a REST path under repos/<owner>/<repo>/")
+            && user.ends_with("gh api user 2\n"),
+        "{user}"
+    );
+    assert!(
+        fs::read_to_string(root.join("setup-gh"))
+            .unwrap()
+            .contains("this program gets no such reads: a review's setup and teardown scripts and its steps run the PR's code"),
+    );
+    let git = fs::read_to_string(root.join("agent-git")).unwrap();
+    assert!(
+        git.contains("Whooper gives its agents no GitHub login, so git cannot fetch from or push to GitHub here")
+            && !git.contains("user-git-secret"),
+        "{git}"
+    );
+    // The agent's read ran gh with the user's login, as the review's own reads do; none ran in an
+    // agent's environment.
     let calls = lines(&w.fakes.join("gh-calls"));
-    let gh_dir = w.state.join("agent-github/gh");
     assert!(
         calls.contains(&format!(
-            "agent-read-token|{}|api --method GET user",
-            gh_dir.display()
+            "{USER_TOKEN}||pr view --json=title --repo={REPO} -- 12 "
         )),
         "{calls:?}"
     );
-    // The review's own reads, before its agent starts, with the user's login.
-    let own: Vec<&String> = calls.iter().filter(|c| !c.ends_with("GET user")).collect();
-    assert!(!own.is_empty(), "{calls:?}");
-    assert!(
-        own.iter()
-            .all(|c| c.starts_with(&format!("{USER_TOKEN}||"))),
-        "{calls:?}"
+    let agents = format!("|{}|", w.state.join("agent-github/gh").display());
+    assert!(!calls.iter().any(|c| c.contains(&agents)), "{calls:?}");
+    let run = Path::new(stdout.trim());
+    let log = audit(&run.join("github-reads.jsonl"));
+    assert_eq!(log.len(), 2, "{log:?}");
+    assert_eq!(
+        log[0]["args"],
+        serde_json::json!(["github", "pr", "view", "12", "-R", REPO, "--json", "title"])
     );
+    assert_eq!(log[0]["result"], "ok");
+    assert_eq!(log[0]["code"], 0);
+    assert_eq!(
+        log[0]["stdout_bytes"],
+        format!("read pr view --json=title --repo={REPO} -- 12\n").len()
+    );
+    assert_eq!(log[1]["args"], serde_json::json!(["github", "api", "user"]));
+    assert_eq!(log[1]["result"], "refused");
+    assert_eq!(log[1]["code"], 2);
 }
 
-/// Without [github] agent_token, an agent's program gets no GitHub credential at all, and gh and git's
-/// credential helper say how to set the token up, rather than gh's own advice to log in.
+/// Through the broker, an agent's program reads the config's repos with gh, which names the repo its
+/// checkout fetches from when the read names none, and is refused writes, other repos, and other
+/// commands, with no gh run for them; the user's own gh holds no login there either.
 #[test]
-fn without_an_agent_token_agents_programs_get_no_github_credential_and_gh_says_how_to_make_one() {
+fn an_agents_gh_reads_only_allowlisted_reads_of_the_configs_repos() {
     let w = Whooper::new();
+    w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
     user_git_credentials(&w);
-    let out = w
-        .command(&[
-            "agent-env",
-            "sh",
-            "-c",
-            "env; gh pr view 1; echo \"gh $?\"; printf 'protocol=https\\nhost=github.com\\n\\n' | git credential fill; echo \"git $?\"",
-        ])
-        .env("GH_TOKEN", USER_TOKEN)
-        .env("GITHUB_TOKEN", USER_TOKEN)
-        .env("SSH_AUTH_SOCK", w.root().join("user-agent.sock"))
-        .output()
-        .unwrap();
+    recording_gh(&w);
+    let checkout = w.root().join("cache/whooper/repos/sample-org-plain-repo");
+    w.git(
+        &checkout,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://github.com/sample-org/plain-repo.git",
+        ],
+    );
+    let out = agent_env(
+        &w,
+        &format!(
+            "env; gh search prs rows stack --json number; (cd '{}' && gh pr diff 12 --name-only); for read in 'pr comment 12 --body hi' 'pr view 1 -R other-org/other-repo' 'api graphql -f query=mutation{{x}}' 'pr view 1 -R {REPO} --web' 'auth token'; do gh $read; echo \"$read: $?\"; done",
+            checkout.display()
+        ),
+    );
     let printed: Vec<String> = String::from_utf8_lossy(&out.stdout)
         .lines()
         .map(str::to_string)
         .collect();
     let err = String::from_utf8_lossy(&out.stderr);
-    sealed(&w, &printed, None);
-    assert!(printed.contains(&"gh 4".to_string()), "{printed:?}");
-    assert!(printed.contains(&"git 128".to_string()), "{printed:?}");
+    sealed(&w, &printed, true);
     assert!(
-        !err.contains("user-git-secret") && !err.contains("gh auth login"),
-        "{err}"
+        printed.contains(&"read search prs --json=number --repo=example-org/example-repo --repo=sample-org/plain-repo -- rows stack".to_string()),
+        "{printed:?}"
     );
-    let advice = "the read-only token for agents is not set up, so gh and git cannot read GitHub here. To set it up, see https://github.com/mattliu-mygit/whooper#github-access-of-agents";
-    assert_eq!(err.matches(advice).count(), 2, "{err}");
+    assert!(
+        printed.contains(&format!("read pr diff --name-only --repo={REPO} -- 12")),
+        "{printed:?}"
+    );
+    for refused in [
+        "pr comment 12 --body hi: 2",
+        "pr view 1 -R other-org/other-repo: 2",
+        "api graphql -f query=mutation{x}: 2",
+    ] {
+        assert!(printed.contains(&refused.to_string()), "{printed:?}");
+    }
+    assert!(
+        printed.contains(&format!("pr view 1 -R {REPO} --web: 2")),
+        "{printed:?}"
+    );
+    assert!(
+        printed.contains(&"auth token: 2".to_string()),
+        "{printed:?}"
+    );
+    for why in [
+        "gh pr comment is not a read Whooper makes for agents",
+        "other-org/other-repo is not a repo Whooper reviews",
+        "graphql is not a REST path",
+        "--web is not an option ask-read passes to gh pr view",
+        "gh auth token is not a read Whooper makes for agents",
+    ] {
+        assert!(err.contains(why), "{why}: {err}");
+    }
+    assert_eq!(lines(&w.fakes.join("gh-calls")).len(), 2);
+    let log = audit(&w.state.join("agent-github/agent-env.github-reads.jsonl"));
+    let results: Vec<&str> = log.iter().map(|l| l["result"].as_str().unwrap()).collect();
+    assert_eq!(
+        results,
+        [
+            "ok", "ok", "refused", "refused", "refused", "refused", "refused"
+        ]
+    );
+    // The repo the checkout fetches from, which the agent's side added.
+    assert_eq!(
+        log[1]["args"],
+        serde_json::json!([
+            "github",
+            "pr",
+            "diff",
+            "12",
+            "--name-only",
+            "--repo=sample-org/plain-repo"
+        ])
+    );
 }
 
-/// [github] agent_token takes only a keychain item.
+/// Only a request with the job's pass is answered, and once the job ends its broker is gone, which a
+/// program that outlived it is told.
 #[test]
-fn an_agent_token_that_is_not_a_keychain_item_fails_the_config_check() {
+fn the_broker_answers_only_its_jobs_pass_and_is_gone_once_its_job_ends() {
     let w = Whooper::new();
-    w.set_config("[github]\n", "[github]\nagent_token = \"github_pat_123\"\n");
-    let out = w.run(&["agent-env", "true"]);
-    assert_eq!(out.status.code(), Some(1));
+    recording_gh(&w);
+    let kept = w.root().join("reader");
+    let out = agent_env(
+        &w,
+        &format!(
+            "echo \"$WHOOPER_GITHUB_READER\" > '{}'; WHOOPER_GITHUB_READER=\"wrong@${{WHOOPER_GITHUB_READER#*@}}\" \"$W\" ask-read github pr view 12 -R {REPO}; echo \"wrong pass: $?\"",
+            kept.display()
+        ),
+    );
+    let printed = String::from_utf8_lossy(&out.stdout);
     let err = String::from_utf8_lossy(&out.stderr);
+    assert!(printed.contains("wrong pass: 2"), "{printed}");
     assert!(
-        err.contains("[github] agent_token takes \"keychain:<service>\""),
+        err.contains("Whooper's GitHub reader refused the read: its pass is not this job's"),
         "{err}"
     );
+    assert!(!w.fakes.join("gh-calls").exists());
+    let log = audit(&w.state.join("agent-github/agent-env.github-reads.jsonl"));
+    assert_eq!(log[0]["result"], "refused: its pass is not this job's");
+    // The job ended, and its broker with it.
+    let value = fs::read_to_string(&kept).unwrap().trim().to_string();
+    let socket = value.split_once('@').unwrap().1.to_string();
+    assert!(!Path::new(&socket).exists(), "{socket}");
+    let late = w
+        .command(&["ask-read", "github", "pr", "view", "12", "-R", REPO])
+        .env("WHOOPER_GITHUB_READER", &value)
+        .output()
+        .unwrap();
+    assert_eq!(late.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&late.stderr)
+            .contains("Whooper's GitHub reader for this agent is gone"),
+        "{}",
+        String::from_utf8_lossy(&late.stderr)
+    );
+    assert!(!w.fakes.join("gh-calls").exists());
+}
+
+/// An agent's ask-read pr fetches a PR head the clone lacks, and ask-read git reads it, through the
+/// broker, which runs them in Whooper's own process.
+#[test]
+fn an_agents_ask_read_pr_fetches_a_missing_head_through_the_broker() {
+    let w = Whooper::new();
+    w.pull_request(&[("a.txt", "one\n")], &[("a.txt", "one\ntwo\n")]);
+    let origin = w.root().join("origin");
+    let head = w.git(&origin, &["rev-parse", "pr-12"]);
+    w.git(&origin, &["update-ref", "refs/pull/12/head", &head]);
+    w.git(&origin, &["branch", "-D", "pr-12"]);
+    let out = agent_env(
+        &w,
+        &format!("\"$W\" ask-read pr {REPO} 12 && \"$W\" ask-read git {REPO} show {head}:a.txt"),
+    );
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let printed: Vec<String> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(str::to_string)
+        .collect();
+    assert_eq!(printed[0], head);
+    assert!(printed[1].ends_with(&format!("ask-trees/sample-org-plain-repo/{head}")));
+    assert_eq!(printed[2..], ["one", "two"]);
+    let log = audit(&w.state.join("agent-github/agent-env.github-reads.jsonl"));
+    assert_eq!(log[0]["args"], serde_json::json!(["pr", REPO, "12"]));
+    assert_eq!(log[0]["result"], "ok");
+    assert_eq!(log[1]["result"], "ok");
+}
+
+/// A read whose agent gave up on it is stopped, with what it started, so it holds no clone's lock.
+#[test]
+fn a_read_whose_agent_is_gone_is_stopped_by_the_broker() {
+    let w = Whooper::new();
+    w.pull_request(&[("a.txt", "one\n")], &[("a.txt", "two\n")]);
+    let real = String::from_utf8(
+        std::process::Command::new("sh")
+            .args(["-c", "command -v git"])
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap();
+    let started = w.root().join("git-log-started");
+    w.fake(
+        "git",
+        &format!(
+            r#"case " $* " in *" -S"*) echo $$ > '{}.tmp'; mv '{0}.tmp' '{0}'; exec sleep 120;; esac; exec '{}' "$@""#,
+            started.display(),
+            real.trim()
+        ),
+    );
+    // The agent's program starts the read and ends without waiting for it, then the program that
+    // started ask-read kills it, as an agent's shell does when it gives up.
+    let out = agent_env(
+        &w,
+        &format!(
+            r#""$W" ask-read git {REPO} log --all --oneline -S needle > /dev/null 2>&1 &
+            n=0; while [ ! -e '{started}' ] && [ $n -lt 600 ]; do sleep 0.05; n=$((n + 1)); done; kill $!; wait $! 2>/dev/null
+            "$W" ask-read git {REPO} log --format=%s -1 main"#,
+            started = started.display()
+        ),
+    );
+    let git: i32 = fs::read_to_string(&started)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    assert!(ends_within(git, 10), "the git log -S still runs");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "base\n");
+    let log = audit(&w.state.join("agent-github/agent-env.github-reads.jsonl"));
+    assert!(log.iter().any(|l| l["result"] == "caller gone"), "{log:?}");
 }

@@ -713,7 +713,7 @@ impl Review {
     /// waits for it; a stop stops it and the review.
     fn run_script(&self, mut command: Command) -> Result<i32> {
         command.envs(self.env.iter().map(|(k, v)| (k, v)));
-        agent::github::seal(&mut command, &self.whooper);
+        agent::github::seal(&mut command, &self.whooper, None);
         command.stdin(Stdio::null());
         let mut child = proc::spawn(&mut command)?;
         if let Some(watch) = &self.watch {
@@ -759,7 +759,7 @@ impl Review {
         command
             .envs(self.env.iter().map(|(k, v)| (k, v)))
             .stdin(Stdio::null());
-        agent::github::seal(&mut command, &self.whooper);
+        agent::github::seal(&mut command, &self.whooper, None);
         let state = self.whooper.state.clone();
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stop = cancel.clone();

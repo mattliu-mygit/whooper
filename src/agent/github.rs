@@ -1,16 +1,17 @@
 //! The GitHub access of every program an agent job runs (agent::run) and of every program a review
 //! runs for its run, the repo's setup and teardown scripts and the steps that run the PR's tests
-//! (src/review.rs): Whooper's read-only agent token, or nothing, and never the user's own login.
+//! (src/review.rs): never the user's own login. An agent job's programs read GitHub through the job's
+//! broker instead (broker.rs), which Whooper's own process answers with the user's gh login, for an
+//! allowlist of reads only; the setup and teardown scripts and the steps get no GitHub access at all.
 //!
 //! seal takes away each credential the user's own programs find: the GitHub tokens in the environment;
 //! gh's config folder, which names the user's keychain login, for an empty folder of Whooper's own; the
 //! user's and the system's git config, whose credential helpers hand git the user's login (gh auth
-//! git-credential and osxkeychain), for a git config of Whooper's own; the SSH agent; and git's ssh,
-//! which would read the user's key files through ~/.ssh/config. When the config names the agents'
-//! token, [github] agent_token = "keychain:<service>", it reads the token from that generic password in
-//! the login keychain and passes it as GH_TOKEN and GITHUB_TOKEN, which gh reads and Whooper's git
-//! config's credential helper hands git over HTTPS. Without one, gh and git's credential helper print
-//! NO_TOKEN, which says how to make it.
+//! git-credential and osxkeychain), for a git config of Whooper's own, whose credential helper says
+//! how to read instead; the SSH agent; and git's ssh, which would read the user's key files through
+//! ~/.ssh/config. It puts a gh of Whooper's own first on PATH, which runs `whooper ask-read github`,
+//! so `gh pr view 12 -R owner/repo` reads through the broker, and names the broker, or none, in
+//! broker::VAR.
 //!
 //! What it does not stop: the programs run as the user, so one that means to can still unset
 //! GH_CONFIG_DIR, read gh's token from the keychain with `security`, or run ssh with the user's key
@@ -21,20 +22,13 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use serde_json::Value;
+use super::broker::{self, Broker};
+use crate::config::Whooper;
+use crate::fsx::Result;
 
-use crate::config::{self, Whooper};
-use crate::fsx::{Object, Result};
-
-/// Where the README says how to make the agents' token.
-const SETUP: &str = "https://github.com/mattliu-mygit/whooper#github-access-of-agents";
-
-/// What gh and git's credential helper print in an agent's program when Whooper has no token to give.
-/// The scripts quote it in single quotes, so it holds none.
-const NO_TOKEN: &str = "whooper: Whooper gives its agents no GitHub login, and the read-only token for agents is not set up, so gh and git cannot read GitHub here. To set it up, see https://github.com/mattliu-mygit/whooper#github-access-of-agents";
-
-/// The one source [github] agent_token takes: a generic password of the login keychain, by service.
-const KEYCHAIN: &str = "keychain:";
+/// What git's credential helper prints in an agent's program, which holds no GitHub login. The
+/// script quotes it in single quotes, so it holds none.
+const NO_LOGIN: &str = "whooper: Whooper gives its agents no GitHub login, so git cannot fetch from or push to GitHub here. Fetch the head of a PR with ask-read pr <owner/repo> <n>, and read history with ask-read git <owner/repo> <command>, which Whooper runs for you with its own login.";
 
 /// The environment variables that hand gh or git a credential, or that git reads extra config from,
 /// which no agent program inherits.
@@ -50,50 +44,11 @@ const REMOVED: [&str; 9] = [
     "GIT_CONFIG_COUNT",
 ];
 
-/// Fails unless [github] agent_token, when the config has it, is "keychain:<service>".
-pub fn check(values: &Object) -> Result<()> {
-    match config::table(values, "github").get("agent_token") {
-        None => Ok(()),
-        Some(value) if service_in(value).is_some() => Ok(()),
-        Some(_) => crate::fail!(
-            "whooper: [github] agent_token takes \"keychain:<service>\", the login keychain's generic password that holds the agents' read-only GitHub token; see {SETUP} and {}",
-            config::config_path().display()
-        ),
-    }
-}
-
-fn service_in(value: &Value) -> Option<&str> {
-    value
-        .as_str()?
-        .strip_prefix(KEYCHAIN)
-        .filter(|s| !s.trim().is_empty())
-}
-
-/// The agents' token, read from the keychain item the config names, or None when the config names
-/// none or the keychain has no such item, which `security` then says on stderr.
-fn token(whooper: &Whooper) -> Option<String> {
-    let service = service_in(config::table(&whooper.values, "github").get("agent_token")?)?;
-    let out = Command::new("security")
-        .args(["find-generic-password", "-s", service, "-w"])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        eprintln!(
-            "whooper: the login keychain has no generic password {service}, which [github] agent_token names, so agents get no GitHub token; see {SETUP}"
-        );
-        return None;
-    }
-    let token = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    (!token.is_empty()).then_some(token)
-}
-
-/// Sets command up to run with only the agents' GitHub access (see the module's comment). Call it
-/// after every other change to command's environment, so nothing put back a credential. Each file it
-/// needs is made when missing; one it can't make leaves gh or git with no config, which reads no
-/// login either.
-pub fn seal(command: &mut Command, whooper: &Whooper) {
+/// Sets command up to run with only the agents' GitHub access (see the module's comment): reads
+/// through broker, or none without one. Call it after every other change to command's environment,
+/// so nothing put back a credential. Each file it needs is made when missing; one it can't make
+/// leaves gh or git with no config, which reads no login either.
+pub fn seal(command: &mut Command, whooper: &Whooper, broker: Option<&Broker>) {
     let folder = whooper.state.join("agent-github");
     let gh = folder.join("gh");
     let gitconfig = folder.join("gitconfig");
@@ -107,35 +62,35 @@ pub fn seal(command: &mut Command, whooper: &Whooper) {
         .env("GIT_CONFIG_GLOBAL", &gitconfig)
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_SSH_COMMAND", "false");
-    match token(whooper) {
-        Some(token) => {
-            command.env("GH_TOKEN", &token).env("GITHUB_TOKEN", &token);
-        }
-        None => {
-            // gh's own message would say to run gh auth login, which gives agents nothing.
-            let bin = folder.join("bin");
-            if write_once(&bin.join("gh"), &no_token_gh(), 0o755).is_ok() {
-                let path = command
-                    .get_envs()
-                    .find(|(k, _)| *k == "PATH")
-                    .and_then(|(_, v)| v.map(|v| v.to_os_string()))
-                    .or_else(|| std::env::var_os("PATH"))
-                    .unwrap_or_default();
-                let mut paths = vec![bin];
-                paths.extend(std::env::split_paths(&path));
-                if let Ok(joined) = std::env::join_paths(paths) {
-                    command.env("PATH", joined);
-                }
-            }
+        .env("GIT_SSH_COMMAND", "false")
+        .env(broker::VAR, broker.map(Broker::value).unwrap_or_default());
+    let bin = folder.join("bin");
+    let shim = crate::fsx::me().map(|me| {
+        format!(
+            "#!/bin/sh\n# Whooper writes this file: its agents' gh, which reads through Whooper (src/agent/github.rs).\nexec '{}' ask-read github \"$@\"\n",
+            me.display().to_string().replace('\'', "'\\''")
+        )
+    });
+    if let Ok(shim) = shim
+        && write_once(&bin.join("gh"), &shim, 0o755).is_ok()
+    {
+        let path = command
+            .get_envs()
+            .find(|(k, _)| *k == "PATH")
+            .and_then(|(_, v)| v.map(|v| v.to_os_string()))
+            .or_else(|| std::env::var_os("PATH"))
+            .unwrap_or_default();
+        let mut paths = vec![bin];
+        paths.extend(std::env::split_paths(&path));
+        if let Ok(joined) = std::env::join_paths(paths) {
+            command.env("PATH", joined);
         }
     }
 }
 
 /// gh's empty config folder, which gh can't write in, and Whooper's git config: the user's name and
 /// email from their own git config, for a commit an ask makes in its checkout, and a credential helper
-/// that hands git GH_TOKEN for HTTPS, or prints NO_TOKEN without one. The helper reads the token from
-/// the environment, so the file holds none.
+/// that gives git no login and prints NO_LOGIN.
 fn prepare(gh: &Path, gitconfig: &Path) -> std::io::Result<()> {
     if !gh.is_dir() {
         fs::create_dir_all(gh)?;
@@ -162,9 +117,7 @@ fn prepare(gh: &Path, gitconfig: &Path) -> std::io::Result<()> {
         text.push_str("[user]\n");
         text.extend(user);
     }
-    let helper = format!(
-        "!f() {{ test \"$1\" = get || exit 0; if [ -n \"$GH_TOKEN\" ]; then echo username=x-access-token; echo \"password=$GH_TOKEN\"; else echo '{NO_TOKEN}' >&2; fi; }}; f"
-    );
+    let helper = format!("!f() {{ test \"$1\" = get || exit 0; echo '{NO_LOGIN}' >&2; }}; f");
     text.push_str(&format!(
         "[credential]\n\thelper =\n\thelper = \"{}\"\n",
         quoted(&helper)
@@ -175,10 +128,6 @@ fn prepare(gh: &Path, gitconfig: &Path) -> std::io::Result<()> {
 /// value inside a git config value's double quotes.
 fn quoted(value: &str) -> String {
     value.replace('\\', "\\\\").replace('"', "\\\"")
-}
-
-fn no_token_gh() -> String {
-    format!("#!/bin/sh\necho '{NO_TOKEN}' >&2\nexit 4\n")
 }
 
 /// Writes text at path with mode unless path holds it already, by renaming a whole file over it, so
@@ -197,18 +146,24 @@ fn write_once(path: &Path, text: &str, mode: u32) -> std::io::Result<()> {
 }
 
 /// whooper agent-env <command> [args]: runs a command as an agent's program would run, with only the
-/// agents' GitHub access, so `whooper agent-env gh auth status` shows whether the token works.
+/// agents' GitHub access and a broker of its own, whose log is agent-env.github-reads.jsonl in
+/// <state>/agent-github, so `whooper agent-env gh pr view 12 -R owner/repo` shows that agents read
+/// through Whooper, and `whooper agent-env gh api user` that they hold no login.
 pub fn agent_env(args: &[String]) -> Result<()> {
     let Some((program, rest)) = args.split_first() else {
         crate::fail!("usage: whooper agent-env <command> [args]");
     };
     let whooper = Whooper::load()?;
+    let folder = whooper.state.join("agent-github");
+    fs::create_dir_all(&folder)?;
+    let broker = Broker::start(folder.join("agent-env.github-reads.jsonl"))?;
     let mut command = Command::new(program);
     command.args(rest);
-    seal(&mut command, &whooper);
+    seal(&mut command, &whooper, Some(&broker));
     let status = command
         .status()
         .map_err(|e| crate::fsx::Exit::new(127, format!("whooper-agent-env: {program}: {e}")))?;
+    drop(broker);
     match status.code() {
         Some(0) => Ok(()),
         code => Err(crate::fsx::Exit::new(code.unwrap_or(1), String::new())),

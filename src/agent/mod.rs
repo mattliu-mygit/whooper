@@ -6,9 +6,11 @@
 //!
 //! What each job may do, on every CLI as far as it can say so:
 //!
-//! - Every job's programs get only the agents' read-only GitHub token, or none, never the user's own
-//!   gh login, git credentials, or SSH agent (github::seal). That is no OS sandbox: a program that
-//!   means to can still read the user's login from the keychain or ~/.ssh.
+//! - Every job's programs get no GitHub login, never the user's own gh login, git credentials, or SSH
+//!   agent (github::seal). Every job but a poll reads GitHub through a broker of its own, which
+//!   Whooper's process answers with the user's login for an allowlist of reads (broker.rs). That is
+//!   no OS sandbox: a program that means to can still read the user's login from the keychain or
+//!   ~/.ssh.
 //! - A review starts in the PR's head worktree and loads what a normal session there loads, with every
 //!   Slack write denied. It reads the other PRs
 //!   of its stack as an ask does, with whooper ask-read and its read-only checkouts. Claude returns
@@ -19,19 +21,21 @@
 //! - An ask runs with full access, like the user's own session: in a writable checkout of the PR's
 //!   head and merge base that its conversation keeps (src/ask_workspace.rs), with every permission
 //!   check bypassed, and the user's own settings and MCP servers, so it can write to Slack, which only
-//!   the prompt tells it not to do unless the user asks in the conversation. Its GitHub access is the
-//!   agents' read-only token, so it can't post to GitHub or push. It reads any PR's head from read-only checkouts with whooper ask-read
+//!   the prompt tells it not to do unless the user asks in the conversation. It reads GitHub through its
+//!   broker only, so it can't post to GitHub or push. It reads any PR's head from read-only checkouts
+//!   with whooper ask-read
 //!   (src/ask_trees.rs). A conversation's asks run in one session, which each follow-up resumes, and
 //!   which goes once the conversation lets its checkout folder go (src/ask_workspace.rs).
 //! - A run that only reads a review's record, as whooper rewrite-places's and whooper explain's, may
 //!   read the record, read-only checkouts of any PR's head, any PR with gh's PR read commands and
 //!   whooper ask-read, and the web, and writes nothing but its answer.
 //! - A request's resolution may only run gh pr list, gh pr view, and gh search prs, which read GitHub
-//!   with the agents' token, and writes nothing but its answer.
+//!   through its broker, and writes nothing but its answer.
 //!
 //! Each CLI runs in a session of its own (proc::spawn), so a time limit or a stop ends it with
 //! everything it started.
 
+pub mod broker;
 mod claude;
 mod codex;
 mod devin;
@@ -288,6 +292,24 @@ pub fn run_watched(
         Agent::Codex => codex::command(&mut s, job)?,
     };
     let acp = s.acp.take();
+    // The job's GitHub reader (broker.rs), which stops once the agent ends. A poll, whose prompt holds
+    // Slack posts, gets none.
+    let log = match job {
+        Job::Poll { .. } => None,
+        Job::Review { run, .. } => Some(run.join("github-reads.jsonl")),
+        Job::Resolve { prefix, .. } | Job::Ask { prefix, .. } | Job::Read { prefix, .. } => {
+            Some(with_suffix(prefix, ".github-reads.jsonl"))
+        }
+    };
+    let broker = log.and_then(|log| match broker::Broker::start(log) {
+        Ok(broker) => Some(broker),
+        Err(e) => {
+            eprintln!(
+                "whooper: could not start the agent's GitHub reader, so it reads no GitHub: {e}"
+            );
+            None
+        }
+    });
     let prepare = |command: &mut std::process::Command| {
         if let Some(folder) = folder {
             command.current_dir(folder);
@@ -298,7 +320,7 @@ pub fn run_watched(
         if let Some(path) = &s.path {
             command.env("PATH", path);
         }
-        github::seal(command, whooper);
+        github::seal(command, whooper, broker.as_ref());
         command.stdin(Stdio::null());
     };
     prepare(&mut command);
@@ -327,6 +349,7 @@ pub fn run_watched(
         }
         None => spawn_and_wait(&mut command),
     };
+    drop(broker);
     let Ended::Exited(status) = ended else {
         return Ok(ended);
     };
@@ -408,7 +431,7 @@ pub fn wording(agent: &str) -> BTreeMap<&'static str, String> {
 /// returns a PATH with that bin first and then env's PATH, or this process's when env sets none, so an
 /// agent's command is the short `ask-read ...` its allow rule matches: an ask's agent that wrote
 /// `W=<path>; $W ask-read ...` instead was denied, since a rule matches the command's text, not what a
-/// variable expands to. ask-read reads GitHub with the agents' token, as every agent program does
+/// variable expands to. ask-read reads GitHub through the job's broker, as the agents' gh does
 /// (github::seal).
 fn tools_path(
     folder: &Path,

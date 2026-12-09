@@ -109,8 +109,8 @@ pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
         } => {
             // Full access, like the user's own session: bypassPermissions approves every call, and the
             // user's settings, hooks, skills, and MCP servers load as in their own session, so the run
-            // can also post to GitHub, push, and write to Slack; only the prompt tells it not to unless
-            // the user asks. It starts in its workspace, the folder an ask holds
+            // can also write to Slack, which only the prompt tells it not to do unless the user asks; it
+            // holds no GitHub login (github::seal). It starts in its workspace, the folder an ask holds
             // (src/ask_workspace.rs), and the run directory, the tools folder (tools_path), and the
             // asks' read-only checkouts are added folders so it knows of them. Auto memory stays off, as
             // for every run, so an ask writes no notes for its checkout's path.
