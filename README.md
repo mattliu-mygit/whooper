@@ -439,7 +439,11 @@ no longer has.
 
 A review's outcome is `running` while a live whooper-review holds the PR's lock for the run, the
 rule whooper-ask follows; `waiting` for a review whooper-round did not start, because an earlier
-review in its round stopped at a cause that stops every review; `reviewed` once the review left
+review in its round stopped at a cause that stops every review; `not_reviewed` for a review whose
+fetch or setup failed and GitHub then said the PR was merged or closed, which leaves
+`not-reviewed.json` with that `state` in place of a failure, lists in Done with the line `Merged
+before the review started · nothing to review` (or `Closed …`, also whooper-status's and whooper-show's
+`nothing_to_review`), needs no one, and offers only Remove; `reviewed` once the review left
 findings that fit `schemas/findings.json` and no `failure.txt`; and `failed` otherwise, as for a run
 directory Whooper cannot read. Only
 `run.json` names the repo, so a review whooper-review stopped before that file was whole, such as when
@@ -544,13 +548,19 @@ the cause stops every review until you fix it, and `pr` when it stops only this 
 | `docker_unavailable` | Docker isn't running | `all` | The repo's setup script could not reach Docker, such as `Cannot connect to the Docker daemon`. |
 | `setup_failed` | The repo's setup script failed | `all` | The setup script failed any other way. |
 | `gh_signed_out` | gh isn't signed in to GitHub | `all` | GitHub refused the fetch of the PR's commits for want of a login. |
+| `base_branch_gone` | The PR's base branch is gone from GitHub | `pr` | The fetch found no branch by the base's name (`couldn't find remote ref`), as after the parent PR merged and GitHub deleted its branch. |
+| `commit_gone` | A commit of the PR is gone from GitHub | `pr` | GitHub no longer has a commit the fetch asks for (`not our ref`), as after a force push. |
 | `repo_not_configured` | Whooper isn't set up for this repo | `pr` | The cache has no clone of the repo. |
 | `agent_no_findings` | The review agent left no usable findings | `pr` | The agent ended without `findings.json`, or with findings that do not fit the schema. |
 | `time_limit` | The review ran past its time limit | `pr` | The run passed `[review] timeout_minutes`. |
 | `stopped_by_user` | You stopped the review | `pr` | `bin/whooper stop`, or the page's Stop, stopped it. Nothing retries it on its own. |
 | `unknown` | The review stopped unexpectedly | `pr` | Anything else, such as an interrupt or another failed command. |
 
-whooper-review saves the cause in `failure.json` as it stops the review. A review from before then
+whooper-review saves the cause in `failure.json` as it stops the review. A failed fetch keeps what git
+printed as `fetch.log` in the run directory, and `failure.txt` names what is gone with git's last
+lines. For a failed review whose `failure.json` names no log of its own, whooper-round saves all the
+review printed on its error output as `whooper-review.log` and adds it to `failure.json` (`log` and
+`detail`) and to `failure.txt`, so the review's page shows its last lines and where it all is. A review from before then
 gets the cause its `failure.txt` names by the wording whooper-review gave each step, and `unknown`
 when it names none or the review has no `failure.txt`, as after a `kill -9`.
 
@@ -1147,7 +1157,12 @@ too: whooper-review puts its work item on the recheck list unless the list holds
 the list keeps it until a review at its head is done or has failed 3 times there, so each later round
 reviews it again until then. While a GitHub review request names you, the next poll lists the PR as
 well, at the head it has now. A review you skip, even while it runs, or remove is not retried, and
-select drops the item of a PR GitHub merged or closed. A review that fails at a cause that stops
+select drops the item of a PR GitHub merged or closed. Right before reviews start, whooper-round asks
+GitHub, in one read of the PRs whose reviews start now (10 seconds at most), whether each PR is still
+open: a merged or closed PR's review does not start, its round's log says so, with no failure and no
+notification, the PR leaves the recheck list, and its sync entry and newest review are saved and
+marked as a sync would ([Sync with GitHub](#sync-with-github)); a read that fails lets the reviews
+start as before. A review that fails at a cause that stops
 every review leaves the round's other reviews waiting for the next round, as before. whooper-status
 gives a failed review `retry`, from the same files: `next_round`, whether the next round reviews the
 PR again on its own; `head_sha`, the head that review takes, or the review's own when none comes;
@@ -2609,7 +2624,8 @@ the recheck list while the commands above write to it.
   rule as `run.lock/`. `round.json` holds the round's start as a Unix time, how many items it
   selected, the list of PRs it is reviewing now, each as `<owner>/<repo>#<number>`, the PRs that
   wait to start, in order, as `queued`, whether it is a round of the reviews you queued alone
-  (`user`), and each finished review's PR and outcome: `reviewed`, `failed`, or `waiting`.
+  (`user`), and each finished review's PR and outcome: `reviewed`, `failed`, `waiting`, or
+  `not_reviewed` for a review not started, or stopped, because GitHub merged or closed its PR.
 - `run-now`: written by whooper-rerun and whooper-request --queue to ask whooper-run to start the
   reviews you queued now ([Reviews you ask for start now](#reviews-you-ask-for-start-now)); whooper-run
   or the running round deletes it as it takes it, and it stays while Whooper is paused.

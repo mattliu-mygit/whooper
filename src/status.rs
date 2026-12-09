@@ -38,6 +38,24 @@ pub const STOPPED_BY_USER: &str = "stopped-by-user";
 pub const PROGRESS: &str = "progress.json";
 /// The empty file whooper-remove leaves in the folder of a run the user removed from their lists.
 pub const REMOVED_BY_USER: &str = "removed-by-user";
+/// The file whooper-review leaves in the folder of a review it stopped because GitHub merged or closed
+/// the PR before the review got its commits: {"state": "merged" or "closed"}. Its outcome is
+/// not_reviewed.
+pub const NOT_REVIEWED: &str = "not-reviewed.json";
+
+/// What a review whose PR GitHub merged or closed before it started says, by the state NOT_REVIEWED
+/// holds, such as "Merged before the review started · nothing to review".
+pub fn nothing_to_review(run: &Path) -> Option<String> {
+    let saved = read_object(&run.join(NOT_REVIEWED))?;
+    let word = if str_of(&saved, "state") == Some("closed") {
+        "Closed"
+    } else {
+        "Merged"
+    };
+    Some(format!(
+        "{word} before the review started · nothing to review"
+    ))
+}
 
 /// The UTC start time and the PR number in a review run's ID, such as 20310727T010246Z-12, or None
 /// for a name that is not a run ID.
@@ -112,10 +130,20 @@ fn running_of(held: Vec<(i64, String)>, live: &lock::Processes) -> HashMap<Strin
 
 /// What stops a review, by the cause's ID: a summary, and whether it stops every review ("all") or
 /// only its PR's ("pr").
-const CAUSES: [(&str, &str, &str); 8] = [
+const CAUSES: [(&str, &str, &str); 10] = [
     ("docker_unavailable", "Docker isn't running", "all"),
     ("setup_failed", "The repo's setup script failed", "all"),
     ("gh_signed_out", "gh isn't signed in to GitHub", "all"),
+    (
+        "base_branch_gone",
+        "The PR's base branch is gone from GitHub",
+        "pr",
+    ),
+    (
+        "commit_gone",
+        "A commit of the PR is gone from GitHub",
+        "pr",
+    ),
     (
         "repo_not_configured",
         "Whooper isn't set up for this repo",
@@ -134,8 +162,9 @@ const CAUSES: [(&str, &str, &str); 8] = [
 /// What stopped a review, as {id, summary, scope}, from the step of whooper-review it stopped at and
 /// that step's error output: the setup script's failure is docker_unavailable when it could not reach
 /// Docker and setup_failed otherwise, and the fetch's is gh_signed_out when GitHub refused it for want
-/// of a login; a stop the user asked for (step stopped) is stopped_by_user. Any other step, such as an
-/// interrupt, is unknown.
+/// of a login, base_branch_gone when GitHub has no such branch as the base the review fetches by name,
+/// and commit_gone when GitHub no longer has a commit it fetches, as after a force push; a stop the
+/// user asked for (step stopped) is stopped_by_user. Any other step, such as an interrupt, is unknown.
 pub fn failure_cause(step: &str, output: &str) -> Value {
     static DOCKER: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)Cannot connect to the Docker daemon|failed to connect to the docker API|Is the docker daemon running").unwrap()
@@ -151,6 +180,8 @@ pub fn failure_cause(step: &str, output: &str) -> Value {
         "setup" if docker.is_match(output) => "docker_unavailable",
         "setup" => "setup_failed",
         "fetch" if signed_out.is_match(output) => "gh_signed_out",
+        "fetch" if output.contains("couldn't find remote ref") => "base_branch_gone",
+        "fetch" if output.contains("not our ref") => "commit_gone",
         "clone" => "repo_not_configured",
         "time-limit" => "time_limit",
         "findings" => "agent_no_findings",
@@ -222,7 +253,8 @@ pub struct Review {
 }
 
 /// Reads the review in the run folder: running while a live whooper-review runs it (running holds
-/// those runs, running_runs); waiting for one whooper-round did not start; reviewed once it ended with
+/// those runs, running_runs); waiting for one whooper-round did not start; not_reviewed for one
+/// whooper-review stopped because GitHub merged or closed the PR (NOT_REVIEWED); reviewed once it ended with
 /// findings that fit the schema and without failure.txt; and failed otherwise. A file that is missing,
 /// cut short, or does not fit reads as None, so a run folder Whooper cannot read gives a failed review
 /// rather than an error. The posted review is submit.json once it says posted. It is safe to approve
@@ -232,6 +264,8 @@ pub fn read_review(run: &Path, running: &HashMap<String, i64>, schema: &Value) -
         ("running", None)
     } else if run.join("waiting.json").exists() {
         ("waiting", None)
+    } else if run.join(NOT_REVIEWED).exists() {
+        ("not_reviewed", None)
     } else {
         let result = fsx::read_json(&run.join("findings.json"))
             .filter(|r| r.is_object() && check_findings(r, schema, "findings.json").is_ok());
@@ -277,6 +311,7 @@ const SUMMARY_FILES: &[&str] = &[
     "overview.invalid.json",
     SKIPPED_BY_USER,
     REMOVED_BY_USER,
+    NOT_REVIEWED,
     crate::rebase::REBASED,
     crate::follow_up::FILE,
     crate::carried::FILE,
@@ -311,6 +346,7 @@ fn summarize(run: &Path, schema: &Value) -> Value {
         "verdict": f.map(|f| f["approval"]["verdict"].clone()),
         "verdict_reason": verdict_reason(run, f),
         "not_reviewed_reason": f.filter(|f| f["status"] == "skipped").map(|f| f["skip_reason"].clone()),
+        "nothing_to_review": nothing_to_review(run),
         "findings": f.map(|f| f["findings"].as_array().map_or(0, Vec::len)).unwrap_or(0),
         "safe": review.safe,
         "posted": review.posted.as_ref().map(|s| json!({"event": s["request"]["event"], "at": modified_unix(&run.join("submit.json"))})),
@@ -323,7 +359,7 @@ fn summarize(run: &Path, schema: &Value) -> Value {
         "additions": additions,
         "deletions": deletions,
         "changed_files": changed_files,
-        "ended_at": modified_unix(&run.join("failure.txt")).or_else(|| modified_unix(&run.join("findings.json"))),
+        "ended_at": modified_unix(&run.join("failure.txt")).or_else(|| modified_unix(&run.join("findings.json"))).or_else(|| modified_unix(&run.join(NOT_REVIEWED))),
         "rebased": rebased(run),
         "follow_up": follow_up_counts(run),
         // Whether the overview's places are from before does, risk, and check, which whooper
@@ -1453,7 +1489,7 @@ impl<'a> Reader<'a> {
         // it in Not reviewed and may ask for the review anyway.
         let needs_you = !superseded
             && rerun_at.is_none()
-            && !matches!(outcome, "running" | "waiting")
+            && !matches!(outcome, "running" | "waiting" | "not_reviewed")
             && posted.is_none()
             && !skipped
             && !removed
@@ -1525,10 +1561,12 @@ impl<'a> Reader<'a> {
                 .filter(|_| !superseded && rerun_at.is_none())
                 .and_then(|r| self.next_review(run, r, item, outcome)),
         });
-        // Past serde_json's json! limit of keys in one object; only a running review has it.
+        // Past serde_json's json! limit of keys in one object; only a running review has progress.
         if running && !progress.is_null() {
             record["progress"] = progress;
         }
+        // What a review of a PR GitHub merged or closed before the review started says.
+        record["nothing_to_review"] = ended_review("nothing_to_review");
         record.as_object().cloned().unwrap()
     }
 }
@@ -2002,7 +2040,8 @@ fn rerun_queued(review: &Object) -> bool {
 
 /// The status group of a PR's newest review: None once the user removed it; done once the user
 /// skipped it; reviewing while a rerun the user queued waits for its round, since the next review is
-/// on its way as for one that waits, and the run it reruns no longer needs the user; not-reviewed
+/// on its way as for one that waits, and the run it reruns no longer needs the user; done when GitHub
+/// merged or closed the PR before the review started, which left nothing to review; not-reviewed
 /// when the review agent declined to review the PR, until the user skips or submits it; ready or look
 /// while it waits on the user's decision; done once the user is finished with it; reviewing while it
 /// runs or waits without a cause that stops every review; waiting while it waits or failed at such a
@@ -2013,6 +2052,9 @@ fn review_group(review: &Object) -> Option<&'static str> {
     }
     if review["skipped_by_user"] != true && rerun_queued(review) {
         return Some("reviewing");
+    }
+    if review["outcome"] == "not_reviewed" {
+        return Some("done");
     }
     let reviewed = review["outcome"] == "reviewed";
     if reviewed
@@ -2119,6 +2161,12 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
             Some(at) => format!("{verb} {}", short_date(at, now)),
             None => verb.to_string(),
         }
+    } else if let Some(words) = review
+        .get("nothing_to_review")
+        .and_then(Value::as_str)
+        .filter(|_| outcome == "not_reviewed")
+    {
+        words.to_string()
     } else if review["skipped_by_user"] == true {
         review
             .get("skip_reason")
@@ -2192,7 +2240,9 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
     // when it started, and drops a row action that manifest does not declare. whooper-rerun reads the
     // run's run.json, which a run that stopped before writing it lacks, as its missing head shows.
     // Review anyway queues the full review a Not reviewed row lacks, in place of a plain rerun.
-    if !running && repo.is_some() && review["head_sha"].is_string() {
+    // A PR GitHub merged or closed before its review started has nothing to review or skip.
+    let nothing = outcome == "not_reviewed";
+    if !running && !nothing && repo.is_some() && review["head_sha"].is_string() {
         actions.push(if group == "not-reviewed" {
             "review-anyway"
         } else {
@@ -2203,7 +2253,7 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
     if stalled {
         actions.extend(["stop", "retry"]);
     }
-    if review["submitted"].is_null() && review["skipped_by_user"] == false {
+    if review["submitted"].is_null() && review["skipped_by_user"] == false && !nothing {
         actions.push("skip");
     }
     if !running {
@@ -2930,6 +2980,7 @@ pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
         "title": title,
         "author": author,
         "outcome": review.outcome,
+        "nothing_to_review": nothing_to_review(&run),
         "findings": findings,
         "safe_to_approve": review.safe,
         "drafts": drafts,
@@ -3024,13 +3075,28 @@ mod tests {
     }
 
     #[test]
+    fn a_fetch_of_a_branch_or_commit_github_no_longer_has_names_what_is_gone() {
+        assert_eq!(
+            failure_cause(
+                "fetch",
+                "fatal: couldn't find remote ref feature/ledger-overview\n"
+            ),
+            cause("base_branch_gone")
+        );
+        assert_eq!(
+            failure_cause(
+                "fetch",
+                "fatal: remote error: upload-pack: not our ref 2717784056394487c522fdabf31e2a5d4141ce73\n"
+            ),
+            cause("commit_gone")
+        );
+        assert_eq!(cause("base_branch_gone")["scope"], "pr");
+    }
+
+    #[test]
     fn any_other_fetch_failure_is_unknown() {
-        for output in [
-            "fatal: couldn't find remote ref no-such-branch\n",
-            "fatal: unable to access 'https://github.com/example-org/example-repo.git/': Could not resolve host: github.com\n",
-        ] {
-            assert_eq!(failure_cause("fetch", output), cause("unknown"));
-        }
+        let output = "fatal: unable to access 'https://github.com/example-org/example-repo.git/': Could not resolve host: github.com\n";
+        assert_eq!(failure_cause("fetch", output), cause("unknown"));
     }
 
     #[test]
@@ -3060,6 +3126,8 @@ mod tests {
                 {"id": "docker_unavailable", "summary": "Docker isn't running", "scope": "all"},
                 {"id": "setup_failed", "summary": "The repo's setup script failed", "scope": "all"},
                 {"id": "gh_signed_out", "summary": "gh isn't signed in to GitHub", "scope": "all"},
+                {"id": "base_branch_gone", "summary": "The PR's base branch is gone from GitHub", "scope": "pr"},
+                {"id": "commit_gone", "summary": "A commit of the PR is gone from GitHub", "scope": "pr"},
                 {"id": "repo_not_configured", "summary": "Whooper isn't set up for this repo", "scope": "pr"},
                 {"id": "agent_no_findings", "summary": "The review agent left no usable findings", "scope": "pr"},
                 {"id": "time_limit", "summary": "The review ran past its time limit", "scope": "pr"},

@@ -7,7 +7,9 @@
 //! finished follow-up (src/follow_up.rs) says so, with how many of the user's comments were addressed.
 //! When a review stops at a cause that stops every review, such as a setup script that cannot reach Docker,
 //! the round starts none of its remaining reviews: each waits, with that cause, and goes on the recheck
-//! list, while the reviews already running go on to their end. Only one round runs at a time: it holds
+//! list, while the reviews already running go on to their end. Right before reviews start, it asks
+//! GitHub in one read whether their PRs are still open (closed_now): a merged or closed PR's review
+//! does not start, which is no failure and sends no notification. Only one round runs at a time: it holds
 //! <state>/round.lock, whose round.json holds when the round started and the PRs it reviews now. When
 //! the round ends it writes last-round.json and adds the round to rounds.jsonl with a reason. It exits
 //! 0 when the poll steps succeeded and 1 when one failed.
@@ -285,6 +287,60 @@ fn add_user_work(
     added
 }
 
+/// Whether GitHub merged or closed the PR of items[next], whose review is about to start: the PR's
+/// state, merged or closed, or None while it is open or GitHub couldn't say. Unless looked holds the PR
+/// already, it asks, in one read (sync::look_closed), about the PRs of the free items from next on, the
+/// reviews that start now, and notes what it found in looked; a read that fails says why once and
+/// lets their reviews start as before.
+fn closed_now(
+    whooper: &Whooper,
+    items: &[Object],
+    next: usize,
+    free: usize,
+    looked: &mut BTreeMap<String, Option<String>>,
+) -> Option<String> {
+    let pr = pr_of(&items[next]);
+    if !looked.contains_key(&pr) {
+        let batch: Vec<(String, i64)> = items[next..(next + free.max(1)).min(items.len())]
+            .iter()
+            .map(|i| {
+                (
+                    str_of(i, "repo").unwrap_or("").to_string(),
+                    i["pr"].as_i64().unwrap_or(0),
+                )
+            })
+            .collect();
+        let found = config::read_sync(&whooper.values)
+            .map_err(|e| e.message)
+            .and_then(|settings| sync::look_closed(&whooper.state, &settings, &batch));
+        let closed = found.unwrap_or_else(|why| {
+            println!(
+                "=== {} could not check on GitHub that {} still open, so {} as before: {why}",
+                local_clock(),
+                if batch.len() == 1 {
+                    format!("{pr} is")
+                } else {
+                    format!("{} PRs are", batch.len())
+                },
+                if batch.len() == 1 {
+                    "its review starts"
+                } else {
+                    "their reviews start"
+                },
+            );
+            vec![]
+        });
+        for (repo, number) in &batch {
+            let state = closed
+                .iter()
+                .find(|c| c.repo == *repo && c.pr == *number)
+                .map(|c| c.state.clone());
+            looked.insert(format!("{repo}#{number}"), state);
+        }
+    }
+    looked.get(&pr).cloned().flatten()
+}
+
 /// Writes the round's queue to items/selected.jsonl, which whooper status reads for the PRs the round
 /// reviews.
 fn write_selected(items: &Path, queue: &[Object]) -> Result<()> {
@@ -523,7 +579,11 @@ pub fn round(user: bool) -> Result<()> {
         let mut held: Option<usize> = None;
         // The order the user set as the round last read it.
         let mut last_order: Vec<String> = vec![];
+        // What GitHub said, as reviews were about to start, of each PR it was asked about since the
+        // round last looked for a free slot: its state once merged or closed, else None (closed_now).
+        let mut looked: BTreeMap<String, Option<String>> = BTreeMap::new();
         loop {
+            looked.clear();
             // The reviews the user queued since the round started go ahead of the rest that wait.
             // round.json lists them once they started or wait for a slot, below, so start_now never
             // reads one as waiting that starts at once.
@@ -550,6 +610,8 @@ pub fn round(user: bool) -> Result<()> {
             while next < selected_items.len() && !proc::stopping() {
                 if blocked.is_none() {
                     let (limit, why) = parallel_for(&whooper, &state, &selected_items[next]);
+                    // How many reviews may start now, the next one among them.
+                    let free = limit.saturating_sub(running.len());
                     if running.len() >= limit {
                         if let Some(why) = why.filter(|_| held != Some(next)) {
                             let item = &selected_items[next];
@@ -560,6 +622,35 @@ pub fn round(user: bool) -> Result<()> {
                             );
                             held = Some(next);
                         }
+                        break;
+                    }
+                    // A review of a PR GitHub merged or closed since the round's data was read does
+                    // not start: there is nothing left to review, which is no failure.
+                    if let Some(state_on_github) =
+                        closed_now(&whooper, &selected_items, next, free, &mut looked)
+                    {
+                        let item = selected_items.remove(next);
+                        let pr = pr_of(&item);
+                        println!(
+                            "--- {pr} {} not started: {state_on_github} on GitHub, so there is nothing to review",
+                            str_of(&item, "kind").unwrap_or("")
+                        );
+                        if let Err(e) = work::unlist(&state, &item) {
+                            println!(
+                                "=== {} could not take {pr} off the recheck list: {}",
+                                local_clock(),
+                                e.message
+                            );
+                        }
+                        held = None;
+                        push(&mut record, &pr, "not_reviewed");
+                        write_selected(&items, &selected_items)?;
+                        record.insert("selected".into(), json!(selected_items.len()));
+                        note(&mut record, &selected_items, next, &running);
+                        save(&record_path, &Value::Object(record.clone()))?;
+                        continue;
+                    }
+                    if proc::stopping() {
                         break;
                     }
                 }
@@ -628,6 +719,17 @@ pub fn round(user: bool) -> Result<()> {
                 continue;
             }
             let outcome = match ended.ended {
+                // GitHub merged or closed the PR while the review fetched it (whooper-review's
+                // not_reviewed), which is no failure.
+                Ended::Exited(_)
+                    if !run.as_os_str().is_empty() && run.join(status::NOT_REVIEWED).exists() =>
+                {
+                    println!(
+                        "review of {pr} ended: {}",
+                        status::nothing_to_review(run).unwrap_or_default()
+                    );
+                    "not_reviewed"
+                }
                 Ended::Exited(0) => {
                     let findings =
                         fsx::read_json(&run.join("findings.json")).unwrap_or(Value::Null);
@@ -671,13 +773,23 @@ pub fn round(user: bool) -> Result<()> {
                 }
                 Ended::Exited(_) => {
                     println!("review of {pr} failed");
+                    // The review page shows the end of the review's error output, and where it all is.
+                    if !run.as_os_str().is_empty() {
+                        crate::review::keep_error_output(run, &ended.err);
+                    }
+                    let failure = (!run.as_os_str().is_empty())
+                        .then(|| fsx::read_json(&run.join("failure.json")))
+                        .flatten();
+                    let summary = failure
+                        .as_ref()
+                        .and_then(|f| f["summary"].as_str())
+                        .unwrap_or("The review stopped unexpectedly");
                     notify(
                         &whooper,
                         &format!("Whooper: {pr} review failed"),
-                        "See whooper-round's output.",
+                        &format!("{summary}. Its review page says more."),
                     );
-                    if !run.as_os_str().is_empty()
-                        && let Some(failure) = fsx::read_json(&run.join("failure.json"))
+                    if let Some(failure) = failure
                         && failure["scope"] == "all"
                         && blocked.is_none()
                     {

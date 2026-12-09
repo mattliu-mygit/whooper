@@ -27,7 +27,9 @@
 //!
 //! While it runs, the review holds the PR's lock, <state>/locks/<owner>-<repo>-<pr>/, with its process
 //! ID in pid, the run ID in run_id, and in work/ the files it makes for itself, such as the list of
-//! changed files the setup and teardown scripts get. On exit, a run that did not finish first counts as
+//! changed files the setup and teardown scripts get. A review whose fetch, preparation, or setup
+//! fails while GitHub says the PR is merged or closed ends as not reviewed (NOT_REVIEWED), with no
+//! failure, and exits 0. On exit, any other run that did not finish first counts as
 //! a failure in its record and leaves why as failure.txt, with the cause in failure.json, and its work
 //! item goes on the recheck list unless the list holds the PR or the user skipped the review, so later
 //! rounds retry it until a review at its head is done or has failed 3 times there; then the
@@ -62,7 +64,7 @@ use serde_json::{Value, json};
 use crate::config::{self, Whooper};
 use crate::fsx::{self, Exit, Object, Result, read_object, str_of};
 use crate::proc::{self, Ended};
-use crate::status::{PROGRESS, SKIPPED_BY_USER, STOPPED_BY_USER, failure_cause};
+use crate::status::{NOT_REVIEWED, PROGRESS, SKIPPED_BY_USER, STOPPED_BY_USER, failure_cause};
 use crate::work::{list_failed, mark_new_commits, write_record};
 use crate::{agent, checkouts, lock, prompt};
 
@@ -82,9 +84,63 @@ fn tail(text: &str, n: usize) -> String {
     lines[lines.len().saturating_sub(n)..].join("\n")
 }
 
+/// The file in a failed review's run directory that keeps everything whooper-review printed on its
+/// error output, which whooper-round saves once the review ended (keep_error_output).
+pub const ERROR_LOG: &str = "whooper-review.log";
+
+/// Saves err, all a failed review printed on its error output, as ERROR_LOG in run, and when the
+/// review's failure.json names no log of its own, as for a command that failed without a reason of
+/// its own, points failure.json and failure.txt at it with its last TAIL_LINES lines, as for a failed
+/// setup script, so the review's page shows them.
+pub fn keep_error_output(run: &Path, err: &str) {
+    let log = run.join(ERROR_LOG);
+    if err.trim().is_empty() || !run.is_dir() || fs::write(&log, err).is_err() {
+        return;
+    }
+    let Some(mut cause) = read_object(&run.join("failure.json")) else {
+        return;
+    };
+    if cause.contains_key("log") {
+        return;
+    }
+    let lines = tail(err, TAIL_LINES);
+    cause.insert("log".into(), json!(ERROR_LOG));
+    cause.insert("detail".into(), json!(lines));
+    let _ = fsx::write_file(
+        &run.join("failure.json"),
+        &Value::Object(cause).to_string(),
+        false,
+    );
+    if let Some(reason) = fsx::read_text(&run.join("failure.txt")) {
+        let _ = fs::write(
+            run.join("failure.txt"),
+            format!(
+                "{}\n\nThe last lines of {}, which holds all it printed:\n{lines}\n",
+                reason.trim_end(),
+                log.display()
+            ),
+        );
+    }
+}
+
 /// What failure.txt says when the review stops at a command that failed, without its own reason.
 const UNEXPECTED: &str =
     "the review stopped at an unexpected error; see whooper-review's error output";
+
+/// Why the fetch of the PR's commits failed, from what git printed, for failure.txt: base, the branch
+/// or commit the review diffs against, is gone from GitHub, as after its PR merged and GitHub deleted
+/// the branch; a commit the review fetches is gone, as after a force push; or git's own reason.
+fn fetch_failure(printed: &str, base: &str) -> String {
+    if printed.contains("couldn't find remote ref") {
+        format!(
+            "GitHub has no branch {base} any more, the PR's base, so the review couldn't fetch it; the PR may have merged, or its base branch was deleted"
+        )
+    } else if printed.contains("not our ref") {
+        "GitHub no longer has a commit the review fetches, as after a force push".into()
+    } else {
+        "the fetch of the PR's commits from GitHub failed".into()
+    }
+}
 
 /// The environment every program a review runs gets: no GitHub login, as gh sends the token "disabled"
 /// and git's credential helper (gh) hands git the same, and temporary files in the run directory.
@@ -821,7 +877,8 @@ impl Review {
         // gh is signed out.
         self.step = "fetch".into();
         self.phase("fetch");
-        let log = work.join("fetch.log");
+        // The run directory keeps what git printed as fetch.log when the fetch fails.
+        let log = run.join("fetch.log");
         self.step_log = Some(log.clone());
         let fetched = git(&core)
             .args(["fetch", "--quiet", "--no-write-fetch-head", "origin"])
@@ -830,10 +887,18 @@ impl Review {
             .stdin(Stdio::null())
             .stderr(fs::File::create(&log)?)
             .status()?;
-        eprint!("{}", fsx::read_text(&log).unwrap_or_default());
+        let printed = fsx::read_text(&log).unwrap_or_default();
+        eprint!("{printed}");
         proc::check()?;
         if !fetched.success() {
-            return Err(Exit::new(proc::code(fetched), ""));
+            self.failure_detail = Some(("fetch.log".into(), tail(&printed, TAIL_LINES)));
+            return Err(Exit::new(
+                proc::code(fetched),
+                format!("whooper-review: {}", fetch_failure(&printed, &base_source)),
+            ));
+        }
+        if printed.trim().is_empty() {
+            let _ = fs::remove_file(&log);
         }
         self.step = "prepare".into();
         self.phase("prepare");
@@ -1327,6 +1392,18 @@ impl Review {
             if !e.message.is_empty() {
                 eprintln!("{}", e.message);
             }
+            // A review that failed before its agent started, as when the base branch it fetches is
+            // gone, may have lost a race with GitHub merging or closing the PR, and then nothing is left
+            // to review, which is no failure.
+            if e.code != 130
+                && self.has_run
+                && matches!(self.step.as_str(), "fetch" | "prepare" | "setup")
+                && let Some(state_on_github) = self.closed_on_github()
+            {
+                self.not_reviewed(&state_on_github);
+                self.finish();
+                return Ok(());
+            }
             let stopped_by_user = self.run.join(STOPPED_BY_USER).exists();
             let reason = if e.code == 130 && stopped_by_user {
                 "you stopped the review; Rerun review starts it again".to_string()
@@ -1360,6 +1437,42 @@ impl Review {
         }
         self.finish();
         result
+    }
+
+    /// GitHub's state of the PR now, merged or closed, once it is no longer open; None while it is open
+    /// or when the look fails, which says why.
+    fn closed_on_github(&self) -> Option<String> {
+        let settings = config::read_sync(&self.whooper.values).ok()?;
+        let repo = str_of(&self.item, "repo")?.to_string();
+        let pr = self.item["pr"].as_i64()?;
+        match crate::sync::look_closed(&self.whooper.state, &settings, &[(repo, pr)]) {
+            Ok(closed) => closed.into_iter().next().map(|c| c.state),
+            Err(why) => {
+                eprintln!(
+                    "whooper-review: couldn't check whether the PR is still open on GitHub: {why}"
+                );
+                None
+            }
+        }
+    }
+
+    /// Leaves the review of a PR GitHub merged or closed, state_on_github, before the review got its
+    /// commits as not reviewed: NOT_REVIEWED in the run directory and no failure, a record that says
+    /// not_reviewed and counts no failure, and the PR off the recheck list, as select takes a merged or
+    /// closed PR's item off it.
+    fn not_reviewed(&self, state_on_github: &str) {
+        let state = &self.whooper.state;
+        let _ = fsx::write_file(
+            &self.run.join(NOT_REVIEWED),
+            &json!({"state": state_on_github}).to_string(),
+            false,
+        );
+        let _ = write_record(state, &self.item, "not_reviewed");
+        let _ = crate::work::unlist(state, &self.item);
+        eprintln!(
+            "whooper-review: GitHub {state_on_github} {} before the review started, so there is nothing to review",
+            crate::round::pr_of(&self.item)
+        );
     }
 
     fn finish(mut self) {

@@ -10,6 +10,7 @@ mod caches;
 mod carried;
 mod checkouts;
 mod cleanup;
+mod closed_prs;
 mod code_explain;
 mod commands;
 mod common;

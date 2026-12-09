@@ -554,25 +554,44 @@ fn skipping_a_review_a_round_runs_stops_it_quietly_and_holds_back_its_pr_until_u
 }
 
 #[test]
-fn a_review_stopped_by_a_failed_command_saves_a_fixed_reason() {
+fn a_fetch_of_a_base_branch_github_deleted_names_the_branch_and_keeps_what_git_printed() {
     let w = Whooper::new();
     let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
-    // origin has no such branch, so the fetch fails once the run directory exists.
+    // origin has no such branch, as after the parent PR merged and GitHub deleted its branch, so the
+    // fetch fails once the run directory exists. The fake gh fails, so the review can't tell whether
+    // the PR itself merged, and fails as before.
     let mut work = read_json(&item);
     work["base_ref"] = json!("no-such-branch");
     fs::write(&item, work.to_string()).unwrap();
     let out = w.run(&["review", item.to_str().unwrap()]);
     let run = only_run(&w);
     assert_eq!(out.status.code(), Some(128));
-    // git's own message is in the review's error output, where failure.txt points.
+    let err = String::from_utf8_lossy(&out.stderr);
     assert!(
-        String::from_utf8_lossy(&out.stderr).contains("couldn't find remote ref no-such-branch")
+        err.contains("couldn't find remote ref no-such-branch"),
+        "{err}"
     );
+    assert!(
+        err.contains("couldn't check whether the PR is still open on GitHub"),
+        "{err}"
+    );
+    let log = run.join("fetch.log");
     assert_eq!(
         fs::read_to_string(run.join("failure.txt")).unwrap(),
-        "the review stopped at an unexpected error; see whooper-review's error output\n"
+        format!(
+            "GitHub has no branch no-such-branch any more, the PR's base, so the review couldn't fetch it; the PR may have merged, or its base branch was deleted\n\nThe last lines of {}, which holds all it printed:\nfatal: couldn't find remote ref no-such-branch\n",
+            log.display()
+        )
     );
-    assert_eq!(read_json(&run.join("failure.json"))["id"], "unknown");
+    assert_eq!(
+        read_json(&run.join("failure.json")),
+        json!({"id": "base_branch_gone", "summary": "The PR's base branch is gone from GitHub",
+               "scope": "pr", "log": "fetch.log", "detail": "fatal: couldn't find remote ref no-such-branch"})
+    );
+    // whooper show gives the page the log's path, which the failed review's screen shows.
+    let shown: Value =
+        serde_json::from_str(&w.ok(&["show", run.file_name().unwrap().to_str().unwrap()])).unwrap();
+    assert_eq!(shown["failure_log"], json!(log.display().to_string()));
 }
 
 /// Writes the result a fake claude's review run prints, with findings that fit.

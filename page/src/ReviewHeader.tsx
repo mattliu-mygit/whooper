@@ -156,7 +156,8 @@ export function ReviewHeader(props: {
         const removed = () => !earlier() && review().removed_by_user;
         const canRerun = () => rerunnable(store);
         // whooper-skip stops a review that runs, and Whooper starts no new review of the PR until Undo.
-        const canSkip = () => !earlier() && !removed() && review().submitted === null;
+        // A PR GitHub merged or closed before its review started left nothing to skip.
+        const canSkip = () => !earlier() && !removed() && review().submitted === null && review().outcome !== "not_reviewed";
         const canRemove = () => !earlier() && !running() && !removed();
         const newCommits = () =>
           !earlier() && !running() && review().head_sha !== null && review().pr_head_sha !== null && review().head_sha !== review().pr_head_sha;

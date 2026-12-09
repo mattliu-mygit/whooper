@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, Match, Show, Switch, untrack } from "solid-js";
 import { CausesTab } from "./Causes";
-import { FailedReview, NotReviewed, RunningReview } from "./FailedReview";
+import { FailedReview, NothingToReview, NotReviewed, RunningReview } from "./FailedReview";
 import { ReviewScreen } from "./Review";
 import { ReviewHeader } from "./ReviewHeader";
 import { createListFilters, PastTab, ReviewsTab, waitingCount } from "./Reviews";
@@ -195,6 +195,9 @@ export function App(props: { store: PageStore }) {
                             </Match>
                             <Match when={shown().outcome === "running"}>
                               <RunningReview shown={shown()} />
+                            </Match>
+                            <Match when={shown().outcome === "not_reviewed"}>
+                              <NothingToReview shown={shown()} />
                             </Match>
                             <Match when={true}>
                               <FailedReview store={store} shown={shown()} />
