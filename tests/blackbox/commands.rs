@@ -271,7 +271,13 @@ fn the_manifest_names_only_bin_whooper_and_files_in_the_checkout() {
         // The actions that write to GitHub, and only they, ask the user to confirm first.
         let posts = matches!(
             action["name"].as_str(),
-            Some("submit" | "edit-review-message" | "comment-on-pr")
+            Some(
+                "submit"
+                    | "edit-review-message"
+                    | "comment-on-pr"
+                    | "approve-review"
+                    | "withdraw-approval"
+            )
         );
         assert_eq!(action["confirm"], posts, "{}", action["name"]);
     }

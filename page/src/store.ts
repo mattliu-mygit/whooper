@@ -14,6 +14,7 @@ import {
   type FileLines,
   type HeadCheck,
   type PostedMessage,
+  type ReviewDecision,
   type DraftChange,
   type Finding,
   type QueuedReview,
@@ -1297,6 +1298,18 @@ export function createPageStore(link: HostLink) {
      * the user confirms, for a review submitted without a message, which GitHub can't add one to.
      * Resolves with what it printed. */
     commentOnPr: async (text: string) => String(await holding(() => call("comment-on-pr", [runId(), text]))).trim(),
+    /** Reads the open review's decision from Whooper and the PR's head from GitHub now, with whooper
+     * review-decision show, before the user approves, so the page says which commit it approves. */
+    readDecision: async () => (await readCall("review-decision", [runId()])) as ReviewDecision,
+    /** Asks Prompting Time to approve the open review's PR with a new review at head, the PR's head
+     * readDecision read, with the message when there is one, which it does only after the user
+     * confirms; whooper refuses, with exit 13, a head that moved since. Resolves with what it printed. */
+    approveReview: async (head: string, message: string) =>
+      String(await holding(() => call("approve-review", [runId(), "--head", head, ...(message.trim() ? ["--message", message] : [])]))).trim(),
+    /** Asks Prompting Time to withdraw the open review's approval with message, which it does only
+     * after the user confirms: whooper dismisses it, or requests changes when GitHub refuses that.
+     * Resolves with what it printed, which says which it did. */
+    withdrawApproval: async (message: string) => String(await holding(() => call("withdraw-approval", [runId(), "--message", message]))).trim(),
     /** Asks Prompting Time to run whooper-submit, which it does only after the user confirms, with
      * flags such as --approve-anyway that the user chose after the page asked or after a refusal. A comment review stays open
      * and says what whooper-submit printed. An approval goes back to the list as Back to the list does,

@@ -32,6 +32,8 @@ import {
   type MessageEdit,
   type PrComment,
   type PostedMessage,
+  type DecisionChange,
+  type ReviewDecision,
   type Shown,
   type UserStart,
   type WhooperStatus,
@@ -67,6 +69,17 @@ export interface FakeHostOptions {
    * request whooper review-message comment --print wrote, and returns whether the user confirmed.
    * Without it every comment is cancelled. */
   confirmComment?: (text: string) => boolean | Promise<boolean>;
+  /** Prompting Time's confirmation of an approval or a withdrawal of one (approve-review,
+   * withdraw-approval): gets the text it would show for the request whooper review-decision --print
+   * wrote, and returns whether the user confirmed. Without it every change is cancelled. */
+  confirmDecision?: (text: string) => boolean | Promise<boolean>;
+  /** The PR's head on GitHub, by run, which review-decision reads and an approval approves; without
+   * it, the commit the posted review was on. Read at each call, so a test can move it. */
+  prHead?: (runId: string) => string;
+  /** What GitHub says when it refuses to dismiss an approval, such as "HTTP 403: Must have admin
+   * rights to Repository.", after which withdraw-approval requests changes instead; without it
+   * GitHub dismisses it. */
+  dismissRefused?: string;
   /** GitHub's answer to a confirmed submit, after whooper-submit claimed submit.json, saying posting,
    * which the page hears of as a changed file: resolves once it posted, or rejects with why posting
    * failed, after which the claim is gone as whooper-submit deletes it; without it, it posts at once. */
@@ -338,6 +351,8 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
   const messageEdits = new Map<string, MessageEdit[]>();
   /** submit.json's added_comments, by run. */
   const addedComments = new Map<string, PrComment[]>();
+  /** submit.json's decision_changes, by run. */
+  const decisionChanges = new Map<string, DecisionChange[]>();
   /** The runs whose submit claimed submit.json and posts. */
   const posting = new Set<string>();
   // The reviews the status starts with marked as skipped or removed stay so until the page undoes it.
@@ -540,7 +555,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       review.skipped_by_user = skipped.has(review.run_id);
       if (skipReasons.has(review.run_id)) review.skip_reason = skipReasons.get(review.run_id);
       review.removed_by_user = removed.has(review.run_id);
-      if (submitted.has(review.run_id)) review.submitted = { event: draftsOf(review.run_id).event, at: "2031-07-27T15:40:00-07:00" };
+      if (submitted.has(review.run_id)) review.submitted = { event: decisionChanges.get(review.run_id)?.at(-1)?.to ?? draftsOf(review.run_id).event, at: "2031-07-27T15:40:00-07:00" };
       if (review.skipped_by_user || review.removed_by_user || review.submitted) review.needs_you = false;
       // A review whooper stop stopped fails, as stopped by the user, with no progress.
       if (stopped.has(review.run_id)) {
@@ -618,6 +633,8 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     const shown = shownAsSaved(runId);
     if (messageEdits.has(runId) && shown.submitted) shown.submitted = { ...shown.submitted, message_edits: structuredClone(messageEdits.get(runId)!) };
     if (addedComments.has(runId) && shown.submitted) shown.submitted = { ...shown.submitted, added_comments: structuredClone(addedComments.get(runId)!) };
+    if (decisionChanges.has(runId) && shown.submitted)
+      shown.submitted = { ...shown.submitted, decision_changes: [...(shown.submitted.decision_changes ?? []), ...structuredClone(decisionChanges.get(runId)!)] };
     return shown;
   }
 
@@ -1279,6 +1296,57 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         changed([`runs/${runId}/submit.json`]);
         return `posted the comment on the PR: ${url}\n`;
       }
+      case "review-decision":
+        return reviewDecision(runId);
+      case "approve-review":
+      case "withdraw-approval": {
+        if (args.some((arg) => arg.startsWith("--print") || arg.startsWith("--expect")))
+          throw new Error(`${action} asks to confirm first, so Prompting Time adds --print and --expect itself.`);
+        const now = reviewDecision(runId);
+        const flag = (name: string) => (rest.includes(name) ? rest[rest.indexOf(name) + 1] : undefined);
+        const text = (flag("--message") ?? "").trimEnd();
+        const { repo, pr } = record(runId);
+        const at = new Date().toISOString();
+        const changes = decisionChanges.get(runId) ?? [];
+        const posted = 8000 + changes.length;
+        const postedUrl = `https://github.com/${repo}/pull/${pr}#pullrequestreview-${posted}`;
+        if (action === "approve-review") {
+          if (now.decision === "APPROVE")
+            throw new CallError("whooper review-decision approve: nothing posted: your review already approves the PR; withdraw takes the approval back", { stage: "preview", exit_code: 1 });
+          const head = flag("--head");
+          if (head && head !== now.pr_head)
+            throw new CallError(`whooper review-decision approve: nothing posted: the PR's head moved since you opened it: it is now ${now.pr_head}, not ${head}. Look again at what you approve.`, {
+              stage: "preview",
+              exit_code: 13,
+            });
+          const request = { repo, pr: String(pr), replaces: now.decision, reviewed_commit: now.reviewed_commit, review: { commit_id: now.pr_head, event: "APPROVE", ...(text ? { body: text } : {}) } };
+          if (!(await options.confirmDecision?.(JSON.stringify(request, null, 2)))) throw new CallError("Nothing ran: the confirmation was cancelled.", { stage: "cancelled" });
+          decisionChanges.set(runId, [...changes, { at, from: now.decision, to: "APPROVE", method: "approve", review_id: posted, url: postedUrl, commit_id: now.pr_head, message: text }]);
+          changed([`runs/${runId}/submit.json`]);
+          return `Approved the PR on GitHub at ${now.pr_head.slice(0, 12)}: ${postedUrl}\n`;
+        }
+        if (now.decision !== "APPROVE")
+          throw new CallError("whooper review-decision withdraw: nothing posted: your review does not approve the PR now, so there is no approval to withdraw", { stage: "preview", exit_code: 1 });
+        if (!text.trim())
+          throw new CallError("whooper review-decision withdraw: nothing posted: GitHub requires a message to dismiss an approval or to request changes", { stage: "preview", exit_code: 1 });
+        const approval = [...(show(runId).submitted?.decision_changes ?? [])].reverse().find((c) => c.method === "approve");
+        const reviewId = approval?.review_id ?? now.review_id;
+        const url = approval?.url ?? now.url;
+        const request = { repo, pr: String(pr), dismiss: { review_id: reviewId, url, message: text }, if_github_refuses: { commit_id: now.pr_head, event: "REQUEST_CHANGES", body: text } };
+        if (!(await options.confirmDecision?.(JSON.stringify(request, null, 2)))) throw new CallError("Nothing ran: the confirmation was cancelled.", { stage: "cancelled" });
+        const refused = options.dismissRefused;
+        if (!refused) {
+          decisionChanges.set(runId, [...changes, { at, from: "APPROVE", to: "DISMISSED", method: "dismiss", review_id: reviewId, url, commit_id: approval?.commit_id ?? now.reviewed_commit, message: text }]);
+          changed([`runs/${runId}/submit.json`]);
+          return `Dismissed your approval on GitHub: ${url}\n`;
+        }
+        decisionChanges.set(runId, [
+          ...changes,
+          { at, from: "APPROVE", to: "REQUEST_CHANGES", method: "request_changes", review_id: posted, url: postedUrl, commit_id: now.pr_head, message: text, dismiss_refused: refused },
+        ]);
+        changed([`runs/${runId}/submit.json`]);
+        return `GitHub refused to dismiss your approval (${refused}), so Whooper requested changes instead, which replaces the approval: ${postedUrl}\n`;
+      }
       case "get-settings":
         return structuredClone(settings);
       case "save-settings":
@@ -1392,6 +1460,29 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       // A stand-in for the SHA-256 whooper prints; the page only hands it back.
       was: `sha-of:${body}`,
       edits: structuredClone(submittedNow.message_edits ?? []),
+    };
+  }
+
+  /** whooper review-decision show: the posted review's decision as submit.json and the changes since
+   * have it, and the PR's head as prHead says, or the refusal of a run with no posted review. */
+  function reviewDecision(runId: string): ReviewDecision {
+    const submittedNow = show(runId).submitted;
+    if (submittedNow?.status !== "posted" || submittedNow.response?.id == null)
+      throw new CallError(`whooper review-decision: nothing was posted from ${runId}: it has no submit.json; submit the review first`, { stage: "run", exit_code: 1 });
+    const changes = submittedNow.decision_changes ?? [];
+    const decision = changes.at(-1)?.to ?? submittedNow.request?.event ?? "COMMENT";
+    const reviewed = submittedNow.request?.commit_id ?? record(runId).head_sha ?? "";
+    const head = options.prHead?.(runId) ?? reviewed;
+    return {
+      run_id: runId,
+      review_id: submittedNow.response.id,
+      url: submittedNow.response.html_url ?? "",
+      decision,
+      offers: decision === "APPROVE" ? "withdraw" : "approve",
+      reviewed_commit: reviewed,
+      pr_head: head,
+      head_moved: head !== reviewed,
+      changes: structuredClone(changes),
     };
   }
 

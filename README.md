@@ -712,6 +712,39 @@ the text as written as a comment in the PR's conversation instead, confirms with
 `added_comments` (`at`, `body`, and the comment's `url`). The page offers Add a comment in place of
 Edit message for a review without a message, and shows each comment posted with a link to it.
 
+### Change the decision
+
+GitHub can't change a submitted review's state, so Whooper changes the decision with a new review,
+with the user's gh login, after the same `--print` and `--expect` confirmation, and records each
+change in submit.json's `decision_changes` (`at`, `from`, `to`, `method`, the `review_id` and `url`
+of the review it posted or dismissed, its `commit_id`, the `message`, and for `request_changes`,
+`dismiss_refused`). The review's decision is the newest change's `to`, else the event submit posted.
+
+- `bin/whooper review-decision approve <run-id> [--message <text> | --file <path>] [--head <sha>]`,
+  for a review whose decision is not an approval, posts a new review that approves the PR at its
+  head on GitHub now. `--print` writes `approve-request.json`, with a `note` when that head is not the
+  commit the posted review was on; `--head`, the head the user saw, refuses with exit 13 when the
+  PR's head is another now.
+- `bin/whooper review-decision withdraw <run-id> --message <text>` (or `--file`), for a review that
+  approves, first dismisses the approval (`method` `dismiss`, `to` `DISMISSED`). GitHub lets only
+  admins and the people a protected branch's rules name dismiss a review, and refuses anyone else with
+  HTTP 403 or 422; then withdraw posts a review that requests changes at the PR's head with the same
+  message (`method` `request_changes`, `to` `REQUEST_CHANGES`), which replaces the approval, and says
+  so. GitHub requires the message both ways. It refuses an approval GitHub no longer shows as
+  approved, and any other failure of the dismissal requests no changes. `--print` writes
+  `withdraw-request.json`, which holds both steps.
+- `bin/whooper review-decision show <run-id>` prints the decision, `offers` (`approve` or
+  `withdraw`), `reviewed_commit`, the PR's head now (`pr_head`), `head_moved`, and the `changes`,
+  and posts nothing.
+
+The page's Your review on GitHub shows the decision as it stands (Commented, Approved, Changes
+requested, or Approval withdrawn), lists each change with a link to its review, and offers Approve or
+Withdraw approval. Approve reads the PR's head first and warns when it is not the commit the review
+was on; Withdraw approval asks for the message. A row says `approved`, `commented`, `requested
+changes`, or `withdrew approval`. Follow-ups follow the newest decision: a withdrawn approval gets
+follow-ups again, and an approval made here ends them. Of several runs of a PR with a posted review,
+the one decided last counts.
+
 ## See a stuck review or answer
 
 While a review runs, its watchdog keeps `progress.json` in the run directory: the step (`fetch`,
@@ -1918,8 +1951,9 @@ review applies to, where the follow-up's diff starts. The newest review is the p
 follow-up of it you read but did not post. The next round reviews it, inside the `[schedule]` hours
 and not while paused, as it does the rest of the list. A rebase
 or a merge of the base branch that changes none of the PR's code gets no follow-up, nor does a PR
-whose newest posted review is an approval, such as one you posted after the comment, a PR none of
-whose reviews you posted, a posted review or newest review you skipped, a merged or closed PR, or a
+whose newest posted review is an approval, such as one you posted after the comment (the newest
+decision counts: an approval you withdrew from Whooper is no approval, and one made from Whooper is
+an approval; see [Change the decision](#change-the-decision)), a PR none of whose reviews you posted, a posted review or newest review you skipped, a merged or closed PR, or a
 head that already has a follow-up's record, listed or done. The list keeps another item of the PR,
 whose review comes anyway; a follow-up of an older head gives way to the new one. For example, you
 comment on line 16 of #12 at head `abc1234`; the author pushes `def5678`, which changes that line;
@@ -2411,14 +2445,16 @@ git and every Slack tool.
 Only Whooper's own commands write to GitHub, with the user's own login, each when the user chooses
 to: whooper-submit posts the one review the user chose in a run's `drafts.json`, and an approval of a
 run that is not safe to approve only after the user looked and passed `--approve-anyway`; editing the
-posted message ([Edit the posted message](#edit-the-posted-message)) edits that review.
+posted message ([Edit the posted message](#edit-the-posted-message)) edits that review, and
+changing its decision ([Change the decision](#change-the-decision)) approves the PR with a new review
+or withdraws that approval, each after Prompting Time's confirmation.
 
 ## GitHub access of agents
 
 Whooper's own commands use your gh login: sync, the fetches and clones, PR details, the conversation a
-review reads (`github.json`), submit, and editing the posted message. No agent gets it. Every program
-an agent job runs, and everything that program starts, gets the agents' read-only GitHub token or
-nothing: reviews, asks, explain, explain code, rewrite places, request lookups, and the poll, with
+review reads (`github.json`), submit, editing the posted message, and changing its decision. No
+agent gets it. Every program an agent job runs, and everything that program starts, gets the agents'
+read-only GitHub token or nothing: reviews, asks, explain, explain code, rewrite places, request lookups, and the poll, with
 `ask-read` and `ask-setup`, and also a review's setup and teardown scripts and its steps, since those
 run the PR's code. Whooper sets this up for each of them (`src/agent/github.rs`):
 
@@ -2823,7 +2859,11 @@ the recheck list while the commands above write to it.
   `message`, and `findings`, which maps a finding ID to `included` and, once edited, `text`.
   `submit-request.json` is the exact request whooper-submit last showed with `--print` or set out
   to post, and its SHA-256 is the fingerprint `--print` prints. `submit.json` is the review it
-  posted: the request and GitHub's `response`, with `status` `posted`, or `posting` while gh posts.
+  posted: the request and GitHub's `response`, with `status` `posted`, or `posting` while gh posts,
+  and after it the message's edits, the comments posted on the PR, and the decision's changes
+  ([Change the decision](#change-the-decision)); `message-edit-request.json`,
+  `pr-comment-request.json`, `approve-request.json`, and `withdraw-request.json` are their
+  confirmed requests.
   `asks/` holds whooper-ask's asks and answers, `<n>.json`, each beside its run's `<n>.prompt.md`,
   transcript (`<n>.transcript.jsonl`, or `<n>.transcript.json` when a Devin ask fell back to
   `devin -p`), and `<n>.stderr.log`, and for Devin `<n>.devin-config.json`.

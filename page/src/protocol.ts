@@ -176,7 +176,8 @@ export interface WhooperStatus {
     safe_to_approve: boolean;
     /** A running review's progress, else null; an older Whooper leaves it out. */
     progress?: Progress | null;
-    submitted: { event: "APPROVE" | "COMMENT"; at: string } | null;
+    /** The user's review on GitHub and its decision now, as Decision says; null before a submit. */
+    submitted: { event: Decision; at: string } | null;
     needs_you: boolean;
     cause: Cause | null;
     head_sha: string | null;
@@ -518,16 +519,54 @@ export interface PrComment {
   url: string;
 }
 
-/** submit.json once whooper-submit posted: the request it posted (event and message), GitHub's
- * answer, null when it posted only thread replies, the edits of the message since, and the comments
- * posted on the PR in place of a message, each oldest first; a review submitted before edits or
- * comments has none. */
+/** The decision of the user's review on GitHub now: the event whooper-submit posted, COMMENT or
+ * APPROVE, or since the newest change made from Whooper (DecisionChange): APPROVE, REQUEST_CHANGES (an
+ * approval withdrawn by requesting changes), or DISMISSED (an approval withdrawn by dismissing it). */
+export type Decision = "APPROVE" | "COMMENT" | "REQUEST_CHANGES" | "DISMISSED";
+
+/** One change of the posted review's decision made from Whooper, from submit.json's decision_changes,
+ * since GitHub can't change a submitted review's state: approve posted a new review that approves;
+ * dismiss dismissed the approval; request_changes posted a review that requests changes, which
+ * replaces the approval, after GitHub refused the dismissal for dismiss_refused. review_id and url
+ * name the review it posted or dismissed, commit_id the commit that review is on. */
+export interface DecisionChange {
+  at: string;
+  from: Decision;
+  to: Exclude<Decision, "COMMENT">;
+  method: "approve" | "dismiss" | "request_changes";
+  review_id: number;
+  url: string;
+  commit_id: string | null;
+  message: string;
+  dismiss_refused?: string;
+}
+
+/** `bin/whooper review-decision show <run-id>`: the posted review's decision now, the button the page
+ * offers for it, the commit the posted review was on, the PR's head on GitHub now, which an approval
+ * approves, whether they differ, and the changes made from Whooper. */
+export interface ReviewDecision {
+  run_id: string;
+  review_id: number;
+  url: string;
+  decision: Decision;
+  offers: "approve" | "withdraw";
+  reviewed_commit: string;
+  pr_head: string;
+  head_moved: boolean;
+  changes: DecisionChange[];
+}
+
+/** submit.json once whooper-submit posted: the request it posted (event, message, and commit), GitHub's
+ * answer, null when it posted only thread replies, the edits of the message since, the comments
+ * posted on the PR in place of a message, and the changes of its decision, each oldest first; a
+ * review submitted before edits, comments, or changes has none. */
 export interface Submitted {
   status: "posted" | "posting";
-  request?: { event?: "APPROVE" | "COMMENT"; body?: string };
+  request?: { event?: "APPROVE" | "COMMENT"; body?: string; commit_id?: string };
   response?: { id?: number; html_url?: string; submitted_at?: string } | null;
   message_edits?: MessageEdit[];
   added_comments?: PrComment[];
+  decision_changes?: DecisionChange[];
 }
 
 /** `bin/whooper review-message show <run-id>`: the posted review as GitHub has it now: its message
