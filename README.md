@@ -2683,9 +2683,17 @@ the recheck list while the commands above write to it.
   wait to start, in order, as `queued`, whether it is a round of the reviews you queued alone
   (`user`), and each finished review's PR and outcome: `reviewed`, `failed`, `waiting`, or
   `not_reviewed` for a review not started, or stopped, because GitHub merged or closed its PR.
-- `run-now`: written by whooper-rerun and whooper-request --queue to ask whooper-run to start the
-  reviews you queued now ([Reviews you ask for start now](#reviews-you-ask-for-start-now)); whooper-run
-  or the running round deletes it as it takes it, and it stays while Whooper is paused.
+- `run-now`: asks whooper-run to start now the reviews you queued ([Reviews you ask for start
+  now](#reviews-you-ask-for-start-now)). whooper-rerun, whooper-request --queue, a sync you run,
+  whooper-start, and a queue move into the running round write it; so does whooper-run, as it starts
+  while a review you asked for waits, and once a review's wait for its PR to settle ends ([Wait for a
+  quiet PR](#wait-for-a-quiet-pr)). whooper-run or the running round deletes it as it takes it, and it
+  stays while Whooper is paused.
+- `start-now/<owner>-<repo>-<pr>.json`: a sync you run, whooper-start, or a queue move asks the
+  recheck list's item of a PR to start now, keeping the list's holds ([Queued reviews a sync you run
+  starts](#queued-reviews-a-sync-you-run-starts)).
+- `queue-order.json`: the order you set for the reviews that wait to start ([The queue's
+  order](#the-queues-order)).
 - `last-round.json`: the last round that ended: its start and end as Unix times, its result
   (`done`, `poll_failed`, or `interrupted`), how many items it selected, and each review's PR and
   outcome, in the order the reviews ended, where each review the round stopped in is `interrupted`, and one it did not start after
