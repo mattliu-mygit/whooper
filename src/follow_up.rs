@@ -346,7 +346,7 @@ pub fn queue(
 /// PR of newest (new_replies), when the code did not change or queue listed none. Its record is named
 /// by the newest reply (crate::work::record_path), so each further reply queues another, and the
 /// holds of any follow-up apply: a skipped review, a later posted approval, a PR that is not open,
-/// and select's daily limit and schedule. None while the list holds the PR at that head, or a record
+/// and the schedule. None while the list holds the PR at that head, or a record
 /// names this reply. Returns whether it listed one.
 pub fn queue_replies(
     state: &Path,

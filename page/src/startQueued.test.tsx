@@ -53,16 +53,6 @@ describe("queued re-reviews", () => {
     expect(screen.queryByRole("menuitem", { name: "Start now" })).toBeNull();
   });
 
-  it("offer no Start now while the day's limit holds them", async () => {
-    const words = "re-review queued · 3 reviews of this PR today, so it starts tomorrow";
-    renderWithFakeHost({ openOnReady: "/", status: queued({ start: "held", starts_at: null, words, can_start: false }) });
-    const look = await screen.findByRole("list", { name: "Needs a look" });
-    expect(rowLine(look)).toHaveTextContent(`${LINE} · ${words}`);
-    click(within(look).getByRole("button", { name: `Actions for ${TITLE}` }));
-    await screen.findByRole("menuitem", { name: "Open" });
-    expect(screen.queryByRole("menuitem", { name: "Start now" })).toBeNull();
-  });
-
   it("show in the review's header with Start now", async () => {
     const host = renderWithFakeHost({ openOnReady: `/reviews/${RUN}`, status: queued(), userStart: { start: "waits", ahead: 1 } });
     const note = (await screen.findByText("Re-review queued · starts at 10:00")).closest("[role=note]") as HTMLElement;

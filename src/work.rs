@@ -20,7 +20,7 @@ pub const MAX_FAILURES: i64 = 3;
 /// follow-up that new replies queued at that head (crate::follow_up::queue_replies) is
 /// <head>.r<reply>.follow_up.json, by the GitHub ID of the newest reply, so each new reply gets a
 /// follow-up of its own at one head; the name still starts with the head and ends with the kind, which
-/// the daily limit and the recorded heads read.
+/// the recorded heads read.
 pub fn record_path(state: &Path, item: &Object) -> PathBuf {
     let head = str_of(item, "head_sha").unwrap_or_default();
     let follow = item.get("follow_up").unwrap_or(&Value::Null);
@@ -175,10 +175,9 @@ pub fn start_path(state: &Path, item: &Object) -> PathBuf {
 }
 
 /// Asks for item, the recheck list's item of its PR, to start now (start_asked). Unlike a rerun's retry
-/// record, it lifts no hold: select still drops the item of a skipped or removed review and holds a PR
-/// with MAX_RECHECKS_PER_DAY reviews today. With skips_settle, as for Start now and a drag into the
-/// running round, the review does not wait for its PR to settle either (src/settle.rs); a sync the user
-/// runs leaves that wait.
+/// record, it lifts no hold: select still drops the item of a skipped or removed review. With
+/// skips_settle, as for Start now and a drag into the running round, the review does not wait for its
+/// PR to settle either (src/settle.rs); a sync the user runs leaves that wait.
 pub fn ask_start(state: &Path, item: &Object, skips_settle: bool) -> Result<()> {
     let mut mark = json!({"head_sha": item.get("head_sha"), "kind": item.get("kind"),
                           "at": fsx::iso(&fsx::now_utc())});
@@ -437,8 +436,7 @@ pub fn rerun(state: &Path, run_id: &str, force_full: bool) -> Result<Rerun> {
 /// run's PR, such as a re-review or follow-up a sync queued, as a sync the user runs does for every
 /// listed item (crate::round::start_listed), keeping the list's holds. Returns each run's line, "started
 /// the re-review of owner/repo#12 at 0123456789ab", or why nothing starts: the list holds nothing for
-/// the PR, or select holds its item back, as for a skipped review or a PR with MAX_RECHECKS_PER_DAY
-/// reviews today.
+/// the PR, or select holds its item back, as for a skipped review.
 pub fn start(whooper: &crate::config::Whooper, runs: &[String]) -> Result<Vec<Result<String>>> {
     let state = &whooper.state;
     let prs: Vec<Result<Object>> = runs

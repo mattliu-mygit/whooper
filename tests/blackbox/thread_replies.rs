@@ -127,7 +127,7 @@ fn a_new_reply_in_a_posted_comments_thread_queues_a_follow_up_with_no_code_chang
         (&json!(81), &json!(2))
     );
 
-    // The daily limit holds it as any follow-up: three follow-ups of the PR started today.
+    // No daily limit holds it: three follow-ups of the PR started today, and select still starts it.
     let now = jiff::Timestamp::now().to_string();
     for h in ["h1", "h2", "h3"] {
         record(
@@ -138,11 +138,7 @@ fn a_new_reply_in_a_posted_comments_thread_queues_a_follow_up_with_no_code_chang
     }
     r.poll(&[]);
     let (work, said) = r.select();
-    assert!(work.is_empty(), "{said}");
-    assert!(
-        said.contains("3 reviews of other heads already today"),
-        "{said}"
-    );
+    assert_eq!(work, vec![listed(&r).unwrap()], "{said}");
 }
 
 #[test]

@@ -789,8 +789,7 @@ struct Reader<'a> {
 /// author, when Whooper reviewed the PR before.
 struct Queued {
     item: Object,
-    /// Which round starts it: this-round, the running round's queue holds it; next-round; or
-    /// tomorrow, while the daily limit holds it.
+    /// Which round starts it: this-round, the running round's queue holds it; or next-round.
     when: &'static str,
     kind: &'static str,
     start: &'static str,
@@ -1113,12 +1112,11 @@ impl<'a> Reader<'a> {
     /// waits for its PR to settle (crate::settle::until), which Start now skips; as user_start says
     /// once the user
     /// asked it to start now (crate::select::start_waits), the running round's queue holds it, or the
-    /// running round has yet to select its work, which takes the recheck list's items; else held while
-    /// the daily limit holds it (crate::select::daily_limit_reason), paused, stopped while whooper run
-    /// isn't running, or scheduled, at the next round's time when known. Returns that, how many wait
-    /// ahead of it, the time, and whether whooper start can start it now: not once asked, nor while the
-    /// round that runs starts it anyway, nor while the daily limit holds it.
-    fn starts(&self, item: &Object, held: bool) -> (&'static str, usize, Option<i64>, bool) {
+    /// running round has yet to select its work, which takes the recheck list's items; else paused,
+    /// stopped while whooper run isn't running, or scheduled, at the next round's time when known.
+    /// Returns that, how many wait ahead of it, the time, and whether whooper start can start it now:
+    /// not once asked, nor while the round that runs starts it anyway.
+    fn starts(&self, item: &Object) -> (&'static str, usize, Option<i64>, bool) {
         let (repo, pr) = (
             str_of(item, "repo").unwrap_or(""),
             item["pr"].as_i64().unwrap_or(0),
@@ -1127,16 +1125,12 @@ impl<'a> Reader<'a> {
         let round_takes =
             self.round_place(repo, pr).is_some() || matches!(self.round_work, Some(None));
         // Start now starts it without waiting for its PR to settle.
-        if !held
-            && let Some(at) =
-                crate::settle::until(self.state, item, jiff::Timestamp::now().as_second())
+        if let Some(at) = crate::settle::until(self.state, item, jiff::Timestamp::now().as_second())
         {
             return ("settles", 0, Some(at), true);
         }
         let (start, ahead) = if asked || round_takes {
             self.user_start(repo, pr)
-        } else if held {
-            ("held", 0)
         } else if self.state.join("paused").exists() {
             ("paused", 0)
         } else if self.looping.is_none() {
@@ -1145,12 +1139,7 @@ impl<'a> Reader<'a> {
             ("scheduled", 0)
         };
         let starts_at = self.next_round.filter(|_| start == "scheduled");
-        (
-            start,
-            ahead,
-            starts_at,
-            !asked && !round_takes && start != "held",
-        )
+        (start, ahead, starts_at, !asked && !round_takes)
     }
 
     /// What a queued review's row calls it: a rerun, full review, or requested review while its record
@@ -1187,8 +1176,8 @@ impl<'a> Reader<'a> {
     /// now: first those the running round's queue holds, as round.json lists them, with their items
     /// from items/selected.jsonl; then the recheck list's items a round would select now
     /// (crate::select::preview_listed), in its order, such as the follow-ups and re-reviews a sync
-    /// queued, failed reviews' retries, and the reruns the user asked for; then the list's items the
-    /// daily limit holds until tomorrow. Each part follows the order the user set (crate::queue_order).
+    /// queued, failed reviews' retries, and the reruns the user asked for. Each part follows the order
+    /// the user set (crate::queue_order).
     /// runs are the run folders, newest first. A poll's GitHub requests and Slack asks show once a
     /// round selects them.
     fn queue(&self, runs: &[RunFolder], repos: &Object) -> Vec<Queued> {
@@ -1206,7 +1195,6 @@ impl<'a> Reader<'a> {
             .flatten()
             .filter_map(|p| p.as_str().map(String::from))
             .collect();
-        let order = crate::queue_order::read(self.state);
         let mut from_round = vec![];
         if let (Some(Some(chosen)), Some(queued)) = (
             &self.round_work,
@@ -1220,30 +1208,17 @@ impl<'a> Reader<'a> {
                 from_round.extend(found.map(|i| (i.clone(), "this-round")));
             }
         }
-        let (listed, later) = match crate::select::preview_listed(self.state, repos) {
-            Some(selection) => {
-                let held = crate::select::daily_limit_reason();
-                let later: Vec<Object> = selection
-                    .drops
+        let listed: Vec<(Object, &'static str)> = crate::select::preview_listed(self.state, repos)
+            .map(|selection| {
+                selection
+                    .work
                     .into_iter()
-                    .filter(|(_, why)| *why == held)
-                    .map(|(item, _)| item)
-                    .collect();
-                let later = crate::queue_order::arrange_items(self.state, &order, later);
-                (
-                    selection
-                        .work
-                        .into_iter()
-                        .map(|i| (i, "next-round"))
-                        .collect(),
-                    later.into_iter().map(|i| (i, "tomorrow")).collect(),
-                )
-            }
-            None => (vec![], vec![]),
-        };
+                    .map(|i| (i, "next-round"))
+                    .collect()
+            })
+            .unwrap_or_default();
         let mut out: Vec<Queued> = vec![];
-        for (item, when) in [from_round, listed, later].into_iter().flatten() {
-            let held = when == "tomorrow";
+        for (item, when) in from_round.into_iter().chain(listed) {
             let (Some(repo), Some(pr)) = (str_of(&item, "repo"), item["pr"].as_i64()) else {
                 continue;
             };
@@ -1253,7 +1228,7 @@ impl<'a> Reader<'a> {
             if runs_now || out.iter().any(|q| q.is_of(repo, pr)) {
                 continue;
             }
-            let (start, ahead, starts_at, can_start) = self.starts(&item, held);
+            let (start, ahead, starts_at, can_start) = self.starts(&item);
             // A request for a PR Whooper never reviewed names it in the stack it read.
             let me = item
                 .get("stack")
@@ -1397,9 +1372,7 @@ impl<'a> Reader<'a> {
     /// last sync or the fetch's look at the recheck list. The value is retry: next_round, head_sha, the
     /// head the next review takes, or the run's own when none comes, failures, how many reviews failed
     /// at that head, and max_failures. A record that still says running belongs to a review that ended
-    /// without writing how, which select counts as one more failure. Not modeled: a recheck-list item at
-    /// a new head waits for the next day once its PR had MAX_RECHECKS_PER_DAY reviews of other heads
-    /// today.
+    /// without writing how, which select counts as one more failure.
     fn retry(&self, item: &Object, held: bool) -> Option<Value> {
         let key = (str_of(item, "repo")?.to_string(), item["pr"].as_i64()?);
         let queued_head = self.requested.heads.get(&key).cloned().or_else(|| {
@@ -2012,10 +1985,10 @@ pub fn start_words(word: &str, start: &str, ahead: usize) -> String {
 /// How a row words a review that waits to start, named word, from how it starts (Reader::starts):
 /// "re-review starting…" while it starts within moments; else word, with queued "re-review queued",
 /// then how it starts: "starts when a review finishes (2 ahead)", "Whooper is paused", "Whooper isn't
-/// running", "3 reviews of this PR today, so it starts tomorrow", "waits for activity to settle · starts
-/// after 3:47 PM" while it waits for its PR to settle (src/settle.rs), or "starts at 10:00" for
-/// starts_at, or "starts next round" when that is unknown. A queued review's own row says "follow-up
-/// · starts at 10:00"; a review's row, for its PR's next review, "re-review queued · starts at 10:00".
+/// running", "waits for activity to settle · starts after 3:47 PM" while it waits for its PR to
+/// settle (src/settle.rs), or "starts at 10:00" for starts_at, or "starts next round" when that is
+/// unknown. A queued review's own row says "follow-up · starts at 10:00"; a review's row, for its PR's
+/// next review, "re-review queued · starts at 10:00".
 fn waiting_words(
     word: &str,
     queued: bool,
@@ -2028,10 +2001,6 @@ fn waiting_words(
         "waits" => "starts when a review finishes".into(),
         "paused" => "Whooper is paused".into(),
         "stopped" => "Whooper isn't running".into(),
-        "held" => format!(
-            "{} reviews of this PR today, so it starts tomorrow",
-            crate::select::MAX_RECHECKS_PER_DAY
-        ),
         "settles" => format!(
             "waits for activity to settle · starts after {}",
             starts_at.map_or_else(String::new, |at| short_time(&local_time(at), &fsx::now()))

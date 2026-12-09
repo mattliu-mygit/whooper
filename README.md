@@ -321,7 +321,7 @@ it starts, each PR once and none whose review runs now: first the PRs the runnin
 and not started yet, in its queue's order (`round.json`'s `queued`, with their items from
 `items/selected.jsonl`); then the recheck list's items a round would select now, as whooper-select
 decides without a poll, such as the follow-ups and re-reviews a sync queued, failed reviews' retries,
-and the reruns you asked for; then the list's items the limit of 3 a day holds until tomorrow. A PR's
+and the reruns you asked for. A PR's
 newest review does not matter: a follow-up of a posted review you removed is listed too. A poll's
 GitHub requests and Slack asks show once a round selects them. whooper-status reads the list without
 the sync lock or the list's lock, writes nothing, and leaves out the no-op-rebase check, which runs git,
@@ -331,7 +331,7 @@ Each entry has `repo`, `pr`, `kind` (`follow-up`, `re-review`, `rerun`, `full re
 review`, `retry` for the newest review's own head and kind, or `first review`), `head_sha`, `title` and
 `author` from the PR's newest review or the request that queued it, `url`, `reason`, `run_id`, the PR's
 newest review or null, `when`, which round starts it (`this-round` for the running round's queue,
-`next-round`, or `tomorrow` while the limit of 3 a day holds it), `start`, `ahead`, `starts_at`,
+or `next-round`), `start`, `ahead`, `starts_at`,
 `words`, and `can_start`, which say how it starts
 as a review's `next_review` does ([Queued reviews a sync you run starts](#queued-reviews-a-sync-you-run-starts)).
 `words` follow the PR in its row, such as `follow-up · starts when a review finishes (2 ahead)`,
@@ -365,10 +365,10 @@ it leaves out, such as a rerun pressed after your last move; then its PRs, in it
 in Whooper's usual order. The running round reads it again before it starts each review, so a move
 counts from the next free slot; the reviews that run go on. For example, while PR 12's review runs and
 PRs 13, 14, and 15 wait, `queue move owner/repo#15 --top` makes 15 start when 12 finishes, then 13,
-then 14. The order only orders what would start: the holds, the limit of 3 a day, and the `[schedule]`
+then 14. The order only orders what would start: the holds and the `[schedule]`
 hours stay as they were, and each review stays in its round, with one exception.
 
-A review that waits for the next round, or for tomorrow, moved before or after a review in the running
+A review that waits for the next round, moved before or after a review in the running
 round's queue, or to the top while that queue holds one, joins the running round at that place: the
 move asks for it to start now, as Start now does, and waits up to 3 seconds for the round to take it
 into its queue. For example, while PR 12's review runs and PR 13 waits in the round's queue, a sync
@@ -376,8 +376,7 @@ queues a follow-up of PR 14 for the next round; `queue move owner/repo#14 --top`
 finishes, then 13. Something can hold it back, and then the move fails, saving nothing, with `whooper
 queue move: owner/repo#14 can't start this round:` and why: `Whooper is paused`; `outside review hours
 (10:00–18:00)` or `outside review days (mon, tue, wed, thu, fri)`, while the round is a scheduled one
-(a round whooper run started for reviews you asked for runs whatever the hours, as Start now does); `3
-reviews of other heads already today`, for a review the daily limit holds until tomorrow; or a PR below
+(a round whooper run started for reviews you asked for runs whatever the hours, as Start now does); or a PR below
 it in its stack that waits for a later round, since a stack's PRs start bottom first. A review the
 queue lists at all is not skipped, removed, merged, or closed, as whooper-status leaves those out. While
 no round runs, no review is in the running round's queue, so a move only orders. A move never takes a
@@ -1124,8 +1123,8 @@ select, on a line of its own that leaves the other actions free while it runs.
 failed while Docker was not running, asks whooper-run to start it now, and prints how it starts
 ([Reviews you ask for start now](#reviews-you-ask-for-start-now)). It reads the PR's head with your
 gh login, puts the run's work item at that head on the recheck list, and marks that head's record
-`retry`. Whooper reviews it whatever earlier reviews at that head did: you asked for it, so neither
-the limit of 3 failures at a head nor the limit of 3 re-checks a day holds it back. When a round's
+`retry`. Whooper reviews it whatever earlier reviews at that head did: you asked for it, so
+the limit of 3 failures at a head does not hold it back. When a round's
 poll lists the PR at that head, as while its review request stands, the round reviews the poll's
 item instead, once. Once the new review starts,
 its record counts toward both limits as usual, and as the PR's newest run it supersedes the run you
@@ -1198,8 +1197,6 @@ PR again on its own; `head_sha`, the head that review takes, or the review's own
 round (1 of 3)`, `retries next round at the new head`, `failed 3 times at this head · rerun to try
 again`, or, for a review you skipped or removed or a PR GitHub merged or closed, `won't retry on its
 own · rerun to try again`.
-It does not model the limit of 3 re-checks a day, which can hold a recheck-list item at a new head
-until the next day.
 
 ## Request a review
 
@@ -1242,8 +1239,7 @@ the text names their first PR. For example, `bin/whooper request '#103'` on the 
 unless GitHub merged or closed it, the config has no `[repos."<owner>/<repo>"]` table for it, you
 skipped its newest review ([Skip a review](#skip-a-review)), or a review of its head runs now; its
 `notes` say which, and also `reviewed at this head` (its record at the head is done), `already
-queued`, `draft`, and that a request goes past the daily limit when the PR already had 3 reviews of
-other heads today. `selected` is what `--queue` queues without `--pick`: each queueable PR not
+queued`, and `draft`. `selected` is what `--queue` queues without `--pick`: each queueable PR not
 reviewed at its head and not already queued.
 
 `--queue` queues a review of each selected PR, or with `--pick <owner/repo#123>`, given once a PR,
@@ -1252,8 +1248,8 @@ refuses a pick that the text did not bring in. A pick that is not queueable, suc
 a round started after you looked, gets `queued: false` and a top-level note, such as
 `owner/repo#2 can't be queued: a review of this head is running now`, while the other picks queue;
 when no pick could be queued, it queues nothing and exits 1 with those notes. As
-[Rerun a review](#rerun-a-review) does, it marks the head's record `retry`, so neither the limit of
-3 failures at a head nor the limit of 3 re-checks a day holds the review back, and asks whooper-run
+[Rerun a review](#rerun-a-review) does, it marks the head's record `retry`, so the limit of
+3 failures at a head does not hold the review back, and asks whooper-run
 to start the queued reviews now ([Reviews you ask for start now](#reviews-you-ask-for-start-now)):
 each queued PR's `start` says `started`, `waits` with `ahead`, `paused`, `stopped`, or `pending`, and
 the top-level `started` counts those that started. The recheck list's item has `"source": "request"`, a reason
@@ -1396,8 +1392,7 @@ A sync you run, `bin/whooper sync` or the page's Sync, ends by starting the rech
 a round would start now, whatever the `[schedule]` hours: the re-reviews and follow-ups this sync or an
 earlier one queued for new commits, and the rest, such as failed reviews' retries. It selects them as
 a round's select does, without a poll, so the list's holds stay: no item of a review you skipped, none
-that asks again for a review you removed, none of a PR whose reviews failed 3 times at that head, and
-none of a PR with 3 reviews of other heads today. For each it writes `<state>/start-now/<owner>-<repo>-<pr>.json`,
+that asks again for a review you removed, and none of a PR whose reviews failed 3 times at that head. For each it writes `<state>/start-now/<owner>-<repo>-<pr>.json`,
 with the item's head, kind, and when you asked, then writes `<state>/run-now` and waits up to 3 seconds,
 as Rerun does ([Reviews you ask for start now](#reviews-you-ask-for-start-now)). `bin/whooper round
 --user` reviews the recheck list's items whose record says `retry` and those whose start-now file names
@@ -1429,10 +1424,9 @@ holds for its PR at a newer head or of another kind until it starts, taken from 
 starts: as a queued rerun's (`starting`, `waits` behind `ahead` others, `paused`, `stopped`) once you
 asked it to start now, the running round's queue holds it, or the running round has yet to select
 its work; `settles` at `starts_at` while it waits for its PR to settle ([Wait for a quiet
-PR](#wait-for-a-quiet-pr)), which Start now skips; else `held` while the PR had 3 reviews
-today, `paused`, `stopped` while whooper-run isn't running, or `scheduled` at `starts_at`, the next
+PR](#wait-for-a-quiet-pr)), which Start now skips; else `paused`, `stopped` while whooper-run isn't running, or `scheduled` at `starts_at`, the next
 round. Its row's line ends with `words`, such as `re-review queued · starts at 10:00` or `re-review
-queued · 3 reviews of this PR today, so it starts tomorrow`, and while `can_start` its row offers
+queued · Whooper is paused`, and while `can_start` its row offers
 Start now, as does the banner the review's header shows with the same words.
 
 ### Wait for a quiet PR
@@ -1877,9 +1871,9 @@ nothing and puts the PR on the recheck list. The next round's whooper-select add
 the new head, with the kind and source it had, so the new commits get a review even when only a
 Slack ask brought the PR in, which a poll reads once. Unless the PR is merged or closed by then:
 whooper-fetch looks up each listed PR its searches did not find, and whooper-select drops a merged or
-closed one from the list, saying so on its error output, instead of reviewing it. A listed PR waits
-for the next day once it has 3 records of its kind for other heads started today.
-`bin/whooper rerun` puts a PR on the list too, and no limit holds that review back ([Rerun a review](#rerun-a-review)), and so
+closed one from the list, saying so on its error output, instead of reviewing it. No daily limit holds
+a listed PR back, however many reviews it had today.
+`bin/whooper rerun` puts a PR on the list too, and not even the failure limit holds that review back ([Rerun a review](#rerun-a-review)), and so
 does `bin/whooper request --queue` ([Request a review](#request-a-review)). So does
 whooper-round, for a review that waits for the next round after another review in the round stopped
 at a cause that stops every review, unless the list holds the PR already. Once you remove a PR's
@@ -1899,8 +1893,8 @@ differs from the one that review read (the comparison of [No-op rebases](#no-op-
 you have not posted, skipped, or removed that review, it puts the review's work item on the recheck
 list at the new head, with the same kind and source, the PR's base branch now, and the reason "New
 commits changed the code since this PR's last review, which you have not posted, so this run reviews
-the PR again." The next round reviews it, inside the `[schedule]` hours and not while paused, and the
-limit of 3 a day holds it, as for the rest of the list. A sync you run yourself, as the page's Sync,
+the PR again." The next round reviews it, inside the `[schedule]` hours and not while paused, as for
+the rest of the list. A sync you run yourself, as the page's Sync,
 starts it now instead ([Queued reviews a sync you run starts](#queued-reviews-a-sync-you-run-starts));
 whooper-run's own syncs and the page's check as a review opens start none. A rebase or a merge
 of the base branch that changes no code gets none, nor does a posted review (a comment gets a
@@ -1922,7 +1916,7 @@ newest review read (the comparison of [No-op rebases](#no-op-rebases)), it puts 
 the posted review's run, the head you posted it on, and `since_head`, the head the PR's newest
 review applies to, where the follow-up's diff starts. The newest review is the posted one, or a
 follow-up of it you read but did not post. The next round reviews it, inside the `[schedule]` hours
-and not while paused, as it does the rest of the list, and the limit of 3 a day holds it. A rebase
+and not while paused, as it does the rest of the list. A rebase
 or a merge of the base branch that changes none of the PR's code gets no follow-up, nor does a PR
 whose newest posted review is an approval, such as one you posted after the comment, a PR none of
 whose reviews you posted, a posted review or newest review you skipped, a merged or closed PR, or a
@@ -2021,7 +2015,7 @@ in `[github] review_bots`), that the PR's newest review has not seen
 `follow_up`'s `new_replies`, `reply_id`, the newest such reply's GitHub ID, and `reply_head`. Its
 record is `<head>.r<reply_id>.follow_up.json`, so a further reply queues another follow-up at the
 same head. The holds of any follow-up apply: a skipped review, a later posted approval, a PR that is
-not open, the limit of 3 a day, and the `[schedule]` hours; a Sync you run starts it at once. A code
+not open, and the `[schedule]` hours; a Sync you run starts it at once. A code
 change and new replies at once queue one follow-up, which checks both. The sync's entry for the PR
 says `new_replies`. For example, you post a comment on #12; alice replies "15 is the SLO"; the next
 sync logs `nothing changed; 1 PR open, 1 follow-up queued`, and the follow-up judges whether her
@@ -2742,12 +2736,9 @@ the recheck list while the commands above write to it.
   whooper-select drops a recheck-list item of a
   PR that `poll/recheck-prs.json` says is merged or closed, an item in a repo the
   config has no `[repos."<owner>/<repo>"]` table for, an item whose record is done, has failed 3
-  times, or is running while a live whooper-review holds the PR's lock, a recheck-list item of a PR
-  that already has 3 records of its kind for other heads
-  started today (local time), an item that asks again for a review you removed
+  times, or is running while a live whooper-review holds the PR's lock, an item that asks again for a review you removed
   ([Remove a review](#remove-a-review)), and any item of a PR whose newest review you skipped
-  ([Skip a review](#skip-a-review)). A recheck-list item dropped for the daily limit stays on the
-  list for the next day. Of these, only a merged or closed PR, and the missing table drop
+  ([Skip a review](#skip-a-review)). Of these, only a merged or closed PR, and the missing table drop
   an item whose record says retry. A record that cannot be read counts as none.
 - `rechecks/<owner>-<repo>-<pr>.json`: the recheck list: a PR whose head whooper-review or
   whooper-submit found moved since its review, as the work item for the new head, or whose review

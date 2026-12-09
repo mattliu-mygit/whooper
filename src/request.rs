@@ -719,7 +719,6 @@ pub fn request(whooper: &Whooper, text: &str, queue: bool, picks: &[String]) -> 
         }
     }
     let state = &whooper.state;
-    let now = fsx::now();
     let mut listed = vec![];
     let mut queued = 0;
     // Each queued review's work item, with its place in listed.
@@ -779,13 +778,6 @@ pub fn request(whooper: &Whooper, text: &str, queue: bool, picks: &[String]) -> 
             if pr.draft {
                 pr_notes.push("draft".into());
             }
-            let today = crate::select::reviews_today(state, &item, &now);
-            if queueable && today >= crate::select::MAX_RECHECKS_PER_DAY {
-                pr_notes.push(format!(
-                    "reviewed {today} times today; a request goes past the daily limit of {}",
-                    crate::select::MAX_RECHECKS_PER_DAY
-                ));
-            }
             let selected = queueable && !reviewed && !already;
             let chosen = if picks.is_empty() {
                 selected
@@ -823,7 +815,7 @@ pub fn request(whooper: &Whooper, text: &str, queue: bool, picks: &[String]) -> 
                         json!({"position": at + 1, "size": stack.len(), "prs": entries}),
                     );
                     // retry, as whooper rerun writes it: the user asked for this review, so select's
-                    // limits on failures and on rechecks a day do not hold it.
+                    // limit on failures does not hold it.
                     write_record(state, &work, "retry")?;
                     list_again(state, &work, &pr.head_sha)?;
                     queued += 1;

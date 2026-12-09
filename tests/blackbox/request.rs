@@ -392,7 +392,7 @@ fn queue_puts_each_chosen_pr_on_the_recheck_list_with_its_place_in_the_stack() {
             .exists()
     );
 
-    // select lets the queued reviews through, past the daily limit, with their stack.
+    // select lets the queued reviews through, with their stack.
     fs::create_dir_all(w.state.join("poll")).unwrap();
     fs::write(
         w.state.join("poll/20310727T020000Z.json"),
