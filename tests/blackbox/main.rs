@@ -3,6 +3,7 @@
 //! binary, all of their tests share its threads, one a CPU core, instead of each file's tests waiting
 //! for the slowest test of the file before.
 
+mod agent_github;
 mod ask;
 mod ask_read;
 mod backfill;

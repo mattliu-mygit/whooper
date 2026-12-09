@@ -253,7 +253,8 @@ fn shown(value: &Value) -> String {
 /// whole number from 1 to MAX_REVIEW_PARALLEL, [review] busy_load_per_cpu a number, 0 or more,
 /// [review] go_cache a folder's path, [review] go_cache_gb a number above 0, [cache] history_days a
 /// whole number, 0 or more, [cache] clone_gb a number above 0, each [[review.skill_sets]] a
-/// rule Whooper can use (skills::check), and [skills] a source Whooper can use (skill_source::check). Other keys in [jobs], such
+/// rule Whooper can use (skills::check), [skills] a source Whooper can use (skill_source::check), and
+/// [github] agent_token a keychain item (agent::github::check). Other keys in [jobs], such
 /// as the summary job Whooper no longer runs, are ignored. A whole-number setting typed as a float,
 /// such as 45.0, is refused: the page sends whole numbers, so only a hand edit writes one.
 pub fn check(values: &Object) -> Result<Limits> {
@@ -398,6 +399,7 @@ pub fn check(values: &Object) -> Result<Limits> {
     let review_stall = stall("review", REVIEW_STALL_MINUTES)?;
     let ask_stall = stall("ask", ASK_STALL_MINUTES)?;
     read_sync(values)?;
+    crate::agent::github::check(values)?;
     crate::skills::check(values)?;
     crate::skill_source::check(values)?;
     Ok(Limits {

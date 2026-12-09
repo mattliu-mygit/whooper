@@ -534,11 +534,7 @@ pub(crate) fn read_agent(
             None,
         )
     });
-    let env = vec![
-        ("GIT_SSH_COMMAND".to_string(), "false".to_string()),
-        ("GIT_TERMINAL_PROMPT".into(), "0".into()),
-        ("WHOOPER_RUN".into(), run.display().to_string()),
-    ];
+    let env = vec![("WHOOPER_RUN".to_string(), run.display().to_string())];
     let minutes = whooper.limits.ask;
     let ended = crate::agent::run(
         whooper,

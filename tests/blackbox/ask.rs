@@ -236,14 +236,19 @@ fn the_claude_ask_run_runs_with_full_access() {
         a.recorded("ask-read-out")
     );
     let env = a.recorded("env");
-    // gh and git use the user's login and credentials as in their own session, with nothing that
-    // turns push or ssh off; and temporary files go to the ask's scratch folder, gone once it ends.
-    for gone in ["GH_TOKEN=", "GIT_CONFIG_COUNT=", "GIT_SSH_COMMAND="] {
+    // gh and git get the agents' GitHub access, here none, since the config names no agent token
+    // (src/agent/github.rs); and temporary files go to the ask's scratch folder, gone once it ends.
+    for gone in ["GH_TOKEN=", "GIT_CONFIG_COUNT="] {
         assert!(
             !env.iter().any(|l| l.starts_with(gone)),
             "{gone} in {env:?}"
         );
     }
+    let gh_dir = a.w.state.join("agent-github/gh");
+    assert!(
+        env.contains(&format!("GH_CONFIG_DIR={}", gh_dir.display())),
+        "{env:?}"
+    );
     let tmp = a.run.join("asks/1.tmp");
     assert!(
         env.contains(&format!("TMPDIR={}", tmp.display())),
@@ -1726,8 +1731,8 @@ fn the_prompt_lists_the_prs_stack_before_the_question_and_says_what_else_the_age
         "break a line\n   (a mutation) to see whether a test fails",
         "say the command and its result",
         "You have full access, like a normal session of",
-        "unless Sam asks for it in\n  this conversation",
-        "say in your answer exactly what you posted or pushed",
+        "Your GitHub access is Whooper's read-only token for agents",
+        "say that an\n  ask cannot write to GitHub",
         "When a call fails, say which one in your answer and go on another way",
         "Say which PR and\n   commit each fact comes from",
     ] {

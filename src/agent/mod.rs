@@ -6,10 +6,11 @@
 //!
 //! What each job may do, on every CLI as far as it can say so:
 //!
-//! - A review starts in the PR's head worktree with GH_TOKEN=disabled (review::sealed) and loads what
-//!   a normal session there loads, with every Slack write denied, so its ordinary commands post
-//!   nothing. That is no sandbox: a command that unsets GH_TOKEN reaches the user's gh login in the
-//!   keychain, as the PR's own code that its tests run can. It reads the other PRs
+//! - Every job's programs get only the agents' read-only GitHub token, or none, never the user's own
+//!   gh login, git credentials, or SSH agent (github::seal). That is no OS sandbox: a program that
+//!   means to can still read the user's login from the keychain or ~/.ssh.
+//! - A review starts in the PR's head worktree and loads what a normal session there loads, with every
+//!   Slack write denied. It reads the other PRs
 //!   of its stack as an ask does, with whooper ask-read and its read-only checkouts. Claude returns
 //!   the findings as its structured output, checked against schemas/findings.json; Devin and Codex
 //!   write findings.json themselves.
@@ -17,16 +18,16 @@
 //!   anything: Slack text it reads cannot make it do anything.
 //! - An ask runs with full access, like the user's own session: in a writable checkout of the PR's
 //!   head and merge base that its conversation keeps (src/ask_workspace.rs), with every permission
-//!   check bypassed, the user's own settings and MCP servers, and the user's gh login, so it can also
-//!   post to GitHub, push, and write to Slack. Only the prompt tells it not to unless the user asks in
-//!   the conversation. It reads any PR's head from read-only checkouts with whooper ask-read
+//!   check bypassed, and the user's own settings and MCP servers, so it can write to Slack, which only
+//!   the prompt tells it not to do unless the user asks in the conversation. Its GitHub access is the
+//!   agents' read-only token, so it can't post to GitHub or push. It reads any PR's head from read-only checkouts with whooper ask-read
 //!   (src/ask_trees.rs). A conversation's asks run in one session, which each follow-up resumes, and
 //!   which goes once the conversation lets its checkout folder go (src/ask_workspace.rs).
 //! - A run that only reads a review's record, as whooper rewrite-places's and whooper explain's, may
 //!   read the record, read-only checkouts of any PR's head, any PR with gh's PR read commands and
 //!   whooper ask-read, and the web, and writes nothing but its answer.
 //! - A request's resolution may only run gh pr list, gh pr view, and gh search prs, which read GitHub
-//!   with the user's login, and writes nothing but its answer.
+//!   with the agents' token, and writes nothing but its answer.
 //!
 //! Each CLI runs in a session of its own (proc::spawn), so a time limit or a stop ends it with
 //! everything it started.
@@ -35,6 +36,7 @@ mod claude;
 mod codex;
 mod devin;
 mod devin_clean;
+pub mod github;
 
 pub use devin::SESSIONS as DEVIN_SESSIONS;
 pub use devin_clean::clean as clean_devin_sessions;
@@ -296,6 +298,7 @@ pub fn run_watched(
         if let Some(path) = &s.path {
             command.env("PATH", path);
         }
+        github::seal(command, whooper);
         command.stdin(Stdio::null());
     };
     prepare(&mut command);
@@ -405,9 +408,8 @@ pub fn wording(agent: &str) -> BTreeMap<&'static str, String> {
 /// returns a PATH with that bin first and then env's PATH, or this process's when env sets none, so an
 /// agent's command is the short `ask-read ...` its allow rule matches: an ask's agent that wrote
 /// `W=<path>; $W ask-read ...` instead was denied, since a rule matches the command's text, not what a
-/// variable expands to. A review's programs get GH_TOKEN=disabled (review::sealed), which would fail
-/// ask-read's reads, so the script drops that value and ask-read reads GitHub with the user's gh login,
-/// through only its reads.
+/// variable expands to. ask-read reads GitHub with the agents' token, as every agent program does
+/// (github::seal).
 fn tools_path(
     folder: &Path,
     env: &[(String, String)],
@@ -419,9 +421,7 @@ fn tools_path(
     for tool in tools {
         fs::write(
             bin.join(tool),
-            format!(
-                "#!/bin/sh\nif [ \"$GH_TOKEN\" = disabled ]; then unset GH_TOKEN; fi\nexec '{quoted}' {tool} \"$@\"\n"
-            ),
+            format!("#!/bin/sh\nexec '{quoted}' {tool} \"$@\"\n"),
         )?;
         fs::set_permissions(
             bin.join(tool),

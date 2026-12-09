@@ -1882,3 +1882,37 @@ fn show_lists_the_candidates_whooper_keeps_and_why_it_skipped_each_other() {
     assert!(shown["findings"].get("dropped").is_none());
     assert_eq!(shown["dropped_problems"], json!([]));
 }
+
+/// Submit posts with the user's own login, as in their shell, even when the config gives agents a
+/// read-only token (src/agent/github.rs), which only agents' programs get.
+#[test]
+fn a_submit_posts_with_the_users_login_not_the_agents_token() {
+    let s = Submit::new();
+    s.w.fake("security", "echo agent-read-token");
+    s.w.set_config(
+        "[github]\n",
+        "[github]\nagent_token = \"keychain:whooper-agent-github\"\n",
+    );
+    let gh = fs::read_to_string(s.w.fakes.join("gh")).unwrap();
+    s.w.fake(
+        "gh",
+        &gh.replacen(
+            "#!/bin/bash --posix\n",
+            "printf '%s|%s\\n' \"$GH_TOKEN\" \"$GH_CONFIG_DIR\" >> \"${0%/*}/gh-env\"\n",
+            1,
+        ),
+    );
+    s.draft(&["include", "1"]);
+    let result =
+        s.w.command(&["submit", RUN_ID])
+            .env("GH_TOKEN", "user-full-token")
+            .output()
+            .unwrap();
+    assert_eq!(code(&result), Some(0), "{}", err(&result));
+    assert_eq!(s.posted().len(), 1);
+    let seen = fs::read_to_string(s.w.fakes.join("gh-env")).unwrap();
+    assert!(
+        !seen.is_empty() && seen.lines().all(|l| l == "user-full-token|"),
+        "{seen}"
+    );
+}
