@@ -73,6 +73,15 @@ pub(crate) fn counted(folder: &Path, seconds: f64) -> String {
     )
 }
 
+/// counted's agent, which runs until the file gate exists, or 60 seconds, instead of for a set time,
+/// so a test that checks two reviews run at once does not depend on how fast a loaded Mac starts them.
+pub(crate) fn gated(folder: &Path, gate: &Path) -> String {
+    let (d, g) = (folder.display(), gate.display());
+    format!(
+        "mkdir -p '{d}/running'\ntouch \"{d}/running/$WHOOPER_RUN_ID\"\nls '{d}/running' | wc -l | tr -d ' ' >> '{d}/counts'\necho \"$WHOOPER_RUN_ID\" >> '{d}/order'\nn=0; while [ ! -e '{g}' ] && [ $n -lt 600 ]; do sleep 0.1; n=$((n+1)); done\nrm \"{d}/running/$WHOOPER_RUN_ID\""
+    )
+}
+
 pub(crate) fn lines(path: &Path) -> Vec<String> {
     fs::read_to_string(path)
         .unwrap_or_default()

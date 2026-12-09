@@ -7,7 +7,7 @@ use std::fs;
 use std::time::{Duration, Instant};
 
 use crate::common::*;
-use crate::parallel::{counted, fake_prs, lines, started_reviews};
+use crate::parallel::{counted, fake_prs, gated, lines, started_reviews};
 use serde_json::{Value, json};
 
 /// Sets [schedule] days to every day but today, so whooper run starts no scheduled round.
@@ -114,7 +114,8 @@ fn a_rerun_outside_the_hours_starts_its_review_at_once_in_a_round_of_the_users_r
 fn a_rerun_during_a_round_starts_in_its_free_slot_at_once() {
     let w = Whooper::new();
     let agents = w.root().join("agents");
-    fake_prs(&w, &[12, 13], 2, &counted(&agents, 4.0));
+    let gate = w.root().join("gate");
+    fake_prs(&w, &[12, 13], 2, &gated(&agents, &gate));
     // The round's poll lists PR 13 alone.
     fs::write(
         w.fakes.join("requested"),
@@ -144,6 +145,7 @@ fn a_rerun_during_a_round_starts_in_its_free_slot_at_once() {
         vec!["sample-org/plain-repo#13", "sample-org/plain-repo#12"],
         "{text}"
     );
+    fs::write(&gate, "").unwrap();
 }
 
 #[test]
@@ -241,14 +243,21 @@ fn a_pause_holds_a_rerun_through_a_restart_in_place_until_resume_starts_it() {
     assert!(w.state.join("paused").exists());
     let resumed = Instant::now();
     w.ok(&["resume"]);
-    wait_for("the rerun's review to start", || {
-        agents.join("order").exists()
+    // whooper run starts the round at once; outside the hours nothing else would start it. The
+    // review's own startup, which a loaded Mac can stretch past seconds, is not timed.
+    wait_for("whooper run to start the reviews you queued", || {
+        fs::read_to_string(&log)
+            .unwrap()
+            .contains("starting the reviews you queued")
     });
     assert!(
         resumed.elapsed() < Duration::from_secs(3),
         "{:?}",
         resumed.elapsed()
     );
+    wait_for("the rerun's review to start", || {
+        agents.join("order").exists()
+    });
     wait_for("the round to end", || !history(&w).is_empty());
     assert_eq!(pid_of_run(&w), run.0.id() as i32);
 }
