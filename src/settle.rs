@@ -218,6 +218,7 @@ mod tests {
                 base_oid: None,
                 trunk: Some("main".into()),
                 parent: None,
+                parent_head: None,
                 merged: None,
             },
             activity: Some(activity),

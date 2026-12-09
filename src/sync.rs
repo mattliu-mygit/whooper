@@ -1103,9 +1103,9 @@ pub struct Asked {
 }
 
 /// The look of the PRs in chunk: each one's state, head, commits, and branches as head_query reads
-/// them, its base's commit and the open PR whose head branch the base is, the repo's trunk, and the
-/// newest PR merged from the branch its review was queued against; and when asked, what
-/// crate::settle::ACTIVITY_FIELDS reads.
+/// them, its base's commit and the open PR whose head branch the base is with that PR's head, the
+/// repo's trunk, and the newest PR merged from the branch its review was queued against; and when
+/// asked, what crate::settle::ACTIVITY_FIELDS reads.
 fn look_query(chunk: &[&Asked]) -> String {
     let mut text = String::from("query {\n  rateLimit { limit remaining resetAt cost }\n");
     for (i, asked) in chunk.iter().enumerate() {
@@ -1124,7 +1124,7 @@ fn look_query(chunk: &[&Asked]) -> String {
             String::new()
         };
         text.push_str(&format!(
-            "  p{i}: repository(owner: {}, name: {}) {{ defaultBranchRef {{ name }} pullRequest(number: {}) {{ state headRefOid baseRefName headRefName isCrossRepository commits(last: {COMMITS}) {{ nodes {{ commit {{ oid }} }} }} baseRefOid baseRef {{ associatedPullRequests(states: OPEN, first: 2) {{ nodes {{ number }} }} }}{activity} }}{merged} }}\n",
+            "  p{i}: repository(owner: {}, name: {}) {{ defaultBranchRef {{ name }} pullRequest(number: {}) {{ state headRefOid baseRefName headRefName isCrossRepository commits(last: {COMMITS}) {{ nodes {{ commit {{ oid }} }} }} baseRefOid baseRef {{ associatedPullRequests(states: OPEN, first: 2) {{ nodes {{ number headRefOid }} }} }}{activity} }}{merged} }}\n",
             json!(owner),
             json!(name),
             asked.pr,
@@ -1137,16 +1137,17 @@ fn look_query(chunk: &[&Asked]) -> String {
 /// The base of the PR asked, pr, as a look's answer under repo, the alias of its repository, gives it.
 fn base_now(repo: &Value, pr: &Value, asked: &Asked, found: &Found) -> BaseNow {
     let merged = &repo["merged"]["nodes"][0];
+    let parent = pr["baseRef"]["associatedPullRequests"]["nodes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|n| n["number"].as_i64().is_some_and(|n| n != asked.pr));
     BaseNow {
         base_ref: found.base_ref.clone(),
         base_oid: pr["baseRefOid"].as_str().map(String::from),
         trunk: repo["defaultBranchRef"]["name"].as_str().map(String::from),
-        parent: pr["baseRef"]["associatedPullRequests"]["nodes"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|n| n["number"].as_i64())
-            .find(|&n| n != asked.pr),
+        parent: parent.and_then(|n| n["number"].as_i64()),
+        parent_head: parent.and_then(|n| n["headRefOid"].as_str().map(String::from)),
         merged: match (
             merged["number"].as_i64(),
             merged["headRefOid"].as_str(),
