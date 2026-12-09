@@ -28,7 +28,8 @@ import { HUNKS_PATCH, longFlow, manyReviews, MEDIA_DESCRIPTION, MEDIA_DESCRIPTIO
 // ?reviews=queue lists the fake's own reviews with four that wait to start in Reviewing, three in the
 // running round's queue and one for the next round, to drag in the queue.
 // ?submitted=on shows review 101 and the retry review as submitted, an approval with a message and a
-// comment without one, to edit their messages on GitHub, which window.confirm stands in for.
+// comment without one, to edit the approval's message on GitHub and add a comment on the PR for the
+// other, which window.confirm stands in for.
 // ?theme=dark or ?theme=light sets the theme, as Prompting Time's would. Explain this code answers
 // with PARSE_LIMIT_EXPLANATION for parseLimit; add ?slow=explain-code to see it explaining.
 // What Explain this code says of a function: of parseLimit in ?patch=regions's handler.go, an
@@ -64,6 +65,7 @@ const TABLE_ANSWER = [
 const host = createFakeHost((message) => frame.contentWindow?.postMessage(message, "*"), {
   confirmSubmit: (text) => window.confirm(text),
   confirmEdit: (text) => window.confirm(text),
+  confirmComment: (text) => window.confirm(text),
   openUrl: (url) => window.open(url, "_blank", "noopener"),
   theme: query.get("theme") === "light" || query.get("theme") === "dark" ? (query.get("theme") as "light" | "dark") : undefined,
   openOnReady: query.get("route") ?? (query.has("review") ? `/reviews/${query.get("review")}` : "/"),

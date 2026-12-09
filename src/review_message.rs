@@ -1,6 +1,8 @@
 //! whooper review-message: reads, and replaces, the message of the review whooper submit posted, on
 //! GitHub, as the user. show reads it from GitHub now; edit replaces it, after the same --print and
-//! --expect confirmation submit has, and records each edit in submit.json's message_edits.
+//! --expect confirmation submit has, and records each edit in submit.json's message_edits. GitHub
+//! won't add a message to a review submitted without one, so comment posts the text as a comment on
+//! the PR instead, recorded in submit.json's added_comments.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -17,6 +19,9 @@ use crate::submit::CHANGED_EXIT;
 /// The file edit --print writes the request to, in the run folder, whose SHA-256 is the fingerprint
 /// Prompting Time's confirmation shows it by.
 const REQUEST_FILE: &str = "message-edit-request.json";
+
+/// The file comment --print writes its request to, in the run folder, as REQUEST_FILE is for edit.
+const COMMENT_REQUEST_FILE: &str = "pr-comment-request.json";
 
 /// The review whooper submit posted from a run, as submit.json records it.
 struct Posted {
@@ -136,36 +141,119 @@ pub fn show(state: &Path, run_id: &str) -> Result<Value> {
     }))
 }
 
-/// The flags whooper review-message edit takes.
-pub struct EditFlags {
+/// The text whooper review-message edit or comment posts, as an argument or in a file, and the
+/// --print and --expect of Prompting Time's confirmation.
+pub struct Message {
     pub text: Option<String>,
     pub file: Option<PathBuf>,
-    pub was: Option<String>,
     pub print: bool,
     pub expect: Option<String>,
 }
 
-/// whooper review-message edit: replaces the posted review's message on GitHub with the text, as
-/// written but for the blanks it ends with: no "AI comment (vetted)" is added, and one the text keeps
-/// stays. It refuses what show refuses; with CHANGED_EXIT, a message that changed on GitHub since show
-/// printed --was, and a request whose fingerprint isn't --expect's; and a text GitHub's message already
-/// says. It writes the request, the review and the message it replaces with the new one, to
-/// REQUEST_FILE, and with --print stops there; else it PUTs the message and appends the edit (at, old,
-/// new) to submit.json's message_edits.
-pub fn edit(state: &Path, run_id: &str, flags: &EditFlags) -> Result<()> {
-    let command = "whooper review-message";
-    let text = match (&flags.text, &flags.file) {
+/// What GitHub answers a PUT of a message for a review submitted without one, in its 422.
+const NO_BODY_TO_EDIT: &str = "Could not edit a review with a missing body";
+
+/// The refusal for a review GitHub has without a message, which GitHub won't add one to.
+fn no_message_to_edit(command: &str, run_id: &str) -> Exit {
+    Exit::new(
+        1,
+        format!(
+            "{command}: nothing posted: GitHub can't add a message to a review that was submitted without one. Post the text as a comment on the PR instead: whooper review-message comment {run_id} <text>"
+        ),
+    )
+}
+
+/// The message's text, as written but for the blanks it ends with; refuses an empty one, saying
+/// `empty` for why.
+fn text_of(message: &Message, command: &str, empty: &str) -> Result<String> {
+    let text = match (&message.text, &message.file) {
         (Some(text), None) => text.clone(),
         (None, Some(file)) => fs::read_to_string(file)
             .map_err(|e| Exit::new(1, format!("{command}: cannot read {}: {e}", file.display())))?,
-        _ => fail!("{command}: give the new message as text or with --file, not both"),
+        _ => fail!("{command}: give the text as an argument or with --file, not both"),
     };
     let text = text.trim_end().to_string();
+    if text.trim().is_empty() {
+        fail!("{command}: nothing posted: {empty}");
+    }
+    Ok(text)
+}
+
+/// Writes request to file in the run folder, as submit does: with --print, prints its fingerprint
+/// (the SHA-256 of these exact bytes) and returns false, so nothing posts; with an --expect that
+/// isn't the fingerprint, refuses with CHANGED_EXIT; else returns true, as the request Prompting
+/// Time's confirmation showed is the one about to post.
+fn confirmed(
+    run: &Path,
+    file: &str,
+    request: &Value,
+    message: &Message,
+    command: &str,
+) -> Result<bool> {
+    let printed = fsx::pretty(request);
+    let fingerprint = digest(&printed);
+    if let Some(expect) = &message.expect
+        && *expect != fingerprint
+    {
+        return Err(Exit::new(
+            CHANGED_EXIT,
+            format!(
+                "{command}: nothing posted: the request changed since --print showed it, as the text or GitHub's copy of the message changed, so its fingerprint is now {fingerprint}, not {expect}. Run with --print to show it again."
+            ),
+        ));
+    }
+    let request_file = run.join(file);
+    fsx::write_file(&request_file, &printed, false)?;
+    if message.print {
+        println!(
+            "printed the request to {}; nothing posted",
+            request_file.display()
+        );
+        println!("fingerprint: {fingerprint}");
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+/// Appends entry to the list under key in the run's submit.json. Two posts from one run at once both
+/// reach GitHub; the folder lock keeps both in the list.
+fn record(p: Posted, key: &str, entry: Value) -> Result<()> {
+    let _lock = fsx::folder_lock(&p.run)?;
+    let mut submit = read_object(&p.run.join("submit.json")).unwrap_or(p.submit);
+    match submit.get_mut(key).and_then(Value::as_array_mut) {
+        Some(list) => list.push(entry),
+        None => {
+            submit.insert(key.into(), json!([entry]));
+        }
+    }
+    fsx::write_file(
+        &p.run.join("submit.json"),
+        &fsx::pretty(&Value::Object(submit)),
+        false,
+    )?;
+    Ok(())
+}
+
+/// whooper review-message edit: replaces the posted review's message on GitHub with the text, as
+/// written but for the blanks it ends with: no "AI comment (vetted)" is added, and one the text keeps
+/// stays. It refuses what show refuses; an empty text, and a review GitHub has without a message,
+/// since GitHub can't add a message to a review that has none (comment posts the text instead); with
+/// CHANGED_EXIT, a message that changed on GitHub since show printed `was`, and a request whose
+/// fingerprint isn't --expect's; and a text GitHub's message already says. It writes the request, the
+/// review and the message it replaces with the new one, to REQUEST_FILE, and with --print stops there;
+/// else it PUTs the message and appends the edit (at, old, new) to submit.json's message_edits.
+pub fn edit(state: &Path, run_id: &str, message: &Message, was: Option<&str>) -> Result<()> {
+    let command = "whooper review-message";
+    let text = text_of(
+        message,
+        command,
+        "the new message is empty, and GitHub can't add a message back to a review left without one",
+    )?;
     let p = posted(state, run_id, command)?;
     let review = on_github(&p, command)?;
     let current = review["body"].as_str().unwrap_or_default().to_string();
-    if let Some(was) = &flags.was
-        && *was != digest(&current)
+    if let Some(was) = was
+        && was != digest(&current)
     {
         return Err(Exit::new(
             CHANGED_EXIT,
@@ -173,6 +261,9 @@ pub fn edit(state: &Path, run_id: &str, flags: &EditFlags) -> Result<()> {
                 "{command}: nothing posted: the review's message changed on GitHub since you opened it, so saving would overwrite that change. It now says:\n{current}"
             ),
         ));
+    }
+    if current.trim().is_empty() {
+        return Err(no_message_to_edit(command, run_id));
     }
     if same(&current, &text) {
         fail!("{command}: nothing posted: the review's message on GitHub already says that");
@@ -183,55 +274,52 @@ pub fn edit(state: &Path, run_id: &str, flags: &EditFlags) -> Result<()> {
         "body": text,
         "replaces": current,
     });
-    // As for submit: the fingerprint names these exact bytes, so the edit Prompting Time runs after its
-    // confirmation, with --expect, posts nothing the user did not see.
-    let printed = fsx::pretty(&request);
-    let fingerprint = digest(&printed);
-    if let Some(expect) = &flags.expect
-        && *expect != fingerprint
-    {
-        return Err(Exit::new(
-            CHANGED_EXIT,
-            format!(
-                "{command}: nothing posted: the message or GitHub's copy of it changed since --print showed the edit, so its fingerprint is now {fingerprint}, not {expect}. Run with --print to show it again."
-            ),
-        ));
-    }
-    let request_file = p.run.join(REQUEST_FILE);
-    fsx::write_file(&request_file, &printed, false)?;
-    if flags.print {
-        println!(
-            "printed the request to {}; nothing posted",
-            request_file.display()
-        );
-        println!("fingerprint: {fingerprint}");
+    if !confirmed(&p.run, REQUEST_FILE, &request, message, command)? {
         return Ok(());
     }
-    if let Err(said) = gh::update_review_body(&p.repo, &p.pr, p.review_id, &text) {
-        fail!(
-            "{command}: saving the message on GitHub failed; unless GitHub answered with an error, check the review before saving again:\n{said}"
-        );
-    }
-    // Two edits of one review at once both reach GitHub, the later winning there; the folder lock keeps
-    // both in message_edits.
-    let _lock = fsx::folder_lock(&p.run)?;
-    let mut submit = read_object(&p.run.join("submit.json")).unwrap_or(p.submit);
-    let edit = json!({"at": fsx::iso(&fsx::now_utc()), "old": current, "new": text});
-    match submit
-        .get_mut("message_edits")
-        .and_then(Value::as_array_mut)
-    {
-        Some(edits) => edits.push(edit),
-        None => {
-            submit.insert("message_edits".into(), json!([edit]));
+    match gh::update_review_body(&p.repo, &p.pr, p.review_id, &text) {
+        Ok(_) => {}
+        // GitHub's copy lost its message after the read above.
+        Err(said) if said.contains(NO_BODY_TO_EDIT) => {
+            return Err(no_message_to_edit(command, run_id));
         }
+        Err(said) => fail!(
+            "{command}: saving the message on GitHub failed; unless GitHub answered with an error, check the review before saving again:\n{said}"
+        ),
     }
-    fsx::write_file(
-        &p.run.join("submit.json"),
-        &fsx::pretty(&Value::Object(submit)),
-        false,
-    )?;
-    println!("saved the review's message on GitHub: {}", p.url);
+    let url = p.url.clone();
+    let edit = json!({"at": fsx::iso(&fsx::now_utc()), "old": current, "new": text});
+    record(p, "message_edits", edit)?;
+    println!("saved the review's message on GitHub: {url}");
+    Ok(())
+}
+
+/// whooper review-message comment: posts the text, as written but for the blanks it ends with, as a
+/// comment in the conversation of the PR whose review the run posted, for a review submitted without
+/// a message, which GitHub won't add one to. It refuses an empty text and what posted refuses, and
+/// confirms as edit does, with COMMENT_REQUEST_FILE; then it appends the comment (at, body, url) to
+/// submit.json's added_comments.
+pub fn comment(state: &Path, run_id: &str, message: &Message) -> Result<()> {
+    let command = "whooper review-message comment";
+    let text = text_of(message, command, "the comment is empty")?;
+    let p = posted(state, run_id, command)?;
+    let request = json!({"repo": p.repo, "pr": p.pr, "body": text});
+    if !confirmed(&p.run, COMMENT_REQUEST_FILE, &request, message, command)? {
+        return Ok(());
+    }
+    let response = match gh::post_issue_comment(&p.repo, &p.pr, &text) {
+        Ok(response) => response,
+        Err(said) => fail!(
+            "{command}: posting the comment failed; unless GitHub answered with an error, check the PR before posting again:\n{said}"
+        ),
+    };
+    let url = response["html_url"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    let entry = json!({"at": fsx::iso(&fsx::now_utc()), "body": text, "url": url});
+    record(p, "added_comments", entry)?;
+    println!("posted the comment on the PR: {url}");
     Ok(())
 }
 

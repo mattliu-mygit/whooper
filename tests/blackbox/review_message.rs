@@ -2,7 +2,9 @@
 //! posted review 7001. gh is a fake: it records each call in calls.log, answers a read of review 7001
 //! with the file review.json (GitHub's copy, with its body and state), or 404 without it, saves the
 //! input of each PUT as put-<n>.json and answers with the review it updated, refuses the PUT with a 422
-//! when the file refuse exists, and fails any other call, so no test reaches GitHub.
+//! when the file refuse exists, or with GitHub's 422 for a review without a message when the file
+//! no-body exists, saves the input of each POST of a PR comment as comment-<n>.json and answers with
+//! the comment, and fails any other call, so no test reaches GitHub.
 
 use std::fs;
 use std::path::PathBuf;
@@ -36,6 +38,11 @@ case "$*" in
     echo 'gh: Not Found (HTTP 404)' >&2
     exit 1 ;;
   "api --method PUT repos/example-org/example-repo/pulls/12/reviews/7001 --input "*)
+    if [ -e "$fakes/no-body" ]; then
+      echo '{"message":"Unprocessable Entity","errors":["Could not edit a review with a missing body."],"status":"422"}'
+      echo 'gh: Unprocessable Entity (HTTP 422)' >&2
+      exit 1
+    fi
     if [ -e "$fakes/refuse" ]; then
       echo '{"message": "Validation Failed", "status": "422"}'
       echo 'gh: Validation Failed (HTTP 422)' >&2
@@ -45,6 +52,11 @@ case "$*" in
     n=$(ls "$fakes" | grep -c '^put-')
     cp "$input" "$fakes/put-$n.json"
     echo '{"id": 7001, "state": "APPROVED"}' ;;
+  "api --method POST repos/example-org/example-repo/issues/12/comments --input "*)
+    for arg; do [ "$previous" = --input ] && input="$arg"; previous="$arg"; done
+    n=$(ls "$fakes" | grep -c '^comment-')
+    cp "$input" "$fakes/comment-$n.json"
+    echo "{\"id\": 880$n, \"html_url\": \"https://github.com/example-org/example-repo/pull/12#issuecomment-880$n\"}" ;;
   *) echo "fake gh: unexpected call: gh $*" >&2; exit 1 ;;
 esac"#,
         );
@@ -112,11 +124,26 @@ esac"#,
 
     /// The bodies gh was asked to PUT, in order.
     fn puts(&self) -> Vec<Value> {
+        self.inputs("put")
+    }
+
+    /// The PR comments gh was asked to POST, in order.
+    fn comments(&self) -> Vec<Value> {
+        self.inputs("comment")
+    }
+
+    fn inputs(&self, kind: &str) -> Vec<Value> {
         (0..)
-            .map(|n| self.w.fakes.join(format!("put-{n}.json")))
+            .map(|n| self.w.fakes.join(format!("{kind}-{n}.json")))
             .take_while(|p| p.exists())
             .map(|p| read_json(&p))
             .collect()
+    }
+
+    fn comment(&self, args: &[&str]) -> Output {
+        let mut all = vec!["review-message", "comment", RUN_ID];
+        all.extend(args);
+        self.run(&all)
     }
 
     fn calls(&self) -> Vec<String> {
@@ -277,13 +304,65 @@ fn edit_and_show_refuse_a_run_with_no_posted_review_or_one_github_lost_or_dismis
 }
 
 #[test]
-fn edit_adds_a_message_to_a_review_posted_without_one_and_refuses_one_github_already_has() {
+fn edit_refuses_a_review_posted_without_a_message_and_points_to_a_comment_without_asking_github_to_change_it()
+ {
     let p = Posted::new("");
     assert_eq!(p.show()["body"], "");
-    let o = p.edit(&["  \n"]);
+    for args in [
+        vec!["Thanks for the quick fix."],
+        vec!["--was", &sha(""), "Thanks.", "--print"],
+    ] {
+        let o = p.edit(&args);
+        assert_eq!(o.status.code(), Some(1), "{args:?}: {}", err(&o));
+        assert!(
+            err(&o)
+                .contains("GitHub can't add a message to a review that was submitted without one"),
+            "{}",
+            err(&o)
+        );
+        assert!(err(&o).contains(&format!("whooper review-message comment {RUN_ID} <text>")));
+    }
+    assert!(!p.run.join("message-edit-request.json").exists());
+    assert!(p.puts().is_empty());
+    // Only reads: GitHub was never asked to change the review.
+    assert!(p.calls().iter().all(|c| c == READ), "{:?}", p.calls());
+}
+
+#[test]
+fn githubs_422_for_a_review_without_a_message_says_so_plainly_when_the_message_went_after_the_read()
+{
+    let p = Posted::new("Looks good.");
+    // GitHub has the message when edit reads it, and refuses the PUT as for a review without one.
+    fs::write(p.w.fakes.join("no-body"), "").unwrap();
+    let o = p.edit(&["New."]);
     assert_eq!(o.status.code(), Some(1), "{}", err(&o));
-    assert!(err(&o).contains("already says that"));
-    // A message from a file, and one that starts like a flag, before the flags Prompting Time adds.
+    assert_eq!(
+        err(&o),
+        format!(
+            "whooper review-message: nothing posted: GitHub can't add a message to a review that was submitted without one. Post the text as a comment on the PR instead: whooper review-message comment {RUN_ID} <text>\n"
+        )
+    );
+    assert!(p.submit().get("message_edits").is_none());
+}
+
+#[test]
+fn edit_refuses_an_empty_message_before_reading_github() {
+    let p = Posted::new("Looks good.");
+    for empty in ["", "  \n"] {
+        let o = p.edit(&[empty]);
+        assert_eq!(o.status.code(), Some(1), "{}", err(&o));
+        assert!(
+            err(&o).contains("the new message is empty, and GitHub can't add a message back"),
+            "{}",
+            err(&o)
+        );
+    }
+    assert!(p.calls().is_empty());
+}
+
+#[test]
+fn edit_takes_a_message_from_a_file_and_one_that_starts_like_a_flag() {
+    let p = Posted::new("Looks good.");
     let file = p.w.root().join("message.md");
     fs::write(&file, "From a file.\n").unwrap();
     let o = p.edit(&["--file", file.to_str().unwrap()]);
@@ -294,7 +373,78 @@ fn edit_adds_a_message_to_a_review_posted_without_one_and_refuses_one_github_alr
     let request = read_json(&p.run.join("message-edit-request.json"));
     assert_eq!(request["body"], "- a list item");
     assert_eq!(p.puts(), [json!({"body": "From a file."})]);
-    assert_eq!(p.submit()["message_edits"][0]["old"], "");
+    assert_eq!(p.submit()["message_edits"][0]["old"], "Looks good.");
+}
+
+#[test]
+fn comment_prints_the_request_for_the_confirmation_then_posts_exactly_that_on_the_pr_and_records_it()
+ {
+    let p = Posted::new("");
+    let text = "Please see my reply here as well.\n\nAI comment (vetted)\n\nIt covers the retry.";
+    let o = p.comment(&[text, "--print"]);
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    let fingerprint = out(&o)
+        .lines()
+        .last()
+        .unwrap()
+        .strip_prefix("fingerprint: ")
+        .unwrap()
+        .to_string();
+    let request = fs::read_to_string(p.run.join("pr-comment-request.json")).unwrap();
+    assert_eq!(sha(&request), fingerprint);
+    assert_eq!(
+        serde_json::from_str::<Value>(&request).unwrap(),
+        json!({"repo": "example-org/example-repo", "pr": "12", "body": text})
+    );
+    assert!(p.comments().is_empty());
+
+    // A changed text is not the request the confirmation showed.
+    let o = p.comment(&["Something else.", "--expect", &fingerprint]);
+    assert_eq!(o.status.code(), Some(13), "{}", err(&o));
+    assert!(p.comments().is_empty());
+
+    let o = p.comment(&[text, "--expect", &fingerprint]);
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    let url = "https://github.com/example-org/example-repo/pull/12#issuecomment-8800";
+    assert_eq!(out(&o), format!("posted the comment on the PR: {url}\n"));
+    // The text posts as written, to the PR's conversation; the review is not touched.
+    assert_eq!(p.comments(), [json!({"body": text})]);
+    assert!(p.puts().is_empty());
+    let added = p.submit()["added_comments"].clone();
+    assert_eq!(added.as_array().unwrap().len(), 1);
+    assert_eq!(added[0]["body"], text);
+    assert_eq!(added[0]["url"], url);
+    assert!(added[0]["at"].as_str().unwrap().ends_with("+00:00"));
+    assert!(p.submit().get("message_edits").is_none());
+    assert_eq!(p.submit()["request"]["body"], "");
+
+    // A second comment adds to the list.
+    let o = p.comment(&["One more."]);
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    assert_eq!(p.submit()["added_comments"][1]["body"], "One more.");
+    assert!(
+        p.calls().iter().all(|c| c.contains("/issues/12/comments")),
+        "{:?}",
+        p.calls()
+    );
+}
+
+#[test]
+fn comment_refuses_an_empty_text_and_a_run_with_no_posted_review() {
+    let p = Posted::new("");
+    let o = p.comment(&["  \n"]);
+    assert_eq!(o.status.code(), Some(1), "{}", err(&o));
+    assert!(err(&o).contains("the comment is empty"), "{}", err(&o));
+    fs::remove_file(p.run.join("submit.json")).unwrap();
+    let o = p.comment(&["Hello."]);
+    assert_eq!(o.status.code(), Some(1), "{}", err(&o));
+    assert!(
+        err(&o).contains("nothing was posted from 20310727T010246Z-12"),
+        "{}",
+        err(&o)
+    );
+    assert!(p.comments().is_empty());
+    assert!(p.calls().is_empty());
 }
 
 #[test]

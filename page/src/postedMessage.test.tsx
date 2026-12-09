@@ -150,20 +150,77 @@ describe("the posted review's message", () => {
     expect(confirmed(confirmEdit).replaces).toBe("Theirs, from GitHub.");
   }, 30_000);
 
-  it("offers Add a message for a review posted without one", async () => {
-    const confirmEdit = vi.fn().mockResolvedValue(true);
-    const host = open("", { confirmEdit });
+  it("offers Add a comment for a review posted without a message, says why, posts it on the PR after the confirmation, and shows it with a link", async () => {
+    const confirmComment = vi.fn().mockResolvedValue(true);
+    const host = open("", { confirmComment });
     const section = await region();
     expect(section).toHaveTextContent("No message.");
     expect(within(section).queryByRole("button", { name: "Edit message" })).not.toBeInTheDocument();
-    fireEvent.click(await enabled(() => within(section).getByRole("button", { name: "Add a message" })));
-    const box = await editor();
+    expect(within(section).queryByRole("button", { name: "Add a message" })).not.toBeInTheDocument();
+    fireEvent.click(await enabled(() => within(section).getByRole("button", { name: "Add a comment" })));
+    // A comment needs no read of the review from GitHub.
+    const box = await screen.findByRole("textbox", { name: "Comment on the PR" }, SLOW);
+    expect(host.calls("review-message")).toEqual([]);
     expect(box).toHaveValue("");
-    fireEvent.input(box, { target: { value: "Thanks for the quick fix." } });
+    expect(within(section).getByRole("status")).toHaveTextContent("GitHub can't add a message to a review submitted without one, so this posts as a comment on the PR.");
+    expect(within(section).getByRole("button", { name: "Post comment" })).toBeDisabled();
+
+    const text = "Please see my reply here as well.\n\nAI comment (vetted)";
+    fireEvent.input(box, { target: { value: text } });
     fireEvent.keyDown(box, { key: "Enter", metaKey: true });
-    expect(await within(section).findByText("Saved on GitHub.")).toBeInTheDocument();
-    expect(host.calls("edit-review-message")).toEqual([[RUN, "--was", "sha-of:", "Thanks for the quick fix."]]);
-    await waitFor(() => expect(within(section).getByRole("button", { name: "Edit message" })).toBeInTheDocument());
+    expect(await within(section).findByText("Posted on the PR.")).toBeInTheDocument();
+    // The page passes the text as written; Prompting Time adds --print and --expect.
+    expect(host.calls("comment-on-pr")).toEqual([[RUN, text]]);
+    expect(host.calls("edit-review-message")).toEqual([]);
+    expect(JSON.parse(confirmComment.mock.calls[0][0] as string)).toEqual({ repo: "example-org/widgets", pr: "101", body: text });
+    const posted = await within(section).findByRole("group", { name: "Comment on the PR" });
+    expect(posted).toHaveTextContent(/Comment on the PR · (at|on) .* · Open on GitHub/);
+    expect(posted).toHaveTextContent("Please see my reply here as well.");
+    fireEvent.click(within(posted).getByRole("link", { name: "Open on GitHub" }));
+    await waitFor(() => expect(host.opened).toEqual(["https://github.com/example-org/widgets/pull/101#issuecomment-8800"]));
+    expect(screen.queryByRole("textbox", { name: "Comment on the PR" })).not.toBeInTheDocument();
+    expect(within(section).getByRole("button", { name: "Add a comment" })).toBeInTheDocument();
+  }, 30_000);
+
+  it("turns an edit into a comment when GitHub's copy of the review has no message", async () => {
+    const confirmComment = vi.fn().mockResolvedValue(true);
+    const host = open("Looks good.", { confirmComment });
+    host.editOnGithub(RUN, "");
+    const section = await region();
+    fireEvent.click(await enabled(() => within(section).getByRole("button", { name: "Edit message" })));
+    const box = await screen.findByRole("textbox", { name: "Comment on the PR" }, SLOW);
+    expect(within(section).getByRole("status")).toHaveTextContent("The review has no message on GitHub now. GitHub can't add a message to a review submitted without one, so this posts as a comment on the PR.");
+    fireEvent.input(box, { target: { value: "Still good." } });
+    fireEvent.click(within(section).getByRole("button", { name: "Post comment" }));
+    expect(await within(section).findByText("Posted on the PR.")).toBeInTheDocument();
+    expect(host.calls("comment-on-pr")).toEqual([[RUN, "Still good."]]);
+    expect(host.calls("edit-review-message")).toEqual([]);
+  }, 30_000);
+
+  it("keeps the user's text as a comment when GitHub's message went while they edited", async () => {
+    const confirmEdit = vi.fn().mockResolvedValue(true);
+    const host = open("Looks good.", { confirmEdit });
+    const section = await region();
+    fireEvent.click(await enabled(() => within(section).getByRole("button", { name: "Edit message" })));
+    fireEvent.input(await editor(), { target: { value: "Mine." } });
+    host.editOnGithub(RUN, "");
+    fireEvent.click(within(section).getByRole("button", { name: "Save" }));
+    expect(await screen.findByRole("textbox", { name: "Comment on the PR" }, SLOW)).toHaveValue("Mine.");
+    expect(within(section).getByRole("status")).toHaveTextContent("The review's message was removed on GitHub while you edited.");
+    expect(confirmEdit).not.toHaveBeenCalled();
+  }, 30_000);
+
+  it("won't save an empty message, and says why", async () => {
+    const host = open("Looks good.");
+    const section = await region();
+    fireEvent.click(await enabled(() => within(section).getByRole("button", { name: "Edit message" })));
+    const box = await editor();
+    expect(within(section).queryByText(/can't be emptied/)).not.toBeInTheDocument();
+    fireEvent.input(box, { target: { value: "  \n" } });
+    expect(within(section).getByText("A message can't be emptied: GitHub can't add one back to a review left without one.")).toBeInTheDocument();
+    expect(within(section).getByRole("button", { name: "Save" })).toBeDisabled();
+    fireEvent.keyDown(box, { key: "Enter", metaKey: true });
+    expect(host.calls("edit-review-message")).toEqual([]);
   }, 30_000);
 
   it("shows nothing to edit for a submit that posted only thread replies", async () => {

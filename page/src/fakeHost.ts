@@ -30,6 +30,7 @@ import {
   type RequestResult,
   type ReviewList,
   type MessageEdit,
+  type PrComment,
   type PostedMessage,
   type Shown,
   type UserStart,
@@ -62,6 +63,10 @@ export interface FakeHostOptions {
    * show for the request whooper review-message edit --print wrote, and returns whether the user
    * confirmed. Without it every edit is cancelled. */
   confirmEdit?: (text: string) => boolean | Promise<boolean>;
+  /** Prompting Time's confirmation of a comment on the PR: gets the text it would show for the
+   * request whooper review-message comment --print wrote, and returns whether the user confirmed.
+   * Without it every comment is cancelled. */
+  confirmComment?: (text: string) => boolean | Promise<boolean>;
   /** GitHub's answer to a confirmed submit, after whooper-submit claimed submit.json, saying posting,
    * which the page hears of as a changed file: resolves once it posted, or rejects with why posting
    * failed, after which the claim is gone as whooper-submit deletes it; without it, it posts at once. */
@@ -331,6 +336,8 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
   const github = new Map<string, string>();
   /** submit.json's message_edits, by run. */
   const messageEdits = new Map<string, MessageEdit[]>();
+  /** submit.json's added_comments, by run. */
+  const addedComments = new Map<string, PrComment[]>();
   /** The runs whose submit claimed submit.json and posts. */
   const posting = new Set<string>();
   // The reviews the status starts with marked as skipped or removed stay so until the page undoes it.
@@ -610,6 +617,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
   function show(runId: string): Shown {
     const shown = shownAsSaved(runId);
     if (messageEdits.has(runId) && shown.submitted) shown.submitted = { ...shown.submitted, message_edits: structuredClone(messageEdits.get(runId)!) };
+    if (addedComments.has(runId) && shown.submitted) shown.submitted = { ...shown.submitted, added_comments: structuredClone(addedComments.get(runId)!) };
     return shown;
   }
 
@@ -1233,6 +1241,8 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
           throw new Error("edit-review-message asks to confirm first, so Prompting Time adds --print and --expect itself.");
         // [run-id, --was, <sha>, <text>], as the page sends them.
         const [, was, text] = rest;
+        if (!text.trim())
+          throw new CallError("whooper review-message: nothing posted: the new message is empty, and GitHub can't add a message back to a review left without one", { stage: "preview", exit_code: 1 });
         const now = postedMessage(runId);
         if (was !== now.was)
           throw new CallError(`whooper review-message: nothing posted: the review's message changed on GitHub since you opened it, so saving would overwrite that change. It now says:\n${now.body}`, {
@@ -1240,12 +1250,34 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
             exit_code: 13,
             stderr: "",
           });
+        if (!now.body.trim())
+          throw new CallError(
+            `whooper review-message: nothing posted: GitHub can't add a message to a review that was submitted without one. Post the text as a comment on the PR instead: whooper review-message comment ${runId} <text>`,
+            { stage: "preview", exit_code: 1 },
+          );
         const request = { review_id: now.review_id, url: now.url, body: text.trimEnd(), replaces: now.body };
         if (!(await options.confirmEdit?.(JSON.stringify(request, null, 2)))) throw new CallError("Nothing ran: the confirmation was cancelled.", { stage: "cancelled" });
         github.set(runId, request.body);
         messageEdits.set(runId, [...(messageEdits.get(runId) ?? []), { at: new Date().toISOString(), old: now.body, new: request.body }]);
         changed([`runs/${runId}/submit.json`]);
         return `saved the review's message on GitHub: ${now.url}\n`;
+      }
+      case "comment-on-pr": {
+        if (args.some((arg) => arg.startsWith("--print") || arg.startsWith("--expect")))
+          throw new Error("comment-on-pr asks to confirm first, so Prompting Time adds --print and --expect itself.");
+        // [run-id, <text>], as the page sends them.
+        const [text] = rest;
+        if (!text.trim()) throw new CallError("whooper review-message comment: nothing posted: the comment is empty", { stage: "preview", exit_code: 1 });
+        // Refuses, as whooper does, a run with no posted review.
+        postedMessage(runId);
+        const { repo, pr } = record(runId);
+        const request = { repo, pr: String(pr), body: text.trimEnd() };
+        if (!(await options.confirmComment?.(JSON.stringify(request, null, 2)))) throw new CallError("Nothing ran: the confirmation was cancelled.", { stage: "cancelled" });
+        const comments = addedComments.get(runId) ?? [];
+        const url = `https://github.com/${request.repo}/pull/${request.pr}#issuecomment-${8800 + comments.length}`;
+        addedComments.set(runId, [...comments, { at: new Date().toISOString(), body: request.body, url }]);
+        changed([`runs/${runId}/submit.json`]);
+        return `posted the comment on the PR: ${url}\n`;
       }
       case "get-settings":
         return structuredClone(settings);
