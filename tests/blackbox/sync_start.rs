@@ -198,10 +198,9 @@ fn a_pause_holds_the_reviews_a_sync_starts_until_resume() {
 }
 
 #[test]
-fn a_sync_starts_no_queued_review_that_a_skip_or_the_daily_limit_holds() {
+fn a_sync_starts_no_queued_review_that_a_skip_holds() {
     // The user skipped the review: select holds every item of the PR.
     let w = Whooper::new();
-    let agents = w.root().join("agents");
     let (id, _) = queued_rereview(&w);
     let (_run, _log) = waiting_run(&w);
     w.ok(&["skip", &id]);
@@ -209,14 +208,17 @@ fn a_sync_starts_no_queued_review_that_a_skip_or_the_daily_limit_holds() {
     assert_eq!(synced["start"], json!({"reviews": [], "words": null}));
     assert!(!w.state.join(MARK).exists());
     assert!(!detail(&w, &id).contains("queued"), "{}", detail(&w, &id));
+}
 
-    // Three reviews of other heads of the PR started today: the item waits for tomorrow.
+#[test]
+fn no_daily_limit_holds_a_queued_review_however_many_reviews_its_pr_had_today() {
     let w = Whooper::new();
-    let (id, _) = queued_rereview(&w);
+    let agents = w.root().join("agents");
+    let (id, head) = queued_rereview(&w);
     let (_run, log) = waiting_run(&w);
     let folder = w.state.join("prs/sample-org-plain-repo-12");
     fs::create_dir_all(&folder).unwrap();
-    for n in 1..=3 {
+    for n in 1..=5 {
         fs::write(
             folder.join(format!("{}.first_review.json", n.to_string().repeat(40))),
             json!({"status": "done", "failures": 0, "started_at": fsx_now()}).to_string(),
@@ -224,30 +226,29 @@ fn a_sync_starts_no_queued_review_that_a_skip_or_the_daily_limit_holds() {
         .unwrap();
     }
     let row = item(&w, &id);
-    assert_eq!(
-        row["detail"],
-        "plain-repo#12 · no findings · re-review queued · 3 reviews of this PR today, so it starts tomorrow"
+    let words = row["detail"].as_str().unwrap();
+    assert!(
+        words.starts_with("plain-repo#12 · no findings · re-review queued · starts at "),
+        "{words}"
     );
     assert!(
-        !row["actions"]
+        row["actions"]
             .as_array()
             .unwrap()
-            .contains(&json!("start-now"))
+            .contains(&json!("start-now")),
+        "{row}"
     );
-    assert_eq!(sync(&w)["start"]["words"], Value::Null);
-    let refused = w.run(&["start", &id]);
-    assert!(!refused.status.success());
-    let said = String::from_utf8_lossy(&refused.stderr);
-    assert!(
-        said.ends_with("\nwhooper-start: sample-org/plain-repo#12's queued review does not start: 3 reviews of other heads already today\n"),
-        "{said}"
-    );
-    std::thread::sleep(Duration::from_millis(600));
-    assert!(
-        !agents.join("order").exists(),
+    assert_eq!(
+        w.ok(&["start", &id]),
+        format!(
+            "started the re-review of sample-org/plain-repo#12 at {}\n",
+            &head[..12]
+        ),
         "{}",
         fs::read_to_string(&log).unwrap()
     );
+    wait_for("the round to end", || !history(&w).is_empty());
+    assert_eq!(lines(&agents.join("order")).len(), 1);
 }
 
 /// The time now as records write it.

@@ -11,12 +11,12 @@
 //! off the PRs they start, so those start next.
 //!
 //! The order only orders what would start. A running review goes on; a round starts the first that
-//! waits each time a slot frees; the holds, the daily limit, and the [schedule] hours stay as they
-//! were. A move keeps a review in its round, with one exception: a review that waits for the next
-//! round, or for tomorrow, moved among the running round's queue joins that round at its new place
-//! (pull), as Start now would start it, unless something holds it back (held), in which case the move
-//! fails and says why. A review the running round holds never moves out of it to a later round: a
-//! move past the round's last review leaves it last in the round.
+//! waits each time a slot frees; the holds and the [schedule] hours stay as they were. A move keeps a
+//! review in its round, with one exception: a review that waits for the next round, moved among the
+//! running round's queue joins that round at its new place (pull), as Start now would start it,
+//! unless something holds it back (held), in which case the move fails and says why. A review the
+//! running round holds never moves out of it to a later round: a move past the round's last review
+//! leaves it last in the round.
 
 use std::path::Path;
 
@@ -108,7 +108,7 @@ pub enum Place {
 }
 
 /// A review that waits to start, as whooper status lists it in queued: its PR, owner/repo#12; which
-/// round starts it, this-round, next-round, or tomorrow; and its work item.
+/// round starts it, this-round or next-round; and its work item.
 pub struct Waiting {
     pub pr: String,
     pub when: &'static str,
@@ -193,10 +193,10 @@ pub fn move_pr(
 }
 
 /// Why moved, a review that waits for a later round, can't join the running round now, or None when
-/// nothing holds it: Whooper is paused; the daily limit holds it until tomorrow; the running round is
-/// one of the [schedule]'s, not one whooper run started for the reviews the user asked for, and now is
-/// outside the schedule's days or hours; or a PR below it in its stack waits for a later round, since
-/// a stack's PRs start bottom first. waiting is the whole queue.
+/// nothing holds it: Whooper is paused; the running round is one of the [schedule]'s, not one whooper
+/// run started for the reviews the user asked for, and now is outside the schedule's days or hours; or
+/// a PR below it in its stack waits for a later round, since a stack's PRs start bottom first. waiting
+/// is the whole queue.
 fn held(
     state: &Path,
     moved: &Waiting,
@@ -206,9 +206,6 @@ fn held(
 ) -> Option<String> {
     if state.join("paused").exists() {
         return Some("Whooper is paused".into());
-    }
-    if moved.when == "tomorrow" {
-        return Some(crate::select::daily_limit_reason());
     }
     let round = fsx::read_json(&state.join("round.lock").join("round.json"));
     let user_round = round.is_some_and(|r| r["user"] == true);
@@ -424,20 +421,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let state = dir.path();
         save(state, &prs(&[1, 2, 3])).unwrap();
-        let rounds = [(1, "this-round"), (2, "next-round"), (3, "tomorrow")];
+        let rounds = [(1, "this-round"), (2, "next-round"), (3, "next-round")];
         let refused = |n: i64, schedule: &Schedule| {
             move_pr(state, &pr(n), &Place::Top, schedule, || Ok(queue(&rounds)))
                 .err()
                 .unwrap()
                 .message
         };
-        assert_eq!(
-            refused(3, &always()),
-            format!(
-                "whooper queue move: {} can't start this round: 3 reviews of other heads already today",
-                pr(3)
-            )
-        );
         std::fs::write(state.join("paused"), "").unwrap();
         assert!(refused(2, &always()).ends_with("can't start this round: Whooper is paused"));
         std::fs::remove_file(state.join("paused")).unwrap();

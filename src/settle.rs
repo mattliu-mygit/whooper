@@ -164,7 +164,7 @@ impl Wake {
 
     /// Asks for a round of the reviews that wait to start (crate::round::RUN_NOW), which the running
     /// round takes too, once a recheck-list item's settles_at passed since the last look. It asks once
-    /// for each settles_at, so an item select holds back, as by the daily limit, asks no more.
+    /// for each settles_at, so an item select holds back, as for a skipped review, asks no more.
     pub fn tick(&mut self, state: &Path) {
         if self.looked.is_some_and(|l| l.elapsed() < WAKE_LOOK) {
             return;

@@ -480,8 +480,7 @@ pub struct Asked {
 /// Starts now, whatever the [schedule] hours, the recheck list's items that keep and that a round would
 /// start (crate::select::select_listed): it asks for each to start (crate::work::ask_start), then asks
 /// whooper run to start them (start_now). The list's holds stay, unlike a rerun's: select drops a
-/// skipped or removed review's item, and holds a PR with MAX_RECHECKS_PER_DAY reviews today; a pause
-/// holds them until whooper resume. Without skips_settle, as for a sync the user runs, a sync's
+/// skipped or removed review's item; a pause holds them until whooper resume. Without skips_settle, as for a sync the user runs, a sync's
 /// re-reviews and follow-ups still wait for their PRs to settle (src/settle.rs); whooper start passes
 /// it.
 pub fn start_listed(

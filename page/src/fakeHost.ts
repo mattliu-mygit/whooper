@@ -1355,7 +1355,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         const at = rest[0] === "--top" ? 0 : !other ? others.length : others.indexOf(other) + (side === "after" ? 1 : 0);
         const joined: QueuedReview = { ...moved, when: "this-round", start: "waits", starts_at: null, words: `${moved.kind} · starts when a review finishes` };
         others.splice(at, 0, joins ? joined : moved);
-        const rounds = ["this-round", "next-round", "tomorrow"];
+        const rounds = ["this-round", "next-round"];
         const order = others.map((q, i) => ({ q, i })).sort((a, b) => rounds.indexOf(a.q.when ?? "") - rounds.indexOf(b.q.when ?? "") || a.i - b.i);
         options.status = { ...options.status, queued: order.map(({ q }) => q) };
         changed(["queue-order.json"]);

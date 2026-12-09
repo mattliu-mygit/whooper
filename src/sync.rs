@@ -703,8 +703,7 @@ const REREVIEW_REASON: &str = "New commits changed the code since this PR's last
 /// one per head: none once a record at the new head and kind exists, as after a review there, or when
 /// the list holds the PR at that head or for another kind of work, such as a follow-up
 /// (work::list_new_head). Select then holds it as any listed item: no round starts outside the
-/// schedule's hours or while paused, and a PR with MAX_RECHECKS_PER_DAY reviews of other heads today
-/// waits for the next day. Returns whether it listed one.
+/// schedule's hours or while paused. Returns whether it listed one.
 fn queue_rereview(state: &Path, target: &Target, found: &Found) -> Result<bool> {
     let Some(mut item) = read_object(&target.run.join("run.json")) else {
         return Ok(false);

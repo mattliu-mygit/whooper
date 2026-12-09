@@ -1,9 +1,9 @@
 //! Black-box tests of whooper queue move, the order the user sets for the reviews that wait to start:
 //! a running round starts the PR the user moved up in its next free slot, while the running review
 //! goes on; whooper status lists the queue in the new order at once; the order never lets a review
-//! past the daily limit or the [schedule] hours; and Start now takes its PR off the order. A review
-//! that waits for the next round, moved among the running round's queue, joins that round and starts
-//! there, unless a pause, the hours, or the daily limit holds it back, which the move says.
+//! past the [schedule] hours; and Start now takes its PR off the order. A review that waits for the
+//! next round, moved among the running round's queue, joins that round and starts there, unless a
+//! pause or the hours hold it back, which the move says.
 
 use std::fs;
 
@@ -104,8 +104,7 @@ fn a_running_round_starts_the_pr_moved_to_the_top_in_its_next_free_slot_and_the_
 }
 
 #[test]
-fn the_order_never_lets_a_review_past_the_daily_limit_or_the_hours_and_start_now_takes_its_pr_off()
-{
+fn the_order_never_lets_a_review_past_the_hours_and_start_now_takes_its_pr_off() {
     let w = Whooper::new();
     let agents = w.root().join("agents");
     let head = fake_prs(&w, &[12, 13, 14], 2, &counted(&agents, 0.2));
@@ -121,7 +120,8 @@ fn the_order_never_lets_a_review_past_the_daily_limit_or_the_hours_and_start_now
         )
         .unwrap();
     }
-    // PR 13 had three reviews of other heads today, so it waits for tomorrow.
+    // PR 13 had three reviews of other heads today; no daily limit holds it, so it waits for the next
+    // round like the others.
     let folder = w.state.join("prs/sample-org-plain-repo-13");
     fs::create_dir_all(&folder).unwrap();
     for n in 1..=3 {
@@ -137,8 +137,8 @@ fn the_order_never_lets_a_review_past_the_daily_limit_or_the_hours_and_start_now
         queue(&w.status()),
         vec![
             entry(12, "next-round", "scheduled", 0),
+            entry(13, "next-round", "scheduled", 0),
             entry(14, "next-round", "scheduled", 0),
-            entry(13, "tomorrow", "held", 0),
         ]
     );
     w.ok(&["queue", "move", &name(14), "--top"]);
@@ -146,14 +146,13 @@ fn the_order_never_lets_a_review_past_the_daily_limit_or_the_hours_and_start_now
     assert_eq!(order(&w), json!({"prs": [name(13), name(14), name(12)]}));
     // No round runs, so a move only orders: it starts nothing.
     assert!(!w.state.join("start-now").exists());
-    // PR 13 stays held for tomorrow, and both others still wait for the next round within the hours;
-    // only their order changed.
+    // All three still wait for the next round within the hours; only their order changed.
     assert_eq!(
         queue(&w.status()),
         vec![
+            entry(13, "next-round", "scheduled", 0),
             entry(14, "next-round", "scheduled", 0),
             entry(12, "next-round", "scheduled", 0),
-            entry(13, "tomorrow", "held", 0),
         ]
     );
     assert!(
@@ -263,25 +262,12 @@ fn a_next_round_review_moved_to_the_top_of_the_running_rounds_queue_joins_the_ro
 }
 
 #[test]
-fn a_later_review_that_a_pause_the_hours_or_the_daily_limit_holds_back_stays_out_of_the_running_round()
- {
+fn a_later_review_that_a_pause_or_the_hours_hold_back_stays_out_of_the_running_round() {
     let w = Whooper::new();
-    // PR 15 had three reviews of other heads today, so it waits for tomorrow.
-    let folder = w.state.join("prs/sample-org-plain-repo-15");
-    fs::create_dir_all(&folder).unwrap();
-    for n in 1..=3 {
-        fs::write(
-            folder.join(format!("{}.first_review.json", n.to_string().repeat(40))),
-            json!({"status": "done", "failures": 0, "started_at": jiff::Timestamp::now().to_string()})
-                .to_string(),
-        )
-        .unwrap();
-    }
-    let (_run, log) = round_with_later_reviews(&w, &[14, 15]);
+    let (_run, log) = round_with_later_reviews(&w, &[14]);
     let before = vec![
         entry(13, "this-round", "waits", 0),
         entry(14, "next-round", "scheduled", 0),
-        entry(15, "tomorrow", "held", 0),
     ];
     assert_eq!(queue(&w.status()), before);
     let refused = |pr: i64| {
@@ -295,10 +281,6 @@ fn a_later_review_that_a_pause_the_hours_or_the_daily_limit_holds_back_stays_out
             name(pr)
         )
     };
-    assert_eq!(
-        refused(15),
-        why(15, "3 reviews of other heads already today")
-    );
     w.ok(&["pause"]);
     assert_eq!(refused(14), why(14, "Whooper is paused"));
     w.ok(&["resume"]);

@@ -197,8 +197,8 @@ enum Command {
         run_id: Option<String>,
     },
     /// Changes the order the reviews that wait start in: move <owner/repo#123> --before
-    /// <owner/repo#123> | --top | --bottom. Running reviews go on; the holds, the daily limit, the
-    /// hours, and which round starts a review stay as they were.
+    /// <owner/repo#123> | --top | --bottom. Running reviews go on; the holds, the hours, and
+    /// which round starts a review stay as they were.
     Queue {
         #[command(subcommand)]
         action: QueueAction,

@@ -4,7 +4,6 @@
 use std::fs;
 use std::path::Path;
 
-use jiff::Zoned;
 use serde_json::Value;
 
 use crate::fail;
@@ -12,9 +11,6 @@ use crate::fsx::{self, Object, Result, read_object, str_of};
 use crate::lock;
 use crate::status::{REMOVED_BY_USER, SKIPPED_BY_USER};
 use crate::work::{MAX_FAILURES, newest_run, recheck_path, record_path, write_record};
-
-/// A recheck-list item waits for the next day once its PR had this many reviews of other heads today.
-pub const MAX_RECHECKS_PER_DAY: usize = 3;
 
 /// Whether item asks again for a review the user removed: the newest run of its PR is marked removed,
 /// and item has that run's head and kind and no Slack ask but the run's own. A GitHub request reads the
@@ -61,15 +57,13 @@ pub struct Selection {
 /// failed MAX_FAILURES times, or is running while a live whooper review holds the PR's lock. A record
 /// that says running while none does is that of a review that ended without writing how, as after a
 /// SIGKILL: it becomes failed, with one more failure. A record that says retry, which whooper rerun
-/// writes, lets its item through whatever earlier reviews did, and the daily limit does not hold it.
+/// writes, lets its item through whatever earlier reviews did.
 ///
 /// While the newest run of the PR is marked removed, an item that asks for the same review again is
 /// dropped, unless its record says retry; while it is marked skipped, every item of the PR is, and a
 /// recheck-list item stays listed, so the review comes back once the user undoes the skip.
 ///
-/// A recheck-list item is dropped when its PR already had MAX_RECHECKS_PER_DAY reviews of other heads
-/// started on now's local day, and stays listed for the next day. It no longer waits once the poll lists
-/// its PR, since the poll carries the head the PR has now, once its record is done or has failed
+/// A recheck-list item no longer waits once the poll lists its PR, since the poll carries the head the PR has now, once its record is done or has failed
 /// MAX_FAILURES times, once its PR is merged or closed (closed maps such PRs' URLs to their state, from
 /// the fetch's look), or once the removal of its review drops it.
 ///
@@ -85,7 +79,6 @@ pub fn select_work(
     rechecks: &[Object],
     repos: &Object,
     closed: &std::collections::HashMap<String, String>,
-    now: &Zoned,
     write: bool,
 ) -> Result<Selection> {
     let key = |i: &Object| (i.get("repo").cloned(), i.get("pr").cloned());
@@ -159,7 +152,7 @@ pub fn select_work(
         } else if status == Some("running") {
             reason = Some("running at this head".into());
         } else if status == Some("retry") {
-            // The user asked for this review, so neither limit holds it.
+            // The user asked for this review, so the failure limit does not hold it.
         } else if record.is_some() && (status == Some("done") || failures >= MAX_FAILURES) {
             reason = Some(if status == Some("done") {
                 "done at this head".into()
@@ -178,11 +171,6 @@ pub fn select_work(
             .is_some_and(|(run, _)| run.join(SKIPPED_BY_USER).exists())
         {
             reason = Some("skipped by the user".into());
-        } else if from_list {
-            let started = reviews_today(state, item, now);
-            if started >= MAX_RECHECKS_PER_DAY {
-                reason = Some(daily_limit_reason());
-            }
         }
         match reason {
             Some(reason) => drops.push((item.clone(), reason)),
@@ -198,12 +186,6 @@ pub fn select_work(
         drops,
         finished,
     })
-}
-
-/// Why select_work holds a recheck-list item until tomorrow: its PR had MAX_RECHECKS_PER_DAY reviews
-/// of other heads today.
-pub fn daily_limit_reason() -> String {
-    format!("{MAX_RECHECKS_PER_DAY} reviews of other heads already today")
 }
 
 /// Whether the user asked for item's review: its source is a whooper request, or its record, whose
@@ -263,20 +245,6 @@ fn queue_order(work: Vec<(u8, Object)>) -> Vec<Object> {
         .collect();
     keyed.sort_by_key(|(key, _)| *key);
     keyed.into_iter().map(|(_, item)| item).collect()
-}
-
-/// How many reviews of item's PR and kind at other heads than item's started on now's local day.
-pub fn reviews_today(state: &Path, item: &Object, now: &Zoned) -> usize {
-    let path = record_path(state, item);
-    let kind = str_of(item, "kind").unwrap_or("");
-    let today = now.date();
-    fsx::entries(path.parent().unwrap())
-        .iter()
-        .filter(|p| *p != &path && fsx::name_of(p).ends_with(&format!(".{kind}.json")))
-        .filter_map(|p| read_object(p))
-        .filter_map(|r| str_of(&r, "started_at").and_then(fsx::parse_time))
-        .filter(|t| t.to_zoned(now.time_zone().clone()).date() == today)
-        .count()
 }
 
 /// Takes out of selection's work each item at a head whose PR's change is the one the PR's newest
@@ -355,7 +323,7 @@ fn select_from(
         .filter_map(|p| read_object(p))
         .filter(|item| keep(item))
         .collect();
-    let mut selection = select_work(state, items, &rechecks, repos, &closed, &fsx::now(), true)?;
+    let mut selection = select_work(state, items, &rechecks, repos, &closed, true)?;
     carry_rebased(state, &rechecks, &mut selection)?;
     for (item, reason) in &selection.drops {
         eprintln!(
@@ -382,16 +350,7 @@ pub fn preview_listed(state: &Path, repos: &Object) -> Option<Selection> {
         .filter(|p| p.extension().is_some_and(|e| e == "json"))
         .filter_map(|p| read_object(p))
         .collect();
-    select_work(
-        state,
-        &[],
-        &rechecks,
-        repos,
-        &closed_prs(state),
-        &fsx::now(),
-        false,
-    )
-    .ok()
+    select_work(state, &[], &rechecks, repos, &closed_prs(state), false).ok()
 }
 
 /// whooper select: the work items to start, one JSON object per line, from the newest poll output and
@@ -456,11 +415,6 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-
-    /// 10:00 on 2031-08-01 at UTC-7.
-    fn now() -> Zoned {
-        "2031-08-01T10:00:00-07:00[-07:00]".parse().unwrap()
-    }
 
     fn repos() -> Object {
         json!({"example-org/example-repo": {}, "sample-org/plain-repo": {}})
@@ -533,16 +487,6 @@ mod tests {
             );
         }
 
-        fn record_at(&self, name: &str, status: &str, failures: i64, started_at: &str) {
-            self.record_in(
-                "example-org-example-repo-12",
-                name,
-                status,
-                failures,
-                started_at,
-            );
-        }
-
         /// Makes the run run_id of item, marked removed or skipped by the user as remove and skip mark it.
         fn make_run(&self, run_id: &str, item: &Object, mark: Option<&str>) -> PathBuf {
             let run = self.path().join("runs").join(run_id);
@@ -556,7 +500,7 @@ mod tests {
         }
 
         fn select(&self, items: &[Object], rechecks: &[Object]) -> Selection {
-            self.select_at(items, rechecks, &HashMap::new(), &now())
+            self.select_at(items, rechecks, &HashMap::new())
         }
 
         fn select_at(
@@ -564,9 +508,8 @@ mod tests {
             items: &[Object],
             rechecks: &[Object],
             closed: &HashMap<String, String>,
-            now: &Zoned,
         ) -> Selection {
-            select_work(self.path(), items, rechecks, &repos(), closed, now, true).unwrap()
+            select_work(self.path(), items, rechecks, &repos(), closed, true).unwrap()
         }
 
         fn selected(&self, item: &Object) -> bool {
@@ -723,17 +666,6 @@ mod tests {
                 (vec![item()], vec![], vec![]),
                 "{text}"
             );
-            // An unreadable record of another head does not count toward a recheck-list item's daily
-            // limit.
-            fs::rename(&path, path.with_file_name("head2.first_review.json")).unwrap();
-            for head in ["head0", "head1"] {
-                state.record(&format!("{head}.first_review.json"), "stale", 0);
-            }
-            let listed = listed_again();
-            assert_eq!(
-                got(state.select(&[], std::slice::from_ref(&listed))),
-                (vec![listed], vec![], vec![])
-            );
         }
     }
 
@@ -757,7 +689,7 @@ mod tests {
         .collect();
         let all = [merged.clone(), closed.clone(), still_open.clone()];
         assert_eq!(
-            got(state.select_at(&[], &all, &states, &now())),
+            got(state.select_at(&[], &all, &states)),
             (
                 vec![still_open],
                 vec![
@@ -776,52 +708,23 @@ mod tests {
             "2031-08-01T16:00:00Z",
         );
         assert_eq!(
-            got(state.select_at(&[], std::slice::from_ref(&merged), &states, &now())),
+            got(state.select_at(&[], std::slice::from_ref(&merged), &states)),
             (vec![], dropped(&merged, "merged on GitHub"), vec![merged])
         );
     }
 
     #[test]
-    fn three_reviews_today_hold_a_fourth_recheck_list_item() {
+    fn no_daily_limit_holds_a_recheck_list_item_however_many_reviews_its_pr_had_today() {
         let state = State::new();
-        for head in ["head0", "head1", "head2"] {
+        for head in ["head0", "head1", "head2", "head4", "head5"] {
             state.record(&format!("{head}.first_review.json"), "done", 0);
         }
-        assert!(state.select(&[], &[listed_again()]).work.is_empty());
-        // The poll's own first reviews have no daily limit.
+        let listed = listed_again();
+        assert_eq!(
+            got(state.select(&[], std::slice::from_ref(&listed))),
+            (vec![listed], vec![], vec![])
+        );
         assert!(state.selected(&item()));
-    }
-
-    #[test]
-    fn a_failed_third_review_today_is_retried() {
-        let state = State::new();
-        state.record_at("head1.first_review.json", "done", 0, "2031-08-01T16:00:00Z");
-        state.record_at("head2.first_review.json", "done", 0, "2031-08-01T16:20:00Z");
-        state.record_at(
-            "head3.first_review.json",
-            "failed",
-            1,
-            "2031-08-01T16:40:00Z",
-        );
-        let listed = listed_again();
-        assert_eq!(
-            state.select(&[], std::slice::from_ref(&listed)).work,
-            vec![listed]
-        );
-    }
-
-    #[test]
-    fn reviews_count_by_local_day() {
-        let state = State::new();
-        state.record_at("head1.first_review.json", "done", 0, "2031-08-01T16:00:00Z");
-        state.record_at("head2.first_review.json", "done", 0, "2031-08-01T16:30:00Z");
-        // 23:30 on 2031-07-31 at UTC-7, though 2031-08-01 in UTC.
-        state.record_at("head0.first_review.json", "done", 0, "2031-08-01T06:30:00Z");
-        let listed = listed_again();
-        assert_eq!(
-            state.select(&[], std::slice::from_ref(&listed)).work,
-            vec![listed]
-        );
     }
 
     #[test]
@@ -852,34 +755,6 @@ mod tests {
         assert_eq!(
             got(State::new().select(std::slice::from_ref(&polled), std::slice::from_ref(&listed))),
             (vec![polled], vec![], vec![listed])
-        );
-    }
-
-    #[test]
-    fn the_recheck_limit_holds_a_recheck_list_item_for_the_next_day() {
-        let state = State::new();
-        for head in ["head0", "head1", "head2"] {
-            state.record(&format!("{head}.first_review.json"), "stale", 0);
-        }
-        let listed = listed_again();
-        assert_eq!(
-            got(state.select(&[], std::slice::from_ref(&listed))),
-            (
-                vec![],
-                dropped(&listed, "3 reviews of other heads already today"),
-                vec![]
-            )
-        );
-        assert!(state.selected(&item()));
-        let tomorrow = now().checked_add(jiff::Span::new().days(1)).unwrap();
-        assert_eq!(
-            got(state.select_at(
-                &[],
-                std::slice::from_ref(&listed),
-                &HashMap::new(),
-                &tomorrow
-            )),
-            (vec![listed], vec![], vec![])
         );
     }
 
