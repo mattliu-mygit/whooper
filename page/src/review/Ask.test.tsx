@@ -555,6 +555,8 @@ describe("an ask the user leaves", () => {
     // Screen readers wait for the answer so far to settle, and Stop sits outside the status they read.
     expect(replies[1].querySelector(".sc-streaming")).toHaveAttribute("aria-busy", "true");
     expect(within(replies[1]).getByRole("status")).not.toContainElement(within(replies[1]).getByRole("button", { name: "Stop Esc" }));
+    // Asking… itself isn't busy, so a screen reader reads it and its "still working" as they change.
+    expect(within(replies[1]).getByRole("status")).not.toHaveAttribute("aria-busy");
   }, 30_000);
 
   it("sends with ⌘↵ alone: plain Enter in the question box types a newline", async () => {
