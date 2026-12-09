@@ -148,7 +148,9 @@ describe("About this PR, which opens the walkthrough", () => {
     fireEvent.click(await waitFor(() => explainButton()!, SLOW));
     await waitFor(() => expect(host.calls("explain")).toEqual([[RUN]]));
     const busy = await within(explainer).findByText("Explaining this PR in plain words…");
-    expect(busy.closest("[aria-busy]")).toBeInTheDocument();
+    // A status screen readers announce, never marked busy, which would hold its words back, and without Stop.
+    expect(busy.closest("[role=status]")).not.toHaveAttribute("aria-busy");
+    expect(busy.closest("[role=status]")).not.toContainElement(within(explainer).getByRole("button", { name: "Stop" }));
     expect(explainButton()).toBeNull();
     host.stepExplain(RUN, ["Reading github.json", "Reading overview.json", "Running whooper ask-read pr 131", "Searching docs for upload"]);
     await waitFor(() =>

@@ -40,9 +40,13 @@ describe("instant feedback on actions", () => {
     feedback.progress("Removing 82 reviews… 32 of 82 done");
     flush();
     expect(screen.getByRole("status")).toHaveTextContent(/^Removing 82 reviews… 32 of 82 done$/);
+    // One status, never marked busy, so screen readers announce "still working" as it comes.
+    const pending = screen.getByRole("status");
+    expect(pending).not.toHaveAttribute("aria-busy");
     vi.advanceTimersByTime(SLOW_MS);
     flush();
     expect(screen.getByRole("status")).toHaveTextContent(/^Removing 82 reviews… 32 of 82 done still working$/);
+    expect(screen.getByRole("status")).toBe(pending);
     feedback.progress("Removing 82 reviews… 64 of 82 done");
     flush();
     expect(screen.getByRole("status")).toHaveTextContent(/^Removing 82 reviews… 64 of 82 done still working$/);
