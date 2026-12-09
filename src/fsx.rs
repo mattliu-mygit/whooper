@@ -137,6 +137,12 @@ pub fn iso(when: &Zoned) -> String {
     when.strftime("%Y-%m-%dT%H:%M:%S%:z").to_string()
 }
 
+/// The time now in UTC to the second, as the records' started_at and ended_at hold it:
+/// 2031-07-27T01:02:46Z.
+pub fn utc_stamp() -> String {
+    Timestamp::now().strftime("%Y-%m-%dT%H:%M:%SZ").to_string()
+}
+
 /// The time now in the system's zone.
 pub fn now() -> Zoned {
     Zoned::now()

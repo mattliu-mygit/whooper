@@ -143,12 +143,6 @@ fn with_suffix(prefix: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(format!("{}{suffix}", prefix.display()))
 }
 
-fn now() -> String {
-    jiff::Timestamp::now()
-        .strftime("%Y-%m-%dT%H:%M:%SZ")
-        .to_string()
-}
-
 fn short(sha: &str) -> &str {
     &sha[..sha.len().min(7)]
 }
@@ -220,7 +214,7 @@ fn explain(
             run.display()
         )));
     }
-    let started = now();
+    let started = fsx::utc_stamp();
     // The check and the claim go under the run folder's lock, so of two clicks only one runs the agent.
     {
         let _held = fsx::folder_lock(run)?;
@@ -262,7 +256,7 @@ fn explain(
         matches!(&outcome, Err(e) if e.code == proc::stopped().code) && marker.is_file();
     let _ = fs::remove_file(with_suffix(&prefix, ".steps.txt"));
     let mut saved = json!({"path": unit.path, "name": unit.name, "lines": [unit.start, unit.end],
-                           "head": head, "agent": agent, "started_at": started, "ended_at": now()});
+                           "head": head, "agent": agent, "started_at": started, "ended_at": fsx::utc_stamp()});
     match &outcome {
         Ok((explanation, problems)) => {
             saved["status"] = json!("explained");
@@ -518,7 +512,7 @@ fn stop_explaining(run: &Path, record: &Path) -> Result<String> {
         }
         if let Some(mut now) = fsx::read_json(record).filter(|r| r["status"] == "explaining") {
             now["status"] = json!("stopped");
-            now["ended_at"] = json!(self::now());
+            now["ended_at"] = json!(fsx::utc_stamp());
             if let Some(fields) = now.as_object_mut() {
                 fields.remove("pid");
             }

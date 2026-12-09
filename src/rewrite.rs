@@ -190,12 +190,6 @@ fn command(job: Job, args: &[String]) -> Result<()> {
     crate::print_each(&runs, done)
 }
 
-fn now() -> String {
-    jiff::Timestamp::now()
-        .strftime("%Y-%m-%dT%H:%M:%SZ")
-        .to_string()
-}
-
 /// The job's record in run, with its status interrupted when it says queued or still working but the
 /// process it names is gone, and, while it works, `steps`, what its agent did so far, such as
 /// "Reading places.patch" (Claude's and Codex's only). None when the job never ran on the review.
@@ -246,7 +240,7 @@ fn batch(job: Job, whooper: &Whooper, runs: &[String]) -> Result<Vec<Result<Stri
             write_record(
                 job,
                 &run,
-                &json!({"status": "queued", "pid": std::process::id(), "queued_at": now()}),
+                &json!({"status": "queued", "pid": std::process::id(), "queued_at": fsx::utc_stamp()}),
             )
         });
         match queued {
@@ -349,7 +343,7 @@ struct Ready {
 /// queued, it takes over the record its batch, its parent process, queued.
 fn run_one(job: Job, whooper: &Whooper, run_id: &str, queued: bool) -> Result<String> {
     let run = crate::status::run_dir(&whooper.state, run_id, job.tag())?;
-    let started = now();
+    let started = fsx::utc_stamp();
     let (working, done) = job.statuses();
     // The checks and the claim go under the run folder's lock, so of two runs only one starts, and a
     // stop of a queued run either comes first or finds it working.
@@ -378,7 +372,7 @@ fn run_one(job: Job, whooper: &Whooper, run_id: &str, queued: bool) -> Result<St
                     write_record(
                         job,
                         &run,
-                        &json!({"status": "failed", "started_at": started, "ended_at": now(),
+                        &json!({"status": "failed", "started_at": started, "ended_at": fsx::utc_stamp(),
                                 "error": job.untagged(&e.message)}),
                     )?;
                 }
@@ -402,7 +396,8 @@ fn run_one(job: Job, whooper: &Whooper, run_id: &str, queued: bool) -> Result<St
     let stopped_by_user =
         matches!(&outcome, Err(e) if e.code == proc::stopped().code) && marker.is_file();
     let _ = fs::remove_file(run.join(format!("{}.steps.txt", job.prefix())));
-    let mut record = json!({"agent": ready.agent, "started_at": started, "ended_at": now()});
+    let mut record =
+        json!({"agent": ready.agent, "started_at": started, "ended_at": fsx::utc_stamp()});
     match &outcome {
         Ok((line, saved)) => {
             record["status"] = json!(done);
@@ -656,7 +651,7 @@ fn rewrite(whooper: &Whooper, run: &Path, ready: &Ready) -> Result<(String, Valu
     if !before.exists() {
         fsx::write_file(
             &before,
-            &fsx::pretty(&json!({"places": old, "saved_at": now()})),
+            &fsx::pretty(&json!({"places": old, "saved_at": fsx::utc_stamp()})),
             true,
         )?;
     }
@@ -818,7 +813,7 @@ fn stop_job(job: Job, run: &Path) -> Result<String> {
             Some("queued") => {
                 let mut record = fsx::read_json(&path).unwrap_or(record);
                 record["status"] = json!("stopped");
-                record["ended_at"] = json!(now());
+                record["ended_at"] = json!(fsx::utc_stamp());
                 write_record(job, run, &record)?;
                 return Ok(format!("stopped the queued {}", job.noun()));
             }
@@ -852,7 +847,7 @@ fn stop_job(job: Job, run: &Path) -> Result<String> {
         }
         if let Some(mut record) = fsx::read_json(&path).filter(|r| r["status"] == working) {
             record["status"] = json!("stopped");
-            record["ended_at"] = json!(now());
+            record["ended_at"] = json!(fsx::utc_stamp());
             if let Some(fields) = record.as_object_mut() {
                 fields.remove("pid");
             }
