@@ -23,6 +23,11 @@ pub const DAYS: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 pub const POLL_TIMEOUT_MINUTES: i64 = 10;
 /// whooper-ask's time limit when the config's [ask] leaves out timeout_minutes.
 pub const ASK_TIMEOUT_MINUTES: i64 = 30;
+/// The most [ask] timeout_minutes may be. Prompting Time kills ask, explain-code, and request at
+/// their manifest timeout_seconds, 5400, with SIGKILL to their process group, which misses the agent
+/// each starts in a session of its own, so the agent would keep running. This limit keeps each one
+/// stopping its agent itself first, with 30 minutes left for its checkout, stack reads, and cleanup.
+pub const MAX_ASK_MINUTES: f64 = 60.0;
 /// How long a review, and an ask, may show no activity before its watchdog calls it stalled
 /// (src/watch.rs), when the config's [review] or [ask] leaves out stall_minutes. An ask's is shorter:
 /// the user waits on it, and Devin gives up a silent stream after 4 minutes on its own.
@@ -314,9 +319,9 @@ pub fn check(values: &Object) -> Result<Limits> {
         Some(v) if v.is_number() => v.as_f64(),
         Some(_) => None,
     };
-    let Some(ask) = ask.filter(|&n| n > 0.0) else {
+    let Some(ask) = ask.filter(|&n| n > 0.0 && n <= MAX_ASK_MINUTES) else {
         fail!(
-            "whooper: [ask] timeout_minutes takes a number of minutes above 0; see {}",
+            "whooper: [ask] timeout_minutes takes a number of minutes above 0, at most {MAX_ASK_MINUTES}; see {}",
             config_path().display()
         )
     };
@@ -1298,7 +1303,8 @@ mod tests {
         for (good, minutes) in [(json!(7), 7.0), (json!(2.5), 2.5)] {
             assert_eq!(with("ask", good).unwrap().ask, minutes);
         }
-        for bad in [json!(0), json!("7"), json!(true)] {
+        assert_eq!(with("ask", json!(60)).unwrap().ask, 60.0);
+        for bad in [json!(0), json!(60.5), json!("7"), json!(true)] {
             assert!(with("ask", bad.clone()).is_err(), "ask {bad}");
         }
         for (good, minutes) in [(json!(45), 45), (json!(1), 1)] {

@@ -91,7 +91,8 @@ ref = "v1"
 # local_dir = "~/.claude/skills"
 
 [ask]
-timeout_minutes = 30               # whooper-ask stops a run that takes longer to answer, on any agent
+timeout_minutes = 30               # whooper-ask stops a run that takes longer to answer, on any agent;
+                                   # at most 60, so it stops before Prompting Time's limit
 stall_minutes = 5                  # an answer with no activity this long says so, with Retry, and
                                    # resumes on its own after a dropped connection, at most twice
 

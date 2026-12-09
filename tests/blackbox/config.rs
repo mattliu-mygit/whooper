@@ -226,7 +226,7 @@ fn each_time_limit_whooper_cannot_keep_stops_every_command() {
     let w = Whooper::new();
     let review = "whooper: [review] timeout_minutes takes a whole number of minutes, at least 1";
     let poll = "whooper: [poll] timeout_minutes takes a whole number of minutes, at least 5";
-    let ask = "whooper: [ask] timeout_minutes takes a number of minutes above 0";
+    let ask = "whooper: [ask] timeout_minutes takes a number of minutes above 0, at most 60";
     let mut cases: Vec<(String, Option<&str>)> = vec![];
     for value in ["45.0", "1.5", "0", "0.0", "-5", "\"45\"", "true"] {
         cases.push((
@@ -253,13 +253,15 @@ fn each_time_limit_whooper_cannot_keep_stops_every_command() {
         ));
     }
     cases.push((format!("{CONFIG}\n[poll]\ntimeout_minutes = 7\n"), None));
-    for value in ["0", "\"7\"", "true"] {
+    // Past 60 minutes, Prompting Time's limit on the ask action, 5400 s, could kill the action
+    // before it stops its agent.
+    for value in ["0", "60.5", "\"7\"", "true"] {
         cases.push((
             format!("{CONFIG}\n[ask]\ntimeout_minutes = {value}\n"),
             Some(ask),
         ));
     }
-    for value in ["7", "2.5"] {
+    for value in ["7", "2.5", "60"] {
         cases.push((
             format!("{CONFIG}\n[ask]\ntimeout_minutes = {value}\n"),
             None,
@@ -310,7 +312,7 @@ fn set_refuses_a_save_that_leaves_a_time_limit_whooper_refuses_to_start_on() {
         (
             ASK_LINE,
             "timeout_minutes = 0               # whooper-ask",
-            "[ask] timeout_minutes takes a number of minutes above 0",
+            "[ask] timeout_minutes takes a number of minutes above 0, at most 60",
         ),
     ] {
         let edited = example().replacen(old, new, 1);
@@ -405,7 +407,9 @@ fn a_save_takes_the_ask_limits_whooper_ask_starts_on_and_refuses_the_rest() {
         ("2.5", true),
         ("0.05", true),
         ("15", true),
+        ("60", true),
         ("0", false),
+        ("61", false),
         ("-1", false),
         ("true", false),
         ("\"7\"", false),

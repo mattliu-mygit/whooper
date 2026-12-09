@@ -942,7 +942,7 @@ apart from the page. Each record holds `id`, its number, `thread`, the number of
 its conversation (its own for a new one), `question`, `finding` (its ID or null), `quote` and `from`
 (or null), `agent`, `started_at`, and once it ends `ended_at`, both in UTC, and for an answer
 `transcript`, the transcript's path. `asks/<n>.prompt.md` is the run's prompt. A run that passes
-`[ask] timeout_minutes` (30 by default) is stopped with everything it started, or kept from starting
+`[ask] timeout_minutes` (30 by default, at most 60) is stopped with everything it started, or kept from starting
 when the limit passes before it starts, and, like a run that fails, saves `failed`; its number is
 not used again. An ask stopped by a signal, as when Prompting Time quits, or killed, leaves its
 record `asking`; whooper show reports such a record as `interrupted` once its `pid` no longer names a
@@ -1615,9 +1615,19 @@ Whooper's name and version, the command it starts (`bin/whooper run`), the progr
 first (`gh`, slackdump, and the CLI of each AI a job runs on, which `settings get` prints as `runs_on`), the page,
 the settings schema (`schemas/settings.json`), the groups whooper-status's status format 2 puts
 its items in and the actions their rows offer ([See reviews](#see-reviews)), and the commands it runs
-as actions. An action with `confirm: true` waits for the user's yes in Prompting Time; only `submit`
-has it, since only whooper-submit writes outside this Mac. The tests check the manifest against the schema and the
-checkout.
+as actions. An action with `confirm: true` waits for the user's yes in Prompting Time; only the
+actions that post to GitHub have it: `submit`, `edit-review-message`, `comment-on-pr`,
+`approve-review`, and `withdraw-approval`.
+
+Each action's `timeout_seconds` says how long Prompting Time lets it run before it kills the action's
+process group: 120 for the actions that read or write only Whooper's files, 300 to 600 for those that
+call GitHub or stop reviews, and 5400 for `ask`, `explain-code`, and `request`, which run an agent for
+up to `[ask] timeout_minutes`, at most 60. Those agents run in sessions of their own, which Prompting
+Time's kill misses, so Whooper stops each itself first. `round`, `rewrite-places`, and `explain`
+declare none and get Prompting Time's 6 hours: a round reviews every PR it selects and the reviews
+added while it runs, and a batch of `--item`s runs a wave of up to `[review] parallel` agents after
+another. The tests check the manifest against the schema and the checkout, and that each action
+declares a limit or is one of those three.
 
 ### Whooper's page
 

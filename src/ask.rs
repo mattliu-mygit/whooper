@@ -40,7 +40,7 @@ fn die(message: impl Into<String>) -> Exit {
 /// How long an ask's record may say it is being answered before whooper show calls it interrupted
 /// even while its process ID names a live whooper ask: a process that died and whose ID another ask
 /// took since would otherwise keep it "asking". An ask stops itself at [ask] timeout_minutes, 30 by
-/// default; a limit set above a day would need this raised.
+/// default and at most config::MAX_ASK_MINUTES.
 const ASKING_AT_MOST: i64 = 24 * 60 * 60;
 
 /// whooper ask <run-id> <question> [--finding <finding-id>] [--quote <text> [--from <where>]]
