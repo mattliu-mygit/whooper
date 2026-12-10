@@ -1,5 +1,5 @@
 import { createContext, createEffect, createSignal, onCleanup, onSettled, Show, untrack, useContext } from "solid-js";
-import { ChevronDownIcon, CloseIcon, IconButton, SearchIcon } from "@prompting-time/ui";
+import { ChevronDownIcon, CloseIcon, IconButton, SearchIcon } from "solid-ditto";
 import { findPattern } from "./findText";
 
 /**

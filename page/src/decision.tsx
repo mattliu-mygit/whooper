@@ -1,5 +1,5 @@
 import { createSignal, For, Show } from "solid-js";
-import { Button } from "@prompting-time/ui";
+import { Button } from "solid-ditto";
 import { CallError } from "./protocol";
 import type { Review } from "./protocol";
 import { countedDrafts, draftFindings, leftOutByWhooper, safeToApprove, threadReplies, type PageStore } from "./store";

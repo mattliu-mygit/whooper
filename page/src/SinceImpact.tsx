@@ -1,5 +1,5 @@
 import { createSignal, For, onCleanup, Show } from "solid-js";
-import { Button } from "@prompting-time/ui";
+import { Button } from "solid-ditto";
 import type { Review, SinceImpact } from "./protocol";
 import type { PageStore } from "./store";
 import { plural, shortDate } from "./text";

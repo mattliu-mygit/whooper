@@ -1,12 +1,12 @@
 /* The page's layout, after the agreed mock. Every value is a Sigil variable from
-   @prompting-time/ui's styles.css; the components bring their own styles. */
+   solid-ditto's styles.css; the components bring their own styles. */
 
 /* The light theme's muted text, darker than Sigil's. The page sets small quiet text, such as a draft
    comment's author line, hints, and file folders, in --s-text-muted, and Sigil's light value is 3.4:1
    on the background, 3.2:1 on the surface, and 3.0:1 on the sunken surface of an included draft
    comment, under the 4.5:1 small text needs. This one is 5.3:1, 5.0:1, and 4.6:1, still lighter than
    --s-text-secondary. The rule matches only the light theme: Sigil's dark rules are more specific,
-   and its dark muted text is 5.8:1 or more already. Delete this once @prompting-time/ui's own light
+   and its dark muted text is 5.8:1 or more already. Delete this once solid-ditto's own light
    value reaches 4.5:1 on its sunken surface. */
 :root {
   --s-text-muted: oklch(0.53 0.0163 285.9285);

@@ -10,7 +10,7 @@ import {
   SearchIcon,
   StatusDot,
   type MenuItem,
-} from "@prompting-time/ui";
+} from "solid-ditto";
 import manifest from "../../prompting-time-plugin.json";
 import type { Dot, ListedReview, ListStack, Progress, QueuedRequest, QueuedReview, StatusItem, StatusReview } from "./protocol";
 import type { Outcome, PageStore, QueueTo, Span } from "./store";
@@ -22,7 +22,7 @@ import { notReviewed, prUrl, wholeStack, type StackList, type StackPr } from "./
 import { TabHeader } from "./TabHeader";
 import { plural, PROGRESS_TICK_MS, progressWords, shortDate, sizeWords, startedText, startOf, startWords } from "./text";
 
-/** Six dots, the handle that drags a row to another place, drawn as @prompting-time/ui draws its icons. */
+/** Six dots, the handle that drags a row to another place, drawn as solid-ditto draws its icons. */
 function GripIcon() {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

@@ -1,5 +1,5 @@
 import { createMemo, createSignal, createUniqueId, For, onSettled, Show } from "solid-js";
-import { Button, Checkbox, fieldKey, formValue, NumberField, Select, Textarea, TextField, valueAt, type FormValue, type LeafField, type SettingField } from "@prompting-time/ui";
+import { Button, Checkbox, fieldKey, formValue, NumberField, Select, Textarea, TextField, valueAt, type FormValue, type LeafField, type SettingField } from "solid-ditto";
 import { FIELDS, problems, toSave, type Settings } from "./settingsForm";
 import type { PageStore } from "./store";
 import { TabHeader } from "./TabHeader";

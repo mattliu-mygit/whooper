@@ -1,5 +1,5 @@
 import { createSignal, createStore, snapshot } from "solid-js";
-import { applyTheme } from "@prompting-time/ui";
+import { applyTheme } from "solid-ditto";
 import {
   askStatus,
   CallError,

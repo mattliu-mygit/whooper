@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show, snapshot, untrack } from "solid-js";
-import { Button, CheckIcon, ChevronsLeftIcon, ChevronsRightIcon, CloseIcon, Diff, excerptFile, IconButton, Markdown, parsePatchFiles, type DiffLineAnnotation, type DiffMark, type FileDiffMetadata, type LineRange } from "@prompting-time/ui";
+import { Button, CheckIcon, ChevronsLeftIcon, ChevronsRightIcon, CloseIcon, Diff, excerptFile, IconButton, Markdown, parsePatchFiles, type DiffLineAnnotation, type DiffMark, type FileDiffMetadata, type LineRange } from "solid-ditto";
 import type { JSX } from "@solidjs/web";
 import type { LineRange as CodeRange, Finding, Overview, Review } from "../protocol";
 import { draftFindings, leftOutByWhooper, type PageStore } from "../store";

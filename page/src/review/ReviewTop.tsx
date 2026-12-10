@@ -1,5 +1,5 @@
 import { createSignal, For, Show, untrack } from "solid-js";
-import { Button, ChevronDownIcon, ChevronRightIcon, CloseIcon, IconButton, StatusDot, type Status } from "@prompting-time/ui";
+import { Button, ChevronDownIcon, ChevronRightIcon, CloseIcon, IconButton, StatusDot, type Status } from "solid-ditto";
 import type { CommitSinceReview, Review, Shown, StatusReview } from "../protocol";
 import { countedDrafts, safeToApprove, type PageStore } from "../store";
 import { createFeedback, FeedbackLine } from "../feedback";

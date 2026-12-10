@@ -1,5 +1,5 @@
 import { createSignal, For, Show } from "solid-js";
-import { Button, Markdown } from "@prompting-time/ui";
+import { Button, Markdown } from "solid-ditto";
 import { createFeedback, FeedbackLine } from "../feedback";
 import type { FollowUp, FollowUpItem, FollowUpStatus, Overview, ThreadReply } from "../protocol";
 import { isMessage, itemName, threadReplies, type PageStore } from "../store";

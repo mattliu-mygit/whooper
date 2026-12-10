@@ -1,6 +1,6 @@
 /* The review walkthrough, its verdict banner and since notice, its decision bar, and the views that
    show in full in its place, as Prompting Time drew them before plugins drew their own reviews. Every
-   value is a Sigil variable from @prompting-time/ui's styles.css. */
+   value is a Sigil variable from solid-ditto's styles.css. */
 
 /* A review with an overview: the walkthrough, or a view in full in its place, filling the page body. */
 .review-screen {

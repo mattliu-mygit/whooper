@@ -1,5 +1,5 @@
 import { createMemo, createSignal, createUniqueId, Show } from "solid-js";
-import { Button, Markdown } from "@prompting-time/ui";
+import { Button, Markdown } from "solid-ditto";
 import { createFeedback, FeedbackLine, type Said } from "./feedback";
 import { addedComment, draftFindings, droppedComment, whyLeftOut, type PageStore } from "./store";
 import { ChangedTag, changedSince } from "./SinceImpact";

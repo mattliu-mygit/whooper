@@ -23,8 +23,7 @@ jobs:
         with:
           node-version: 24.12.0
 
-      # Until Prompting Time attaches @prompting-time/ui's tarball to a release, the page installs it
-      # from a Prompting Time checkout, which this runner does not have.
+      # A local (file:) package would need a checkout this runner does not have.
       - name: Check that the page's packages come from npm
         run: |
           jq -e '[.dependencies[], .devDependencies[]] | all(startswith("file:") | not)' page/package.json > /dev/null || {

@@ -3,12 +3,12 @@ import type { Plugin, Rollup } from "vite";
 import { defineConfig } from "vitest/config";
 
 /**
- * The chunks of the diff's highlighter that index.html preloads, by the name each has in
- * @prompting-time/ui: Shiki, which brings its core, the list of its grammars, and the JavaScript
- * regex engine, which Pierre uses because Prompting Time's page policy blocks WebAssembly. Each
- * build renames them, so a page open across a rebuild or update could no longer load them later
+ * The chunks of the diff's highlighter that index.html preloads, by the name Rolldown gives each
+ * for its module in @pierre/diffs or Shiki: Shiki, which brings its core, the list of its grammars,
+ * and the JavaScript regex engine, which Pierre uses because Prompting Time's page policy blocks
+ * WebAssembly. Each build renames them, so a page open across a rebuild or update could no longer load them later
  * and would draw empty diffs (see src/highlighter.ts). The build fails if one is missing, as when a
- * new @prompting-time/ui renames them.
+ * new @pierre/diffs or Shiki renames them.
  */
 export const HIGHLIGHTER_CHUNKS = ["shiki", "langs", "engine-javascript"];
 
@@ -23,8 +23,9 @@ function highlighterFiles(bundle: Rollup.OutputBundle): string[] {
     for (const imported of chunk.imports) add(byFile.get(imported)!);
   };
   for (const name of HIGHLIGHTER_CHUNKS) {
-    // Rolldown names a chunk for its module, here UI's chunk file, such as shiki-DqUGQml5.js.
-    const chunk = chunks.find((candidate) => new RegExp(`^${name}-[\\w-]{8}$`).test(candidate.name));
+    // Rolldown names a chunk for its module: shiki for @pierre/diffs's Shiki backend, langs and
+    // engine-javascript for Shiki's files of those names.
+    const chunk = chunks.find((candidate) => candidate.name === name);
     if (!chunk) throw new Error(`The build has no ${name} chunk of the diff's highlighter to preload; see HIGHLIGHTER_CHUNKS in vite.config.ts.`);
     add(chunk);
   }

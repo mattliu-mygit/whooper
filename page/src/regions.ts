@@ -1,8 +1,8 @@
-import { highlightCode, type CodeToken, type FileDiffMetadata } from "@prompting-time/ui";
+import { highlightCode, type CodeToken, type FileDiffMetadata } from "solid-ditto";
 
 // Regions of code in a diff: the import block, types, constants, functions, classes, and tests a
 // file's lines hold, found from the TextMate scopes of the highlighter the diff already uses (Shiki,
-// through @prompting-time/ui's highlightCode), so strings, comments, and template literals don't
+// through solid-ditto's highlightCode), so strings, comments, and template literals don't
 // fool it. Only the lines the diff draws are read: a patch's hunks, or the lines a block shows.
 
 export type Kind = "imports" | "types" | "constants" | "functions" | "classes" | "tests";

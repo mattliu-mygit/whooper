@@ -1,5 +1,5 @@
 import { createMemo, createSignal, For, onSettled, Show, untrack } from "solid-js";
-import { Button, Diff, parsePatchFiles, type DiffMark, type LineRange } from "@prompting-time/ui";
+import { Button, Diff, parsePatchFiles, type DiffMark, type LineRange } from "solid-ditto";
 import { createSameMemo } from "../same";
 import { listenToViewKeys, ViewHead, ViewLimits } from "./FullView";
 import type { Overview, TestGaps } from "../protocol";

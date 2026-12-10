@@ -1,5 +1,5 @@
 import { createMemo, createSignal, flush, For, Show, untrack } from "solid-js";
-import type { FileDiffMetadata, LineRange } from "@prompting-time/ui";
+import type { FileDiffMetadata, LineRange } from "solid-ditto";
 import { CallError } from "./protocol";
 import type { PageStore } from "./store";
 import { canShowMore, drawnFile, gapsOf, merged, MORE_LINES, NOTHING_LOADED, unread, withLines, type Gap, type Loaded } from "./lineWindows";

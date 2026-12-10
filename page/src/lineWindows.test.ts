@@ -1,4 +1,4 @@
-import { parsePatchFiles, type FileDiffMetadata } from "@prompting-time/ui";
+import { parsePatchFiles, type FileDiffMetadata } from "solid-ditto";
 import { describe, expect, it } from "vitest";
 import { HUNKS_PATCH } from "./fixtures";
 import { drawnFile, excerptWindows, gapsOf, hunkWindows, NOTHING_LOADED, unread, withLines } from "./lineWindows";

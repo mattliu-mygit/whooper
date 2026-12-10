@@ -1,5 +1,5 @@
 import { createMemo, createSignal, For, onSettled, Show, untrack } from "solid-js";
-import { Button } from "@prompting-time/ui";
+import { Button } from "solid-ditto";
 import { listenToViewKeys, ViewHead, ViewLimits } from "./FullView";
 import type { Examples } from "../protocol";
 import { plural, Series } from "../text";

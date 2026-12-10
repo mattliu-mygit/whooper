@@ -1,5 +1,5 @@
 import { For, Show } from "solid-js";
-import { StatusDot } from "@prompting-time/ui";
+import { StatusDot } from "solid-ditto";
 import type { PageStore } from "./store";
 import { waitingCount } from "./Reviews";
 import { TITLE } from "./text";

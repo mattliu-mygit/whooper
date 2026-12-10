@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
-import { diffLineSelector, type DiffFold, type DiffHighlight, type DiffTarget, type DiffToken, type FileDiffMetadata } from "@prompting-time/ui";
+import { diffLineSelector, type DiffFold, type DiffHighlight, type DiffTarget, type DiffToken, type FileDiffMetadata } from "solid-ditto";
 import { COMPACT_DIFF_CSS } from "./diffCss";
 import { provideHidden, type Hidden } from "./review/find";
 import { scanFile, lineTexts, type Helper, type Name, type Region, type Scan } from "./regions";

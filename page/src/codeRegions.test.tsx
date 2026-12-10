@@ -1,5 +1,5 @@
 import { screen, waitFor, within } from "@testing-library/dom";
-import { parsePatchFiles } from "@prompting-time/ui";
+import { parsePatchFiles } from "solid-ditto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { REGIONS_PATCH } from "./fixtures";
 import { scanFile } from "./regions";

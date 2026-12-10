@@ -1,5 +1,5 @@
 import { createMemo, createSignal, onSettled, Show } from "solid-js";
-import { CopyButton, Markdown } from "@prompting-time/ui";
+import { CopyButton, Markdown } from "solid-ditto";
 import { Dynamic, type JSX } from "@solidjs/web";
 import manifest from "../../../prompting-time-plugin.json";
 import { createFeedback, FeedbackLine } from "../feedback";

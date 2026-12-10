@@ -1,5 +1,5 @@
 import { For } from "solid-js";
-import { ArrowLeftIcon, Button } from "@prompting-time/ui";
+import { ArrowLeftIcon, Button } from "solid-ditto";
 import { REVIEW_VIEWS, viewName, type FullViewId } from "./views";
 
 const typing = (event: KeyboardEvent) => event.target instanceof HTMLElement && (event.target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(event.target.tagName));
