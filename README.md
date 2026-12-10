@@ -1,4 +1,104 @@
-# Whooper
+<h1 align="center">Whooper</h1>
+
+<p align="center">
+  <b>A PR review agent that drafts, and never posts on its own.</b><br>
+  It finds the pull requests waiting on you, reviews each in a coding-agent run of its own,<br>
+  and keeps the findings and a draft review until you pick what to submit.
+</p>
+
+<p align="center">
+  <img alt="Rust" src="https://img.shields.io/badge/Rust-111?logo=rust&logoColor=DEA584">
+  <img alt="macOS" src="https://img.shields.io/badge/macOS-111?logo=apple&logoColor=white">
+  <img alt="Solid 2" src="https://img.shields.io/badge/Solid%202-111?logo=solid&logoColor=7FA4D8">
+  <img alt="Claude Code, Devin, or Codex" src="https://img.shields.io/badge/AI-Claude%20Code%20%C2%B7%20Devin%20%C2%B7%20Codex-444">
+  <a href="https://github.com/mattliu-mygit/prompting-time"><img alt="Prompting Time plugin" src="https://img.shields.io/badge/Prompting%20Time-plugin-444"></a>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/whooper-review-ask-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/whooper-review-ask-light.png">
+    <img src="docs/images/whooper-review-ask-light.png" alt="A review in Whooper's page: the PR's split diff with Whooper's draft comment on a changed line, its suggestion to approve once CI passes, and the Ask panel answering a question about the PR.">
+  </picture>
+</p>
+
+Whooper reads your review requests on GitHub and the review asks in one Slack channel, reviews each
+PR with Claude Code, Devin, or Codex CLI (one setting picks), and puts the result in front of you:
+a verdict, a plain-words walkthrough of the PR, and draft comments on the lines that matter. You
+choose the comments, edit the message, and submit one review. Its agents hold no GitHub login;
+Whooper reads GitHub for them, read-only.
+
+## What it does
+
+- 📬 **Finds the work.** Each round syncs your GitHub review requests and polls a Slack channel for
+  review asks, then queues what needs a first review, a re-review after new commits, or a follow-up
+  on your earlier comments. `bin/whooper run` repeats this on your schedule.
+- 🤖 **Reviews each PR in a run of its own.** Two worktrees (head and merge base), your repo's
+  setup script, the skills your config names, and the PR's conversation. When the diff touches Go,
+  JavaScript, or TypeScript, the run also measures which changed lines no test ran and links
+  changed code to its callers; with gremlins installed, it checks whether the tests notice a small
+  change to the changed Go lines.
+- 🧭 **Explains the PR in plain words.** A walkthrough opens with what the PR is for, why, what
+  changes for a caller, how it works, the design choices it made, and the terms it uses, then the
+  places to look in the order to read them.
+- 💬 **Answers questions about a review.** The Ask panel starts an agent that reads the review's
+  record and the code; follow-ups queue while it answers, and an answer can become a draft comment
+  or part of the review's message.
+- ✅ **Posts nothing without you.** `bin/whooper submit` (Submit review on the page) posts one
+  review built from the findings you picked. In Prompting Time, every action that posts to GitHub
+  waits for you to confirm the exact request.
+- 🔐 **Agents never hold your GitHub login.** Every agent and every script that runs the PR's code
+  gets no GitHub credential; Whooper reads GitHub for them through an allowlist of reads.
+- 🥞 **Understands stacks.** Stacked PRs group together, a queued stacked PR diffs from its
+  parent's current head, and a rebase that changed no code carries the review forward.
+- 🗂️ **Keeps a queue you can steer.** Request a review by link, rerun one, skip or remove one, and
+  see why a review failed, with one cause such as "Docker isn't running" for every review it stops.
+
+<table>
+  <tr>
+    <td width="50%">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/images/whooper-reviews-queue-dark.png">
+        <source media="(prefers-color-scheme: light)" srcset="docs/images/whooper-reviews-queue-light.png">
+        <img src="docs/images/whooper-reviews-queue-light.png" alt="The Reviews list: sections for Ready to approve, Needs a look, Review failed, and Reviewing with four reviews queued, each row with its PR, author, and findings.">
+      </picture>
+    </td>
+    <td width="50%">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/images/whooper-review-walkthrough-dark.png">
+        <source media="(prefers-color-scheme: light)" srcset="docs/images/whooper-review-walkthrough-light.png">
+        <img src="docs/images/whooper-review-walkthrough-light.png" alt="A review's walkthrough: the verdict, About this PR with why, what it does, how it works, design decisions, where it fits, and terms, beside the layers and places to look.">
+      </picture>
+    </td>
+  </tr>
+  <tr>
+    <td><b>Reviews.</b> Today's reviews by status, and the queue in the order it runs.</td>
+    <td><b>Walkthrough.</b> The verdict, the PR in plain words, and the places to look.</td>
+  </tr>
+</table>
+
+<sub>The screenshots are the page drawn by its fake host with invented reviews.</sub>
+
+## Quick start
+
+Whooper needs `gh` and [slackdump](https://github.com/rusq/slackdump) signed in, `git`, `docker`,
+the CLI of the AI you pick signed in, and Rust 1.88 or later to build it.
+[Set it up](#set-it-up) has the details.
+
+```sh
+git clone https://github.com/mattliu-mygit/whooper.git && cd whooper
+mkdir -p bin && cargo build --release && install target/release/whooper bin/.whooper.new && mv bin/.whooper.new bin/whooper
+mkdir -p ~/.config/whooper && cp examples/config.example.toml ~/.config/whooper/config.toml   # fill it in
+git clone --filter=blob:none --no-checkout https://github.com/<owner>/<repo>.git ~/.cache/whooper/repos/<owner>-<repo>
+bin/whooper round      # one round now; bin/whooper run repeats rounds on the schedule
+bin/whooper status
+```
+
+Or install it in [Prompting Time](https://github.com/mattliu-mygit/prompting-time) from a release
+archive, or from this folder after `npm ci && npm run build` in `page/`, and use its page
+([Whooper in Prompting Time](#whooper-in-prompting-time)).
+
+## Overview
 
 Whooper finds the pull requests one GitHub user is expected to review or re-check, and reviews
 them with coding-agent runs; one setting picks the AI, Claude Code, Devin, or Codex CLI. It reads the user's review requests on GitHub and review asks in one
@@ -15,7 +115,7 @@ Slack workspace (`slackdump workspace new <name>`, through a browser), the CLI o
 config uses signed in ([Choosing the AI](#choosing-the-ai)), `git`, and `docker`. Whooper is one
 program, `bin/whooper`, with a subcommand for each command, such as `bin/whooper status`; a release
 archive ships it built for both Mac processors. In a checkout, build it with
-`cargo build --release && install target/release/whooper bin/.whooper.new && mv bin/.whooper.new bin/whooper`
+`mkdir -p bin && cargo build --release && install target/release/whooper bin/.whooper.new && mv bin/.whooper.new bin/whooper`
 (Rust 1.88 or later); the `mv` swaps it in whole, safe while Prompting Time runs the folder.
 [gopls](https://go.dev/gopls/) is optional: with it, a review links changed Go code to its callers with
 Go's own tools rather than by name search ([How a review run works](#how-a-review-run-works)). So is
