@@ -21,7 +21,7 @@ function detailOf(pr: RequestedPr): string {
 const placeOf = (pr: RequestedPr) => (pr.stack.size > 1 ? `${pr.stack.position} of ${pr.stack.size}` : "");
 
 /**
- * The Reviews tab's Request a review: a click opens a box where the user types PR links,
+ * The Reviews tab's Request a review: a click opens a box where the user types PR or stack links,
  * owner/repo#123, #123, or a description, such as "the ledger rows stack by jamie". Enter or Find runs
  * whooper request, saying "Finding the stack…" at once, then lists what it found in stack order, bottom
  * first: a checkbox, the place in the stack, the title, and the repo's name and number, author, state,
@@ -108,7 +108,7 @@ export function RequestReview(props: { store: PageStore }) {
               class="pt-input w-request-input"
               type="text"
               aria-label="Pull requests to review"
-              placeholder="PR links, owner/repo#123, #123, or a description, such as “the ledger rows stack by jamie”"
+              placeholder="PR or stack links, owner/repo#123, #123, or a description, such as “the ledger rows stack by jamie”"
               value={text()}
               onInput={(e) => setText(e.currentTarget.value)}
             />

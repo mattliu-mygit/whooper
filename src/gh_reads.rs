@@ -595,6 +595,11 @@ mod tests {
             ok(&["api", "/repos/example-org/widgets/contents/a/b.go?ref=feature/x"]),
             "api --method=GET -- repos/example-org/widgets/contents/a/b.go?ref=feature/x"
         );
+        // A GitHub stack's PRs, which a stack link names.
+        assert_eq!(
+            ok(&["api", "repos/example-org/widgets/stacks/4620"]),
+            "api --method=GET -- repos/example-org/widgets/stacks/4620"
+        );
     }
 
     #[test]

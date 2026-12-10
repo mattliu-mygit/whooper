@@ -1244,8 +1244,11 @@ row's ⋯ menu tries it again.
 `bin/whooper request <text>` finds the pull requests `<text>` names and the rest of each one's stack,
 and prints them as JSON. It reads GitHub with your gh login and posts nothing. Text can hold PR URLs,
 such as `https://github.com/example-org/widgets/pull/123`, `owner/repo#123`, and `#123`, which means the PR of
-the first repo the config's `[repos]` names. Text with none of those, such as `the ledger rows stack by
-jamie`, goes to the reviews' AI (with its `review_model`), in a run
+the first repo the config's `[repos]` names, and links to GitHub stacks, such as
+`https://github.com/example-org/widgets/stack/4620`, which bring the stack's PRs as GitHub's stacks API
+(`gh api repos/<owner>/<repo>/stacks/<n>`) lists them; a stack GitHub doesn't have is a note, such as
+`example-org/widgets stack 99: GitHub has no such stack`, and fails the command when the text names nothing
+else. Text with none of those, such as `the ledger rows stack by jamie`, goes to the reviews' AI (with its `review_model`), in a run
 that may use only `gh pr list`, `gh pr view`, and `gh search prs`, which Whooper runs for it with
 your gh login, in the repos it reviews ([GitHub access of agents](#github-access-of-agents)),
 and that answers with `owner/repo#number` lines, or `none:` and why, which fails the command with
@@ -1257,9 +1260,11 @@ of the one below it, down to a PR based on the trunk, the repo's default branch.
 found, whooper-request follows that chain down, reading the open PR whose head branch is the PR's
 base branch, and up, reading the open PRs whose base branch is the PR's head branch, a GraphQL read
 for each step of the stack with every lookup of the step in one read, until no PR is new, or 40 PRs,
-which a note then says. A PR body that lists its stack, as ghstack writes it (`Stack from ghstack`
-and a list of `#123`, the top first), links the PRs it lists too, best effort, when no base branch
-does. A fork's PR is never part of a stack. Each stack prints bottom to top, a PR that two PRs build
+which a note then says. A PR in a GitHub stack brings every PR of that stack in one read, from the
+stack GitHub keeps, and its parent is the PR below it there when no base branch links them. A PR body
+that lists its stack, as ghstack writes it (`Stack from ghstack` and a list of `#123`, the top first),
+links the PRs it lists too, best effort, when no base branch does, unless the PR is in a GitHub stack,
+whose bodies may list the stack bottom first. A fork's PR is never part of a stack. Each stack prints bottom to top, a PR that two PRs build
 on first and then each of them with the PRs above it, children by number; stacks come in the order
 the text names their first PR. For example, `bin/whooper request '#103'` on the stack 101 ← 102 ←
 103 ← 104 prints 101, 102, 103, and 104, and 102 says `"position": 2, "size": 4`, its parent
@@ -1660,7 +1665,7 @@ same way `Started 2 reruns.`, `Queued 2 reruns; they start as slots free.`, or, 
 paused, `Queued a rerun of “…”; Whooper is paused, and Resume starts it.`, and the review's header
 says `Starting a rerun…` and then the same. Opening a Not reviewed
 review shows why the agent skipped it and a Review anyway button, not an empty walkthrough. Under the
-search, Request a review opens, on a click, a box where you type PR links, `owner/repo#123`, `#123`, or
+search, Request a review opens, on a click, a box where you type PR or stack links, `owner/repo#123`, `#123`, or
 a description, such as `the ledger rows stack by jamie`; Enter or Find runs whooper request
 ([Request a review](#request-a-review)), and the box says `Finding the stack…` at once, then lists what
 it found in stack order, bottom first, each with a checkbox, its place, such as `2 of 4`, its title,
@@ -2493,7 +2498,11 @@ teardown scripts and its steps, since those run the PR's code. Whooper sets this
 - `SSH_AUTH_SOCK` is unset and `GIT_SSH_COMMAND=false`, so git over ssh fails, and
   `GIT_TERMINAL_PROMPT=0`.
 - `gh` is Whooper's own, `~/.local/state/whooper/agent-github/bin/gh`, first on `PATH`, which runs
-  `whooper ask-read github` with gh's arguments.
+  `whooper ask-read github` with gh's arguments. An agent's shell is often your zsh, whose startup
+  files can put the folder of the real gh, such as `/opt/homebrew/bin`, ahead of it, as Devin's shell
+  did; so `ZDOTDIR` names zsh startup files of Whooper's own, in `agent-github/zsh/`, which read yours
+  (from your `ZDOTDIR`, kept in `WHOOPER_USER_ZDOTDIR`, or `HOME`) and then put Whooper's gh first
+  again. A bash login shell's startup files are not covered.
 
 So a `gh pr comment`, `gh pr review --approve`, or `git push` that an agent runs, because it chose to,
 because a PR's text told it to, or because the PR's tests do, fails. The agents' own logins, such as
@@ -2771,7 +2780,8 @@ the recheck list while the commands above write to it.
 
 - `agent-github/`: what agents' programs get in place of your GitHub login
   ([GitHub access of agents](#github-access-of-agents)): `gh/`, gh's empty config folder; `gitconfig`,
-  their git config; `bin/gh`, their gh, which runs `whooper ask-read github`; and
+  their git config; `bin/gh`, their gh, which runs `whooper ask-read github`; `zsh/`, their zsh
+  startup files, which read yours and put that gh first on `PATH`; and
   `agent-env.github-reads.jsonl`, the reads of `whooper agent-env`'s programs.
 - `poll/github.json`: whooper-fetch's latest output, one entry per PR as `queries/pr.graphql`
   returns it. whooper-fetch and whooper-poll look PRs up 25 to a gh call, so a fetch of the 20 PRs

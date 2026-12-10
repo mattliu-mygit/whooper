@@ -675,3 +675,216 @@ fn queue_asks_whooper_run_to_start_the_reviews_now_outside_the_hours_too() {
     );
     assert!(!text.contains(" poll\n"), "{text}");
 }
+
+/// GitHub stack 300 of four, 201 on main up to 204, each on the branch of the one below, whose bodies
+/// list the stack bottom first with a link to the stack as an item, as example-org/widgets's stacks do.
+fn github_four(w: &Whooper) {
+    fake_github(w);
+    let body = format!(
+        "## Stack\n\n- [Open stack #300](https://github.com/{REPO}/stack/300)\n\n0. main\n1. #201\n2. #202\n3. #203\n4. #204\n\n## Summary\n\nThings."
+    );
+    let pr = |number, head, base| Pr {
+        number,
+        head,
+        base,
+        state: "OPEN",
+        body: &body,
+    };
+    github(
+        w,
+        REPO,
+        &[
+            pr(201, "gs/1", "main"),
+            pr(202, "gs/2", "gs/1"),
+            pr(203, "gs/3", "gs/2"),
+            pr(204, "gs/4", "gs/3"),
+        ],
+    );
+    github_stack(w, REPO, 300, &[201, 202, 203, 204]);
+}
+
+#[test]
+fn a_stack_link_lists_the_github_stacks_prs_bottom_to_top_and_queues_them() {
+    let w = Whooper::new();
+    github_four(&w);
+    let link = format!("https://github.com/{REPO}/stack/300");
+    let out = request(&w, &["This", "stack", &link]);
+    assert_eq!(out["resolved_by"], "refs");
+    assert_eq!(numbers(&out), [201, 202, 203, 204]);
+    assert_eq!(out["notes"], json!([]));
+    assert_eq!(
+        fs::read_to_string(w.fakes.join("github/stack-reads.log")).unwrap(),
+        format!("repos/{REPO}/stacks/300\n")
+    );
+    let places: Vec<Value> = out["prs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| {
+            json!([
+                p["stack"]["position"],
+                p["stack"]["size"],
+                p["stack"]["parent"],
+                p["stack"]["children"]
+            ])
+        })
+        .collect();
+    let r = |n: i64| format!("{REPO}#{n}");
+    assert_eq!(
+        places,
+        [
+            json!([1, 4, null, [r(202)]]),
+            json!([2, 4, r(201), [r(203)]]),
+            json!([3, 4, r(202), [r(204)]]),
+            json!([4, 4, r(203), []]),
+        ]
+    );
+    assert_eq!(pr_of(&out, 203)["stack"]["base_sha"], head_of(202));
+
+    let out = request(&w, &[&link, "--queue"]);
+    assert_eq!(out["queued"], 4);
+    let item = read_json(&w.state.join("rechecks/example-org-example-repo-203.json"));
+    assert_eq!(item["source"], "request");
+    assert_eq!(item["base_sha"], head_of(202));
+    assert_eq!(item["stack"]["position"], 3);
+    assert_eq!(item["stack"]["size"], 4);
+}
+
+#[test]
+fn a_link_to_a_stack_github_does_not_have_fails_with_why() {
+    let w = Whooper::new();
+    github_four(&w);
+    let link = format!("https://github.com/{REPO}/stack/999");
+    let out = w.run(&["request", &link]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr).trim(),
+        format!(
+            "whooper-request: found no pull requests for “{link}”: {REPO} stack 999: GitHub has no such stack"
+        )
+    );
+    // Beside a PR the request names, it is a note.
+    let out = request(&w, &[&link, "#202"]);
+    assert_eq!(numbers(&out), [201, 202, 203, 204]);
+    assert_eq!(
+        out["notes"],
+        json!([format!("{REPO} stack 999: GitHub has no such stack")])
+    );
+}
+
+/// A PR of a GitHub stack brings the stack GitHub lists, every PR of it in one read, each with its
+/// parent by branch, and not the bottom-first list its body holds, which read top first made each PR
+/// the parent of the one below it.
+#[test]
+fn a_pr_of_a_github_stack_brings_the_stack_github_lists() {
+    let w = Whooper::new();
+    github_four(&w);
+    let out = request(&w, &["#203"]);
+    assert_eq!(numbers(&out), [201, 202, 203, 204]);
+    assert_eq!(out["notes"], json!([]));
+    assert_eq!(pr_of(&out, 201)["stack"]["parent"], Value::Null);
+    assert_eq!(pr_of(&out, 202)["stack"]["parent"], format!("{REPO}#201"));
+    assert_eq!(pr_of(&out, 204)["stack"]["position"], 4);
+    // 203; the rest of its GitHub stack, with its branches' neighbors; the stack's children.
+    assert_eq!(reads(&w), 3);
+}
+
+/// An agent's shell may be the user's zsh, whose startup files put the folder of the real gh, which
+/// holds no login there, ahead of Whooper's gh on PATH, as Devin's shell did on 2026-12-09: the lookup
+/// still reads through Whooper.
+#[test]
+fn a_descriptions_lookup_reads_through_whooper_when_the_users_zsh_startup_files_put_the_real_gh_first()
+ {
+    if !std::path::Path::new("/bin/zsh").exists() {
+        eprintln!("no /bin/zsh; skipped");
+        return;
+    }
+    let w = Whooper::new();
+    four(&w);
+    let gh = fs::read_to_string(w.fakes.join("gh")).unwrap();
+    w.fake(
+        "gh",
+        &gh.replacen(
+            "#!/bin/bash --posix\n",
+            "case \"$1 $2\" in 'search prs') echo '[{\"number\":102}]'; exit 0;; esac\n",
+            1,
+        ),
+    );
+    let real = w.root().join("real-gh");
+    script(
+        &real.join("gh"),
+        "echo 'To get started with GitHub CLI, please run:  gh auth login' >&2\nexit 4",
+    );
+    for name in [".zshenv", ".zprofile", ".zshrc", ".zlogin"] {
+        fs::write(
+            w.home.join(name),
+            format!("export PATH='{}':$PATH\n", real.display()),
+        )
+        .unwrap();
+    }
+    let found = w.root().join("found");
+    w.fake(
+        "claude",
+        &format!(
+            "{{ echo \"reader=${{WHOOPER_GITHUB_READER:+set}}\"; echo \"first=$(command -v gh)\"; /bin/zsh -l -i -c 'gh search prs ledger rows --state open --json number' 2>&1; echo \"login=$(/bin/zsh -l -c 'command -v gh')\"; echo \"plain=$(/bin/zsh -c 'command -v gh')\"; }} > '{found}' 2>&1\necho '{{\"type\": \"result\", \"subtype\": \"success\", \"result\": \"example-org/example-repo#102\"}}'",
+            found = found.display()
+        ),
+    );
+    let ran = w
+        .command(&["request", "the", "ledger", "rows", "stack"])
+        .env_remove("ZDOTDIR")
+        .env_remove("WHOOPER_USER_ZDOTDIR")
+        .output()
+        .unwrap();
+    let out: Value = serde_json::from_slice(&ran.stdout)
+        .unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&ran.stderr)));
+    assert_eq!(out["resolved_by"], "agent");
+    assert_eq!(numbers(&out), [101, 102, 103, 104]);
+    let said = fs::read_to_string(&found).unwrap();
+    let shim = w.state.join("agent-github/bin/gh");
+    assert!(said.contains("reader=set\n"), "{said}");
+    assert!(
+        said.contains(&format!("first={}\n", shim.display())),
+        "{said}"
+    );
+    assert!(said.contains("[{\"number\":102}]"), "{said}");
+    assert!(
+        said.contains(&format!("login={}\n", shim.display())),
+        "{said}"
+    );
+    assert!(
+        said.contains(&format!("plain={}\n", shim.display())),
+        "{said}"
+    );
+    assert!(!said.contains("gh auth login"), "{said}");
+    let folder = fs::read_dir(w.state.join("requests"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let log = fs::read_to_string(folder.join("resolve.github-reads.jsonl")).unwrap();
+    assert!(log.contains("\"result\":\"ok\""), "{log}");
+}
+
+/// A GitHub whose schema has no stack field refuses a read that asks for it; the reads then stop asking.
+#[test]
+fn a_github_without_stacks_is_read_without_them() {
+    let w = Whooper::new();
+    four(&w);
+    let gh = fs::read_to_string(w.fakes.join("gh")).unwrap();
+    w.fake(
+        "gh",
+        &gh.replacen(
+            "#!/bin/bash --posix\n",
+            "case \"$*\" in *'stack {'*) echo refused >> \"${0%/*}/refusals\"; echo '{\"errors\":[{\"message\":\"Field '\"'\"'stack'\"'\"' doesn'\"'\"'t exist on type '\"'\"'PullRequest'\"'\"'\",\"extensions\":{\"code\":\"undefinedField\",\"typeName\":\"PullRequest\",\"fieldName\":\"stack\"}}]}'; exit 1;; esac\n",
+            1,
+        ),
+    );
+    let out = request(&w, &["#103"]);
+    assert_eq!(numbers(&out), [101, 102, 103, 104]);
+    assert_eq!(
+        fs::read_to_string(w.fakes.join("refusals")).unwrap(),
+        "refused\n"
+    );
+}
