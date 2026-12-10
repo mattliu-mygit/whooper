@@ -1,4 +1,4 @@
-import { excerptFile, parsePatchFiles, type FileDiffMetadata, type LineRange } from "@prompting-time/ui";
+import { excerptFile, parsePatchFiles, type FileDiffMetadata, type LineRange } from "solid-ditto";
 import { readPatch } from "../patch";
 import type { Finding, Overview, Review } from "../protocol";
 import { draftFindings, droppedComment } from "../store";

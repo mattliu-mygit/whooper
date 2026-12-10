@@ -42,7 +42,7 @@
 //                              lists. The page reads again with call.
 //   theme {mode}               Whether Prompting Time shows light or dark ("light" or "dark"), once
 //                              the page is ready and whenever it switches. The page shows the same
-//                              with @prompting-time/ui's applyTheme; before the first one, it
+//                              with solid-ditto's applyTheme; before the first one, it
 //                              follows the system's setting.
 //
 // The actions the page calls, each with the arguments it adds:

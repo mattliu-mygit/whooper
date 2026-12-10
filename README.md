@@ -1709,7 +1709,7 @@ Time's All work folds while a plugin shows: » and "Whooper · 2 waiting on you"
 when nothing waits on you, turned 90°, so only the walkthrough's own navigator stays beside the
 review. A click on the rail unfolds the tabs with the review still open, « at their top folds them
 again, and Back to the list, like any list, shows them; each review opens with them folded. Settings, at `/settings`, edits the settings `schemas/settings.json`
-describes, drawn with the settings-form logic `@prompting-time/ui` exports for Prompting Time's own
+describes, drawn with the settings-form logic `solid-ditto` exports for Prompting Time's own
 form, read with the `get-settings` action and saved with `save-settings`, the same two Prompting
 Time's settings form runs, so both edit the same lines of `config.toml` and Prompting
 Time's check for each AI's CLI follows the saved AI settings. Each field says why its value would be
@@ -1843,8 +1843,8 @@ inputs before and after each show a summary where its question comes up and open
 walkthrough's place. The page remembers what you last opened, hid, marked read, and turned off only
 while Prompting Time keeps it loaded: its sandbox gives it no localStorage.
 
-It is a Solid 2.0 app built on Prompting Time's shared UI library,
-`@prompting-time/ui`. Prompting Time shows it in an iframe sandboxed to scripts only, so the page reaches nothing but its host, through page protocol 2
+It is a Solid 2.0 app built on Ditto, Prompting Time's shared UI library,
+`solid-ditto`. Prompting Time shows it in an iframe sandboxed to scripts only, so the page reaches nothing but its host, through page protocol 2
 in `page/src/protocol.ts`: it says `ready`, Prompting Time sends `open` with the route the user
 opened, `/`, or the route of an item or blocker, `/reviews/<run-id>` or `/causes/<cause-id>` ([See
 reviews](#see-reviews)); `/past`, `/causes`, and `/settings` the page opens itself. The page reads and changes everything with `call`s of the manifest's
@@ -1887,12 +1887,12 @@ model; `/dev/` opens the Reviews tab, `/dev/?review=<run id>` a review, and `/de
 any route, such as `/past`, `/settings`, or `/causes/docker_unavailable`. `/dev/?reviews=many` lists 92
 invented reviews instead of its own eight, today's in every section and 64 of them done, to see the
 lists full; none of them opens.
-The page installs `@prompting-time/ui` 0.2.2 from npm, and `package-lock.json` pins its sha512, so
-`npm ci` refuses a different build. The package bundles everything but Solid, which the page
-supplies; the page also installs `@pierre/diffs`, at the package's version, only for the types of
-`Diff`'s props. Versions are exact and resolved as of `.npmrc`'s `before` date, and no install
-script runs. The date normally sits at least a week before a version is pinned; it was moved to
-just after `@prompting-time/ui` 0.2.2 was published on 2026-12-01, so that one package is newer.
+The page installs `solid-ditto` 0.1.0 ([Ditto](https://github.com/mattliu-mygit/solid-ditto)) from
+npm, and `package-lock.json` pins its sha512 and its dependencies', so `npm ci` refuses a different
+build. Solid is a peer dependency, which the page supplies. Versions are exact and resolved as of
+`.npmrc`'s `before` date, and no install script runs. The date normally sits at least a week before
+a version is pinned; it was moved to just after `solid-ditto` 0.1.0 was published on 2026-12-10, so
+any package may be that new.
 
 ### Releases
 
@@ -1900,9 +1900,9 @@ The repo tracks no build output. Pushing a version tag, `v` and the manifest's v
 `.github/workflows/release.yml`, which builds the release archive with `scripts/build-release` and
 attaches it and its SHA-256 to the tag's GitHub release; Prompting Time installs that archive,
 pinned by the tag and the checksum. `scripts/build-release [<tag>]` builds the same archive locally:
-`release/whooper-<version>.tar.gz`, HEAD's files plus `page/dist`, and its `.sha256`. Until
-the page installs `@prompting-time/ui` from a release URL, the workflow stops at its first check,
-since the runner has no Prompting Time checkout to install it from.
+`release/whooper-<version>.tar.gz`, HEAD's files plus `page/dist`, and its `.sha256`. If
+`page/package.json` installs a local (`file:`) package, the workflow stops at its first check,
+since the runner has no checkout to install it from.
 
 ## What counts as work
 

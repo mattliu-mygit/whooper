@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from "solid-js";
-import { Button, ChevronsRightIcon, IconButton, StatusDot } from "@prompting-time/ui";
+import { Button, ChevronsRightIcon, IconButton, StatusDot } from "solid-ditto";
 import { createFeedback, FeedbackLine } from "./feedback";
 import type { Dot, ListedReview, QueuedRequest } from "./protocol";
 import { ACTIONS, failedWords, GROUPS, leftWords, whatOf, type ListFilters } from "./Reviews";

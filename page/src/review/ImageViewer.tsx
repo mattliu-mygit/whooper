@@ -1,5 +1,5 @@
 import { createEffect, createSignal, onCleanup, onSettled, Show, untrack } from "solid-js";
-import { Button } from "@prompting-time/ui";
+import { Button } from "solid-ditto";
 import { Portal } from "@solidjs/web";
 import { createFeedback, FeedbackLine } from "../feedback";
 import type { SavedImage } from "../protocol";

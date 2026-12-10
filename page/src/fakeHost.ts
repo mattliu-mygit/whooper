@@ -1,7 +1,7 @@
 import manifest from "../../prompting-time-plugin.json";
 import settingsSchema from "../../schemas/settings.json";
 import * as fixtures from "./fixtures";
-import type { FileDiffMetadata } from "@prompting-time/ui";
+import type { FileDiffMetadata } from "solid-ditto";
 import { readPatch, showsLine } from "./patch";
 import {
   CallError,

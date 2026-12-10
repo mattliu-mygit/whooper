@@ -1,5 +1,5 @@
 import { createMemo, createSignal, For, onSettled, Show, untrack } from "solid-js";
-import { Button, ChevronDownIcon, ChevronRightIcon, CloseIcon, Diff, IconButton, parsePatchFiles, type DiffTarget, type FileDiffMetadata } from "@prompting-time/ui";
+import { Button, ChevronDownIcon, ChevronRightIcon, CloseIcon, Diff, IconButton, parsePatchFiles, type DiffTarget, type FileDiffMetadata } from "solid-ditto";
 import { COMPACT_DIFF_CSS } from "../diffCss";
 import { listenToViewKeys, ViewHead, ViewLimits } from "./FullView";
 import type { Connections } from "../protocol";

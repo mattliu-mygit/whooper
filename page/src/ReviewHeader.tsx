@@ -1,5 +1,5 @@
 import { createMemo, createSignal, For, onCleanup, Show } from "solid-js";
-import { ArrowLeftIcon, Button, Menu, type MenuItem } from "@prompting-time/ui";
+import { ArrowLeftIcon, Button, Menu, type MenuItem } from "solid-ditto";
 import { createFeedback, FeedbackLine, type Said } from "./feedback";
 import { readPatch } from "./patch";
 import type { Review, StatusReview } from "./protocol";

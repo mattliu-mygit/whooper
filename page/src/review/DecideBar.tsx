@@ -1,5 +1,5 @@
 import { createEffect, createUniqueId, onSettled, Show, untrack } from "solid-js";
-import { Button, Textarea } from "@prompting-time/ui";
+import { Button, Textarea } from "solid-ditto";
 import { createDecision, SubmitRefusal } from "../decision";
 import { draftFindings, threadReplies, type PageStore } from "../store";
 import { plural } from "../text";

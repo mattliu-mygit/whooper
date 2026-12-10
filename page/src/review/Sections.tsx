@@ -1,5 +1,5 @@
 import { createSignal, onSettled, Show, untrack } from "solid-js";
-import { ChevronDownIcon, ChevronRightIcon } from "@prompting-time/ui";
+import { ChevronDownIcon, ChevronRightIcon } from "solid-ditto";
 import type { JSX } from "@solidjs/web";
 import type { PageStore } from "../store";
 import { Description } from "./Description";

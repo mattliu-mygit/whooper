@@ -1,5 +1,5 @@
 import { createSignal, For, Show } from "solid-js";
-import { Button } from "@prompting-time/ui";
+import { Button } from "solid-ditto";
 import type { RequestedPr, RequestResult } from "./protocol";
 import type { PageStore } from "./store";
 import { createFeedback, FeedbackLine } from "./feedback";

@@ -1,5 +1,5 @@
 import { createMemo, createSignal, Errored, For, Show, untrack } from "solid-js";
-import { Button, ChevronsLeftIcon, ChevronsRightIcon, Diff, IconButton, type DiffLineAnnotation } from "@prompting-time/ui";
+import { Button, ChevronsLeftIcon, ChevronsRightIcon, Diff, IconButton, type DiffLineAnnotation } from "solid-ditto";
 import type { JSX } from "@solidjs/web";
 import { DraftThread } from "./DraftThread";
 import { createCodeRegions } from "./CodeRegions";

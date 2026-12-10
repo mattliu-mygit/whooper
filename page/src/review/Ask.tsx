@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, For, Match, onCleanup, onSettled, Show, Switch, untrack } from "solid-js";
-import { Button, ChevronsLeftIcon, ChevronsRightIcon, IconButton, Markdown } from "@prompting-time/ui";
-import { Composer, EmptyState, ErrorNotice, Message, Queue, Quote, StatusLine, Step, Steps, StreamingText, Thread } from "solid-chat-ui";
+import { Button, ChevronsLeftIcon, ChevronsRightIcon, IconButton, Markdown } from "solid-ditto";
+import { Composer, EmptyState, ErrorNotice, Message, Queue, Quote, StatusLine, Step, Steps, StreamingText, Thread } from "solid-ditto/chat";
 import { createFeedback, FeedbackLine, SLOW_MS } from "../feedback";
 import { readPatch, showsLine } from "../patch";
 import { askStatus, VETTED, type Ask, type Review } from "../protocol";

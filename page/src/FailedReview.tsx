@@ -1,5 +1,5 @@
 import { createSignal, For, Show, untrack } from "solid-js";
-import { Button, Markdown, StatusDot, Textarea } from "@prompting-time/ui";
+import { Button, Markdown, StatusDot, Textarea } from "solid-ditto";
 import { newestAtCause } from "./Causes";
 import { createFeedback, FeedbackLine } from "./feedback";
 import { askStatus, type Shown, type StatusReview } from "./protocol";

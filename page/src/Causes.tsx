@@ -1,5 +1,5 @@
 import { For, Show } from "solid-js";
-import { StatusDot } from "@prompting-time/ui";
+import { StatusDot } from "solid-ditto";
 import { RoundsChart } from "./RoundsChart";
 import type { PageStore } from "./store";
 import { TabHeader } from "./TabHeader";

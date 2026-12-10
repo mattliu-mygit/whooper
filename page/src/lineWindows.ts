@@ -1,4 +1,4 @@
-import { parsePatchFiles, type FileDiffMetadata, type LineRange } from "@prompting-time/ui";
+import { parsePatchFiles, type FileDiffMetadata, type LineRange } from "solid-ditto";
 
 // Show more lines around a change, as GitHub does: the code the page shows, a patch's hunks or line
 // excerpts of them, widens a window at a time with lines of the head file that `whooper show --file`
@@ -59,7 +59,7 @@ export function merged(windows: readonly LineRange[]): LineRange[] {
 /** The windows a patch file shows whole: its hunks. */
 export const hunkWindows = (file: FileDiffMetadata): LineRange[] => merged(file.hunks.map(hunkRange));
 
-/** The windows line excerpts show (excerptFile in @prompting-time/ui): each range with up to 3 lines
+/** The windows line excerpts show (excerptFile in solid-ditto): each range with up to 3 lines
  * around it, as far as the patch's hunks go. */
 export function excerptWindows(file: FileDiffMetadata, ranges: readonly LineRange[]): LineRange[] {
   const windows: LineRange[] = [];

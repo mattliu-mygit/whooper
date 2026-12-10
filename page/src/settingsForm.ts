@@ -1,4 +1,4 @@
-import { changedSettings, fieldKey, leafFields, settingFields, settingValue, valueAt, type FormValue, type LeafField } from "@prompting-time/ui";
+import { changedSettings, fieldKey, leafFields, settingFields, settingValue, valueAt, type FormValue, type LeafField } from "solid-ditto";
 import schema from "../../schemas/settings.json";
 
 // The Settings tab's fields, drawn from schemas/settings.json, the schema Prompting Time's settings

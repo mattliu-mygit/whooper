@@ -1,7 +1,7 @@
 import { createContext, createEffect, createMemo, createSignal, For, onCleanup, Show, untrack, useContext } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { CloseIcon, IconButton, type FileDiffMetadata } from "@prompting-time/ui";
-import { Suggestions } from "solid-chat-ui";
+import { CloseIcon, IconButton, type FileDiffMetadata } from "solid-ditto";
+import { Suggestions } from "solid-ditto/chat";
 import type { CodeExplainRecord } from "../protocol";
 import { changeSpans, lineTexts, type Region, type Scan } from "../regions";
 import type { DiffLines } from "../Review";
