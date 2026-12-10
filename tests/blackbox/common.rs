@@ -718,6 +718,14 @@ pub fn fake_github(w: &Whooper) {
         "gh",
         r#"dir="${0%/*}/github"
 mkdir -p "$dir"
+if [ "$1" = api ] && [[ $2 =~ ^repos/([^/]+)/([^/]+)/stacks/([0-9]+)$ ]]; then
+  f="$dir/stacks/${BASH_REMATCH[1]}-${BASH_REMATCH[2]}-${BASH_REMATCH[3]}.json"
+  printf '%s\n' "$2" >> "$dir/stack-reads.log"
+  [ -f "$f" ] && { cat "$f"; exit 0; }
+  echo '{"message":"Not Found","documentation_url":"https://docs.github.com/rest","status":"404"}'
+  echo 'gh: Not Found (HTTP 404)' >&2
+  exit 1
+fi
 query=""
 for a in "$@"; do case "$a" in query=*) query="${a#query=}" ;; esac; done
 printf '%s\n---\n' "$query" >> "$dir/reads.log"
@@ -785,6 +793,41 @@ pub fn github(w: &Whooper, repo: &str, prs: &[Pr]) {
             fs::write(&path, format!("{old}{}\n", pr.number)).unwrap();
         }
     }
+}
+
+/// Makes numbers, PRs of repo that github put in fake_github, GitHub stack number, bottom first: the
+/// stacks REST API's answer, and each PR's GraphQL stack field.
+pub fn github_stack(w: &Whooper, repo: &str, number: i64, numbers: &[i64]) {
+    let dir = w.fakes.join("github");
+    let dashed = repo.replace('/', "-");
+    let path = |n: i64| dir.join("pr").join(format!("{dashed}-{n}.json"));
+    let nodes: Vec<Value> = numbers
+        .iter()
+        .map(|n| serde_json::from_str(&fs::read_to_string(path(*n)).unwrap()).unwrap())
+        .collect();
+    let entries: Vec<Value> = numbers
+        .iter()
+        .enumerate()
+        .map(|(i, n)| json!({"position": i + 1, "pullRequest": {"number": n}}))
+        .collect();
+    for (n, node) in numbers.iter().zip(&nodes) {
+        let mut node = node.clone();
+        node["stack"] = json!({"number": number, "entries": {"nodes": entries}});
+        fs::write(path(*n), node.to_string()).unwrap();
+    }
+    let prs: Vec<Value> = nodes
+        .iter()
+        .map(|p| {
+            json!({"number": p["number"], "title": p["title"], "state": "open", "draft": false,
+                   "head": {"ref": p["headRefName"], "sha": p["headRefOid"]},
+                   "base": {"ref": p["baseRefName"], "sha": "0".repeat(40)}})
+        })
+        .collect();
+    let rest =
+        json!({"number": number, "base": {"ref": "main"}, "open": true, "pull_requests": prs});
+    let file = dir.join("stacks").join(format!("{dashed}-{number}.json"));
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(file, rest.to_string()).unwrap();
 }
 
 pub fn open<'a>(number: i64, head: &'a str, base: &'a str) -> Pr<'a> {

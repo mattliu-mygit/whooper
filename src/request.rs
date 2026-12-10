@@ -5,13 +5,15 @@
 //! A stack is a chain of open pull requests in one repo where each one's base branch is the head branch
 //! of the one below it, down to a PR whose base is the trunk. A PR body that lists its stack, as ghstack
 //! writes ("Stack from ghstack" and a list of #numbers, the top first), links its PRs too when no base
-//! branch does. Whooper reads GitHub with the user's gh login, a few batched GraphQL reads, and posts
-//! nothing.
+//! branch does, and so does a GitHub stack, GitHub's own list of a stack's PRs, which a request can
+//! also link (https://github.com/<owner>/<repo>/stack/<n>). Whooper reads GitHub with the user's gh
+//! login, a few batched GraphQL reads and a REST read for each linked stack, and posts nothing.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use regex::Regex;
@@ -33,7 +35,16 @@ const CHILDREN: usize = 20;
 
 /// The fields every read asks of a pull request. latestReviews, each reviewer's newest review, gives
 /// the stack panel the user's own review of each PR of a stack (stack.json, status::github_review).
-const FIELDS: &str = "fragment P on PullRequest { number url title body state isDraft isCrossRepository baseRefName headRefName headRefOid additions deletions changedFiles author { login } repository { nameWithOwner defaultBranchRef { name } } latestReviews(first: 20) { nodes { author { login } state commit { oid } } } }";
+const FIELDS: &str = "number url title body state isDraft isCrossRepository baseRefName headRefName headRefOid additions deletions changedFiles author { login } repository { nameWithOwner defaultBranchRef { name } } latestReviews(first: 20) { nodes { author { login } state commit { oid } } }";
+
+/// What the reads ask of a PR's GitHub stack: its first 40 PRs (MAX_PRS) by position, bottom first.
+/// GitHub added stacks in 2026; a GitHub whose schema lacks the field fails the whole read, so read
+/// drops it then (NO_STACKS).
+const STACK_FIELDS: &str =
+    " stack { number entries(first: 40) { nodes { position pullRequest { number } } } }";
+
+/// Set once GitHub said PullRequest has no stack field, so the reads stop asking for it.
+static NO_STACKS: AtomicBool = AtomicBool::new(false);
 
 fn die(message: impl Into<String>) -> Exit {
     Exit::new(1, format!("whooper-request: {}", message.into()))
@@ -131,6 +142,8 @@ struct Pr {
     changed_files: Option<i64>,
     /// Each reviewer's newest review, as reviews_of reads it.
     reviews: Vec<Value>,
+    /// The PRs of the GitHub stack it is in, bottom first, itself among them; empty outside one.
+    github_stack: Vec<Ref>,
 }
 
 impl Pr {
@@ -156,6 +169,7 @@ impl Pr {
             deletions: node["deletions"].as_i64(),
             changed_files: node["changedFiles"].as_i64(),
             reviews: reviews_of(&node["latestReviews"]),
+            github_stack: github_stack_of(node),
         })
     }
 
@@ -171,6 +185,32 @@ impl Pr {
     }
 }
 
+/// The PRs of the GitHub stack a GraphQL PR node is in, bottom first, as STACK_FIELDS reads them.
+fn github_stack_of(node: &Value) -> Vec<Ref> {
+    let Some(repo) = node["repository"]["nameWithOwner"].as_str() else {
+        return vec![];
+    };
+    let mut entries: Vec<(i64, i64)> = node["stack"]["entries"]["nodes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|e| {
+            Some((
+                e["position"].as_i64()?,
+                e["pullRequest"]["number"].as_i64()?,
+            ))
+        })
+        .collect();
+    entries.sort();
+    entries
+        .into_iter()
+        .map(|(_, pr)| Ref {
+            repo: repo.to_string(),
+            pr,
+        })
+        .collect()
+}
+
 /// One lookup of a read: a PR by number, the open PRs whose head is a branch, or those whose base is.
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum Lookup {
@@ -179,7 +219,7 @@ enum Lookup {
     Base(String, String),
 }
 
-fn query(lookups: &[Lookup]) -> String {
+fn query(lookups: &[Lookup], stacks: bool) -> String {
     let mut text = String::from("query {\n");
     for (i, lookup) in lookups.iter().enumerate() {
         let repo = match lookup {
@@ -205,22 +245,35 @@ fn query(lookups: &[Lookup]) -> String {
         ));
     }
     text.push_str("}\n");
-    text.push_str(FIELDS);
+    text.push_str(&format!(
+        "fragment P on PullRequest {{ {FIELDS}{} }}",
+        if stacks { STACK_FIELDS } else { "" }
+    ));
     text
 }
 
 /// One batched read: GitHub's answer, which may hold errors for some lookups, or why the read failed.
 fn read(lookups: &[Lookup]) -> Result<Value> {
+    let stacks = !NO_STACKS.load(Ordering::Relaxed);
     let captured = proc::run_captured(
-        Command::new("gh").args(["api", "graphql", "-f", &format!("query={}", query(lookups))]),
+        Command::new("gh").args([
+            "api",
+            "graphql",
+            "-f",
+            &format!("query={}", query(lookups, stacks)),
+        ]),
         Some(Duration::from_secs(GH_SECONDS)),
     )?;
     proc::check()?;
     // gh prints GitHub's answer even when it exits 1 for errors inside it, such as one PR not found.
-    if let Ok(answer) = serde_json::from_str::<Value>(captured.out.trim())
-        && answer.get("data").is_some_and(Value::is_object)
-    {
-        return Ok(answer);
+    if let Ok(answer) = serde_json::from_str::<Value>(captured.out.trim()) {
+        if answer.get("data").is_some_and(Value::is_object) {
+            return Ok(answer);
+        }
+        if stacks && no_stack_field(&answer) {
+            NO_STACKS.store(true, Ordering::Relaxed);
+            return read(lookups);
+        }
     }
     let said = format!("{}{}", captured.err.trim(), captured.out.trim());
     Err(die(match captured.code {
@@ -229,6 +282,67 @@ fn read(lookups: &[Lookup]) -> Result<Value> {
         Some(_) => format!(
             "gh api graphql failed: {}",
             said.lines().next().unwrap_or_default()
+        ),
+    }))
+}
+
+/// Whether GitHub refused a read because PullRequest has no stack field.
+fn no_stack_field(answer: &Value) -> bool {
+    answer["errors"].as_array().into_iter().flatten().any(|e| {
+        e["extensions"]["code"] == "undefinedField" && e["extensions"]["fieldName"] == "stack"
+    })
+}
+
+/// The GitHub stacks text links, as https://github.com/<owner>/<repo>/stack/<n>: owner/repo and the
+/// stack's number, in the order text links them, once each.
+pub fn parse_stack_links(text: &str) -> Vec<(String, i64)> {
+    let re =
+        Regex::new(r"https?://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/stacks?/(\d{1,9})\b")
+            .unwrap();
+    let mut out: Vec<(String, i64)> = vec![];
+    for c in re.captures_iter(text) {
+        let link = (c[1].to_string(), c[2].parse().unwrap_or(0));
+        if link.1 > 0 && !out.contains(&link) {
+            out.push(link);
+        }
+    }
+    out
+}
+
+/// The PRs of repo's GitHub stack number, bottom first, from GitHub's stacks REST API with the user's
+/// gh login; Ok(Err(note)) when GitHub has no such stack, and Err when the read fails otherwise.
+fn read_github_stack(repo: &str, number: i64) -> Result<std::result::Result<Vec<Ref>, String>> {
+    let captured = proc::run_captured(
+        Command::new("gh").args(["api", &format!("repos/{repo}/stacks/{number}")]),
+        Some(Duration::from_secs(GH_SECONDS)),
+    )?;
+    proc::check()?;
+    let answer = serde_json::from_str::<Value>(captured.out.trim()).unwrap_or(Value::Null);
+    if captured.code == Some(0)
+        && let Some(prs) = answer["pull_requests"].as_array()
+    {
+        return Ok(Ok(prs
+            .iter()
+            .filter_map(|p| p["number"].as_i64())
+            .map(|pr| Ref {
+                repo: repo.to_string(),
+                pr,
+            })
+            .collect()));
+    }
+    let said = format!("{}{}", captured.err.trim(), captured.out.trim());
+    if said.contains("HTTP 404") || answer["status"] == "404" {
+        return Ok(Err(format!(
+            "{repo} stack {number}: GitHub has no such stack"
+        )));
+    }
+    Err(die(match captured.code {
+        None => {
+            format!("gh api took longer than {GH_SECONDS} seconds reading {repo} stack {number}")
+        }
+        Some(_) => format!(
+            "gh api failed reading {repo} stack {number}: {}",
+            said.lines().next().unwrap_or("no output")
         ),
     }))
 }
@@ -259,6 +373,18 @@ fn body_stack(body: &str, repo: &str) -> Vec<Ref> {
         }
     }
     if found.len() < 2 { vec![] } else { found }
+}
+
+/// The PRs pr's body lists as its stack, or none for a PR in a GitHub stack, whose list GitHub keeps:
+/// the body of such a PR may list the stack bottom first, with a link to the stack as an item, as
+/// example-org/widgets#4607 did on 2026-12-09, which read top first would make each PR the parent of the one
+/// below it.
+fn body_stack_of(pr: &Pr) -> Vec<Ref> {
+    if pr.github_stack.is_empty() {
+        body_stack(&pr.body, &pr.repo)
+    } else {
+        vec![]
+    }
 }
 
 /// What the expansion found: every PR it read, by ref, in the order it read them, and the notes on what
@@ -337,7 +463,11 @@ fn expand(seeds: &[Ref]) -> Result<Found> {
             break;
         }
         for pr in &found.prs {
-            for r in body_stack(&pr.body, &pr.repo) {
+            // GitHub's stack names every PR of it in one read, rather than a read for each step.
+            for r in body_stack_of(pr)
+                .into_iter()
+                .chain(pr.github_stack.iter().cloned())
+            {
                 if found.get(&r).is_none() {
                     next.push(Lookup::Number(r));
                 }
@@ -368,7 +498,7 @@ fn expand(seeds: &[Ref]) -> Result<Found> {
 }
 
 /// Each PR's parent in its stack: the open PR whose head branch is its base branch, else the PR below
-/// it in a stack its own or another PR's body lists. by_branch says the base branch named it, so the
+/// it in its GitHub stack, else the PR below it in a stack its own or another PR's body lists. by_branch says the base branch named it, so the
 /// parent's head is where this PR's own changes start.
 struct Parent {
     of: Ref,
@@ -398,11 +528,24 @@ fn parents(found: &Found) -> HashMap<Ref, Parent> {
         }
     }
     for pr in &found.prs {
+        for pair in pr.github_stack.windows(2) {
+            let (below, above) = (&pair[0], &pair[1]);
+            if let (Some(b), Some(a)) = (found.get(below), found.get(above)) {
+                out.entry(above.clone()).or_insert(Parent {
+                    of: below.clone(),
+                    by_branch: !a.fork && !b.fork && a.base_ref == b.head_ref,
+                });
+            }
+        }
+    }
+    for pr in &found.prs {
         // Top first, as ghstack writes it: each PR's parent is the one listed after it.
-        let listed = body_stack(&pr.body, &pr.repo);
+        let listed = body_stack_of(pr);
         for pair in listed.windows(2) {
             let (above, below) = (&pair[0], &pair[1]);
-            if found.get(above).is_some() && found.get(below).is_some() {
+            if found.get(above).is_some_and(|a| a.github_stack.is_empty())
+                && found.get(below).is_some()
+            {
                 out.entry(above.clone()).or_insert(Parent {
                     of: below.clone(),
                     by_branch: false,
@@ -548,6 +691,7 @@ pub fn list_stacks(prs: &[Branches]) -> HashMap<Ref, Value> {
                 deletions: None,
                 changed_files: None,
                 reviews: vec![],
+                github_stack: vec![],
             })
             .collect(),
         notes: vec![],
@@ -672,10 +816,24 @@ pub fn request(whooper: &Whooper, text: &str, queue: bool, picks: &[String]) -> 
     let repos = table(&whooper.values, "repos");
     let default = repos.keys().next().map(String::as_str);
     let (mut seeds, mut notes) = parse_refs(text, default);
-    let resolved_by = if seeds.is_empty() {
+    // A linked GitHub stack brings its PRs, bottom first, after the PRs text names itself.
+    let links = parse_stack_links(text);
+    for (repo, number) in &links {
+        match read_github_stack(repo, *number)? {
+            Ok(refs) => {
+                for r in refs {
+                    if !seeds.contains(&r) {
+                        seeds.push(r);
+                    }
+                }
+            }
+            Err(note) => notes.push(note),
+        }
+    }
+    let resolved_by = if seeds.is_empty() && links.is_empty() {
         if text.trim().is_empty() {
             return Err(die(
-                "usage: whooper request <PR links, owner/repo#123, #123, or a description> [--queue] [--pick <owner/repo#123>]...",
+                "usage: whooper request <PR links, stack links, owner/repo#123, #123, or a description> [--queue] [--pick <owner/repo#123>]...",
             ));
         }
         let (refs, said) = resolve(whooper, text)?;
@@ -1123,6 +1281,39 @@ mod tests {
                 .0
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn stack_links_are_read_in_order_once_and_name_no_pr() {
+        let text = "This stack https://github.com/example-org/widgets/stack/4620 and https://github.com/o/r/stack/7, again https://github.com/example-org/widgets/stack/4620";
+        assert_eq!(
+            parse_stack_links(text),
+            vec![("example-org/widgets".to_string(), 4620), ("o/r".to_string(), 7)]
+        );
+        assert!(parse_refs(text, Some("o/r")).0.is_empty());
+        assert!(parse_stack_links("https://github.com/o/r/pull/7 o/r#8").is_empty());
+    }
+
+    #[test]
+    fn a_nodes_github_stack_is_its_entries_by_position() {
+        let node = json!({"repository": {"nameWithOwner": "o/r"}, "stack": {"number": 9, "entries": {"nodes": [
+            {"position": 2, "pullRequest": {"number": 5}},
+            {"position": 1, "pullRequest": {"number": 8}},
+            {"position": 3, "pullRequest": {"number": 4}}]}}});
+        assert_eq!(
+            github_stack_of(&node),
+            vec![r("o/r", 8), r("o/r", 5), r("o/r", 4)]
+        );
+        assert!(
+            github_stack_of(&json!({"repository": {"nameWithOwner": "o/r"}, "stack": null}))
+                .is_empty()
+        );
+        let refused = json!({"errors": [{"message": "Field 'stack' doesn't exist on type 'PullRequest'",
+            "extensions": {"code": "undefinedField", "typeName": "PullRequest", "fieldName": "stack"}}]});
+        assert!(no_stack_field(&refused));
+        assert!(!no_stack_field(
+            &json!({"errors": [{"message": "Something else"}]})
+        ));
     }
 
     #[test]

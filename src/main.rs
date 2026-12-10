@@ -834,7 +834,7 @@ fn usage(command: &str) -> Option<&'static str> {
         "clean" => "usage: whooper clean [--devin-sessions] [--yes]",
         "backfill" => "usage: whooper backfill [--quiet]",
         "request" => {
-            "usage: whooper request <PR links, owner/repo#123, #123, or a description> [--queue] [--pick <owner/repo#123>]..."
+            "usage: whooper request <PR links, stack links, owner/repo#123, #123, or a description> [--queue] [--pick <owner/repo#123>]..."
         }
         "review" => "whooper-review: usage: whooper review <work-item.json> [--as-of <time>]",
         _ => return None,

@@ -11,7 +11,10 @@
 //! how to read instead; the SSH agent; and git's ssh, which would read the user's key files through
 //! ~/.ssh/config. It puts a gh of Whooper's own first on PATH, which runs `whooper ask-read github`,
 //! so `gh pr view 12 -R owner/repo` reads through the broker, and names the broker, or none, in
-//! broker::VAR.
+//! broker::VAR. Agents' shells are often the user's zsh, which reads the user's startup files, and
+//! those put folders such as /opt/homebrew/bin, with the real gh, ahead of Whooper's gh (Devin's
+//! shell did, 2026-12-09); so ZDOTDIR names startup files of Whooper's own, which read the user's and
+//! then put Whooper's gh first again.
 //!
 //! What it does not stop: the programs run as the user, so one that means to can still unset
 //! GH_CONFIG_DIR, read gh's token from the keychain with `security`, or run ssh with the user's key
@@ -65,6 +68,7 @@ pub fn seal(command: &mut Command, whooper: &Whooper, broker: Option<&Broker>) {
         .env("GIT_SSH_COMMAND", "false")
         .env(broker::VAR, broker.map(Broker::value).unwrap_or_default());
     let bin = folder.join("bin");
+    let zsh = folder.join("zsh");
     let shim = crate::fsx::me().map(|me| {
         format!(
             "#!/bin/sh\n# Whooper writes this file: its agents' gh, which reads through Whooper (src/agent/github.rs).\nexec '{}' ask-read github \"$@\"\n",
@@ -80,12 +84,61 @@ pub fn seal(command: &mut Command, whooper: &Whooper, broker: Option<&Broker>) {
             .and_then(|(_, v)| v.map(|v| v.to_os_string()))
             .or_else(|| std::env::var_os("PATH"))
             .unwrap_or_default();
-        let mut paths = vec![bin];
+        let mut paths = vec![bin.clone()];
         paths.extend(std::env::split_paths(&path));
         if let Ok(joined) = std::env::join_paths(paths) {
             command.env("PATH", joined);
         }
+        if zsh_startup(&zsh, &bin).is_ok() {
+            // The user's own ZDOTDIR, unless it is Whooper's already, as in an agent's program that
+            // runs whooper, whose WHOOPER_USER_ZDOTDIR then still names the user's.
+            let user = command
+                .get_envs()
+                .find(|(k, _)| *k == "ZDOTDIR")
+                .and_then(|(_, v)| v.map(|v| v.to_os_string()))
+                .or_else(|| std::env::var_os("ZDOTDIR"))
+                .filter(|z| Path::new(z) != zsh);
+            if let Some(user) = user {
+                command.env(USER_ZDOTDIR, user);
+            }
+            command.env("ZDOTDIR", &zsh);
+        }
     }
+}
+
+/// The variable that names the folder of the user's own zsh startup files while ZDOTDIR names
+/// Whooper's; unset, they are in HOME.
+const USER_ZDOTDIR: &str = "WHOOPER_USER_ZDOTDIR";
+
+/// zsh's startup files in folder, which ZDOTDIR names for agents' programs: each reads the user's file
+/// of the same name, then puts bin, Whooper's gh, first on PATH again, as the user's files may have
+/// put the real gh ahead of it. ZDOTDIR names folder again after each, so zsh reads the next one
+/// here, and stays so, so a zsh an agent's program starts does the same.
+fn zsh_startup(folder: &Path, bin: &Path) -> std::io::Result<()> {
+    let bin = bin.display().to_string().replace('\'', "'\\''");
+    for name in [".zshenv", ".zprofile", ".zshrc", ".zlogin"] {
+        // .zshenv, read first, finds the user's folder, which their .zshenv may move.
+        let (find, found) = if name == ".zshenv" {
+            (
+                format!("ZDOTDIR=${{{USER_ZDOTDIR}:-$HOME}}"),
+                format!("export {USER_ZDOTDIR}=$ZDOTDIR\n"),
+            )
+        } else {
+            (format!("ZDOTDIR=${USER_ZDOTDIR}"), String::new())
+        };
+        let text = format!(
+            "# Whooper writes this file: zsh's {name} for its agents' programs, which reads yours and keeps Whooper's gh first on PATH (src/agent/github.rs).\n\
+             _whooper_zdotdir=$ZDOTDIR\n\
+             {find}\n\
+             [[ -f $ZDOTDIR/{name} ]] && source $ZDOTDIR/{name}\n\
+             {found}\
+             ZDOTDIR=$_whooper_zdotdir\n\
+             unset _whooper_zdotdir\n\
+             [[ $PATH == '{bin}':* ]] || export PATH='{bin}':$PATH\n"
+        );
+        write_once(&folder.join(name), &text, 0o644)?;
+    }
+    Ok(())
 }
 
 /// gh's empty config folder, which gh can't write in, and Whooper's git config: the user's name and
