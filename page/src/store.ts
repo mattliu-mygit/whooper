@@ -251,6 +251,18 @@ export function labelKind(text: string): Finding["kind"] {
   return label === "issue" ? "caller_visible_bug" : label === "question" || label === "nit" ? label : "other";
 }
 
+/** whooper draft's arguments for change on run `id`. */
+function draftArgs(id: string, change: DraftChange): string[] {
+  const args = [id, change.op];
+  if ("finding" in change) args.push(change.finding);
+  if (change.op === "add") args.push(change.path, change.side, String(change.line));
+  if ("text" in change) args.push(change.text);
+  if (change.op === "add" && change.fromAsk !== undefined) args.push("--from-ask", String(change.fromAsk));
+  if (change.op === "add" && change.fromPlace !== undefined) args.push("--from-place", change.fromPlace);
+  if (change.op === "dismiss") args.push(change.place);
+  return args;
+}
+
 /** The draft comments beyond the review's findings that count as findings against approving once
  * included, each as a finding of the kind its text, as it would post, is labeled: the candidates the
  * review left out, a follow-up's replies in the user's threads, which post as an issue without a
@@ -984,6 +996,32 @@ export function createPageStore(link: HostLink) {
     };
   })();
 
+  // Each run's draft writes run one after another, each from the drafts the one before it printed.
+  // Two writes that overlap would each start from the drafts the page last read, so the second would
+  // drop what the first saved, and a reply that came back out of order would draw older drafts.
+  const draftWrites = new Map<string, Promise<Drafts | null>>();
+
+  /** Runs whooper draft on run `id` once the run's writes before it end, with the change `make` builds
+   * from the drafts the last of them printed, or from the drafts the page shows when none runs (null
+   * once another review is open); draws
+   * and resolves with the drafts it prints. A write that failed leaves the next to start from the
+   * drafts the page shows. */
+  function writeDraft(id: string, make: (drafts: Drafts | null) => DraftChange): Promise<Drafts> {
+    const before = draftWrites.get(id) ?? Promise.resolve(null);
+    const write = before.then(async (last) => {
+      const change = make(last ?? (state.review?.run_id === id ? snapshot(state.review.drafts) : null));
+      const drafts = (await call("draft", draftArgs(id, change))) as Drafts;
+      setDrafts(id, drafts);
+      return drafts;
+    });
+    const settled = write.catch(() => null);
+    draftWrites.set(id, settled);
+    void settled.then(() => {
+      if (draftWrites.get(id) === settled) draftWrites.delete(id);
+    });
+    return write;
+  }
+
   function setDrafts(id: string, drafts: Drafts) {
     setState((s) => {
       if (s.review?.run_id === id) s.review.drafts = drafts;
@@ -1320,19 +1358,17 @@ export function createPageStore(link: HostLink) {
     /** Lines start to end of path, a file the open review changes, at its head commit, for Show more lines. */
     fileLines: async (path: string, start: number, end: number) =>
       (await readCall("show-review", [runId(), "--file", path, "--side", "head", "--lines", `${start}-${end}`])) as FileLines,
-    changeDraft: async (change: DraftChange) => {
-      const id = runId();
-      const args = [id, change.op];
-      if ("finding" in change) args.push(change.finding);
-      if (change.op === "add") args.push(change.path, change.side, String(change.line));
-      if ("text" in change) args.push(change.text);
-      if (change.op === "add" && change.fromAsk !== undefined) args.push("--from-ask", String(change.fromAsk));
-      if (change.op === "add" && change.fromPlace !== undefined) args.push("--from-place", change.fromPlace);
-      if (change.op === "dismiss") args.push(change.place);
-      const drafts = (await call("draft", args)) as Drafts;
-      setDrafts(id, drafts);
-      return drafts;
-    },
+    /** Changes the open review's drafts with whooper draft, after the draft writes before it. */
+    changeDraft: (change: DraftChange) => writeDraft(runId(), () => change),
+    /** Sets the open review's message to what `build` makes of the message as the draft write before
+     * it saved it, or as the page last read it when no write runs. The decision's box and the Ask
+     * panel both write the message, so a note typed in the box and an answer added in the same click
+     * both stay. */
+    changeMessage: (build: (message: string) => string) =>
+      writeDraft(runId(), (drafts) => {
+        if (!drafts) throw new Error("Another review opened before the message saved.");
+        return { op: "message", text: build(drafts.message) };
+      }),
     /** Reads the open review's posted message from GitHub now, with whooper review-message show,
      * before the user edits it, so an edit starts from GitHub's copy. */
     readPostedMessage: async () => (await readCall("review-message", [runId()])) as PostedMessage,
@@ -1678,7 +1714,7 @@ export function createPageStore(link: HostLink) {
       const comment = state.review ? addedComment(state.review, finding) : undefined;
       const dropped = state.review ? droppedComment(state.review, finding) : undefined;
       const reply = state.review ? threadReplies(state.review).find((r) => r.id === finding) : undefined;
-      const drafts = (await call("draft", [id, "remove", finding])) as Drafts;
+      const drafts = await writeDraft(id, () => ({ op: "remove", finding }));
       if (reply) {
         const said = `Discarded. The reply to ${itemName(reply.comment)} won't post.`;
         setState((s) => {
