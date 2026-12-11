@@ -1,13 +1,9 @@
 import { createEffect, createUniqueId, onSettled, Show, untrack } from "solid-js";
 import { Button, Textarea } from "solid-ditto";
 import { createDecision, SubmitRefusal } from "../decision";
+import { overlayOpen, typing } from "../keys";
 import { draftFindings, threadReplies, type PageStore } from "../store";
 import { plural } from "../text";
-
-/** Whether a key goes into text the user types, where d is a letter rather than the shortcut; the
- * choice's radio buttons take no letters. */
-const typing = (event: KeyboardEvent) =>
-  event.target instanceof HTMLElement && (event.target.isContentEditable || event.target.matches("textarea, select, input:not([type=radio])"));
 
 /**
  * The review's decision in the walkthrough: Comment or Approve, which whooper-draft saves at once, the
@@ -46,8 +42,8 @@ export function DecideBar(props: { store: PageStore; active: boolean; open: bool
   onSettled(() => {
     // d moves the focus only when it was in what d folds away, so the reading spot keeps it otherwise.
     const keys = (event: KeyboardEvent) => {
-      if (event.key !== "d" || !untrack(() => props.active) || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || typing(event)) return;
-      if (document.querySelector('[role="dialog"], [role="menu"]:not([hidden])')?.checkVisibility?.()) return;
+      if (event.key !== "d" || !untrack(() => props.active) || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || typing(event, { radio: true })) return;
+      if (overlayOpen()) return;
       event.preventDefault();
       const open = !untrack(() => props.open);
       show(open, Boolean((open ? corner : bar)?.contains(document.activeElement)));

@@ -10,6 +10,7 @@ import { ExplainRow } from "./CodeExplain";
 import { createMoreLines, MoreLinesBar } from "../MoreLines";
 import { excerptWindows } from "../lineWindows";
 import { createFeedback, FeedbackLine } from "../feedback";
+import { overlayOpen, typing } from "../keys";
 import { GlossaryProvider, Inline, plural, TITLE } from "../text";
 import { PostedMessage, postedReview } from "../PostedMessage";
 import { createNarrowFold } from "../narrowFold";
@@ -591,7 +592,6 @@ function WalkthroughView(props: Props) {
   });
 
   onSettled(() => {
-    const typing = (event: KeyboardEvent) => event.target instanceof HTMLElement && (event.target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(event.target.tagName));
     const keys = (event: KeyboardEvent) => {
       if (!untrack(() => props.active) || event.defaultPrevented) return;
       if (event.key === "Escape" && untrack(openPlace)) {
@@ -599,7 +599,7 @@ function WalkthroughView(props: Props) {
         return;
       }
       if (typing(event) || event.metaKey || event.ctrlKey || event.altKey || (event.key !== "j" && event.key !== "k")) return;
-      if (document.querySelector('[role="dialog"], [role="menu"]:not([hidden])')?.checkVisibility?.()) return;
+      if (overlayOpen()) return;
       event.preventDefault();
       step(event.key === "j" ? 1 : -1);
     };

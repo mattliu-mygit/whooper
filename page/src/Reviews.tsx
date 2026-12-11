@@ -15,6 +15,7 @@ import manifest from "../../prompting-time-plugin.json";
 import type { Dot, ListedReview, ListStack, Progress, QueuedRequest, QueuedReview, StatusItem, StatusReview } from "./protocol";
 import type { Outcome, PageStore, QueueTo, Span } from "./store";
 import { createFeedback, FeedbackLine, LineView, message, type Line } from "./feedback";
+import { overlayOpen, typing } from "./keys";
 import { RequestReview } from "./RequestReview";
 import { findKey } from "./review/find";
 import type { StackPanelState } from "./StackPanel";
@@ -833,17 +834,6 @@ function SpanMenu(props: { store: PageStore; filters: ListFilters }) {
   );
 }
 
-/** Whether the key goes to text the user types in; a checkbox takes no text, so the list's keys work there. */
-const typing = (event: KeyboardEvent) =>
-  event.target instanceof HTMLElement &&
-  (event.target.isContentEditable ||
-    ["TEXTAREA", "SELECT"].includes(event.target.tagName) ||
-    (event.target instanceof HTMLInputElement && event.target.type !== "checkbox"));
-
-/** Whether a menu or dialog is open, which takes the keys, Escape among them, for itself. */
-const covered = () =>
-  [...document.querySelectorAll('[role="dialog"], [role="alertdialog"], [role="menu"]:not([hidden])')].some((element) => element.checkVisibility?.() ?? true);
-
 /** Why each of an action's calls on rows that failed failed, by outcomes in the same order: one
  * review's failure in the command's own words, several's a line each, "“Title”: why"; undefined when
  * none failed. */
@@ -1072,11 +1062,11 @@ function RowList(props: {
   });
   onSettled(() => {
     const keys = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || typing(event) || event.altKey) return;
+      if (event.defaultPrevented || typing(event, { checkbox: true }) || event.altKey) return;
       const all = (event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === "a";
       if (!all && (event.metaKey || event.ctrlKey)) return;
       if (!all && !["j", "k", "Enter", "x", "Escape"].includes(event.key)) return;
-      if (covered()) return;
+      if (overlayOpen()) return;
       const rows = untrack(stops);
       const now = rows.findIndex((stop) => stop.id === untrack(view.selected));
       const at = rows[now];
