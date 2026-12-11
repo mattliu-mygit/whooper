@@ -3003,6 +3003,9 @@ pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
         "test_gaps": after("test_gaps.json"),
         "examples": after("examples.json"),
         "places_patch": if ended { text("places.patch") } else { None },
+        // A review with several sessions: which found each comment, the disputes and their checks, and
+        // each other session's overview, examples, and places for the page's switch (src/sessions.rs).
+        "sessions": if ended { crate::sessions::read(&run) } else { Value::Null },
         // The rewrite of the places in plain words (whooper rewrite-places), while it runs and after.
         "places_rewrite": crate::rewrite::read_record(crate::rewrite::Job::Places, &run),
         // The writing of About this PR (whooper explain), while it runs and after.

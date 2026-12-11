@@ -62,7 +62,7 @@ const COMMAND_CHARS: usize = 80;
 
 /// The words the page and the status show for each step of a review, by its name in the progress
 /// file. An ask has only `agent`.
-const LABELS: [(&str, &str); 10] = [
+const LABELS: [(&str, &str); 11] = [
     ("fetch", "Fetching"),
     ("prepare", "Preparing"),
     ("setup", "Setup"),
@@ -73,6 +73,7 @@ const LABELS: [(&str, &str); 10] = [
     ("teardown", "Teardown"),
     ("cleanup", "Cleaning up"),
     ("connections", "Connections"),
+    ("check", "Checking a disputed finding"),
 ];
 
 /// The time a watchdog's stall time sets everything else by.

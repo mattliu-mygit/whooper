@@ -38,6 +38,11 @@ pub const ASK_STALL_MINUTES: f64 = 5.0;
 /// its steps start language servers and test runs.
 pub const REVIEW_PARALLEL: i64 = 3;
 pub const MAX_REVIEW_PARALLEL: i64 = 8;
+/// How many sessions of the review agent each review runs at once, when the config's [review] leaves
+/// out sessions, and the most it may set (src/sessions.rs). Two sessions of one model catch findings a
+/// single bad session leaks; each extra session holds its own two worktrees and setup script's services.
+pub const REVIEW_SESSIONS: i64 = 2;
+pub const MAX_REVIEW_SESSIONS: i64 = 4;
 /// The 1-minute load average per CPU core above which a round starts at most LIGHT_PARALLEL reviews at
 /// once, when the config's [review] leaves out busy_load_per_cpu.
 pub const BUSY_LOAD_PER_CPU: f64 = 1.5;
@@ -233,6 +238,8 @@ pub struct Limits {
     pub review_stall: f64,
     pub ask_stall: f64,
     pub parallel: usize,
+    /// [review] sessions: the review agent's sessions per review, merged by code (src/sessions.rs).
+    pub sessions: usize,
     pub busy_load_per_cpu: f64,
     pub go_cache_gb: f64,
     pub history_days: i64,
@@ -335,6 +342,16 @@ pub fn check(values: &Object) -> Result<Limits> {
             config_path().display()
         )
     };
+    let sessions = match table(values, "review").get("sessions") {
+        None => Some(REVIEW_SESSIONS),
+        given => whole(given),
+    };
+    let Some(sessions) = sessions.filter(|n| (1..=MAX_REVIEW_SESSIONS).contains(n)) else {
+        fail!(
+            "whooper: [review] sessions takes a whole number of sessions from 1 to {MAX_REVIEW_SESSIONS}; see {}",
+            config_path().display()
+        )
+    };
     let busy = match table(values, "review").get("busy_load_per_cpu") {
         None => Some(BUSY_LOAD_PER_CPU),
         Some(v) if v.is_number() => v.as_f64(),
@@ -413,6 +430,7 @@ pub fn check(values: &Object) -> Result<Limits> {
         review_stall,
         ask_stall,
         parallel: parallel as usize,
+        sessions: sessions as usize,
         busy_load_per_cpu,
         go_cache_gb,
         history_days,
@@ -748,7 +766,7 @@ pub fn read_settings(values: &Object) -> Result<Value> {
     );
     with(
         "review",
-        json!({"parallel": REVIEW_PARALLEL, "stall_minutes": REVIEW_STALL_MINUTES})
+        json!({"parallel": REVIEW_PARALLEL, "sessions": REVIEW_SESSIONS, "stall_minutes": REVIEW_STALL_MINUTES})
             .as_object()
             .cloned()
             .unwrap(),
@@ -1375,6 +1393,47 @@ mod tests {
     }
 
     #[test]
+    fn a_review_runs_2_sessions_unless_review_sessions_says_1_to_4() {
+        let with = |sessions: Option<Value>| {
+            let mut review = json!({"timeout_minutes": 45});
+            if let Some(n) = sessions {
+                review["sessions"] = n;
+            }
+            check(&values(
+                json!({"jobs": {"review": "claude", "poll": "claude"}, "review": review}),
+            ))
+        };
+        assert_eq!(with(None).unwrap().sessions, 2);
+        for good in [1, 3, 4] {
+            assert_eq!(with(Some(json!(good))).unwrap().sessions, good as usize);
+        }
+        for bad in [json!(0), json!(5), json!(2.0), json!("2")] {
+            let e = with(Some(bad.clone())).err().expect("refused");
+            assert!(
+                e.message
+                    .contains("[review] sessions takes a whole number of sessions from 1 to 4"),
+                "{bad}: {}",
+                e.message
+            );
+        }
+        // The settings form's schema gives the same bounds and the same default.
+        let sessions =
+            &settings_schema().unwrap()["properties"]["review"]["properties"]["sessions"];
+        assert_eq!(
+            (
+                &sessions["minimum"],
+                &sessions["maximum"],
+                &sessions["type"]
+            ),
+            (&json!(1), &json!(MAX_REVIEW_SESSIONS), &json!("integer"))
+        );
+        assert_eq!(
+            read_settings(&values(json!({"review": {"timeout_minutes": 45}}))).unwrap()["review"]["sessions"],
+            json!(REVIEW_SESSIONS)
+        );
+    }
+
+    #[test]
     fn the_reviews_go_cache_is_capped_at_20_gb_unless_review_go_cache_gb_says_more_than_0() {
         let with = |review: Value| {
             let mut all = json!({"timeout_minutes": 45});
@@ -1448,6 +1507,7 @@ mod tests {
                 review_stall: REVIEW_STALL_MINUTES,
                 ask_stall: ASK_STALL_MINUTES,
                 parallel: 3,
+                sessions: 1,
                 busy_load_per_cpu: 1.5,
                 go_cache_gb: 20.0,
                 history_days: HISTORY_DAYS,

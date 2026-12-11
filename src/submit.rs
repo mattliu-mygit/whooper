@@ -517,7 +517,7 @@ fn kind_label(kind: &Value) -> &'static str {
 }
 
 /// text, trimmed, opened with kind_label's label when it opens with none.
-fn labeled(text: &str, kind: &Value) -> String {
+pub fn labeled(text: &str, kind: &Value) -> String {
     let text = text.trim();
     match label_of(text) {
         Some(_) => text.to_string(),

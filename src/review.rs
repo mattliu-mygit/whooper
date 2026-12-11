@@ -48,6 +48,11 @@
 //! online, at most twice, within the review's time limit. whooper stop stops a review, which then
 //! fails as stopped by the user and is not retried on its own.
 //!
+//! With [review] sessions above 1, the agent runs that many sessions at once, each in its own folder of
+//! the run directory and its own checkout folder, with the setup script run for each, and their findings
+//! merge in code, a check session settling each disputed one (src/sessions.rs); the review is still one
+//! of the reviews a round runs at once.
+//!
 //! Reviews of different PRs run side by side, as whooper round runs up to [review] parallel at once:
 //! each has its own run directory, checkout folder, lock, and environment for its setup script. They
 //! take turns at the repo's clone for the fetch and checkouts and for cleaning them, and at most
@@ -78,6 +83,11 @@ const TAIL_LINES: usize = 20;
 /// How long a review that is done waits for the clone's lock to clean its worktrees before it cleans
 /// them without it. A review's fetch and checkouts hold the lock for seconds to a minute or two.
 const CLEANUP_LOCK_WAIT: Duration = Duration::from_secs(5 * 60);
+
+/// How long a check of a disputed finding runs at most (check_dispute). The checks run one after
+/// another in the first session's worktrees; when reviews often have several disputes, give each check
+/// worktrees of its own and run them at once.
+const CHECK_LIMIT: Duration = Duration::from_secs(10 * 60);
 
 /// The last n lines of text, without the blank lines it ends with.
 fn tail(text: &str, n: usize) -> String {
@@ -539,6 +549,111 @@ struct Review {
     /// What the review's own look at GitHub after a failed fetch found of the PR's state: merged or
     /// closed, or None while open or when the look failed; unset until it looks (look_again).
     looked: Option<Option<String>>,
+    /// The checkout folders of the review's sessions beyond the first (src/sessions.rs).
+    extras: Vec<Extra>,
+}
+
+/// A session of the review agent beyond the first: its number, its checkout folder, the environment
+/// its setup script got, which its teardown script gets too, and its own work folder.
+struct Extra {
+    n: usize,
+    slot: checkouts::Slot,
+    env: Vec<(String, String)>,
+    work: PathBuf,
+}
+
+/// Where one session of the review agent runs: its number, its folder (the run directory for a review
+/// with one session), its worktrees, its work folder, its environment, and what its setup script
+/// printed for the prompt.
+struct Seat {
+    n: usize,
+    folder: PathBuf,
+    head: PathBuf,
+    base: PathBuf,
+    work: PathBuf,
+    env: Vec<(String, String)>,
+    setup: String,
+}
+
+/// The environment of a session's setup and teardown scripts, steps, and agent: its run ID, folder,
+/// and worktrees, the file listing the PR's changed files, the file in work the setup script adds
+/// variables to, and the reviews' own Go build cache, which rounds trim (src/clean.rs).
+fn script_env(
+    run_id: &str,
+    folder: &Path,
+    head: &Path,
+    base: &Path,
+    work: &Path,
+    changed: &Path,
+    go_cache: &Path,
+) -> Result<Vec<(String, String)>> {
+    fs::write(work.join("setup.env"), "")?;
+    let shown = |p: &Path| p.display().to_string();
+    Ok(vec![
+        ("WHOOPER_RUN_ID".into(), run_id.into()),
+        ("WHOOPER_RUN".into(), shown(folder)),
+        ("WHOOPER_HEAD".into(), shown(head)),
+        ("WHOOPER_BASE".into(), shown(base)),
+        ("WHOOPER_CHANGED".into(), shown(changed)),
+        ("WHOOPER_SETUP_ENV".into(), shown(&work.join("setup.env"))),
+        ("GOCACHE".into(), shown(go_cache)),
+    ])
+}
+
+/// Runs the review agent of seat until it ends or deadline passes. The time limit holds for the
+/// agent's runs together: one watch stopped as stalled, or whose CLI gave up reaching the model,
+/// starts again from its prompt with the time left once the Mac is online (src/watch.rs). A review's
+/// agent writes findings.json and overview.json only at its end, so the files a cut run left go first.
+fn run_agent(
+    whooper: &Whooper,
+    agent_name: &str,
+    seat: &Seat,
+    watch: Option<&crate::watch::Watch>,
+    deadline: std::time::Instant,
+) -> Result<Ended> {
+    let folder = &seat.folder;
+    let env: Vec<(String, String)> = std::iter::once(scratch(folder))
+        .chain(seat.env.clone())
+        .collect();
+    loop {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return Ok(Ended::TimedOut);
+        }
+        let ended = agent::run_watched(
+            whooper,
+            agent_name,
+            &agent::Job::Review {
+                prompt: &folder.join("prompt.md"),
+                run: folder,
+                base: &seat.base,
+                work: &seat.work,
+            },
+            left,
+            Some(&seat.head),
+            &env,
+            watch,
+        )?;
+        let restart = watch.and_then(|w| {
+            w.take_restart().or_else(|| {
+                (ended == Ended::Exited(agent::DROPPED))
+                    .then(|| w.wait_online(deadline))
+                    .flatten()
+            })
+        });
+        match restart {
+            Some(why) if ended != Ended::Stopped => {
+                eprintln!(
+                    "whooper-review: started the review agent again: {}",
+                    why.to_lowercase()
+                );
+                for cut in ["findings.json", "overview.json"] {
+                    let _ = fs::remove_file(folder.join(cut));
+                }
+            }
+            _ => return Ok(ended),
+        }
+    }
 }
 
 /// A step that runs beside the review in a thread of its own: the thread, and the flag that stops the
@@ -556,6 +671,14 @@ impl Beside {
         }
         let _ = self.thread.join();
     }
+}
+
+/// What a check session's prompt says of the run: the PR and the commits.
+struct CheckFacts {
+    repo: String,
+    pr: Value,
+    head_sha: String,
+    merge_base: String,
 }
 
 /// A die: the reason the review stopped, which failure.txt keeps once the run directory exists.
@@ -647,6 +770,7 @@ pub fn review(item_path: &Path, as_of: Option<&str>) -> Result<()> {
         carry: None,
         watch: None,
         looked: None,
+        extras: vec![],
     };
     let result = review.go(as_of);
     review.cleanup(result)
@@ -675,18 +799,92 @@ impl Review {
         let _ = fsx::write_file(&self.run.join("failure.json"), &cause.to_string(), false);
     }
 
-    /// Runs the repo's setup or teardown script, named name, as run_script does, with its stdout in
-    /// work/<name>.out and its stderr in the run directory's <name>.log, which once the script ends
-    /// starts with the stdout too, so the run directory keeps everything the script printed. Returns its
-    /// exit code, stdout, and stderr; a stop still leaves the log.
-    fn run_repo_script(&self, script: &Path, name: &str) -> Result<(i32, String, String)> {
-        let out_file = self.work.join(format!("{name}.out"));
-        let log = self.run.join(format!("{name}.log"));
+    /// What a watchdog of the review is set up with: its progress file, and whether it notifies of a
+    /// stall, as the review's own does and a session's does not.
+    fn watch_setup(&self, file: PathBuf, notify: bool) -> crate::watch::Setup {
+        crate::watch::Setup {
+            file,
+            settings: crate::watch::Settings {
+                stall: Duration::from_secs_f64(self.whooper.limits.review_stall * 60.0),
+            },
+            notice: crate::watch::Notice {
+                title: "Whooper: review stalled".into(),
+                name: format!(
+                    "{}#{}",
+                    str_of(&self.item, "repo")
+                        .unwrap_or_default()
+                        .rsplit('/')
+                        .next()
+                        .unwrap_or_default(),
+                    self.item["pr"]
+                ),
+            },
+            notify: if notify { self.whooper.notify() } else { None },
+            hosts: vec![
+                "api.github.com".into(),
+                agent::host(&self.whooper.agent("review")).into(),
+            ],
+            resume: None,
+        }
+    }
+
+    /// Runs the repo's setup script for a session whose folder is folder, with env: what the script
+    /// leaves running, such as a database the run uses, stays until the teardown script removes it.
+    /// folder keeps what it printed as setup.log. When it fails, its last line on stderr ends the
+    /// reason, and failure.txt and failure.json keep its last lines. Returns what it printed on stdout,
+    /// for the prompt, and the variables it added for the run.
+    fn setup(
+        &mut self,
+        script: &Path,
+        folder: &Path,
+        work: &Path,
+        env: &[(String, String)],
+    ) -> Result<(String, Vec<(String, String)>)> {
+        self.step = "setup".into();
+        self.phase("setup");
+        self.step_log = Some(folder.join("setup.log"));
+        let (code, out, text) = self.run_repo_script(script, "setup", folder, work, env)?;
+        eprint!("{text}");
+        if code != 0 {
+            let last = text.lines().rev().find(|l| !l.trim().is_empty());
+            let lines = tail(
+                if text.trim().is_empty() { &out } else { &text },
+                TAIL_LINES,
+            );
+            if !lines.is_empty() {
+                let log = folder.join("setup.log");
+                let shown = log.strip_prefix(&self.run).unwrap_or(&log);
+                self.failure_detail = Some((shown.display().to_string(), lines));
+            }
+            return Err(die(format!(
+                "{} failed{}",
+                script.display(),
+                last.map(|l| format!(": {l}")).unwrap_or_default()
+            )));
+        }
+        let extra = setup_env(&fsx::read_text(&work.join("setup.env")).unwrap_or_default());
+        Ok((out.trim_end_matches('\n').to_string(), extra))
+    }
+
+    /// Runs the repo's setup or teardown script, named name, as run_script does with env, with its
+    /// stdout in work/<name>.out and its stderr in folder's <name>.log, which once the script ends
+    /// starts with the stdout too, so the session's folder keeps everything the script printed. Returns
+    /// its exit code, stdout, and stderr; a stop still leaves the log.
+    fn run_repo_script(
+        &self,
+        script: &Path,
+        name: &str,
+        folder: &Path,
+        work: &Path,
+        env: &[(String, String)],
+    ) -> Result<(i32, String, String)> {
+        let out_file = work.join(format!("{name}.out"));
+        let log = folder.join(format!("{name}.log"));
         let mut command = Command::new(script);
         command
             .stdout(fs::File::create(&out_file)?)
             .stderr(fs::File::create(&log)?);
-        let ended = self.run_script(command);
+        let ended = self.run_script(command, env);
         let out = fsx::read_text(&out_file).unwrap_or_default();
         let err = fsx::read_text(&log).unwrap_or_default();
         if !out.is_empty() {
@@ -708,11 +906,11 @@ impl Review {
         }
     }
 
-    /// Runs a program in a session of its own with the review's environment and only the agents'
+    /// Runs a program in a session of its own with env, a session's environment, and only the agents'
     /// GitHub access, since the setup script and the steps run the PR's code (agent::github::seal), and
     /// waits for it; a stop stops it and the review.
-    fn run_script(&self, mut command: Command) -> Result<i32> {
-        command.envs(self.env.iter().map(|(k, v)| (k, v)));
+    fn run_script(&self, mut command: Command, env: &[(String, String)]) -> Result<i32> {
+        command.envs(env.iter().map(|(k, v)| (k, v)));
         agent::github::seal(&mut command, &self.whooper, None);
         command.stdin(Stdio::null());
         let mut child = proc::spawn(&mut command)?;
@@ -725,23 +923,29 @@ impl Review {
         }
     }
 
-    /// whooper step <name> on the run, which saves one file for the review screen and stops at a time
-    /// limit of its own, with the run's environment, since a step may run the PR's tests.
-    fn step_command(&self, name: &str) -> Result<Command> {
+    /// whooper step <name> on folder, the run directory or a session's folder, which saves one file
+    /// for the review screen and stops at a time limit of its own, with the run's environment, since a
+    /// step may run the PR's tests.
+    fn step_command(&self, name: &str, folder: &Path) -> Result<Command> {
         let mut command = Command::new(crate::fsx::me()?);
         command
             .args(["step", name])
-            .arg(&self.run)
-            .envs([scratch(&self.run)])
+            .arg(folder)
+            .envs([scratch(folder)])
             .stdout(to_stderr());
         Ok(command)
     }
 
-    /// Runs a step (step_command) in a session of its own and waits for it. Whatever it finds, and even
-    /// if it fails, the review goes on.
+    /// Runs a step on the run directory (run_step_in).
     fn run_step(&self, name: &str, what: &str) -> Result<()> {
+        self.run_step_in(name, &self.run, what)
+    }
+
+    /// Runs a step (step_command) on folder in a session of its own and waits for it. Whatever it
+    /// finds, and even if it fails, the review goes on.
+    fn run_step_in(&self, name: &str, folder: &Path, what: &str) -> Result<()> {
         self.phase(name);
-        if self.run_script(self.step_command(name)?)? != 0 {
+        if self.run_script(self.step_command(name, folder)?, &self.env)? != 0 {
             eprintln!("whooper-review: the {name} step failed, so the review has no {what}");
         }
         Ok(())
@@ -755,7 +959,7 @@ impl Review {
     /// large one, so of the reviews a round runs at once at most LANGUAGE_SERVERS run it at a time, the
     /// rest waiting before the step's time limit starts.
     fn start_connections(&mut self) -> Result<()> {
-        let mut command = self.step_command("connections")?;
+        let mut command = self.step_command("connections", &self.run)?;
         command
             .envs(self.env.iter().map(|(k, v)| (k, v)))
             .stdin(Stdio::null());
@@ -818,30 +1022,7 @@ impl Review {
         self.has_run = true;
         // whooper round reads why a review that fails stopped from its run directory.
         println!("{}", run.display());
-        let watch = crate::watch::Watch::start(crate::watch::Setup {
-            file: run.join(PROGRESS),
-            settings: crate::watch::Settings {
-                stall: Duration::from_secs_f64(self.whooper.limits.review_stall * 60.0),
-            },
-            notice: crate::watch::Notice {
-                title: "Whooper: review stalled".into(),
-                name: format!(
-                    "{}#{}",
-                    str_of(&self.item, "repo")
-                        .unwrap_or_default()
-                        .rsplit('/')
-                        .next()
-                        .unwrap_or_default(),
-                    self.item["pr"]
-                ),
-            },
-            notify: self.whooper.notify(),
-            hosts: vec![
-                "api.github.com".into(),
-                agent::host(&self.whooper.agent("review")).into(),
-            ],
-            resume: None,
-        });
+        let watch = crate::watch::Watch::start(self.watch_setup(run.join(PROGRESS), true));
         // What the review and its agent write in the run directory, such as setup.log and log.md.
         watch.watch_files(vec![run.clone(), run.join("tmp")]);
         self.watch = Some(watch);
@@ -930,6 +1111,21 @@ impl Review {
         let worktrees = slot.record();
         checkouts::put(&core, &head, &head_sha)?;
         checkouts::put(&core, &base, &merge_base)?;
+        // Each further session of the agent reviews in a checkout folder of its own, so no session reads
+        // another's probe edits (src/sessions.rs).
+        for n in 2..=self.whooper.limits.sessions {
+            let slot = checkouts::take(&repo)?;
+            checkouts::put(&core, &slot.head(), &head_sha)?;
+            checkouts::put(&core, &slot.base(), &merge_base)?;
+            let work = work.join(format!("session-{n}"));
+            fs::create_dir_all(&work)?;
+            self.extras.push(Extra {
+                n,
+                slot,
+                env: vec![],
+                work,
+            });
+        }
         // A follow-up's change since the PR's newest review, while the clone is this review's.
         let follow_up = self
             .item
@@ -987,7 +1183,7 @@ impl Review {
         ran.insert("merge_base".into(), json!(merge_base));
         ran.insert("as_of".into(), json!(as_of));
         ran.insert("agent".into(), json!(agent_name));
-        ran.insert("worktrees".into(), worktrees);
+        ran.insert("worktrees".into(), worktrees.clone());
         // Every skill the review can load, linked into the run, with a content hash and the source
         // (local or the repository's commit) of each, so a finding traces to the skill text behind it.
         let sources = crate::skill_source::prepare(&self.whooper.values, &run, &skills.all())?;
@@ -1040,20 +1236,14 @@ impl Review {
                     }
                 }
             });
-        let github = match github {
+        let github_saved = match github {
             Some(conversation) => {
                 fsx::write_file(&run.join("github.json"), &fsx::pretty(&conversation), false)?;
-                match as_of {
-                    Some(t) => format!(
-                        "{}, which holds only what existed before {t}",
-                        run.join("github.json").display()
-                    ),
-                    None => run.join("github.json").display().to_string(),
-                }
+                true
             }
             None => {
                 eprintln!("whooper-review: the GitHub fetch failed, so the run has no github.json");
-                "missing, because the GitHub fetch failed".into()
+                false
             }
         };
         // The page's PR tab: the PR's labels, branches, reviewers, and CI checks as they are now.
@@ -1083,21 +1273,21 @@ impl Review {
         // replies from github.json, and which an earlier follow-up settled.
         let bots = crate::config::review_bots(&self.whooper.values);
         let login = self.whooper.login.as_str();
-        let follow_up = match follow_up {
+        let follow_up_saved = match follow_up {
             Some((since, changed))
                 if crate::follow_up::save(
                     &state, &run, &self.item, &since, &changed, login, &bots,
                 )? =>
             {
-                prompt::review_follow_up(&self.whooper, &run)?
+                true
             }
             Some(_) => {
                 eprintln!(
                     "whooper-review: couldn't read the submit.json of the review this follows up on, so the prompt shows no posted comments"
                 );
-                String::new()
+                false
             }
-            None => String::new(),
+            None => false,
         };
         let carried = match &self.carry {
             Some(carry) => prompt::review_carried(&self.whooper, carry, &merge_base)?,
@@ -1107,47 +1297,18 @@ impl Review {
         // The setup script gets the run's paths and changed files, may append KEY=value lines for the
         // run's environment to WHOOPER_SETUP_ENV, and prints what the run can use for the prompt.
         fs::write(work.join("changed.txt"), changed)?;
-        fs::write(work.join("setup.env"), "")?;
-        let shown = |p: PathBuf| p.display().to_string();
         let go_cache = self.whooper.go_cache();
         fs::create_dir_all(&go_cache)?;
-        self.env = vec![
-            ("WHOOPER_RUN_ID".into(), self.run_id.clone()),
-            ("WHOOPER_RUN".into(), shown(run.clone())),
-            ("WHOOPER_HEAD".into(), shown(head.clone())),
-            ("WHOOPER_BASE".into(), shown(base.clone())),
-            ("WHOOPER_CHANGED".into(), shown(work.join("changed.txt"))),
-            ("WHOOPER_SETUP_ENV".into(), shown(work.join("setup.env"))),
-            // The reviews' own Go build cache, which rounds trim (src/clean.rs).
-            ("GOCACHE".into(), shown(go_cache)),
-        ];
+        let changed = work.join("changed.txt");
+        self.env = script_env(&self.run_id, &run, &head, &base, &work, &changed, &go_cache)?;
         let mut setup = "none".to_string();
         if let Some(script) = self.repo.setup.clone() {
             // What the script leaves running, such as a database the run uses, stays until the teardown
             // script removes it. The run directory keeps what it printed as setup.log. When it fails, its
             // last line on stderr ends the reason, and failure.txt and failure.json keep its last lines.
-            self.step = "setup".into();
-            self.phase("setup");
-            self.step_log = Some(run.join("setup.log"));
-            let (code, out, text) = self.run_repo_script(&script, "setup")?;
-            setup = out.trim_end_matches('\n').to_string();
-            eprint!("{text}");
-            if code != 0 {
-                let last = text.lines().rev().find(|l| !l.trim().is_empty());
-                let lines = tail(
-                    if text.trim().is_empty() { &out } else { &text },
-                    TAIL_LINES,
-                );
-                if !lines.is_empty() {
-                    self.failure_detail = Some(("setup.log".into(), lines));
-                }
-                return Err(die(format!(
-                    "{} failed{}",
-                    script.display(),
-                    last.map(|l| format!(": {l}")).unwrap_or_default()
-                )));
-            }
-            let extra = setup_env(&fsx::read_text(&work.join("setup.env")).unwrap_or_default());
+            let env = self.env.clone();
+            let (out, extra) = self.setup(&script, &run, &work, &env)?;
+            setup = out;
             self.env.extend(extra);
         }
         self.step = "review".into();
@@ -1157,110 +1318,202 @@ impl Review {
         // Before the run starts, while the head's worktree holds the head as committed. The run may change
         // test_gaps.json, so a copy outside the run directory replaces it once the run ends.
         self.run_step("test-gaps", "test_gaps.json")?;
-        let mut gaps = String::new();
-        if run.join("test_gaps.json").is_file()
-            && fs::copy(run.join("test_gaps.json"), work.join("test_gaps.json")).is_ok()
-        {
-            gaps = format!(
-                "\n- test_gaps.json: {}, the changed Go, JavaScript, and TypeScript lines no test ran, which Whooper measured before this run started",
-                run.join("test_gaps.json").display()
-            );
+        let gaps_saved = run.join("test_gaps.json").is_file()
+            && fs::copy(run.join("test_gaps.json"), work.join("test_gaps.json")).is_ok();
+
+        // The sessions of the agent: one in the run directory, or with several, each in its own folder
+        // of it with the review's inputs copied in, its own worktrees, and its own setup script run
+        // (src/sessions.rs).
+        let mut seats = vec![Seat {
+            n: 1,
+            folder: run.clone(),
+            head: head.clone(),
+            base: base.clone(),
+            work: work.clone(),
+            env: self.env.clone(),
+            setup: setup.clone(),
+        }];
+        if !self.extras.is_empty() {
+            seats[0].folder = crate::sessions::dir(&run, 1);
+            seats[0].work = work.join("session-1");
+            fs::create_dir_all(&seats[0].work)?;
+            crate::sessions::prepare(&run, &seats[0].folder, &worktrees)?;
+            for i in 0..self.extras.len() {
+                let (n, slot_head, slot_base, extra_work) = {
+                    let e = &self.extras[i];
+                    (e.n, e.slot.head(), e.slot.base(), e.work.clone())
+                };
+                let folder = crate::sessions::dir(&run, n);
+                crate::sessions::prepare(&run, &folder, &self.extras[i].slot.record())?;
+                let mut env = script_env(
+                    &format!("{}-s{n}", self.run_id),
+                    &folder,
+                    &slot_head,
+                    &slot_base,
+                    &extra_work,
+                    &changed,
+                    &go_cache,
+                )?;
+                // The teardown script gets the environment even when the setup script fails.
+                self.extras[i].env = env.clone();
+                let mut setup = "none".to_string();
+                if let Some(script) = self.repo.setup.clone() {
+                    let (out, extra) = self.setup(&script, &folder, &extra_work, &env)?;
+                    setup = out;
+                    env.extend(extra);
+                    self.extras[i].env = env.clone();
+                }
+                seats.push(Seat {
+                    n,
+                    folder,
+                    head: slot_head,
+                    base: slot_base,
+                    work: extra_work,
+                    env,
+                    setup,
+                });
+            }
+            self.step = "review".into();
+            self.step_log = None;
+            for seat in &mut seats {
+                // The agent of each session writes in its own folder.
+                seat.env
+                    .push(("WHOOPER_RUN".into(), seat.folder.display().to_string()));
+            }
         }
+
         // Review anyway: the user read why an earlier run skipped the PR and asked for the review.
         let forced = if self.item.get("force_full") == Some(&json!(true)) {
             "\n- The user asked for a full review of this PR at this head: review it fully whatever its size or where the work came from, and do not return status `skipped`."
         } else {
             ""
         };
-        // The stack Whooper saved above, when the PR is in one, for the overview's stack_labels.
-        let stack_map = match crate::stack::size(&run) {
-            n if n > 1 => format!(
-                "\n- {}: {}, the {n} pull requests of this PR's stack, bottom first, as the walkthrough's stack map shows them",
-                crate::stack::FILE,
-                run.join(crate::stack::FILE).display()
-            ),
-            _ => String::new(),
-        };
-        let text = format!(
-            "{}\n## This run\n\n- Pull request: https://github.com/{repo}/pull/{pr}, base {base_ref}. Why it is {}'s work: {}{forced}\n- Head: {head_sha}, checked out in {}, the working directory.\n- Merge base: {merge_base}, checked out in {}.\n- Run directory: {}. Write log.md and overview.json there.\n- github.json: {github}\n- Repository setup: {setup}{gaps}{stack}{stack_map}\n{}{follow_up}{carried}",
-            prompt::review(
-                &self.whooper,
-                &repo,
-                &agent_name,
-                &skills,
-                &run.join(crate::skill_source::FOLDER)
-            )?,
-            self.whooper.login,
-            str_of(&self.item, "reason").unwrap_or(""),
-            head.display(),
-            base.display(),
-            run.display(),
-            prompt::review_stack(
-                &self.whooper,
-                &agent_name,
-                &run,
-                &repo,
-                pr.as_i64().unwrap_or_default(),
-                &head_sha,
-                stack_fetched,
-            )?,
-            stack = crate::request::prompt_lines(&self.item),
-        );
-        fs::write(run.join("prompt.md"), text)?;
+        let review_prompt = prompt::review(
+            &self.whooper,
+            &repo,
+            &agent_name,
+            &skills,
+            &run.join(crate::skill_source::FOLDER),
+        )?;
+        let stack_lines = crate::request::prompt_lines(&self.item);
+        for seat in &seats {
+            let folder = &seat.folder;
+            let github = match (github_saved, as_of) {
+                (false, _) => "missing, because the GitHub fetch failed".to_string(),
+                (true, Some(t)) => format!(
+                    "{}, which holds only what existed before {t}",
+                    folder.join("github.json").display()
+                ),
+                (true, None) => folder.join("github.json").display().to_string(),
+            };
+            let gaps = if gaps_saved {
+                format!(
+                    "\n- test_gaps.json: {}, the changed Go, JavaScript, and TypeScript lines no test ran, which Whooper measured before this run started",
+                    folder.join("test_gaps.json").display()
+                )
+            } else {
+                String::new()
+            };
+            // The stack Whooper saved above, when the PR is in one, for the overview's stack_labels.
+            let stack_map = match crate::stack::size(folder) {
+                n if n > 1 => format!(
+                    "\n- {}: {}, the {n} pull requests of this PR's stack, bottom first, as the walkthrough's stack map shows them",
+                    crate::stack::FILE,
+                    folder.join(crate::stack::FILE).display()
+                ),
+                _ => String::new(),
+            };
+            let follow_up = if follow_up_saved {
+                prompt::review_follow_up(&self.whooper, folder)?
+            } else {
+                String::new()
+            };
+            let text = format!(
+                "{review_prompt}\n## This run\n\n- Pull request: https://github.com/{repo}/pull/{pr}, base {base_ref}. Why it is {}'s work: {}{forced}\n- Head: {head_sha}, checked out in {}, the working directory.\n- Merge base: {merge_base}, checked out in {}.\n- Run directory: {}. Write log.md and overview.json there.\n- github.json: {github}\n- Repository setup: {}{gaps}{stack_lines}{stack_map}\n{}{follow_up}{carried}",
+                self.whooper.login,
+                str_of(&self.item, "reason").unwrap_or(""),
+                seat.head.display(),
+                seat.base.display(),
+                folder.display(),
+                seat.setup,
+                prompt::review_stack(
+                    &self.whooper,
+                    &agent_name,
+                    folder,
+                    &repo,
+                    pr.as_i64().unwrap_or_default(),
+                    &head_sha,
+                    stack_fetched,
+                )?,
+            );
+            fs::write(folder.join("prompt.md"), text)?;
+        }
 
         let minutes = self.whooper.limits.review;
-        let env: Vec<(String, String)> = std::iter::once(scratch(&run))
-            .chain(self.env.clone())
-            .collect();
-        // The time limit holds for the agent's runs together: one the watchdog stopped as stalled
-        // starts again, from its prompt, with the time left (src/watch.rs). A review's agent writes
-        // findings.json and overview.json only at its end, so the files a cut run left go first.
-        if let Some(watch) = &self.watch {
-            watch.phase("agent", true);
-        }
         let deadline = std::time::Instant::now() + Duration::from_secs(minutes as u64 * 60);
-        let ended = loop {
-            let left = deadline.saturating_duration_since(std::time::Instant::now());
-            if left.is_zero() {
-                break Ended::TimedOut;
+        let ends: Vec<Ended> = if seats.len() == 1 {
+            if let Some(watch) = &self.watch {
+                watch.phase("agent", true);
             }
-            let ended = agent::run_watched(
+            let seat = &seats[0];
+            vec![run_agent(
                 &self.whooper,
                 &agent_name,
-                &agent::Job::Review {
-                    prompt: &run.join("prompt.md"),
-                    run: &run,
-                    base: &base,
-                    work: &work,
-                },
-                left,
-                Some(&head),
-                &env,
+                seat,
                 self.watch.as_ref(),
-            )?;
-            // The watchdog stopped a stalled agent, or the CLI gave up reaching the model, after
-            // which the agent starts again once the Mac is online.
-            let restart = self.watch.as_ref().and_then(|w| {
-                w.take_restart().or_else(|| {
-                    (ended == Ended::Exited(agent::DROPPED))
-                        .then(|| w.wait_online(deadline))
-                        .flatten()
-                })
-            });
-            match restart {
-                Some(why) if ended != Ended::Stopped => {
-                    eprintln!(
-                        "whooper-review: started the review agent again: {}",
-                        why.to_lowercase()
-                    );
-                    for cut in ["findings.json", "overview.json"] {
-                        let _ = fs::remove_file(run.join(cut));
-                    }
-                }
-                _ => break ended,
+                deadline,
+            )?]
+        } else {
+            // The sessions run at once. Each has a watchdog of its own, which restarts its agent alone;
+            // the review's own one shows the step and notifies once the whole review is quiet.
+            if let Some(watch) = &self.watch {
+                watch.phase("agent", false);
+                let mut files = vec![run.clone(), run.join("tmp")];
+                files.extend(
+                    seats
+                        .iter()
+                        .flat_map(|s| [s.folder.clone(), s.folder.join("tmp")]),
+                );
+                watch.watch_files(files);
             }
+            let (whooper, agent_name) = (&self.whooper, agent_name.as_str());
+            let watches: Vec<crate::watch::Setup> = seats
+                .iter()
+                .map(|s| self.watch_setup(s.folder.join(PROGRESS), false))
+                .collect();
+            let ended: Vec<Result<Ended>> = std::thread::scope(|scope| {
+                let running: Vec<_> = seats
+                    .iter()
+                    .zip(watches)
+                    .map(|(seat, setup)| {
+                        scope.spawn(move || {
+                            let watch = crate::watch::Watch::start(setup);
+                            watch.watch_files(vec![seat.folder.clone(), seat.folder.join("tmp")]);
+                            watch.phase("agent", true);
+                            let ended =
+                                run_agent(whooper, agent_name, seat, Some(&watch), deadline);
+                            if let Ok(e) = &ended {
+                                eprintln!(
+                                    "whooper-review: session {} of the review ended: {e:?}",
+                                    seat.n
+                                );
+                            }
+                            ended
+                        })
+                    })
+                    .collect();
+                running
+                    .into_iter()
+                    .map(|t| {
+                        t.join().unwrap_or_else(|_| {
+                            Err(Exit::new(1, "whooper-review: a session's thread crashed"))
+                        })
+                    })
+                    .collect()
+            });
+            ended.into_iter().collect::<Result<Vec<Ended>>>()?
         };
-        if ended == Ended::Stopped {
+        if ends.contains(&Ended::Stopped) {
             return Err(proc::stopped());
         }
         // Only Whooper's own steps fill test_gaps.json and examples.json: the copy from before the run
@@ -1272,53 +1525,72 @@ impl Review {
                     fs::copy(work.join("test_gaps.json"), run.join("test_gaps.json")).map(|_| ())
                 });
         }
-        if run.join("examples.json").exists()
-            && fs::rename(run.join("examples.json"), run.join("examples.request.json")).is_err()
-        {
-            let _ = remove_any(&run.join("examples.json"));
-        }
-        // Checked as soon as the run ends, even one past its time limit, so an overview in findings.json
-        // cannot fail the findings' check below.
-        if let Err(e) = check_overview(&run) {
-            eprintln!("whooper-review: the overview check failed: {}", e.message);
-        } else if let Err(e) = save_places_patch(&run, &head, &merge_base, &head_sha) {
-            // git's own error output, passed on, says why it failed.
-            eprintln!(
-                "whooper-review: saved no places.patch, so the page shows each place's lines from diff.patch{}",
-                if e.message.is_empty() {
-                    String::new()
-                } else {
-                    format!(": {}", e.message)
-                }
-            );
+        for seat in &seats {
+            let folder = &seat.folder;
+            if folder.join("examples.json").exists()
+                && fs::rename(
+                    folder.join("examples.json"),
+                    folder.join("examples.request.json"),
+                )
+                .is_err()
+            {
+                let _ = remove_any(&folder.join("examples.json"));
+            }
+            // Checked as soon as the run ends, even one past its time limit, so an overview in
+            // findings.json cannot fail the findings' check below.
+            if let Err(e) = check_overview(folder) {
+                eprintln!("whooper-review: the overview check failed: {}", e.message);
+            } else if let Err(e) = save_places_patch(folder, &seat.head, &merge_base, &head_sha) {
+                // git's own error output, passed on, says why it failed.
+                eprintln!(
+                    "whooper-review: saved no places.patch, so the page shows each place's lines from diff.patch{}",
+                    if e.message.is_empty() {
+                        String::new()
+                    } else {
+                        format!(": {}", e.message)
+                    }
+                );
+            }
         }
         if let Some(beside) = self.beside.take() {
             self.phase("connections");
             beside.end(false);
         }
         proc::check()?;
-        self.run_step("examples", "examples.json")?;
+        for seat in &seats {
+            self.run_step_in("examples", &seat.folder, "examples.json")?;
+        }
         self.run_step("mutation", "survived or caught lines in test_gaps.json")?;
 
-        self.step = "time-limit".into();
-        if ended == Ended::TimedOut {
-            return Err(die(format!(
-                "the review run passed its {minutes}-minute limit; see {}/stderr.log and the transcript in {}",
-                run.display(),
-                run.display()
-            )));
-        }
-        let Ended::Exited(code) = ended else {
-            unreachable!()
-        };
-        self.step = "findings".into();
         let findings = run.join("findings.json");
-        if fs::metadata(&findings).map(|m| m.len()).unwrap_or(0) == 0 {
-            return Err(die(format!(
-                "the review run exited {code} without findings; see {}/stderr.log and the transcript in {}",
-                run.display(),
-                run.display()
-            )));
+        if seats.len() == 1 {
+            self.step = "time-limit".into();
+            if ends[0] == Ended::TimedOut {
+                return Err(die(format!(
+                    "the review run passed its {minutes}-minute limit; see {}/stderr.log and the transcript in {}",
+                    run.display(),
+                    run.display()
+                )));
+            }
+            let Ended::Exited(code) = ends[0] else {
+                unreachable!()
+            };
+            self.step = "findings".into();
+            if fs::metadata(&findings).map(|m| m.len()).unwrap_or(0) == 0 {
+                return Err(die(format!(
+                    "the review run exited {code} without findings; see {}/stderr.log and the transcript in {}",
+                    run.display(),
+                    run.display()
+                )));
+            }
+        } else {
+            let facts = CheckFacts {
+                repo: repo.clone(),
+                pr: pr.clone(),
+                head_sha: head_sha.clone(),
+                merge_base: merge_base.clone(),
+            };
+            self.merge_sessions(&seats, &ends, &agent_name, &facts)?;
         }
         let schema_path = config::root().join("schemas/findings.json");
         let written = fsx::read_json(&findings);
@@ -1453,6 +1725,205 @@ impl Review {
         result
     }
 
+    /// Merges the sessions of a review with several (src/sessions.rs): reads each one's findings.json,
+    /// settles each disputed finding with a check session, and writes the review's findings.json,
+    /// sessions.json, and log.md, and the shown session's overview, places, and examples, at the run's
+    /// top level, where every reader of a review finds them. Fails when no session left findings that
+    /// fit, with the first session's reason.
+    fn merge_sessions(
+        &mut self,
+        seats: &[Seat],
+        ends: &[Ended],
+        agent_name: &str,
+        facts: &CheckFacts,
+    ) -> Result<()> {
+        let run = self.run.clone();
+        let minutes = self.whooper.limits.review;
+        let schema = crate::status::findings_schema()?;
+        let mut sessions = vec![];
+        for (seat, ended) in seats.iter().zip(ends) {
+            let findings = seat.folder.join("findings.json");
+            let read = match ended {
+                Ended::TimedOut => Err(format!("the review run passed its {minutes}-minute limit")),
+                Ended::Exited(code) if fs::metadata(&findings).map_or(0, |m| m.len()) == 0 => {
+                    Err(format!("the review run exited {code} without findings"))
+                }
+                _ => fsx::read_json(&findings)
+                    .ok_or_else(|| "it is not JSON".to_string())
+                    .and_then(|v| {
+                        crate::status::check_findings(&v, &schema, "the value").map(|()| v)
+                    })
+                    .map_err(|e| {
+                        let _ = fs::rename(&findings, seat.folder.join("findings.invalid.json"));
+                        format!("the review run's findings.json does not fit the schema: {e}")
+                    }),
+            };
+            if let Err(why) = &read {
+                eprintln!(
+                    "whooper-review: session {} failed: {why}; see {}",
+                    seat.n,
+                    seat.folder.display()
+                );
+            }
+            sessions.push(crate::sessions::Session {
+                n: seat.n,
+                overview: fsx::read_json(&seat.folder.join("overview.json")),
+                failure: read.as_ref().err().cloned(),
+                result: read.ok(),
+            });
+        }
+        let Some(mut merged) = crate::sessions::merge(&sessions) else {
+            self.step = if ends[0] == Ended::TimedOut {
+                "time-limit"
+            } else {
+                "findings"
+            }
+            .into();
+            return Err(die(format!(
+                "every session of the review failed; session 1: {}; see {}/stderr.log and the transcript there",
+                sessions[0].failure.as_deref().unwrap_or("no findings"),
+                seats[0].folder.display()
+            )));
+        };
+        let disputes = merged.checks.clone();
+        for (i, dispute) in disputes.iter().enumerate() {
+            let check = self.check_dispute(i + 1, dispute, &seats[0], agent_name, facts)?;
+            let id = dispute.finding["id"].as_str().unwrap_or_default();
+            crate::sessions::settle(&mut merged, id, check);
+        }
+        let shown = crate::sessions::dir(&run, merged.shown);
+        for name in [
+            "overview.json",
+            "overview.invalid.json",
+            "places.patch",
+            "examples.json",
+        ] {
+            if shown.join(name).is_file() {
+                fs::copy(shown.join(name), run.join(name))?;
+            }
+        }
+        fs::write(
+            run.join("log.md"),
+            crate::sessions::log(&run, &merged, seats.len()),
+        )?;
+        fsx::write_file(
+            &run.join(crate::sessions::RECORD),
+            &fsx::pretty(&merged.record),
+            false,
+        )?;
+        fsx::write_file(
+            &run.join("findings.json"),
+            &fsx::pretty(&merged.result),
+            false,
+        )?;
+        eprintln!(
+            "whooper-review: merged {} sessions into {}; the page shows session {}",
+            seats.len(),
+            fsx::plural(
+                merged.result["findings"].as_array().map_or(0, Vec::len),
+                "finding",
+                "findings"
+            ),
+            merged.shown
+        );
+        Ok(())
+    }
+
+    /// Runs check i, a short session of the review's agent that gets only one disputed finding and the
+    /// reason another session left it out, and must run a probe to settle it, in the first session's
+    /// worktrees with their tracked files put back as committed (what setup installed stays), and its
+    /// own folder of the run directory. It answers valid or invalid with its evidence; it does not judge
+    /// or rewrite the reviews.
+    fn check_dispute(
+        &mut self,
+        i: usize,
+        dispute: &crate::sessions::Dispute,
+        seat: &Seat,
+        agent_name: &str,
+        facts: &CheckFacts,
+    ) -> Result<crate::sessions::Check> {
+        let folder = crate::sessions::check_dir(&self.run, i);
+        crate::sessions::prepare(
+            &self.run,
+            &folder,
+            &json!({"head": seat.head, "base": seat.base}),
+        )?;
+        for tree in [&seat.head, &seat.base] {
+            let _ = git(tree)
+                .args(["checkout", "--quiet", "--", "."])
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+        let text = format!(
+            "{}\n## This run\n\n- Pull request: https://github.com/{}/pull/{}.\n- Head: {}, checked out in {}, the working directory.\n- Merge base: {}, checked out in {}.\n- Run directory: {}. Write log.md there.\n- Repository setup: {}\n",
+            prompt::verify(&self.whooper, agent_name, dispute)?,
+            facts.repo,
+            facts.pr,
+            facts.head_sha,
+            seat.head.display(),
+            facts.merge_base,
+            seat.base.display(),
+            folder.display(),
+            seat.setup
+        );
+        fs::write(folder.join("prompt.md"), text)?;
+        let work = self.work.join(format!("check-{i}"));
+        fs::create_dir_all(&work)?;
+        let mut env = seat.env.clone();
+        env.push(("WHOOPER_RUN".into(), folder.display().to_string()));
+        let checker = Seat {
+            n: 0,
+            folder: folder.clone(),
+            head: seat.head.clone(),
+            base: seat.base.clone(),
+            work,
+            env,
+            setup: String::new(),
+        };
+        if let Some(watch) = &self.watch {
+            watch.phase("check", true);
+        }
+        let deadline = std::time::Instant::now() + CHECK_LIMIT;
+        let ended = run_agent(
+            &self.whooper,
+            agent_name,
+            &checker,
+            self.watch.as_ref(),
+            deadline,
+        )?;
+        let id = dispute.finding["id"].as_str().unwrap_or_default();
+        let schema = crate::status::findings_schema()?;
+        let check = match ended {
+            Ended::Stopped => return Err(proc::stopped()),
+            Ended::TimedOut => crate::sessions::Check {
+                valid: None,
+                evidence: format!(
+                    "the check passed its {}-minute limit",
+                    CHECK_LIMIT.as_secs() / 60
+                ),
+            },
+            _ => match fsx::read_json(&folder.join("findings.json"))
+                .filter(|v| crate::status::check_findings(v, &schema, "the value").is_ok())
+            {
+                Some(result) => crate::sessions::read_check(&result),
+                None => crate::sessions::Check {
+                    valid: None,
+                    evidence: "the check left no findings.json that fits the schema".into(),
+                },
+            },
+        };
+        eprintln!(
+            "whooper-review: checked the disputed finding {id}: {}",
+            match check.valid {
+                Some(true) => "it holds",
+                Some(false) => "it does not hold",
+                None => "the check could not tell",
+            }
+        );
+        Ok(check)
+    }
+
     /// What GitHub says of the PR now (crate::sync::look), or None when the look fails, which says why.
     fn look(&self) -> Option<crate::sync::Look> {
         let settings = config::read_sync(&self.whooper.values).ok()?;
@@ -1533,24 +2004,33 @@ impl Review {
         }
         // From now on a signal stops only the teardown script, so it cannot cut the cleanup short.
         proc::clear();
-        if let Some(teardown) = &self.repo.teardown
-            && !self.env.is_empty()
-        {
-            self.phase("teardown");
-            // The run directory keeps what it printed as teardown.log.
-            match self.run_repo_script(teardown, "teardown") {
-                Ok((0, out, err)) => eprint!("{out}{err}"),
-                Ok((_, out, err)) => {
-                    eprint!("{out}{err}");
-                    eprintln!(
-                        "whooper-review: {} failed; see {}",
-                        teardown.display(),
-                        self.run.join("teardown.log").display()
-                    );
+        // Each session whose setup script got its environment, the first's in the run directory.
+        let mut torn = vec![(self.run.clone(), self.work.clone(), self.env.clone())];
+        torn.extend(self.extras.iter().map(|e| {
+            (
+                crate::sessions::dir(&self.run, e.n),
+                e.work.clone(),
+                e.env.clone(),
+            )
+        }));
+        if let Some(teardown) = &self.repo.teardown {
+            for (folder, work, env) in torn.iter().filter(|(.., env)| !env.is_empty()) {
+                self.phase("teardown");
+                // The session's folder keeps what it printed as teardown.log.
+                match self.run_repo_script(teardown, "teardown", folder, work, env) {
+                    Ok((0, out, err)) => eprint!("{out}{err}"),
+                    Ok((_, out, err)) => {
+                        eprint!("{out}{err}");
+                        eprintln!(
+                            "whooper-review: {} failed; see {}",
+                            teardown.display(),
+                            folder.join("teardown.log").display()
+                        );
+                    }
+                    Err(_) => eprintln!("whooper-review: {} failed", teardown.display()),
                 }
-                Err(_) => eprintln!("whooper-review: {} failed", teardown.display()),
+                proc::clear();
             }
-            proc::clear();
         }
         self.phase("cleanup");
         let core = &self.repo.clone;
@@ -1567,7 +2047,7 @@ impl Review {
                 CLEANUP_LOCK_WAIT.as_secs() / 60
             );
         }
-        if let Some(slot) = &self.slot {
+        for slot in self.slot.iter().chain(self.extras.iter().map(|e| &e.slot)) {
             checkouts::clean(core, &slot.head());
             checkouts::clean(core, &slot.base());
         }
@@ -1586,7 +2066,11 @@ impl Review {
                 .status();
         }
         // tmp/, and the folders the agent made for scratch, such as a Terraform provider cache.
-        for folder in crate::clean::review_folders(&self.run) {
+        let sessions = fsx::entries(&self.run.join(crate::sessions::DIR));
+        for folder in std::iter::once(&self.run)
+            .chain(&sessions)
+            .flat_map(|f| crate::clean::review_folders(f))
+        {
             let _ = fs::remove_dir_all(folder);
         }
         let _ = &self.item_path;
