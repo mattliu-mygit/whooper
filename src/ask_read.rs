@@ -43,7 +43,8 @@ const GIT_READS: [&str; 8] = [
 ];
 
 /// Options of those commands that write a file, run a program, or read a file outside the clone, which
-/// `git` refuses, each as the start of a long option. A denylist, as of git 2.50: an option a newer git
+/// `git` refuses, each as the start of a long option, and each start of one's name, such as
+/// --open-files, which git takes for the whole name. A denylist, as of git 2.50: an option a newer git
 /// adds that writes or runs something needs adding here.
 const GIT_REFUSED: [&str; 8] = [
     "--output",
@@ -55,6 +56,9 @@ const GIT_REFUSED: [&str; 8] = [
     "--contents",
     "--ignore-revs-file",
 ];
+
+/// Options of those commands whose names start a name GIT_REFUSED holds, which git takes as themselves.
+const GIT_KEPT: [&str; 2] = ["--text", "--ignore-rev"];
 
 /// How long a git command ask-read runs under the clone's flock may take. Reviews and asks wait for the
 /// flock, and a search through old files' contents, such as log -S, can take hours in the blob-less
@@ -195,10 +199,15 @@ fn git(repo: &str, sub: &str, args: &[String]) -> Result<()> {
     }
     for arg in args {
         let short = arg.strip_prefix('-').filter(|s| !s.starts_with('-'));
-        let refused = GIT_REFUSED.iter().any(|o| arg.starts_with(o))
+        let name = arg.split('=').next().unwrap_or(arg);
+        let abbreviates =
+            |o: &str| name.len() > 2 && o.starts_with(name) && !GIT_KEPT.contains(&name);
+        let refused = GIT_REFUSED
+            .iter()
+            .any(|o| arg.starts_with(o) || abbreviates(o))
             || short
                 .is_some_and(|s| s.starts_with('O') || (sub == "grep" && s.contains(['f', 'O'])))
-            || (sub == "grep" && (arg == "--file" || arg.starts_with("--file=")));
+            || (sub == "grep" && abbreviates("--file"));
         if refused {
             return Err(refuse(format!(
                 "git {sub} {arg} could write a file, run a program, or read outside the clone, so ask-read refuses it"
