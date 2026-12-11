@@ -986,7 +986,9 @@ which runs git there with only the options a read needs, such as `log --oneline 
 `diff --stat -U5`, `grep -n -e <pattern>`, and `blame -L 10,20`, each named in full, and refuses
 every other option, including those that write a file, run a program, or read outside the clone,
 such as `--output`, `--ext-diff`, `--no-index`, grep's `-O` and `-f`, and blame's `-S` and
-`--contents`, and `git diff` of a path outside the clone; and the web.
+`--contents`, and any commit or path that names a path outside the clone, absolute or with a `..`
+part, alone or after `<commit>:`, such as `HEAD:/etc/hosts`, since git looks for it on disk and its
+error says whether it exists; and the web.
 `ask-read pr`'s fetch and `ask-read git` hold the clone's lock, which reviews and asks wait for, so
 each stops its git after 5 minutes, saying to read fewer old files, since the blob-less clone fetches
 each one it lacks from GitHub one at a time, and as soon as the command that ran it is gone, as when

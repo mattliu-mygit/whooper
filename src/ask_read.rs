@@ -11,7 +11,7 @@
 //! - `pr <owner/repo> <n>` fetches PR n's head into Whooper's clone of the repo, checks its files out
 //!   read-only in a folder of their own (src/ask_trees.rs), and prints its commit and that folder.
 //! - `git <owner/repo> <subcommand> [args]` runs one of git's read commands in that clone, with only
-//!   the options GIT_READS lists for it.
+//!   the options GIT_READS lists for it, and no path outside the clone.
 //!
 //! A read it refuses exits gh_reads::REFUSED.
 
@@ -425,10 +425,11 @@ fn git(repo: &str, sub: &str, args: &[String]) -> Result<()> {
     }
 }
 
-/// Refuses args unless each option is one read passes, named in full, with the value it takes, and,
-/// for diff, unless every other argument stays inside the clone. Short options may come together, as
-/// -nw, and a letter that takes a value takes the rest, as -U5 or -L10,20, as git reads them. An
-/// argument that starts with '-' is an option until `--`, after which every argument is a path.
+/// Refuses args unless each option is one read passes, named in full, with the value it takes, and
+/// every other argument, a commit or a path, stays inside the clone (outside). Short options may come
+/// together, as -nw, and a letter that takes a value takes the rest, as -U5 or -L10,20, as git reads
+/// them. An argument that starts with '-' is an option until `--`, after which every argument is a
+/// path. grep's first other argument, when no -e gave a pattern, is its pattern, any text.
 fn checked(read: &GitRead, args: &[String]) -> Result<()> {
     let sub = read.name;
     let find = |name: &str| {
@@ -452,19 +453,21 @@ fn checked(read: &GitRead, args: &[String]) -> Result<()> {
     };
     let mut rest = args.iter();
     let mut options = true;
+    let mut pattern = sub == "grep";
     while let Some(arg) = rest.next() {
-        if !options || !arg.starts_with('-') {
-            // With two paths, one outside the repository, git diff compares the files themselves,
-            // as --no-index does, so it would print any file.
-            if sub == "diff" && (arg.starts_with('/') || arg.split('/').any(|part| part == "..")) {
-                return Err(refuse(format!(
-                    "git diff {arg} names a path outside the clone, which git diff would read, so ask-read refuses it"
-                )));
-            }
+        if options && arg == "--" {
+            options = false;
             continue;
         }
-        if arg == "--" {
-            options = false;
+        if !options || !arg.starts_with('-') {
+            if std::mem::take(&mut pattern) {
+                continue;
+            }
+            if outside(arg) {
+                return Err(refuse(format!(
+                    "git {sub} {arg} names a path outside the clone, which git would look for on disk, so ask-read refuses it: name a path in the repository, relative and with no .. part"
+                )));
+            }
             continue;
         }
         if read.counts && arg.len() > 1 && arg[1..].bytes().all(|b| b.is_ascii_digit()) {
@@ -494,6 +497,9 @@ fn checked(read: &GitRead, args: &[String]) -> Result<()> {
             return Err(not_passed(arg));
         }
         for (name, value) in given {
+            if name == "-e" {
+                pattern = false;
+            }
             let what = if name == *arg || arg.starts_with("--") {
                 name.clone()
             } else {
@@ -521,6 +527,23 @@ fn checked(read: &GitRead, args: &[String]) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Whether git, given arg as a commit or a path, could look on disk outside the clone, and so say in
+/// its error whether a file there exists: git show HEAD:/etc/hosts says "exists on disk, but not in
+/// 'HEAD'", and git rev-parse /etc/hosts prints the path, but each fails otherwise. That is so for a
+/// path that is absolute or has a `..` part, alone, after a `<commit>:` or `:<stage>:`, or after the
+/// pathspec magic `:!`, `:^`, or `:/`, which git strips before it looks, as in :!/etc/hosts or
+/// :/../x. :/<text>, the newest commit whose message matches text, looks for text inside the clone,
+/// so it passes. git diff given such a path does worse: it compares the files themselves, as
+/// --no-index does, so it would print any file.
+fn outside(arg: &str) -> bool {
+    let arg = [":/", ":!", ":^"]
+        .iter()
+        .find_map(|magic| arg.strip_prefix(magic))
+        .unwrap_or(arg);
+    arg.split(':')
+        .any(|path| path.starts_with('/') || path.split('/').any(|part| part == ".."))
 }
 
 /// Runs git command, the git subcommand sub, which holds the clone's flock, and returns its exit code,
