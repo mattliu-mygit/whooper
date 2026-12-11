@@ -106,8 +106,9 @@
 //   check                      bin/whooper check: asks whooper run for a whole round now, whatever the
 //                              hours and a pause, and prints what it started once it started the
 //                              reviews that may start, such as "2 reviews started, 1 queued until its
-//                              PR settles", or, while a round runs, "A round was already running: …";
-//                              status's round.step says how far the round got meanwhile
+//                              PR settles", or, while a round runs its reviews, which checks beside
+//                              them, "Checked while a round runs: …"; status's round.step says how
+//                              far the round, or its check, got meanwhile
 //   start-now <run-id>         bin/whooper start: starts the re-review or follow-up queued for the
 //                              review's PR now, and prints how it starts, as retry's line does
 //   sync --run <run-id>        bin/whooper sync --run: reads only that review's PR's head now, as the

@@ -33,7 +33,10 @@
 //! whooper check (src/check.rs) asks whooper run for a whole round now, whatever the hours and a pause,
 //! by writing <state>/check-now, which whooper run takes while no round runs; round.json's step says
 //! how far the round got (sync, fetch, poll, start, then reviews once it started the reviews that may
-//! start now), and its settling lists the PRs whose reviews wait for their PR to settle.
+//! start now), and its settling lists the PRs whose reviews wait for their PR to settle. A round that
+//! runs its reviews takes the ask itself and checks beside them (check_apart), its step back at sync
+//! until it added the new work to its queue (add_checked) and started what may start, then writes
+//! LAST_CHECK; it ends only once its check did.
 //!
 //! Reviews the user asks for start now (start_now): whooper rerun and whooper request --queue write
 //! <state>/run-now, as do a sync the user runs and whooper start for the recheck list's items, which
@@ -400,6 +403,135 @@ fn note(record: &mut Object, queue: &[Object], next: usize, running: &BTreeMap<u
     );
 }
 
+/// What the thread of a check beside the round's reviews says (check_apart): the step it reached, as
+/// round.json names it, then the work it selected, or why it failed.
+enum Checked {
+    Step(&'static str),
+    Done(std::result::Result<Vec<Object>, String>),
+}
+
+/// Takes whooper check's ask (CHECK_NOW), and returns when whooper check asked, or None without one.
+fn take_check(state: &Path) -> Option<i64> {
+    let ask = state.join(CHECK_NOW);
+    let asked = fsx::read_text(&ask)?;
+    fs::remove_file(&ask).ok()?;
+    Some(
+        asked
+            .trim()
+            .parse()
+            .unwrap_or_else(|_| jiff::Timestamp::now().as_second()),
+    )
+}
+
+/// Starts, in a thread of its own, a check beside the round's reviews, the steps a whole round takes
+/// before its reviews: a sync (sync_apart), the fetch, and the poll, each a process of its own, as the
+/// round's are, so a stop stops them, then select. The round's loop reads what the thread says and adds
+/// the work to its queue itself (add_checked), so the queue, the review locks, and the parallel limit
+/// stay the round's alone.
+fn check_apart(state: &Path, repos: Object) -> mpsc::Receiver<Checked> {
+    let (tell, said) = mpsc::channel();
+    let state = state.to_path_buf();
+    std::thread::spawn(move || {
+        let found = (|| {
+            match sync_apart(&state) {
+                Ok(Some(line)) => println!("=== {} {line}", local_clock()),
+                Ok(None) => return Err("stopped".to_string()),
+                Err(e) => println!("=== {} sync failed: {e}", local_clock()),
+            }
+            println!("=== {} poll", local_clock());
+            for (step, command) in [("The GitHub fetch", "fetch"), ("The Slack poll", "poll")] {
+                let _ = tell.send(Checked::Step(command));
+                match child(&[command], Stdio::inherit()) {
+                    Ok(Ended::Exited(0)) => {}
+                    Ok(Ended::Exited(_)) => return Err(format!("{step} failed")),
+                    Ok(_) => return Err("stopped".to_string()),
+                    Err(e) => return Err(format!("{step} failed: {}", e.message)),
+                }
+            }
+            let _ = tell.send(Checked::Step("start"));
+            crate::select::select(&state, &repos).map_err(|e| {
+                if !e.message.is_empty() {
+                    eprintln!("{}", e.message);
+                }
+                "Selecting the work failed".to_string()
+            })
+        })();
+        let _ = tell.send(Checked::Done(found));
+    });
+    said
+}
+
+/// Adds to the end of the round's queue, whose items from next on wait to start, the work a check
+/// beside the round selected (check_apart), in select's order, and returns the PRs it added. A PR whose
+/// review runs, that the queue holds, or whose review waits for its PR to settle is left out, so no PR
+/// gets a second review; select already leaves out the reviews this round ended.
+fn add_checked(
+    queue: &mut Vec<Object>,
+    next: usize,
+    running: &BTreeMap<usize, String>,
+    settling: Option<&Value>,
+    found: Vec<Object>,
+) -> Vec<String> {
+    let settling = settling.and_then(Value::as_array);
+    let mut added = vec![];
+    for item in found {
+        let pr = pr_of(&item);
+        if running.values().any(|p| *p == pr)
+            || settling.is_some_and(|prs| prs.iter().any(|p| *p == *pr))
+            || queue[next.min(queue.len())..]
+                .iter()
+                .any(|i| pr_of(i) == pr)
+        {
+            continue;
+        }
+        println!(
+            "--- {pr} {}: the check found it, so it joins the round's queue",
+            str_of(&item, "kind").unwrap_or("")
+        );
+        queue.push(item);
+        added.push(pr);
+    }
+    added
+}
+
+/// The file a round writes in the state folder once a check beside its reviews started the reviews that
+/// may start now, which whooper check reads: when whooper check asked, the check's result and why it
+/// failed, and of the PRs it added, those whose reviews run, wait in the queue, wait for their PR to
+/// settle, or ended, as round.json's fields of those names give them.
+pub const LAST_CHECK: &str = "last-check.json";
+
+/// Writes LAST_CHECK from the round's record and what the check that ended found (check_ended).
+fn write_last_check(state: &Path, record: &Object, ended: &Value) -> Result<()> {
+    let added = ended["added"].as_array().cloned().unwrap_or_default();
+    let list = |key: &str| {
+        record
+            .get(key)
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    };
+    let only = |key: &str| {
+        json!(
+            list(key)
+                .into_iter()
+                .filter(|pr| added.contains(pr))
+                .collect::<Vec<_>>()
+        )
+    };
+    let from = ended["reviews_from"].as_u64().unwrap_or(0) as usize;
+    let reviews: Vec<Value> = list("reviews")
+        .into_iter()
+        .skip(from)
+        .filter(|r| added.contains(&r["pr"]))
+        .collect();
+    save(
+        &state.join(LAST_CHECK),
+        &json!({"asked_at": ended["asked_at"], "result": ended["result"], "reason": ended["reason"],
+                "reviewing": only("reviewing"), "queued": only("queued"),
+                "settling": only("settling"), "reviews": reviews}),
+    )
+}
+
 /// How a review the user just queued starts, as start_now finds it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Start {
@@ -636,13 +768,77 @@ pub fn round(user: bool) -> Result<()> {
         // What GitHub said, as reviews were about to start, of each PR it was asked about since the
         // round last looked for a free slot: its state and base, else None (look_now).
         let mut looked: BTreeMap<String, Option<sync::Look>> = BTreeMap::new();
+        // The check whooper check asked for while the round runs its reviews (check_apart): when it
+        // asked, and what the check's thread says.
+        let mut checking: Option<(i64, mpsc::Receiver<Checked>)> = None;
+        // What the check that just ended found, which LAST_CHECK gets once its reviews started.
+        let mut check_ended: Option<Value> = None;
         loop {
             looked.clear();
+            // whooper check asked for a check while the round runs its reviews: the round syncs,
+            // fetches, polls, and selects beside them, round.json's step saying which, and adds what
+            // it selected to its queue, so no second round starts.
+            if checking.is_none()
+                && !proc::stopping()
+                && record.get("step") == Some(&json!("reviews"))
+                && let Some(asked) = take_check(&state)
+            {
+                println!(
+                    "=== {} checking now beside the round's reviews, as whooper check asked",
+                    local_clock()
+                );
+                record.insert("step".into(), json!("sync"));
+                record.insert("check".into(), json!({"asked_at": asked}));
+                save(&record_path, &Value::Object(record.clone()))?;
+                let repos = config::table(&whooper.values, "repos").clone();
+                checking = Some((asked, check_apart(&state, repos)));
+            }
+            let said: Vec<Checked> = checking
+                .as_ref()
+                .map(|(_, said)| said.try_iter().collect())
+                .unwrap_or_default();
+            let mut checked = false;
+            for said in said {
+                match said {
+                    Checked::Step(step) => {
+                        record.insert("step".into(), json!(step));
+                        save(&record_path, &Value::Object(record.clone()))?;
+                    }
+                    Checked::Done(found) => {
+                        let asked = checking.take().map_or(0, |(asked, _)| asked);
+                        let reviews_from = record
+                            .get("reviews")
+                            .and_then(Value::as_array)
+                            .map_or(0, Vec::len);
+                        let (result, reason, added) = match found {
+                            Ok(found) => {
+                                let added = add_checked(
+                                    &mut selected_items,
+                                    next,
+                                    &running,
+                                    record.get("settling"),
+                                    found,
+                                );
+                                ("done", None, added)
+                            }
+                            Err(reason) => {
+                                println!("the check beside the round failed: {reason}");
+                                ("poll_failed", Some(reason), vec![])
+                            }
+                        };
+                        checked = !added.is_empty();
+                        check_ended = Some(json!({"asked_at": asked, "result": result,
+                                                  "reason": reason, "added": added,
+                                                  "reviews_from": reviews_from}));
+                    }
+                }
+            }
             // The reviews the user queued since the round started go ahead of the rest that wait.
             // round.json lists them once they started or wait for a slot, below, so start_now never
             // reads one as waiting that starts at once.
-            let added = !proc::stopping()
-                && add_user_work(&whooper, &mut selected_items, next, &running) > 0;
+            let added = (!proc::stopping()
+                && add_user_work(&whooper, &mut selected_items, next, &running) > 0)
+                || checked;
             // The reviews that wait start in the order the user set (crate::queue_order), which the
             // round reads again each time it looks, so a move counts from the next free slot on.
             let order = crate::queue_order::read(&state);
@@ -809,8 +1005,9 @@ pub fn round(user: bool) -> Result<()> {
                 note(&mut record, &selected_items, next, &running);
                 save(&record_path, &Value::Object(record.clone()))?;
             }
-            // The round started every review that may start now; whooper check reports from here.
-            let first_pass = record.get("step") != Some(&json!("reviews"));
+            // The round started every review that may start now, as did a check that ended; whooper
+            // check reports from here.
+            let first_pass = checking.is_none() && record.get("step") != Some(&json!("reviews"));
             if first_pass {
                 record.insert("step".into(), json!("reviews"));
             }
@@ -818,7 +1015,11 @@ pub fn round(user: bool) -> Result<()> {
                 note(&mut record, &selected_items, next, &running);
                 save(&record_path, &Value::Object(record.clone()))?;
             }
-            if running.is_empty() {
+            if let Some(ended) = check_ended.take() {
+                write_last_check(&state, &record, &ended)?;
+            }
+            // A check that runs keeps the round going, so what it selects joins this round.
+            if running.is_empty() && (checking.is_none() || proc::stopping()) {
                 break;
             }
             // Each review's thread sends once its review ended, or once a stop ended it. Meanwhile the
@@ -1281,7 +1482,8 @@ fn user_round_due(state: &Path) -> bool {
 }
 
 /// The file whooper check writes in the state folder to ask whooper run for a whole round now
-/// (crate::check). whooper run deletes it as it starts any whole round, which answers the ask.
+/// (crate::check). whooper run deletes it as it starts any whole round, which answers the ask, and a
+/// round that runs its reviews takes it to check beside them (take_check).
 pub const CHECK_NOW: &str = "check-now";
 
 /// Whether whooper run starts the round whooper check asked for: CHECK_NOW is there and no round runs.

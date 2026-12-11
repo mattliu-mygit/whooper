@@ -80,16 +80,57 @@ describe("Check now in the tab header", () => {
     expect(host.calls("check")).toEqual([[]]);
   });
 
+  it("checks beside a round that runs its reviews, saying each step from the first, then what the check added", async () => {
+    const go: Record<string, () => void> = {};
+    const wait = (action: string, args: string[]) =>
+      action === "check" ? new Promise<void>((resolve) => (go[args[0]] = resolve)) : undefined;
+    const running = { running: true, started_at: minutesAgo(5), step: "reviews" as const, reviewing: ["sample-org/widgets#101"] };
+    const host = renderWithFakeHost({ openOnReady: "/", status: { round: running }, wait, checked: "Checked while a round runs: 1 review started" });
+    await screen.findByRole("list", { name: "Ready to approve" });
+    fireEvent.click(await screen.findByRole("button", { name: "Check now" }));
+    // The round runs its reviews, and the check beside them starts at its first step.
+    expect(screen.getByRole("button", { name: "Checking GitHub…" })).toBeDisabled();
+    for (const [step, words] of [
+      ["sync", "Fetching requests…"],
+      ["fetch", "Reading Slack…"],
+      ["poll", "Starting reviews…"],
+    ]) {
+      await waitFor(() => expect(go[step]).toBeDefined());
+      go[step]();
+      expect(await screen.findByRole("button", { name: words })).toBeDisabled();
+    }
+    await waitFor(() => expect(go.start).toBeDefined());
+    go.start();
+    expect(await screen.findByText("Checked while a round runs: 1 review started")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Check now" })).toBeEnabled();
+    expect(host.calls("check")).toEqual([[]]);
+  });
+
   it("says Failed and why when the check fails, and a PR's new commits show in its row", async () => {
     renderWithFakeHost({
       openOnReady: "/",
-      refuse: (action) => (action === "check" ? "whooper-check: whooper run is not running, so no round starts" : null),
+      refuse: (action) => (action === "check" ? "whooper-check: the Slack poll failed; whooper run tries again next round" : null),
     });
     const look = await screen.findByRole("list", { name: "Needs a look" });
     expect(within(look).getByText(/^widgets#107 · @jordan · 2 findings · 3 new commits since review( · .*)?$/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Check now" }));
     const failed = await screen.findByRole("alert");
-    expect(failed).toHaveTextContent("Failed: whooper-check: whooper run is not running, so no round starts");
+    expect(failed).toHaveTextContent("Failed: whooper-check: the Slack poll failed; whooper run tries again next round");
+    expect(screen.getByRole("button", { name: "Check now" })).toBeEnabled();
+  });
+
+  it("says Whooper isn't running, and how to start it, when whooper run is not running", async () => {
+    renderWithFakeHost({
+      openOnReady: "/",
+      refuse: (action) =>
+        action === "check"
+          ? "whooper-check: whooper run is not running, so no round starts; Start in Prompting Time, or bin/whooper run, starts it"
+          : null,
+    });
+    await screen.findByRole("list", { name: "Needs a look" });
+    fireEvent.click(screen.getByRole("button", { name: "Check now" }));
+    expect(await screen.findByText("Whooper isn't running. Start it in Prompting Time, then Check now again.")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getByRole("button", { name: "Check now" })).toBeEnabled();
   });
 
