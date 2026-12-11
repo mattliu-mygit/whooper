@@ -237,6 +237,33 @@ fn git_refuses_commands_and_options_that_write_run_a_program_or_read_outside_the
         refused(&w, &all, "so ask-read refuses it");
     }
     assert!(!out.exists());
+    // A path outside the clone, alone or after a commit, which git looks for on disk, so its error
+    // would say whether the file exists, as git show HEAD:/etc/hosts's "exists on disk, but not in
+    // 'HEAD'" does.
+    for args in [
+        &["show", "HEAD:/etc/hosts"][..],
+        &["show", "HEAD:a/../../../etc/hosts"],
+        &["show", ":0:/etc/hosts"],
+        &["show", ":a/../../x"],
+        &["rev-parse", "/etc/hosts"],
+        &["rev-parse", "../x"],
+        &["rev-parse", "HEAD:/etc/hosts"],
+        &["log", ":!/etc/hosts"],
+        &["log", ":^/etc/hosts"],
+        &["log", ":/../x"],
+        &["log", "--oneline", "--", "a/../../x"],
+        &["diff", "HEAD", "--", "/etc/hosts"],
+        &["grep", "-n", "one", "HEAD:/etc/hosts"],
+        &["grep", "-e", "one", "/etc/hosts"],
+        &["grep", "one", "--", "../x"],
+        &["ls-tree", "HEAD", "/etc"],
+        &["blame", "HEAD", "--", "/etc/hosts"],
+        &["merge-base", "HEAD", "HEAD:/etc/hosts"],
+    ] {
+        let mut all = vec!["git", REPO];
+        all.extend(args);
+        refused(&w, &all, "names a path outside the clone");
+    }
     refused(
         &w,
         &["git", REPO, "log", "-nO/etc/passwd"],
@@ -323,6 +350,17 @@ fn git_passes_the_options_reviews_use() {
     assert_eq!(
         git(&["show", &format!("{head}:a.txt")]),
         "one\ntwo\n--flag\n"
+    );
+    assert_eq!(
+        git(&["show", &format!("{head}:./a.txt")]),
+        "one\ntwo\n--flag\n"
+    );
+    // :/<text> is the newest commit whose message matches text.
+    assert_eq!(git(&["log", "-1", "--format=%s", ":/base"]), "base\n");
+    // grep's first argument is its pattern, which may look like a path.
+    assert_eq!(
+        git(&["grep", "-c", "..", &head]),
+        format!("{head}:a.txt:3\n")
     );
     assert_eq!(
         git(&[
