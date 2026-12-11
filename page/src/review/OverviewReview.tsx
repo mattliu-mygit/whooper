@@ -5,6 +5,7 @@ import type { SinceTarget } from "../SinceImpact";
 import type { PageStore } from "../store";
 import { ExplainScope } from "./CodeExplain";
 import { ConnectionsView } from "./Connections";
+import { diffRequest, takeDiffRequest } from "./answerDrafts";
 import { ExamplesView } from "./Examples";
 import type { LastLook, ReviewMemory } from "./memory";
 import { ReviewTop } from "./ReviewTop";
@@ -60,6 +61,14 @@ export function OverviewReview(props: {
     openAt = lines;
     props.onMode("diff");
   };
+  // PROTOTYPE (answerDrafts.tsx): a draft from an Ask answer that shows in the Diff opens it.
+  createEffect(diffRequest, (asked) => {
+    if (untrack(() => props.mode) === "diff") return;
+    const request = takeDiffRequest(asked, store);
+    if (!request) return;
+    if (request.path) openInDiff({ path: request.path, start: request.start, end: request.end });
+    else untrack(() => props.onMode("diff"));
+  });
   const takeOpenAt = () => {
     const lines = openAt;
     openAt = null;

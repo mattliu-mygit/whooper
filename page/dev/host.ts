@@ -48,10 +48,11 @@ const query = new URLSearchParams(location.search);
 const frame = document.createElement("iframe");
 frame.title = "Whooper";
 frame.sandbox.add("allow-scripts");
-// PROTOTYPE: ?draft=A|B|C picks how an Ask answer becomes the review's message (src/review/messageDraft.tsx);
-// the page reads it from its own URL. It also gives the retry review (PR 131, with a message) and the
-// names review (PR 133, without one) an answered question each, and drafts each in a few seconds.
-// ?drafting=fail makes drafting fail, to see the answer as written offered instead.
+// PROTOTYPE: ?draft=A|B|C picks how an Ask answer becomes drafts placed on lines of the diff or in the
+// review's message (src/review/answerDrafts.tsx); the page reads it from its own URL. It also gives the
+// retry review (PR 131, with a message) and the names review (PR 133, without one) an answered question
+// each, citing two files, and drafts each in a few seconds. ?drafting=fail makes drafting fail, to see
+// the answer as written offered instead.
 const DRAFT = query.get("draft");
 frame.src = DRAFT ? `/index.html?draft=${encodeURIComponent(DRAFT)}` : "/index.html";
 document.body.append(frame);
@@ -67,31 +68,48 @@ const TABLE_ANSWER = [
   "",
   "Nothing else reads `slugify` after this PR.",
 ].join("\n");
-// The start of the follow-up that drafts a message (DRAFT_PREFIX in src/review/messageDraft.tsx).
-const isDraftQuestion = (question: string) => question.startsWith("Draft my review message from");
+// The start of the follow-up that drafts comments (DRAFT_PREFIX in src/review/answerDrafts.tsx).
+const isDraftQuestion = (question: string) => question.startsWith("Draft my review comments from");
 const DRAFT_ASKS = {
   [RETRY_RUN]: {
     question: "Does anything cap the delay between retries?",
     answer: [
-      "No. `RetryPolicy::delay` doubles the wait on every attempt and nothing caps it, so with the default 1 s base the fifth try waits 16 s.",
+      "No. `RetryPolicy::delay` doubles the wait on every attempt and nothing caps it, so the client's fifth try waits 4 s and a policy with more attempts grows fast.",
       "",
-      "- `src/retry.rs:6-8` computes `base * 2u64.pow(attempt)` with no `min`.",
+      "- `src/retry.rs:7` computes `250 * 2u64.pow(n)` with no `min`.",
+      "- `src/client.rs:2` builds the policy with `attempts: 5` and no limit on the wait.",
+      "- I added a test with `attempts: 12`: the last try waited 8.5 minutes, past the upload's 5-minute timeout in `src/client.rs:40`, so the upload fails before its last try runs.",
       "- `cargo test retry` passed, 4 tests; none checks a delay over 10 s.",
-      "- I added a test with `base = 30s`: the fifth try waited 8 minutes, past the upload's 5-minute timeout in `src/client.rs:40`, so the upload fails before its last try runs.",
     ].join("\n"),
-    drafted:
-      "One thing before I approve: nothing caps the delay. With a 30 s base, the fifth try waits 8 minutes, which is past the upload's 5-minute timeout, so the last try never runs. Could `delay` take a max, say 60 s, with a test that pins it?",
+    // Three drafts: two on changed lines of two files, and one citing a line outside the diff, which
+    // the page moves to the review message with a note.
+    drafted: [
+      "### src/retry.rs:7",
+      "**issue:** Nothing caps this delay. With 12 attempts the last try waits 8.5 minutes, so the upload's 5-minute timeout fires first. Could `delay` take a max, say 60 s?",
+      "",
+      "### src/client.rs:2",
+      "**question:** Should the client pass that max here once `RetryPolicy` has one? Five attempts wait 7.75 s in total today, which is fine, but nothing stops a bigger number.",
+      "",
+      "### src/client.rs:40",
+      "A test that pins the longest wait would keep this from coming back. `cargo test retry` has none over 10 s.",
+    ].join("\n"),
   },
   [NAME_RUN]: {
     question: "What happens to projects created before this change?",
     answer: [
       "They keep their buckets. `Create` checks the name only when a project is created, and nothing renames or re-checks existing projects.",
       "",
-      "- `internal/projects/create.go:11-13` calls `namePattern.MatchString` before `bucket.New`; `Rename` doesn't call it.",
+      "- `internal/projects/create.go:11` calls `ValidateName` before `newProject`; `Rename` doesn't call it.",
+      "- `internal/projects/name.go:6` allows `a--b`, which bucket names allow too.",
       "- `go test ./internal/projects/...` passed, 12 tests, including `TestCreateKeepsOldSlug`.",
     ].join("\n"),
-    drafted:
-      "Approving. I checked that projects created before this change keep their buckets: the name check runs only in `Create`, and `TestCreateKeepsOldSlug` covers it. The `a--b` nit is optional.",
+    drafted: [
+      "### internal/projects/create.go:11",
+      "**question:** Old projects skip this check, since only `Create` calls `ValidateName`. Is that on purpose? `TestCreateKeepsOldSlug` says yes, so a line in the description would help.",
+      "",
+      "### Review message",
+      "Approving. Projects created before this change keep their buckets, and the tests cover it.",
+    ].join("\n"),
   },
 };
 const draftShown: Record<string, Partial<Shown>> = DRAFT
@@ -170,9 +188,9 @@ Object.assign(window, { whooperHost: host });
 // PROTOTYPE: the switcher for ?draft, a small tab in the corner that opens on click and reloads the
 // page on the chosen variant. It lives in this dev window, outside the page, so no build carries it.
 const SWITCH = [
-  ["A", "Card in the Ask panel"],
-  ["B", "Drag to the message box"],
-  ["C", "Compare side by side"],
+  ["A", "Tray in the Ask panel"],
+  ["B", "Pending in the Diff"],
+  ["C", "Tray, with pins in the Diff"],
 ] as const;
 {
   const tab = document.createElement("div");
@@ -182,7 +200,7 @@ const SWITCH = [
   toggle.type = "button";
   toggle.setAttribute("aria-expanded", "false");
   toggle.style.cssText = "all:unset;cursor:pointer;padding:4px 8px;display:block;";
-  toggle.textContent = `Draft preview: ${DRAFT ?? "off"} ▸`;
+  toggle.textContent = `Drafts from Ask: ${DRAFT ?? "off"} ▸`;
   const menu = document.createElement("ul");
   menu.hidden = true;
   menu.style.cssText = "list-style:none;margin:0;padding:4px 0;border-top:1px solid #555;";
@@ -201,7 +219,7 @@ const SWITCH = [
   const show = (open: boolean) => {
     menu.hidden = !open;
     toggle.setAttribute("aria-expanded", String(open));
-    toggle.textContent = `Draft preview: ${DRAFT ?? "off"} ${open ? "▾" : "▸"}`;
+    toggle.textContent = `Drafts from Ask: ${DRAFT ?? "off"} ${open ? "▾" : "▸"}`;
   };
   toggle.addEventListener("click", () => show(menu.hidden));
   document.addEventListener("keydown", (e) => e.key === "Escape" && show(false));

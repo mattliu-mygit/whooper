@@ -4,7 +4,6 @@ import { createDecision, SubmitRefusal } from "../decision";
 import { overlayOpen, typing } from "../keys";
 import { draftFindings, threadReplies, type PageStore } from "../store";
 import { plural } from "../text";
-import { carrying, draftVariant, MessageDrop } from "./messageDraft";
 
 /**
  * The review's decision in the walkthrough: Comment or Approve, which whooper-draft saves at once, the
@@ -38,13 +37,6 @@ export function DecideBar(props: { store: PageStore; active: boolean; open: bool
     () => decision.refusal() ?? (error() || null),
     (urgent) => {
       if (urgent) props.onOpen();
-    },
-  );
-  // Variant B of the message draft: carrying an answer to the message box opens the bar.
-  createEffect(
-    () => (draftVariant() === "B" && carrying()?.store === store && carrying()?.run === store.state.review!.run_id) || null,
-    (carried) => {
-      if (carried) props.onOpen();
     },
   );
   onSettled(() => {
@@ -92,9 +84,6 @@ export function DecideBar(props: { store: PageStore; active: boolean; open: bool
           onInput={(e) => decision.typeMessage(e.currentTarget.value)}
           onChange={() => decision.saveMessage()}
         />
-        <Show when={draftVariant() === "B"}>
-          <MessageDrop store={store} />
-        </Show>
         <span class="decide-spacer" />
         <Show when={store.state.draftsSaid}>
           {(text) => (
