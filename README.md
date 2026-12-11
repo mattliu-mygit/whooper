@@ -2619,16 +2619,16 @@ Once every session ended, Whooper merges them (`src/sessions.rs`):
   `api/list.go` line 88 and session 2's at line 91 are one comment, "found by both"; session 2's
   `nit` at line 144 next to session 1's at 140 is another, "found by 1 of 2".
 - A finding one session reported and another left out in its `dropped` list at the same place (same
-  path and side, lines at most 3 apart; a left-out candidate has no kind) is disputed. It holds when
-  the reporting session's overview has a place at its line whose evidence kind is `ran`, which a
-  review gives a place only when a probe it ran shows it. Otherwise a check runs: a session of the
+  path and side, lines at most 3 apart; a left-out candidate has no kind) is disputed, and a check
+  runs for it, even when the reporting session's overview marks that place `ran`, since that label is
+  the session's own word and a bad session can claim it. The check is a session of the
   same agent and model, in session 1's worktrees with their tracked files put back as committed, that
   gets only that claim and the other session's reason, must run a probe, and answers valid, invalid,
   or that nothing it can run settles it, with its evidence, in `sessions/check-<n>/`, within 10
   minutes. It does not judge or rewrite the reviews. A finding found invalid moves to the left-out
   comments, with the dispute and the evidence as its reason; one found valid, or that the check
-  could not settle, stays in. Either way the page marks it disputed with both sessions' reasons and
-  what settled it.
+  could not settle, stays in. Either way the page marks it disputed with the other session's reason and
+  what the check found.
 - The verdict is `look_first` when any session says so, with that session's reason.
 - The page shows the overview, walkthrough, and examples of the session that said `look_first`, or
   when all agree, of the one with the most findings, the lower number on a tie, and a switch shows

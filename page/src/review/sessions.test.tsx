@@ -48,13 +48,13 @@ const sessions = (): SessionsRecord => {
       "s1-f1": { found_by: [1, 2] },
       "s1-f2": {
         found_by: [1],
-        disputed: { dropped_by: 2, drop_id: "s2-d1", drop_reason: "the loop runs once first", evidence: null, check: { by: "session", valid: true, evidence: "Ran send with attempts 0 at head: no request." } },
+        disputed: { dropped_by: 2, drop_id: "s2-d1", drop_reason: "the loop runs once first", check: { valid: true, evidence: "Ran send with attempts 0 at head: no request." } },
       },
     },
     dropped: {
       "s2-f1": {
         found_by: [2],
-        disputed: { dropped_by: 1, drop_id: "s1-d1", drop_reason: "send stops on a 400", evidence: null, check: { by: "session", valid: false, evidence: "Ran send with a 400 at head: one try." } },
+        disputed: { dropped_by: 1, drop_id: "s1-d1", drop_reason: "send stops on a 400", check: { valid: false, evidence: "Ran send with a 400 at head: one try." } },
       },
     },
   };

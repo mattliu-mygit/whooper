@@ -713,10 +713,8 @@ export interface SessionSummary {
   places_patch?: string | null;
 }
 
-/** Whether a disputed comment holds: by the reporting session's own probe (evidence) or a check
- * session's (session); valid null when the check couldn't tell. */
+/** Whether the check session found a disputed comment holds; valid null when it couldn't tell. */
 export interface SessionCheck {
-  by: "evidence" | "session";
   valid: boolean | null;
   evidence: string;
 }
@@ -725,7 +723,7 @@ export interface SessionCheck {
  * what settled it; check is null until a check ends. */
 export interface SessionFinding {
   found_by: number[];
-  disputed?: { dropped_by: number; drop_id: string; drop_reason: string | null; evidence: string | null; check: SessionCheck | null };
+  disputed?: { dropped_by: number; drop_id: string; drop_reason: string | null; check: SessionCheck | null };
 }
 
 /** sessions.json: how a review's sessions merged. `of` counts the sessions whose findings merged,

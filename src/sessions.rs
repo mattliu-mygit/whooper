@@ -10,11 +10,11 @@
 //!   page shows (shown), else of the lowest-numbered session that found it, and sessions.json says which
 //!   sessions found it, which the page shows as "found by both" or "found by 1 of 2".
 //! - A finding one session reported and another left out in its dropped list at the same place (path,
-//!   side, lines at most NEAR apart; a dropped candidate has no kind) is disputed. It holds when the
-//!   reporting session's overview has a place at its line whose evidence kind is ran, which the review
-//!   prompt gives only to a place a probe showed; otherwise a check session (src/review.rs) runs a probe
-//!   for that one claim and answers valid or invalid (settle). A finding found invalid moves to the
-//!   dropped list, so it starts left out; one found valid, or whose check could not tell, stays in.
+//!   side, lines at most NEAR apart; a dropped candidate has no kind) is disputed, and a check session
+//!   (src/review.rs) runs a probe for that one claim and answers valid or invalid (settle). The
+//!   reporting session's own overview settles nothing, even a place it marks ran: that label is the
+//!   session's own word, and a bad session can claim it. A finding found invalid moves to the dropped
+//!   list, so it starts left out; one found valid, or whose check could not tell, stays in.
 //! - The verdict is look_first when any session says so, with the reason of the session shown.
 //! - The session shown, whose overview, walkthrough, and examples the review's top level holds, is the
 //!   one that said look_first, or when all agree, the one with the most findings; ties go to the
@@ -48,11 +48,10 @@ pub fn check_dir(run: &Path, n: usize) -> PathBuf {
     run.join(DIR).join(format!("check-{n}"))
 }
 
-/// What one session left: its findings.json once it fit the schema, its overview, and why it failed.
+/// What one session left: its findings.json once it fit the schema, and why it failed.
 pub struct Session {
     pub n: usize,
     pub result: Option<Value>,
-    pub overview: Option<Value>,
     pub failure: Option<String>,
 }
 
@@ -107,27 +106,6 @@ fn prefixed(item: &Value, n: usize) -> Value {
     let id = item["id"].as_str().unwrap_or_default().to_string();
     item["id"] = json!(format!("s{n}-{id}"));
     item
-}
-
-/// The evidence the reporting session's overview gives finding: the detail of a place at its line
-/// whose evidence kind is ran, which the review prompt gives a place only when a probe showed it.
-fn ran_evidence(overview: Option<&Value>, finding: &Value) -> Option<String> {
-    let line = finding["line"].as_i64()?;
-    list(overview?, "places")
-        .find(|place| {
-            place["path"] == finding["path"]
-                && place["evidence"]["kind"] == "ran"
-                && place["start_line"]
-                    .as_i64()
-                    .zip(place["end_line"].as_i64())
-                    .is_some_and(|(start, end)| start - NEAR <= line && line <= end + NEAR)
-        })
-        .map(|place| {
-            place["evidence"]["detail"]
-                .as_str()
-                .unwrap_or("")
-                .to_string()
-        })
 }
 
 /// How each session ended, for sessions.json.
@@ -235,27 +213,18 @@ pub fn merge(sessions: &[Session]) -> Option<Merged> {
         if let Some(at) = at {
             let (dropped_by, drop, used) = &mut dropped[at];
             *used = true;
-            let found_by = g.members[0];
-            let overview = sessions
-                .iter()
-                .find(|s| s.n == found_by)
-                .and_then(|s| s.overview.as_ref());
-            let evidence = ran_evidence(overview, &g.finding);
             entry["disputed"] = json!({
                 "dropped_by": *dropped_by,
                 "drop_id": drop["id"],
                 "drop_reason": drop["reason"],
-                "evidence": evidence,
-                "check": evidence.as_ref().map(|e| json!({"by": "evidence", "valid": true, "evidence": e})),
+                "check": null,
             });
-            if evidence.is_none() {
-                checks.push(Dispute {
-                    finding: g.finding.clone(),
-                    found_by,
-                    drop: drop.clone(),
-                    dropped_by: *dropped_by,
-                });
-            }
+            checks.push(Dispute {
+                finding: g.finding.clone(),
+                found_by: g.members[0],
+                drop: drop.clone(),
+                dropped_by: *dropped_by,
+            });
         }
         record["findings"][id] = entry;
     }
@@ -312,8 +281,7 @@ pub fn settle(merged: &mut Merged, id: &str, check: Check) {
     else {
         return;
     };
-    entry["disputed"]["check"] =
-        json!({"by": "session", "valid": check.valid, "evidence": check.evidence});
+    entry["disputed"]["check"] = json!({"valid": check.valid, "evidence": check.evidence});
     if check.valid != Some(false) {
         merged.record["findings"][id] = entry;
         return;
@@ -428,13 +396,8 @@ pub fn log(run: &Path, merged: &Merged, count: usize) -> String {
                 let c = &d["check"];
                 text += &match c["valid"].as_bool() {
                     Some(v) => format!(
-                        "; {} by {}: {}",
+                        "; the check found it {}: {}",
                         if v { "holds" } else { "does not hold" },
-                        if c["by"] == "evidence" {
-                            "its own probe"
-                        } else {
-                            "the check"
-                        },
                         c["evidence"].as_str().unwrap_or("")
                     ),
                     None => format!(
@@ -515,7 +478,6 @@ mod tests {
         Session {
             n,
             result: Some(result),
-            overview: None,
             failure: None,
         }
     }
@@ -688,49 +650,6 @@ mod tests {
         assert_eq!(left, [&json!("s2-d2")]);
     }
 
-    #[test]
-    fn a_disputed_finding_whose_own_probe_shows_it_holds_without_a_check() {
-        let one = result(
-            "look_first",
-            "r",
-            vec![finding(
-                "f1",
-                STORE,
-                40,
-                "caller_visible_bug",
-                "An empty cursor pages from the start",
-            )],
-            vec![],
-        );
-        let two = result(
-            "approve_once_ci_passes",
-            "r",
-            vec![],
-            vec![dropped("d1", STORE, 40, "reads fine")],
-        );
-        let mut first = session(1, one);
-        first.overview = Some(json!({"places": [
-            {"path": STORE, "start_line": 36, "end_line": 41,
-             "evidence": {"kind": "ran", "detail": "Ran TestEmptyCursor at head: page 2 repeats page 1."}}]}));
-        let merged = merge(&[first, session(2, two)]).unwrap();
-        assert!(merged.checks.is_empty());
-        assert_eq!(
-            merged.record["findings"]["s1-f1"]["disputed"]["check"],
-            json!({"by": "evidence", "valid": true, "evidence": "Ran TestEmptyCursor at head: page 2 repeats page 1."})
-        );
-        // A place read without running anything settles nothing.
-        let mut read = session(1, merge_input_one());
-        read.overview = Some(json!({"places": [
-            {"path": STORE, "start_line": 36, "end_line": 41, "evidence": {"kind": "read", "detail": "Read it."}}]}));
-        let two = result(
-            "approve_once_ci_passes",
-            "r",
-            vec![],
-            vec![dropped("d1", STORE, 40, "reads fine")],
-        );
-        assert_eq!(merge(&[read, session(2, two)]).unwrap().checks.len(), 1);
-    }
-
     fn merge_input_one() -> Value {
         result(
             "look_first",
@@ -806,7 +725,7 @@ mod tests {
             assert_eq!(ids(&merged), ["s1-f1"]);
             assert_eq!(
                 merged.record["findings"]["s1-f1"]["disputed"]["check"],
-                json!({"by": "session", "valid": valid, "evidence": "e"})
+                json!({"valid": valid, "evidence": "e"})
             );
         }
     }
@@ -816,7 +735,6 @@ mod tests {
         let failed = Session {
             n: 2,
             result: None,
-            overview: None,
             failure: Some("the review run passed its 45-minute limit".into()),
         };
         let merged = merge(&[session(1, merge_input_one()), failed]).unwrap();
@@ -830,7 +748,6 @@ mod tests {
         let none = Session {
             n: 1,
             result: None,
-            overview: None,
             failure: Some("x".into()),
         };
         assert!(merge(&[none]).is_none());
