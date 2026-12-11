@@ -10,7 +10,8 @@
 //!   The agents' `gh` runs this (src/agent/github.rs).
 //! - `pr <owner/repo> <n>` fetches PR n's head into Whooper's clone of the repo, checks its files out
 //!   read-only in a folder of their own (src/ask_trees.rs), and prints its commit and that folder.
-//! - `git <owner/repo> <subcommand> [args]` runs one of git's read commands in that clone.
+//! - `git <owner/repo> <subcommand> [args]` runs one of git's read commands in that clone, with only
+//!   the options GIT_READS lists for it.
 //!
 //! A read it refuses exits gh_reads::REFUSED.
 
@@ -30,35 +31,247 @@ fn die(message: impl Into<String>) -> Exit {
 
 const USAGE: &str = "usage: whooper ask-read github <gh read>, such as pr view <n> -R <owner/repo>, or <endpoint> [--jq <expr>] [--paginate] [--slurp] [--include] [-f <key>=<value>]... for repos/<owner>/<repo>/..., whooper ask-read pr <owner/repo> <n>, which prints the head's commit and the folder its files are checked out in, or whooper ask-read git <owner/repo> <log|show|diff|grep|ls-tree|blame|merge-base|rev-parse> [args]";
 
-/// The git commands `git` runs, each of which only reads the repository.
-const GIT_READS: [&str; 8] = [
-    "log",
-    "show",
-    "diff",
-    "grep",
-    "ls-tree",
-    "blame",
-    "merge-base",
-    "rev-parse",
+/// What an option of a git read takes after its name, which must be what git takes: were git to take
+/// the next argument as the value of an option listed here as taking none, checked would read that
+/// argument as an option, and might take the one after it as its value, which git would then read
+/// as an option of its own.
+#[derive(Clone, Copy, PartialEq)]
+enum Takes {
+    Nothing,
+    /// A value, which git always takes: attached, as --name=value or -Xvalue, or else the next
+    /// argument, even one that starts with '-'.
+    Text,
+    /// A whole number, taken as Text is.
+    Number,
+    /// An optional value, which git takes only attached, so the next argument is never it.
+    Attached,
+}
+
+/// An option of a git read: its names, the long one first, and what it takes.
+struct Opt(&'static [&'static str], Takes);
+
+use Takes::{Attached, Nothing, Number, Text};
+
+/// Diff options of log, show, and diff.
+const DIFF: &[Opt] = &[
+    Opt(&["--patch", "-p", "-u"], Nothing),
+    Opt(&["--no-patch", "-s"], Nothing),
+    Opt(&["--unified", "-U"], Attached),
+    Opt(&["--function-context", "-W"], Nothing),
+    Opt(&["--stat"], Attached),
+    Opt(&["--shortstat"], Nothing),
+    Opt(&["--numstat"], Nothing),
+    Opt(&["--summary"], Nothing),
+    Opt(&["--name-only"], Nothing),
+    Opt(&["--name-status"], Nothing),
+    Opt(&["--raw"], Nothing),
+    Opt(&["--find-renames", "-M"], Attached),
+    Opt(&["--find-copies", "-C"], Attached),
+    Opt(&["--no-renames"], Nothing),
+    Opt(&["--diff-filter"], Text),
+    Opt(&["-S"], Text),
+    Opt(&["-G"], Text),
+    Opt(&["--pickaxe-regex"], Nothing),
+    Opt(&["--pickaxe-all"], Nothing),
+    Opt(&["--ignore-all-space", "-w"], Nothing),
+    Opt(&["--ignore-space-change", "-b"], Nothing),
+    Opt(&["--ignore-blank-lines"], Nothing),
+    Opt(&["--word-diff"], Attached),
+    Opt(&["--color-words"], Attached),
+    Opt(&["--minimal"], Nothing),
+    Opt(&["--patience"], Nothing),
+    Opt(&["--histogram"], Nothing),
+    Opt(&["--text", "-a"], Nothing),
+    Opt(&["-R"], Nothing),
+    Opt(&["--abbrev"], Attached),
+    Opt(&["--color"], Attached),
+    Opt(&["--no-color"], Nothing),
+    Opt(&["--no-ext-diff"], Nothing),
+    Opt(&["--no-textconv"], Nothing),
 ];
 
-/// Options of those commands that write a file, run a program, or read a file outside the clone, which
-/// `git` refuses, each as the start of a long option, and each start of one's name, such as
-/// --open-files, which git takes for the whole name. A denylist, as of git 2.50: an option a newer git
-/// adds that writes or runs something needs adding here.
-const GIT_REFUSED: [&str; 8] = [
-    "--output",
-    "--open-files-in-pager",
-    "--ext-diff",
-    "--textconv",
-    "--no-index",
-    "--orderfile",
-    "--contents",
-    "--ignore-revs-file",
+/// Options of log and show that pick and print commits.
+const COMMITS: &[Opt] = &[
+    Opt(&["--max-count", "-n"], Number),
+    Opt(&["--skip"], Number),
+    Opt(&["--since"], Text),
+    Opt(&["--after"], Text),
+    Opt(&["--until"], Text),
+    Opt(&["--before"], Text),
+    Opt(&["--author"], Text),
+    Opt(&["--committer"], Text),
+    Opt(&["--grep"], Text),
+    Opt(&["--all-match"], Nothing),
+    Opt(&["--invert-grep"], Nothing),
+    Opt(&["--regexp-ignore-case", "-i"], Nothing),
+    Opt(&["--extended-regexp", "-E"], Nothing),
+    Opt(&["--fixed-strings", "-F"], Nothing),
+    Opt(&["--oneline"], Nothing),
+    Opt(&["--format"], Attached),
+    Opt(&["--pretty"], Attached),
+    Opt(&["--date"], Text),
+    Opt(&["--abbrev-commit"], Nothing),
+    Opt(&["--no-abbrev-commit"], Nothing),
+    Opt(&["--decorate"], Attached),
+    Opt(&["--no-decorate"], Nothing),
+    Opt(&["--all"], Nothing),
+    Opt(&["--first-parent"], Nothing),
+    Opt(&["--no-merges"], Nothing),
+    Opt(&["--merges"], Nothing),
+    Opt(&["--reverse"], Nothing),
+    Opt(&["--follow"], Nothing),
+    Opt(&["--graph"], Nothing),
+    Opt(&["--topo-order"], Nothing),
+    Opt(&["--date-order"], Nothing),
+    Opt(&["--full-history"], Nothing),
+    Opt(&["--simplify-by-decoration"], Nothing),
+    Opt(&["--left-right"], Nothing),
+    Opt(&["--cc"], Nothing),
+    Opt(&["-m"], Nothing),
 ];
 
-/// Options of those commands whose names start a name GIT_REFUSED holds, which git takes as themselves.
-const GIT_KEPT: [&str; 2] = ["--text", "--ignore-rev"];
+/// A git command `git` runs, which only reads the repository, with the options it passes.
+struct GitRead {
+    name: &'static str,
+    options: &'static [&'static [Opt]],
+    /// Whether `-<n>` is an option, as log's -3, which is -n 3, and grep's, which is -C 3.
+    counts: bool,
+}
+
+/// The git commands `git` runs and the options each passes, an allowlist of options that read the
+/// clone, each with what git 2.56 takes after it. Every other option is refused: those that write a
+/// file, run a program, or read outside the clone, such as --output, --ext-diff, --textconv,
+/// --no-index, -O, grep's -f and --open-files-in-pager, and blame's -S, --contents, and
+/// --ignore-revs-file, and any a newer git adds. An option a review needs gets added here.
+const GIT_READS: [GitRead; 8] = [
+    GitRead {
+        name: "log",
+        options: &[DIFF, COMMITS, &[Opt(&["-L"], Text)]],
+        counts: true,
+    },
+    GitRead {
+        name: "show",
+        options: &[DIFF, COMMITS],
+        counts: false,
+    },
+    GitRead {
+        name: "diff",
+        options: &[DIFF, &[Opt(&["--merge-base"], Nothing)]],
+        counts: false,
+    },
+    GitRead {
+        name: "grep",
+        options: &[&[
+            Opt(&["--line-number", "-n"], Nothing),
+            Opt(&["--ignore-case", "-i"], Nothing),
+            Opt(&["--word-regexp", "-w"], Nothing),
+            Opt(&["--invert-match", "-v"], Nothing),
+            Opt(&["--extended-regexp", "-E"], Nothing),
+            Opt(&["--fixed-strings", "-F"], Nothing),
+            Opt(&["--basic-regexp", "-G"], Nothing),
+            Opt(&["--perl-regexp", "-P"], Nothing),
+            Opt(&["-e"], Text),
+            Opt(&["--and"], Nothing),
+            Opt(&["--or"], Nothing),
+            Opt(&["--not"], Nothing),
+            Opt(&["--all-match"], Nothing),
+            Opt(&["--files-with-matches", "-l"], Nothing),
+            Opt(&["--name-only"], Nothing),
+            Opt(&["--files-without-match", "-L"], Nothing),
+            Opt(&["--count", "-c"], Nothing),
+            Opt(&["--only-matching", "-o"], Nothing),
+            Opt(&["--quiet", "-q"], Nothing),
+            Opt(&["--max-count", "-m"], Number),
+            Opt(&["--context", "-C"], Number),
+            Opt(&["--before-context", "-B"], Number),
+            Opt(&["--after-context", "-A"], Number),
+            Opt(&["--show-function", "-p"], Nothing),
+            Opt(&["--function-context", "-W"], Nothing),
+            Opt(&["--text", "-a"], Nothing),
+            Opt(&["-I"], Nothing),
+            Opt(&["-h"], Nothing),
+            Opt(&["-H"], Nothing),
+            Opt(&["--full-name"], Nothing),
+            Opt(&["--heading"], Nothing),
+            Opt(&["--break"], Nothing),
+            Opt(&["--column"], Nothing),
+            Opt(&["--max-depth"], Number),
+            Opt(&["--color"], Attached),
+            Opt(&["--no-color"], Nothing),
+        ]],
+        counts: true,
+    },
+    GitRead {
+        name: "ls-tree",
+        options: &[&[
+            Opt(&["-r"], Nothing),
+            Opt(&["-d"], Nothing),
+            Opt(&["-t"], Nothing),
+            Opt(&["--long", "-l"], Nothing),
+            Opt(&["--name-only"], Nothing),
+            Opt(&["--name-status"], Nothing),
+            Opt(&["--object-only"], Nothing),
+            Opt(&["--full-name"], Nothing),
+            Opt(&["--full-tree"], Nothing),
+            Opt(&["--format"], Text),
+            Opt(&["--abbrev"], Attached),
+        ]],
+        counts: false,
+    },
+    GitRead {
+        name: "blame",
+        options: &[&[
+            Opt(&["-L"], Text),
+            Opt(&["--ignore-rev"], Text),
+            Opt(&["--show-email", "-e"], Nothing),
+            Opt(&["--show-name", "-f"], Nothing),
+            Opt(&["--show-number", "-n"], Nothing),
+            Opt(&["--porcelain", "-p"], Nothing),
+            Opt(&["--line-porcelain"], Nothing),
+            Opt(&["-c"], Nothing),
+            Opt(&["-t"], Nothing),
+            Opt(&["-l"], Nothing),
+            Opt(&["-s"], Nothing),
+            Opt(&["-w"], Nothing),
+            Opt(&["-b"], Nothing),
+            Opt(&["-M"], Attached),
+            Opt(&["-C"], Attached),
+            Opt(&["--root"], Nothing),
+            Opt(&["--minimal"], Nothing),
+            Opt(&["--abbrev"], Attached),
+            Opt(&["--date"], Text),
+            Opt(&["--since"], Text),
+            Opt(&["--first-parent"], Nothing),
+            Opt(&["--reverse"], Nothing),
+            Opt(&["--color-lines"], Nothing),
+            Opt(&["--color-by-age"], Nothing),
+        ]],
+        counts: false,
+    },
+    GitRead {
+        name: "merge-base",
+        options: &[&[
+            Opt(&["--all", "-a"], Nothing),
+            Opt(&["--octopus"], Nothing),
+            Opt(&["--independent"], Nothing),
+            Opt(&["--is-ancestor"], Nothing),
+            Opt(&["--fork-point"], Nothing),
+        ]],
+        counts: false,
+    },
+    GitRead {
+        name: "rev-parse",
+        options: &[&[
+            Opt(&["--verify"], Nothing),
+            Opt(&["--quiet", "-q"], Nothing),
+            Opt(&["--short"], Attached),
+            Opt(&["--abbrev-ref"], Attached),
+            Opt(&["--symbolic"], Nothing),
+            Opt(&["--symbolic-full-name"], Nothing),
+        ]],
+        counts: false,
+    },
+];
 
 /// How long a git command ask-read runs under the clone's flock may take. Reviews and asks wait for the
 /// flock, and a search through old files' contents, such as log -S, can take hours in the blob-less
@@ -186,40 +399,128 @@ fn pr(repo: &str, n: &str) -> Result<()> {
     Ok(())
 }
 
-/// git <sub> [args] in repo's clone, for sub one of GIT_READS, refusing GIT_REFUSED's options, -O, which
-/// reads a file or for grep runs a program, and for grep -f, which reads patterns from a file. It holds
-/// the clone's flock, as a review does from its fetch through its checkouts, since reading a file the
-/// blob-less clone lacks fetches it.
+/// git <sub> [args] in repo's clone, for sub one of GIT_READS, with only the options it passes
+/// (checked). It holds the clone's flock, as a review does from its fetch through its checkouts, since
+/// reading a file the blob-less clone lacks fetches it.
 fn git(repo: &str, sub: &str, args: &[String]) -> Result<()> {
-    if !GIT_READS.contains(&sub) {
+    let Some(read) = GIT_READS.iter().find(|r| r.name == sub) else {
         return Err(refuse(format!(
             "git {sub} is not one of the read commands ask-read runs: {}",
-            GIT_READS.join(", ")
+            GIT_READS.map(|r| r.name).join(", ")
         )));
-    }
-    for arg in args {
-        let short = arg.strip_prefix('-').filter(|s| !s.starts_with('-'));
-        let name = arg.split('=').next().unwrap_or(arg);
-        let abbreviates =
-            |o: &str| name.len() > 2 && o.starts_with(name) && !GIT_KEPT.contains(&name);
-        let refused = GIT_REFUSED
-            .iter()
-            .any(|o| arg.starts_with(o) || abbreviates(o))
-            || short
-                .is_some_and(|s| s.starts_with('O') || (sub == "grep" && s.contains(['f', 'O'])))
-            || (sub == "grep" && abbreviates("--file"));
-        if refused {
-            return Err(refuse(format!(
-                "git {sub} {arg} could write a file, run a program, or read outside the clone, so ask-read refuses it"
-            )));
-        }
-    }
+    };
+    checked(read, args)?;
     let clone = clone_of(repo)?;
     let _held = crate::lock::wait_exclusive(&clone.join(".git"))?;
-    match limited(git_in(&clone).arg(sub).args(args), sub, GIT_LIMIT)? {
+    // git takes a unique start of a long option's name for the whole name; checked passes only whole
+    // names, and this has git refuse the rest too.
+    let mut command = git_in(&clone);
+    command
+        .env("GIT_TEST_DISALLOW_ABBREVIATED_OPTIONS", "1")
+        .arg(sub)
+        .args(args);
+    match limited(&mut command, sub, GIT_LIMIT)? {
         0 => Ok(()),
         code => Err(Exit::new(code, "")),
     }
+}
+
+/// Refuses args unless each option is one read passes, named in full, with the value it takes, and,
+/// for diff, unless every other argument stays inside the clone. Short options may come together, as
+/// -nw, and a letter that takes a value takes the rest, as -U5 or -L10,20, as git reads them. An
+/// argument that starts with '-' is an option until `--`, after which every argument is a path.
+fn checked(read: &GitRead, args: &[String]) -> Result<()> {
+    let sub = read.name;
+    let find = |name: &str| {
+        read.options
+            .iter()
+            .flat_map(|group| group.iter())
+            .find(|o| o.0.contains(&name))
+    };
+    let not_passed = |what: &str| {
+        let all: Vec<String> = read
+            .options
+            .iter()
+            .flat_map(|group| group.iter())
+            .map(|o| o.0.join("/"))
+            .collect();
+        refuse(format!(
+            "{what} is not an option ask-read passes to git {sub}, so ask-read refuses it; it passes only options that read the clone: {}{}",
+            all.join(", "),
+            if read.counts { ", -<n>" } else { "" }
+        ))
+    };
+    let mut rest = args.iter();
+    let mut options = true;
+    while let Some(arg) = rest.next() {
+        if !options || !arg.starts_with('-') {
+            // With two paths, one outside the repository, git diff compares the files themselves,
+            // as --no-index does, so it would print any file.
+            if sub == "diff" && (arg.starts_with('/') || arg.split('/').any(|part| part == "..")) {
+                return Err(refuse(format!(
+                    "git diff {arg} names a path outside the clone, which git diff would read, so ask-read refuses it"
+                )));
+            }
+            continue;
+        }
+        if arg == "--" {
+            options = false;
+            continue;
+        }
+        if read.counts && arg.len() > 1 && arg[1..].bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        // Each option in arg, with its value when attached: one long option, or each short one of
+        // a cluster up to the first that takes a value, which takes the rest.
+        let given: Vec<(String, Option<&str>)> = if arg.starts_with("--") {
+            match arg.split_once('=') {
+                Some((name, value)) => vec![(name.to_string(), Some(value))],
+                None => vec![(arg.clone(), None)],
+            }
+        } else {
+            let mut given = vec![];
+            for (i, letter) in arg.char_indices().skip(1) {
+                let name = format!("-{letter}");
+                if find(&name).is_some_and(|o| o.1 != Nothing) {
+                    let attached = &arg[i + letter.len_utf8()..];
+                    given.push((name, Some(attached).filter(|v| !v.is_empty())));
+                    break;
+                }
+                given.push((name, None));
+            }
+            given
+        };
+        if given.is_empty() {
+            return Err(not_passed(arg));
+        }
+        for (name, value) in given {
+            let what = if name == *arg || arg.starts_with("--") {
+                name.clone()
+            } else {
+                format!("{name} in {arg}")
+            };
+            let Some(Opt(_, takes)) = find(&name) else {
+                return Err(not_passed(&what));
+            };
+            let value = match (takes, value) {
+                (Nothing, Some(_)) => {
+                    return Err(refuse(format!("git {sub} {name} takes no value")));
+                }
+                (Nothing | Attached, _) => continue,
+                (Text | Number, Some(value)) => value,
+                (Text | Number, None) => rest
+                    .next()
+                    .ok_or_else(|| refuse(format!("git {sub} {name} needs a value")))?,
+            };
+            if *takes == Number && (value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()))
+            {
+                return Err(refuse(format!(
+                    "git {sub} {name} takes a whole number, not {value}"
+                )));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Runs git command, the git subcommand sub, which holds the clone's flock, and returns its exit code,

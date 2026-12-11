@@ -214,12 +214,142 @@ fn git_refuses_commands_and_options_that_write_run_a_program_or_read_outside_the
         &["grep", "--fil=/etc/passwd", "HEAD"],
         &["blame", "--conten=/etc/passwd", "a.txt"],
         &["blame", "--ignore-revs=/etc/passwd", "a.txt"],
+        // Options it doesn't list, such as these, which read a file or run a program.
+        &["blame", "-S", "/etc/hosts", "a.txt"],
+        &["blame", "-nS/etc/hosts", "a.txt"],
+        &["blame", "--ignore-revs-file", "/etc/passwd", "a.txt"],
+        &["diff", "-pO/etc/passwd"],
+        &["show", "-sO/etc/passwd", "HEAD"],
+        &["log", "-pO/etc/passwd"],
+        &["diff", "-U", "--output=x"],
+        &["log", "-c", "core.pager=sh"],
+        &["log", "--show-signature", "-1"],
+        &["grep", "--untracked", "one"],
+        // Nor shortened names, even of options it passes.
+        &["log", "--onel"],
+        &["grep", "--line-n", "one", "HEAD"],
+        // With two paths, one outside the repository, git diff compares the files themselves.
+        &["diff", "/etc/hosts", "a.txt"],
+        &["diff", "--", "a.txt", "../../../../../../etc/hosts"],
     ] {
         let mut all = vec!["git", REPO];
         all.extend(args);
         refused(&w, &all, "so ask-read refuses it");
     }
     assert!(!out.exists());
+    refused(
+        &w,
+        &["git", REPO, "log", "-nO/etc/passwd"],
+        "git log -n takes a whole number, not O/etc/passwd",
+    );
+    refused(
+        &w,
+        &["git", REPO, "log", "--oneline=x"],
+        "git log --oneline takes no value",
+    );
+    refused(
+        &w,
+        &["git", REPO, "grep", "-n", "-e"],
+        "git grep -e needs a value",
+    );
+}
+
+#[test]
+fn git_passes_the_options_reviews_use() {
+    let w = Whooper::new();
+    let (_, base) = w.pull_request(
+        &[("a.txt", "one\n--flag\n")],
+        &[("a.txt", "one\ntwo\n--flag\n")],
+    );
+    let head = w.git(&w.root().join("origin"), &["rev-parse", "pr-12"]);
+    let git = |args: &[&str]| {
+        let mut all = vec!["ask-read", "git", REPO];
+        all.extend(args);
+        w.ok(&all)
+    };
+    assert_eq!(
+        git(&["log", "--oneline", "-1", "--format=%s", &head]),
+        "the PR\n"
+    );
+    assert_eq!(
+        git(&["log", "-n", "1", "--format=%s", "--date=short", &head]),
+        "the PR\n"
+    );
+    assert_eq!(
+        git(&[
+            "log",
+            "-2",
+            "--format=%s",
+            "--no-merges",
+            &head,
+            "--",
+            "a.txt"
+        ]),
+        "the PR\nbase\n"
+    );
+    assert_eq!(git(&["log", "--format=%s", "-Stwo", &head]), "the PR\n");
+    assert_eq!(
+        git(&[
+            "log",
+            "--format=%s",
+            "-G",
+            "t.o",
+            "--since",
+            "2000-01-01",
+            &head
+        ]),
+        "the PR\n"
+    );
+    assert!(git(&["log", "-L1,2:a.txt", "--format=%s", &head]).starts_with("the PR\n"));
+    assert_eq!(
+        git(&["diff", "--stat=60", "--name-only", &base, &head]),
+        "a.txt\n"
+    );
+    assert!(
+        git(&[
+            "diff",
+            "-U1",
+            "--word-diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            &base,
+            &head,
+            "--",
+            "a.txt"
+        ])
+        .contains("{+two+}")
+    );
+    assert!(git(&["show", "--stat", "--format=%s", &head]).starts_with("the PR\n"));
+    assert_eq!(
+        git(&["show", &format!("{head}:a.txt")]),
+        "one\ntwo\n--flag\n"
+    );
+    assert_eq!(
+        git(&[
+            "grep", "-n", "-i", "-e", "TWO", "-e", "--flag", &head, "--", "a.txt"
+        ]),
+        format!("{head}:a.txt:2:two\n{head}:a.txt:3:--flag\n")
+    );
+    assert_eq!(
+        git(&["grep", "-nA1", "-m1", "-E", "tw.", &head]),
+        format!("{head}:a.txt:2:two\n{head}:a.txt-3---flag\n")
+    );
+    assert_eq!(
+        git(&["grep", "-c", "-w", "one", &head]),
+        format!("{head}:a.txt:1\n")
+    );
+    assert_eq!(
+        git(&["blame", "-s", "-nL", "2,2", &head, "--", "a.txt"])
+            .split_whitespace()
+            .nth(1),
+        Some("2")
+    );
+    assert_eq!(git(&["ls-tree", "-r", "--name-only", &head]), "a.txt\n");
+    assert_eq!(git(&["merge-base", "--is-ancestor", &base, &head]), "");
+    assert_eq!(
+        git(&["rev-parse", "--short=12", &head]),
+        format!("{}\n", &head[..12])
+    );
 }
 
 #[test]
