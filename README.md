@@ -2743,7 +2743,11 @@ folders, so go builds a review's code at paths an earlier review built at and re
 of the packages that did not change (see the Go build cache below), and git rewrites only the files
 that differ. The review that takes a folder checks out its commits over what is there, discarding
 changes, and removes every untracked and ignored file; a worktree git cannot reuse, such as one the
-clone no longer knows, is checked out anew. A review that ends cleans its worktrees the same way, so
+clone no longer knows, is checked out anew. So is one an earlier PR's code left hiding files from a
+checkout: a sparse checkout, files marked skip-worktree, whose edits a forced checkout keeps, or
+files marked assume-unchanged, whose later edits git diff doesn't show. Checking for those takes under
+30 ms a worktree on example-org/widgets; checking a worktree out anew takes about 6 s there, against 0.6 s to
+reuse it. A review that ends cleans its worktrees the same way, so
 a folder no review holds keeps no file a review made, such as installed dependencies. It cleans them
 under the clone's lock, and when another command holds the lock for 5 minutes, without it, so a
 review that is done always ends. A review killed
