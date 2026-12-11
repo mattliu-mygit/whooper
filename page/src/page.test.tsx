@@ -332,6 +332,22 @@ describe("Whooper's page with the fake host", () => {
     expect(host.calls("submit")).toEqual([[newest, "--approve-anyway"], [newest, "--approve-anyway", "--allow-mentions"]]);
   }, 30_000);
 
+  it("drops the question before an approval that is not safe once the user chooses Comment", async () => {
+    const newest = "20310727T011502Z-107";
+    const host = renderWithFakeHost({ openOnReady: `/reviews/${newest}`, confirmSubmit: () => true });
+    const bar = await screen.findByRole("region", { name: "Submit review" }, SLOW);
+    fireEvent.click(within(bar).getByRole("radio", { name: "Approve" }));
+    await waitFor(() => expect(within(bar).getByRole("radio", { name: "Approve" })).toBeChecked());
+    fireEvent.click(await enabled(() => within(bar).getByRole("button", { name: "Submit review" })));
+    expect(await within(bar).findByText(/Approve anyway, or post as a comment\?/)).toBeInTheDocument();
+
+    fireEvent.click(await enabled(() => within(bar).getByRole("radio", { name: "Comment" })));
+    await waitFor(() => expect(within(bar).getByRole("radio", { name: "Comment" })).toBeChecked());
+    expect(within(bar).queryByText(/Approve anyway, or post as a comment\?/)).not.toBeInTheDocument();
+    expect(within(bar).queryByRole("button", { name: "Approve anyway" })).not.toBeInTheDocument();
+    expect(host.calls("submit")).toEqual([]);
+  }, 30_000);
+
   it("names the included comments outside the PR's change when whooper-submit refuses them, and submits once they're left out", async () => {
     const confirmSubmit = vi.fn().mockResolvedValue(true);
     // Finding 2 moved to line 30 of config_test.go, which the PR leaves alone, so the review run marked it outside the diff.
