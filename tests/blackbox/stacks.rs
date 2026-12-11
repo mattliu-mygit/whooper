@@ -515,7 +515,7 @@ fn a_review_in_a_stack_reads_its_other_prs_with_ask_read_on_any_ai_and_its_promp
         assert!(!path.starts_with(w.fakes.to_str().unwrap()), "{path}");
     };
 
-    // Claude: ask-read allowed by name, and the checkouts readable.
+    // Claude: ask-read allowed by name, the checkouts readable, and Slack denied.
     w.fake_claude(&format!(
         "{} printf '%s\\n' \"$@\" > \"${{0%/*}}/claude-args\";",
         read_the_stack("claude", &head_13)
@@ -535,7 +535,7 @@ fn a_review_in_a_stack_reads_its_other_prs_with_ask_read_on_any_ai_and_its_promp
     let args = fs::read_to_string(w.fakes.join("claude-args")).unwrap();
     assert!(
         args.contains(&format!(
-            "\n--add-dir\n{}\n--add-dir\n{}\n--allowedTools\nBash(ask-read *)\nBash({} ask-read *)\n--disallowedTools\n",
+            "\n--add-dir\n{}\n--add-dir\n{}\n--allowedTools\nBash(ask-read *)\nBash({} ask-read *)\n--disallowedTools\nmcp__claude_ai_Slack__*\n",
             trees.display(),
             w.home.join(".claude/skills").display(),
             whooper.display()
