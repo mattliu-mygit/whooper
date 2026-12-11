@@ -2522,7 +2522,7 @@ that runs `whooper ask-read`, reads the other PRs of its stack that way
 `~/.cache/whooper/ask-trees` through `--add-dir`; Devin's config adds `Exec(ask-read)`. Otherwise it loads
 what a normal session in the head worktree loads: user settings, and the PR's own settings, hooks,
 rules, skills, and MCP servers, so a PR's hook runs on this machine as you. Each launcher
-denies the Slack writes by name. A run can also write outside its directory, for
+denies every Slack tool. A run can also write outside its directory, for
 example to language package caches.
 
 Each run also returns `approval`: `approve_once_ci_passes` when the run found nothing that needs the
@@ -2549,7 +2549,7 @@ needs an approval nobody gives. A poll run that passes `[poll] timeout_minutes` 
 stopped with everything it started, or kept from starting when the limit passes before it starts,
 and the cursor stays put, so the next poll reads the same posts.
 slackdump only reads. Review runs hold no GitHub login, read GitHub only through Whooper, and have
-every Slack write denied.
+every Slack tool denied.
 An ask run has full access, like your own Claude Code or Devin session
 ([Ask about a review](#ask-about-a-review)). Claude runs with `--permission-mode bypassPermissions`,
 which approves every call, and loads your settings, hooks, skills, and MCP servers as your own
@@ -2566,7 +2566,7 @@ when you do. Whooper adds no deny rule; your own settings' deny rules still appl
 whooper rewrite-places's and whooper explain's runs only read: Claude gets its Read, Grep, Glob, Skill, Bash, WebFetch, and
 WebSearch tools in `dontAsk` mode, which denies any call that would wait for an approval, with only
 `gh pr view`, `gh pr diff`, `gh pr list`, `gh pr checks`, `whooper ask-read`, and the web tools
-allowed by name, git and the Slack writes denied, from an empty folder with `--setting-sources
+allowed by name, git and every Slack tool denied, from an empty folder with `--setting-sources
 project` and `--strict-mcp-config`; Devin starts in an empty directory in accept-edits mode with
 your Devin config minus its allow rules, plus allow rules for the same commands and deny rules for
 git and every Slack tool.

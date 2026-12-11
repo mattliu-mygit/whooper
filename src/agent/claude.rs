@@ -17,8 +17,8 @@ use super::{
 use crate::fsx::{self, Result};
 use crate::proc::Ended;
 
-/// The Slack tools of Claude's Slack connector that write, which every run is denied.
-const SLACK_WRITES: &str = "mcp__claude_ai_Slack__slack_add_reaction mcp__claude_ai_Slack__slack_create_canvas mcp__claude_ai_Slack__slack_update_canvas mcp__claude_ai_Slack__slack_schedule_message mcp__claude_ai_Slack__slack_send_message_draft";
+/// Every tool of Claude's Slack connector, which every run but an ask is denied, as Devin's are.
+const SLACK: &str = "mcp__claude_ai_Slack__*";
 
 pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
     let whooper = s.whooper;
@@ -66,7 +66,7 @@ pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
                     "Bash(ask-read *)",
                     &format!("Bash({} ask-read *)", fsx::me()?.display()),
                 ])
-                .args(["--disallowedTools", SLACK_WRITES])
+                .args(["--disallowedTools", SLACK])
                 .arg("--json-schema")
                 .arg(fs::read_to_string(s.schemas.join("findings.json"))?)
                 .args([
@@ -199,7 +199,7 @@ pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
                 ])
                 .args(GH_ASK_READS.map(|c| format!("Bash({c} *)")))
                 .args(["Bash(ask-read *)", &ask_read, "WebFetch", "WebSearch"])
-                .args(["--disallowedTools", "Bash(git *)", SLACK_WRITES])
+                .args(["--disallowedTools", "Bash(git *)", SLACK])
                 .args(["--permission-mode", "dontAsk", "--add-dir"])
                 .arg(run)
                 .arg(&skills)
@@ -241,7 +241,7 @@ pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
                     "--permission-mode",
                     "dontAsk",
                     "--disallowedTools",
-                    SLACK_WRITES,
+                    SLACK,
                     "--no-session-persistence",
                     "--output-format",
                     "stream-json",
