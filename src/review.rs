@@ -1767,7 +1767,6 @@ impl Review {
             }
             sessions.push(crate::sessions::Session {
                 n: seat.n,
-                overview: fsx::read_json(&seat.folder.join("overview.json")),
                 failure: read.as_ref().err().cloned(),
                 result: read.ok(),
             });

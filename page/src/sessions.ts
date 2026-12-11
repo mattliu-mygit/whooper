@@ -22,10 +22,8 @@ export function disputeText(entry: SessionFinding): string | null {
   const left = `Session ${d.dropped_by} left it out: ${d.drop_reason ?? "no reason given"}.`;
   const check = d.check;
   if (!check) return `${left} The check didn't finish.`;
-  const by = check.by === "evidence" ? `Session ${entry.found_by[0]}'s own probe shows it` : "The check";
   if (check.valid === null) return `${left} The check couldn't tell: ${check.evidence}`;
-  if (check.by === "evidence") return `${left} ${by}: ${check.evidence}`;
-  return `${left} ${by} found it ${check.valid ? "holds" : "doesn't hold"}: ${check.evidence}`;
+  return `${left} The check found it ${check.valid ? "holds" : "doesn't hold"}: ${check.evidence}`;
 }
 
 /** The review with session n's overview, examples, and places in place of the session shown's, for the

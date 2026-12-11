@@ -134,9 +134,19 @@ fn two_sessions_merge_their_findings_by_place_and_a_check_settles_a_disputed_one
     for (name, output) in [("one", one), ("two", two), ("check", check)] {
         fs::write(w.fakes.join(format!("{name}.json")), answer(output)).unwrap();
     }
+    // Session 1's overview marks f2's lines ran, but only a check settles a dispute: that label is the
+    // session's own word, and a bad session can claim it.
+    let claimed = json!({"verdict_reason": "A bad cursor returns 500.", "flow": null,
+        "checked": ["Ran TestEmptyCursor."], "not_checked": [],
+        "places": [{"id": "p1", "title": "An empty cursor pages from the start", "does": "d", "risk": "r",
+                    "check": "c", "evidence": {"kind": "ran", "detail": "Ran TestEmptyCursor: page 2 repeats page 1."},
+                    "path": "app.py", "start_line": 38, "end_line": 41}],
+        "layers": [{"id": "l1", "title": "app.py", "intent": "i", "read_hint": "read",
+                    "ranges": [{"path": "app.py", "start_line": 1, "end_line": 50}]}]});
+    fs::write(w.fakes.join("overview-one.json"), claimed.to_string()).unwrap();
     w.fake(
         "claude",
-        "case \"$*\" in\n  *\"check-1. Write\"*) f=check ;;\n  *\"sessions/1. Write\"*) f=one ;;\n  *\"sessions/2. Write\"*) f=two ;;\n  *) exit 1 ;;\nesac\necho \"# log of $f\" > \"$WHOOPER_RUN/log.md\"\npwd > \"$WHOOPER_RUN/cwd.txt\"\ncat \"${0%/*}/$f.json\"",
+        "case \"$*\" in\n  *\"check-1. Write\"*) f=check ;;\n  *\"sessions/1. Write\"*) f=one ;;\n  *\"sessions/2. Write\"*) f=two ;;\n  *) exit 1 ;;\nesac\nif [ $f = one ]; then cp \"${0%/*}/overview-one.json\" \"$WHOOPER_RUN/overview.json\"; fi\necho \"# log of $f\" > \"$WHOOPER_RUN/log.md\"\npwd > \"$WHOOPER_RUN/cwd.txt\"\ncat \"${0%/*}/$f.json\"",
     );
     let out = w.run(&["review", item.to_str().unwrap()]);
     let err = String::from_utf8_lossy(&out.stderr).into_owned();
@@ -169,9 +179,12 @@ fn two_sessions_merge_their_findings_by_place_and_a_check_settles_a_disputed_one
     assert_eq!(record["findings"]["s1-f1"]["found_by"], json!([1, 2]));
     assert_eq!(
         record["dropped"]["s1-f2"]["disputed"]["check"],
-        json!({"by": "session", "valid": false, "evidence": "Ran TestEmptyCursor at head and base. Page 2 starts after page 1 at both."})
+        json!({"valid": false, "evidence": "Ran TestEmptyCursor at head and base. Page 2 starts after page 1 at both."})
     );
     assert_eq!(record["shown"], 1);
+    // The overview that claimed ran is the one the review keeps, and the check ran anyway.
+    let kept = read_json(&run.join("overview.json"));
+    assert_eq!(kept["places"][0]["evidence"]["kind"], "ran");
 
     // The check ran in session 1's worktrees; session 2 in its own.
     let cwd = |folder: &str| fs::read_to_string(run.join(folder).join("cwd.txt")).unwrap();
