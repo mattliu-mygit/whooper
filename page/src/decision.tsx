@@ -150,8 +150,10 @@ export function createDecision(store: PageStore) {
     }
   }
 
-  /** Makes the review an approval or a comment with whooper-draft, and resolves with whether it did. */
+  /** Makes the review an approval or a comment with whooper-draft, and resolves with whether it did.
+   * The last submit's refusal goes, since it was of the other choice. */
   async function choose(next: "APPROVE" | "COMMENT"): Promise<boolean> {
+    setRefusal(null);
     setPendingEvent(next);
     const chosen = await run(() => store.changeDraft({ op: next === "APPROVE" ? "approve" : "comment" }));
     setPendingEvent(null);
@@ -230,7 +232,6 @@ export function createDecision(store: PageStore) {
     submit,
     /** Makes the review a comment, as the Comment choice does, then submits it. */
     async postAsComment() {
-      setRefusal(null);
       if (await choose("COMMENT")) await submit();
     },
   };
