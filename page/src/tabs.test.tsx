@@ -227,12 +227,12 @@ describe("the page's tabs", () => {
     fireEvent.click(tab("Reviews"));
     await list("Ready to approve");
     await waitFor(() => expect(screen.getByRole("button", { name: "Pause" })).toBeEnabled(), { timeout: 2_000 });
-    fireEvent.click(screen.getByRole("button", { name: "Poll now" }));
-    expect(screen.getByRole("button", { name: "Polling…" })).toBeDisabled();
-    // A round, which can take minutes, holds only Poll now.
+    fireEvent.click(screen.getByRole("button", { name: "Check now" }));
+    expect(screen.getByRole("button", { name: "Checking GitHub…" })).toBeDisabled();
+    // A round, which can take minutes, holds only Check now.
     expect(screen.getByRole("button", { name: "Pause" })).toBeEnabled();
-    expect(await screen.findByRole("button", { name: "Poll now" })).toBeEnabled();
-    expect(host.calls("round")).toEqual([[]]);
+    expect(await screen.findByRole("button", { name: "Check now" })).toBeEnabled();
+    expect(host.calls("check")).toEqual([[]]);
   });
 
   it("selects rows with j and k, around the ends, and opens the selected one with Enter, also after Back to the list", async () => {

@@ -1425,7 +1425,7 @@ pub fn sync(state: &Path, settings: &SyncSettings) -> Result<Value> {
 
 /// whooper sync, the command: syncs with the config's [sync] and prints what it saved, failing with
 /// its message when every read failed; with --run, checks only that review's PR (check_one). A sync
-/// the user runs, as the page's Sync, then starts the recheck list's items a round would start, the
+/// the user runs, bin/whooper sync, then starts the recheck list's items a round would start, the
 /// re-reviews and follow-ups it queued among them, whatever the [schedule] hours (start_queued); whooper
 /// run's own syncs pass no_start and leave them to its rounds, and a sync whose every read failed
 /// starts none, since their reviews would read GitHub too.
@@ -1455,7 +1455,7 @@ pub fn command(whooper: &crate::config::Whooper, run: Option<&str>, no_start: bo
 /// Starts the recheck list's items a round would start now (crate::round::start_listed), and says so as
 /// {reviews, words}: reviews, each started item's {repo, pr, kind, head_sha, start}, start one of
 /// started, waits, settles (it waits for its PR to settle, src/settle.rs), paused, stopped, or pending;
-/// words, what the page's Sync line adds, such as "started 2 re-reviews and 1 follow-up", "1 follow-up
+/// words, what whooper sync's output adds, such as "started 2 re-reviews and 1 follow-up", "1 follow-up
 /// queued until activity on the PR settles", or "3 re-reviews queued (Whooper is paused)", or null for
 /// none.
 fn start_queued(whooper: &crate::config::Whooper) -> Result<Value> {

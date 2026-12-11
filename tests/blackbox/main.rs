@@ -10,6 +10,7 @@ mod backfill;
 mod base_changes;
 mod caches;
 mod carried;
+mod check;
 mod checkouts;
 mod cleanup;
 mod closed_prs;

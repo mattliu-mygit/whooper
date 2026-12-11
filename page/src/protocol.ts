@@ -103,10 +103,11 @@
 //                              bin/whooper request: the PRs the text names and the rest of their
 //                              stacks, a RequestResult; with --queue, queues reviews of the picked ones
 //                              and asks whooper run to start them now
-//   round                      bin/whooper-round: reviews the waiting PRs again now
-//   sync                       bin/whooper sync: reads each listed review's PR on GitHub and skips the
-//                              reviews of merged ones, then starts the queued reviews a round would
-//                              start, whatever the hours; prints a SyncResult
+//   check                      bin/whooper check: asks whooper run for a whole round now, whatever the
+//                              hours and a pause, and prints what it started once it started the
+//                              reviews that may start, such as "2 reviews started, 1 queued until its
+//                              PR settles", or, while a round runs, "A round was already running: …";
+//                              status's round.step says how far the round got meanwhile
 //   start-now <run-id>         bin/whooper start: starts the re-review or follow-up queued for the
 //                              review's PR now, and prints how it starts, as retry's line does
 //   sync --run <run-id>        bin/whooper sync --run: reads only that review's PR's head now, as the
@@ -117,6 +118,8 @@
 //   save-settings <json>       bin/whooper-settings set: saves the changed settings, or refuses why
 
 export const PROTOCOL_VERSION = 2;
+
+export type RoundStep = "sync" | "fetch" | "poll" | "start" | "reviews";
 
 /** What stopped a review: scope all for a cause that stops every review, such as Docker not running,
  * and pr for one that stops only its PR's. */
@@ -130,7 +133,15 @@ export interface Cause {
 export interface WhooperStatus {
   paused: boolean;
   next_round: string | null;
-  round: { running: boolean; started_at: string | null; reviewing: string[] };
+  round: {
+    running: boolean;
+    started_at: string | null;
+    /** How far the running round got: it syncs, fetches the review requests, polls Slack, starts
+     * reviews, then runs them once it started those that may start now. A Whooper from before steps
+     * leaves it out. */
+    step?: RoundStep | null;
+    reviewing: string[];
+  };
   /** The reviews that start soon, in the order they start. An older Whooper leaves it out. */
   queued?: QueuedReview[];
   last_round: {

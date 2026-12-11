@@ -2423,7 +2423,7 @@ fn status_v2(status: &Object, now: &Zoned) -> Object {
     json!({
         "format": 2,
         "agent": agent,
-        "blockers": causes.iter().map(|(id, title)| json!({"id": id, "title": title, "dot": "error", "route": format!("/causes/{id}"), "action": "round"})).collect::<Vec<_>>(),
+        "blockers": causes.iter().map(|(id, title)| json!({"id": id, "title": title, "dot": "error", "route": format!("/causes/{id}"), "action": "check"})).collect::<Vec<_>>(),
         "items": ordered,
         "truncated": truncated,
     })
@@ -2500,6 +2500,9 @@ pub fn read_status(state: &Path, repos: &Object) -> Result<Value> {
         "round": {
             "running": current.is_some(),
             "started_at": record.as_ref().and_then(|r| local(&r["started_at"])),
+            // How far the round got: sync, fetch, poll, start, or reviews once it started the reviews
+            // that may start now (src/round.rs); null for a round from before steps.
+            "step": record.as_ref().map_or(Value::Null, |r| r["step"].clone()),
             "reviewing": reviewing_now(record.as_ref()),
         },
         "queued": reader.queue.iter().map(Queued::to_json).collect::<Vec<_>>(),

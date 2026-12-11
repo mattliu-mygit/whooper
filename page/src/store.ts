@@ -24,7 +24,7 @@ import {
   type ReviewList,
   type Shown,
   type StatusReview,
-  type SyncResult,
+  type RoundStep,
   type ThreadReply,
   type WhooperStatus,
 } from "./protocol";
@@ -1203,25 +1203,13 @@ export function createPageStore(link: HostLink) {
     return outcomes;
   }
 
-  // A round can take minutes, since it reviews what it finds, and opens nothing in Prompting Time, so
-  // it holds no button but the Poll now buttons, which say so.
-  const [rounds, setRounds] = createSignal(0);
-  async function round(): Promise<string> {
-    setRounds((n) => n + 1);
-    try {
-      const printed = await call("round");
-      readLists();
-      return printedText(printed);
-    } finally {
-      setRounds((n) => n - 1);
-    }
-  }
-
-  /** Runs a sync, which takes seconds and opens nothing, so like a round it holds no button but its own. */
-  async function sync(): Promise<SyncResult> {
-    const printed = (await call("sync")) as SyncResult;
+  /** Asks for a whole round now with whooper check, which returns once the round started the reviews
+   * that may start, a minute or more as it reads GitHub and Slack, and resolves with what it started.
+   * It opens nothing in Prompting Time, so it holds no button but Check now. */
+  async function check(): Promise<string> {
+    const printed = await call("check");
     readLists();
-    return printed;
+    return printedText(printed);
   }
 
   return {
@@ -1617,12 +1605,10 @@ export function createPageStore(link: HostLink) {
       await Promise.all([readStatus(), readReviews()]);
       return { queued, started, paused, stopped, refused };
     },
-    /** Runs a round now, which reviews the PRs on the recheck list, such as those that wait. */
-    round,
-    /** Runs a sync now: reads each listed review's PR on GitHub and skips merged PRs' reviews. */
-    sync,
-    /** Whether a round runs: one the page asked for, or one whooper-status says runs. */
-    polling: () => rounds() > 0 || state.status?.round.running === true,
+    check,
+    /** How far the round that runs got, as whooper-status says, or null while none runs or for a
+     * Whooper from before steps. */
+    roundStep: (): RoundStep | null => (state.status?.round.running ? (state.status.round.step ?? null) : null),
     /** Deletes an added comment, the user's or an Ask answer's, from the drafts with whooper draft
      * remove, or discards a candidate the review left out the same way, so its card goes, and says so
      * in `draftsSaid`; resolves with those words. */

@@ -11,6 +11,7 @@ mod backfill;
 mod base_change;
 mod cache;
 mod carried;
+mod check;
 mod checkouts;
 mod clean;
 mod code_explain;
@@ -211,6 +212,10 @@ enum Command {
         #[command(subcommand)]
         action: QueueAction,
     },
+    /// Asks whooper run for a whole round now, whatever the hours and a pause: sync, fetch, poll,
+    /// select, and reviews. Says each step as it goes, then what the round started; while a round
+    /// already runs, follows that one instead. Posts nothing.
+    Check,
     /// Runs one round now: fetch, poll, select, and a review of each selected item. Posts nothing.
     Round {
         /// Reviews only what the user queued, with no poll, as whooper run does once the user queues a review.
@@ -799,6 +804,7 @@ fn run(cli: Cli) -> Result<()> {
                     let _ = std::fs::remove_file(state.join("paused"));
                 }
                 Command::Restart => round::restart(&state)?,
+                Command::Check => check::check(&state)?,
                 _ => unreachable!(),
             }
         }
@@ -828,6 +834,7 @@ fn usage(command: &str) -> Option<&'static str> {
         "remove" => "usage: whooper remove (<run-id> | --item <run-id>...) [--undo]",
         "settings" => "usage: whooper settings get | set <json>",
         "sync" => "usage: whooper sync [--run <run-id>]",
+        "check" => "usage: whooper check",
         "start" => "usage: whooper start (<run-id> | --item <run-id>...)",
         "cache" => "usage: whooper cache clear",
         "check-overview" => "usage: whooper check-overview <overview.json or run directory>",

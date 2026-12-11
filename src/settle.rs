@@ -19,7 +19,7 @@
 //! round of the reviews that wait to start (crate::round::RUN_NOW), which looks at GitHub again: new
 //! activity in the meantime sets a later settles_at, and the review starts once the PR stayed quiet.
 //!
-//! The wait holds automatic rounds, Poll now's round, and the reviews a sync the user runs starts. It
+//! The wait holds automatic rounds, the round whooper check asks for, and the reviews a sync the user runs starts. It
 //! does not hold what the user asked for one review: Rerun and Review anyway (a record that says
 //! retry), and Start now and a drag into the running round (a start-now file with skips_settle).
 

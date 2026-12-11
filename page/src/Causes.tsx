@@ -28,7 +28,7 @@ export function newestAtCause(store: PageStore, cause: string) {
  * a blocker of whooper-status's status format 2: each cause that stops every review, the one the route
  * names first, with since when and the reviews it holds back, each of which opens here, then Whooper's
  * rounds per day, unless the status has no days of them, as an older Whooper's has no rounds_by_day.
- * The header's Poll now runs a round, which reviews them again.
+ * The header's Check now runs a round, which reviews them again.
  */
 export function CausesTab(props: { store: PageStore; cause: string | null }) {
   const store = props.store;

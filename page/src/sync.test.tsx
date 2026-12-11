@@ -12,7 +12,7 @@ const fireEvent = {
 
 const CACHE_RUN = "20310727T010246Z-101";
 const CACHE = "refactor(cache): separate the cache configuration";
-/** The line beside Sync, or null when there is none. */
+/** The line that says when the last sync ran, or null when there is none. */
 const syncLine = () => document.querySelector(".w-sync-line");
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 
@@ -22,37 +22,75 @@ function syncedAgo(minutes: number) {
   return { sync: { ...sync, last: { ...sync.last!, ended_at: minutesAgo(minutes) } } };
 }
 
-describe("Sync in the tab header", () => {
-  it("says when the last sync ran, says Syncing 7 PRs… at once, then what the sync did, and moves a merged PR's review to Done", async () => {
-    const host = renderWithFakeHost({ openOnReady: "/", status: syncedAgo(3), syncMerged: [CACHE_RUN] });
+describe("Check now in the tab header", () => {
+  it("runs a whole round, says each step on the button and its line, then what the round started, and its sync moves a merged PR's review to Done", async () => {
+    // Each step of the fake round waits for the test to let it go on.
+    const go: Record<string, () => void> = {};
+    const wait = (action: string, args: string[]) =>
+      action === "check" ? new Promise<void>((resolve) => (go[args[0]] = resolve)) : undefined;
+    const host = renderWithFakeHost({
+      openOnReady: "/",
+      status: syncedAgo(3),
+      syncMerged: [CACHE_RUN],
+      wait,
+      checked: "2 reviews started, 1 queued until its PR settles",
+    });
     const ready = await screen.findByRole("list", { name: "Ready to approve" });
     expect(within(ready).getByText(CACHE)).toBeInTheDocument();
     expect(syncLine()).toHaveTextContent("Synced 3 min ago");
+    expect(screen.queryByRole("button", { name: "Sync" })).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Sync" }));
-    // Before the host answers, the page says what runs and holds only Sync.
-    expect(screen.getByText("Syncing 7 PRs…")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Sync" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Poll now" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Check now" }));
+    // Before the host answers, the page says the first step, and holds only Check now.
+    expect(screen.getByRole("button", { name: "Checking GitHub…" })).toBeDisabled();
+    expect(screen.getByRole("status")).toHaveTextContent("Checking GitHub…");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Pause" })).toBeEnabled());
+    for (const [step, words] of [
+      ["sync", "Fetching requests…"],
+      ["fetch", "Reading Slack…"],
+      ["poll", "Starting reviews…"],
+    ]) {
+      await waitFor(() => expect(go[step]).toBeDefined());
+      go[step]();
+      expect(await screen.findByRole("button", { name: words })).toBeDisabled();
+      expect(screen.getByRole("status")).toHaveTextContent(words);
+    }
+    await waitFor(() => expect(go.start).toBeDefined());
+    go.start();
 
-    expect(await screen.findByText("Synced: 1 merged and skipped")).toBeInTheDocument();
+    expect(await screen.findByText("2 reviews started, 1 queued until its PR settles")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Check now" })).toBeEnabled();
     await waitFor(() => expect(syncLine()).toHaveTextContent("Synced just now"));
-    expect(screen.getByRole("button", { name: "Sync" })).toBeEnabled();
-    expect(host.calls("sync")).toEqual([[]]);
+    expect(host.calls("check")).toEqual([[]]);
+    expect(host.calls("sync")).toEqual([]);
     const done = await screen.findByRole("list", { name: "Done" });
     expect(within(done).getByText(CACHE)).toBeInTheDocument();
     expect(within(done).getByText(/^widgets#101 · @alex · merged( · .*)?$/)).toBeInTheDocument();
   });
 
-  it("says Failed and why when the sync fails, and a PR's new commits show in its row", async () => {
-    renderWithFakeHost({ openOnReady: "/", refuse: (action) => (action === "sync" ? "whooper-sync: gh: Bad credentials (HTTP 401)" : null) });
+  it("shows the step of a round that already runs, and says so when pressed", async () => {
+    const running = { running: true, started_at: minutesAgo(1), step: "poll" as const, reviewing: [] };
+    // whooper check starts no other round and says what the one that runs started.
+    const host = renderWithFakeHost({ openOnReady: "/", status: { round: running }, checked: "A round was already running: 1 review started" });
+    await screen.findByRole("list", { name: "Ready to approve" });
+    const button = await screen.findByRole("button", { name: "Reading Slack…" });
+    expect(button).toBeEnabled();
+    fireEvent.click(button);
+    expect(await screen.findByText("A round was already running: 1 review started")).toBeInTheDocument();
+    expect(host.calls("check")).toEqual([[]]);
+  });
+
+  it("says Failed and why when the check fails, and a PR's new commits show in its row", async () => {
+    renderWithFakeHost({
+      openOnReady: "/",
+      refuse: (action) => (action === "check" ? "whooper-check: whooper run is not running, so no round starts" : null),
+    });
     const look = await screen.findByRole("list", { name: "Needs a look" });
     expect(within(look).getByText(/^widgets#107 · @jordan · 2 findings · 3 new commits since review( · .*)?$/)).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole("button", { name: "Sync" })).toBeEnabled());
-    fireEvent.click(screen.getByRole("button", { name: "Sync" }));
+    fireEvent.click(screen.getByRole("button", { name: "Check now" }));
     const failed = await screen.findByRole("alert");
-    expect(failed).toHaveTextContent("Failed: whooper-sync: gh: Bad credentials (HTTP 401)");
-    expect(screen.getByRole("button", { name: "Sync" })).toBeEnabled();
+    expect(failed).toHaveTextContent("Failed: whooper-check: whooper run is not running, so no round starts");
+    expect(screen.getByRole("button", { name: "Check now" })).toBeEnabled();
   });
 
   it("says in a row and on its review that a rebase which changed no code keeps the review", async () => {
@@ -91,11 +129,11 @@ describe("Sync in the tab header", () => {
     expect(syncLine()).toHaveTextContent("Not synced yet");
   });
 
-  it("says nothing beside Sync for an older Whooper, whose status has no sync", async () => {
+  it("says nothing of the last sync for an older Whooper, whose status has no sync", async () => {
     renderWithFakeHost({ openOnReady: "/", status: { sync: undefined } });
     await screen.findByRole("list", { name: "Ready to approve" });
     expect(syncLine()).toBeNull();
-    expect(screen.getByRole("button", { name: "Sync" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Check now" })).toBeInTheDocument();
   });
 
   it("edits the two sync settings in the Settings tab", async () => {
