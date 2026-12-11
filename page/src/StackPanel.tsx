@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from "solid-js";
 import { Button, ChevronsRightIcon, IconButton, StatusDot } from "solid-ditto";
 import { createFeedback, FeedbackLine } from "./feedback";
+import { typing } from "./keys";
 import type { Dot, ListedReview, QueuedRequest } from "./protocol";
 import { ACTIONS, failedWords, GROUPS, leftWords, whatOf, type ListFilters } from "./Reviews";
 import { ResizeHandle } from "./review/Ask";
@@ -198,9 +199,6 @@ function membersOf(store: PageStore, list: StackList, id: string): Member[] {
       : (listed.requests ?? []).filter((request) => request.stack?.id === id).map((request) => requestMember(request, request.stack!.position, request.stack!.size));
   return [...reviews, ...requests].sort((a, b) => a.position - b.position);
 }
-
-const typing = (event: KeyboardEvent) =>
-  event.target instanceof HTMLElement && (event.target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(event.target.tagName));
 
 /**
  * The panel at the right that shows one stack of PRs whole, bottom first, which a stack's header in

@@ -2,6 +2,7 @@ import { createEffect, createMemo, createSignal, For, Match, onCleanup, onSettle
 import { Button, ChevronsLeftIcon, ChevronsRightIcon, IconButton, Markdown } from "solid-ditto";
 import { Composer, EmptyState, ErrorNotice, Message, Queue, Quote, StatusLine, Step, Steps, StreamingText, Thread } from "solid-ditto/chat";
 import { createFeedback, FeedbackLine, SLOW_MS } from "../feedback";
+import { overlayOpen, typing } from "../keys";
 import { readPatch, showsLine } from "../patch";
 import { askStatus, VETTED, type Ask, type Review } from "../protocol";
 import { createSameMemo } from "../same";
@@ -100,9 +101,6 @@ export function createAsk(store: PageStore, quiet: () => boolean = () => false) 
 }
 
 export type AskState = ReturnType<typeof createAsk>;
-
-const typing = (event: KeyboardEvent) =>
-  event.target instanceof HTMLElement && (event.target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(event.target.tagName));
 
 /** The anchor a saved ask's `from` names when it is a line of the diff, "path:line" as anchorText
  * words it, and the review's patch shows that line; null for a part of the prose. */
@@ -321,7 +319,7 @@ export function SelectionBar(props: { ask: AskState; root: () => HTMLElement | u
         else dismiss();
         return;
       }
-      if (typing(event) || document.querySelector('[role="dialog"]:not(.ask-comment), [role="menu"]:not([hidden])')?.checkVisibility?.()) return;
+      if (typing(event) || overlayOpen(".ask-comment")) return;
       const key = event.key.toLowerCase();
       if (key === "a" && !open) {
         event.preventDefault();

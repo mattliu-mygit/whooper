@@ -500,6 +500,12 @@ describe("the sections, one per status", () => {
     expect(bar()).toHaveTextContent("1 selected in Ready to approve");
     press("x");
     expect(bar()).toBeNull();
+    // A row's checkbox takes no text, so the list's keys work while it has the focus.
+    rowBox("Change number 1").focus();
+    press("x");
+    expect(bar()).toHaveTextContent("1 selected in Ready to approve");
+    press("x");
+    expect(bar()).toBeNull();
     // k from the first row goes around to Done's 10th, the last row shown.
     press("k");
     press("k");

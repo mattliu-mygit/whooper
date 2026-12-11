@@ -1,8 +1,7 @@
 import { For } from "solid-js";
 import { ArrowLeftIcon, Button } from "solid-ditto";
 import { REVIEW_VIEWS, viewName, type FullViewId } from "./views";
-
-const typing = (event: KeyboardEvent) => event.target instanceof HTMLElement && (event.target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(event.target.tagName));
+import { overlayOpen, typing } from "../keys";
 
 /**
  * j, k, and Escape on the window while a view shows in full in the walkthrough's place: not while
@@ -12,7 +11,7 @@ export function listenToViewKeys(keys: { step(by: 1 | -1): void; escape(): void 
   const listener = (event: KeyboardEvent) => {
     if (event.defaultPrevented || typing(event) || event.metaKey || event.ctrlKey || event.altKey) return;
     if (event.key !== "j" && event.key !== "k" && event.key !== "Escape") return;
-    if ([...document.querySelectorAll('[role="dialog"], [role="alertdialog"], [role="menu"]:not([hidden])')].some((element) => element.checkVisibility?.())) return;
+    if (overlayOpen()) return;
     event.preventDefault();
     if (event.key === "Escape") keys.escape();
     else keys.step(event.key === "j" ? 1 : -1);
