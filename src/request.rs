@@ -1288,7 +1288,10 @@ mod tests {
         let text = "This stack https://github.com/example-org/widgets/stack/4620 and https://github.com/o/r/stack/7, again https://github.com/example-org/widgets/stack/4620";
         assert_eq!(
             parse_stack_links(text),
-            vec![("example-org/widgets".to_string(), 4620), ("o/r".to_string(), 7)]
+            vec![
+                ("example-org/widgets".to_string(), 4620),
+                ("o/r".to_string(), 7)
+            ]
         );
         assert!(parse_refs(text, Some("o/r")).0.is_empty());
         assert!(parse_stack_links("https://github.com/o/r/pull/7 o/r#8").is_empty());

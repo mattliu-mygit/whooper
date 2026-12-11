@@ -1326,7 +1326,8 @@ mod tests {
 
     #[test]
     fn a_handle_in_a_fenced_or_indented_code_block_is_none() {
-        let fenced = "Run:\n```ts\nimport x from \"@example-org/components\";\n```\nthen ask @hana.";
+        let fenced =
+            "Run:\n```ts\nimport x from \"@example-org/components\";\n```\nthen ask @hana.";
         assert_eq!(mentions(fenced), ["@hana"]);
         let tildes = "~~~~\n@ivan\n~~~\nstill code @jo\n~~~~\n@kim";
         assert_eq!(mentions(tildes), ["@kim"]);

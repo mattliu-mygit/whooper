@@ -486,7 +486,10 @@ mod tests {
     use super::*;
 
     fn repos() -> Vec<String> {
-        vec!["example-org/widgets".into(), "example-org/other-repo".into()]
+        vec![
+            "example-org/widgets".into(),
+            "example-org/other-repo".into(),
+        ]
     }
 
     fn gh(args: &[&str]) -> Result<Vec<String>> {
@@ -577,7 +580,13 @@ mod tests {
             "search prs --repo=example-org/widgets -- -label:bug rows"
         );
         assert_eq!(
-            ok(&["repo", "view", "example-org/widgets", "--json", "defaultBranchRef"]),
+            ok(&[
+                "repo",
+                "view",
+                "example-org/widgets",
+                "--json",
+                "defaultBranchRef"
+            ]),
             "repo view --json=defaultBranchRef -- example-org/widgets"
         );
         assert_eq!(
@@ -592,7 +601,10 @@ mod tests {
             "api --method=GET --jq=.[].filename --raw-field=per_page=100 --paginate -- repos/example-org/widgets/pulls/12/files"
         );
         assert_eq!(
-            ok(&["api", "/repos/example-org/widgets/contents/a/b.go?ref=feature/x"]),
+            ok(&[
+                "api",
+                "/repos/example-org/widgets/contents/a/b.go?ref=feature/x"
+            ]),
             "api --method=GET -- repos/example-org/widgets/contents/a/b.go?ref=feature/x"
         );
         // A GitHub stack's PRs, which a stack link names.
@@ -651,7 +663,10 @@ mod tests {
             &["pr", "view", "1", "--web"],
             "is not an option ask-read passes to gh pr view",
         );
-        refused(&["pr", "view", "1", "-Rexample-org/widgets"], "is not an option");
+        refused(
+            &["pr", "view", "1", "-Rexample-org/widgets"],
+            "is not an option",
+        );
         refused(
             &["pr", "view", "1; rm -rf /"],
             "is not a PR's or issue's number",
@@ -688,13 +703,23 @@ mod tests {
             refused(&["api", endpoint], path);
         }
         for args in [
-            &["api", "repos/example-org/widgets/issues/1/comments", "-X", "POST"][..],
+            &[
+                "api",
+                "repos/example-org/widgets/issues/1/comments",
+                "-X",
+                "POST",
+            ][..],
             &[
                 "api",
                 "repos/example-org/widgets/issues/1/comments",
                 "--method=PATCH",
             ],
-            &["api", "repos/example-org/widgets/pulls/1", "--input", "body.json"],
+            &[
+                "api",
+                "repos/example-org/widgets/pulls/1",
+                "--input",
+                "body.json",
+            ],
             &[
                 "api",
                 "repos/example-org/widgets/issues/1/comments",
@@ -721,7 +746,11 @@ mod tests {
             "--raw-field does not take",
         );
         refused(
-            &["api", "repos/example-org/widgets", "repos/example-org/other-repo"],
+            &[
+                "api",
+                "repos/example-org/widgets",
+                "repos/example-org/other-repo",
+            ],
             "takes one endpoint",
         );
     }
@@ -749,7 +778,14 @@ mod tests {
         refused(&["search", "prs", "a not b"], widen);
         refused(&["search", "prs", "(a)"], widen);
         refused(
-            &["pr", "list", "--search", "a OR b", "-R", "example-org/widgets"],
+            &[
+                "pr",
+                "list",
+                "--search",
+                "a OR b",
+                "-R",
+                "example-org/widgets",
+            ],
             widen,
         );
         refused(&["search", "prs"], "needs words to search for");
