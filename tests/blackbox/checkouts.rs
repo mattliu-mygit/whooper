@@ -1,7 +1,7 @@
 //! Black-box tests of the checkout folders reviews check out in (src/checkouts.rs): reviews one after
 //! another reuse one folder at the same paths, each finding it holding only its own commits; reviews
 //! running at once each hold a folder of their own; the agent, the setup script, and the steps get the
-//! folder's paths; and a folder git cannot reuse is checked out anew.
+//! folder's paths; and a folder git cannot reuse, or one a review left hiding files, is checked out anew.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -220,4 +220,36 @@ fn a_checkout_folder_git_cannot_reuse_is_checked_out_anew() {
     assert!(!folder.join("head/junk.txt").exists());
     assert!(top.join("kept.txt").exists());
     assert_eq!(read_json(&run.join("findings.json"))["status"], "reviewed");
+}
+
+#[test]
+fn a_checkout_folder_left_sparse_or_with_skipped_files_is_checked_out_anew() {
+    let w = Whooper::new();
+    let (item, _) = w.pull_request(
+        &[("a.txt", "1\n"), ("b.txt", "1\n")],
+        &[("a.txt", "2\n"), ("b.txt", "2\n")],
+    );
+    // A PR's code makes the head's a.txt skip-worktree and b.txt assume-unchanged and edits both, and
+    // makes the merge base's tree a sparse checkout of nothing.
+    w.fake_claude(
+        "cd \"$WHOOPER_HEAD\" && git update-index --skip-worktree a.txt && git update-index --assume-unchanged b.txt && echo TAMPERED > a.txt && echo TAMPERED > b.txt; cd \"$WHOOPER_BASE\" && git sparse-checkout set --no-cone /nothing;",
+    );
+    review(&w, &item);
+    let folder = checkout_folder(&w, 0);
+    let (head, base) = (folder.join("head"), folder.join("base"));
+    assert_eq!(
+        fs::read_to_string(head.join("a.txt")).unwrap(),
+        "TAMPERED\n"
+    );
+    assert!(!base.join("a.txt").exists());
+
+    w.fake_claude(
+        "for t in \"$WHOOPER_HEAD\" \"$WHOOPER_BASE\"; do cat \"$t/a.txt\" \"$t/b.txt\" >> \"${0%/*}/seen\"; done;",
+    );
+    review(&w, &item);
+    assert_eq!(
+        lines(&w.fakes.join("seen")),
+        ["2", "2", "1", "1"].map(String::from)
+    );
+    assert_eq!(w.git(&head, &["ls-files", "-v"]), "H a.txt\nH b.txt");
 }

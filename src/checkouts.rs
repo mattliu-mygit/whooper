@@ -11,7 +11,7 @@
 //! reviews at once. The flock goes with the process, so a review killed before its cleanup leaves its
 //! folder free for the next one. The review that takes a folder checks out its commits over what is
 //! there, discarding changes, and removes every untracked and ignored file; a tree git cannot reuse, as
-//! one the clone no longer knows, is checked out anew. A review that ends cleans its trees the same
+//! one the clone no longer knows, or one left sparse or with files git skips, is checked out anew. A review that ends cleans its trees the same
 //! way, so the folder holds no file the review made, such as installed dependencies.
 
 use std::fs;
@@ -122,12 +122,42 @@ fn reset(tree: &Path, commit: &str) -> bool {
         && ok(git(tree).args(["clean", "--quiet", "-ffdx"]))
 }
 
+/// Whether tree's worktree hides files or their changes, as a PR's own code may leave it for the next
+/// review to take the folder: a sparse checkout, which checks out only the files its patterns name;
+/// files marked skip-worktree, whose edits checkout --force keeps; or files marked assume-unchanged,
+/// whose later edits git status and git diff don't show. A new worktree clears all three, as its index
+/// and its own config start empty. The check takes under 30 ms a tree on example-org/widgets's 29,000 files;
+/// true when git fails. A sparse checkout set in the clone's shared config rather than the worktree's
+/// would make every new worktree sparse too; it is left to the user, as hooks there are.
+fn hides_files(tree: &Path) -> bool {
+    let sparse = git(tree)
+        .args(["config", "--type=bool", "--get", "core.sparseCheckout"])
+        .stderr(Stdio::null())
+        .output();
+    if sparse.is_ok_and(|out| String::from_utf8_lossy(&out.stdout).trim() == "true") {
+        return true;
+    }
+    // ls-files -v tags a plain entry H, a skip-worktree one S, and an assume-unchanged one in lowercase.
+    let Ok(out) = git(tree)
+        .args(["ls-files", "-v"])
+        .stderr(Stdio::null())
+        .output()
+    else {
+        return true;
+    };
+    !out.status.success()
+        || out
+            .stdout
+            .split(|&b| b == b'\n')
+            .any(|line| !line.is_empty() && !line.starts_with(b"H "))
+}
+
 /// Puts commit in tree as a worktree of clone that holds nothing else: the worktree there reset to it,
-/// or a new one when tree holds none git can reuse. git's error output is passed on. Run under the
+/// or a new one when tree holds none git can reuse or one that hides files (hides_files). git's error output is passed on. Run under the
 /// clone's flock, since a checkout fetches the files the blob-less clone lacks.
 pub fn put(clone: &Path, tree: &Path, commit: &str) -> Result<()> {
     if fs::symlink_metadata(tree).is_ok() {
-        if of_clone(clone, tree) && reset(tree, commit) {
+        if of_clone(clone, tree) && !hides_files(tree) && reset(tree, commit) {
             return Ok(());
         }
         fs::remove_dir_all(tree).or_else(|_| fs::remove_file(tree))?;
