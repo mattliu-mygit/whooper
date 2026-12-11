@@ -3,8 +3,8 @@ import { createSignal, onCleanup, Show } from "solid-js";
 /** How long an action's call runs before its pending line adds "still working". */
 export const SLOW_MS = 10_000;
 
-/** What an action's call did, as its line says it: what worked, with a follow-up such as Undo or Poll
- * now, and what failed and why, either or both. */
+/** What an action's call did, as its line says it: what worked, with a follow-up such as Undo, and
+ * what failed and why, either or both. */
 export interface Said {
   text?: string;
   follow?: { label: string; run: () => void };

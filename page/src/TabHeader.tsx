@@ -1,24 +1,33 @@
-import { createSignal, onCleanup, Show } from "solid-js";
+import { createEffect, createSignal, onCleanup, Show } from "solid-js";
 import { Button } from "solid-ditto";
 import { createFeedback, FeedbackLine } from "./feedback";
+import type { RoundStep } from "./protocol";
 import type { PageStore } from "./store";
-import { ago, plural } from "./text";
+import { ago } from "./text";
+
+/** What Check now says while the round is at each step, as whooper check says it. */
+const STEP_WORDS: Record<Exclude<RoundStep, "reviews">, string> = {
+  sync: "Checking GitHub…",
+  fetch: "Fetching requests…",
+  poll: "Reading Slack…",
+  start: "Starting reviews…",
+};
 
 /**
  * The header of one of the page's tabs: its title, one line about it, and Whooper's own controls:
- * Sync beside when the last sync ran, Pause or Resume, and Poll now, the manifest's sync, pause,
- * resume, and round actions. Start and Stop stay in Prompting Time, which starts and stops
- * bin/whooper-run; no action of Whooper's does either. Under the bar, a line says at once what the
- * pressed control does, "Syncing 7 PRs…" or "Pausing the scheduled rounds…", then what it did or
- * "Failed:" and why; Sync also starts the queued re-reviews and follow-ups, whatever the hours, and
- * says so, "Synced: 1 with new commits, 1 re-review queued · started 1 re-review". Poll now says Polling… while a round runs, which can take minutes; it and Sync
- * each have their own line and hold no other button.
+ * when the last sync ran, Pause or Resume, and Check now, the manifest's pause, resume, and check
+ * actions. Start and Stop stay in Prompting Time, which starts and stops bin/whooper-run; no action of
+ * Whooper's does either. Under the bar, a line says at once what the pressed control does, "Pausing
+ * the scheduled rounds…", then what it did or "Failed:" and why. Check now runs a whole round now,
+ * whatever the hours and a pause: while any round syncs, fetches, polls, or starts reviews, the button
+ * and its line say that step, "Reading Slack…", and once the round started what may start, its line
+ * says what, "2 reviews started, 1 queued until its PR settles"; while a round already runs, whooper
+ * check starts no other and says so. It holds no other button, and none holds it but its own call.
  */
 export function TabHeader(props: { store: PageStore; title: string; words: string }) {
   const store = props.store;
   const pausing = createFeedback();
-  const polling = createFeedback();
-  const syncing = createFeedback();
+  const checking = createFeedback();
   // "Synced 3 min ago" counts on as the page stays open.
   const [now, setNow] = createSignal(new Date());
   const timer = setInterval(() => setNow(new Date()), 30_000);
@@ -31,15 +40,19 @@ export function TabHeader(props: { store: PageStore; title: string; words: strin
     else void pausing.run("Pausing the scheduled rounds…", async () => (await store.pause(), { text: "Paused the scheduled rounds." }));
   }
 
-  function sync() {
-    const count = store.state.status?.sync?.to_ask;
-    void syncing.run(count ? `Syncing ${plural(count, "PR")}…` : "Syncing…", async () => {
-      const printed = await store.sync();
-      if (printed.result === "failed") return { failed: printed.message };
-      // What the sync started of the reviews it, or earlier syncs, queued, such as "started 3 re-reviews".
-      const started = printed.start?.words;
-      return { text: `Synced: ${printed.message}${started ? ` · ${started}` : ""}` };
-    });
+  /** The words of the step the running round is at, or null while none runs or it runs its reviews. */
+  const stepWords = () => {
+    const step = store.roundStep();
+    return step && step !== "reviews" ? STEP_WORDS[step] : null;
+  };
+  /** What Check now says while its call runs: the round's step, else its first step until
+   * whooper-status reports the round, or its last once the round runs its reviews. */
+  const checkingWords = () => stepWords() ?? (store.roundStep() === "reviews" ? STEP_WORDS.start : STEP_WORDS.sync);
+  // The pending line follows the round's steps as whooper-status reports them.
+  createEffect(checkingWords, (words) => checking.progress(words));
+
+  function check() {
+    void checking.run(checkingWords(), async () => ({ text: await store.check() }));
   }
 
   /** When the last sync ran, or null for an older Whooper, whose status has no sync. */
@@ -57,24 +70,18 @@ export function TabHeader(props: { store: PageStore; title: string; words: strin
         <span class="w-tab-words">{props.words}</span>
         <span class="w-spacer" />
         <Show when={lastSync()}>{(line) => <span class="w-tab-words w-sync-line">{line()}</span>}</Show>
-        <Button disabled={syncing.pending()} onClick={sync}>
-          Sync
-        </Button>
         <Button
           disabled={store.held() || pausing.pending() || store.state.status === null}
           onClick={pauseOrResume}
         >
           {paused() ? "Resume" : "Pause"}
         </Button>
-        <Button variant="primary" disabled={store.polling() || polling.pending()}
-          onClick={() => void polling.run("Polling GitHub and Slack…", async () => (await store.round(), { text: "Polled GitHub and Slack." }))}
-        >
-          {store.polling() || polling.pending() ? "Polling…" : "Poll now"}
+        <Button variant="primary" disabled={checking.pending()} onClick={check}>
+          {checking.pending() ? checkingWords() : (stepWords() ?? "Check now")}
         </Button>
       </div>
-      <FeedbackLine feedback={syncing} held={false} />
       <FeedbackLine feedback={pausing} held={false} />
-      <FeedbackLine feedback={polling} held={false} />
+      <FeedbackLine feedback={checking} held={false} />
     </header>
   );
 }

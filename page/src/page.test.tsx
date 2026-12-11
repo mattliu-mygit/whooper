@@ -544,13 +544,13 @@ describe("Whooper's page with the fake host", () => {
     expect(host.calls("ask")).toEqual([[failed, "Did it run out of time?"]]);
 
     fireEvent.click(await enabled(() => screen.getByRole("button", { name: "Rerun review" })));
-    // The line says at once that the rerun is starting, then that it waits for a slot, with no Poll
+    // The line says at once that the rerun is starting, then that it waits for a slot, with no Check
     // now, since whooper run starts it without a round; the card says how it starts.
     expect(screen.getByRole("status")).toHaveTextContent("Starting a rerun…");
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(/^Queued a rerun; it starts as a slot frees\.$/));
-    expect(screen.queryByRole("button", { name: "Poll now" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Check now" })).not.toBeInTheDocument();
     expect(await screen.findByText("Rerun queued · starts next")).toBeInTheDocument();
-    expect(host.calls("round")).toEqual([]);
+    expect(host.calls("check")).toEqual([]);
     expect(host.calls("retry")).toEqual([[failed]]);
   });
 
@@ -625,8 +625,8 @@ describe("Whooper's page with the fake host", () => {
     await thread("config_test.go:18");
     host.open("/causes/docker_unavailable");
     expect(await screen.findByRole("heading", { name: "Docker isn't running" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Poll now" }));
-    await waitFor(() => expect(host.calls("round")).toEqual([[]]));
+    fireEvent.click(screen.getByRole("button", { name: "Check now" }));
+    await waitFor(() => expect(host.calls("check")).toEqual([[]]));
   });
 
   it("shows an earlier version read-only, and new commits since the newest", async () => {

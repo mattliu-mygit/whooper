@@ -95,7 +95,7 @@ describe("Request a review", () => {
     expect(row.querySelector(".w-row-detail")).toHaveTextContent(/^1 of 2 · widgets#302 · Review queued · starts next · \+80 −2 · 3 files$/);
     expect(reviewing.querySelector('[data-stack="example-org/widgets#302"] .w-stack-open')).toHaveTextContent(/^Stack · 2 PRs · jamie\/ledger-rows-1 · by @jamie$/);
     expect(reviewing.querySelector('[data-row="request:example-org/widgets#304"]')).toBeNull();
-    expect(host.calls("round")).toEqual([]);
+    expect(host.calls("check")).toEqual([]);
     // The row opens the PR on GitHub, since it has no review yet.
     click(row.querySelector(".w-row-open")!);
     await waitFor(() => expect(host.opened).toEqual(["https://github.com/example-org/widgets/pull/302"]));
@@ -141,7 +141,7 @@ describe("Request a review", () => {
     expect(reviewing.querySelector('[data-row="request:example-org/widgets#303"] .w-row-detail')).toHaveTextContent(
       /Review starting… · \+120 −2 · 4 files$/,
     );
-    expect(host.calls("round")).toEqual([]);
+    expect(host.calls("check")).toEqual([]);
   });
 
   it("shows a merged PR with its box disabled, and why finding or queuing failed in red", async () => {

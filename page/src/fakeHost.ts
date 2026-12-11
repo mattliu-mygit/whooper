@@ -28,6 +28,7 @@ import {
   type QueuedReview,
   type RequestedPr,
   type RequestResult,
+  type RoundStep,
   type ReviewList,
   type MessageEdit,
   type PrComment,
@@ -38,7 +39,7 @@ import {
   type UserStart,
   type WhooperStatus,
 } from "./protocol";
-import { commentLabel, plural, startWords } from "./text";
+import { commentLabel, startWords } from "./text";
 
 // A stand-in for Prompting Time, for development (dev/index.html) and the page's tests. It runs the
 // page's calls of the manifest's actions on the invented reviews in fixtures.ts the way Whooper's
@@ -100,8 +101,11 @@ export interface FakeHostOptions {
   status?: Partial<WhooperStatus>;
   /** What whooper-settings get prints, in place of the fixture's settings. */
   settings?: Record<string, unknown>;
-  /** The runs whose PRs the fake sync finds merged, which it skips with the reason merged. */
+  /** The runs whose PRs the fake check's sync finds merged, which it skips with the reason merged. */
   syncMerged?: string[];
+  /** What whooper check prints once its round started the reviews that may start; "Nothing new to
+   * review" without it. */
+  checked?: string;
   /** What the page's check of run `runId`'s PR head (sync --run) finds: fields of what show-review
    * prints from then on, such as a since_impact, or null for a check that reads no PR, as for an
    * earlier review. Without it, every check reads no PR. */
@@ -375,8 +379,8 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
   let paused = false;
   /** The reviews whooper request queued, by owner/repo#n, which the fake never starts. */
   const requested = new Map<string, QueuedRequest>();
-  /** How many rounds the page started that still run, as a slow round keeps one running. */
-  let roundsRunning = 0;
+  /** The step of the round the page's check started, while it runs, as whooper-status gives it. */
+  let roundStep: RoundStep | null = null;
 
   /** How the fake whooper run starts a review the user queued now (userStart), as status words it. */
   const userStart = (): { start: UserStart; ahead: number } => {
@@ -531,7 +535,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       since,
       requests: [...requested.values()].map((r) => {
         const { start, ahead } = userStart();
-        return { ...r, runs_now: roundsRunning > 0, start, ahead, words: startWords("Review", start, ahead) };
+        return { ...r, runs_now: roundStep !== null, start, ahead, words: startWords("Review", start, ahead) };
       }),
       queued: all.queued ?? [],
       reviews: all.reviews.flatMap((review) => {
@@ -622,6 +626,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         if (reason && item.detail) item.detail = [...item.detail.split(" · ").slice(0, -1), reason].join(" · ");
       }
     if (lastSync) base.sync = lastSync;
+    if (roundStep) base.round = { ...base.round, running: true, step: roundStep };
     // As status_v2 in lib/whooper.py words it, a cause that stops every review outranks a pause.
     base.paused = paused;
     if (paused && !base.blocked) base.agent = { words: "Paused", dot: "idle" };
@@ -1169,22 +1174,65 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     return `Explained ${name} at ${head.slice(0, 7)}.`;
   }
 
+  /** As whooper check: the round it asks for syncs, fetches, polls, and starts reviews, each step in
+   * whooper-status's round.step as it reaches it, after what options.wait waits for with the step as
+   * its argument, then prints what it started (options.checked). Its sync skips the merged PRs'
+   * reviews, as whooper-sync does. */
+  async function check(): Promise<string> {
+    const refusal = options.refuse?.("check", []);
+    if (refusal) throw new Error(refusal);
+    try {
+      for (const step of ["sync", "fetch", "poll", "start"] as const) {
+        roundStep = step;
+        changed(["round.lock/round.json"]);
+        await options.wait?.("check", [step]);
+        if (step === "sync") sync();
+      }
+      // As a whole round, it starts every queued re-review and follow-up that may start.
+      for (const review of marked().reviews.filter((r) => r.next_review?.can_start)) startsAsked.add(review.run_id);
+    } finally {
+      roundStep = null;
+      changed(null);
+    }
+    return `${options.checked ?? "Nothing new to review"}\n`;
+  }
+
+  /** As the round's sync: skips the merged PRs' reviews that are not skipped yet, and saves what it did
+   * as the last sync. */
+  function sync() {
+    const merged = (options.syncMerged ?? []).filter((id) => !skipped.has(id));
+    for (const id of merged) {
+      skipped.add(id);
+      skipReasons.set(id, "merged");
+    }
+    const asked = { ...fixtures.status(), ...options.status }.sync?.to_ask ?? 0;
+    const now = new Date().toISOString();
+    lastSync = {
+      last: {
+        format: 1,
+        started_at: now,
+        ended_at: now,
+        result: "done",
+        message: merged.length > 0 ? `${merged.length} merged and skipped` : `nothing changed; ${asked} open PRs`,
+        asked,
+        calls: 1,
+        counts: { skipped_merged: merged.length, open: asked - merged.length },
+        rate_limit: null,
+        errors: [],
+      },
+      to_ask: asked - merged.length,
+    };
+    changed(["sync/last.json", ...merged.map((id) => `runs/${id}/skipped-by-user`)]);
+  }
+
   async function run(action: string, args: string[]): Promise<unknown> {
     if (!DECLARED.has(action)) throw new Error(`Whooper declares no ${action} action.`);
     if (action === "ask") return ask(args);
     if (action === "rewrite-places") return rewritePlaces(args);
     if (action === "explain") return explain(args);
     if (action === "explain-code") return explainCode(args);
-    if (action === "round") {
-      // As a round that runs, which the lists read while it does: queued requests say "runs now".
-      roundsRunning += 1;
-      changed(null);
-      try {
-        await options.wait?.(action, args);
-      } finally {
-        roundsRunning -= 1;
-      }
-    } else await options.wait?.(action, args);
+    if (action === "check") return check();
+    await options.wait?.(action, args);
     if (action === "skip" || action === "stop" || action === "remove" || action === "retry" || action === "review-anyway" || action === "start-now")
       return actOnRuns(action, args);
     const refusal = options.refuse?.(action, args);
@@ -1352,9 +1400,6 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       case "save-settings":
         settings = saveSettings(settings, runId);
         return "";
-      case "round":
-        changed(null);
-        return "";
       case "request":
         return request(args);
       case "sync": {
@@ -1367,45 +1412,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
           changed(["sync/last.json"]);
           return { run_id: id, checked: true, why: null, entry: {} };
         }
-        // As whooper-sync does, it skips the merged PRs' reviews that are not skipped yet, and says so.
-        const merged = (options.syncMerged ?? []).filter((id) => !skipped.has(id));
-        for (const id of merged) {
-          skipped.add(id);
-          skipReasons.set(id, "merged");
-        }
-        const asked = { ...fixtures.status(), ...options.status }.sync?.to_ask ?? 0;
-        const now = new Date().toISOString();
-        const result = {
-          format: 1 as const,
-          started_at: now,
-          ended_at: now,
-          result: "done" as const,
-          message: merged.length > 0 ? `${merged.length} merged and skipped` : `nothing changed; ${asked} open PRs`,
-          asked,
-          calls: 1,
-          counts: { skipped_merged: merged.length, open: asked - merged.length },
-          rate_limit: null,
-          errors: [],
-        };
-        lastSync = { last: result, to_ask: asked - merged.length };
-        // As a sync the user runs, it starts every queued re-review and follow-up that may start.
-        const starting = marked().reviews.filter((r) => r.next_review?.can_start);
-        for (const review of starting) startsAsked.add(review.run_id);
-        changed(["sync/last.json", ...merged.map((id) => `runs/${id}/skipped-by-user`)]);
-        const counted = (["re-review", "follow-up"] as const)
-          .map((kind) => [kind, starting.filter((r) => r.next_review!.kind === kind).length] as const)
-          .filter(([, n]) => n > 0)
-          .map(([kind, n]) => plural(n, kind))
-          .join(" and ");
-        const how = userStart().start;
-        const words = !counted
-          ? null
-          : how === "paused"
-            ? `${counted} queued (Whooper is paused)`
-            : how === "starting"
-              ? `started ${counted}`
-              : `${counted} wait for a free slot`;
-        return { ...result, prs: [], start: { words } };
+        throw new Error("The page runs whooper sync only with --run; Check now runs whooper check.");
       }
       case "queue-move": {
         // As whooper queue move: the PR goes before or after another's, or to the top or the bottom,

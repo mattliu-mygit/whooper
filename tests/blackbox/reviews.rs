@@ -429,7 +429,7 @@ fn status_lists_each_prs_newest_review_as_an_item_of_status_format_2() {
     assert_eq!(
         status["blockers"],
         json!([{"id": "docker_unavailable", "title": "Docker isn't running", "dot": "error",
-                "route": "/causes/docker_unavailable", "action": "round"}])
+                "route": "/causes/docker_unavailable", "action": "check"}])
     );
     assert_eq!(
         status["agent"],

@@ -1040,7 +1040,7 @@ export function status(): WhooperStatus {
     // The same reviews in status format 2, as lib/whooper.py's status_v2 lists them.
     format: 2,
     agent: { words: "Can't review · Docker isn't running", dot: "error" },
-    blockers: [{ id: "docker_unavailable", title: "Docker isn't running", dot: "error", route: "/causes/docker_unavailable", action: "round" }],
+    blockers: [{ id: "docker_unavailable", title: "Docker isn't running", dot: "error", route: "/causes/docker_unavailable", action: "check" }],
     items: [
       { id: NAME_RUN, group: "ready", title: "feat(projects): check names before they name a bucket",
         detail: "widgets#133 · @morgan · 1 finding", dot: "success", project: null,

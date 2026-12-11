@@ -30,6 +30,11 @@
 //! process ID, so Prompting Time sees no stop, and the round it runs goes on with its reviews while the
 //! new program waits for it, as it waits for a round it starts, a stop included.
 //!
+//! whooper check (src/check.rs) asks whooper run for a whole round now, whatever the hours and a pause,
+//! by writing <state>/check-now, which whooper run takes while no round runs; round.json's step says
+//! how far the round got (sync, fetch, poll, start, then reviews once it started the reviews that may
+//! start now), and its settling lists the PRs whose reviews wait for their PR to settle.
+//!
 //! Reviews the user asks for start now (start_now): whooper rerun and whooper request --queue write
 //! <state>/run-now, as do a sync the user runs and whooper start for the recheck list's items, which
 //! keep its holds (start_listed), and whooper run, which looks every 200 ms, starts whooper round
@@ -532,7 +537,8 @@ pub fn round(user: bool) -> Result<()> {
     match lock::take(&state, &lock_dir, "whooper-round", |l| {
         save(
             &l.join("round.json"),
-            &json!({"started_at": started, "selected": null, "reviewing": [], "queued": [], "reviews": [], "user": user}),
+            &json!({"started_at": started, "step": if user { "start" } else { "sync" }, "selected": null,
+                    "reviewing": [], "queued": [], "settling": [], "reviews": [], "user": user}),
         )
         .map_err(|e| std::io::Error::other(e.message))
     })? {
@@ -568,6 +574,15 @@ pub fn round(user: bool) -> Result<()> {
                 ("Selecting the work", "select"),
             ];
             for (step, command) in steps {
+                record.insert(
+                    "step".into(),
+                    json!(if command == "select" {
+                        "start"
+                    } else {
+                        command
+                    }),
+                );
+                save(&record_path, &Value::Object(record.clone()))?;
                 let ok = if command == "select" {
                     match crate::select::select(&state, config::table(&whooper.values, "repos")) {
                         Ok(work) => {
@@ -724,6 +739,9 @@ pub fn round(user: bool) -> Result<()> {
                     // start (settle::Wake).
                     if let Some(at) = settles {
                         let item = selected_items.remove(next);
+                        if let Some(Value::Array(prs)) = record.get_mut("settling") {
+                            prs.push(json!(pr_of(&item)));
+                        }
                         println!(
                             "--- {} {} waits for activity on the PR to settle: starts after {}",
                             pr_of(&item),
@@ -791,7 +809,12 @@ pub fn round(user: bool) -> Result<()> {
                 note(&mut record, &selected_items, next, &running);
                 save(&record_path, &Value::Object(record.clone()))?;
             }
-            if added || reordered {
+            // The round started every review that may start now; whooper check reports from here.
+            let first_pass = record.get("step") != Some(&json!("reviews"));
+            if first_pass {
+                record.insert("step".into(), json!("reviews"));
+            }
+            if added || reordered || first_pass {
                 note(&mut record, &selected_items, next, &running);
                 save(&record_path, &Value::Object(record.clone()))?;
             }
@@ -944,7 +967,8 @@ pub fn round(user: bool) -> Result<()> {
         }
         let selected = record.get("selected").cloned().unwrap_or(Value::Null);
         let last = json!({"started_at": record.get("started_at").cloned().unwrap_or(json!(started)),
-                          "ended_at": ended, "result": result, "selected": selected, "reviews": reviews});
+                          "ended_at": ended, "result": result, "selected": selected, "reviews": reviews,
+                          "settling": record.get("settling").cloned().unwrap_or(json!([]))});
         if !user {
             save(&state.join("last-round.json"), &last)?;
         }
@@ -1082,8 +1106,9 @@ impl Backfills {
 
 /// Runs whooper sync in a process of its own and returns the line whooper run logs for it, or None when
 /// a stop ended it. A sync can read GitHub for READ_SECONDS, and whooper run keeps looking for a restart
-/// request meanwhile: a request stops the sync, which then saved nothing, so the restarted whooper run
-/// syncs again as soon as it looks.
+/// request and whooper check's ask meanwhile: either stops the sync, which then saved nothing, so the
+/// restarted whooper run syncs again as soon as it looks, and the round whooper check asked for syncs
+/// first.
 fn sync_apart(state: &Path) -> std::io::Result<Option<String>> {
     let out = tempfile::tempfile()?;
     let err = tempfile::tempfile()?;
@@ -1095,21 +1120,28 @@ fn sync_apart(state: &Path) -> std::io::Result<Option<String>> {
         .stderr(err.try_clone()?);
     let mut child = proc::spawn(&mut command)?;
     let group = child.id() as i32;
-    let request = state.join(RESTART);
-    let mut abandoned = false;
+    let (restart, check) = (state.join(RESTART), state.join(CHECK_NOW));
+    let mut abandoned: Option<&str> = None;
     let ended = proc::wait_ticking(&mut child, None, false, &mut || {
-        if !abandoned && request.exists() {
-            abandoned = true;
+        if abandoned.is_some() {
+            return;
+        }
+        abandoned = if restart.exists() {
+            Some("sync stopped for the restart; the restarted whooper run syncs again")
+        } else if check.exists() {
+            Some("sync stopped for the round whooper check asked for, which syncs first")
+        } else {
+            None
+        };
+        if abandoned.is_some() {
             proc::stop_tree(group);
         }
     });
     if ended == Ended::Stopped {
         return Ok(None);
     }
-    if abandoned {
-        return Ok(Some(
-            "sync stopped for the restart; the restarted whooper run syncs again".into(),
-        ));
+    if let Some(line) = abandoned {
+        return Ok(Some(line.into()));
     }
     let saved = serde_json::from_str::<Value>(read_back(out).trim()).ok();
     let err = read_back(err);
@@ -1235,13 +1267,26 @@ pub fn restart(state: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Whether a round runs: a live process in round.lock counts as one without a ps call, since whooper
+/// run and whooper check look every 200 ms or less.
+pub fn round_runs(state: &Path) -> bool {
+    lock::pid_in(&state.join("round.lock"))
+        .is_some_and(|pid| unsafe { libc::kill(pid as i32, 0) } == 0)
+}
+
 /// Whether whooper run starts a round of the reviews the user queued: user_queued says they wait, and
-/// no round runs, which would add them to its queue itself (add_user_work). A live process in
-/// round.lock counts as a round without a ps call, since this looks every 200 ms.
+/// no round runs, which would add them to its queue itself (add_user_work).
 fn user_round_due(state: &Path) -> bool {
-    user_queued(state)
-        && lock::pid_in(&state.join("round.lock"))
-            .is_none_or(|pid| unsafe { libc::kill(pid as i32, 0) } != 0)
+    user_queued(state) && !round_runs(state)
+}
+
+/// The file whooper check writes in the state folder to ask whooper run for a whole round now
+/// (crate::check). whooper run deletes it as it starts any whole round, which answers the ask.
+pub const CHECK_NOW: &str = "check-now";
+
+/// Whether whooper run starts the round whooper check asked for: CHECK_NOW is there and no round runs.
+fn check_due(state: &Path) -> bool {
+    state.join(CHECK_NOW).exists() && !round_runs(state)
 }
 
 /// Whether the recheck list holds an item the user asked to start now that no review started since
@@ -1271,6 +1316,8 @@ pub fn run() -> Result<()> {
         ),
     };
     let _ = fs::remove_file(state.join(RESTART));
+    // whooper check deletes its ask when no whooper run takes it, so one left here is stale.
+    let _ = fs::remove_file(state.join(CHECK_NOW));
     fsx::write_file(&lock_dir.join(TAKES_RESTART), "", false)?;
     // Reviews the user queued while no whooper run ran, or with a Whooper that left them for the next
     // round, start now.
@@ -1354,6 +1401,7 @@ pub fn run() -> Result<()> {
             // Sleep counts only time the computer is awake, so short naps, each followed by a look at
             // the clock, start a round that came due during sleep within moments of waking.
             let mut user = false;
+            let mut checked = false;
             while jiff::Timestamp::now().as_second() < next {
                 proc::check()?;
                 syncs.tick();
@@ -1361,6 +1409,11 @@ pub fn run() -> Result<()> {
                 backfills.tick();
                 free_idle_asks(&mut asks_looked);
                 settles.tick(&state);
+                // whooper check asked for a whole round now, whatever the hours and a pause.
+                if check_due(&state) {
+                    checked = true;
+                    break;
+                }
                 if user_round_due(&state) {
                     user = true;
                     break;
@@ -1389,7 +1442,7 @@ pub fn run() -> Result<()> {
                 continue;
             }
             let _ = fs::remove_file(state.join("next-round"));
-            if state.join("paused").exists() {
+            if state.join("paused").exists() && !checked {
                 println!(
                     "=== {} skipped this round: Whooper is paused; whooper resume resumes it",
                     local_clock()
@@ -1400,6 +1453,11 @@ pub fn run() -> Result<()> {
                             "result": "skipped", "selected": 0, "reason": "Whooper is paused"}),
                 )?;
             } else {
+                // Any whole round answers whooper check's ask, which then follows this round.
+                let _ = fs::remove_file(state.join(CHECK_NOW));
+                if checked {
+                    println!("=== {} checking now, as whooper check asked", local_clock());
+                }
                 // The round syncs first, so the next sync is due an interval after it started.
                 syncs.round_started = jiff::Timestamp::now().as_second();
                 let mut command = Command::new(crate::fsx::me()?);

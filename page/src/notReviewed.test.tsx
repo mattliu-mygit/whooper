@@ -135,7 +135,7 @@ describe("an opened review the agent declined", () => {
     click(await enabled(() => screen.getByRole("button", { name: "Review anyway" })));
     expect(screen.getByRole("status")).toHaveTextContent("Starting a full review…");
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(/^Started a full review\.$/));
-    expect(screen.queryByRole("button", { name: "Poll now" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Check now" })).not.toBeInTheDocument();
     expect(host.calls("review-anyway")).toEqual([[run]]);
     // The card says the full review starts, and Review anyway waits for it.
     expect(await screen.findByText("Full review starting…")).toBeInTheDocument();

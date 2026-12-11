@@ -65,26 +65,13 @@ describe("queued re-reviews", () => {
   }, 30_000);
 });
 
-describe("Sync", () => {
-  it("starts the queued re-reviews and says so", async () => {
-    const host = renderWithFakeHost({ openOnReady: "/", status: queued(), userStart: { start: "started" } });
+describe("Check now", () => {
+  it("runs a round that starts the queued re-reviews, and says what it started", async () => {
+    const host = renderWithFakeHost({ openOnReady: "/", status: queued(), userStart: { start: "started" }, checked: "1 review started" });
     const look = await screen.findByRole("list", { name: "Needs a look" });
-    await waitFor(() => expect(screen.getByRole("button", { name: "Sync" })).toBeEnabled());
-    click(screen.getByRole("button", { name: "Sync" }));
-    expect(await screen.findByText(/^Synced: nothing changed; \d+ open PRs · started 1 re-review$/)).toBeInTheDocument();
-    expect(host.calls("sync")).toEqual([[]]);
+    click(screen.getByRole("button", { name: "Check now" }));
+    expect(await screen.findByText("1 review started")).toBeInTheDocument();
+    expect(host.calls("check")).toEqual([[]]);
     await waitFor(() => expect(rowLine(look)).toHaveTextContent(new RegExp(`^${LINE} · re-review starting…`)));
-  });
-
-  it("says the queued re-reviews wait while Whooper is paused", async () => {
-    renderWithFakeHost({ openOnReady: "/", status: queued() });
-    const look = await screen.findByRole("list", { name: "Needs a look" });
-    await waitFor(() => expect(screen.getByRole("button", { name: "Pause" })).toBeEnabled());
-    click(screen.getByRole("button", { name: "Pause" }));
-    await screen.findByRole("button", { name: "Resume" });
-    await waitFor(() => expect(screen.getByRole("button", { name: "Sync" })).toBeEnabled());
-    click(screen.getByRole("button", { name: "Sync" }));
-    expect(await screen.findByText(/ · 1 re-review queued \(Whooper is paused\)$/)).toBeInTheDocument();
-    await waitFor(() => expect(rowLine(look)).toHaveTextContent(new RegExp(`^${LINE} · re-review queued · Whooper is paused`)));
   });
 });

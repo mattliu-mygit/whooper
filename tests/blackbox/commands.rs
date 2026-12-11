@@ -327,7 +327,7 @@ fn the_manifest_declares_the_groups_and_row_actions_whooper_status_uses() {
         assert_eq!(action["confirm"], false, "{name}");
     }
     // Each blocker's action is one the manifest declares.
-    assert!(names.contains(&"round"));
+    assert!(names.contains(&"check"));
     // Each action's command is one bin/whooper takes.
     let w = Whooper::new();
     for action in actions {
