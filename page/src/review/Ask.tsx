@@ -13,7 +13,7 @@ import { EDIT_DRAFT } from "../DraftThread";
 import { placeCommentBox } from "./commentBox";
 import { PrTab } from "./PrTab";
 import { canExplainAt, explainAt } from "./CodeExplain";
-import { DraftButton, draftHost, DraftList, DraftTray, draftVariant, isDraftAsk, itemsOf, sessionOf } from "./answerDrafts";
+import { DraftButton, draftHost, DraftNotice, isDraftAsk, itemsOf, sessionOf } from "./answerDrafts";
 import { anchorText, readSelection, withQuote, type Anchor, type Rect, type Selected } from "./selection";
 
 /** What the Ask panel shows: a new question, about text the user selected or about the whole review,
@@ -601,13 +601,7 @@ function AskItem(props: { store: PageStore; ask: Ask; quote: string | null; from
       <Show when={status() === "answered"}>
         <FeedbackLine feedback={feedback} held={false} />
       </Show>
-      <Show when={draftHere()}>
-        {(session) => (
-          <Show when={draftVariant() === "B"} fallback={<DraftTray store={props.store} session={session()} />}>
-            <DraftList store={props.store} session={session()} />
-          </Show>
-        )}
-      </Show>
+      <Show when={draftHere()}>{(session) => <DraftNotice store={props.store} session={session()} />}</Show>
     </div>
   );
 }

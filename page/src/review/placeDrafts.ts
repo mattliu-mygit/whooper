@@ -145,11 +145,3 @@ export function diffLines(file: PatchFile): DiffLine[] {
   }
   return out;
 }
-
-/** The code on `place`'s line, for the preview beside a draft, or null for the message or a line the
- * patch doesn't have. */
-export function lineAt(files: PatchFile[], place: Place): DiffLine | null {
-  if (place.kind === "message") return null;
-  const file = files.find((f) => f.path === place.path);
-  return (file && diffLines(file).find((l) => l.side === place.side && l.line === place.line)) ?? null;
-}

@@ -31,6 +31,7 @@ import { addressedText, YourComments, yourComments } from "./YourComments";
 import { gapsAt, PlaceGaps, TestGapsBlock, type PlaceGapLines } from "./TestGaps";
 import { viewHasData, viewName, type FullViewId, type ReviewViews } from "./views";
 import { provideHidden } from "./find";
+import { diffRequest, pendingOn, PendingDraft, PlaceListeners, takeDiffRequest } from "./answerDrafts";
 import { draftText, excerptLines, placeTexts, plain, UNDO_WORDS } from "./findText";
 
 /** The title of the section with the undo and can-break lines, which the navigator names too. */
@@ -71,7 +72,22 @@ type Props = {
    * walkthrough shows it and calls onJumped. */
   jump?: SinceTarget | null;
   onJumped?(): void;
+  /** Where to open, read once as the walkthrough draws: where it was when it last left for the Diff. */
+  resume?: WalkSpot | null;
+  /** Takes the function that reads where the walkthrough is now, for `resume` when it shows again. */
+  keepSpot?(read: () => WalkSpot): void;
 };
+
+/** Where the user was in the walkthrough: the layers they opened after reading or skipping them, the
+ * place selected in Places to look, and the scroll, as the section at the top and how far into it,
+ * or else the scroll in pixels when no section is at the top. */
+export type WalkSpot = { reopened: string[]; current: number; anchor: number; offset: number; scrollTop: number };
+
+/** What a scroll position is kept against: the sections, layers, and code excerpts, in page order. */
+const SPOT_ANCHORS = "[data-part], [data-layer], [data-path]";
+/** How many frames the walkthrough keeps its section at the top while its diffs draw after it opens,
+ * about half a second, unless the user scrolls first. */
+const RESUME_FRAMES = 30;
 
 /** A place to look with its number, as the list, the navigator, and the gutter call it. */
 type PlaceEntry = { place: Place; number: number };
@@ -79,7 +95,7 @@ type PlaceEntry = { place: Place; number: number };
 type LayerFile = { path: string; file: FileDiffMetadata | null; ranges: LineRange[]; places: PlaceEntry[] };
 type LayerEntry = { layer: Layer; number: number; files: LayerFile[] };
 /** A draft comment carries only its ID: its card reads what it says and whether it is included from the store. */
-type Note = { kind: "place"; entry: PlaceEntry } | { kind: "draft"; id: string } | { kind: "call"; text: string } | { kind: "more"; from: number } | { kind: "explain"; key: string };
+type Note = { kind: "place"; entry: PlaceEntry } | { kind: "draft"; id: string } | { kind: "pending"; n: number } | { kind: "call"; text: string } | { kind: "more"; from: number } | { kind: "explain"; key: string };
 
 /** A stable key for a note under a line of the code, which keeps its card through the diff's rebuilds. */
 const noteKey = (annotation: DiffLineAnnotation<Note>) => {
@@ -88,6 +104,7 @@ const noteKey = (annotation: DiffLineAnnotation<Note>) => {
   if (note.kind === "call") return `call:${annotation.lineNumber}:${note.text}`;
   if (note.kind === "more") return `more:${note.from}`;
   if (note.kind === "explain") return `explain:${note.key}`;
+  if (note.kind === "pending") return `pending:${note.n}:${annotation.side}:${annotation.lineNumber}`;
   return `draft:${note.id}`;
 };
 
@@ -97,6 +114,10 @@ const rangeText = (range: CodeRange) => `${range.path.split("/").at(-1)}:${range
 const overlaps = (range: CodeRange, other: CodeRange) => range.path === other.path && range.start_line <= other.end_line && range.end_line >= other.start_line;
 /** The file of a parsed patch at path, in the head or at the merge base. */
 const fileAt = (files: readonly FileDiffMetadata[], path: string) => files.find((file) => file.name === path || file.prevName === path) ?? null;
+
+/** An annotation of a place's code: Explain this code's row, by its unit's key; the bar of hidden lines,
+ * by the line after them; or a pending draft from an Ask answer, by its number. */
+type CodeNote = string | number | { pending: number };
 
 /**
  * A place's lines with up to 3 lines around them, as the Diff marks them, under its card in Places to
@@ -129,10 +150,15 @@ function PlaceCode(props: { store: PageStore; id: string; entry: PlaceEntry; fil
     target: () => null,
     root: () => box,
   });
-  // The bars of hidden lines, by the line after them, and Explain this code's rows, by their unit's key.
-  const between = createSameMemo((): DiffLineAnnotation<number | string>[] => [
-    ...regions.explainLines().map(({ line, key }): DiffLineAnnotation<number | string> => ({ side: "additions", lineNumber: line, metadata: key })),
-    ...more.between().map((gap): DiffLineAnnotation<number | string> => ({ side: "additions", lineNumber: gap.from - 1, metadata: gap.from })),
+  // The bars of hidden lines, by the line after them, Explain this code's rows, by their unit's key,
+  // and the pending drafts from an Ask answer on the place's lines, by their number.
+  const side = () => (props.file?.type === "deleted" ? "LEFT" : "RIGHT");
+  const between = createSameMemo((): DiffLineAnnotation<CodeNote>[] => [
+    ...regions.explainLines().map(({ line, key }): DiffLineAnnotation<CodeNote> => ({ side: "additions", lineNumber: line, metadata: key })),
+    ...more.between().map((gap): DiffLineAnnotation<CodeNote> => ({ side: "additions", lineNumber: gap.from - 1, metadata: gap.from })),
+    ...pendingOn(props.store, place().path)
+      .filter((d) => d.side === side() && d.line >= place().start_line && d.line <= place().end_line)
+      .map((d): DiffLineAnnotation<CodeNote> => ({ side: d.side === "LEFT" ? "deletions" : "additions", lineNumber: d.line, metadata: { pending: d.n } })),
   ]);
   return (
     <div class="place-code" id={props.id} data-path={place().path} tabindex="-1" ref={(element: HTMLDivElement) => { box = element; }}>
@@ -145,7 +171,7 @@ function PlaceCode(props: { store: PageStore; id: string; entry: PlaceEntry; fil
           <>
             <regions.Bar />
             <Show when={more.top()}>{(gap) => <MoreLinesBar more={more} gap={gap()} />}</Show>
-            <Diff<number | string>
+            <Diff<CodeNote>
               file={more.file() ?? file()}
               layout="unified"
               excerpt={shownLines()}
@@ -158,10 +184,14 @@ function PlaceCode(props: { store: PageStore; id: string; entry: PlaceEntry; fil
               highlights={regions.highlights()}
               onTokenClick={regions.onTokenClick}
               annotations={between()}
-              annotationKey={(annotation) => (typeof annotation.metadata === "string" ? `explain:${annotation.metadata}` : `more:${annotation.metadata}`)}
+              annotationKey={(annotation) => {
+                const note = annotation.metadata;
+                return typeof note === "string" ? `explain:${note}` : typeof note === "number" ? `more:${note}` : `pending:${note.pending}:${annotation.side}:${annotation.lineNumber}`;
+              }}
               renderAnnotation={(annotation) => {
                 const note = untrack(annotation).metadata;
                 if (typeof note === "string") return <Show when={regions.explainUnit(note)}>{(unit) => <ExplainRow store={props.store} unit={unit()} />}</Show>;
+                if (typeof note === "object") return <PendingDraft store={props.store} n={note.pending} />;
                 return <Show when={more.gapAt(note)}>{(gap) => <MoreLinesBar more={more} gap={gap()} />}</Show>;
               }}
             />
@@ -450,9 +480,10 @@ function WalkthroughView(props: Props) {
     layers().flatMap((entry) => entry.files).find((file) => file.path === path && file.ranges.some((range) => line >= range.start && line <= range.end));
 
   const [read, setReadValue] = createSignal<ReadonlySet<string>>(readLayers.get(runId) ?? new Set());
-  const [reopened, setReopened] = createSignal<ReadonlySet<string>>(new Set());
+  const resume = untrack(() => props.resume ?? null);
+  const [reopened, setReopened] = createSignal<ReadonlySet<string>>(new Set(resume?.reopened));
   /** The place selected in Places to look, the first until j, k, or a click selects another. */
-  const [current, setCurrent] = createSignal(0);
+  const [current, setCurrent] = createSignal(resume?.current ?? 0);
   const [openPlace, setOpenPlace] = createSignal<string | null>(null);
   /** The layer file whose mark opened the open place's reason, where it shows; null for the place's home, as look opens it. */
   const [openedIn, setOpenedIn] = createSignal<LayerFile | null>(null);
@@ -589,6 +620,51 @@ function WalkthroughView(props: Props) {
     if (!now || before !== false) return;
     if (scroller) scroller.scrollTop = scrolledTo;
     opener?.focus();
+  });
+
+  /** Where the walkthrough is now, for coming back to it from the Diff; hidden behind a view in full,
+   * where it was when that view opened. */
+  const spotNow = (): WalkSpot => {
+    const base = { reopened: [...untrack(reopened)], current: untrack(current) };
+    const scrollTop = untrack(() => props.active) ? (scroller?.scrollTop ?? 0) : scrolledTo;
+    if (!scroller || !untrack(() => props.active)) return { ...base, anchor: -1, offset: 0, scrollTop };
+    const top = scroller.getBoundingClientRect().top;
+    const anchors = [...scroller.querySelectorAll<HTMLElement>(SPOT_ANCHORS)];
+    // The last section, layer, or excerpt that starts at or above the top: the innermost one there.
+    const anchor = anchors.reduce((last, element, index) => (element.getBoundingClientRect().top <= top + 1 ? index : last), -1);
+    return { ...base, anchor, offset: anchor >= 0 ? top - anchors[anchor].getBoundingClientRect().top : 0, scrollTop };
+  };
+  props.keepSpot?.(spotNow);
+  /** Scrolls back to `spot`: its section at the top, as far into it as it was, kept there while the
+   * diffs above it draw, for RESUME_FRAMES frames or until the user scrolls. */
+  function scrollToSpot(spot: WalkSpot) {
+    let frames = RESUME_FRAMES;
+    const stop = () => (frames = 0);
+    const place = () => {
+      if (!scroller || frames-- <= 0) return;
+      const anchor = spot.anchor >= 0 ? scroller.querySelectorAll<HTMLElement>(SPOT_ANCHORS)[spot.anchor] : undefined;
+      if (anchor) scroller.scrollTop += anchor.getBoundingClientRect().top - scroller.getBoundingClientRect().top + spot.offset;
+      else scroller.scrollTop = spot.scrollTop;
+      requestAnimationFrame(place);
+    };
+    for (const event of ["wheel", "pointerdown", "keydown", "touchstart"]) scroller?.addEventListener(event, stop, { once: true });
+    if (scroller) scroller.scrollTop = spot.scrollTop;
+    requestAnimationFrame(place);
+  }
+  onSettled(() => {
+    if (resume) scrollToSpot(resume);
+  });
+  /** A line a draft from an Ask answer moved to: its layer opens and the line scrolls into view, where
+   * a layer shows it; the walkthrough leaves only for a link the user clicks, which OverviewReview follows. */
+  createEffect(diffRequest, (asked) => {
+    if (!asked || asked.open) return;
+    const request = takeDiffRequest(asked, props.store);
+    if (!request?.path || !untrack(() => props.active)) return;
+    const holder = untrack(() => holderAt(request.path!, request.start));
+    const home = holder && untrack(layers).find((entry) => entry.files.includes(holder));
+    if (!home) return;
+    reopen(home.layer.id, true);
+    setTarget({ path: request.path, range: { start: request.start, end: request.end } });
   });
 
   onSettled(() => {
@@ -743,6 +819,10 @@ function WalkthroughView(props: Props) {
       // Only in the first layer whose lines hold it, not in another's context lines or a later layer that shows the same lines, so each shows once.
       .filter((finding) => holderAt(finding.path, finding.line) === fileProps.file)
       .map((finding): DiffLineAnnotation<Note> => ({ side: finding.side === "LEFT" ? "deletions" : "additions", lineNumber: finding.line, metadata: { kind: "draft", id: finding.id } })));
+    // The pending drafts from an Ask answer on this file's lines, in the same layer file as a draft comment there would be.
+    const pendingNotes = createSameMemo(() => pendingOn(props.store, fileProps.file.path)
+      .filter((d) => holderAt(fileProps.file.path, d.line) === fileProps.file)
+      .map((d): DiffLineAnnotation<Note> => ({ side: d.side === "LEFT" ? "deletions" : "additions", lineNumber: d.line, metadata: { kind: "pending", n: d.n } })));
     const callNote = createMemo((): DiffLineAnnotation<Note> | null => {
       const call = openCall();
       if (!call || holderAt(call.path, call.line) !== fileProps.file) return null;
@@ -752,7 +832,7 @@ function WalkthroughView(props: Props) {
       const open = openPlace();
       const note = open && reasonIn(open) === fileProps.file ? placeNotes().get(open) : undefined;
       const call = callNote();
-      return [...explainNotes(), ...draftNotes(), ...(note ? [note] : []), ...(call ? [call] : []), ...moreNotes()];
+      return [...explainNotes(), ...draftNotes(), ...pendingNotes(), ...(note ? [note] : []), ...(call ? [call] : []), ...moreNotes()];
     };
     let box: HTMLDivElement | undefined;
     const more = createMoreLines({
@@ -777,10 +857,10 @@ function WalkthroughView(props: Props) {
         const file = more.file() ?? fileProps.file.file;
         return file && excerptFile(file, shownRanges());
       },
-      // Lines with a mark, a draft comment, or an open call.
+      // Lines with a mark, a draft comment, a pending draft, or an open call.
       keep: () => [
         ...fileProps.file.places.flatMap((entry) => Array.from({ length: entry.place.end_line - entry.place.start_line + 1 }, (_, i) => entry.place.start_line + i)),
-        ...draftNotes().filter((note) => note.side === "additions").map((note) => note.lineNumber),
+        ...[...draftNotes(), ...pendingNotes()].filter((note) => note.side === "additions").map((note) => note.lineNumber),
         ...(callNote() ? [callNote()!.lineNumber] : []),
       ],
       target: () => targeted()?.range ?? null,
@@ -814,6 +894,7 @@ function WalkthroughView(props: Props) {
                   const note = untrack(annotation).metadata;
                   if (note.kind === "more") return <Show when={more.gapAt(note.from)}>{(gap) => <MoreLinesBar more={more} gap={gap()} />}</Show>;
                   if (note.kind === "explain") return <Show when={regions.explainUnit(note.key)}>{(unit) => <ExplainRow store={props.store} unit={unit()} />}</Show>;
+                  if (note.kind === "pending") return <PendingDraft store={props.store} n={note.n} />;
                   return <NoteCard store={props.store} note={annotation().metadata} gapsOf={gapsOf} onClose={() => setOpenPlace(null)} onCloseCall={() => setOpenCall(null)} />;
                 }}
               />
@@ -908,6 +989,7 @@ function WalkthroughView(props: Props) {
           }}
         >
           <div class="walk-column">
+            <PlaceListeners store={props.store} />
             <div data-part="verdict">
               {props.top}
               <OverviewProblems problems={review().overview_problems} />

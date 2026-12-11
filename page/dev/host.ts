@@ -48,13 +48,12 @@ const query = new URLSearchParams(location.search);
 const frame = document.createElement("iframe");
 frame.title = "Whooper";
 frame.sandbox.add("allow-scripts");
-// PROTOTYPE: ?draft=A|B|C picks how an Ask answer becomes drafts placed on lines of the diff or in the
-// review's message (src/review/answerDrafts.tsx); the page reads it from its own URL. It also gives the
-// retry review (PR 131, with a message) and the names review (PR 133, without one) an answered question
-// each, citing two files, and drafts each in a few seconds. ?drafting=fail makes drafting fail, to see
-// the answer as written offered instead.
+// PROTOTYPE: ?draft=on gives the retry review (PR 131, with a message) and the names review (PR 133,
+// without one) an answered question each, citing two files, whose Draft comments places drafts in a
+// few seconds (src/review/answerDrafts.tsx). ?drafting=fail makes drafting fail, to see the answer as
+// written offered instead.
 const DRAFT = query.get("draft");
-frame.src = DRAFT ? `/index.html?draft=${encodeURIComponent(DRAFT)}` : "/index.html";
+frame.src = "/index.html";
 document.body.append(frame);
 const flow = ({ long: longFlow, wrap: wrapFlow } as Record<string, (() => ReturnType<typeof longFlow>) | undefined>)[query.get("flow") ?? ""]?.();
 const TABLE_ANSWER = [
@@ -184,46 +183,3 @@ window.addEventListener("message", (event) => {
 });
 // For check:webkit, which changes a review's drafts as a terminal would while the user types.
 Object.assign(window, { whooperHost: host });
-
-// PROTOTYPE: the switcher for ?draft, a small tab in the corner that opens on click and reloads the
-// page on the chosen variant. It lives in this dev window, outside the page, so no build carries it.
-const SWITCH = [
-  ["A", "Tray in the Ask panel"],
-  ["B", "Pending in the Diff"],
-  ["C", "Tray, with pins in the Diff"],
-] as const;
-{
-  const tab = document.createElement("div");
-  tab.style.cssText =
-    "position:fixed;left:8px;bottom:8px;z-index:10;font:12px/1.4 system-ui,sans-serif;color:#fff;background:#222;border:1px solid #555;border-radius:4px;";
-  const toggle = document.createElement("button");
-  toggle.type = "button";
-  toggle.setAttribute("aria-expanded", "false");
-  toggle.style.cssText = "all:unset;cursor:pointer;padding:4px 8px;display:block;";
-  toggle.textContent = `Drafts from Ask: ${DRAFT ?? "off"} ▸`;
-  const menu = document.createElement("ul");
-  menu.hidden = true;
-  menu.style.cssText = "list-style:none;margin:0;padding:4px 0;border-top:1px solid #555;";
-  for (const [key, name] of [...SWITCH, ["", "Off: the page as it ships"]] as const) {
-    const item = document.createElement("li");
-    const link = document.createElement("a");
-    const next = new URLSearchParams(location.search);
-    if (key) next.set("draft", key);
-    else next.delete("draft");
-    link.href = `?${next}`;
-    link.textContent = `${key || "–"} · ${name}${(DRAFT ?? "") === key ? " (shown)" : ""}`;
-    link.style.cssText = "display:block;padding:2px 8px;color:#fff;text-decoration:none;";
-    item.append(link);
-    menu.append(item);
-  }
-  const show = (open: boolean) => {
-    menu.hidden = !open;
-    toggle.setAttribute("aria-expanded", String(open));
-    toggle.textContent = `Drafts from Ask: ${DRAFT ?? "off"} ${open ? "▾" : "▸"}`;
-  };
-  toggle.addEventListener("click", () => show(menu.hidden));
-  document.addEventListener("keydown", (e) => e.key === "Escape" && show(false));
-  window.addEventListener("blur", () => show(false));
-  tab.append(toggle, menu);
-  document.body.append(tab);
-}

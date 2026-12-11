@@ -1,17 +1,17 @@
-import { createEffect, createSignal, Match, Show, snapshot, Switch, untrack } from "solid-js";
+import { createEffect, createSignal, Match, onCleanup, Show, snapshot, Switch, untrack } from "solid-js";
 import type { Overview, Review } from "../protocol";
 import { ReviewScreen, type DiffLines } from "../Review";
 import type { SinceTarget } from "../SinceImpact";
 import type { PageStore } from "../store";
 import { ExplainScope } from "./CodeExplain";
 import { ConnectionsView } from "./Connections";
-import { diffRequest, takeDiffRequest } from "./answerDrafts";
+import { diffRequest, diffReturn, setDiffReturn, takeDiffRequest } from "./answerDrafts";
 import { ExamplesView } from "./Examples";
 import type { LastLook, ReviewMemory } from "./memory";
 import { ReviewTop } from "./ReviewTop";
 import { TestGapsView } from "./TestGaps";
 import { viewHasData, type FullViewId, type ReviewViews } from "./views";
-import { Walkthrough } from "./Walkthrough";
+import { Walkthrough, type WalkSpot } from "./Walkthrough";
 
 /** What a review with an overview shows: its walkthrough, its diff, or a view in full in the walkthrough's place, such as the map of how the changed code connects. */
 export type ReviewMode = "walkthrough" | "diff" | FullViewId;
@@ -61,14 +61,36 @@ export function OverviewReview(props: {
     openAt = lines;
     props.onMode("diff");
   };
-  // PROTOTYPE (answerDrafts.tsx): a draft from an Ask answer that shows in the Diff opens it.
+  // Where the walkthrough was when a draft's link opened the Diff from it, which the walkthrough
+  // opens at when it shows again, by Back to walkthrough or the header; and the walkthrough's reader of it.
+  let spot: WalkSpot | null = null;
+  let readSpot: (() => WalkSpot) | null = null;
+  const takeSpot = () => {
+    const kept = spot;
+    spot = null;
+    return kept;
+  };
+  // PROTOTYPE (answerDrafts.tsx): a link to a draft from an Ask answer opens the Diff at it, keeping
+  // where the walkthrough was for Back to walkthrough. Nothing else a draft does leaves the view.
   createEffect(diffRequest, (asked) => {
-    if (untrack(() => props.mode) === "diff") return;
+    if (!asked?.open || untrack(() => props.mode) === "diff") return;
     const request = takeDiffRequest(asked, store);
     if (!request) return;
+    spot = readSpot?.() ?? null;
+    setDiffReturn({ store, back: () => props.onMode("walkthrough") });
     if (request.path) openInDiff({ path: request.path, start: request.start, end: request.end });
     else untrack(() => props.onMode("diff"));
   });
+  const dropReturn = () => {
+    if (untrack(diffReturn)?.store === store) setDiffReturn(null);
+  };
+  createEffect(
+    () => props.mode,
+    (mode) => {
+      if (mode !== "diff") dropReturn();
+    },
+  );
+  onCleanup(dropReturn);
   const takeOpenAt = () => {
     const lines = openAt;
     openAt = null;
@@ -88,6 +110,8 @@ export function OverviewReview(props: {
             onShowDiff={() => props.onMode("diff")}
             onOpenInDiff={openInDiff}
             onOpenView={(id) => props.onMode(id)}
+            resume={takeSpot()}
+            keepSpot={(read) => (readSpot = read)}
             jump={jump()}
             onJumped={() => setJump(null)}
           />
