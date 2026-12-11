@@ -10,6 +10,7 @@ import { createNarrowFold } from "./narrowFold";
 import { readPatch, showsLine, type PatchFile } from "./patch";
 import { createSameMemo } from "./same";
 import { createDecision, SubmitRefusal } from "./decision";
+import { draftVariant, MessageDrop } from "./review/messageDraft";
 import { PostedMessage, postedReview } from "./PostedMessage";
 import type { Finding, Review } from "./protocol";
 import { draftFindings, type PageStore } from "./store";
@@ -371,6 +372,11 @@ function SubmitBar(props: { store: PageStore }) {
           {busy() ? "Submitting…" : "Submit review"}
         </Button>
         <SubmitRefusal store={store} decision={decision} class="w-submit-line" />
+        <Show when={draftVariant() === "B"}>
+          <div class="w-submit-line">
+            <MessageDrop store={store} />
+          </div>
+        </Show>
       </Show>
       <Show when={store.state.submitted}>{(text) => <p class="w-hint w-submit-line">Submitted. Whooper says: {text()}</p>}</Show>
       <Show when={store.state.draftsSaid}>

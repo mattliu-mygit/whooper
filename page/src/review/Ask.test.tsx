@@ -5,6 +5,7 @@ import { SLOW_MS } from "../feedback";
 import { NAME_RUN, reviewRecords } from "../fixtures";
 import type { Ask } from "../protocol";
 import { ASK_WIDTH, askWidth } from "./askWidth";
+import { DRAFT_PREFIX, setDraftVariant } from "./messageDraft";
 import { enabled, fireEvent, follows, openReview, press, SLOW, walkthrough } from "../test/review";
 
 const RUN = NAME_RUN;
@@ -288,7 +289,7 @@ describe("selecting text in a review", () => {
     expect(host.calls("ask").at(-1)).toEqual([RUN, "Is a--b wrong?", "--quote", "lets", "--from", "internal/projects/name.go:6", "--json"]);
   }, 30_000);
 
-  it("turns an answer into a draft comment from the ask on the asked line, or else adds it to the review's message under the vetted marker", async () => {
+  it("turns an answer on a line of the diff into a draft comment from the ask", async () => {
     const host = openReview(RUN, {}, { answer: () => "It returned a slug." });
     await walkthrough();
     await selectLine("internal/projects/create.go", "change-deletion");
@@ -313,13 +314,6 @@ describe("selecting text in a review", () => {
     ]);
 
     fireEvent.click(within(panel()!).getByRole("button", { name: "New question" }));
-    typeQuestion("Anything else?");
-    sendQuestion();
-    await waitFor(() => expect(within(panel()!).getAllByRole("button", { name: "Add to the review's message" })).toHaveLength(1));
-    fireEvent.click(within(panel()!).getByRole("button", { name: "Add to the review's message" }));
-    await within(panel()!).findByText("Added to the review's message. It goes out only when you submit the review.");
-    expect(host.calls("draft").filter((args) => args[1] === "message").at(-1)).toEqual([RUN, "message", "AI comment (vetted)\n\nIt returned a slug."]);
-
     press("Escape");
     fireEvent.click(screen.getByRole("button", { name: "Diff" }));
     fireEvent.click(await screen.findByRole("button", { name: /create\.go/ }, SLOW));
@@ -343,23 +337,114 @@ describe("selecting text in a review", () => {
   }, 30_000);
 });
 
-describe("adding an answer to the review's message", () => {
-  it("keeps the note typed in the decision's box when the same click adds the answer", async () => {
-    const host = openReview(RUN, {}, { answer: () => "It returned a slug." });
+describe("drafting the review's message from an answer", () => {
+  const DRAFTED = "Thanks. It returns the slug, so the bucket keeps its name.";
+  const answers = (question: string) => (question.startsWith(DRAFT_PREFIX) ? DRAFTED : "It returned a slug.");
+  const card = () => within(panel()!).getByRole("region", { name: "Draft review message" });
+  const draftBox = () => within(card()).getByRole("textbox", { name: "Draft review message" }) as HTMLTextAreaElement;
+  const messages = (host: ReturnType<typeof openReview>) => host.calls("draft").filter((args) => args[1] === "message");
+
+  async function askAndDraft(options: Parameters<typeof openReview>[2] = {}, shown: Parameters<typeof openReview>[1] = {}) {
+    const host = openReview(RUN, shown, { answer: answers, ...options });
     await walkthrough();
     press("a");
     typeQuestion("What does it return?");
     sendQuestion();
-    const add = await within(panel()!).findByRole("button", { name: "Add to the review's message" });
+    fireEvent.click(await within(panel()!).findByRole("button", { name: "Draft review message" }));
+    return host;
+  }
+
+  it("asks the agent for the message as a follow-up and shows it to edit before it changes the review", async () => {
+    const host = await askAndDraft();
+    const drafting = host.calls("ask").at(-1)!;
+    expect(drafting[1]).toMatch(/^Draft my review message from your answer to "What does it return\?"\./);
+    expect(drafting).toContain("--thread");
+    await within(panel()!).findByRole("button", { name: "Use as review message" });
+    expect(draftBox().value).toBe(`AI comment (vetted)\n\n${DRAFTED}`);
+    expect(messages(host)).toEqual([]);
+    expect(card()).toHaveTextContent("The review has no message yet.");
+    fireEvent.input(draftBox(), { target: { value: "My edit of the draft." } });
+    fireEvent.click(within(card()).getByRole("button", { name: "Use as review message" }));
+    await within(card()).findByText(/^Set the review's message\./);
+    expect(messages(host).at(-1)).toEqual([RUN, "message", "My edit of the draft."]);
+  }, 30_000);
+
+  it("replaces or appends to a message there is, and Undo puts it back", async () => {
+    const host = await askAndDraft({}, { drafts: { event: "COMMENT", message: "Looks good.", findings: {} } });
+    await within(panel()!).findByRole("button", { name: "Replace message" });
+    expect(card()).toHaveTextContent("Message now: Looks good.");
+    fireEvent.click(within(card()).getByRole("button", { name: "Replace message" }));
+    await within(card()).findByText(/^Replaced the review's message\./);
+    expect(messages(host).at(-1)).toEqual([RUN, "message", `AI comment (vetted)\n\n${DRAFTED}`]);
+    fireEvent.click(within(card()).getByRole("button", { name: "Undo" }));
+    await within(card()).findByRole("button", { name: "Append to message" });
+    expect(messages(host).at(-1)).toEqual([RUN, "message", "Looks good."]);
+    fireEvent.click(within(card()).getByRole("button", { name: "Append to message" }));
+    await within(card()).findByText(/^Added to the end of the review's message\./);
+    expect(messages(host).at(-1)).toEqual([RUN, "message", `Looks good.\n\nAI comment (vetted)\n\n${DRAFTED}`]);
+  }, 30_000);
+
+  it("offers the answer as written when drafting fails", async () => {
+    await askAndDraft({ askFails: (question) => (question.startsWith(DRAFT_PREFIX) ? "the agent's session ended." : null) });
+    await within(panel()!).findByText(/^Couldn't draft a message:/);
+    expect(card()).toHaveTextContent("the agent's session ended.");
+    expect(draftBox().value).toBe("AI comment (vetted)\n\nIt returned a slug.");
+  }, 30_000);
+
+  // The lost-message race: the click that applies the draft takes the focus from the decision's box,
+  // whose change event saves the note first, and the draft goes after what that save wrote.
+  it("keeps the note typed in the decision's box when the same click applies the draft", async () => {
+    const host = await askAndDraft();
+    const use = await within(panel()!).findByRole("button", { name: "Use as review message" });
     press("d");
     const box = screen.getByRole("textbox", { name: "Review message" }) as HTMLTextAreaElement;
     fireEvent.input(box, { target: { value: "My own note" } });
-    // The click on Add takes the focus from the box, whose change event saves the note first.
     fireEvent.change(box, { target: { value: "My own note" } });
-    fireEvent.click(add);
-    const both = "My own note\n\nAI comment (vetted)\n\nIt returned a slug.";
-    await waitFor(() => expect(host.calls("draft").filter((args) => args[1] === "message").at(-1)).toEqual([RUN, "message", both]));
+    fireEvent.click(use);
+    const both = `My own note\n\nAI comment (vetted)\n\n${DRAFTED}`;
+    await waitFor(() => expect(messages(host).at(-1)).toEqual([RUN, "message", both]));
     await waitFor(() => expect(box.value).toBe(both));
+  }, 30_000);
+});
+
+describe("prototype variants of the message draft", () => {
+  afterEach(() => setDraftVariant("A"));
+  const answers = (question: string) => (question.startsWith(DRAFT_PREFIX) ? "Drafted message." : "It returned a slug.");
+
+  it("B: carries the answer to the message box by click, where Append drafts it and shows it under the box", async () => {
+    setDraftVariant("B");
+    const host = openReview(RUN, { drafts: { event: "COMMENT", message: "Looks good.", findings: {} } }, { answer: answers });
+    await walkthrough();
+    press("a");
+    typeQuestion("What does it return?");
+    sendQuestion();
+    fireEvent.click(await within(panel()!).findByRole("button", { name: /Drag to message/ }));
+    const zones = await screen.findByRole("group", { name: "Put the draft in the review's message" });
+    fireEvent.click(within(zones).getByRole("button", { name: /^Append to message/ }));
+    const bar = await screen.findByRole("region", { name: "Draft review message" });
+    const append = await within(bar).findByRole("button", { name: "Append to message" });
+    expect(within(bar).getAllByRole("button").map((b) => b.textContent)).toEqual(["Append to message", "Replace message", "Cancel"]);
+    fireEvent.click(append);
+    await waitFor(() =>
+      expect(host.calls("draft").filter((args) => args[1] === "message").at(-1)).toEqual([RUN, "message", "Looks good.\n\nAI comment (vetted)\n\nDrafted message."]),
+    );
+  }, 30_000);
+
+  it("C: compares the message now and after, and applies the choice", async () => {
+    setDraftVariant("C");
+    const host = openReview(RUN, { drafts: { event: "COMMENT", message: "Looks good.", findings: {} } }, { answer: answers });
+    await walkthrough();
+    press("a");
+    typeQuestion("What does it return?");
+    sendQuestion();
+    fireEvent.click(await within(panel()!).findByRole("button", { name: "Draft review message" }));
+    fireEvent.click(await within(panel()!).findByRole("button", { name: "Compare and apply" }));
+    const dialog = await screen.findByRole("dialog", { name: "Compare the review message" });
+    expect(within(dialog).getByRole("region", { name: "Message after" })).toHaveTextContent("Drafted message.");
+    fireEvent.click(within(dialog).getByRole("radio", { name: "Replace" }));
+    expect(within(dialog).getByRole("region", { name: "Message now" })).toHaveTextContent("removed");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Replace message" }));
+    await waitFor(() => expect(host.calls("draft").filter((args) => args[1] === "message").at(-1)).toEqual([RUN, "message", "AI comment (vetted)\n\nDrafted message."]));
   }, 30_000);
 });
 
