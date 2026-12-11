@@ -2764,19 +2764,19 @@ button.walk-stack-box:focus-visible {
 
 /* PROTOTYPE: drafts from an Ask answer, each placed on a line or in the review's message
    (answerDrafts.tsx). Neutral: a pending draft says "not added yet" in words, with a dashed border; the
-   Move menu's + and − signs keep the diff's meaning. */
-.pd-notice,
-.pd-message {
+   code line's + and − signs keep the diff's meaning. */
+.pd-tray {
   display: grid;
   gap: var(--s-space-8);
   min-inline-size: 0;
   margin-block-start: var(--s-space-8);
 }
 
-.pd-placed,
 .pd-title,
 .pd-note,
-.pd-hint {
+.pd-hint,
+.pd-folded,
+.pd-code {
   margin: 0;
 }
 
@@ -2790,9 +2790,33 @@ button.walk-stack-box:focus-visible {
   color: var(--s-text-muted);
 }
 
-.pd-placed [data-status="added"],
-.pd-placed [data-status="discarded"] {
+.pd-list {
+  display: grid;
+  gap: var(--s-space-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pd-item {
+  display: grid;
+  gap: var(--s-space-8);
+  padding: var(--s-space-8) var(--s-space-12);
+  border: var(--s-border-thin) dashed var(--s-border-strong);
+  border-radius: var(--s-radius-sm);
+}
+
+.pd-item[data-status="added"],
+.pd-item[data-status="discarded"] {
+  border-style: solid;
+  border-color: var(--s-border);
   color: var(--s-text-muted);
+}
+
+/* The draft a marker at its line asked for, briefly, with no motion. */
+.pd-item[data-flash] {
+  outline: 2px solid var(--s-border-interactive);
+  outline-offset: 1px;
 }
 
 .pd-head,
@@ -2815,6 +2839,30 @@ button.walk-stack-box:focus-visible {
   font-weight: var(--s-weight-semibold, 600);
 }
 
+.pd-num {
+  display: inline-grid;
+  place-items: center;
+  min-inline-size: 1.25rem;
+  block-size: 1.25rem;
+  border: var(--s-border-thin) var(--s-border-style) var(--s-border-strong);
+  border-radius: var(--s-radius-sm);
+  font-size: var(--s-size-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.pd-code {
+  display: flex;
+  gap: var(--s-space-8);
+  padding: var(--s-space-4) var(--s-space-8);
+  border-radius: var(--s-radius-sm);
+  background: var(--s-surface-sunken, var(--s-surface));
+  font-family: var(--s-font-mono);
+  font-size: var(--s-size-xs);
+  overflow: hidden;
+  white-space: pre;
+}
+
+.pd-code code,
 .pd-menu-line code {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2840,7 +2888,8 @@ textarea.pd-text {
 }
 
 .pd-link,
-.pd-move-button {
+.pd-move-button,
+.pd-marker {
   padding: 0;
   border: 0;
   background: none;
@@ -2857,6 +2906,7 @@ textarea.pd-text {
 
 .pd-move-button {
   font-size: var(--s-size-sm);
+  white-space: nowrap;
 }
 
 .pd-menu {
@@ -2920,85 +2970,35 @@ textarea.pd-text {
   font-size: var(--s-size-xs);
 }
 
-/* A pending draft under its line, in the Diff or a walkthrough excerpt. */
-.pd-pending {
-  margin: var(--s-space-8) var(--s-space-12);
-  padding: var(--s-space-8) var(--s-space-12);
-  border: var(--s-border-thin) dashed var(--s-border-strong);
-  border-radius: var(--s-radius-sm);
-  background: var(--s-surface);
+/* Where a pending draft goes: one line under its line of code, or by the review message's box, that
+   names the draft in words; a click finds it in the Ask panel's list. */
+.pd-markers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-space-4) var(--s-space-12);
+  margin: var(--s-space-4) var(--s-space-12);
   font-family: var(--s-font-body);
-  font-size: var(--s-size-sm);
+  font-size: var(--s-size-xs);
   line-height: var(--s-leading-normal);
   white-space: normal;
 }
 
-.pd-pending {
-  display: grid;
-  gap: var(--s-space-8);
+.pd-marker {
+  padding: 0 var(--s-space-4);
+  border: var(--s-border-thin) dashed var(--s-border-strong);
+  border-radius: var(--s-radius-sm);
+  text-decoration: none;
 }
 
-.pd-message {
-  margin: 0 0 var(--s-space-12);
-}
-
-.pd-message .pd-pending {
+.decide-bar .pd-markers,
+.w-submit .pd-markers {
+  flex-basis: 100%;
   margin-inline: 0;
 }
 
-.pd-grip {
-  display: inline-flex;
-  gap: var(--s-space-4);
-  align-items: center;
-  padding: 0 var(--s-space-4);
-  border: var(--s-border-thin) var(--s-border-style) var(--s-border);
-  border-radius: var(--s-radius-sm);
-  color: var(--s-text-muted);
-  font-size: var(--s-size-xs);
-  cursor: grab;
-}
-
-.pd-drop {
-  margin-block-end: var(--s-space-12);
-  padding: var(--s-space-12);
-  border: var(--s-border-thin) dashed var(--s-border-strong);
-  border-radius: var(--s-radius-sm);
-  text-align: center;
-}
-
-.pd-drag-tag {
-  position: fixed;
-  z-index: 30;
-  padding: var(--s-space-4) var(--s-space-8);
-  border-radius: var(--s-radius-sm);
-  background: var(--s-text);
-  color: var(--s-surface);
-  font-size: var(--s-size-xs);
-  pointer-events: none;
-}
-
-.pd-picking {
-  position: sticky;
-  inset-block-start: 0;
-  z-index: 15;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--s-space-12);
-  padding: var(--s-space-8);
-  border-block-end: var(--s-border-thin) var(--s-border-style) var(--s-border-strong);
-  background: var(--s-surface);
-}
-
-.pd-notice .pt-button,
-.pd-pending .pt-button,
-.pd-picking .pt-button {
+.pd-tray .pt-button {
   min-block-size: 1.5rem;
   padding-block: 0;
   padding-inline: var(--s-space-8);
   font-size: var(--s-size-xs);
-}
-
-.pd-move-button {
-  white-space: nowrap;
 }

@@ -13,7 +13,7 @@ import { EDIT_DRAFT } from "../DraftThread";
 import { placeCommentBox } from "./commentBox";
 import { PrTab } from "./PrTab";
 import { canExplainAt, explainAt } from "./CodeExplain";
-import { DraftButton, draftHost, DraftNotice, isDraftAsk, itemsOf, sessionOf } from "./answerDrafts";
+import { DraftButton, draftHost, DraftList, focusItem, isDraftAsk, itemRequest, itemsOf, sessionOf } from "./answerDrafts";
 import { anchorText, readSelection, withQuote, type Anchor, type Rect, type Selected } from "./selection";
 
 /** What the Ask panel shows: a new question, about text the user selected or about the whole review,
@@ -62,6 +62,20 @@ export function createAsk(store: PageStore, quiet: () => boolean = () => false) 
       setOpen(true);
     },
   );
+  // A marker at a draft's line asked for the draft: the panel opens on the drafts' conversation, then
+  // scrolls to it once the list draws, trying for a few frames.
+  createEffect(itemRequest, (asked) => {
+    const s = asked && asked.store === store ? untrack(() => sessionOf(store)) : null;
+    if (!asked || !s) return;
+    setCurrent({ kind: "thread", id: s.source.thread });
+    setPanelTab("ask");
+    setOpen(true);
+    let frames = 10;
+    const find = () => {
+      if (!focusItem(asked.n) && --frames > 0) requestAnimationFrame(find);
+    };
+    requestAnimationFrame(find);
+  });
   return {
     open,
     current,
@@ -601,7 +615,7 @@ function AskItem(props: { store: PageStore; ask: Ask; quote: string | null; from
       <Show when={status() === "answered"}>
         <FeedbackLine feedback={feedback} held={false} />
       </Show>
-      <Show when={draftHere()}>{(session) => <DraftNotice store={props.store} session={session()} />}</Show>
+      <Show when={draftHere()}>{(session) => <DraftList store={props.store} session={session()} />}</Show>
     </div>
   );
 }

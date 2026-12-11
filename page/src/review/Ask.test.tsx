@@ -351,14 +351,14 @@ describe("drafting comments from an answer", () => {
     "Approving.",
   ].join("\n");
   const answers = (question: string) => (question.startsWith(DRAFT_PREFIX) ? DRAFTED : "It returned a slug.");
-  const notice = () => within(panel()!).getByRole("region", { name: "Drafts from this answer" });
-  /** The notice's line that says where each draft went. */
-  const placed = () => notice().querySelector(".pd-placed")!;
+  const tray = () => within(panel()!).getByRole("region", { name: "Drafts from this answer" });
+  const draftBox = (n: number) => within(tray()).getByRole("textbox", { name: `Draft ${n}` }) as HTMLTextAreaElement;
   /** The walkthrough's layer `id`, such as "create", which shows create.go's lines 10–15. */
   const layer = (id: string) => document.querySelector<HTMLElement>(`[data-layer="${id}"]`)!;
-  const card = (n: number, root: HTMLElement = document.body) => within(root).getByRole("region", { name: `Draft ${n} from Ask, not added` });
-  const draftBox = (n: number, root?: HTMLElement) => within(card(n, root)).getByRole("textbox", { name: `Draft ${n}` }) as HTMLTextAreaElement;
+  const marker = (n: number, root: HTMLElement = document.body) => within(root).findByRole("button", { name: `Draft ${n} from Ask goes here` }, SLOW);
   const shows = (mode: "Walkthrough" | "Diff") => expect(screen.getByRole("button", { name: mode })).toHaveAttribute("aria-pressed", "true");
+  /** The Diff's list of changed files' button for `name`, such as "create.go". */
+  const fileButton = (name: string) => within(screen.getByRole("navigation", { name: "Changed files" })).getByRole("button", { name: new RegExp(name.replace(".", "\\.")) });
   const messages = (host: ReturnType<typeof openReview>) => host.calls("draft").filter((args) => args[1] === "message");
   const adds = (host: ReturnType<typeof openReview>) => host.calls("draft").filter((args) => args[1] === "add");
 
@@ -372,108 +372,182 @@ describe("drafting comments from an answer", () => {
     return host;
   }
 
-  it("asks for placed drafts as a follow-up, says where each went without leaving the walkthrough, and changes nothing until Add", async () => {
+  /** Records the line each Diff scrolls into view, as data-column-number names it, while `run` runs. */
+  async function scrolls(run: (scrolled: ReturnType<typeof vi.fn>) => Promise<void>) {
+    const scrolled = vi.fn();
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled(this.getAttribute("data-column-number"));
+    };
+    try {
+      await run(scrolled);
+    } finally {
+      // @ts-expect-error jsdom has no scrollIntoView; the test put one in for itself.
+      delete Element.prototype.scrollIntoView;
+    }
+  }
+
+  it("lists the drafts under the answer, each with its place, code line, and text, marks each line, and changes nothing until Add", async () => {
     const host = await askAndDraft({}, { drafts: { event: "COMMENT", message: "Looks good.", findings: {} } });
     const drafting = host.calls("ask").at(-1)!;
     expect(drafting[1]).toMatch(/^Draft my review comments from your answer to "What does it return\?"\./);
     expect(drafting[1]).toContain("### Review message");
     expect(drafting).toContain("--thread");
     await within(panel()!).findByRole("button", { name: "Add all 3" }, SLOW);
-    expect(placed()).toHaveTextContent("3 drafts placed: create.go:11, Review message (2 drafts) · Show in diff");
-    shows("Walkthrough");
-    expect(await walkthrough()).toBeInTheDocument();
+    expect(tray()).toHaveTextContent("3 drafts · nothing changes until you add them");
+    expect(tray()).toHaveTextContent("On create.go:11");
+    expect(within(tray()).getByLabelText("Code on create.go:11")).toHaveTextContent("if err := ValidateName(name); err != nil {");
+    expect(tray()).toHaveTextContent("Line 40 of name.go isn't in the diff, so this goes in the review message.");
+    expect(draftBox(1).value).toBe("**question:** Old projects skip this check.");
     expect(host.calls("draft")).toEqual([]);
-
-    // The layer that shows create.go:11 holds draft 1's card under that line, to edit and add there.
-    const create = layer("create");
-    expect((await within(create).findByRole("region", { name: "Draft 1 from Ask, not added" }, SLOW))).toBeInTheDocument();
-    expect(draftBox(1, create).value).toBe("**question:** Old projects skip this check.");
-    fireEvent.input(draftBox(1, create), { target: { value: "**question:** Do old projects skip this?" } });
-    fireEvent.click(within(card(1, create)).getByRole("button", { name: "Add" }));
-    await within(notice()).findByText(/^Added draft 1 on create.go:11\./);
-    expect(adds(host)).toEqual([[RUN, "add", "internal/projects/create.go", "RIGHT", "11", "**question:** Do old projects skip this?", "--from-ask", String(host.calls("ask").length - 1)]]);
-    await waitFor(() => expect(within(create).queryByRole("region", { name: "Draft 1 from Ask, not added" })).toBeNull());
-    expect(placed()).toHaveTextContent("create.go:11 (added), Review message (2 drafts)");
     shows("Walkthrough");
+    // At the line itself, only a one-line marker: the draft's text is edited in the list.
+    expect(await marker(1, layer("create"))).toBeInTheDocument();
+    expect(within(layer("create")).queryByRole("textbox", { name: "Draft 1" })).toBeNull();
 
-    fireEvent.click(within(notice()).getByRole("button", { name: "Add all 2" }));
-    await within(notice()).findByText(/^Added 2 drafts: in the review message\./);
+    fireEvent.input(draftBox(1), { target: { value: "**question:** Do old projects skip this?" } });
+    fireEvent.click(within(tray()).getAllByRole("button", { name: "Add" })[0]);
+    await within(tray()).findByText(/^Added draft 1 on create.go:11\./);
+    expect(adds(host)).toEqual([[RUN, "add", "internal/projects/create.go", "RIGHT", "11", "**question:** Do old projects skip this?", "--from-ask", String(host.calls("ask").length - 1)]]);
+    await waitFor(() => expect(within(layer("create")).queryByRole("button", { name: "Draft 1 from Ask goes here" })).toBeNull());
+    expect(tray()).toHaveTextContent("Added on create.go:11");
+
+    fireEvent.click(within(tray()).getByRole("button", { name: "Add all 2" }));
+    await within(tray()).findByText(/^Added 2 drafts: in the review message\./);
     expect(messages(host).at(-1)).toEqual([RUN, "message", "Looks good.\n\nAI comment (vetted)\n\nThe pattern allows `a--b`.\n\nApproving."]);
-    fireEvent.click(within(notice()).getByRole("button", { name: "Undo" }));
-    await within(notice()).findByText("Undone. The drafts show again.");
+    expect(within(tray()).queryByRole("button", { name: /^Add all/ })).toBeNull();
+    fireEvent.click(within(tray()).getByRole("button", { name: "Undo" }));
+    await within(tray()).findByText("Undone. The drafts show again.");
     expect(messages(host).at(-1)).toEqual([RUN, "message", "Looks good."]);
+    expect(within(tray()).getByRole("button", { name: "Add all 2" })).toBeInTheDocument();
   }, 30_000);
 
-  it("moves a draft from its card in the walkthrough, which stays, and Replace replaces the message from the Diff a link opens", async () => {
+  it("moves a draft with its Move menu to another changed line or the review message, and Replace replaces the message", async () => {
     const host = await askAndDraft({}, { drafts: { event: "COMMENT", message: "Looks good.", findings: {} } });
     await within(panel()!).findByRole("button", { name: "Add all 3" }, SLOW);
-    const create = layer("create");
-    fireEvent.click(await within(create).findByRole("button", { name: "Move draft 1" }, SLOW));
+    fireEvent.click(within(tray()).getByRole("button", { name: "Move draft 1" }));
     const menu = await screen.findByRole("menu", { name: "Places for draft 1" });
+    expect(within(menu).queryByRole("menuitem", { name: /Pick a line/ })).toBeNull();
     fireEvent.click(within(within(menu).getByRole("group", { name: "internal/projects/name.go" })).getByRole("menuitem", { name: /func ValidateName/ }));
-    expect(await within(notice()).findByText(/^Draft 1 moves from create.go:11 to name.go:9\./)).toBeInTheDocument();
+    expect(await within(tray()).findByText(/^Draft 1 moves from create.go:11 to name.go:9\./)).toBeInTheDocument();
+    expect(tray()).toHaveTextContent("On name.go:9");
     shows("Walkthrough");
-    // The card moves to the layer that shows name.go:9.
-    expect(await within(layer("rule")).findByRole("region", { name: "Draft 1 from Ask, not added" }, SLOW)).toBeInTheDocument();
-    expect(within(create).queryByRole("region", { name: "Draft 1 from Ask, not added" })).toBeNull();
-    expect(placed()).toHaveTextContent("name.go:9, Review message (2 drafts)");
+    // The marker moves to the layer that shows name.go:9.
+    expect(await marker(1, layer("rule"))).toBeInTheDocument();
+    expect(within(layer("create")).queryByRole("button", { name: "Draft 1 from Ask goes here" })).toBeNull();
 
-    fireEvent.click(within(notice()).getByRole("button", { name: "Review message" }));
-    shows("Diff");
-    const message = await screen.findByRole("region", { name: "Drafts for the review message" }, SLOW);
-    fireEvent.click(within(message).getAllByRole("radio", { name: "Replace" })[0]);
-    fireEvent.click(within(notice()).getByRole("button", { name: "Add all 3" }));
-    await within(notice()).findByText(/^Added 3 drafts/);
+    fireEvent.click(within(tray()).getByRole("button", { name: "Move draft 3" }));
+    const third = await screen.findByRole("menu", { name: "Places for draft 3" });
+    expect(within(third).getByRole("menuitem", { name: /^Review message/ })).toBeDisabled();
+    press("Escape");
+    expect(screen.queryByRole("menu")).toBeNull();
+
+    fireEvent.click(within(tray()).getAllByRole("radio", { name: "Replace" })[0]);
+    fireEvent.click(within(tray()).getByRole("button", { name: "Add all 3" }));
+    await within(tray()).findByText(/^Added 3 drafts/);
     expect(adds(host).map((args) => args.slice(2, 5))).toEqual([["internal/projects/name.go", "RIGHT", "9"]]);
     expect(messages(host).at(-1)).toEqual([RUN, "message", "AI comment (vetted)\n\nThe pattern allows `a--b`.\n\nApproving."]);
   }, 30_000);
 
-  it("opens the Diff at a draft from its link, and Back to walkthrough returns to the place and scroll the walkthrough had", async () => {
+  it("shows a draft's line in the walkthrough from its place, opening the folded layer that holds it", async () => {
     await askAndDraft();
     await within(panel()!).findByRole("button", { name: "Add all 3" }, SLOW);
+    fireEvent.click(screen.getByRole("button", { name: "Layer 2 read" }));
+    await waitFor(() => expect(layer("create").querySelector('.walk-file[data-path="internal/projects/create.go"]')).toBeNull());
+    await scrolls(async (scrolled) => {
+      fireEvent.click(within(tray()).getByRole("button", { name: "On create.go:11" }));
+      shows("Walkthrough");
+      await waitFor(() => expect(layer("create").querySelector('.walk-file[data-path="internal/projects/create.go"][data-target]')).not.toBeNull(), SLOW);
+      await waitFor(() => expect(scrolled).toHaveBeenCalledWith("11"), SLOW);
+    });
+  }, 30_000);
+
+  it("shows a draft's line in the Diff from its place, staying in the Diff", async () => {
+    await askAndDraft();
+    await within(panel()!).findByRole("button", { name: "Add all 3" }, SLOW);
+    fireEvent.click(screen.getByRole("button", { name: "Diff" }));
+    shows("Diff");
+    expect(fileButton("name.go")).toHaveAttribute("aria-current", "true");
+    await scrolls(async (scrolled) => {
+      fireEvent.click(within(tray()).getByRole("button", { name: "On create.go:11" }));
+      shows("Diff");
+      expect(fileButton("create.go")).toHaveAttribute("aria-current", "true");
+      await waitFor(() => expect(scrolled).toHaveBeenCalledWith("11"), SLOW);
+    });
+    expect(await marker(1, await screen.findByRole("article", { name: "internal/projects/create.go" }, SLOW))).toBeInTheDocument();
+    expect(within(tray()).queryByText(/Not in the walkthrough's excerpts/)).toBeNull();
+  }, 30_000);
+
+  it("says when no layer shows a draft's line, and Show in diff opens the Diff there, from which Back to walkthrough returns to the place and scroll the walkthrough had", async () => {
+    await askAndDraft({ answer: (question: string) => (question.startsWith(DRAFT_PREFIX) ? "### internal/projects/create.go:16 (a removed line)\nslugify goes.\n\n### Review message\nApproving." : "It returned a slug.") });
+    await within(panel()!).findByRole("button", { name: "Add all 2" }, SLOW);
     press("j");
     expect(screen.getByRole("tab", { name: /Two dashes pass/ })).toHaveAttribute("aria-selected", "true");
     const scroller = document.querySelector<HTMLElement>(".walk-scroll")!;
     scroller.scrollTop = 900;
 
-    fireEvent.click(within(notice()).getByRole("button", { name: "create.go:11" }));
+    fireEvent.click(within(tray()).getByRole("button", { name: "On create.go:16 (a removed line)" }));
+    shows("Walkthrough");
+    const item = tray().querySelector<HTMLElement>('[data-draft-item="1"]')!;
+    expect(item).toHaveTextContent("Not in the walkthrough's excerpts. Show in diff");
+    fireEvent.click(within(item).getByRole("button", { name: "Show in diff" }));
     shows("Diff");
-    const file = await screen.findByRole("article", { name: "internal/projects/create.go" }, SLOW);
-    expect(await within(file).findByRole("region", { name: "Draft 1 from Ask, not added" }, SLOW)).toBeInTheDocument();
-    expect(within(notice()).queryByRole("button", { name: "Show in diff" })).toBeNull();
+    expect(fileButton("create.go")).toHaveAttribute("aria-current", "true");
+    expect(await marker(1, await screen.findByRole("article", { name: "internal/projects/create.go" }, SLOW))).toBeInTheDocument();
 
-    fireEvent.click(within(notice()).getByRole("button", { name: "Back to walkthrough" }));
+    fireEvent.click(within(item).getByRole("button", { name: "Back to walkthrough" }));
     shows("Walkthrough");
     await walkthrough();
     expect(screen.getByRole("tab", { name: /Two dashes pass/ })).toHaveAttribute("aria-selected", "true");
     await waitFor(() => expect(document.querySelector<HTMLElement>(".walk-scroll")!.scrollTop).toBe(900));
-    expect(within(notice()).getByRole("button", { name: "Show in diff" })).toBeInTheDocument();
+    expect(within(item).getByRole("button", { name: "Show in diff" })).toBeInTheDocument();
+  }, 30_000);
+
+  it("finds a draft in the Ask panel from the marker at its line, opening the panel on the draft's text", async () => {
+    await askAndDraft();
+    await within(panel()!).findByRole("button", { name: "Add all 3" }, SLOW);
+    const at = await marker(1, layer("create"));
+    fireEvent.keyDown(askBox(), { key: "Escape" });
+    await waitFor(() => expect(panel()).toBeNull());
+    fireEvent.click(at);
+    await waitFor(() => expect(document.activeElement).toBe(draftBox(1)), SLOW);
+    expect(tray().querySelector('[data-draft-item="1"]')).toHaveAttribute("data-flash");
+  }, 30_000);
+
+  it("opens the decision bar's message box from a review-message draft's place, with a marker for each draft that goes there", async () => {
+    await askAndDraft();
+    await within(panel()!).findByRole("button", { name: "Add all 3" }, SLOW);
+    expect(screen.queryByRole("group", { name: "Your decision" })).toBeNull();
+    fireEvent.click(within(tray()).getAllByRole("button", { name: "In the review message" })[0]);
+    const decision = await screen.findByRole("group", { name: "Your decision" });
+    await waitFor(() => expect(document.activeElement).toBe(within(decision).getByRole("textbox", { name: "Review message" })));
+    expect(within(decision).getByRole("button", { name: "Draft 2 from Ask goes here" })).toBeInTheDocument();
+    fireEvent.click(within(decision).getByRole("button", { name: "Draft 3 from Ask goes here" }));
+    await waitFor(() => expect(document.activeElement).toBe(draftBox(3)), SLOW);
   }, 30_000);
 
   it("offers the answer as written, for the review message, when drafting fails", async () => {
     await askAndDraft({ askFails: (question) => (question.startsWith(DRAFT_PREFIX) ? "the agent's session ended." : null) });
     await within(panel()!).findByText(/^Couldn't draft comments:/, {}, SLOW);
-    expect(notice()).toHaveTextContent("the agent's session ended.");
-    expect(placed()).toHaveTextContent("1 draft placed: Review message · Show in diff");
-    shows("Walkthrough");
-    fireEvent.click(within(notice()).getByRole("button", { name: "Show in diff" }));
-    shows("Diff");
-    await screen.findByRole("region", { name: "Drafts for the review message" }, SLOW);
+    expect(tray()).toHaveTextContent("the agent's session ended.");
+    expect(tray()).toHaveTextContent("1 draft · nothing changes until you add them");
+    expect(tray()).toHaveTextContent("In the review message");
+    expect(within(tray()).queryByRole("button", { name: /^Add all/ })).toBeNull();
     expect(draftBox(1).value).toBe("It returned a slug.");
   }, 30_000);
 
-  // The lost-message race: the click that adds the draft takes the focus from the review message's box,
+  // The lost-message race: the click that adds the draft takes the focus from the decision's box,
   // whose change event saves the note first, and the draft goes after what that save wrote.
-  it("keeps the note typed in the review message's box when the same click adds a draft to the message", async () => {
+  it("keeps the note typed in the decision's box when the same click adds a draft to the message", async () => {
     const host = await askAndDraft({ answer: (question: string) => (question.startsWith(DRAFT_PREFIX) ? "### Review message\nApproving." : "It returned a slug.") });
-    fireEvent.click(await within(panel()!).findByRole("button", { name: "Show in diff" }, SLOW));
-    const add = await within(await screen.findByRole("region", { name: "Draft 1 from Ask, not added" }, SLOW)).findByRole("button", { name: "Add" });
+    const add = await within(panel()!).findByRole("button", { name: "Add" }, SLOW);
+    press("d");
     const box = screen.getByRole("textbox", { name: "Review message" }) as HTMLTextAreaElement;
     fireEvent.input(box, { target: { value: "My own note" } });
     fireEvent.change(box, { target: { value: "My own note" } });
     fireEvent.click(add);
     const both = "My own note\n\nAI comment (vetted)\n\nApproving.";
     await waitFor(() => expect(messages(host).at(-1)).toEqual([RUN, "message", both]));
+    await waitFor(() => expect(box.value).toBe(both));
   }, 30_000);
 });
 
