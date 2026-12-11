@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ORDERS_PATCH } from "./fixtures";
-import { readPatch } from "./patch";
+import { readPatch, showsLine } from "./patch";
 
 describe("readPatch", () => {
   it("reads every file of a git patch of changed Go files, with its lines, and finds no problem", () => {
@@ -43,5 +43,17 @@ describe("readPatch", () => {
     const { files, problem } = readPatch(patch);
     expect(files.map((f) => f.path)).toEqual(["logo.png", "run.sh"]);
     expect(problem).toBeNull();
+  });
+});
+
+describe("showsLine", () => {
+  it("counts the lines of each hunk, by side, and not the line after it", () => {
+    const patch = ["diff --git a/a.go b/a.go", "--- a/a.go", "+++ b/a.go", "@@ -10,3 +10,4 @@", " x", "-y", "+y2", "+y3", " z", ""].join("\n");
+    const [file] = readPatch(patch).files;
+    const at = (side: "LEFT" | "RIGHT", line: number) =>
+      showsLine(file, { id: "", path: "a.go", side, line, in_diff: true, title: "", draft: "", kind: "comment" });
+    // @@ -10,3 +10,4 @@: new lines 10 to 13, old lines 10 to 12.
+    expect([9, 10, 13, 14].map((line) => at("RIGHT", line))).toEqual([false, true, true, false]);
+    expect([9, 10, 12, 13].map((line) => at("LEFT", line))).toEqual([false, true, true, false]);
   });
 });
