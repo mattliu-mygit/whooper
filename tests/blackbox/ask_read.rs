@@ -134,6 +134,24 @@ fn pr_fetches_a_prs_head_into_the_clone_and_git_reads_it_there() {
         w.ok(&["ask-read", "git", REPO, "grep", "-n", "two", &head]),
         format!("{head}:a.txt:2:two\n")
     );
+    // Options of their own, which start the names of --textconv and --ignore-revs-file.
+    assert_eq!(
+        w.ok(&[
+            "ask-read", "git", REPO, "grep", "--text", "-n", "two", &head
+        ]),
+        format!("{head}:a.txt:2:two\n")
+    );
+    w.ok(&[
+        "ask-read",
+        "git",
+        REPO,
+        "blame",
+        "--ignore-rev",
+        &head,
+        &head,
+        "--",
+        "a.txt",
+    ]);
     let log = w.ok(&["ask-read", "git", REPO, "log", "--format=%s", &head]);
     assert_eq!(log, "the PR\nbase\n");
     // A git command's failure is its own, with its exit code.
@@ -188,6 +206,14 @@ fn git_refuses_commands_and_options_that_write_run_a_program_or_read_outside_the
         &["show", "--textconv", "HEAD"],
         &["diff", "-O/etc/passwd"],
         &["blame", "--contents", "/etc/passwd", "a.txt"],
+        // git takes a unique start of a long option's name for the whole name.
+        &["grep", "--open-files=sh", "one"],
+        &["grep", "--op", "one"],
+        &["grep", "--no-ind", "root", "/etc"],
+        &["grep", "--textc", "one"],
+        &["grep", "--fil=/etc/passwd", "HEAD"],
+        &["blame", "--conten=/etc/passwd", "a.txt"],
+        &["blame", "--ignore-revs=/etc/passwd", "a.txt"],
     ] {
         let mut all = vec!["git", REPO];
         all.extend(args);
