@@ -11,7 +11,8 @@
 // PR's description shows the images Whooper saved and opens one larger in the image viewer, which
 // zooms, moves, and steps through them, and that a file's regions of code fold,
 // underline, pick, and open for ⌘F, that the walkthrough's decision bar folds and opens with Hide
-// and d, that the Diff keeps its dense rows, that small quiet text and every draft comment's text
+// and d, that the Diff keeps its dense rows, that the Ask panel's Jump to latest
+// covers none of the conversation, that small quiet text and every draft comment's text
 // keep 4.5:1 or more on their backgrounds in both themes, and that a left-out draft comment's
 // background differs from an included one's, and that a review waiting in Reviewing's queue drags
 // by its handle and moves with Alt+↑, and the next round's drags up into the running round's. Run
@@ -509,6 +510,29 @@ async function main() {
     });
     if (sizes.row !== 18 || sizes.gap !== 18 || !(sizes.buttons >= 24)) throw new Error(`The Diff's rows, gap rows, and smallest button are ${sizes.row}, ${sizes.gap}, and ${sizes.buttons} px tall, not 18, 18, and at least 24.`);
     console.log("ok: the Diff draws 18px code rows and gap rows, with 24px buttons for hidden lines and draft comments");
+
+    // Jump to latest, which the Ask panel's conversation shows once the reader scrolls up, sits under
+    // the conversation rather than over it, where it covered a draft's text in the drafts list.
+    const jump = await open({ width: 1440, height: 900 });
+    await jump.tab.goto(`${origin}/host/index.html?review=${WALKTHROUGH_RUN}&draft=on`);
+    await jump.frame.getByRole("navigation", { name: "Walkthrough" }).waitFor();
+    await jump.frame.locator(".ask-rail").click();
+    await jump.frame.getByText("Other conversations").click();
+    await jump.frame.locator(".ask-other").first().click();
+    await jump.frame.getByRole("button", { name: "Draft comments" }).click();
+    await jump.frame.locator(".pd-list").waitFor();
+    const conversation = jump.frame.getByRole("log", { name: "Conversation" });
+    // Scrolled up from the end of a conversation taller than the panel, as a reader would.
+    await jump.until("the conversation is taller than the panel and at its end", () =>
+      conversation.evaluate((scroller) => scroller.scrollHeight > scroller.clientHeight && scroller.scrollTop > 0),
+    );
+    await conversation.evaluate((scroller) => (scroller.scrollTop = 0));
+    const latest = jump.frame.getByRole("button", { name: "Jump to latest" });
+    await latest.waitFor();
+    const [scroller, button] = [await conversation.boundingBox(), await latest.boundingBox()];
+    if (!(button.y >= scroller.y + scroller.height)) throw new Error(`Jump to latest's top, at ${button.y}px, is above the conversation's bottom, at ${scroller.y + scroller.height}px, so it covers the conversation.`);
+    await jump.tab.close();
+    console.log("ok: the Ask panel's Jump to latest sits under the conversation, covering none of it");
 
     // In both themes, small quiet text, in --s-text-muted, keeps at least 4.5:1 contrast on whatever it
     // sits on: the walkthrough with every section open, Places to look and its draft comments among

@@ -2108,6 +2108,15 @@ body.ask-resizing {
   --sc-steps-font-size: var(--s-size-xs);
 }
 
+/* Jump to latest, shown once the reader scrolls up, takes its own line under the conversation instead
+   of floating over its bottom, where it covered whatever was there, such as a draft's text. */
+.ask-thread .sc-thread-jump {
+  position: static;
+  align-self: center;
+  margin-block: var(--s-space-8);
+  translate: none;
+}
+
 .ask-composer {
   padding: var(--s-space-12);
   border-block-start: var(--s-border-thin) var(--s-border-style) var(--s-border);
