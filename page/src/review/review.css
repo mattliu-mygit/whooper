@@ -2763,9 +2763,9 @@ button.walk-stack-box:focus-visible {
 }
 
 /* PROTOTYPE: drafts from an Ask answer, each placed on a line or in the review's message
-   (answerDrafts.tsx), variants A, B, C. Neutral: a pending draft says "not added yet" in words, with a
-   dashed border; the code line's + and − signs keep the diff's meaning. */
-.pd-tray,
+   (answerDrafts.tsx). Neutral: a pending draft says "not added yet" in words, with a dashed border; the
+   Move menu's + and − signs keep the diff's meaning. */
+.pd-notice,
 .pd-message {
   display: grid;
   gap: var(--s-space-8);
@@ -2773,11 +2773,10 @@ button.walk-stack-box:focus-visible {
   margin-block-start: var(--s-space-8);
 }
 
+.pd-placed,
 .pd-title,
 .pd-note,
-.pd-hint,
-.pd-folded,
-.pd-code {
+.pd-hint {
   margin: 0;
 }
 
@@ -2791,35 +2790,8 @@ button.walk-stack-box:focus-visible {
   color: var(--s-text-muted);
 }
 
-.pd-list {
-  display: grid;
-  gap: var(--s-space-8);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.pd-item {
-  display: grid;
-  gap: var(--s-space-8);
-  padding: var(--s-space-8) var(--s-space-12);
-  border: var(--s-border-thin) dashed var(--s-border-strong);
-  border-radius: var(--s-radius-sm);
-}
-
-.pd-item[data-status="added"],
-.pd-item[data-status="discarded"] {
-  border-style: solid;
-  border-color: var(--s-border);
-  color: var(--s-text-muted);
-}
-
-.pd-list-short {
-  gap: var(--s-space-4);
-}
-
-.pd-list-short li[data-status="added"],
-.pd-list-short li[data-status="discarded"] {
+.pd-placed [data-status="added"],
+.pd-placed [data-status="discarded"] {
   color: var(--s-text-muted);
 }
 
@@ -2843,30 +2815,6 @@ button.walk-stack-box:focus-visible {
   font-weight: var(--s-weight-semibold, 600);
 }
 
-.pd-num {
-  display: inline-grid;
-  place-items: center;
-  min-inline-size: 1.25rem;
-  block-size: 1.25rem;
-  border: var(--s-border-thin) var(--s-border-style) var(--s-border-strong);
-  border-radius: var(--s-radius-sm);
-  font-size: var(--s-size-xs);
-  font-variant-numeric: tabular-nums;
-}
-
-.pd-code {
-  display: flex;
-  gap: var(--s-space-8);
-  padding: var(--s-space-4) var(--s-space-8);
-  border-radius: var(--s-radius-sm);
-  background: var(--s-surface-sunken, var(--s-surface));
-  font-family: var(--s-font-mono);
-  font-size: var(--s-size-xs);
-  overflow: hidden;
-  white-space: pre;
-}
-
-.pd-code code,
 .pd-menu-line code {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2972,9 +2920,8 @@ textarea.pd-text {
   font-size: var(--s-size-xs);
 }
 
-/* Variant B: a pending draft under its line in the Diff; variant C: a pin there. */
-.pd-pending,
-.pd-pin {
+/* A pending draft under its line, in the Diff or a walkthrough excerpt. */
+.pd-pending {
   margin: var(--s-space-8) var(--s-space-12);
   padding: var(--s-space-8) var(--s-space-12);
   border: var(--s-border-thin) dashed var(--s-border-strong);
@@ -2991,27 +2938,11 @@ textarea.pd-text {
   gap: var(--s-space-8);
 }
 
-.pd-pin {
-  display: flex;
-  align-items: center;
-  gap: var(--s-space-8);
-  font-size: var(--s-size-sm);
-}
-
-.pd-pin-text {
-  flex: 1 1 auto;
-  min-inline-size: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .pd-message {
   margin: 0 0 var(--s-space-12);
 }
 
-.pd-message .pd-pending,
-.pd-message .pd-pin {
+.pd-message .pd-pending {
   margin-inline: 0;
 }
 
@@ -3059,9 +2990,8 @@ textarea.pd-text {
   background: var(--s-surface);
 }
 
-.pd-tray .pt-button,
+.pd-notice .pt-button,
 .pd-pending .pt-button,
-.pd-pin .pt-button,
 .pd-picking .pt-button {
   min-block-size: 1.5rem;
   padding-block: 0;

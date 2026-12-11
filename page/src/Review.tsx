@@ -10,7 +10,7 @@ import { createNarrowFold } from "./narrowFold";
 import { readPatch, showsLine, type PatchFile } from "./patch";
 import { createSameMemo } from "./same";
 import { createDecision, SubmitRefusal } from "./decision";
-import { DiffDraft, diffRequest, MessageDrafts, pendingOn, PlaceListeners, takeDiffRequest } from "./review/answerDrafts";
+import { diffRequest, MessageDrafts, pendingOn, PendingDraft, PlaceListeners, takeDiffRequest } from "./review/answerDrafts";
 import { PostedMessage, postedReview } from "./PostedMessage";
 import type { Finding, Review } from "./protocol";
 import { draftFindings, type PageStore } from "./store";
@@ -52,7 +52,7 @@ export function ReviewScreen(props: { store: PageStore; top?: JSX.Element; openA
     setChosen(lines.path);
     setShownAt({ ...lines });
   };
-  // PROTOTYPE (answerDrafts.tsx): the Diff follows a draft from an Ask answer to its line.
+  // PROTOTYPE (answerDrafts.tsx): the Diff follows a draft from an Ask answer to its line, after a move or a click on its link.
   createEffect(diffRequest, (asked) => {
     const request = takeDiffRequest(asked, store);
     if (request?.path) untrack(() => showLines({ path: request.path!, start: request.start, end: request.end }));
@@ -240,7 +240,7 @@ function FileList(props: {
   );
 }
 
-/** An annotation of the Diff: a draft comment, by its finding's ID, the bar of the hidden lines from line `more`, or Explain this code's row, by its unit's key. */
+/** An annotation of the Diff: a draft comment, by its finding's ID, the bar of the hidden lines from line `more`, Explain this code's row, by its unit's key, or a pending draft from an Ask answer, by its number. */
 type Note = string | { more: number } | { explain: string } | { pending: number };
 
 function FileCard(props: { store: PageStore; file: PatchFile; findings: Finding[]; layout: "split" | "unified"; patch: string; target: { start: number; end: number } | null }) {
@@ -299,7 +299,7 @@ function FileCard(props: { store: PageStore; file: PatchFile; findings: Finding[
             renderAnnotation={(annotation) => {
               const note = untrack(annotation).metadata;
               if (typeof note === "string") return <DraftThread store={props.store} findingId={note} />;
-              if ("pending" in note) return <DiffDraft store={props.store} n={note.pending} />;
+              if ("pending" in note) return <PendingDraft store={props.store} n={note.pending} />;
               if ("explain" in note) return <Show when={regions.explainUnit(note.explain)}>{(unit) => <ExplainRow store={props.store} unit={unit()} />}</Show>;
               return <Show when={more.gapAt(note.more)}>{(gap) => <MoreLinesBar more={more} gap={gap()} />}</Show>;
             }}

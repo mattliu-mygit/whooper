@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { NAME_PATCH, RETRY_PATCH } from "../fixtures";
 import { readPatch } from "../patch";
-import { checkDrafts, diffLines, lineAt, parseDrafts } from "./placeDrafts";
+import { checkDrafts, diffLines, parseDrafts } from "./placeDrafts";
 
 describe("parseDrafts", () => {
   it("reads each draft under its place heading, and a reply without headings as one draft for the message", () => {
@@ -35,7 +35,7 @@ describe("checkDrafts", () => {
 });
 
 describe("diffLines", () => {
-  it("lists a file's lines with their sign, side, and number, as the Move menu and the preview show them", () => {
+  it("lists a file's lines with their sign, side, and number, as the Move menu shows them", () => {
     const create = readPatch(NAME_PATCH).files.find((f) => f.path === "internal/projects/create.go")!;
     expect(diffLines(create).slice(0, 4)).toEqual([
       { side: "RIGHT", line: 10, sign: " ", text: "func Create(name string) (*Project, error) {" },
@@ -43,6 +43,5 @@ describe("diffLines", () => {
       { side: "LEFT", line: 12, sign: "−", text: "\treturn newProject(name, bucket)" },
       { side: "RIGHT", line: 11, sign: "+", text: "\tif err := ValidateName(name); err != nil {" },
     ]);
-    expect(lineAt(readPatch(NAME_PATCH).files, { kind: "line", path: "internal/projects/create.go", side: "RIGHT", line: 14 })?.text).toBe("\treturn newProject(name, name)");
   });
 });
