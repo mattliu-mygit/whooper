@@ -982,8 +982,11 @@ head with `whooper ask-read pr <owner/repo> <n>`, which fetches the head into Wh
 repo it reviews, under the clone's lock, as `refs/whooper/ask/pr-<n>`, checks it out read-only in
 `ask-trees` as above, and prints its commit and that folder, and
 `whooper ask-read git <owner/repo> <log|show|diff|grep|ls-tree|blame|merge-base|rev-parse> ...`,
-which runs git there and refuses options that write a file, run a program, or read outside the
-clone, such as `--output`, `--ext-diff`, `--no-index`, and grep's `-O` and `-f`; and the web.
+which runs git there with only the options a read needs, such as `log --oneline -n 5 -S <text>`,
+`diff --stat -U5`, `grep -n -e <pattern>`, and `blame -L 10,20`, each named in full, and refuses
+every other option, including those that write a file, run a program, or read outside the clone,
+such as `--output`, `--ext-diff`, `--no-index`, grep's `-O` and `-f`, and blame's `-S` and
+`--contents`, and `git diff` of a path outside the clone; and the web.
 `ask-read pr`'s fetch and `ask-read git` hold the clone's lock, which reviews and asks wait for, so
 each stops its git after 5 minutes, saying to read fewer old files, since the blob-less clone fetches
 each one it lacks from GitHub one at a time, and as soon as the command that ran it is gone, as when
