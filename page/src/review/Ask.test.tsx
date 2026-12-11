@@ -325,6 +325,22 @@ describe("selecting text in a review", () => {
     fireEvent.click(await screen.findByRole("button", { name: /create\.go/ }, SLOW));
     expect(await screen.findByText("From Ask · draft comment · create.go:11 · included", {}, SLOW)).toBeInTheDocument();
   }, 30_000);
+
+  it("says Added instead of offering an answer's draft comment again while the comment is in the drafts, and offers it again once the comment is gone", async () => {
+    const host = openReview(RUN, {}, { answer: () => "It returned a slug." });
+    await walkthrough();
+    await selectLine("internal/projects/create.go", "change-deletion");
+    press("a");
+    typeQuestion("What did it return?");
+    sendQuestion();
+    fireEvent.click(await within(panel()!).findByRole("button", { name: "Add as draft comment on create.go:11" }));
+    expect(await within(panel()!).findByRole("button", { name: "Added" })).toBeDisabled();
+    expect(within(panel()!).queryByRole("button", { name: "Add as draft comment on create.go:11" })).toBeNull();
+    expect(host.calls("draft").filter((args) => args[1] === "add")).toHaveLength(1);
+
+    host.changeFromElsewhere(RUN, "remove", "you-1");
+    expect(await within(panel()!).findByRole("button", { name: "Add as draft comment on create.go:11" }, SLOW)).toBeEnabled();
+  }, 30_000);
 });
 
 describe("resizing the Ask panel", () => {
