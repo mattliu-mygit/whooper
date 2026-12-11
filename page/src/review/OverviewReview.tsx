@@ -5,7 +5,7 @@ import type { SinceTarget } from "../SinceImpact";
 import type { PageStore } from "../store";
 import { ExplainScope } from "./CodeExplain";
 import { ConnectionsView } from "./Connections";
-import { diffRequest, diffReturn, setDiffReturn, takeDiffRequest } from "./answerDrafts";
+import { diffReturn, setDiffReturn } from "./answerDrafts";
 import { ExamplesView } from "./Examples";
 import type { LastLook, ReviewMemory } from "./memory";
 import { ReviewTop } from "./ReviewTop";
@@ -61,7 +61,7 @@ export function OverviewReview(props: {
     openAt = lines;
     props.onMode("diff");
   };
-  // Where the walkthrough was when a draft's link opened the Diff from it, which the walkthrough
+  // Where the walkthrough was when a draft's Show in diff opened the Diff from it, which the walkthrough
   // opens at when it shows again, by Back to walkthrough or the header; and the walkthrough's reader of it.
   let spot: WalkSpot | null = null;
   let readSpot: (() => WalkSpot) | null = null;
@@ -70,17 +70,13 @@ export function OverviewReview(props: {
     spot = null;
     return kept;
   };
-  // PROTOTYPE (answerDrafts.tsx): a link to a draft from an Ask answer opens the Diff at it, keeping
-  // where the walkthrough was for Back to walkthrough. Nothing else a draft does leaves the view.
-  createEffect(diffRequest, (asked) => {
-    if (!asked?.open || untrack(() => props.mode) === "diff") return;
-    const request = takeDiffRequest(asked, store);
-    if (!request) return;
+  // PROTOTYPE (answerDrafts.tsx): Show in diff, under a draft from an Ask answer whose line no layer
+  // shows, opens the Diff at it, keeping where the walkthrough was for Back to walkthrough.
+  const draftInDiff = (lines: DiffLines) => {
     spot = readSpot?.() ?? null;
-    setDiffReturn({ store, back: () => props.onMode("walkthrough") });
-    if (request.path) openInDiff({ path: request.path, start: request.start, end: request.end });
-    else untrack(() => props.onMode("diff"));
-  });
+    setDiffReturn({ store, back });
+    openInDiff(lines);
+  };
   const dropReturn = () => {
     if (untrack(diffReturn)?.store === store) setDiffReturn(null);
   };
@@ -109,6 +105,7 @@ export function OverviewReview(props: {
             canDecide={!store.locked() && !removed()}
             onShowDiff={() => props.onMode("diff")}
             onOpenInDiff={openInDiff}
+            onDraftInDiff={draftInDiff}
             onOpenView={(id) => props.onMode(id)}
             resume={takeSpot()}
             keepSpot={(read) => (readSpot = read)}

@@ -1,11 +1,4 @@
-import {
-  createEffect,
-  createSignal,
-  For,
-  onCleanup,
-  onSettled,
-  Show,
-} from "solid-js";
+import { createSignal, For, onCleanup, Show } from "solid-js";
 import { StatusLine } from "solid-ditto/chat";
 import { Portal } from "@solidjs/web";
 import { Button, Textarea } from "solid-ditto";
@@ -13,14 +6,13 @@ import { SLOW_MS } from "../feedback";
 import { readPatch } from "../patch";
 import { askStatus, VETTED, type Ask } from "../protocol";
 import { askThreads, type PageStore } from "../store";
-import { lineOf } from "./selection";
 import {
   checkDrafts,
   diffLines,
+  lineAt,
   MESSAGE,
   parseDrafts,
   placeName,
-  postable,
   samePlace,
   type Place,
 } from "./placeDrafts";
@@ -29,12 +21,11 @@ import {
  * PROTOTYPE: turning one Ask answer into one or more drafts, each placed on a line of the diff or in
  * the review's message. "Draft comments" asks the agent, as a follow-up in the answer's conversation,
  * for the drafts and a place for each (placeDrafts.ts checks the places). Nothing changes the review
- * until the user adds a draft. Each draft shows as a pending card under its line in the Diff, and
- * under the same line in any walkthrough excerpt that shows it, where it drags to another line or
- * moves with its Move menu (any changed line of any file, the review's message, or "Pick a line of
- * code", then a click on a line). Drafts for the review's message show at the top of the Diff. The
- * page stays in the view the user is in: under the answer, a notice lists where each draft went, each
- * a link that opens the Diff there, and then offers Back to walkthrough.
+ * until the user adds a draft. The drafts are worked on in one place, a list under the answer: each
+ * shows its place, the code line it goes on, and its text, with Move (any changed line of any file, or
+ * the review's message), Add, and Discard. Its place is a link that shows it in the view the user is
+ * in, the walkthrough or the Diff, without leaving it. At the line itself, and by the review message's
+ * box, a one-line marker names the draft and finds it in the list.
  */
 
 /** How a draft for the review's message changes it: replaces it, or goes after it. */
@@ -85,8 +76,8 @@ interface Done {
 }
 
 /** The drafts from one answer, one set at a time: the answer, the follow-up that drafts them, what the
- * user changed in each, the last action and what the page says about it, and the draft waiting for a
- * click on a line. */
+ * user changed in each, the last action and what the page says about it, and the draft whose place the
+ * view doesn't show. */
 interface Session {
   store: PageStore;
   run: string;
@@ -101,7 +92,8 @@ interface Session {
   said: string;
   error: string;
   busy: boolean;
-  picking: number | null;
+  /** The draft whose place the view the user is in doesn't show, which says so under it. */
+  missed: number | null;
 }
 
 const [current, setCurrentSignal] = createSignal<Session | null>(null);
@@ -207,7 +199,7 @@ export function startDrafts(
     said: "",
     error: "",
     busy: false,
-    picking: null,
+    missed: null,
   });
   store.followUp(source.thread, question);
 }
@@ -239,67 +231,78 @@ const failedOf = (store: PageStore, s: Session) => {
 };
 const plainItems = () => (plain ? (itemsOf(plain.store, plain) ?? []) : []);
 
-/** Lines a draft asks to show: `open` opens the Diff there, from a link the user clicked; without it,
- * the view the user is in follows the draft to its line when it shows that line, as after a move. */
-export const [diffRequest, setDiffRequestSignal] = createSignal<{
-  store: PageStore;
-  path: string | null;
-  start: number;
-  end: number;
-  open: boolean;
-  seq: number;
-} | null>(null);
-let asks = 0;
-let taken = 0;
-const setDiffRequest = (request: {
-  store: PageStore;
-  path: string | null;
-  start: number;
-  end: number;
-  open: boolean;
-}) => setDiffRequestSignal({ ...request, seq: ++asks });
-/** The Diff request not yet followed, which the caller now follows, or null. */
-export function takeDiffRequest(
-  request: ReturnType<typeof diffRequest>,
-  store: PageStore,
-) {
-  if (!request || request.store !== store || request.seq <= taken) return null;
-  taken = request.seq;
-  return request;
+/** What the view that shows the review does for a draft's place link, which it sets while it shows. */
+export interface DraftView {
+  /** Shows `place` without leaving the view: opens what hides its line, scrolls to it, and highlights
+   * it, or opens the review message's box; false when the view doesn't show that line. */
+  reveal(place: Place): boolean;
+  /** Opens the Diff at `place`, from a view that doesn't show it, with Back to that view. */
+  showInDiff?(place: Place): void;
 }
-const showPlace = (store: PageStore, place: Place, open: boolean) => {
-  if (place.kind === "line")
-    setDiffRequest({
-      store,
-      path: place.path,
-      start: place.line,
-      end: place.line,
-      open,
-    });
-  else setDiffRequest({ store, path: null, start: 0, end: 0, open });
-};
+// Each review's view, read only on a click, so it needs no signal.
+const views = new Map<PageStore, DraftView>();
 
-/** How to go back to the walkthrough after a draft's link opened the Diff from it, while the Diff
- * shows; OverviewReview sets it. */
+/** Makes `view` the one that shows store's drafts' places, until the component that calls it goes. */
+export function useDraftView(store: PageStore, view: DraftView) {
+  views.set(store, view);
+  onCleanup(() => {
+    if (views.get(store) === view) views.delete(store);
+  });
+}
+
+/** Shows draft n's place in the view the user is in; under the draft, says so when the view can't. */
+export function revealItem(n: number) {
+  const s = plain;
+  const item = plainItems().find((i) => i.n === n);
+  if (!s || !item) return;
+  const shown = views.get(s.store)?.reveal(item.place) ?? false;
+  change({ missed: shown ? null : n });
+}
+
+/** Opens the Diff at draft n, which the walkthrough doesn't show. */
+function showItemInDiff(n: number) {
+  const s = plain;
+  const item = plainItems().find((i) => i.n === n);
+  if (s && item) views.get(s.store)?.showInDiff?.(item.place);
+}
+
+/** How to go back to the walkthrough after Show in diff opened the Diff from it, while the Diff shows;
+ * OverviewReview sets it. */
 export const [diffReturn, setDiffReturn] = createSignal<{
   store: PageStore;
   back(): void;
 } | null>(null);
 
-/** Moves draft n to `place`, says so, and the view the user is in follows it when it shows the line. */
+/** The draft a marker at its line asked to see in the Ask panel's list, which the panel opens at. */
+export const [itemRequest, setItemRequest] = createSignal<{
+  store: PageStore;
+  n: number;
+} | null>(null);
+
+/** Scrolls the Ask panel's list to draft n, puts the focus in its text, and marks it for a moment. */
+export function focusItem(n: number) {
+  const item = document.querySelector<HTMLElement>(`[data-draft-item="${n}"]`);
+  if (!item) return false;
+  item.scrollIntoView?.({ block: "nearest" });
+  (item.querySelector<HTMLElement>("textarea") ?? item).focus();
+  item.dataset.flash = "";
+  setTimeout(() => delete item.dataset.flash, 1200);
+  return true;
+}
+
+/** Moves draft n to `place` and says so. */
 export function moveItem(n: number, place: Place) {
   const s = plain;
   const item = plainItems().find((i) => i.n === n);
-  if (!s || !item || samePlace(item.place, place))
-    return change({ picking: null });
+  if (!s || !item || samePlace(item.place, place)) return;
   changeItem(n, { place, note: null });
   change({
-    picking: null,
     said: `Draft ${n} moves from ${placeName(item.place)} to ${placeName(place)}. Nothing is added yet.`,
     error: "",
+    missed: s.missed === n ? null : s.missed,
   });
-  showPlace(s.store, place, false);
 }
+
 
 export const editItem = (n: number, text: string) => changeItem(n, { text });
 export const setHow = (n: number, how: How) => changeItem(n, { how });
@@ -448,183 +451,6 @@ export function cancelDrafts(store: PageStore) {
   if (now.kind === "drafting" && now.ask)
     void store.stopAsk(now.ask.id).catch(() => {});
   setCurrent(null);
-}
-
-/** Waits for a click on a line of code, in the Diff or a walkthrough excerpt, to move draft n there;
- * Esc stops waiting. */
-export function startPick(n: number) {
-  const s = plain;
-  const items = plainItems();
-  const item = items.find((i) => i.n === n);
-  if (!s || !item) return;
-  change({
-    picking: n,
-    said: `Click a line of code for draft ${n}. Esc cancels.`,
-    error: "",
-  });
-  const line =
-    item.place.kind === "line"
-      ? item.place
-      : items.find((i) => i.place.kind === "line")?.place;
-  const first = files(s.store)[0];
-  if (line) showPlace(s.store, line, false);
-  else if (first)
-    setDiffRequest({
-      store: s.store,
-      path: first.path,
-      start: 1,
-      end: 1,
-      open: false,
-    });
-}
-
-/** The line of the diff an event's target sits in, when a comment can go there. */
-function placeAt(store: PageStore, event: Event): Place | null {
-  const target = event.composedPath()[0];
-  if (!(target instanceof Node)) return null;
-  const line = lineOf(target);
-  return line ? { kind: "line", ...line } : null;
-}
-
-/** Where the draft being dragged would land, which the tag beside the pointer says. */
-const [dragTag, setDragTag] = createSignal<{
-  x: number;
-  y: number;
-  words: string;
-} | null>(null);
-let dragging: { store: PageStore; n: number } | null = null;
-
-/** The document-wide listeners for picking a line and dropping a dragged draft: on while the Diff or
- * the walkthrough shows, each of which renders it once. */
-export function PlaceListeners(props: { store: PageStore }) {
-  onSettled(() => {
-    const click = (event: MouseEvent) => {
-      const s = plain;
-      if (!s || s.picking === null || s.store !== props.store) return;
-      const place = placeAt(props.store, event);
-      if (!place) return;
-      event.preventDefault();
-      event.stopPropagation();
-      if (!postable(files(props.store), place)) {
-        change({
-          said: `${placeName(place)} isn't inside the diff's changes. Pick a line in a hunk.`,
-        });
-        return;
-      }
-      moveItem(s.picking, place);
-    };
-    const keys = (event: KeyboardEvent) => {
-      if (
-        event.key === "Escape" &&
-        plain?.picking !== null &&
-        plain?.picking !== undefined
-      ) {
-        event.preventDefault();
-        event.stopPropagation();
-        change({ picking: null, said: "Stopped picking a line." });
-      }
-    };
-    const over = (event: DragEvent) => {
-      if (!dragging || dragging.store !== props.store) return;
-      const toMessage = event
-        .composedPath()
-        .some(
-          (el) =>
-            el instanceof HTMLElement && el.dataset.dropMessage !== undefined,
-        );
-      const place = toMessage ? MESSAGE : placeAt(props.store, event);
-      const ok = !!place && postable(files(props.store), place);
-      if (ok) event.preventDefault();
-      setDragTag({
-        x: event.clientX,
-        y: event.clientY,
-        words: ok
-          ? `Move draft ${dragging.n} to ${placeName(place!)}`
-          : "Not a line in the diff's changes",
-      });
-    };
-    const drop = (event: DragEvent) => {
-      if (!dragging || dragging.store !== props.store) return;
-      const toMessage = event
-        .composedPath()
-        .some(
-          (el) =>
-            el instanceof HTMLElement && el.dataset.dropMessage !== undefined,
-        );
-      const place = toMessage ? MESSAGE : placeAt(props.store, event);
-      if (place && postable(files(props.store), place)) {
-        event.preventDefault();
-        moveItem(dragging.n, place);
-      }
-      dragging = null;
-      setDragTag(null);
-    };
-    document.addEventListener("click", click, true);
-    document.addEventListener("keydown", keys, true);
-    document.addEventListener("dragover", over, true);
-    document.addEventListener("drop", drop, true);
-    return () => {
-      document.removeEventListener("click", click, true);
-      document.removeEventListener("keydown", keys, true);
-      document.removeEventListener("dragover", over, true);
-      document.removeEventListener("drop", drop, true);
-    };
-  });
-  const picking = () => {
-    const s = sessionOf(props.store);
-    return s && s.picking !== null ? s.picking : null;
-  };
-  return (
-    <>
-      <Show when={picking()}>
-        {(n) => (
-          <div class="pd-picking" role="status">
-            Click a line of code for draft {n()}.
-            <Button
-              onClick={() =>
-                change({ picking: null, said: "Stopped picking a line." })
-              }
-            >
-              Cancel <kbd>Esc</kbd>
-            </Button>
-          </div>
-        )}
-      </Show>
-      <Show when={dragTag()}>
-        {(tag) => (
-          <div
-            class="pd-drag-tag"
-            style={{ top: `${tag().y + 14}px`, left: `${tag().x + 14}px` }}
-            aria-hidden="true"
-          >
-            {tag().words}
-          </div>
-        )}
-      </Show>
-    </>
-  );
-}
-
-/** The grip that drags draft n onto another line of the diff, or onto the review message's drafts. */
-function Grip(props: { store: PageStore; item: Item }) {
-  return (
-    <span
-      class="pd-grip"
-      draggable="true"
-      title="Drag to another line"
-      onDragStart={(e: DragEvent) => {
-        dragging = { store: props.store, n: props.item.n };
-        e.dataTransfer?.setData("text/plain", props.item.text);
-        if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
-      }}
-      onDragEnd={() => {
-        dragging = null;
-        setDragTag(null);
-      }}
-    >
-      <span aria-hidden="true">⋮⋮</span> Drag
-    </span>
-  );
 }
 
 /** Move ▾: a menu of the places draft n can go, opened by click or Enter, closed by Esc, a click
@@ -791,17 +617,6 @@ export function MoveMenu(props: { store: PageStore; item: Item }) {
                 </div>
               )}
             </For>
-            <button
-              type="button"
-              role="menuitem"
-              class="pd-menu-item"
-              onClick={() => {
-                setOpen(false);
-                startPick(props.item.n);
-              }}
-            >
-              Pick a line of code…
-            </button>
           </div>
         </Portal>
       </Show>
@@ -958,7 +773,7 @@ function AllActions(props: { store: PageStore; session: Session }) {
   );
 }
 
-/** Drafting's progress, Cancel, and why it failed, under the notice. */
+/** Drafting's progress, Cancel, and why it failed, at the top of the list. */
 function Progress(props: { store: PageStore; session: Session }) {
   const now = () => phase(props.store, props.session);
   return (
@@ -979,8 +794,7 @@ function Progress(props: { store: PageStore; session: Session }) {
         {(why) => (
           <p class="pd-note" role="alert">
             <strong>Couldn't draft comments:</strong> {why()} The answer as
-            written is draft 1, for the review message, at the top of the Diff; edit
-            it before you add it.{" "}
+            written is below, for the review message; edit it before you add it.{" "}
             <button
               type="button"
               class="pd-link"
@@ -1001,119 +815,120 @@ function Progress(props: { store: PageStore; session: Session }) {
   );
 }
 
-/** Under the answer, where the user is: where each draft went, each a link that opens the Diff at it,
- * then Show in diff, or Back to walkthrough once a link opened the Diff from the walkthrough; Add all
- * and Discard all; and what the last action did. */
-export function DraftNotice(props: { store: PageStore; session: Session }) {
-  const items = () => itemsOf(props.store, props.session) ?? [];
-  const first = () =>
-    items().find((i) => i.status === "pending") ?? items()[0];
-  // Each place once, as two drafts for the review message share it: how many go there, and pending
-  // while any is, else added, discarded, or handled for a mix.
-  const places = () =>
-    items().reduce<{ place: Place; count: number; status: string }[]>(
-      (groups, item) => {
-        const group = groups.find((g) => samePlace(g.place, item.place));
-        if (!group)
-          return [...groups, { place: item.place, count: 1, status: item.status }];
-        group.count++;
-        if (group.status !== item.status)
-          group.status =
-            group.status === "pending" || item.status === "pending"
-              ? "pending"
-              : "handled";
-        return groups;
-      },
-      [],
-    );
+const where = (place: Place) =>
+  place.kind === "message" ? "In the review message" : `On ${placeName(place)}`;
+
+/** The code line a draft goes on, as the diff shows it: its sign, number, and text. */
+function CodeLine(props: { store: PageStore; place: Place }) {
+  const line = () => lineAt(files(props.store), props.place);
+  return (
+    <Show when={line()}>
+      {(l) => (
+        <p class="pd-code" aria-label={`Code on ${placeName(props.place)}`}>
+          <span class="pd-sign">{l().sign}</span>
+          <span class="pd-menu-num">{l().line}</span>
+          <code>{l().text.trim() || " "}</code>
+        </p>
+      )}
+    </Show>
+  );
+}
+
+/** Under a draft whose line the walkthrough's excerpts leave out: Show in diff, or once that opened
+ * the Diff, Back to walkthrough. */
+function Missed(props: { store: PageStore; n: number }) {
   const back = () => {
     const to = diffReturn();
     return to && to.store === props.store ? to : null;
   };
   return (
-    <section class="pd-notice" aria-label="Drafts from this answer">
-      <Progress store={props.store} session={props.session} />
-      <Show when={items().length > 0}>
-        <p class="pd-placed">
-          <span class="pd-title">
-            {items().length === 1 ? "1 draft placed:" : `${items().length} drafts placed:`}
-          </span>{" "}
-          <For each={places()} keyed={(group) => placeName(group.place)}>
-            {(group, i) => (
-              <span data-status={group().status}>
-                {i() > 0 ? ", " : ""}
-                <button
-                  type="button"
-                  class="pd-link"
-                  onClick={() => showPlace(props.store, group().place, true)}
-                >
-                  {placeName(group().place)}
-                </button>
-                {[
-                  group().count > 1 ? `${group().count} drafts` : "",
-                  group().status === "pending" ? "" : group().status,
-                ]
-                  .filter(Boolean)
-                  .map((words) => ` (${words})`)
-                  .join("")}
-              </span>
-            )}
-          </For>
-          {" · "}
-          <Show
-            when={back()}
-            fallback={
-              <button
-                type="button"
-                class="pd-link"
-                onClick={() => showPlace(props.store, first().place, true)}
-              >
-                Show in diff
-              </button>
-            }
-          >
-            {(to) => (
-              <button type="button" class="pd-link" onClick={() => to().back()}>
-                Back to walkthrough
-              </button>
-            )}
-          </Show>
-        </p>
-        <AllActions store={props.store} session={props.session} />
-        <DoneLine session={props.session} />
+    <p class="pd-note" role="status">
+      Not in the walkthrough's excerpts.{" "}
+      <Show
+        when={back()}
+        fallback={
+          <button type="button" class="pd-link" onClick={() => showItemInDiff(props.n)}>
+            Show in diff
+          </button>
+        }
+      >
+        {(to) => (
+          <button type="button" class="pd-link" onClick={() => to().back()}>
+            Back to walkthrough
+          </button>
+        )}
       </Show>
-    </section>
+    </p>
   );
 }
 
-/** A pending draft under its line, in the Diff or a walkthrough excerpt, or in the review message's
- * drafts. */
-function PendingCard(props: {
-  store: PageStore;
-  item: Item;
-  session: Session;
-}) {
+/** One draft in the list: its number, its place, a link that shows it in the view the user is in,
+ * Move, why the page moved it, the code line it goes on, and its editor; an added or discarded one
+ * folds to a line. */
+function TrayItem(props: { store: PageStore; item: Item; session: Session }) {
   return (
-    <section
-      class="pd-pending"
-      aria-label={`Draft ${props.item.n} from Ask, not added`}
-    >
-      <div class="pd-head">
-        <Grip store={props.store} item={props.item} />
-        <span class="pd-where">
-          Draft {props.item.n} from Ask · not added yet
-        </span>
-        <MoveMenu store={props.store} item={props.item} />
-      </div>
-      <Show when={props.item.note}>
-        {(note) => <p class="pd-note">{note()}</p>}
+    <li class="pd-item" data-status={props.item.status} data-draft-item={props.item.n} tabindex="-1">
+      <Show
+        when={props.item.status === "pending"}
+        fallback={
+          <p class="pd-folded">
+            <span class="pd-num">{props.item.n}</span>{" "}
+            {props.item.status === "added"
+              ? `Added ${where(props.item.place).toLowerCase()}`
+              : "Discarded"}
+          </p>
+        }
+      >
+        <div class="pd-head">
+          <span class="pd-num">{props.item.n}</span>
+          <span class="pd-where">
+            <button
+              type="button"
+              class="pd-link"
+              title="Show where it goes"
+              onClick={() => revealItem(props.item.n)}
+            >
+              {where(props.item.place)}
+            </button>
+          </span>
+          <MoveMenu store={props.store} item={props.item} />
+        </div>
+        <Show when={props.session.missed === props.item.n}>
+          <Missed store={props.store} n={props.item.n} />
+        </Show>
+        <Show when={props.item.note}>
+          {(note) => <p class="pd-note">{note()}</p>}
+        </Show>
+        <CodeLine store={props.store} place={props.item.place} />
+        <Editor store={props.store} item={props.item} session={props.session} />
       </Show>
-      <Editor
-        store={props.store}
-        item={props.item}
-        session={props.session}
-        rows={3}
-      />
+    </li>
+  );
+}
+
+/** Under the answer: the one place to work on its drafts. How many, then each draft, Add all and
+ * Discard all, and what the last action did, with Undo. */
+export function DraftList(props: { store: PageStore; session: Session }) {
+  const items = () => itemsOf(props.store, props.session) ?? [];
+  const pending = () => items().filter((i) => i.status === "pending").length;
+  return (
+    <section class="pd-tray" aria-label="Drafts from this answer">
+      <Progress store={props.store} session={props.session} />
+      <Show when={items().length > 0}>
+        <p class="pd-title">
+          {items().length === 1 ? "1 draft" : `${items().length} drafts`} ·{" "}
+          {pending() > 0 ? "nothing changes until you add them" : "all handled"}
+        </p>
+        <ol class="pd-list">
+          <For each={items()} keyed={(item) => item.n}>
+            {(item) => (
+              <TrayItem store={props.store} item={item()} session={props.session} />
+            )}
+          </For>
+        </ol>
+        <AllActions store={props.store} session={props.session} />
+        <DoneLine session={props.session} />
+      </Show>
     </section>
   );
 }
@@ -1131,70 +946,65 @@ export function pendingOn(
   );
 }
 
+/** The one-line marker for draft n, which finds it in the Ask panel's list. */
+function Marker(props: { store: PageStore; n: number; words: string }) {
+  return (
+    <button
+      type="button"
+      class="pd-marker"
+      title="Show it in the Ask panel"
+      onClick={() => setItemRequest({ store: props.store, n: props.n })}
+    >
+      {props.words}
+    </button>
+  );
+}
+
 /** What shows under a line of the Diff or a walkthrough excerpt for draft n, while it is pending. */
 export function PendingDraft(props: { store: PageStore; n: number }) {
-  const s = () => sessionOf(props.store);
-  const item = () => {
-    const now = s();
-    return (
-      (now &&
-        itemsOf(props.store, now)?.find(
-          (i) => i.n === props.n && i.status === "pending",
-        )) ??
-      null
-    );
+  const pending = () => {
+    const s = sessionOf(props.store);
+    return (s && itemsOf(props.store, s)?.some((i) => i.n === props.n && i.status === "pending")) ?? false;
   };
   return (
-    <Show when={item()}>
-      {(i) => <PendingCard store={props.store} item={i()} session={s()!} />}
+    <Show when={pending()}>
+      <p class="pd-markers">
+        <Marker store={props.store} n={props.n} words={`Draft ${props.n} from Ask goes here`} />
+      </p>
     </Show>
   );
 }
 
-/** At the top of the Diff: the drafts for the review message, which also take a dragged draft. While a
- * draft drags and none is there, a drop target says so. */
-export function MessageDrafts(props: { store: PageStore }) {
-  const s = () => sessionOf(props.store);
-  const all = () => {
-    const now = s();
-    return now ? itemsOf(props.store, now) : null;
-  };
-  const items = () =>
-    (all() ?? []).filter(
+/** By the review message's box, in the decision bar and the Diff's submit bar: a marker for each
+ * pending draft that goes in the message. */
+export function MessageMarkers(props: { store: PageStore }) {
+  const items = () => {
+    const s = sessionOf(props.store);
+    return ((s && itemsOf(props.store, s)) ?? []).filter(
       (i) => i.status === "pending" && i.place.kind === "message",
     );
+  };
   return (
-    <Show when={all()}>
-      <Show
-        when={items().length > 0}
-        fallback={
-          <Show when={dragTag()}>
-            <div class="pd-drop" data-drop-message="">
-              Drop here for the review message
-            </div>
-          </Show>
-        }
-      >
-        <section
-          class="pd-message"
-          data-drop-message=""
-          aria-label="Drafts for the review message"
-        >
-          <p class="pd-title">
-            Review message ·{" "}
-            {items().length === 1 ? "1 draft" : `${items().length} drafts`}, not
-            added yet
-          </p>
-          <For each={items()} keyed={(item) => item.n}>
-            {(item) => (
-              <PendingCard store={props.store} item={item()} session={s()!} />
-            )}
-          </For>
-        </section>
-      </Show>
+    <Show when={items().length > 0}>
+      <p class="pd-markers">
+        <For each={items()} keyed={(item) => item.n}>
+          {(item) => (
+            <Marker
+              store={props.store}
+              n={item().n}
+              words={
+                item().how === "replace" && savedMessage(props.store).trim()
+                  ? `Draft ${item().n} from Ask replaces this message`
+                  : `Draft ${item().n} from Ask goes here`
+              }
+            />
+          )}
+        </For>
+      </p>
     </Show>
   );
 }
+
 
 /** The action on an answer that drafts comments from it. */
 export function DraftButton(props: {

@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, Errored, For, Show, untrack } from "solid-js";
+import { createMemo, createSignal, Errored, For, Show, untrack } from "solid-js";
 import { Button, ChevronsLeftIcon, ChevronsRightIcon, Diff, IconButton, type DiffLineAnnotation } from "solid-ditto";
 import type { JSX } from "@solidjs/web";
 import { DraftThread } from "./DraftThread";
@@ -10,7 +10,7 @@ import { createNarrowFold } from "./narrowFold";
 import { readPatch, showsLine, type PatchFile } from "./patch";
 import { createSameMemo } from "./same";
 import { createDecision, SubmitRefusal } from "./decision";
-import { diffRequest, MessageDrafts, pendingOn, PendingDraft, PlaceListeners, takeDiffRequest } from "./review/answerDrafts";
+import { MessageMarkers, pendingOn, PendingDraft, useDraftView } from "./review/answerDrafts";
 import { PostedMessage, postedReview } from "./PostedMessage";
 import type { Finding, Review } from "./protocol";
 import { draftFindings, type PageStore } from "./store";
@@ -20,8 +20,9 @@ import { ExplainRow, ExplainScope } from "./review/CodeExplain";
 import { draftText, drawnLines } from "./review/findText";
 import { TITLE, verdictText } from "./text";
 
-/** Lines of a file the Diff opens at, scrolled into view and highlighted, such as a place to look's. */
-export type DiffLines = { path: string; start: number; end: number };
+/** Lines of a file the Diff opens at, scrolled into view and highlighted, such as a place to look's;
+ * with `old`, lines the change removed, by their number in the old file. */
+export type DiffLines = { path: string; start: number; end: number; old?: boolean };
 
 /** The review's width, in rem, below which its list of files folds to a rail: the list's 16rem beside
  * a 32rem diff, enough for a draft comment's prose under a line. */
@@ -52,10 +53,19 @@ export function ReviewScreen(props: { store: PageStore; top?: JSX.Element; openA
     setChosen(lines.path);
     setShownAt({ ...lines });
   };
-  // PROTOTYPE (answerDrafts.tsx): the Diff follows a draft from an Ask answer to its line, after a move or a click on its link.
-  createEffect(diffRequest, (asked) => {
-    const request = takeDiffRequest(asked, store);
-    if (request?.path) untrack(() => showLines({ path: request.path!, start: request.start, end: request.end }));
+  // PROTOTYPE (answerDrafts.tsx): a draft's place link in the Ask panel shows its line here, or puts
+  // the focus in the review message's box.
+  let root: HTMLDivElement | undefined;
+  useDraftView(store, {
+    reveal(place) {
+      if (place.kind === "line") showLines({ path: place.path, start: place.line, end: place.line, old: place.side === "LEFT" });
+      else {
+        const box = root?.querySelector<HTMLInputElement>(".w-message");
+        box?.scrollIntoView?.({ block: "nearest" });
+        box?.focus();
+      }
+      return true;
+    },
   });
   // The file chosen in the list, or else the first with a finding, or else the first.
   const file = createMemo(() => {
@@ -88,8 +98,13 @@ export function ReviewScreen(props: { store: PageStore; top?: JSX.Element; openA
   });
 
   return (
-    <div class="w-review" ref={fit.observe}>
-      <PlaceListeners store={store} />
+    <div
+      class="w-review"
+      ref={(element: HTMLDivElement) => {
+        root = element;
+        fit.observe(element);
+      }}
+    >
       <header class="w-header">
         {/* The PR's title, link, author, and size head the review's header (ReviewHeader's TitleRow). */}
         <p class="w-meta w-title">
@@ -143,7 +158,6 @@ export function ReviewScreen(props: { store: PageStore; top?: JSX.Element; openA
         </Show>
         <div class="w-files-pane" ref={(element: HTMLDivElement) => (pane = element)}>
           <Show when={read().problem}>{(problem) => <DiffProblem problem={problem()} patch={review().patch} />}</Show>
-          <MessageDrafts store={store} />
           <Show when={elsewhere().length > 0}>
             <section class="w-card" aria-label="Comments on files outside the diff">
               <header class="w-card-header">Comments on files the diff does not change</header>
@@ -160,7 +174,7 @@ export function ReviewScreen(props: { store: PageStore; top?: JSX.Element; openA
                   findings={findingsIn(f().path)}
                   layout={layout()}
                   patch={review().patch}
-                  target={f().path === shownAt()?.path ? { start: shownAt()!.start, end: shownAt()!.end } : null}
+                  target={f().path === shownAt()?.path ? { start: shownAt()!.start, end: shownAt()!.end, old: shownAt()!.old } : null}
                 />
               )}
             </Show>
@@ -243,7 +257,7 @@ function FileList(props: {
 /** An annotation of the Diff: a draft comment, by its finding's ID, the bar of the hidden lines from line `more`, Explain this code's row, by its unit's key, or a pending draft from an Ask answer, by its number. */
 type Note = string | { more: number } | { explain: string } | { pending: number };
 
-function FileCard(props: { store: PageStore; file: PatchFile; findings: Finding[]; layout: "split" | "unified"; patch: string; target: { start: number; end: number } | null }) {
+function FileCard(props: { store: PageStore; file: PatchFile; findings: Finding[]; layout: "split" | "unified"; patch: string; target: { start: number; end: number; old?: boolean } | null }) {
   let card: HTMLElement | undefined;
   const more = createMoreLines({
     store: props.store,
@@ -381,6 +395,7 @@ function SubmitBar(props: { store: PageStore }) {
           {busy() ? "Submitting…" : "Submit review"}
         </Button>
         <SubmitRefusal store={store} decision={decision} class="w-submit-line" />
+        <MessageMarkers store={store} />
       </Show>
       <Show when={store.state.submitted}>{(text) => <p class="w-hint w-submit-line">Submitted. Whooper says: {text()}</p>}</Show>
       <Show when={store.state.draftsSaid}>

@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show, snapshot, untrack } from "solid-js";
-import { Button, CheckIcon, ChevronsLeftIcon, ChevronsRightIcon, CloseIcon, Diff, excerptFile, IconButton, Markdown, parsePatchFiles, type DiffLineAnnotation, type DiffMark, type FileDiffMetadata, type LineRange } from "solid-ditto";
+import { Button, CheckIcon, ChevronsLeftIcon, ChevronsRightIcon, CloseIcon, Diff, excerptFile, IconButton, Markdown, parsePatchFiles, type DiffLineAnnotation, type DiffMark, type DiffTarget, type FileDiffMetadata, type LineRange } from "solid-ditto";
 import type { JSX } from "@solidjs/web";
 import type { LineRange as CodeRange, Finding, Overview, Review } from "../protocol";
 import { draftFindings, leftOutByWhooper, type PageStore } from "../store";
@@ -31,7 +31,7 @@ import { addressedText, YourComments, yourComments } from "./YourComments";
 import { gapsAt, PlaceGaps, TestGapsBlock, type PlaceGapLines } from "./TestGaps";
 import { viewHasData, viewName, type FullViewId, type ReviewViews } from "./views";
 import { provideHidden } from "./find";
-import { diffRequest, pendingOn, PendingDraft, PlaceListeners, takeDiffRequest } from "./answerDrafts";
+import { pendingOn, PendingDraft, useDraftView } from "./answerDrafts";
 import { draftText, excerptLines, placeTexts, plain, UNDO_WORDS } from "./findText";
 
 /** The title of the section with the undo and can-break lines, which the navigator names too. */
@@ -66,6 +66,9 @@ type Props = {
   onShowDiff(): void;
   /** Shows the Diff at a place's lines, from its code in Places to look. */
   onOpenInDiff(lines: DiffLines): void;
+  /** Shows the Diff at a draft from an Ask answer whose line no layer shows, keeping where the
+   * walkthrough is to come back to. */
+  onDraftInDiff?(lines: DiffLines): void;
   /** Shows view `id` in full in the walkthrough's place. */
   onOpenView(id: FullViewId): void;
   /** What a count of the new-commits line asked to show, a place, draft comment, or layer, until the
@@ -489,7 +492,7 @@ function WalkthroughView(props: Props) {
   const [openedIn, setOpenedIn] = createSignal<LayerFile | null>(null);
   /** The layer file the reason of open place `id` shows in: one place's lines may show in two layers, and its reason shows once. */
   const reasonIn = (id: string) => openedIn() ?? homeOf(id)?.file;
-  const [target, setTarget] = createSignal<{ path: string; range: LineRange } | null>(null);
+  const [target, setTarget] = createSignal<{ path: string; range: DiffTarget } | null>(null);
   const [decideOpen, setDecideOpen] = createSignal(decided.has(runId));
   let scroller: HTMLDivElement | undefined;
   // Where the walkthrough was scrolled when a view opened in full in its place, and the button that opened it.
@@ -654,17 +657,30 @@ function WalkthroughView(props: Props) {
   onSettled(() => {
     if (resume) scrollToSpot(resume);
   });
-  /** A line a draft from an Ask answer moved to: its layer opens and the line scrolls into view, where
-   * a layer shows it; the walkthrough leaves only for a link the user clicks, which OverviewReview follows. */
-  createEffect(diffRequest, (asked) => {
-    if (!asked || asked.open) return;
-    const request = takeDiffRequest(asked, props.store);
-    if (!request?.path || !untrack(() => props.active)) return;
-    const holder = untrack(() => holderAt(request.path!, request.start));
-    const home = holder && untrack(layers).find((entry) => entry.files.includes(holder));
-    if (!home) return;
-    reopen(home.layer.id, true);
-    setTarget({ path: request.path, range: { start: request.start, end: request.end } });
+  // PROTOTYPE (answerDrafts.tsx): a draft's place link in the Ask panel shows it here: the layer
+  // whose excerpt holds its line opens, and the line scrolls into view, highlighted; or the decision
+  // bar opens with the focus in the review message's box. A line no layer shows is the Diff's to show.
+  // Behind a view in full the walkthrough is hidden, and the link shows nothing until the user goes
+  // back; a link from there would want to close the view first.
+  useDraftView(props.store, {
+    reveal(place) {
+      if (place.kind === "message") {
+        if (props.canDecide) {
+          openDecide();
+          requestAnimationFrame(() => scroller?.closest(".walkthrough")?.querySelector<HTMLElement>(".decide-bar textarea")?.focus());
+        }
+        return true;
+      }
+      const holder = untrack(() => holderAt(place.path, place.line));
+      const home = holder && untrack(layers).find((entry) => entry.files.includes(holder));
+      if (!home) return false;
+      reopen(home.layer.id, true);
+      setTarget({ path: place.path, range: { start: place.line, end: place.line, old: place.side === "LEFT" } });
+      return true;
+    },
+    showInDiff(place) {
+      if (place.kind === "line") props.onDraftInDiff?.({ path: place.path, start: place.line, end: place.line, old: place.side === "LEFT" });
+    },
   });
 
   onSettled(() => {
@@ -989,7 +1005,6 @@ function WalkthroughView(props: Props) {
           }}
         >
           <div class="walk-column">
-            <PlaceListeners store={props.store} />
             <div data-part="verdict">
               {props.top}
               <OverviewProblems problems={review().overview_problems} />
