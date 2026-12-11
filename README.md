@@ -284,14 +284,25 @@ PR settles`, with `1 waits for a free slot`, `1 not started: merged or closed on
 waits for the next round` when the round says so, or `Nothing new to review`. A round whose poll
 failed fails the command with the round's reason.
 
-While a round already runs, whooper-check starts no other: it follows that round and prints `A
-round was already running: 1 review started`, at once when that round already started its reviews.
-So pressing Check now while a round reviews for an hour checks nothing new; the next round does.
-Without whooper-run it fails, saying so, and asks for nothing; a whooper-run from before
+While a round runs its reviews, as for an hour, whooper-check starts no second round: that round
+takes `check-now` within 200 ms and runs the sync, fetch, poll, and select beside its reviews, each a
+process of its own, with `round.json`'s `step` back at `sync` through `start` and its `check` holding
+when whooper-check asked. It adds to the end of its own queue only the PRs whose review neither runs,
+waits in its queue, nor waits for its PR to settle, so no PR gets a second review, and starts them
+as its free slots and `[review] parallel` allow. Once it started those that may start, it writes
+`<state>/last-check.json` and `step` is `reviews` again; whooper-check prints what the check added,
+for example `Checked while a round runs: 1 review started` or `Checked while a round runs: 1 waits
+for a free slot`, or fails with why when a step failed, and the round goes on. The round keeps
+running while its check runs, even with no review left. While a whole round syncs, fetches, polls,
+or selects, whooper-check asks for nothing and prints `A round was already running: 1 review
+started` once that round reaches `reviews`; while a check beside a round's reviews runs, it follows
+that check. Without whooper-run it fails, saying so, and asks for nothing; a whooper-run from before
 whooper-check, which never takes the file, fails it after 10 seconds.
 
-The page's Check now says each step on the button and on its line under the bar while any round
-syncs, fetches, polls, or starts reviews, and then what the round started, or `Failed:` and why. It
+The page's Check now says each step on the button and on its line under the bar while any round, or
+a check beside a round's reviews, syncs, fetches, polls, or starts reviews, and then what started, or
+`Failed:` and why. Without whooper-run it says `Whooper isn't running. Start it in Prompting Time,
+then Check now again.`, since Prompting Time starts whooper-run and the page can't ask it to. It
 holds no other button.
 
 ### Reviews you ask for start now
@@ -2985,11 +2996,15 @@ the recheck list while the commands above write to it.
   (`step`, [Check now](#check-now)), how many items it selected, the list of PRs it is reviewing now, each as `<owner>/<repo>#<number>`, the PRs that
   wait to start, in order, as `queued`, those that wait for their PR to settle, as `settling`,
   whether it is a round of the reviews you queued alone
-  (`user`), and each finished review's PR and outcome: `reviewed`, `failed`, `waiting`, or
+  (`user`), while a check runs beside its reviews when whooper-check asked for it (`check`), and each finished review's PR and outcome: `reviewed`, `failed`, `waiting`, or
   `not_reviewed` for a review not started, or stopped, because GitHub merged or closed its PR.
 - `check-now`: asks whooper-run for a whole round now ([Check now](#check-now)). whooper-check
   writes it, and deletes it when no whooper-run takes it; whooper-run deletes it as it starts any
-  whole round, and as it starts.
+  whole round, and as it starts; a round that runs its reviews deletes it as it takes it to check
+  beside them.
+- `last-check.json`: what the last check beside a round's reviews added ([Check now](#check-now)):
+  when whooper-check asked (`asked_at`), `result` and `reason`, and the PRs it added that run, wait
+  in the queue, wait for their PR to settle, or ended, as `round.json` names them.
 - `run-now`: asks whooper-run to start now the reviews you queued ([Reviews you ask for start
   now](#reviews-you-ask-for-start-now)). whooper-rerun, whooper-request --queue, a sync you run,
   whooper-start, and a queue move into the running round write it; so does whooper-run, as it starts

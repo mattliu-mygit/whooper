@@ -1,6 +1,6 @@
 import { createEffect, createSignal, onCleanup, Show } from "solid-js";
 import { Button } from "solid-ditto";
-import { createFeedback, FeedbackLine } from "./feedback";
+import { createFeedback, FeedbackLine, message } from "./feedback";
 import type { RoundStep } from "./protocol";
 import type { PageStore } from "./store";
 import { ago } from "./text";
@@ -17,12 +17,14 @@ const STEP_WORDS: Record<Exclude<RoundStep, "reviews">, string> = {
  * The header of one of the page's tabs: its title, one line about it, and Whooper's own controls:
  * when the last sync ran, Pause or Resume, and Check now, the manifest's pause, resume, and check
  * actions. Start and Stop stay in Prompting Time, which starts and stops bin/whooper-run; no action of
- * Whooper's does either. Under the bar, a line says at once what the pressed control does, "Pausing
- * the scheduled rounds…", then what it did or "Failed:" and why. Check now runs a whole round now,
- * whatever the hours and a pause: while any round syncs, fetches, polls, or starts reviews, the button
- * and its line say that step, "Reading Slack…", and once the round started what may start, its line
- * says what, "2 reviews started, 1 queued until its PR settles"; while a round already runs, whooper
- * check starts no other and says so. It holds no other button, and none holds it but its own call.
+ * Whooper's does either, so while whooper-run isn't running, Check now says so and where to start it.
+ * Under the bar, a line says at once what the pressed control does, "Pausing the scheduled rounds…",
+ * then what it did or "Failed:" and why. Check now runs a whole round's checking steps now, whatever
+ * the hours and a pause: while any round, or a check beside a round's reviews, syncs, fetches, polls,
+ * or starts reviews, the button and its line say that step, "Reading Slack…", and once what may start
+ * started, its line says what, "2 reviews started, 1 queued until its PR settles", or "Checked while a
+ * round runs: 1 review started" for a check beside a round's reviews, which adds only new reviews to
+ * that round's queue. It holds no other button, and none holds it but its own call.
  */
 export function TabHeader(props: { store: PageStore; title: string; words: string }) {
   const store = props.store;
@@ -45,14 +47,32 @@ export function TabHeader(props: { store: PageStore; title: string; words: strin
     const step = store.roundStep();
     return step && step !== "reviews" ? STEP_WORDS[step] : null;
   };
+  /** Whether the call that runs saw the round at a step, after which a round that runs its reviews
+   * started what may start. */
+  const [stepped, setStepped] = createSignal(false);
+  createEffect(stepWords, (words) => {
+    if (words && checking.busy()) setStepped(true);
+  });
   /** What Check now says while its call runs: the round's step, else its first step until
-   * whooper-status reports the round, or its last once the round runs its reviews. */
-  const checkingWords = () => stepWords() ?? (store.roundStep() === "reviews" ? STEP_WORDS.start : STEP_WORDS.sync);
+   * whooper-status reports one, as while a round that runs its reviews takes the ask, or its last once
+   * the round started what may start. */
+  const checkingWords = () => stepWords() ?? (stepped() ? STEP_WORDS.start : STEP_WORDS.sync);
   // The pending line follows the round's steps as whooper-status reports them.
   createEffect(checkingWords, (words) => checking.progress(words));
 
   function check() {
-    void checking.run(checkingWords(), async () => ({ text: await store.check() }));
+    setStepped(false);
+    void checking.run(checkingWords(), async () => {
+      try {
+        return { text: await store.check() };
+      } catch (e) {
+        // Prompting Time starts whooper-run, which the page cannot ask it to.
+        if (message(e).includes("whooper run is not running")) {
+          return { text: "Whooper isn't running. Start it in Prompting Time, then Check now again." };
+        }
+        throw e;
+      }
+    });
   }
 
   /** When the last sync ran, or null for an older Whooper, whose status has no sync. */
