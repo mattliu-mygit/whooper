@@ -401,3 +401,21 @@ fn a_read_whose_agent_is_gone_is_stopped_by_the_broker() {
     let log = audit(&w.state.join("agent-github/agent-env.github-reads.jsonl"));
     assert!(log.iter().any(|l| l["result"] == "caller gone"), "{log:?}");
 }
+
+/// A read that prints over 64 MB is cut off and fails, saying so, even when it ends before the broker
+/// notices: its last bytes fit in the pipe.
+#[test]
+fn a_read_that_prints_over_64_mb_fails_and_says_so() {
+    let w = Whooper::new();
+    w.fake("gh", "head -c 67108964 /dev/zero");
+    let out = agent_env(
+        &w,
+        &format!("gh api repos/{REPO}/pulls > /dev/null; echo \"exit $?\""),
+    );
+    let printed = String::from_utf8_lossy(&out.stdout);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(printed, "exit 1\n", "{err}");
+    assert!(err.contains("the read printed over 64 MB"), "{err}");
+    let log = audit(&w.state.join("agent-github/agent-env.github-reads.jsonl"));
+    assert_eq!(log[0]["result"], "too large", "{log:?}");
+}

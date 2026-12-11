@@ -339,6 +339,8 @@ fn answer(stream: UnixStream, pass: &str, log: &Mutex<PathBuf>, stop: &AtomicBoo
     while pumps.iter().any(|p| !p.is_finished()) && waited.elapsed() < Duration::from_secs(2) {
         std::thread::sleep(Duration::from_millis(10));
     }
+    // A read can end before the loop sees its output pass the limit, when its last bytes fit in the pipe.
+    let cut = cut.or((sent.load(Ordering::SeqCst) > MOST_OUTPUT).then_some("too large"));
     let mut code = match cut {
         None => status.map(proc::code).unwrap_or(1),
         Some(_) => 1,
