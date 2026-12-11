@@ -692,6 +692,53 @@ export interface Shown {
   /** follow-up.json, for a follow-up review: the comments the user posted that it checks; null for
    * any other review, and left out by an older Whooper. */
   follow_up?: FollowUp | null;
+  /** sessions.json, for a review with several sessions of its agent: which sessions found each
+   * comment, the disputed ones and their checks, and each other session's overview, examples, and
+   * places; null for a review with one session, and left out by an older Whooper. */
+  sessions?: SessionsRecord | null;
+}
+
+/** How one session of a review's agent ended, and, for each session but the one shown, its own
+ * overview, examples, and places.patch, which the page's session switch shows. */
+export interface SessionSummary {
+  n: number;
+  status: "reviewed" | "skipped" | "failed";
+  verdict: Verdict | null;
+  reason: string | null;
+  findings: number;
+  failure: string | null;
+  overview?: Overview | null;
+  overview_problems?: OverviewProblem[];
+  examples?: Examples | null;
+  places_patch?: string | null;
+}
+
+/** Whether a disputed comment holds: by the reporting session's own probe (evidence) or a check
+ * session's (session); valid null when the check couldn't tell. */
+export interface SessionCheck {
+  by: "evidence" | "session";
+  valid: boolean | null;
+  evidence: string;
+}
+
+/** Which sessions found one comment, and when another session left it out at the same place, why, and
+ * what settled it; check is null until a check ends. */
+export interface SessionFinding {
+  found_by: number[];
+  disputed?: { dropped_by: number; drop_id: string; drop_reason: string | null; evidence: string | null; check: SessionCheck | null };
+}
+
+/** sessions.json: how a review's sessions merged. `of` counts the sessions whose findings merged,
+ * `count` all of them; `shown` is the session whose overview, walkthrough, and examples the review
+ * shows; findings holds the comments in findings.json's findings and dropped the disputed ones a check
+ * found don't hold, now among the left-out comments, each by its ID. */
+export interface SessionsRecord {
+  count: number;
+  of: number;
+  shown: number;
+  sessions: SessionSummary[];
+  findings: Record<string, SessionFinding>;
+  dropped: Record<string, SessionFinding>;
 }
 
 /** follow-up.json: the review a follow-up checks, the head the user posted it on, the head its diff
@@ -1248,6 +1295,10 @@ export interface Review {
   /** What run.json's base_change says, such as "Base changed since queued: #4510 merged, now based on
    * master", when the PR's base changed on GitHub after the review was queued; null or left out else. */
   base_change?: string | null;
+  /** How the review's sessions merged, and the session whose overview, examples, and places the
+   * review shows now, which the session switch picks; null or left out for one session. */
+  sessions?: SessionsRecord | null;
+  session?: number;
 }
 
 /** An overview's explainer: `point` or `what` always, and each other part that kept its rules.

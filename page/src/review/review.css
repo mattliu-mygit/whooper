@@ -1743,6 +1743,27 @@
   font-size: var(--s-size-sm);
 }
 
+/* Under the verdict of a review with several sessions: whose walkthrough shows, and a button per session. */
+.session-switch-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-space-8);
+  margin: 0;
+  color: var(--s-text-muted);
+  font-size: var(--s-size-sm);
+}
+
+.session-switch-line [aria-pressed="true"] {
+  font-weight: 600;
+}
+
+.session-switch-failed {
+  margin: var(--s-space-4) 0 0;
+  color: var(--s-text-muted);
+  font-size: var(--s-size-sm);
+}
+
 /* The diff of a review with an overview, under the same verdict banner as its walkthrough. */
 .w-review > .review-top {
   inline-size: min(100%, 72rem);

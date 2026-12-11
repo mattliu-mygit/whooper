@@ -8,6 +8,7 @@ import { SinceImpactLine, type SinceTarget } from "../SinceImpact";
 import { plural, shortDate, shortSha, startedText, startOf, submittedText, unsafeReasons, verdictText, whenText } from "../text";
 import type { LastLook, ReviewMemory } from "./memory";
 import { viewHasData, viewName, type ReviewViews } from "./views";
+import { SessionSwitch } from "./SessionSwitch";
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
@@ -165,7 +166,7 @@ function SinceNotice(props: NoticeProps) {
 
 /**
  * The top of a review with an overview, above the walkthrough and the diff alike: the verdict banner,
- * then the since notice, which × folds to "Hidden until the pull request gets new commits" with Undo.
+ * for a review with several sessions the session switch, then the since notice, which × folds to "Hidden until the pull request gets new commits" with Undo.
  * The notice needs the review as whooper-status lists it, for the pull request's head.
  */
 export function ReviewTop(props: { store: PageStore; memory: ReviewMemory; views: ReviewViews; look: LastLook | null; onJump?: (target: SinceTarget) => void }) {
@@ -187,6 +188,9 @@ export function ReviewTop(props: { store: PageStore; memory: ReviewMemory; views
   return (
     <div class="review-top">
       <VerdictBanner review={review()} shown={shown()} entry={store.entry()} number={number()} />
+      <Show when={review().sessions}>
+        <SessionSwitch store={store} review={review()} />
+      </Show>
       <Show when={store.entry()}>
         {(entry) => (
           <>
