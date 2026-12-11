@@ -345,6 +345,17 @@ export const READS_AT_ONCE = 6;
 /** How long the page waits for Prompting Time to answer an open_file: a Prompting Time from before
  * open_file drops the message and never answers. One that knows it answers in well under a second. */
 export const OPEN_FILE_WAIT_MS = 5_000;
+/** How long the page waits for Prompting Time to answer a start: a Prompting Time from before start
+ * drops the message and never answers. One that knows it answers once whooper-run starts. */
+export const START_WAIT_MS = 5_000;
+/** How long Start keeps running whooper check after Prompting Time started whooper-run, every
+ * START_RETRY_MS, while whooper check says whooper run is not running: whooper-run takes run.lock
+ * within moments of starting, and one that stops at once, as on a bad config, never does. */
+export const START_UP_MS = 10_000;
+const START_RETRY_MS = 250;
+
+/** Whether a call failed because whooper-run isn't running, as whooper check fails without it. */
+export const notRunning = (error: unknown) => message(error).includes("whooper run is not running");
 /** How long after the page's check of a review's PR head another may start, as the review opens again
  * or the page gets the focus back. */
 export const HEAD_CHECK_MS = 60_000;
@@ -417,7 +428,7 @@ export function createPageStore(link: HostLink) {
   /** Posts a message that the host answers, with the next id, and settles with the answer; given
    * `wait`, rejects with its `message` once its `ms` pass with no answer, and drops a later one. */
   function request(
-    message: { type: "call"; action: string; args: string[] } | { type: "open_url"; url: string } | { type: "open_file"; path: string },
+    message: { type: "call"; action: string; args: string[] } | { type: "open_url"; url: string } | { type: "open_file"; path: string } | { type: "start" },
     wait?: { ms: number; message: string },
   ): Promise<unknown> {
     const id = ++lastId;
@@ -1212,6 +1223,33 @@ export function createPageStore(link: HostLink) {
     return printedText(printed);
   }
 
+  /** Asks Prompting Time to start whooper-run, as its Start does, which does nothing while it runs.
+   * Rejects with Prompting Time's refusal, such as "Prompting Time did not start Whooper: Missing gh.",
+   * or after START_WAIT_MS without an answer. */
+  async function start(): Promise<void> {
+    await request(
+      { type: "start" },
+      { ms: START_WAIT_MS, message: "Prompting Time didn't answer. It may be older than Whooper's page: quit and reopen Prompting Time after updating it." },
+    );
+  }
+
+  /** check, once whooper-run, which Prompting Time just started, holds run.lock, which whooper check
+   * needs. Rejects when whooper-run still isn't running after START_UP_MS. */
+  async function checkOnceRunning(): Promise<string> {
+    const deadline = Date.now() + START_UP_MS;
+    for (;;) {
+      try {
+        return await check();
+      } catch (e) {
+        if (!notRunning(e)) throw e;
+        if (Date.now() >= deadline) {
+          throw new Error("Prompting Time started whooper-run, but it isn't running; it may have stopped at once. Whooper's Logs in Prompting Time say why.");
+        }
+        await new Promise((go) => setTimeout(go, START_RETRY_MS));
+      }
+    }
+  }
+
   return {
     state,
     place,
@@ -1606,6 +1644,8 @@ export function createPageStore(link: HostLink) {
       return { queued, started, paused, stopped, refused };
     },
     check,
+    start,
+    checkOnceRunning,
     /** How far the round that runs got, as whooper-status says, or null while none runs or for a
      * Whooper from before steps. */
     roundStep: (): RoundStep | null => (state.status?.round.running ? (state.status.round.step ?? null) : null),

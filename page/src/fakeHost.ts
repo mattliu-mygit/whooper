@@ -135,6 +135,9 @@ export interface FakeHostOptions {
   openUrl?: (url: string) => void;
   /** "unanswered" drops each open_file, as a Prompting Time from before open_file does. */
   openFile?: "unanswered";
+  /** What Prompting Time answers when the page asks it to start whooper-run: null once it runs, else
+   * why it did not start it, such as a missing program. Without it, null. */
+  start?: () => string | null;
   /** How the fake whooper run starts a review the user queued, which the fake never runs: started,
    * whose row then says it starts, or waits for a slot behind `ahead` others; unless paused, which
    * holds every one. Without it each waits behind none. */
@@ -1530,6 +1533,8 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       if (now) explains.set(runId, { ...now, steps });
       changed([`runs/${runId}/explain.steps.txt`]);
     },
+    /** How many times the page asked Prompting Time to start whooper-run. */
+    starts: () => received.filter((m) => m.type === "start").length,
     /** The calls of action the page made, each with its arguments. */
     calls: (action: string) => received.flatMap((m) => (m.type === "call" && m.action === action ? [m.args] : [])),
     /** Takes one message from the page. One that does not fit the protocol is dropped, as Prompting Time drops it. */
@@ -1551,6 +1556,11 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         } catch (error) {
           post({ type: "error", reply_to: message.id, message: (error as Error).message });
         }
+        return;
+      }
+      if (message.type === "start") {
+        const refusal = options.start?.() ?? null;
+        post(refusal === null ? { type: "result", reply_to: message.id, json: null } : { type: "error", reply_to: message.id, message: refusal });
         return;
       }
       if (message.type === "open_file") {
