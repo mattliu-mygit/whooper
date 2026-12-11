@@ -503,16 +503,19 @@ function AskItem(props: { store: PageStore; ask: Ask; quote: string | null; from
       </Steps>
     </Show>
   );
+  // An answer already on a draft comment says Added, as a place's suggested comment stops being offered
+  // once a draft is on its lines; discarding that comment offers it again.
+  const added = () => (props.store.state.review!.drafts.comments ?? []).some((comment) => comment.ask === props.ask.id);
   const addDraft = () => (
     <Button
-      disabled={feedback.pending()}
+      disabled={feedback.pending() || added()}
       onClick={() =>
         void feedback.run("Adding the answer as a draft…", async () => ({
           text: (await saveDraft(props.store, anchor(), props.quote, props.ask.answer ?? "", props.ask.id)).said,
         }))
       }
     >
-      {anchor() ? `Add as draft comment on ${anchor()!.path.split("/").at(-1)}:${anchor()!.line}` : "Add to the review's message"}
+      {added() ? "Added" : anchor() ? `Add as draft comment on ${anchor()!.path.split("/").at(-1)}:${anchor()!.line}` : "Add to the review's message"}
     </Button>
   );
   return (
