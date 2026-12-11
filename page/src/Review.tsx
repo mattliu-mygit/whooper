@@ -1,4 +1,4 @@
-import { createMemo, createSignal, Errored, For, Show, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, Errored, For, Show, untrack } from "solid-js";
 import { Button, ChevronsLeftIcon, ChevronsRightIcon, Diff, IconButton, type DiffLineAnnotation } from "solid-ditto";
 import type { JSX } from "@solidjs/web";
 import { DraftThread } from "./DraftThread";
@@ -10,7 +10,7 @@ import { createNarrowFold } from "./narrowFold";
 import { readPatch, showsLine, type PatchFile } from "./patch";
 import { createSameMemo } from "./same";
 import { createDecision, SubmitRefusal } from "./decision";
-import { draftVariant, MessageDrop } from "./review/messageDraft";
+import { DiffDraft, diffRequest, MessageDrafts, pendingOn, PlaceListeners, takeDiffRequest } from "./review/answerDrafts";
 import { PostedMessage, postedReview } from "./PostedMessage";
 import type { Finding, Review } from "./protocol";
 import { draftFindings, type PageStore } from "./store";
@@ -52,6 +52,11 @@ export function ReviewScreen(props: { store: PageStore; top?: JSX.Element; openA
     setChosen(lines.path);
     setShownAt({ ...lines });
   };
+  // PROTOTYPE (answerDrafts.tsx): the Diff follows a draft from an Ask answer to its line.
+  createEffect(diffRequest, (asked) => {
+    const request = takeDiffRequest(asked, store);
+    if (request?.path) untrack(() => showLines({ path: request.path!, start: request.start, end: request.end }));
+  });
   // The file chosen in the list, or else the first with a finding, or else the first.
   const file = createMemo(() => {
     const all = files();
@@ -84,6 +89,7 @@ export function ReviewScreen(props: { store: PageStore; top?: JSX.Element; openA
 
   return (
     <div class="w-review" ref={fit.observe}>
+      <PlaceListeners store={store} />
       <header class="w-header">
         {/* The PR's title, link, author, and size head the review's header (ReviewHeader's TitleRow). */}
         <p class="w-meta w-title">
@@ -137,6 +143,7 @@ export function ReviewScreen(props: { store: PageStore; top?: JSX.Element; openA
         </Show>
         <div class="w-files-pane" ref={(element: HTMLDivElement) => (pane = element)}>
           <Show when={read().problem}>{(problem) => <DiffProblem problem={problem()} patch={review().patch} />}</Show>
+          <MessageDrafts store={store} />
           <Show when={elsewhere().length > 0}>
             <section class="w-card" aria-label="Comments on files outside the diff">
               <header class="w-card-header">Comments on files the diff does not change</header>
@@ -234,7 +241,7 @@ function FileList(props: {
 }
 
 /** An annotation of the Diff: a draft comment, by its finding's ID, the bar of the hidden lines from line `more`, or Explain this code's row, by its unit's key. */
-type Note = string | { more: number } | { explain: string };
+type Note = string | { more: number } | { explain: string } | { pending: number };
 
 function FileCard(props: { store: PageStore; file: PatchFile; findings: Finding[]; layout: "split" | "unified"; patch: string; target: { start: number; end: number } | null }) {
   let card: HTMLElement | undefined;
@@ -263,6 +270,7 @@ function FileCard(props: { store: PageStore; file: PatchFile; findings: Finding[
       .filter((f) => showsLine(props.file, f))
       .map((f): DiffLineAnnotation<Note> => ({ side: f.side === "LEFT" ? "deletions" : "additions", lineNumber: f.line, metadata: f.id })),
     ...more.between().map((gap): DiffLineAnnotation<Note> => ({ side: "additions", lineNumber: gap.from - 1, metadata: { more: gap.from } })),
+    ...pendingOn(props.store, props.file.path).map((d): DiffLineAnnotation<Note> => ({ side: d.side === "LEFT" ? "deletions" : "additions", lineNumber: d.line, metadata: { pending: d.n } })),
   ]);
   const offLine = () => props.findings.filter((f) => !showsLine(props.file, f));
   return (
@@ -286,11 +294,12 @@ function FileCard(props: { store: PageStore; file: PatchFile; findings: Finding[
             annotations={annotations()}
             annotationKey={(annotation) => {
               const note = annotation.metadata;
-              return typeof note === "string" ? note : "explain" in note ? `explain:${note.explain}` : `more:${note.more}`;
+              return typeof note === "string" ? note : "explain" in note ? `explain:${note.explain}` : "pending" in note ? `pending:${note.pending}:${annotation.side}:${annotation.lineNumber}` : `more:${note.more}`;
             }}
             renderAnnotation={(annotation) => {
               const note = untrack(annotation).metadata;
               if (typeof note === "string") return <DraftThread store={props.store} findingId={note} />;
+              if ("pending" in note) return <DiffDraft store={props.store} n={note.pending} />;
               if ("explain" in note) return <Show when={regions.explainUnit(note.explain)}>{(unit) => <ExplainRow store={props.store} unit={unit()} />}</Show>;
               return <Show when={more.gapAt(note.more)}>{(gap) => <MoreLinesBar more={more} gap={gap()} />}</Show>;
             }}
@@ -372,11 +381,6 @@ function SubmitBar(props: { store: PageStore }) {
           {busy() ? "Submitting…" : "Submit review"}
         </Button>
         <SubmitRefusal store={store} decision={decision} class="w-submit-line" />
-        <Show when={draftVariant() === "B"}>
-          <div class="w-submit-line">
-            <MessageDrop store={store} />
-          </div>
-        </Show>
       </Show>
       <Show when={store.state.submitted}>{(text) => <p class="w-hint w-submit-line">Submitted. Whooper says: {text()}</p>}</Show>
       <Show when={store.state.draftsSaid}>

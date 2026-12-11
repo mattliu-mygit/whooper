@@ -38,7 +38,7 @@ function closest(node: Node | null, test: (element: Element) => boolean): Elemen
 /** The line of the diff node sits in, as GitHub counts it: a removed line on the LEFT, any other on the
  * RIGHT by its number in the head. Pierre gives each line its own number as data-line, and a context
  * line in the split view's left column the head's as data-alt-line. */
-function lineOf(node: Node): { path: string; side: "LEFT" | "RIGHT"; line: number } | null {
+export function lineOf(node: Node): { path: string; side: "LEFT" | "RIGHT"; line: number } | null {
   const row = closest(node, (element) => element.hasAttribute("data-line") && element.hasAttribute("data-line-type"));
   const path = closest(row, (element) => element.hasAttribute("data-path"))?.getAttribute("data-path");
   if (!row || !path) return null;

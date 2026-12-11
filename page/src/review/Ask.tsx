@@ -13,7 +13,7 @@ import { EDIT_DRAFT } from "../DraftThread";
 import { placeCommentBox } from "./commentBox";
 import { PrTab } from "./PrTab";
 import { canExplainAt, explainAt } from "./CodeExplain";
-import { carryPassage, DraftBarNote, DraftButton, DraftCard, DraftCompareLine, draftHost, draftOf, draftVariant, endCarry, isDraftAsk, MoveToMessage } from "./messageDraft";
+import { DraftButton, draftHost, DraftList, DraftTray, draftVariant, isDraftAsk, itemsOf, sessionOf } from "./answerDrafts";
 import { anchorText, readSelection, withQuote, type Anchor, type Rect, type Selected } from "./selection";
 
 /** What the Ask panel shows: a new question, about text the user selected or about the whole review,
@@ -117,7 +117,7 @@ function codeAnchor(review: Review, from: string | null | undefined): Extract<An
 /** Saves text as a draft: a comment on the anchor's line of the diff, or else the quote and the text
  * added to the review's message. A comment from ask `fromAsk`'s answer, which an AI wrote, is saved as
  * from that ask, so submit marks it "AI comment (vetted)"; an answer goes in the message only as a
- * draft the user previews (messageDraft.tsx). Resolves with what it did, in words, and the ID of the
+ * draft the user previews (answerDrafts.tsx). Resolves with what it did, in words, and the ID of the
  * comment it added, or null for the message. */
 async function saveDraft(
   store: PageStore,
@@ -504,14 +504,18 @@ function AskItem(props: { store: PageStore; ask: Ask; quote: string | null; from
   // once a draft is on its lines; discarding that comment offers it again.
   const added = () => (props.store.state.review!.drafts.comments ?? []).some((comment) => comment.ask === props.ask.id);
   const isDraft = () => isDraftAsk(props.ask);
-  const variant = draftVariant;
-  // A line of the diff takes the answer as a draft comment; anything else drafts the review's message
-  // from it (messageDraft.tsx).
-  const action = () => {
-    if (anchor()) return addDraft();
-    return variant() === "B" ? <MoveToMessage store={props.store} ask={props.ask} /> : <DraftButton store={props.store} ask={props.ask} />;
-  };
-  const draftHere = () => (draftHost(props.store) === props.ask.id ? draftOf(props.store) : null);
+  // Draft comments asks the agent for drafts from the answer, each placed on a line or in the
+  // review's message (answerDrafts.tsx); an answer about a line of the diff also adds as written there.
+  const action = () =>
+    isDraft() ? undefined : (
+      <>
+        <Show when={sessionOf(props.store)?.source.id !== props.ask.id}>
+          <DraftButton store={props.store} ask={props.ask} from={anchor() ? (props.from ?? null) : null} />
+        </Show>
+        <Show when={anchor()}>{addDraft()}</Show>
+      </>
+    );
+  const draftHere = () => (draftHost(props.store) === props.ask.id ? sessionOf(props.store) : null);
   const addDraft = () => (
     <Button
       disabled={feedback.pending() || added()}
@@ -527,22 +531,20 @@ function AskItem(props: { store: PageStore; ask: Ask; quote: string | null; from
   return (
     <div class="ask-answer">
       <Message role="user">
-        <p class="sc-plain">{isDraft() ? "Draft a review message from the answer above." : props.ask.question}</p>
+        <p class="sc-plain">{isDraft() ? "Draft comments from the answer above." : props.ask.question}</p>
       </Message>
       <Message
         role="assistant"
         meta={aiLabel(props.ask.agent) ?? undefined}
         actions={status() === "answered" && !props.store.locked() && !draftHere() ? action() : undefined}
-        onDragStart={(event: DragEvent) => variant() === "B" && !anchor() && status() === "answered" && carryPassage(props.store, props.ask, event)}
-        onDragEnd={() => variant() === "B" && endCarry()}
       >
         <Switch>
           {/* Until the retried ask's record says it asks again, which then shows its steps and Stop. */}
           <Match when={retry.pending() && (status() !== "asking" || props.ask.started_at === retried)}>
             <FeedbackLine feedback={retry} held={false} />
           </Match>
-          {/* Variant A's card under a drafted message holds the same text, to edit, in its place. */}
-          <Match when={status() === "answered" && !(isDraft() && variant() === "A" && draftHere() && !draftHere()!.applied)}>
+          {/* The drafts under a drafting follow-up hold its text, to edit and place, in its place. */}
+          <Match when={status() === "answered" && !(isDraft() && draftHere() && itemsOf(props.store, draftHere()!))}>
             <Markdown content={answerMarkdown(props.ask.answer ?? "")} />
           </Match>
           <Match when={status() === "asking"}>
@@ -565,7 +567,7 @@ function AskItem(props: { store: PageStore; ask: Ask; quote: string | null; from
             <FeedbackLine feedback={resuming} held={false} />
             {/* Esc in the panel presses Stop (AskPanel). Asking… says still working once SLOW_MS passed
                 since the ask started, as for an ask the user left and came back to. */}
-            <StatusLine label={isDraft() ? "Drafting the message…" : "Asking…"} since={props.ask.started_at} slowAfter={SLOW_MS}>
+            <StatusLine label={isDraft() ? "Drafting comments…" : "Asking…"} since={props.ask.started_at} slowAfter={SLOW_MS}>
               <Button data-ask-stop disabled={stopping.pending()} onClick={stop}>
                 {stopping.pending() ? "Stopping…" : "Stop"} <kbd>Esc</kbd>
               </Button>
@@ -600,18 +602,10 @@ function AskItem(props: { store: PageStore; ask: Ask; quote: string | null; from
         <FeedbackLine feedback={feedback} held={false} />
       </Show>
       <Show when={draftHere()}>
-        {(draft) => (
-          <Switch>
-            <Match when={variant() === "A"}>
-              <DraftCard store={props.store} draft={draft()} />
-            </Match>
-            <Match when={variant() === "B"}>
-              <DraftBarNote store={props.store} draft={draft()} />
-            </Match>
-            <Match when={variant() === "C"}>
-              <DraftCompareLine store={props.store} draft={draft()} />
-            </Match>
-          </Switch>
+        {(session) => (
+          <Show when={draftVariant() === "B"} fallback={<DraftTray store={props.store} session={session()} />}>
+            <DraftList store={props.store} session={session()} />
+          </Show>
         )}
       </Show>
     </div>
