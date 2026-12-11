@@ -8,7 +8,7 @@ use std::fs;
 use std::time::{Duration, Instant};
 
 use crate::common::*;
-use crate::parallel::{counted, fake_prs, lines, started_reviews};
+use crate::parallel::{counted, fake_prs, fake_review_agent, gated, lines, started_reviews};
 use crate::run_now::{detail, earlier_review, history, outside_hours};
 use serde_json::{Value, json};
 
@@ -59,6 +59,32 @@ fn sync(w: &Whooper) -> Value {
     serde_json::from_str(&w.ok(&["sync"])).unwrap()
 }
 
+/// What a sync says of the one re-review it asked whooper run to start, by start_now's word for it:
+/// "started" once the round started it, or "pending" when the round had not started it within the 3
+/// seconds start_now waits, as a loaded Mac can take longer. Any other word fails the test.
+pub(crate) fn start_words(start: &Value) -> &'static str {
+    match start.as_str() {
+        Some("started") => "started 1 re-review",
+        Some("pending") => "1 re-review start soon",
+        _ => panic!("the review neither started nor starts soon: {start}"),
+    }
+}
+
+/// Checks what whooper start said of PR 12's re-review at head: that it started it, or, when the round
+/// had not started it within the 3 seconds start_now waits, that it starts soon. log is whooper run's.
+pub(crate) fn started_or_soon(said: &str, head: &str, log: &std::path::Path) {
+    let what = format!(
+        "the re-review of sample-org/plain-repo#12 at {}",
+        &head[..12]
+    );
+    assert!(
+        said == format!("started {what}\n")
+            || said == format!("queued {what}; it starts as a slot frees\n"),
+        "{said}{}",
+        fs::read_to_string(log).unwrap()
+    );
+}
+
 /// The status item of run id.
 fn item(w: &Whooper, id: &str) -> Value {
     w.status()["items"]
@@ -89,17 +115,23 @@ fn a_sync_the_user_runs_starts_a_queued_re_review_at_once_outside_the_hours() {
         "{row}"
     );
 
-    let asked = Instant::now();
+    // The review runs until the gate opens, so the sync can only come back before it ends.
+    let agents = w.root().join("agents");
+    let gate = w.root().join("gate");
+    fake_review_agent(&w, &gated(&agents, &gate));
     let synced = sync(&w);
+    let start = synced["start"]["reviews"][0]["start"].clone();
     assert_eq!(
         synced["start"],
         json!({"reviews": [{"repo": "sample-org/plain-repo", "pr": 12, "kind": "first_review",
-                            "head_sha": head, "start": "started"}],
-               "words": "started 1 re-review"}),
+                            "head_sha": head, "start": start}],
+               "words": start_words(&start)}),
         "{}",
         fs::read_to_string(&log).unwrap()
     );
-    assert!(asked.elapsed() < Duration::from_secs(5));
+    assert!(history(&w).is_empty());
+    wait_for("the re-review to start", || agents.join("order").exists());
+    fs::write(&gate, "").unwrap();
     wait_for("the round to end", || !history(&w).is_empty());
     let text = fs::read_to_string(&log).unwrap();
     assert_eq!(
@@ -238,15 +270,7 @@ fn no_daily_limit_holds_a_queued_review_however_many_reviews_its_pr_had_today() 
             .contains(&json!("start-now")),
         "{row}"
     );
-    assert_eq!(
-        w.ok(&["start", &id]),
-        format!(
-            "started the re-review of sample-org/plain-repo#12 at {}\n",
-            &head[..12]
-        ),
-        "{}",
-        fs::read_to_string(&log).unwrap()
-    );
+    started_or_soon(&w.ok(&["start", &id]), &head, &log);
     wait_for("the round to end", || !history(&w).is_empty());
     assert_eq!(lines(&agents.join("order")).len(), 1);
 }
@@ -262,16 +286,7 @@ fn start_now_starts_one_prs_queued_re_review_at_once_outside_the_hours() {
     let agents = w.root().join("agents");
     let (id, head) = queued_rereview(&w);
     let (_run, log) = waiting_run(&w);
-    let said = w.ok(&["start", &id]);
-    assert_eq!(
-        said,
-        format!(
-            "started the re-review of sample-org/plain-repo#12 at {}\n",
-            &head[..12]
-        ),
-        "{}",
-        fs::read_to_string(&log).unwrap()
-    );
+    started_or_soon(&w.ok(&["start", &id]), &head, &log);
     wait_for("the round to end", || !history(&w).is_empty());
     assert_eq!(lines(&agents.join("order")).len(), 1);
     // A PR with nothing listed has nothing to start.

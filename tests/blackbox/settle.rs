@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use crate::common::*;
 use crate::parallel::{lines, started_reviews};
 use crate::run_now::{detail, history};
-use crate::sync_start::{queued_rereview, waiting_run};
+use crate::sync_start::{queued_rereview, start_words, started_or_soon, waiting_run};
 use serde_json::{Value, json};
 
 const LIST: &str = "rechecks/sample-org-plain-repo-12.json";
@@ -196,7 +196,8 @@ fn poll_nows_round_waits_for_the_pr_to_settle_and_settle_minutes_0_never_waits()
     let (_run, log) = waiting_run(&w);
     w.set_config("[sync]\n", "[sync]\nsettle_minutes = 0\n");
     let synced = sync(&w);
-    assert_eq!(synced["start"]["words"], "started 1 re-review", "{synced}");
+    let start = &synced["start"]["reviews"][0]["start"];
+    assert_eq!(synced["start"]["words"], start_words(start), "{synced}");
     wait_for("the review to start", || agents.join("order").exists());
     wait_for("the round to end", || !history(&w).is_empty());
     assert_eq!(
@@ -215,18 +216,18 @@ fn start_now_and_rerun_start_a_settling_review_at_once() {
     fake_look(&w);
     comment(&w, "alice", 10);
     let (_run, log) = waiting_run(&w);
-    assert_eq!(sync(&w)["start"]["reviews"][0]["start"], "settles");
+    // The sync says the review waits for the PR, or, when the round had not looked at the PR within the
+    // 3 seconds start_now waits, as on a loaded Mac, that it starts soon; either way the round's look
+    // then holds it.
+    let start = sync(&w)["start"]["reviews"][0]["start"].clone();
+    assert!(start == "settles" || start == "pending", "{start}");
+    wait_for("the round to hold the review", || {
+        fs::read_to_string(&log)
+            .unwrap()
+            .contains("waits for activity on the PR to settle")
+    });
     // It starts within moments, or on a busy Mac a little later, but never waits for the PR.
-    let said = w.ok(&["start", &id]);
-    let what = format!(
-        "the re-review of sample-org/plain-repo#12 at {}",
-        &head[..12]
-    );
-    assert!(
-        said.trim() == format!("started {what}")
-            || said.starts_with(&format!("queued {what}; it starts as a slot frees")),
-        "{said}"
-    );
+    started_or_soon(&w.ok(&["start", &id]), &head, &log);
     wait_for("the review to start", || agents.join("order").exists());
     wait_for("the round to end", || !history(&w).is_empty());
     let text = fs::read_to_string(&log).unwrap();

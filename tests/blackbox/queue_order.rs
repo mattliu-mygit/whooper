@@ -8,7 +8,7 @@
 use std::fs;
 
 use crate::common::*;
-use crate::parallel::{counted, fake_prs, lines, started_reviews};
+use crate::parallel::{counted, fake_prs, gated, lines, started_reviews};
 use crate::run_now::{earlier_review, history, outside_hours};
 use crate::sync_start::waiting_run;
 use serde_json::{Value, json};
@@ -49,8 +49,10 @@ fn a_running_round_starts_the_pr_moved_to_the_top_in_its_next_free_slot_and_the_
  {
     let w = Whooper::new();
     let agents = w.root().join("agents");
-    // One review at a time, each 2.5 seconds, of PRs 12 to 15, which GitHub requests in that order.
-    fake_prs(&w, &[12, 13, 14, 15], 1, &counted(&agents, 2.5));
+    // One review at a time of PRs 12 to 15, which GitHub requests in that order. Each runs until the
+    // gate opens, so PR 12's runs through the moves however slowly a loaded Mac runs them.
+    let gate = w.root().join("gate");
+    fake_prs(&w, &[12, 13, 14, 15], 1, &gated(&agents, &gate));
     let log = w.root().join("log");
     let _run = w.start(&["run"], &log);
     wait_for("PR 12's review to run", || {
@@ -87,6 +89,7 @@ fn a_running_round_starts_the_pr_moved_to_the_top_in_its_next_free_slot_and_the_
         w.ok(&["queue", "move", &name(14), "--before", &name(13)]),
         format!("moved {} ahead of {}\n", name(14), name(13))
     );
+    fs::write(&gate, "").unwrap();
     wait_for("the round to end", || !history(&w).is_empty());
     let text = fs::read_to_string(&log).unwrap();
     assert_eq!(

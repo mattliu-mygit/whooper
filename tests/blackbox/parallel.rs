@@ -55,13 +55,18 @@ pub(crate) fn fake_prs(w: &Whooper, prs: &[i64], parallel: usize, review: &str) 
         "num_turns": 1, "structured_output": {"status": "reviewed", "skip_reason": "", "findings": [],
         "approval": {"verdict": "approve_once_ci_passes", "reason": "Read the diff."}}});
     fs::write(w.fakes.join("result.json"), result.to_string()).unwrap();
+    fake_review_agent(w, review);
+    head
+}
+
+/// Has fake_prs's agent run review, lines of sh, in each review run, as counted's or gated's.
+pub(crate) fn fake_review_agent(w: &Whooper, review: &str) {
     w.fake(
         "claude",
         &format!(
             "case \"$PWD\" in\n  */head)\n{review}\n  cat \"${{0%/*}}/result.json\" ;;\n  *) cat \"${{0%/*}}/answer.json\" ;;\nesac"
         ),
     );
-    head
 }
 
 /// A review run's lines of sh that count the review runs running as it starts, in <folder>/counts,
@@ -135,8 +140,11 @@ fn pid_in(path: &Path) -> i32 {
 fn a_round_runs_parallel_reviews_at_once_in_the_order_it_chose_them_and_no_more() {
     let w = Whooper::new();
     let agents = w.root().join("agents");
+    let gate = w.root().join("gate");
     let prs = [12, 13, 14, 15];
-    let head = fake_prs(&w, &prs, 2, &counted(&agents, 4.0));
+    // The first two reviews' agents run until the test sees both at once, however slowly a loaded Mac
+    // starts them; the gate then lets every review end.
+    let head = fake_prs(&w, &prs, 2, &gated(&agents, &gate));
     let log = w.root().join("log");
     let mut round = w.start(&["round"], &log);
     // While two run, the round lists both, and each has its row in Reviewing, which says its step.
@@ -150,15 +158,18 @@ fn a_round_runs_parallel_reviews_at_once_in_the_order_it_chose_them_and_no_more(
     };
     let mut two = Value::Null;
     wait_for("two reviews to run", || {
+        let agents_running = fs::read_dir(agents.join("running")).map_or(0, |d| d.count());
         let status = w.status();
-        let running =
-            status["round"]["reviewing"].as_array().map_or(0, Vec::len) == 2 && rows(&status) == 2;
+        let running = agents_running == 2
+            && status["round"]["reviewing"].as_array().map_or(0, Vec::len) == 2
+            && rows(&status) == 2;
         if running {
             two = status;
         }
         running || round.0.try_wait().unwrap().is_some()
     });
     assert_eq!(two["agent"]["words"], "Reviewing 2 PRs", "{two}");
+    fs::write(&gate, "").unwrap();
     assert_eq!(
         ends(&mut round, 60),
         Some(0),
