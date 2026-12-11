@@ -48,7 +48,12 @@ describe("the page's messages, page protocol 2", () => {
     expect(readPageMessage(openUrl)).toEqual(openUrl);
     const openFile = { version: 2, type: "open_file", id: 3, path: "/state/whooper/runs/r/description/1.png" };
     expect(readPageMessage(openFile)).toEqual(openFile);
+    const start = { version: 2, type: "start", id: 4 };
+    expect(readPageMessage(start)).toEqual(start);
     for (const bad of [
+      { ...start, id: "4" },
+      { ...start, plugin: "whooper" },
+      { version: 2, type: "start" },
       { ...openFile, id: "3" },
       { ...openFile, path: ["/state"] },
       { ...openFile, url: "/state" },

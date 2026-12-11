@@ -24,6 +24,13 @@
 //                              (runs), and answers as for open_url. A Prompting Time from before
 //                              open_file drops it unanswered, so the page stops waiting after
 //                              OPEN_FILE_WAIT_MS.
+//   start {id}                 Asks Prompting Time to start bin/whooper-run, Whooper's start command, as
+//                              its Start does, for Check now's Start while whooper-run isn't running.
+//                              Prompting Time starts only the page's own plugin's start command, does
+//                              nothing while it runs, and answers with result (json null) once it
+//                              runs, or error with why it did not start, such as a missing program.
+//                              A Prompting Time from before start drops it unanswered, so the page
+//                              stops waiting after START_WAIT_MS.
 // Host -> page:
 //   result {reply_to, json}    What the action printed: JSON when it printed JSON, else the text.
 //   error {reply_to?, message, stage?, exit_code?, stderr?}
@@ -1338,7 +1345,8 @@ export type PageMessage =
   | { version: typeof PROTOCOL_VERSION; type: "ready" }
   | { version: typeof PROTOCOL_VERSION; type: "call"; id: number; action: string; args: string[] }
   | { version: typeof PROTOCOL_VERSION; type: "open_url"; id: number; url: string }
-  | { version: typeof PROTOCOL_VERSION; type: "open_file"; id: number; path: string };
+  | { version: typeof PROTOCOL_VERSION; type: "open_file"; id: number; path: string }
+  | { version: typeof PROTOCOL_VERSION; type: "start"; id: number };
 
 /** How far a failed call got, and when Whooper's command refused, its exit code and stderr. */
 export type ActionFailure = { stage?: "cancelled" | "preview" | "run"; exit_code?: number | null; stderr?: string };
@@ -1434,6 +1442,7 @@ export function readPageMessage(data: unknown): PageMessage | null {
     return hasKeys(data, ["version", "type", "id", "url"]) && Number.isSafeInteger(data.id) && typeof data.url === "string" ? (data as PageMessage) : null;
   if (data.type === "open_file")
     return hasKeys(data, ["version", "type", "id", "path"]) && Number.isSafeInteger(data.id) && typeof data.path === "string" ? (data as PageMessage) : null;
+  if (data.type === "start") return hasKeys(data, ["version", "type", "id"]) && Number.isSafeInteger(data.id) ? (data as PageMessage) : null;
   if (data.type !== "call" || !hasKeys(data, ["version", "type", "id", "action", "args"])) return null;
   const fits =
     Number.isSafeInteger(data.id) &&

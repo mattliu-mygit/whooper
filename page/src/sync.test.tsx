@@ -11,6 +11,8 @@ const fireEvent = {
 };
 
 const CACHE_RUN = "20310727T010246Z-101";
+/** What whooper check prints while whooper-run isn't running. */
+const NOT_RUNNING = "whooper-check: whooper run is not running, so no round starts; Start in Prompting Time, or bin/whooper run, starts it";
 const CACHE = "refactor(cache): separate the cache configuration";
 /** The line that says when the last sync ran, or null when there is none. */
 const syncLine = () => document.querySelector(".w-sync-line");
@@ -119,18 +121,46 @@ describe("Check now in the tab header", () => {
     expect(screen.getByRole("button", { name: "Check now" })).toBeEnabled();
   });
 
-  it("says Whooper isn't running, and how to start it, when whooper run is not running", async () => {
-    renderWithFakeHost({
+  it("says Whooper isn't running with Start, which asks Prompting Time to start it and checks once it runs", async () => {
+    let running = false;
+    const host = renderWithFakeHost({
       openOnReady: "/",
-      refuse: (action) =>
-        action === "check"
-          ? "whooper-check: whooper run is not running, so no round starts; Start in Prompting Time, or bin/whooper run, starts it"
-          : null,
+      checked: "2 reviews started",
+      refuse: (action) => (action === "check" && !running ? NOT_RUNNING : null),
+      // whooper-run takes run.lock a moment after Prompting Time starts it, so a check at once still
+      // finds it not running.
+      start: () => {
+        setTimeout(() => (running = true), 400);
+        return null;
+      },
     });
     await screen.findByRole("list", { name: "Needs a look" });
     fireEvent.click(screen.getByRole("button", { name: "Check now" }));
-    expect(await screen.findByText("Whooper isn't running. Start it in Prompting Time, then Check now again.")).toBeInTheDocument();
+    expect(await screen.findByText("Whooper isn't running.")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
+    expect(host.starts()).toBe(0);
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    expect(screen.getByRole("button", { name: "Starting Whooper…" })).toBeDisabled();
+    expect(await screen.findByText("2 reviews started", undefined, { timeout: 3000 })).toBeInTheDocument();
+    expect(host.starts()).toBe(1);
+    // The first check, then at least one while whooper-run had not taken run.lock, then the one that ran.
+    expect(host.calls("check").length).toBeGreaterThanOrEqual(3);
+    expect(screen.queryByRole("button", { name: "Start" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Check now" })).toBeEnabled();
+  });
+
+  it("says Failed and why when Prompting Time does not start Whooper, and checks nothing more", async () => {
+    const host = renderWithFakeHost({
+      openOnReady: "/",
+      refuse: (action) => (action === "check" ? NOT_RUNNING : null),
+      start: () => "Prompting Time did not start Whooper: Missing gh.",
+    });
+    await screen.findByRole("list", { name: "Needs a look" });
+    fireEvent.click(screen.getByRole("button", { name: "Check now" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Start" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Failed: Prompting Time did not start Whooper: Missing gh.");
+    expect(host.starts()).toBe(1);
+    expect(host.calls("check")).toEqual([[]]);
     expect(screen.getByRole("button", { name: "Check now" })).toBeEnabled();
   });
 

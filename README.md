@@ -301,9 +301,12 @@ whooper-check, which never takes the file, fails it after 10 seconds.
 
 The page's Check now says each step on the button and on its line under the bar while any round, or
 a check beside a round's reviews, syncs, fetches, polls, or starts reviews, and then what started, or
-`Failed:` and why. Without whooper-run it says `Whooper isn't running. Start it in Prompting Time,
-then Check now again.`, since Prompting Time starts whooper-run and the page can't ask it to. It
-holds no other button.
+`Failed:` and why. Without whooper-run it says `Whooper isn't running.` with Start, which asks
+Prompting Time to start whooper-run, as its Start does, so Prompting Time stays the one that starts
+and stops it. Once Prompting Time started it, the page runs Check now, asking again every 250 ms for
+up to 10 seconds while whooper-check says whooper run is not running, since whooper-run takes
+`run.lock` a moment after it starts. When Prompting Time does not start it, such as for a missing
+program, the line says `Failed:` and Prompting Time's reason. Check now holds no other button.
 
 ### Reviews you ask for start now
 
