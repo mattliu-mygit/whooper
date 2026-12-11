@@ -138,6 +138,13 @@
           "minimum": 1,
           "maximum": 8
         },
+        "sessions": {
+          "title": "Agent sessions per review",
+          "description": "How many sessions of the review agent each review runs at the same time, on the same model, each in its own checkouts. Whooper merges their findings without another model: a comment more than one session found says so, and one a session left out is marked disputed and checked. A review with several sessions still counts as one of the reviews at once. From 1 to 4; 2 when left out.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4
+        },
         "skills": {
           "title": "Review skills",
           "description": "The skills a review loads, by name, from [skills] in config.toml: [skills] local_dir, else the skills repository (mattliu-mygit/skills at v1 by default). [[review.skill_sets]] in config.toml can pick other skills for the files a PR changes, such as frontend files.",

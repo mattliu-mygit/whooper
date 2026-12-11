@@ -399,7 +399,7 @@ tests run side by side instead of one file after another; a new file there needs
 `bin/whooper settings get` prints the settings `schemas/settings.json` describes as JSON, with
 Whooper's defaults for what the config leaves out. They are the ones a settings form may edit:
 the AI each job runs on, `[schedule]`, `[poll] timeout_minutes`, each AI's models, `[review]`
-`timeout_minutes`, `stall_minutes`, `parallel`, and `skills`, `[ask] timeout_minutes` and
+`timeout_minutes`, `stall_minutes`, `parallel`, `sessions`, and `skills`, `[ask] timeout_minutes` and
 `stall_minutes`, and `[sync]`.
 `bin/whooper settings set '{"schedule": {"interval_minutes": 30}}'` saves part of them. It checks
 the values against the schema, and the config as it would be saved with the checks Whooper runs
@@ -1973,6 +1973,15 @@ at no place, and in ⌘F. Its header says "left out by Whooper" where the user's
 title, a quiet line saying "Left out by Whooper: <reason>", and its comment as it would post, cut to
 about its first 3 lines with Show all when it runs past 12. The
 counts add "N left out by Whooper", such as "1 included · 0 left out · 3 left out by Whooper".
+In a review with several sessions of its agent ([Several sessions of the agent](#several-sessions-of-the-agent)),
+each draft comment's header says which sessions found it, "found by both" or "found by 1 of 2", and
+"disputed" when another session left it out at its place; a disputed comment still included says
+under the header why that session left it out and what the check found, and one the check found
+doesn't hold starts left out with that as its reason. Under the verdict, one line says whose
+walkthrough and examples show, such as "Walkthrough and examples from session 1 of 2, picked as it
+said look first.", with a button per session that shows that session's own About this PR, places,
+layers, and examples in their place; the comments stay the merged ones. A failed session says why on
+a line of its own.
 Including one that is not a nit makes the run not safe to approve, as a finding of its label would. A finished review whose overview
 Whooper dropped whole opens on its diff with a line saying so and why. The decision
 waits as Decide… in the corner until you click it or reach the end, and offers Comment or Approve,
@@ -2580,6 +2589,58 @@ author and checked enough to trust the change, otherwise `look_first`, with a re
 the run did and did not check. The run cannot see CI, so no verdict covers it. It is the run's judgment: Whooper approves on GitHub only when
 the user chooses to, through whooper-submit.
 
+### Several sessions of the agent
+
+`[review] sessions`, 2 when the config leaves it out and at most 4, runs that many sessions of the
+review's agent at once, on the same model, and merges their findings in code, with no model judging
+them: a second session of the same model catches the findings one bad session leaks, where a model
+that chaired both results did worse. With 1, the review runs as it always did, and its run directory
+holds no `sessions/` folder and no `sessions.json`. A review with several sessions is still one
+review: it takes one of the round's `[review] parallel` reviews at once, and the busy Mac's rule
+counts it once.
+
+Each session reviews in its own folder of the run directory, `sessions/<n>/`, which gets copies of
+the review's inputs, such as `diff.patch`, `github.json`, and `test_gaps.json`, a `run.json` naming
+its own worktrees, and its own prompt. Session 1 uses the review's checkout folder; each other
+session takes a checkout folder of its own, so no session reads another's probe edits, and the
+repo's setup script runs once for each session after the first, one after another, with
+`WHOOPER_RUN_ID` `<run-id>-s<n>`, that session's worktrees and folder, and its own
+`WHOOPER_SETUP_ENV`, so a database it starts is its own; the teardown script runs once for each too.
+The test-gaps, connections, and mutation steps run once, in the run directory; the examples step runs
+once for each session that chose examples. Each session has a watchdog of its own, which restarts
+its agent alone; the review's own one notifies once the whole review shows no activity. Each
+session's cost line goes to whooper-review's error output.
+
+Once every session ended, Whooper merges them (`src/sessions.rs`):
+
+- Two findings of different sessions are one comment when they have the same path and side, lines at
+  most 3 apart, and the same kind. It keeps the words of the session the page shows (below), else of
+  the lowest-numbered session that found it. For example, session 1's `caller_visible_bug` at
+  `api/list.go` line 88 and session 2's at line 91 are one comment, "found by both"; session 2's
+  `nit` at line 144 next to session 1's at 140 is another, "found by 1 of 2".
+- A finding one session reported and another left out in its `dropped` list at the same place (same
+  path and side, lines at most 3 apart; a left-out candidate has no kind) is disputed. It holds when
+  the reporting session's overview has a place at its line whose evidence kind is `ran`, which a
+  review gives a place only when a probe it ran shows it. Otherwise a check runs: a session of the
+  same agent and model, in session 1's worktrees with their tracked files put back as committed, that
+  gets only that claim and the other session's reason, must run a probe, and answers valid, invalid,
+  or that nothing it can run settles it, with its evidence, in `sessions/check-<n>/`, within 10
+  minutes. It does not judge or rewrite the reviews. A finding found invalid moves to the left-out
+  comments, with the dispute and the evidence as its reason; one found valid, or that the check
+  could not settle, stays in. Either way the page marks it disputed with both sessions' reasons and
+  what settled it.
+- The verdict is `look_first` when any session says so, with that session's reason.
+- The page shows the overview, walkthrough, and examples of the session that said `look_first`, or
+  when all agree, of the one with the most findings, the lower number on a tie, and a switch shows
+  each other session's.
+- A session that failed, as one past the time limit or whose findings don't fit, merges nothing and
+  `sessions.json` says why; the review fails only when every session failed, with session 1's reason.
+
+The run directory's top level then holds the merged `findings.json`, whose IDs carry their session's
+number, such as `s2-f1`, `sessions.json`, the shown session's `overview.json`, `places.patch`, and
+`examples.json`, and a `log.md` that lists how each comment merged and then holds each session's own
+log under its number, so everything that reads a review reads it as it reads one with one session.
+
 ### Which Go the steps run
 
 The test-gaps, mutation, and examples steps run the Go that the governing `go.work` or `go.mod` names in its
@@ -3062,6 +3123,13 @@ the recheck list while the commands above write to it.
   ([Change the decision](#change-the-decision)); `message-edit-request.json`,
   `pr-comment-request.json`, `approve-request.json`, and `withdraw-request.json` are their
   confirmed requests.
+  A review with several sessions of its agent keeps each session's files in `sessions/<n>/`, each
+  check of a disputed finding in `sessions/check-<n>/`, and how they merged in `sessions.json`:
+  `count` and `of`, the sessions it ran and those whose findings merged, `shown`, the session whose
+  overview the top level holds, `sessions`, how each ended, and `findings` and `dropped`, by comment
+  ID, the sessions that found it (`found_by`) and, for a disputed one, `disputed` with the session
+  that left it out, its reason, and the `check` that settled it ([Several sessions of the
+  agent](#several-sessions-of-the-agent)).
   `asks/` holds whooper-ask's asks and answers, `<n>.json`, each beside its run's `<n>.prompt.md`,
   transcript (`<n>.transcript.jsonl`, or `<n>.transcript.json` when a Devin ask fell back to
   `devin -p`), and `<n>.stderr.log`, and for Devin `<n>.devin-config.json`.

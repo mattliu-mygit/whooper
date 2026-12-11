@@ -66,6 +66,8 @@ poll_model = "devin-poll-model"
 
 [review]
 timeout_minutes = 45
+# One session, so a test runs one review agent unless it sets more (tests/blackbox/sessions.rs).
+sessions = 1
 skills = ["review-skill", "language-skill"]
 
 # Skills from the home folder only, so no test fetches the public skills repository.

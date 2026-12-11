@@ -168,6 +168,34 @@ pub fn review(
     fill(&template("review")?, &values)
 }
 
+/// The prompt of a check of a disputed finding, prompts/verify.md filled in with the finding, the
+/// candidate another session left out at its place, and how agent names its tools; the run's facts
+/// follow it (src/review.rs).
+pub fn verify(
+    whooper: &Whooper,
+    agent: &str,
+    dispute: &crate::sessions::Dispute,
+) -> Result<String> {
+    let mut values = common(whooper)?;
+    values.extend(wording(agent));
+    let text = |v: &Value| match v {
+        Value::String(s) => s.clone(),
+        Value::Null => String::new(),
+        other => other.to_string(),
+    };
+    let (f, d) = (&dispute.finding, &dispute.drop);
+    values.insert("found_by", dispute.found_by.to_string());
+    values.insert("dropped_by", dispute.dropped_by.to_string());
+    values.insert("claim_id", text(&f["id"]));
+    for key in ["path", "line", "side", "kind", "title", "draft"] {
+        values.insert(key, text(&f[key]));
+    }
+    values.insert("drop_title", text(&d["title"]));
+    values.insert("drop_body", text(&d["body"]));
+    values.insert("drop_reason", text(&d["reason"]));
+    fill(&template("verify")?, &values)
+}
+
 /// The stack section of a review's prompt, prompts/review-stack.md filled in from the stack.json saved
 /// in run: each PR with its head commit, the commands that read them, and what to do with a finding
 /// that something is missing, which a later PR may add. Empty for a PR alone or without a stack.json.
@@ -1441,6 +1469,7 @@ notes = "notes.md"
                 review_stall: config::REVIEW_STALL_MINUTES,
                 ask_stall: config::ASK_STALL_MINUTES,
                 parallel: 3,
+                sessions: 1,
                 busy_load_per_cpu: 1.5,
                 go_cache_gb: 20.0,
                 history_days: config::HISTORY_DAYS,

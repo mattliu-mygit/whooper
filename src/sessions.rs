@@ -1,0 +1,911 @@
+//! A review's several sessions of one agent ([review] sessions), merged by code, without a model
+//! judging them: running the same model twice catches the findings a single bad session leaks, where a
+//! model that chairs both results did worse.
+//!
+//! Each session reviews in its own folder of the run directory, sessions/<n>/, with its own worktrees
+//! (src/review.rs). Once they end, merge reads each session's findings.json and writes the review's:
+//!
+//! - Two findings of different sessions are the same comment when they sit on the same path and side,
+//!   at lines at most NEAR apart, with the same kind. The comment keeps the wording of the session the
+//!   page shows (shown), else of the lowest-numbered session that found it, and sessions.json says which
+//!   sessions found it, which the page shows as "found by both" or "found by 1 of 2".
+//! - A finding one session reported and another left out in its dropped list at the same place (path,
+//!   side, lines at most NEAR apart; a dropped candidate has no kind) is disputed. It holds when the
+//!   reporting session's overview has a place at its line whose evidence kind is ran, which the review
+//!   prompt gives only to a place a probe showed; otherwise a check session (src/review.rs) runs a probe
+//!   for that one claim and answers valid or invalid (settle). A finding found invalid moves to the
+//!   dropped list, so it starts left out; one found valid, or whose check could not tell, stays in.
+//! - The verdict is look_first when any session says so, with the reason of the session shown.
+//! - The session shown, whose overview, walkthrough, and examples the review's top level holds, is the
+//!   one that said look_first, or when all agree, the one with the most findings; ties go to the
+//!   lowest number.
+//!
+//! A review with one session has no sessions/ folder and no sessions.json, and reads as before.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde_json::{Map, Value, json};
+
+use crate::fsx::{self, Result};
+
+/// The folder of a run directory that holds each session's own folder, and each check's.
+pub const DIR: &str = "sessions";
+/// The file in the run directory that says how the sessions merged.
+pub const RECORD: &str = "sessions.json";
+/// How many lines apart two findings at the same place may sit and still be the same comment.
+pub const NEAR: i64 = 3;
+/// The most characters a dropped comment's body takes (schemas/findings.json).
+const BODY_CHARS: usize = 3000;
+
+/// Session n's folder in run.
+pub fn dir(run: &Path, n: usize) -> PathBuf {
+    run.join(DIR).join(n.to_string())
+}
+
+/// The folder in run of the check of a disputed finding, by its number from 1.
+pub fn check_dir(run: &Path, n: usize) -> PathBuf {
+    run.join(DIR).join(format!("check-{n}"))
+}
+
+/// What one session left: its findings.json once it fit the schema, its overview, and why it failed.
+pub struct Session {
+    pub n: usize,
+    pub result: Option<Value>,
+    pub overview: Option<Value>,
+    pub failure: Option<String>,
+}
+
+/// A disputed finding a check session settles: the finding as the review's findings.json holds it, and
+/// the candidate another session left out at its place.
+#[derive(Clone, Debug)]
+pub struct Dispute {
+    pub finding: Value,
+    pub found_by: usize,
+    pub drop: Value,
+    pub dropped_by: usize,
+}
+
+/// The merged review: its findings.json, its sessions.json, and the disputes a check must settle.
+pub struct Merged {
+    pub result: Value,
+    pub record: Value,
+    pub shown: usize,
+    pub checks: Vec<Dispute>,
+}
+
+/// What a check session found of a disputed finding: whether it holds, or None when the check could
+/// not tell, and its evidence in its own words.
+pub struct Check {
+    pub valid: Option<bool>,
+    pub evidence: String,
+}
+
+fn list<'a>(value: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
+    value[key].as_array().into_iter().flatten()
+}
+
+/// Whether a and b, each a finding or a dropped candidate, sit at the same place: path and side, and
+/// lines at most NEAR apart. A candidate without a line sits at none.
+pub fn same_place(a: &Value, b: &Value) -> bool {
+    a["path"] == b["path"]
+        && a["side"] == b["side"]
+        && match (a["line"].as_i64(), b["line"].as_i64()) {
+            (Some(x), Some(y)) => (x - y).abs() <= NEAR,
+            _ => false,
+        }
+}
+
+/// Whether findings a and b are the same comment: the same place and the same kind.
+pub fn same_finding(a: &Value, b: &Value) -> bool {
+    same_place(a, b) && a["kind"] == b["kind"]
+}
+
+/// item with its ID prefixed by its session's, s<n>-, so the IDs of different sessions stay apart.
+fn prefixed(item: &Value, n: usize) -> Value {
+    let mut item = item.clone();
+    let id = item["id"].as_str().unwrap_or_default().to_string();
+    item["id"] = json!(format!("s{n}-{id}"));
+    item
+}
+
+/// The evidence the reporting session's overview gives finding: the detail of a place at its line
+/// whose evidence kind is ran, which the review prompt gives a place only when a probe showed it.
+fn ran_evidence(overview: Option<&Value>, finding: &Value) -> Option<String> {
+    let line = finding["line"].as_i64()?;
+    list(overview?, "places")
+        .find(|place| {
+            place["path"] == finding["path"]
+                && place["evidence"]["kind"] == "ran"
+                && place["start_line"]
+                    .as_i64()
+                    .zip(place["end_line"].as_i64())
+                    .is_some_and(|(start, end)| start - NEAR <= line && line <= end + NEAR)
+        })
+        .map(|place| {
+            place["evidence"]["detail"]
+                .as_str()
+                .unwrap_or("")
+                .to_string()
+        })
+}
+
+/// How each session ended, for sessions.json.
+fn summaries(sessions: &[Session]) -> Vec<Value> {
+    sessions
+        .iter()
+        .map(|s| match &s.result {
+            Some(r) => json!({
+                "n": s.n,
+                "status": r["status"],
+                "verdict": r["approval"]["verdict"],
+                "reason": r["approval"]["reason"],
+                "findings": list(r, "findings").count(),
+                "failure": null,
+            }),
+            None => json!({"n": s.n, "status": "failed", "verdict": null, "reason": null,
+                           "findings": 0, "failure": s.failure}),
+        })
+        .collect()
+}
+
+/// Merges the sessions as the module's note says; None when no session left findings that fit.
+pub fn merge(sessions: &[Session]) -> Option<Merged> {
+    let reviewed: Vec<&Session> = sessions
+        .iter()
+        .filter(|s| s.result.as_ref().is_some_and(|r| r["status"] == "reviewed"))
+        .collect();
+    let base_record = |shown: usize, of: usize| {
+        json!({"count": sessions.len(), "of": of, "shown": shown, "sessions": summaries(sessions),
+               "findings": {}, "dropped": {}})
+    };
+    if reviewed.is_empty() {
+        // Every session that ended declined the PR: the first one's skip stands.
+        let first = sessions.iter().find(|s| s.result.is_some())?;
+        return Some(Merged {
+            result: first.result.clone()?,
+            record: base_record(first.n, 0),
+            shown: first.n,
+            checks: vec![],
+        });
+    }
+    fn result(s: &Session) -> &Value {
+        s.result.as_ref().unwrap_or(&Value::Null)
+    }
+    let look_first = |s: &&Session| result(s)["approval"]["verdict"] == "look_first";
+    let candidates: Vec<&Session> = if reviewed.iter().any(look_first) {
+        reviewed.iter().copied().filter(look_first).collect()
+    } else {
+        reviewed.clone()
+    };
+    let mut shown = candidates[0];
+    for s in &candidates[1..] {
+        if list(result(s), "findings").count() > list(result(shown), "findings").count() {
+            shown = s;
+        }
+    }
+    // The session shown first, then the rest by number: the first finding of a comment gives its words.
+    let mut order = vec![shown];
+    order.extend(reviewed.iter().copied().filter(|s| s.n != shown.n));
+
+    struct Group {
+        finding: Value,
+        members: Vec<usize>,
+    }
+    let mut groups: Vec<Group> = vec![];
+    for s in &order {
+        for f in list(result(s), "findings") {
+            let f = prefixed(f, s.n);
+            match groups
+                .iter_mut()
+                .find(|g| !g.members.contains(&s.n) && same_finding(&g.finding, &f))
+            {
+                Some(g) => g.members.push(s.n),
+                None => groups.push(Group {
+                    finding: f,
+                    members: vec![s.n],
+                }),
+            }
+        }
+    }
+    let mut dropped: Vec<(usize, Value, bool)> = order
+        .iter()
+        .flat_map(|s| {
+            list(result(s), "dropped")
+                .filter(|d| d.is_object())
+                .map(|d| (s.n, prefixed(d, s.n), false))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let of = reviewed.len();
+    let mut record = base_record(shown.n, of);
+    let mut checks = vec![];
+    for g in &mut groups {
+        g.members.sort();
+        let id = g.finding["id"].as_str().unwrap_or_default().to_string();
+        let mut entry = json!({"found_by": g.members});
+        let at = order
+            .iter()
+            .filter(|s| !g.members.contains(&s.n))
+            .find_map(|s| {
+                dropped
+                    .iter()
+                    .position(|(n, d, used)| *n == s.n && !*used && same_place(&g.finding, d))
+            });
+        if let Some(at) = at {
+            let (dropped_by, drop, used) = &mut dropped[at];
+            *used = true;
+            let found_by = g.members[0];
+            let overview = sessions
+                .iter()
+                .find(|s| s.n == found_by)
+                .and_then(|s| s.overview.as_ref());
+            let evidence = ran_evidence(overview, &g.finding);
+            entry["disputed"] = json!({
+                "dropped_by": *dropped_by,
+                "drop_id": drop["id"],
+                "drop_reason": drop["reason"],
+                "evidence": evidence,
+                "check": evidence.as_ref().map(|e| json!({"by": "evidence", "valid": true, "evidence": e})),
+            });
+            if evidence.is_none() {
+                checks.push(Dispute {
+                    finding: g.finding.clone(),
+                    found_by,
+                    drop: drop.clone(),
+                    dropped_by: *dropped_by,
+                });
+            }
+        }
+        record["findings"][id] = entry;
+    }
+    let mut merged = Map::new();
+    merged.insert("status".into(), json!("reviewed"));
+    merged.insert("skip_reason".into(), json!(""));
+    merged.insert(
+        "approval".into(),
+        json!({
+            "verdict": if reviewed.iter().any(look_first) { "look_first" } else { "approve_once_ci_passes" },
+            "reason": result(shown)["approval"]["reason"],
+        }),
+    );
+    merged.insert(
+        "findings".into(),
+        Value::Array(groups.into_iter().map(|g| g.finding).collect()),
+    );
+    let kept: Vec<Value> = dropped
+        .into_iter()
+        .filter(|(.., used)| !used)
+        .map(|(_, d, _)| d)
+        .collect();
+    if !kept.is_empty() {
+        merged.insert("dropped".into(), Value::Array(kept));
+    }
+    // A follow-up's replies and a carried draft's place: the first session's entry for each item.
+    for (key, by) in [("thread_replies", "comment"), ("carried", "from")] {
+        let mut entries: Vec<Value> = vec![];
+        for s in &order {
+            for e in list(result(s), key) {
+                if !entries.iter().any(|k| k[by] == e[by]) {
+                    entries.push(e.clone());
+                }
+            }
+        }
+        if !entries.is_empty() {
+            merged.insert(key.into(), Value::Array(entries));
+        }
+    }
+    Some(Merged {
+        result: Value::Object(merged),
+        record,
+        shown: shown.n,
+        checks,
+    })
+}
+
+/// Saves what the check of the disputed finding id found: a finding found invalid leaves the findings
+/// for the dropped list, with the dispute and the check's evidence as its reason, so it starts left out.
+pub fn settle(merged: &mut Merged, id: &str, check: Check) {
+    let Some(mut entry) = merged.record["findings"]
+        .as_object_mut()
+        .and_then(|f| f.remove(id))
+    else {
+        return;
+    };
+    entry["disputed"]["check"] =
+        json!({"by": "session", "valid": check.valid, "evidence": check.evidence});
+    if check.valid != Some(false) {
+        merged.record["findings"][id] = entry;
+        return;
+    }
+    let findings = merged.result["findings"].as_array_mut();
+    let Some(at) = findings
+        .as_ref()
+        .and_then(|f| f.iter().position(|f| f["id"] == id))
+    else {
+        merged.record["findings"][id] = entry;
+        return;
+    };
+    let finding = findings.unwrap().remove(at);
+    let disputed = &entry["disputed"];
+    let reason = format!(
+        "Disputed: session {} left it out ({}), and the check found it does not hold: {}",
+        disputed["dropped_by"],
+        disputed["drop_reason"]
+            .as_str()
+            .unwrap_or("no reason given"),
+        check.evidence
+    );
+    let mut candidate = json!({
+        "id": id,
+        "path": finding["path"],
+        "side": finding["side"],
+        "title": finding["title"],
+        // Opened with the label the finding would post with, as a left-out comment's body is.
+        "body": crate::submit::labeled(finding["draft"].as_str().unwrap_or(""), &finding["kind"])
+            .chars()
+            .take(BODY_CHARS)
+            .collect::<String>(),
+        "reason": reason,
+    });
+    if finding["line"].is_i64() {
+        candidate["line"] = finding["line"].clone();
+    }
+    match merged.result["dropped"].as_array_mut() {
+        Some(list) => list.push(candidate),
+        None => merged.result["dropped"] = json!([candidate]),
+    }
+    merged.record["dropped"][id] = entry;
+}
+
+/// What a check session's findings.json, result, says of its one claim: valid when it returned the
+/// claim as a finding, invalid when it returned none, and unsettled when it declined (skipped). Its
+/// approval reason, and a dropped candidate's reason, are its evidence.
+pub fn read_check(result: &Value) -> Check {
+    let mut evidence = result["approval"]["reason"]
+        .as_str()
+        .unwrap_or("")
+        .to_string();
+    if result["status"] == "skipped" {
+        return Check {
+            valid: None,
+            evidence: result["skip_reason"].as_str().unwrap_or("").to_string(),
+        };
+    }
+    let valid = list(result, "findings").next().is_some();
+    if !valid && let Some(why) = list(result, "dropped").find_map(|d| d["reason"].as_str()) {
+        evidence = format!("{evidence} {why}").trim().to_string();
+    }
+    Check {
+        valid: Some(valid),
+        evidence,
+    }
+}
+
+/// Copies the files at run's top level, the review's shared inputs such as diff.patch, github.json,
+/// and test_gaps.json, into a session's or check's folder, links its skills folder to run's, and
+/// writes its run.json with its own worktrees, so its agent, check-overview, and the examples step
+/// read only that folder and its worktrees.
+pub fn prepare(run: &Path, folder: &Path, worktrees: &Value) -> Result<()> {
+    fs::create_dir_all(folder.join("tmp"))?;
+    for entry in fsx::entries(run) {
+        let name = fsx::name_of(&entry);
+        if entry.is_file() && name != crate::status::PROGRESS {
+            fs::copy(&entry, folder.join(&name))?;
+        }
+    }
+    let skills = run.join(crate::skill_source::FOLDER);
+    if skills.is_dir() {
+        std::os::unix::fs::symlink(&skills, folder.join(crate::skill_source::FOLDER))?;
+    }
+    let mut ran = fsx::read_object(&run.join("run.json")).unwrap_or_default();
+    ran.insert("worktrees".into(), worktrees.clone());
+    fs::write(
+        folder.join("run.json"),
+        fsx::pretty(&Value::Object(ran)) + "\n",
+    )?;
+    Ok(())
+}
+
+/// The review's log.md: how the sessions merged, then each session's own log under its number.
+pub fn log(run: &Path, merged: &Merged, count: usize) -> String {
+    let mut text = format!(
+        "# Review log: {count} sessions\n\nWhooper merged the sessions' findings by place (src/sessions.rs). Each session's own log is below, under its number; a finding or left-out candidate ID s<n>-<id> is <id> in session n's log.\n\n## Merge\n\n- The page shows session {}'s overview, walkthrough, and examples.\n",
+        merged.shown
+    );
+    for (key, word) in [("findings", "finding"), ("dropped", "left out")] {
+        for (id, entry) in merged.record[key].as_object().into_iter().flatten() {
+            let by: Vec<String> = list(entry, "found_by").map(Value::to_string).collect();
+            text += &format!("- {id} ({word}): found by session {}", by.join(", "));
+            let d = &entry["disputed"];
+            if d.is_object() {
+                text += &format!(
+                    "; disputed: session {} left it out as {}: {}",
+                    d["dropped_by"],
+                    d["drop_id"].as_str().unwrap_or(""),
+                    d["drop_reason"].as_str().unwrap_or("")
+                );
+                let c = &d["check"];
+                text += &match c["valid"].as_bool() {
+                    Some(v) => format!(
+                        "; {} by {}: {}",
+                        if v { "holds" } else { "does not hold" },
+                        if c["by"] == "evidence" {
+                            "its own probe"
+                        } else {
+                            "the check"
+                        },
+                        c["evidence"].as_str().unwrap_or("")
+                    ),
+                    None => format!(
+                        "; the check could not tell: {}",
+                        c["evidence"].as_str().unwrap_or("")
+                    ),
+                };
+            }
+            text += "\n";
+        }
+    }
+    for s in list(&merged.record, "sessions") {
+        let n = s["n"].as_u64().unwrap_or(0) as usize;
+        text += &format!("\n## Session {n}\n\n");
+        match fsx::read_text(&dir(run, n).join("log.md")) {
+            Some(log) => text += log.trim_end(),
+            None => text += "This session wrote no log.md.",
+        }
+        if let Some(why) = s["failure"].as_str() {
+            text += &format!("\n\nThis session failed: {why}");
+        }
+        text += "\n";
+    }
+    text
+}
+
+/// sessions.json of run, with each other session's overview, examples, and places.patch for the page's
+/// switch; null for a review with one session. The session shown has them at the run's top level.
+pub fn read(run: &Path) -> Value {
+    let Some(mut record) = fsx::read_json(&run.join(RECORD)) else {
+        return Value::Null;
+    };
+    let shown = record["shown"].clone();
+    let patch = fsx::read_text(&run.join("diff.patch")).unwrap_or_default();
+    for s in record["sessions"].as_array_mut().into_iter().flatten() {
+        if s["n"] == shown {
+            continue;
+        }
+        let folder = dir(run, s["n"].as_u64().unwrap_or(0) as usize);
+        let (overview, problems) = match crate::diff::read_overview(&folder, &patch) {
+            crate::diff::Overview::Kept { overview, problems } => (overview, json!(problems)),
+            _ => (Value::Null, json!([])),
+        };
+        s["overview"] = overview;
+        s["overview_problems"] = problems;
+        s["examples"] = fsx::read_json(&folder.join("examples.json")).unwrap_or(Value::Null);
+        s["places_patch"] =
+            fsx::read_text(&folder.join("places.patch")).map_or(Value::Null, Value::from);
+    }
+    record
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A finding as a review session writes it.
+    fn finding(id: &str, path: &str, line: i64, kind: &str, title: &str) -> Value {
+        json!({"id": id, "path": path, "line": line, "side": "RIGHT", "title": title,
+               "draft": format!("{title}. Could this return 400?"), "kind": kind})
+    }
+
+    fn dropped(id: &str, path: &str, line: i64, reason: &str) -> Value {
+        json!({"id": id, "path": path, "line": line, "side": "RIGHT", "title": "Empty cursor",
+               "body": "**question:** Does an empty cursor page from the start?", "reason": reason})
+    }
+
+    fn result(verdict: &str, reason: &str, findings: Vec<Value>, dropped: Vec<Value>) -> Value {
+        let mut r = json!({"status": "reviewed", "skip_reason": "", "findings": findings,
+                           "approval": {"verdict": verdict, "reason": reason}});
+        if !dropped.is_empty() {
+            r["dropped"] = json!(dropped);
+        }
+        r
+    }
+
+    fn session(n: usize, result: Value) -> Session {
+        Session {
+            n,
+            result: Some(result),
+            overview: None,
+            failure: None,
+        }
+    }
+
+    const API: &str = "services/runs/internal/api/list.go";
+    const STORE: &str = "services/runs/internal/store/cursor.go";
+
+    fn ids(merged: &Merged) -> Vec<String> {
+        list(&merged.result, "findings")
+            .map(|f| f["id"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn findings_at_the_same_place_and_kind_merge_and_others_say_which_session_found_them() {
+        let one = result(
+            "look_first",
+            "Ran TestListRuns at head: a bad cursor returns 500.",
+            vec![
+                finding(
+                    "f1",
+                    API,
+                    88,
+                    "caller_visible_bug",
+                    "A bad cursor returns 500",
+                ),
+                finding("f2", API, 140, "nit", "Doc comment says 50"),
+                finding("f3", STORE, 12, "question", "Why decode twice?"),
+            ],
+            vec![],
+        );
+        let two = result(
+            "look_first",
+            "Ran the list test at head and base.",
+            vec![
+                // Three lines from session 1's f1, same kind: the same comment.
+                finding(
+                    "f1",
+                    API,
+                    91,
+                    "caller_visible_bug",
+                    "Malformed cursor gives 500",
+                ),
+                // Four lines away: another comment.
+                finding("f2", API, 144, "nit", "Doc comment is stale"),
+                // The same line as session 1's f3 but another kind: another comment.
+                finding(
+                    "f3",
+                    STORE,
+                    12,
+                    "caller_visible_bug",
+                    "Decoding twice drops the sort",
+                ),
+            ],
+            vec![],
+        );
+        let merged = merge(&[session(1, one), session(2, two)]).unwrap();
+        assert_eq!(ids(&merged), ["s1-f1", "s1-f2", "s1-f3", "s2-f2", "s2-f3"]);
+        // The merged comment keeps the words of the session shown, which said look_first like the other
+        // and has as many findings, so the lower number.
+        assert_eq!(merged.shown, 1);
+        assert_eq!(
+            merged.result["findings"][0]["title"],
+            "A bad cursor returns 500"
+        );
+        let found = |id: &str| merged.record["findings"][id]["found_by"].clone();
+        assert_eq!(found("s1-f1"), json!([1, 2]));
+        assert_eq!(found("s1-f2"), json!([1]));
+        assert_eq!(found("s2-f3"), json!([2]));
+        assert_eq!(merged.record["of"], 2);
+        assert_eq!(merged.record["count"], 2);
+        assert!(merged.checks.is_empty());
+    }
+
+    #[test]
+    fn one_look_first_makes_the_verdict_look_first_with_its_reason_and_its_session_shown() {
+        let approve = result(
+            "approve_once_ci_passes",
+            "Read the diff.",
+            vec![
+                finding("f1", API, 10, "nit", "Typo"),
+                finding("f2", API, 30, "nit", "Typo"),
+            ],
+            vec![],
+        );
+        let look = result(
+            "look_first",
+            "Ran TestListRuns: a bad cursor returns 500.",
+            vec![finding(
+                "f1",
+                API,
+                88,
+                "caller_visible_bug",
+                "A bad cursor returns 500",
+            )],
+            vec![],
+        );
+        let merged = merge(&[session(1, approve), session(2, look)]).unwrap();
+        assert_eq!(merged.result["approval"]["verdict"], "look_first");
+        assert_eq!(
+            merged.result["approval"]["reason"],
+            "Ran TestListRuns: a bad cursor returns 500."
+        );
+        assert_eq!(merged.shown, 2);
+        // Session 2's finding comes first, as the session shown.
+        assert_eq!(ids(&merged), ["s2-f1", "s1-f1", "s1-f2"]);
+    }
+
+    #[test]
+    fn when_all_agree_the_session_with_the_most_findings_is_shown() {
+        let few = result("approve_once_ci_passes", "a", vec![], vec![]);
+        let more = result(
+            "approve_once_ci_passes",
+            "b",
+            vec![finding("f1", API, 10, "nit", "Typo")],
+            vec![],
+        );
+        let merged = merge(&[session(1, few), session(2, more)]).unwrap();
+        assert_eq!(merged.shown, 2);
+        assert_eq!(
+            merged.result["approval"]["verdict"],
+            "approve_once_ci_passes"
+        );
+        assert_eq!(merged.result["approval"]["reason"], "b");
+    }
+
+    #[test]
+    fn a_finding_another_session_left_out_at_its_place_is_disputed_and_needs_a_check() {
+        let one = result(
+            "look_first",
+            "r",
+            vec![finding(
+                "f1",
+                STORE,
+                40,
+                "caller_visible_bug",
+                "An empty cursor pages from the start",
+            )],
+            vec![],
+        );
+        let two = result(
+            "approve_once_ci_passes",
+            "r",
+            vec![],
+            vec![
+                dropped(
+                    "d1",
+                    STORE,
+                    42,
+                    "TestEmptyCursor at head returns the first page as before",
+                ),
+                dropped("d2", API, 7, "already covered"),
+            ],
+        );
+        let merged = merge(&[session(1, one), session(2, two)]).unwrap();
+        assert_eq!(merged.checks.len(), 1);
+        let check = &merged.checks[0];
+        assert_eq!((check.found_by, check.dropped_by), (1, 2));
+        assert_eq!(check.finding["id"], "s1-f1");
+        assert_eq!(check.drop["id"], "s2-d1");
+        let d = &merged.record["findings"]["s1-f1"]["disputed"];
+        assert_eq!(d["dropped_by"], 2);
+        assert_eq!(
+            d["drop_reason"],
+            "TestEmptyCursor at head returns the first page as before"
+        );
+        assert!(d["check"].is_null());
+        // The candidate the dispute used is no left-out comment of its own; the other one is.
+        let left: Vec<&Value> = list(&merged.result, "dropped").map(|d| &d["id"]).collect();
+        assert_eq!(left, [&json!("s2-d2")]);
+    }
+
+    #[test]
+    fn a_disputed_finding_whose_own_probe_shows_it_holds_without_a_check() {
+        let one = result(
+            "look_first",
+            "r",
+            vec![finding(
+                "f1",
+                STORE,
+                40,
+                "caller_visible_bug",
+                "An empty cursor pages from the start",
+            )],
+            vec![],
+        );
+        let two = result(
+            "approve_once_ci_passes",
+            "r",
+            vec![],
+            vec![dropped("d1", STORE, 40, "reads fine")],
+        );
+        let mut first = session(1, one);
+        first.overview = Some(json!({"places": [
+            {"path": STORE, "start_line": 36, "end_line": 41,
+             "evidence": {"kind": "ran", "detail": "Ran TestEmptyCursor at head: page 2 repeats page 1."}}]}));
+        let merged = merge(&[first, session(2, two)]).unwrap();
+        assert!(merged.checks.is_empty());
+        assert_eq!(
+            merged.record["findings"]["s1-f1"]["disputed"]["check"],
+            json!({"by": "evidence", "valid": true, "evidence": "Ran TestEmptyCursor at head: page 2 repeats page 1."})
+        );
+        // A place read without running anything settles nothing.
+        let mut read = session(1, merge_input_one());
+        read.overview = Some(json!({"places": [
+            {"path": STORE, "start_line": 36, "end_line": 41, "evidence": {"kind": "read", "detail": "Read it."}}]}));
+        let two = result(
+            "approve_once_ci_passes",
+            "r",
+            vec![],
+            vec![dropped("d1", STORE, 40, "reads fine")],
+        );
+        assert_eq!(merge(&[read, session(2, two)]).unwrap().checks.len(), 1);
+    }
+
+    fn merge_input_one() -> Value {
+        result(
+            "look_first",
+            "r",
+            vec![finding(
+                "f1",
+                STORE,
+                40,
+                "caller_visible_bug",
+                "An empty cursor pages from the start",
+            )],
+            vec![],
+        )
+    }
+
+    #[test]
+    fn a_check_that_finds_a_disputed_finding_invalid_moves_it_to_the_left_out_comments() {
+        let two = result(
+            "approve_once_ci_passes",
+            "r",
+            vec![],
+            vec![dropped("d1", STORE, 43, "page 2 differs")],
+        );
+        let mut merged = merge(&[session(1, merge_input_one()), session(2, two)]).unwrap();
+        settle(
+            &mut merged,
+            "s1-f1",
+            Check {
+                valid: Some(false),
+                evidence: "Ran TestEmptyCursor at head: page 2 starts after page 1.".into(),
+            },
+        );
+        assert!(ids(&merged).is_empty());
+        let d = &merged.result["dropped"][0];
+        assert_eq!(d["id"], "s1-f1");
+        assert_eq!(d["line"], 40);
+        assert_eq!(
+            d["body"],
+            "**issue:** An empty cursor pages from the start. Could this return 400?"
+        );
+        assert_eq!(
+            d["reason"],
+            "Disputed: session 2 left it out (page 2 differs), and the check found it does not hold: Ran TestEmptyCursor at head: page 2 starts after page 1."
+        );
+        assert_eq!(
+            merged.record["dropped"]["s1-f1"]["disputed"]["check"]["valid"],
+            false
+        );
+        assert!(merged.record["findings"].get("s1-f1").is_none());
+        // It fits the schema's dropped list, so the page shows it as a left-out comment.
+        let (kept, problems) = crate::submit::dropped_comments(&merged.result);
+        assert_eq!((kept.len(), problems.len()), (1, 0));
+    }
+
+    #[test]
+    fn a_check_that_finds_it_valid_or_cannot_tell_keeps_the_finding() {
+        for valid in [Some(true), None] {
+            let two = result(
+                "approve_once_ci_passes",
+                "r",
+                vec![],
+                vec![dropped("d1", STORE, 40, "x")],
+            );
+            let mut merged = merge(&[session(1, merge_input_one()), session(2, two)]).unwrap();
+            settle(
+                &mut merged,
+                "s1-f1",
+                Check {
+                    valid,
+                    evidence: "e".into(),
+                },
+            );
+            assert_eq!(ids(&merged), ["s1-f1"]);
+            assert_eq!(
+                merged.record["findings"]["s1-f1"]["disputed"]["check"],
+                json!({"by": "session", "valid": valid, "evidence": "e"})
+            );
+        }
+    }
+
+    #[test]
+    fn a_failed_session_leaves_the_others_to_merge_and_says_why() {
+        let failed = Session {
+            n: 2,
+            result: None,
+            overview: None,
+            failure: Some("the review run passed its 45-minute limit".into()),
+        };
+        let merged = merge(&[session(1, merge_input_one()), failed]).unwrap();
+        assert_eq!(merged.record["of"], 1);
+        assert_eq!(merged.record["findings"]["s1-f1"]["found_by"], json!([1]));
+        assert_eq!(merged.record["sessions"][1]["status"], "failed");
+        assert_eq!(
+            merged.record["sessions"][1]["failure"],
+            "the review run passed its 45-minute limit"
+        );
+        let none = Session {
+            n: 1,
+            result: None,
+            overview: None,
+            failure: Some("x".into()),
+        };
+        assert!(merge(&[none]).is_none());
+    }
+
+    #[test]
+    fn sessions_that_all_skip_keep_the_first_skip() {
+        let skip = json!({"status": "skipped", "skip_reason": "A generated file only.", "findings": [],
+                          "approval": {"verdict": "approve_once_ci_passes", "reason": "Skipped."}});
+        let merged = merge(&[session(1, skip.clone()), session(2, skip.clone())]).unwrap();
+        assert_eq!(merged.result, skip);
+    }
+
+    #[test]
+    fn a_check_reads_valid_from_a_finding_invalid_from_none_and_unsettled_from_a_skip() {
+        let valid = read_check(&result(
+            "look_first",
+            "Ran it: 500 at head.",
+            vec![finding("f1", API, 1, "nit", "t")],
+            vec![],
+        ));
+        assert_eq!(
+            (valid.valid, valid.evidence.as_str()),
+            (Some(true), "Ran it: 500 at head.")
+        );
+        let invalid = read_check(&result(
+            "approve_once_ci_passes",
+            "Ran it.",
+            vec![],
+            vec![dropped("d1", API, 1, "200 at head and base.")],
+        ));
+        assert_eq!(
+            (invalid.valid, invalid.evidence.as_str()),
+            (Some(false), "Ran it. 200 at head and base.")
+        );
+        let skip = read_check(
+            &json!({"status": "skipped", "skip_reason": "no Docker", "findings": [],
+                                      "approval": {"verdict": "look_first", "reason": ""}}),
+        );
+        assert_eq!((skip.valid, skip.evidence.as_str()), (None, "no Docker"));
+    }
+
+    #[test]
+    fn follow_up_replies_and_carried_places_take_the_first_sessions_entry_for_each() {
+        let mut one = result("look_first", "r", vec![], vec![]);
+        one["thread_replies"] = json!([{"comment": "r1-c1", "body": "**issue:** one"}]);
+        let mut two = result("approve_once_ci_passes", "r", vec![], vec![]);
+        two["thread_replies"] = json!([{"comment": "r1-c1", "body": "**issue:** two"}, {"comment": "r1-c2", "body": "**issue:** b"}]);
+        two["carried"] = json!([{"from": "c1", "status": "fixed", "path": API, "side": "RIGHT", "reason": "Fixed in a1b2c3d: done"}]);
+        let merged = merge(&[session(1, one), session(2, two)]).unwrap();
+        assert_eq!(merged.result["thread_replies"][0]["body"], "**issue:** one");
+        assert_eq!(merged.result["thread_replies"][1]["comment"], "r1-c2");
+        assert_eq!(merged.result["carried"][0]["from"], "c1");
+    }
+
+    #[test]
+    fn the_merged_result_fits_the_findings_schema() {
+        let one = result(
+            "look_first",
+            "r",
+            vec![finding("f1", API, 88, "caller_visible_bug", "t")],
+            vec![dropped("d1", STORE, 4, "x")],
+        );
+        let two = result(
+            "look_first",
+            "r",
+            vec![finding("f1", API, 90, "caller_visible_bug", "u")],
+            vec![],
+        );
+        let merged = merge(&[session(1, one), session(2, two)]).unwrap();
+        crate::status::check_findings(
+            &merged.result,
+            &crate::status::findings_schema().unwrap(),
+            "merged",
+        )
+        .unwrap();
+    }
+}

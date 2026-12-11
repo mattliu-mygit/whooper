@@ -44,6 +44,7 @@ mod rewrite;
 mod rounds;
 mod run_now;
 mod runs;
+mod sessions;
 mod settle;
 mod since;
 mod skills;

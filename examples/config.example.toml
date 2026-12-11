@@ -60,6 +60,9 @@ timeout_minutes = 10               # whooper-poll stops a poll run that runs lon
 [review]
 timeout_minutes = 45               # whooper-review stops a review that runs longer, on any agent
 parallel = 3                       # how many reviews a round runs at once, 1 to 8
+# How many sessions of the review agent each review runs at once, 1 to 4, each in its own checkouts
+# with its own setup script run. Whooper merges their findings by place without another model.
+sessions = 2
 # A review whose step shows no activity this long gets a warning on its row and one notification; when
 # its agent waits on a dropped connection, Whooper starts the agent again, at most twice.
 stall_minutes = 10
