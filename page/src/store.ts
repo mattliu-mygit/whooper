@@ -1,4 +1,5 @@
 import { createSignal, createStore, snapshot } from "solid-js";
+import { withSession } from "./sessions";
 import { applyTheme } from "solid-ditto";
 import {
   askStatus,
@@ -104,6 +105,9 @@ export interface PageState {
   shown: Shown | null;
   /** The open review, when it finished with findings, which the diff draws. */
   review: Review | null;
+  /** For a review with several sessions, the session whose overview the user switched to, by run;
+   * a review left out shows the session sessions.json names. */
+  sessions: Record<string, number>;
   /** Why the last read failed, or null. */
   loadError: string | null;
   /** This session's answers to Ask why on a failed or waiting review. */
@@ -155,8 +159,14 @@ export interface AskQueue {
 export type Outcome = { id: string; printed: string; error?: undefined } | { id: string; printed?: undefined; error: string };
 
 /** The review whose findings the diff draws, from what whooper-show printed, or null for a review that
- * runs, waits, or failed, which has none. */
-function reviewOf(shown: Shown): Review | null {
+ * runs, waits, or failed, which has none; for a review with several sessions, with the overview of
+ * session, when the user switched to one (withSession). */
+function reviewOf(shown: Shown, session?: number): Review | null {
+  const review = mergedReview(shown);
+  return review && withSession(review, shown, session);
+}
+
+function mergedReview(shown: Shown): Review | null {
   if (shown.outcome !== "reviewed" || !shown.findings || !shown.drafts || !shown.run) return null;
   return {
     run_id: shown.run_id,
@@ -410,6 +420,7 @@ export function createPageStore(link: HostLink) {
     listed: null,
     shown: null,
     review: null,
+    sessions: {},
     loadError: null,
     answers: [],
     asked: [],
@@ -707,7 +718,7 @@ export function createPageStore(link: HostLink) {
           if (state.loadError === null && same(state.shown, shown)) return;
           setState((s) => {
             s.shown = shown;
-            s.review = reviewOf(shown);
+            s.review = reviewOf(shown, s.sessions[id]);
             s.loadError = null;
           });
           advanceShown(id, shown.asks);
@@ -1262,6 +1273,16 @@ export function createPageStore(link: HostLink) {
     /** held, read at once rather than at the signal's next flush, for a click handler that must not
      * send a second call while the first runs. */
     heldNow: () => running > 0 || release !== undefined,
+    /** Shows session n's overview, walkthrough, and examples in the open review with several
+     * sessions; its comments stay the merged ones. */
+    showSession: (n: number) => {
+      const shown = state.shown ? snapshot(state.shown) : null;
+      if (!shown) return;
+      setState((s) => {
+        s.sessions[shown.run_id] = n;
+        s.review = reviewOf(shown, n);
+      });
+    },
     /** Whether the open review takes no more changes: submitted, or superseded by a newer run. */
     locked: () => state.submitted !== null || state.shown?.submitted != null || earlier(),
     ready: () => link.post({ version: PROTOCOL_VERSION, type: "ready" }),

@@ -4,6 +4,7 @@ import { createFeedback, FeedbackLine, type Said } from "./feedback";
 import { addedComment, draftFindings, droppedComment, whyLeftOut, type PageStore } from "./store";
 import { ChangedTag, changedSince } from "./SinceImpact";
 import { commentLabel, kindLabel, TITLE } from "./text";
+import { disputeText, foundByText, sessionEntry } from "./sessions";
 
 /** The event a draft card opens its editor on, which the Comment box sends to a card on its line. */
 export const EDIT_DRAFT = "whooper-edit-draft";
@@ -35,8 +36,11 @@ const LONG_LINES = 12;
  * line, a quiet line under the meta says so, and one Whooper started left out, as fixed or with its
  * line gone, shows whole with "Left out by Whooper:" and why, as a left-out candidate does. Every
  * left-out card, by the user or by Whooper, takes a lighter background than an included one beside its
- * "left out" word (app.css), so the drafts that won't post read apart from those that will. The card
- * opens its editor on EDIT_DRAFT, as the Comment box's "Edit it
+ * "left out" word (app.css), so the drafts that won't post read apart from those that will.
+ * In a review with several sessions of its agent, the meta says which found it ("found by both",
+ * "found by 1 of 2"), and "disputed" when another session left it out at its place; an included
+ * disputed comment says under the meta why that session left it out and what the check found.
+ * The card opens its editor on EDIT_DRAFT, as the Comment box's "Edit it
  * instead" sends it, and the box focuses a card it added through its data-draft-id and its Edit button's data-draft-edit.
  */
 export function DraftThread(props: { store: PageStore; findingId: string }) {
@@ -174,8 +178,19 @@ export function DraftThread(props: { store: PageStore; findingId: string }) {
         const fromFinding = () => added()?.origin === "finding";
         const label = () =>
           f().kind === "dropped" || fromFinding() ? (commentLabel(text()) ?? kindLabel(added()?.kind ?? "other")) : kindLabel(f().kind);
+        // For a review with several sessions: which found it, and whether one left it out.
+        const sessions = () => store.state.review?.sessions;
+        const entry = () => sessionEntry(sessions(), props.findingId);
+        const found = () => {
+          const record = sessions();
+          const e = entry();
+          return record && e ? ` · ${foundByText(record, e)}${e.disputed ? " · disputed" : ""}` : "";
+        };
+        // A disputed comment still included says both sides; one the check found doesn't hold says it
+        // in why it was left out.
+        const dispute = () => (store.state.review?.sessions?.findings[props.findingId] ? disputeText(entry()!) : null);
         const meta = () =>
-          (own() && !fromFinding() ? `${who()} · draft comment` : `${TITLE}'s draft comment · ${label()}`) + (carried() ? " · from your previous review" : "");
+          (own() && !fromFinding() ? `${who()} · draft comment` : `${TITLE}'s draft comment · ${label()}`) + found() + (carried() ? " · from your previous review" : "");
         return (
           <section
             class={folded() ? "w-thread w-thread-folded" : leftOutByWhooper() ? "w-thread w-thread-left-out" : "w-thread"}
@@ -234,6 +249,9 @@ export function DraftThread(props: { store: PageStore; findingId: string }) {
                   Left out by {TITLE}: {reason()}
                 </p>
               )}
+            </Show>
+            <Show when={dispute()}>
+              {(text) => <p class="w-hint w-thread-dispute">Disputed: {text()}</p>}
             </Show>
             <Show when={carried()?.note}>
               {(note) => <p class="w-hint w-thread-note">{note()}</p>}
