@@ -2761,3 +2761,221 @@ button.walk-stack-box:focus-visible {
 .walk-settled .walk-your-comments {
   margin-block-start: var(--s-space-8);
 }
+
+/* PROTOTYPE: drafting the review's message from an Ask answer (messageDraft.tsx), variants A, B, C.
+   Neutral except the compare dialog's + and − lines, each beside its sign and word. */
+.md-card,
+.md-line,
+.md-bar {
+  display: grid;
+  gap: var(--s-space-8);
+  min-inline-size: 0;
+}
+
+.md-card {
+  padding: var(--s-space-12);
+  border: var(--s-border-thin) var(--s-border-style) var(--s-border-strong);
+  border-radius: var(--s-radius-sm);
+  background: var(--s-surface);
+}
+
+.md-bar {
+  flex-basis: 100%;
+  padding-block-start: var(--s-space-8);
+  border-block-start: var(--s-border-thin) var(--s-border-style) var(--s-border);
+}
+
+.md-actions,
+.md-drafting,
+.md-applied {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-space-8);
+}
+
+.md-applied > span:first-child {
+  flex: 1 1 12rem;
+}
+
+.md-now,
+.md-note,
+.md-failed {
+  margin: 0;
+}
+
+.md-failed {
+  font-size: var(--s-size-sm);
+}
+
+.md-now q {
+  color: var(--s-text);
+}
+
+.md-text textarea,
+textarea.md-text {
+  inline-size: 100%;
+  font: inherit;
+}
+
+.md-link {
+  padding: 0;
+  margin-inline-start: var(--s-space-8);
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: var(--s-size-xs);
+  font-weight: var(--s-weight-normal);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+/* Variant B: the grip on an answer, and the targets on the message box while it is carried. */
+.md-grip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-space-4);
+  min-block-size: var(--s-control-height-sm);
+  padding: 0 var(--s-space-8);
+  border: var(--s-border-thin) dashed var(--s-border-strong);
+  border-radius: var(--s-radius-sm);
+  background: none;
+  color: var(--s-text);
+  font: inherit;
+  font-size: var(--s-size-sm);
+  cursor: grab;
+}
+
+.md-grip-dots {
+  color: var(--s-text-muted);
+  letter-spacing: -2px;
+}
+
+.md-zones {
+  display: flex;
+  flex-basis: 100%;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: var(--s-space-8);
+}
+
+.md-zones-what {
+  flex-basis: 100%;
+  color: var(--s-text-muted);
+  font-size: var(--s-size-xs);
+}
+
+.md-zone {
+  display: grid;
+  flex: 1 1 12rem;
+  gap: 2px;
+  padding: var(--s-space-12);
+  border: 2px dashed var(--s-border-strong);
+  border-radius: var(--s-radius-sm);
+  background: none;
+  color: var(--s-text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.md-zone span {
+  color: var(--s-text-muted);
+  font-size: var(--s-size-xs);
+}
+
+.md-zone[data-over],
+.md-zone:focus-visible {
+  border-style: solid;
+  border-color: var(--s-text);
+  background: var(--s-surface);
+}
+
+/* Variant C: the dialog that sets the message now beside the message after. */
+.md-dialog {
+  inline-size: min(56rem, calc(100vw - 48px));
+  max-block-size: calc(100vh - 48px);
+  padding: var(--s-space-16);
+  border: var(--s-border-thin) var(--s-border-style) var(--s-border-strong);
+  border-radius: var(--s-radius-sm);
+  background: var(--s-background);
+  color: var(--s-text);
+  box-shadow: var(--s-shadow-xl);
+}
+
+.md-dialog::backdrop {
+  background: rgb(0 0 0 / 0.4);
+}
+
+.md-dialog-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s-space-8) var(--s-space-16);
+  margin-block-end: var(--s-space-12);
+}
+
+.md-dialog-head h2 {
+  margin: 0;
+  font-size: var(--s-size-md, 1rem);
+}
+
+.md-how {
+  display: inline-flex;
+  gap: var(--s-space-12);
+}
+
+.md-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s-space-16);
+}
+
+.md-columns h3 {
+  margin: 0 0 var(--s-space-8);
+  color: var(--s-text-muted);
+  font-size: var(--s-size-xs);
+  font-weight: var(--s-weight-medium);
+}
+
+.md-lines {
+  margin: 0;
+  padding: 0;
+  border: var(--s-border-thin) var(--s-border-style) var(--s-border);
+  border-radius: var(--s-radius-sm);
+  list-style: none;
+  font-size: var(--s-size-sm);
+}
+
+.md-row {
+  display: grid;
+  grid-template-columns: 1.25rem minmax(0, 1fr) auto;
+  gap: var(--s-space-4);
+  padding: 2px var(--s-space-8);
+}
+
+.md-row-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.md-row-word {
+  color: var(--s-text-muted);
+  font-size: var(--s-size-xs);
+}
+
+.md-row[data-sign="added"] {
+  background: color-mix(in srgb, var(--s-success) 14%, transparent);
+}
+
+.md-row[data-sign="removed"] {
+  background: color-mix(in srgb, var(--s-error) 14%, transparent);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--s-error) 60%, transparent);
+}
+
+.md-dialog-foot {
+  justify-content: flex-end;
+  margin-block-start: var(--s-space-16);
+}

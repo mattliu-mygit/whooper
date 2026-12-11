@@ -1,5 +1,6 @@
 import { createFakeHost } from "../src/fakeHost";
-import { HUNKS_PATCH, longFlow, manyReviews, MEDIA_DESCRIPTION, MEDIA_DESCRIPTION_HTML, mediaDescriptionImages, ownStack, queuedReviews, REGIONS_PATCH, RETRY_RUN, retryExplainer, retryLeftOut, retryOverview, retryOverviewWithExtras, stackedReviews, widgetsStack, wrapFlow } from "../src/fixtures";
+import type { Shown } from "../src/protocol";
+import { NAME_RUN, HUNKS_PATCH, longFlow, manyReviews, MEDIA_DESCRIPTION, MEDIA_DESCRIPTION_HTML, mediaDescriptionImages, ownStack, queuedReviews, REGIONS_PATCH, RETRY_RUN, retryExplainer, retryLeftOut, retryOverview, retryOverviewWithExtras, stackedReviews, widgetsStack, wrapFlow } from "../src/fixtures";
 
 // Shows the page as Prompting Time will: in an iframe sandboxed to scripts only, so the page has an
 // opaque origin and talks to this window through postMessage alone, here with the fake host. As in
@@ -43,13 +44,17 @@ const PARSE_LIMIT_EXPLANATION = {
   ],
   questions: ["What does `?limit=0` return now, 400 or the default?", "Does any client send a limit over 200 today?"],
 };
+const query = new URLSearchParams(location.search);
 const frame = document.createElement("iframe");
 frame.title = "Whooper";
 frame.sandbox.add("allow-scripts");
-frame.src = "/index.html";
+// PROTOTYPE: ?draft=A|B|C picks how an Ask answer becomes the review's message (src/review/messageDraft.tsx);
+// the page reads it from its own URL. It also gives the retry review (PR 131, with a message) and the
+// names review (PR 133, without one) an answered question each, and drafts each in a few seconds.
+// ?drafting=fail makes drafting fail, to see the answer as written offered instead.
+const DRAFT = query.get("draft");
+frame.src = DRAFT ? `/index.html?draft=${encodeURIComponent(DRAFT)}` : "/index.html";
 document.body.append(frame);
-
-const query = new URLSearchParams(location.search);
 const flow = ({ long: longFlow, wrap: wrapFlow } as Record<string, (() => ReturnType<typeof longFlow>) | undefined>)[query.get("flow") ?? ""]?.();
 const TABLE_ANSWER = [
   "The compatibility note covers both call sites. Run `grep -n \"compatibility extends through\" internal/projects/slug.go` to see them, or open `internal/projects/very/long/path/to/the/compatibility/shim/slug_compat_test.go`.",
@@ -62,6 +67,48 @@ const TABLE_ANSWER = [
   "",
   "Nothing else reads `slugify` after this PR.",
 ].join("\n");
+// The start of the follow-up that drafts a message (DRAFT_PREFIX in src/review/messageDraft.tsx).
+const isDraftQuestion = (question: string) => question.startsWith("Draft my review message from");
+const DRAFT_ASKS = {
+  [RETRY_RUN]: {
+    question: "Does anything cap the delay between retries?",
+    answer: [
+      "No. `RetryPolicy::delay` doubles the wait on every attempt and nothing caps it, so with the default 1 s base the fifth try waits 16 s.",
+      "",
+      "- `src/retry.rs:6-8` computes `base * 2u64.pow(attempt)` with no `min`.",
+      "- `cargo test retry` passed, 4 tests; none checks a delay over 10 s.",
+      "- I added a test with `base = 30s`: the fifth try waited 8 minutes, past the upload's 5-minute timeout in `src/client.rs:40`, so the upload fails before its last try runs.",
+    ].join("\n"),
+    drafted:
+      "One thing before I approve: nothing caps the delay. With a 30 s base, the fifth try waits 8 minutes, which is past the upload's 5-minute timeout, so the last try never runs. Could `delay` take a max, say 60 s, with a test that pins it?",
+  },
+  [NAME_RUN]: {
+    question: "What happens to projects created before this change?",
+    answer: [
+      "They keep their buckets. `Create` checks the name only when a project is created, and nothing renames or re-checks existing projects.",
+      "",
+      "- `internal/projects/create.go:11-13` calls `namePattern.MatchString` before `bucket.New`; `Rename` doesn't call it.",
+      "- `go test ./internal/projects/...` passed, 12 tests, including `TestCreateKeepsOldSlug`.",
+    ].join("\n"),
+    drafted:
+      "Approving. I checked that projects created before this change keep their buckets: the name check runs only in `Create`, and `TestCreateKeepsOldSlug` covers it. The `a--b` nit is optional.",
+  },
+};
+const draftShown: Record<string, Partial<Shown>> = DRAFT
+  ? {
+      [RETRY_RUN]: {
+        asks: [{ id: 1, thread: 1, question: DRAFT_ASKS[RETRY_RUN].question, finding: null, status: "answered" as const, answer: DRAFT_ASKS[RETRY_RUN].answer, agent: "claude" }],
+        drafts: { event: "COMMENT" as const, message: "Thanks for moving this to a policy. It reads much better than the loop.", findings: { "1": { included: true } } },
+      },
+      [NAME_RUN]: {
+        asks: [{ id: 1, thread: 1, question: DRAFT_ASKS[NAME_RUN].question, finding: null, status: "answered" as const, answer: DRAFT_ASKS[NAME_RUN].answer, agent: "claude" }],
+      },
+    }
+  : {};
+// The run whose draft runs, which the fake's `answer` isn't told; `wait` sees it first.
+const DRAFT_RUN = { current: "" };
+const draftedFor = (run: string) =>
+  DRAFT_ASKS[run as keyof typeof DRAFT_ASKS]?.drafted ?? "Thanks. One question before I approve: what happens when the retry budget runs out?";
 const host = createFakeHost((message) => frame.contentWindow?.postMessage(message, "*"), {
   confirmSubmit: (text) => window.confirm(text),
   confirmEdit: (text) => window.confirm(text),
@@ -70,6 +117,7 @@ const host = createFakeHost((message) => frame.contentWindow?.postMessage(messag
   theme: query.get("theme") === "light" || query.get("theme") === "dark" ? (query.get("theme") as "light" | "dark") : undefined,
   openOnReady: query.get("route") ?? (query.has("review") ? `/reviews/${query.get("review")}` : "/"),
   shown: {
+    ...draftShown,
     ...(query.get("submitted") === "on"
       ? {
           "20310727T010246Z-101": { submitted: { status: "posted", request: { event: "APPROVE", body: "Looks good. The cache split reads well." }, response: { id: 7001, html_url: "https://github.com/example-org/widgets/pull/101#pullrequestreview-7001" } } },
@@ -101,12 +149,63 @@ const host = createFakeHost((message) => frame.contentWindow?.postMessage(messag
     query.get("lines") === "gone" && action === "show-review" && args.includes("--file")
       ? `whooper-show: can't load more lines: commit ${args[0] === "20310727T010246Z-101" ? "4012ccf3a9d1" : "5e8f1a2b3c4d"} is not in the local copy of example-org/widgets`
       : null,
-  answer: query.get("answer") === "table" ? () => TABLE_ANSWER : undefined,
+  answer: (question) => (isDraftQuestion(question) ? draftedFor(DRAFT_RUN.current) : query.get("answer") === "table" ? TABLE_ANSWER : undefined) as string,
+  askFails: (question) => (query.get("drafting") === "fail" && isDraftQuestion(question) ? "the agent's session ended: the API answered 529 Overloaded." : null),
   codeExplanation: (path, name) => (name === "parseLimit" ? PARSE_LIMIT_EXPLANATION : { ...PARSE_LIMIT_EXPLANATION, does: `Runs \`${name}\` in \`${path.split("/").at(-1)}\` for its caller.`, callers: [] }),
-  wait: (action) => ((query.get("slow") ?? "").split(",").includes(action) ? new Promise((resolve) => setTimeout(resolve, 60_000)) : undefined),
+  wait: (action, args) => {
+    if ((query.get("slow") ?? "").split(",").includes(action)) return new Promise((resolve) => setTimeout(resolve, 60_000));
+    if (action === "ask" && args[1] && isDraftQuestion(args[1])) {
+      DRAFT_RUN.current = args[0];
+      return new Promise((resolve) => setTimeout(resolve, 5_000));
+    }
+    return undefined;
+  },
 });
 window.addEventListener("message", (event) => {
   if (event.source === frame.contentWindow) host.receive(event.data);
 });
 // For check:webkit, which changes a review's drafts as a terminal would while the user types.
 Object.assign(window, { whooperHost: host });
+
+// PROTOTYPE: the switcher for ?draft, a small tab in the corner that opens on click and reloads the
+// page on the chosen variant. It lives in this dev window, outside the page, so no build carries it.
+const SWITCH = [
+  ["A", "Card in the Ask panel"],
+  ["B", "Drag to the message box"],
+  ["C", "Compare side by side"],
+] as const;
+{
+  const tab = document.createElement("div");
+  tab.style.cssText =
+    "position:fixed;left:8px;bottom:8px;z-index:10;font:12px/1.4 system-ui,sans-serif;color:#fff;background:#222;border:1px solid #555;border-radius:4px;";
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.setAttribute("aria-expanded", "false");
+  toggle.style.cssText = "all:unset;cursor:pointer;padding:4px 8px;display:block;";
+  toggle.textContent = `Draft preview: ${DRAFT ?? "off"} ▸`;
+  const menu = document.createElement("ul");
+  menu.hidden = true;
+  menu.style.cssText = "list-style:none;margin:0;padding:4px 0;border-top:1px solid #555;";
+  for (const [key, name] of [...SWITCH, ["", "Off: the page as it ships"]] as const) {
+    const item = document.createElement("li");
+    const link = document.createElement("a");
+    const next = new URLSearchParams(location.search);
+    if (key) next.set("draft", key);
+    else next.delete("draft");
+    link.href = `?${next}`;
+    link.textContent = `${key || "–"} · ${name}${(DRAFT ?? "") === key ? " (shown)" : ""}`;
+    link.style.cssText = "display:block;padding:2px 8px;color:#fff;text-decoration:none;";
+    item.append(link);
+    menu.append(item);
+  }
+  const show = (open: boolean) => {
+    menu.hidden = !open;
+    toggle.setAttribute("aria-expanded", String(open));
+    toggle.textContent = `Draft preview: ${DRAFT ?? "off"} ${open ? "▾" : "▸"}`;
+  };
+  toggle.addEventListener("click", () => show(menu.hidden));
+  document.addEventListener("keydown", (e) => e.key === "Escape" && show(false));
+  window.addEventListener("blur", () => show(false));
+  tab.append(toggle, menu);
+  document.body.append(tab);
+}

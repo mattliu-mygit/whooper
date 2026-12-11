@@ -4,7 +4,7 @@ import { Composer, EmptyState, ErrorNotice, Message, Queue, Quote, StatusLine, S
 import { createFeedback, FeedbackLine, SLOW_MS } from "../feedback";
 import { overlayOpen, typing } from "../keys";
 import { readPatch, showsLine } from "../patch";
-import { askStatus, VETTED, type Ask, type Review } from "../protocol";
+import { askStatus, type Ask, type Review } from "../protocol";
 import { createSameMemo } from "../same";
 import { askThreads, type AskQueue, type PageStore } from "../store";
 import { aiLabel, answerMarkdown, PROGRESS_TICK_MS, progressWords, TITLE } from "../text";
@@ -13,6 +13,7 @@ import { EDIT_DRAFT } from "../DraftThread";
 import { placeCommentBox } from "./commentBox";
 import { PrTab } from "./PrTab";
 import { canExplainAt, explainAt } from "./CodeExplain";
+import { carryPassage, DraftBarNote, DraftButton, DraftCard, DraftCompareLine, draftHost, draftOf, draftVariant, endCarry, isDraftAsk, MoveToMessage } from "./messageDraft";
 import { anchorText, readSelection, withQuote, type Anchor, type Rect, type Selected } from "./selection";
 
 /** What the Ask panel shows: a new question, about text the user selected or about the whole review,
@@ -114,10 +115,10 @@ function codeAnchor(review: Review, from: string | null | undefined): Extract<An
 }
 
 /** Saves text as a draft: a comment on the anchor's line of the diff, or else the quote and the text
- * added to the review's message. Text from ask `fromAsk`'s answer, which an AI wrote, is saved as from
- * that ask, so submit marks the comment "AI comment (vetted)"; in the message, which is one text the
- * user edits, the page writes that line before the answer's block itself. Resolves with what it did,
- * in words, and the ID of the comment it added, or null for the message. */
+ * added to the review's message. A comment from ask `fromAsk`'s answer, which an AI wrote, is saved as
+ * from that ask, so submit marks it "AI comment (vetted)"; an answer goes in the message only as a
+ * draft the user previews (messageDraft.tsx). Resolves with what it did, in words, and the ID of the
+ * comment it added, or null for the message. */
 async function saveDraft(
   store: PageStore,
   anchor: Anchor | null,
@@ -132,8 +133,7 @@ async function saveDraft(
     return { said: `Added a draft comment on ${anchorText(anchor)}. It goes out only when you submit the review.`, id: added?.id ?? null };
   }
   const added = quote ? withQuote("", quote, text) : text.trim();
-  const block = fromAsk === undefined ? added : `${VETTED}\n\n${added}`;
-  await store.changeMessage((message) => [message.trim(), block].filter(Boolean).join("\n\n"));
+  await store.changeMessage((message) => [message.trim(), added].filter(Boolean).join("\n\n"));
   return { said: "Added to the review's message. It goes out only when you submit the review.", id: null };
 }
 
@@ -503,6 +503,15 @@ function AskItem(props: { store: PageStore; ask: Ask; quote: string | null; from
   // An answer already on a draft comment says Added, as a place's suggested comment stops being offered
   // once a draft is on its lines; discarding that comment offers it again.
   const added = () => (props.store.state.review!.drafts.comments ?? []).some((comment) => comment.ask === props.ask.id);
+  const isDraft = () => isDraftAsk(props.ask);
+  const variant = draftVariant;
+  // A line of the diff takes the answer as a draft comment; anything else drafts the review's message
+  // from it (messageDraft.tsx).
+  const action = () => {
+    if (anchor()) return addDraft();
+    return variant() === "B" ? <MoveToMessage store={props.store} ask={props.ask} /> : <DraftButton store={props.store} ask={props.ask} />;
+  };
+  const draftHere = () => (draftHost(props.store) === props.ask.id ? draftOf(props.store) : null);
   const addDraft = () => (
     <Button
       disabled={feedback.pending() || added()}
@@ -518,15 +527,22 @@ function AskItem(props: { store: PageStore; ask: Ask; quote: string | null; from
   return (
     <div class="ask-answer">
       <Message role="user">
-        <p class="sc-plain">{props.ask.question}</p>
+        <p class="sc-plain">{isDraft() ? "Draft a review message from the answer above." : props.ask.question}</p>
       </Message>
-      <Message role="assistant" meta={aiLabel(props.ask.agent) ?? undefined} actions={status() === "answered" && !props.store.locked() ? addDraft() : undefined}>
+      <Message
+        role="assistant"
+        meta={aiLabel(props.ask.agent) ?? undefined}
+        actions={status() === "answered" && !props.store.locked() && !draftHere() ? action() : undefined}
+        onDragStart={(event: DragEvent) => variant() === "B" && !anchor() && status() === "answered" && carryPassage(props.store, props.ask, event)}
+        onDragEnd={() => variant() === "B" && endCarry()}
+      >
         <Switch>
           {/* Until the retried ask's record says it asks again, which then shows its steps and Stop. */}
           <Match when={retry.pending() && (status() !== "asking" || props.ask.started_at === retried)}>
             <FeedbackLine feedback={retry} held={false} />
           </Match>
-          <Match when={status() === "answered"}>
+          {/* Variant A's card under a drafted message holds the same text, to edit, in its place. */}
+          <Match when={status() === "answered" && !(isDraft() && variant() === "A" && draftHere() && !draftHere()!.applied)}>
             <Markdown content={answerMarkdown(props.ask.answer ?? "")} />
           </Match>
           <Match when={status() === "asking"}>
@@ -549,7 +565,7 @@ function AskItem(props: { store: PageStore; ask: Ask; quote: string | null; from
             <FeedbackLine feedback={resuming} held={false} />
             {/* Esc in the panel presses Stop (AskPanel). Asking… says still working once SLOW_MS passed
                 since the ask started, as for an ask the user left and came back to. */}
-            <StatusLine label="Asking…" since={props.ask.started_at} slowAfter={SLOW_MS}>
+            <StatusLine label={isDraft() ? "Drafting the message…" : "Asking…"} since={props.ask.started_at} slowAfter={SLOW_MS}>
               <Button data-ask-stop disabled={stopping.pending()} onClick={stop}>
                 {stopping.pending() ? "Stopping…" : "Stop"} <kbd>Esc</kbd>
               </Button>
@@ -582,6 +598,21 @@ function AskItem(props: { store: PageStore; ask: Ask; quote: string | null; from
       {/* What Add as draft comment did, under its button. */}
       <Show when={status() === "answered"}>
         <FeedbackLine feedback={feedback} held={false} />
+      </Show>
+      <Show when={draftHere()}>
+        {(draft) => (
+          <Switch>
+            <Match when={variant() === "A"}>
+              <DraftCard store={props.store} draft={draft()} />
+            </Match>
+            <Match when={variant() === "B"}>
+              <DraftBarNote store={props.store} draft={draft()} />
+            </Match>
+            <Match when={variant() === "C"}>
+              <DraftCompareLine store={props.store} draft={draft()} />
+            </Match>
+          </Switch>
+        )}
       </Show>
     </div>
   );
