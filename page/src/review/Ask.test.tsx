@@ -343,6 +343,26 @@ describe("selecting text in a review", () => {
   }, 30_000);
 });
 
+describe("adding an answer to the review's message", () => {
+  it("keeps the note typed in the decision's box when the same click adds the answer", async () => {
+    const host = openReview(RUN, {}, { answer: () => "It returned a slug." });
+    await walkthrough();
+    press("a");
+    typeQuestion("What does it return?");
+    sendQuestion();
+    const add = await within(panel()!).findByRole("button", { name: "Add to the review's message" });
+    press("d");
+    const box = screen.getByRole("textbox", { name: "Review message" }) as HTMLTextAreaElement;
+    fireEvent.input(box, { target: { value: "My own note" } });
+    // The click on Add takes the focus from the box, whose change event saves the note first.
+    fireEvent.change(box, { target: { value: "My own note" } });
+    fireEvent.click(add);
+    const both = "My own note\n\nAI comment (vetted)\n\nIt returned a slug.";
+    await waitFor(() => expect(host.calls("draft").filter((args) => args[1] === "message").at(-1)).toEqual([RUN, "message", both]));
+    await waitFor(() => expect(box.value).toBe(both));
+  }, 30_000);
+});
+
 describe("resizing the Ask panel", () => {
   afterEach(() => askWidth.save(ASK_WIDTH.initial));
   const handle = () => within(panel()!).getByRole("separator", { name: "Resize the Ask panel" });

@@ -131,10 +131,9 @@ async function saveDraft(
     const added = (drafts.comments ?? []).find((c) => !before.has(c.id));
     return { said: `Added a draft comment on ${anchorText(anchor)}. It goes out only when you submit the review.`, id: added?.id ?? null };
   }
-  const message = store.state.review!.drafts.message;
   const added = quote ? withQuote("", quote, text) : text.trim();
   const block = fromAsk === undefined ? added : `${VETTED}\n\n${added}`;
-  await store.changeDraft({ op: "message", text: [message.trim(), block].filter(Boolean).join("\n\n") });
+  await store.changeMessage((message) => [message.trim(), block].filter(Boolean).join("\n\n"));
   return { said: "Added to the review's message. It goes out only when you submit the review.", id: null };
 }
 
