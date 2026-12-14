@@ -20,12 +20,12 @@
     "@solidjs/vite-plugin": "3.0.1",
     "@testing-library/dom": "10.4.1",
     "@testing-library/jest-dom": "6.10.0",
-    "@vitest/coverage-v8": "4.1.11",
+    "@vitest/coverage-v8": "4.1.12",
     "jsdom": "30.0.1",
     "playwright": "1.65.1",
     "typescript": "5.9.3",
-    "vite": "8.2.2",
-    "vitest": "4.1.11"
+    "vite": "8.2.4",
+    "vitest": "4.1.12"
   },
   "overrides": {
     "@solidjs/compiler": "2.0.1",
