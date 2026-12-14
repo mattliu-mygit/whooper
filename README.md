@@ -2057,13 +2057,22 @@ any package may be that new.
 
 ### Releases
 
-The repo tracks no build output. Pushing a version tag, `v` and the manifest's version, runs
-`.github/workflows/release.yml`, which builds the release archive with `scripts/build-release` and
-attaches it and its SHA-256 to the tag's GitHub release; Prompting Time installs that archive,
-pinned by the tag and the checksum. `scripts/build-release [<tag>]` builds the same archive locally:
-`release/whooper-<version>.tar.gz`, HEAD's files plus `page/dist`, and its `.sha256`. If
-`page/package.json` installs a local (`file:`) package, the workflow stops at its first check,
-since the runner has no checkout to install it from.
+The repo tracks no build output. A release is the archive `scripts/build-release [<tag>]` builds,
+`release/whooper-<version>.tar.gz` (HEAD's files plus `page/dist`) and its `.sha256`, attached to
+the GitHub release of the tag `v<version>`, `v` and the manifest's version; Prompting Time installs
+that archive, pinned by the tag and the checksum. GitHub Actions are off for this repository, so
+releases are built on a Mac, at the tagged commit, after the tests pass:
+
+```sh
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+git tag v<version> && git push origin v<version>
+scripts/build-release v<version>
+gh release create v<version> --verify-tag --title "Whooper <version>" --generate-notes \
+  release/whooper-<version>.tar.gz release/whooper-<version>.tar.gz.sha256
+```
+
+`page/package.json` may not install a local (`file:`) package. `.github/workflows/release.yml` does
+the same steps if Actions are turned back on.
 
 ## What counts as work
 
