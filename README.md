@@ -218,8 +218,9 @@ What differs between them:
   instead. A review may write in its checkouts, the run folder, and Whooper's clone, and use the
   network, with no GitHub login, reading GitHub through Whooper; git commands that write in the PR's checkout, such as `git add`,
   fail there. Polls and rewriting places can only read files: rewriting places can't run `gh` or
-  `whooper ask-read`, only read the review's record and search the web. Asks have full access, as on
-  the other AIs, but for GitHub, which they only read.
+  `whooper ask-read`, only read the review's record and search the web. Asks get the review's
+  sandbox, with their workspace and the Go build cache writable; Codex has no mode that judges
+  each call, as Claude's auto and Devin's smart do.
 - Devin keeps every session in one store, which Devin Desktop lists. Whooper's Devin runs keep
   theirs in a store of Whooper's own, `~/.local/state/whooper/devin-sessions`, by setting
   `DEVIN_SESSIONS_DIR` for each run, so reviews, asks, and polls stay out of Desktop's list; the
@@ -995,8 +996,9 @@ whose `findings.json` is missing or holds no findings Whooper can read, such as 
 also names the review agent's `stderr.log` and `stdout.log`, which may say why, and
 `findings.invalid.json`, the findings that did not fit the schema.
 
-The run works as in a normal Claude Code, Devin, or Codex session at the PR's head, with full access
-but for GitHub, which Whooper reads for it, read-only ([Approvals](#approvals)): it may build, run the tests, write a test, break a line to see whether a
+The run works as in a normal Claude Code, Devin, or Codex session at the PR's head, but in Claude's
+auto mode, Devin's smart mode, or Codex's workspace-write sandbox, and with GitHub only read, through
+Whooper ([Approvals](#approvals)): it may build, run the tests, write a test, break a line to see whether a
 test fails, and run scripts, and its answer says each command it ran and the result. Before it starts, whooper ask gives the conversation a workspace:
 the PR's head and merge base as git worktrees of the repo's clone in
 `~/.cache/whooper/checkouts/<owner>-<repo>/ask-<n>/head` and `base`, beside the reviews' checkout
@@ -1120,8 +1122,8 @@ each piece of the reply's text as they come, so it shows its steps and answer so
 does, with the same burst after a tool's result; its answer is its last message's text, and
 `<n>.transcript.jsonl` keeps every message but the history a resumed session replays. A new session
 is one Devin keeps before its first prompt; a resumed one is loaded and switched to `ask_model`.
-Each call is approved: the session runs in Bypass Permissions mode, and whooper ask approves any
-permission request Devin still makes. When the server does not start, the ask runs `devin -p` as
+The session runs in smart mode, and whooper ask rejects each permission request Devin makes, for a
+call smart mode would not run, since no one is there to answer it. When the server does not start, the ask runs `devin -p` as
 before, which shows its answer only at the end. A Codex ask shows its steps as it goes, and its answer so far message by message,
 since Codex prints each message only once it is whole. `[jobs] ask = "claude"` streams the answers
 about Devin's reviews too.
@@ -2661,18 +2663,21 @@ stopped with everything it started, or kept from starting when the limit passes 
 and the cursor stays put, so the next poll reads the same posts.
 slackdump only reads. Review runs hold no GitHub login, read GitHub only through Whooper, and have
 every Slack tool denied.
-An ask run has full access, like your own Claude Code or Devin session
-([Ask about a review](#ask-about-a-review)). Claude runs with `--permission-mode bypassPermissions`,
-which approves every call, and loads your settings, hooks, skills, and MCP servers as your own
+An ask run works like your own Claude Code or Devin session
+([Ask about a review](#ask-about-a-review)), but no call runs only because the ask asked for it.
+Claude runs with `--permission-mode auto --permission-prompts none`: its classifier approves the calls
+it judges safe and refuses the rest. It loads your settings, hooks, skills, and MCP servers as your own
 session does; it starts in the workspace's `head`, with the run directory, its tools folder,
-`~/.cache/whooper/ask-trees`, and the workspace added. Devin runs in Bypass Permissions mode on its
-ACP server, or dangerous mode with `devin -p`, either of which approves every call, with your Devin
-config as it is. Both hold no GitHub login and read GitHub through Whooper, never with your gh login
+`~/.cache/whooper/ask-trees`, and the workspace added. Devin runs in smart mode, on its ACP server or
+with `devin -p`: workspace edits run, a fast model runs any other call it judges safe, and whooper ask
+rejects each permission request for the rest, with your Devin config as it is. Codex runs in the
+workspace-write sandbox a review gets, with its workspace, the run directory, and the Go build cache
+writable. Asks hold no GitHub login and read GitHub through Whooper, never with your gh login
 or git credentials themselves, so neither can post to GitHub or push
 ([GitHub access of agents](#github-access-of-agents)), and both shells have `ask-read` and
-`ask-setup` first on their PATH. An ask's agent can write to Slack: nothing but its prompt stops it,
-which tells it not to unless you ask for it in the conversation, and to say exactly what it posted
-when you do. Whooper adds no deny rule; your own settings' deny rules still apply. Only an ask's limit,
+`ask-setup` first on their PATH. An ask's agent can write to Slack when its mode lets the call run;
+its prompt tells it not to unless you ask for it in the conversation, and to say exactly what it
+posted when you do. Whooper adds no deny rule; your own settings' deny rules still apply. Only an ask's limit,
 `[ask] timeout_minutes` (30 by default), bounds how long it runs.
 whooper rewrite-places's and whooper explain's runs only read: Claude gets its Read, Grep, Glob, Skill, Bash, WebFetch, and
 WebSearch tools in `dontAsk` mode, which denies any call that would wait for an approval, with only

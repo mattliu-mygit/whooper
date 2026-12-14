@@ -93,16 +93,17 @@ printf '{"type": "result", "subtype": "success", "result": "%s"}\n' "$answer""#,
     }
 }
 
-/// Checks a Claude ask run's arguments: full access, like the user's own session. bypassPermissions
-/// mode, the user's settings and MCP servers, as no --setting-sources or --strict-mcp-config leaves
-/// them, and no tool lists.
+/// Checks a Claude ask run's arguments: like the user's own session, but in auto mode with no one to
+/// answer a prompt, so the calls Claude's classifier does not approve are refused; the user's
+/// settings and MCP servers, as no --setting-sources or --strict-mcp-config leaves them, and no tool
+/// lists.
 fn assert_claude_ask_args(args: &[String]) {
     let after = |flag: &str| args[args.iter().position(|a| a == flag).unwrap() + 1].clone();
-    assert_eq!(after("--permission-mode"), "bypassPermissions");
+    assert_eq!(after("--permission-mode"), "auto");
+    assert_eq!(after("--permission-prompts"), "none");
     for gone in [
         "--setting-sources",
         "--strict-mcp-config",
-        "--permission-prompts",
         "--tools",
         "--allowedTools",
         "--disallowedTools",
@@ -596,7 +597,7 @@ fn a_devin_ask_runs_on_its_acp_server_with_the_users_config_and_streams_its_step
         method("session/new")["params"]["_meta"],
         json!({"cognition.ai/persistOnCreate": true})
     );
-    assert_eq!(method("session/set_mode")["params"]["modeId"], "bypass");
+    assert_eq!(method("session/set_mode")["params"]["modeId"], "smart");
     let prompt = method("session/prompt")["params"]["prompt"][0]["text"]
         .as_str()
         .unwrap()
@@ -606,11 +607,11 @@ fn a_devin_ask_runs_on_its_acp_server_with_the_users_config_and_streams_its_step
         "\nGive your answer as the text of your last message, and write it to no file.\n"
     ));
     assert!(prompt.contains("`ask-read pr <owner/repo> <n>`"));
-    // The server's permission request is approved, for always when it may be.
+    // The server's permission request is rejected, once, as no one is there to answer it.
     assert_eq!(
         serde_json::from_str::<Value>(&a.recorded("permission.1")[0]).unwrap(),
         json!({"jsonrpc": "2.0", "id": "perm-1",
-               "result": {"outcome": {"outcome": "selected", "optionId": "yes-always"}}})
+               "result": {"outcome": {"outcome": "selected", "optionId": "no"}}})
     );
     // With no workspace to keep it for a follow-up, the session goes, from Whooper's own session
     // store, where the server kept it, out of Devin Desktop's list.
@@ -680,12 +681,12 @@ fn a_devin_ask_runs_devin_p_when_the_acp_server_does_not_start() {
             .contains("devin acp did not start; running devin -p instead")
     );
     assert_eq!(a.recorded("args.1")[2], "acp");
-    // `devin -p` in dangerous mode, which writes its answer to answer.md in its own folder, as its
+    // `devin -p` in smart mode, which writes its answer to answer.md in its own folder, as its
     // prompt says, and exports its transcript.
     let args = a.recorded("args.2");
     let after = |flag: &str| args[args.iter().position(|a| a == flag).unwrap() + 1].clone();
     let prefix = a.run.join("asks/1");
-    assert_eq!(after("--permission-mode"), "dangerous");
+    assert_eq!(after("--permission-mode"), "smart");
     assert_eq!(after("--model"), "devin-review-model");
     assert_eq!(
         after("--export"),
@@ -2704,18 +2705,33 @@ fn the_codex_ask_run_runs_with_full_access_and_its_conversation_resumes_one_sess
     let args = a.recorded("args.1");
     assert_eq!(&args[..2], ["exec", "--json"]);
     assert_eq!(model(&args, "-m"), "codex-ask-model");
-    assert!(args.contains(&"--dangerously-bypass-approvals-and-sandbox".to_string()));
-    assert!(!args.contains(&"--sandbox".to_string()));
+    // The workspace-write sandbox, as config, with no approvals and the network on.
+    assert!(!args.contains(&"--dangerously-bypass-approvals-and-sandbox".to_string()));
+    let configs: Vec<&String> = args
+        .windows(2)
+        .filter(|p| p[0] == "-c")
+        .map(|p| &p[1])
+        .collect();
+    for wanted in [
+        "sandbox_mode=\"workspace-write\"",
+        "approval_policy=\"never\"",
+        "sandbox_workspace_write.network_access=true",
+    ] {
+        assert!(configs.iter().any(|c| *c == wanted), "{wanted} in {args:?}");
+    }
+    let roots = configs
+        .iter()
+        .find_map(|c| c.strip_prefix("sandbox_workspace_write.writable_roots="))
+        .unwrap();
+    let roots: Vec<String> = serde_json::from_str(roots).unwrap();
+    assert!(roots.contains(&a.run.display().to_string()), "{roots:?}");
+    assert!(roots.contains(&folder.display().to_string()), "{roots:?}");
     assert!(!args.contains(&"--ephemeral".to_string()));
     assert_eq!(codex_resumed(&args), None);
     // It starts in the conversation's checkout of the head, with the folders it may use added.
     assert_eq!(
         fs::canonicalize(&a.recorded("cwd.1")[0]).unwrap(),
         fs::canonicalize(folder.join("head")).unwrap()
-    );
-    assert!(
-        args.windows(2)
-            .any(|p| p[0] == "--add-dir" && p[1] == a.run.to_str().unwrap())
     );
     let prompt_at = args.iter().position(|a| a == "--").unwrap() + 1;
     assert!(a.prompt(1).starts_with(&args[prompt_at]));
@@ -2734,7 +2750,9 @@ fn the_codex_ask_run_runs_with_full_access_and_its_conversation_resumes_one_sess
     assert_eq!(&args[..3], ["exec", "resume", "--json"]);
     assert_eq!(model(&args, "-m"), "codex-ask-model");
     assert_eq!(codex_resumed(&args), Some("codex-1".into()));
+    // exec resume takes no --sandbox or --add-dir, so the sandbox goes in as config again.
     assert!(!args.contains(&"--add-dir".to_string()));
+    assert!(args.contains(&"sandbox_mode=\"workspace-write\"".to_string()));
     assert!(a.prompt(2).starts_with("## A follow-up\n"));
     assert_eq!(deleted(), "");
 

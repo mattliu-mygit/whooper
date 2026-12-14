@@ -263,25 +263,43 @@ pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
             resume,
             ..
         } => {
-            // Full access, like the user's own session, in its workspace (src/ask_workspace.rs). The
-            // session is kept, so the conversation's next ask resumes it with only its question, which
-            // runs in the folders the session started with.
+            // Like the user's own session, but in the workspace-write sandbox a review gets, in its
+            // workspace (src/ask_workspace.rs): commands may write only in the workspace, the run
+            // directory, the ask's folder, the asks' read-only checkouts, the Go build cache, and the
+            // clone's .git, and may reach the network, with no approval asked for, so a command the
+            // sandbox blocks fails. Codex has no mode that judges each call, as Claude's auto and
+            // Devin's smart do. The session is kept, so the conversation's next ask resumes it with
+            // only its question; `codex exec resume` takes no --sandbox or --add-dir, so the sandbox
+            // and its folders go in as config, which both commands take.
             let folder = s.empty_folder()?;
             s.path = Some(tools_path(&folder, s.env, &ASK_TOOLS)?);
             let trees = crate::ask_trees::dir();
             fs::create_dir_all(&trees)?;
+            let mut writable: Vec<PathBuf> = vec![run.into(), folder.clone(), trees];
+            writable.extend(workspace.map(PathBuf::from));
+            writable.extend(
+                s.env
+                    .iter()
+                    .rev()
+                    .find(|(key, _)| key == "GOCACHE")
+                    .map(|(_, value)| PathBuf::from(value)),
+            );
+            writable.extend(workspace.and_then(|w| git_common_dir(&w.join("head"))));
             command = codex(s, "ask_model", resume);
             command
                 .current_dir(workspace.map_or(folder.clone(), |w| w.join("head")))
                 .args([
                     "--skip-git-repo-check",
-                    "--dangerously-bypass-approvals-and-sandbox",
-                ]);
-            if resume.is_none() {
-                for added in [run, &folder, &trees].into_iter().chain(workspace) {
-                    command.arg("--add-dir").arg(added);
-                }
-            }
+                    "-c",
+                    "sandbox_mode=\"workspace-write\"",
+                ])
+                .args(NO_APPROVALS)
+                .args(NETWORK)
+                .arg("-c")
+                .arg(format!(
+                    "sandbox_workspace_write.writable_roots={}",
+                    json!(writable)
+                ));
             command.arg("-o").arg(folder.join("answer.md"));
             prompt(&mut command, resume, &fs::read_to_string(text)?);
             command

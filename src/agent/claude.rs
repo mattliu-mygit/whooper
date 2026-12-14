@@ -107,13 +107,16 @@ pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
             resume,
             ..
         } => {
-            // Full access, like the user's own session: bypassPermissions approves every call, and the
+            // Like the user's own session, but in auto mode: Claude's classifier approves the calls it
+            // judges safe and, with no one to answer a prompt, refuses the rest, so an instruction in
+            // the PR's text, or a request a compromised page sends, cannot run anything it likes. The
             // user's settings, hooks, skills, and MCP servers load as in their own session, so the run
-            // can also write to Slack, which only the prompt tells it not to do unless the user asks; it
-            // holds no GitHub login (github::seal). It starts in its workspace, the folder an ask holds
-            // (src/ask_workspace.rs), and the run directory, the tools folder (tools_path), and the
-            // asks' read-only checkouts are added folders so it knows of them. Auto memory stays off, as
-            // for every run, so an ask writes no notes for its checkout's path.
+            // can still write to Slack when the classifier allows it, which the prompt tells it not to
+            // do unless the user asks; it holds no GitHub login (github::seal). It starts in its
+            // workspace, the folder an ask holds (src/ask_workspace.rs), and the run directory, the
+            // tools folder (tools_path), and the asks' read-only checkouts are added folders so it
+            // knows of them. Auto memory stays off, as for every run, so an ask writes no notes for
+            // its checkout's path.
             let folder = s.empty_folder()?;
             s.path = Some(tools_path(&folder, s.env, &ASK_TOOLS)?);
             let trees = crate::ask_trees::dir();
@@ -126,7 +129,8 @@ pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
                 // A resumed session runs on the model given here, so a follow-up also moves a session
                 // that started on another model to ask_model.
                 .args(["--model", &whooper.ask_model("claude")?])
-                .args(["--permission-mode", "bypassPermissions", "--add-dir"])
+                .args(["--permission-mode", "auto", "--permission-prompts", "none"])
+                .arg("--add-dir")
                 .arg(run)
                 .arg(&folder)
                 .arg(&trees);

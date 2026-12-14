@@ -18,10 +18,11 @@
 //!   write findings.json themselves.
 //! - A poll's prompt holds the ask channel's posts, so the run gets no tools, or none that can change
 //!   anything: Slack text it reads cannot make it do anything.
-//! - An ask runs with full access, like the user's own session: in a writable checkout of the PR's
-//!   head and merge base that its conversation keeps (src/ask_workspace.rs), with every permission
-//!   check bypassed, and the user's own settings and MCP servers, so it can write to Slack, which only
-//!   the prompt tells it not to do unless the user asks in the conversation. It reads GitHub through its
+//! - An ask runs like the user's own session, in a writable checkout of the PR's head and merge base
+//!   that its conversation keeps (src/ask_workspace.rs), with the user's own settings and MCP
+//!   servers, but in Claude's auto mode, Devin's smart mode, or Codex's workspace-write sandbox, so a
+//!   call runs only when the mode judges it safe or the sandbox allows it. Its prompt tells it not to
+//!   write to Slack unless the user asks in the conversation. It reads GitHub through its
 //!   broker only, so it can't post to GitHub or push. It reads any PR's head from read-only checkouts
 //!   with whooper ask-read
 //!   (src/ask_trees.rs). A conversation's asks run in one session, which each follow-up resumes, and

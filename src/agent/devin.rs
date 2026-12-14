@@ -232,8 +232,9 @@ pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
             resume,
             ..
         } => {
-            // Full access, like the user's own session: every call approved (Bypass Permissions on
-            // the ACP server, dangerous mode for `devin -p`), with the user's config as it is. It
+            // Like the user's own session, but in smart mode on the ACP server and for `devin -p`:
+            // workspace edits run, a fast model runs any other call it judges safe, and the rest is
+            // refused, since no one answers a prompt; the user's config is as it is. It
             // starts in its workspace (src/ask_workspace.rs). The config goes beside the ask's record
             // because the CLI rewrites the file it is given. The ask runs on Devin's ACP server
             // (converse), which says what it does as it goes; the `devin -p` command, which writes
@@ -275,7 +276,7 @@ pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
                 .args(["--model", &model]);
             mode(
                 &mut command,
-                "dangerous",
+                "smart",
                 &with_suffix(prefix, ".transcript.json"),
             );
             command
@@ -551,10 +552,11 @@ enum Turn {
 /// The turn: initialize; a new session that Devin keeps before its first prompt
 /// (`cognition.ai/persistOnCreate`), or the session to resume, loaded, its model then switched to
 /// ask_model as `devin -p --resume --model` would (ACP's --model is only new sessions' default); the
-/// Bypass Permissions mode, which approves every tool call; the prompt; and the prompt's response once
-/// the turn ends. Each permission request the server still makes, as an organization's policy may
-/// require, is approved, as an ask has full access; any other request of the server's is refused, as
-/// the client offers no files or terminals of its own.
+/// smart mode, which runs workspace edits and any other call a fast model judges safe; the prompt;
+/// and the prompt's response once the turn ends. Each permission request the server makes, for a call
+/// smart mode would not run or an organization's policy makes it ask about, is rejected, as no one is
+/// there to answer it; any other request of the server's is refused, as the client offers no files or
+/// terminals of its own.
 pub(super) fn converse(
     acp: &Acp,
     mut command: Command,
@@ -734,12 +736,13 @@ impl Talk {
                 id
             }
         };
-        // An organization's policy can refuse the mode; permission requests are then approved.
+        // An organization's policy can refuse the mode; the session then stays in Devin's default
+        // mode, where every call but a read asks, and is rejected.
         if self
             .call(
                 MODE,
                 "session/set_mode",
-                json!({"sessionId": session, "modeId": "bypass"}),
+                json!({"sessionId": session, "modeId": "smart"}),
                 setup,
             )
             .is_none()
@@ -826,9 +829,10 @@ impl Talk {
                     .as_array()
                     .cloned()
                     .unwrap_or_default();
-                let option = ["allow_always", "allow_once"]
+                // reject_once, not reject_always, which Devin could save as a rule in the user's config.
+                let option = options
                     .iter()
-                    .find_map(|kind| options.iter().find(|o| o["kind"] == *kind))
+                    .find(|o| o["kind"] == "reject_once")
                     .and_then(|o| o["optionId"].as_str());
                 match option {
                     Some(option) => json!({"jsonrpc": "2.0", "id": message["id"],

@@ -66,8 +66,9 @@ const ASKING_AT_MOST: i64 = 24 * 60 * 60;
 /// [jobs] ask, the reviews' AI answers about it. The new run works as a review's does, in a writable checkout of the review's
 /// head and merge base that its conversation keeps for its follow-ups (src/ask_workspace.rs), where it
 /// may build, run tests and scripts, and edit; it reads any PR's code with whooper ask-read. It runs
-/// with full access, like the user's own session, so it can also post to GitHub, push, and write to
-/// Slack; only the prompt tells it not to unless the user asks (src/agent/). The prompt ends with
+/// like the user's own session, but in Claude's auto mode, Devin's smart mode, or Codex's
+/// workspace-write sandbox, with no GitHub login (src/agent/); the prompt tells it not to write to
+/// Slack unless the user asks. The prompt ends with
 /// the checkout's folders and the PR's stack as GitHub has it when the ask starts. A stopped ask runs the repo's teardown script when the agent
 /// ran the setup script with ask-setup.
 /// A run that passes [ask] timeout_minutes is stopped with everything it started, and its record
@@ -835,7 +836,7 @@ fn run_ask(
     }
     let scratch = scratch(asks, n);
     fs::create_dir_all(&scratch)?;
-    // The agent has full access (src/agent/) and uses the user's gh login and git credentials.
+    // The agent runs in its AI's auto, smart, or sandboxed mode with no GitHub login (src/agent/).
     // Programs it starts keep their temporary files in the ask's scratch folder, and Go builds in the
     // reviews' Go build cache, which rounds trim.
     let mut env = vec![
