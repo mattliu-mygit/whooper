@@ -26,6 +26,7 @@ mod fsx;
 mod gaps;
 mod gh;
 mod gh_reads;
+mod local;
 mod lock;
 mod poll;
 mod proc;
@@ -229,9 +230,20 @@ enum Command {
         #[arg(allow_hyphen_values = true, num_args = 0..)]
         args: Vec<String>,
     },
+    /// Reviews work in one of your checkouts before it is a pull request, with the review a PR gets:
+    /// [path] [--repo owner/repo] [--base REF] [--committed] [--ai AI] [--model M] [--sessions N]
+    /// [--skills a,b] [--timeout MIN] [--skip steps] [--swarm N] [--swarm-ai AI] [--swarm-model M]
+    /// [--swarm-angles a,b] [--swarm-timeout MIN] [--wait] [--json]. Changes nothing in the checkout
+    /// and posts nothing.
+    #[command(name = "review-local")]
+    ReviewLocal {
+        #[arg(allow_hyphen_values = true, num_args = 0..)]
+        args: Vec<String>,
+    },
     /// Starts several agents at once that each try to break a review's PR from one angle, as asks in
-    /// checkouts of their own: <run-id> [--agents N] [--json], 4 agents unless N says, at most 6.
-    /// Returns once each ask has started; posts nothing.
+    /// checkouts of their own: <run-id> [--agents N] [--angles a,b] [--ai AI] [--model M] [--timeout
+    /// MIN] [--json], [swarm] agents and angles unless they say, at most 6. Returns once each ask has
+    /// started; posts nothing.
     Swarm {
         #[arg(allow_hyphen_values = true, num_args = 0..)]
         args: Vec<String>,
@@ -529,6 +541,7 @@ fn run(cli: Cli) -> Result<()> {
         Command::Round { user } => return round::round(user),
         Command::Ask { args } => return ask::ask(&args),
         Command::Swarm { args } => return swarm::swarm(&args),
+        Command::ReviewLocal { args } => return local::review_local(&args),
         Command::AskRead { args } => return ask_read::ask_read(&args),
         Command::AskSetup { args } => return ask_workspace::ask_setup(&args),
         Command::AgentEnv { args } => return agent::github::agent_env(&args),

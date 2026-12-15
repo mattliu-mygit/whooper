@@ -1,0 +1,350 @@
+//! Black-box tests of whooper review-local: a review of work in the user's checkout of
+//! sample-org/plain-repo, a branch with a commit and uncommitted changes, with a fake claude.
+
+use std::fs;
+use std::path::PathBuf;
+
+use crate::common::*;
+use serde_json::{Value, json};
+
+/// The user's checkout of sample-org/plain-repo on branch feature: a commit that changes a.txt, then
+/// an uncommitted change to b.txt and an untracked c.txt. Its origin names the repo on GitHub, as a
+/// real clone's does.
+fn checkout(w: &Whooper) -> PathBuf {
+    w.pull_request(
+        &[("a.txt", "one\n"), ("b.txt", "bee\n")],
+        &[("pr.txt", "the PR\n")],
+    );
+    let origin = w.root().join("origin");
+    let top = w.root().join("work");
+    w.git(
+        &w.root(),
+        &[
+            "clone",
+            "--quiet",
+            origin.to_str().unwrap(),
+            top.to_str().unwrap(),
+        ],
+    );
+    w.git(
+        &top,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://github.com/sample-org/plain-repo.git",
+        ],
+    );
+    w.git(&top, &["checkout", "--quiet", "-b", "feature"]);
+    fs::write(top.join("a.txt"), "one\ntwo\n").unwrap();
+    w.git(&top, &["commit", "--quiet", "-am", "Add two"]);
+    fs::write(top.join("b.txt"), "bee\nsting\n").unwrap();
+    fs::write(top.join("c.txt"), "new file\n").unwrap();
+    top
+}
+
+fn state_of(w: &Whooper, top: &std::path::Path) -> (String, String, String) {
+    (
+        w.git(top, &["rev-parse", "HEAD"]),
+        w.git(top, &["status", "--porcelain"]),
+        w.git(top, &["for-each-ref"]),
+    )
+}
+
+/// A claude whose review records its arguments and prompt, then finds one thing.
+fn reviewing_claude(w: &Whooper) {
+    w.fake_claude(r#"printf '%s\n' "$@" > "${0%/*}/args"; cp "$WHOOPER_RUN/prompt.md" "${0%/*}/prompt.md" 2>/dev/null;"#);
+    let result = json!({"type": "result", "subtype": "success", "total_cost_usd": 0, "duration_ms": 0,
+        "num_turns": 1, "structured_output": {"status": "reviewed", "skip_reason": "",
+        "findings": [{"id": "1", "path": "b.txt", "line": 2, "side": "RIGHT", "kind": "caller_visible_bug",
+                      "title": "sting is unhandled", "draft": "**bug:** Nothing reads sting."}],
+        "approval": {"verdict": "look_first", "reason": "Finding 1 needs a fix."}}});
+    fs::write(w.fakes.join("result.json"), result.to_string()).unwrap();
+    w.fake("gh", r#"echo "$@" >> "${0%/*}/gh-calls"; exit 1"#);
+}
+
+#[test]
+fn a_local_review_reviews_the_branch_and_uncommitted_work_without_changing_the_checkout() {
+    let w = Whooper::new();
+    let top = checkout(&w);
+    reviewing_claude(&w);
+    let before = state_of(&w, &top);
+
+    let out = w.run(&["review-local", top.to_str().unwrap(), "--wait", "--json"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "{stderr}{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(result["status"], "reviewed");
+    assert_eq!(result["repo"], "sample-org/plain-repo");
+    assert_eq!(result["branch"], "feature");
+    assert_eq!(result["snapshot"], true);
+    assert_eq!(result["verdict"], "look_first");
+    assert_eq!(result["findings"][0]["title"], "sting is unhandled");
+    assert_eq!(result["swarm"], json!([]));
+    let run_id = result["run_id"].as_str().unwrap();
+    assert!(run_id.ends_with("-local"), "{run_id}");
+
+    // The checkout's HEAD, status, and refs are as they were.
+    assert_eq!(state_of(&w, &top), before);
+
+    // The review saw the commit, the uncommitted change, and the untracked file.
+    let run = w.state.join("runs").join(run_id);
+    let diff = fs::read_to_string(run.join("diff.patch")).unwrap();
+    for line in ["+two", "+sting", "+new file"] {
+        assert!(diff.contains(line), "{line} in {diff}");
+    }
+    let prompt = fs::read_to_string(w.fakes.join("prompt.md")).unwrap();
+    assert!(
+        prompt.contains(
+            "- Local work, not a pull request yet: branch feature in the author's checkout"
+        ),
+        "{prompt}"
+    );
+    assert!(prompt.contains("compared to origin/main"), "{prompt}");
+    assert!(prompt.contains("Add two"), "{prompt}");
+    assert!(
+        prompt.contains("The last commit is a snapshot Whooper made"),
+        "{prompt}"
+    );
+    assert!(
+        prompt.contains("- github.json: none: local work has no pull request on GitHub"),
+        "{prompt}"
+    );
+    assert!(
+        !prompt.contains("https://github.com/sample-org/plain-repo/pull"),
+        "{prompt}"
+    );
+
+    // Nothing asked GitHub, no PR record was written, and the clone keeps the commits for asks.
+    assert!(
+        !w.fakes.join("gh-calls").exists(),
+        "{:?}",
+        fs::read_to_string(w.fakes.join("gh-calls"))
+    );
+    assert!(
+        !w.state.join("prs").exists()
+            || fs::read_dir(w.state.join("prs")).unwrap().next().is_none()
+    );
+    let clone = w.root().join("cache/whooper/repos/sample-org-plain-repo");
+    let kept = w.git(
+        &clone,
+        &["rev-parse", &format!("refs/whooper-local/{run_id}/head")],
+    );
+    assert_eq!(kept, result["head_sha"].as_str().unwrap());
+    assert_ne!(kept, before.0, "the head is the snapshot, not HEAD");
+
+    // The run reads as any review's, and lists in the group of local work.
+    let shown: Value = serde_json::from_str(&w.ok(&["show", run_id])).unwrap();
+    assert_eq!(shown["outcome"], "reviewed");
+    assert_eq!(shown["run"]["local"]["branch"], "feature");
+    assert_eq!(
+        shown["findings"]["findings"][0]["title"],
+        "sting is unhandled"
+    );
+    let listed: Value = serde_json::from_str(&w.ok(&["reviews"])).unwrap();
+    let review = listed["reviews"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["run_id"] == run_id)
+        .expect("the local review is listed");
+    assert_eq!(review["pr"], Value::Null);
+    assert_eq!(review["local"]["branch"], "feature");
+    assert_eq!(
+        review["item"],
+        json!({"id": run_id, "group": "local", "title": "feature · local work",
+               "detail": "sample-org/plain-repo · needs a look · 1 comment", "dot": "attention",
+               "project": null, "updated_at": review["ended_at"], "route": format!("/reviews/{run_id}"),
+               "actions": []})
+    );
+    let status: Value = serde_json::from_str(&w.ok(&["status"])).unwrap();
+    assert!(
+        status["status_v2"]["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .chain(status["items"].as_array().into_iter().flatten())
+            .any(|i| i["id"] == run_id && i["group"] == "local"),
+        "{status}"
+    );
+}
+
+#[test]
+fn options_leave_out_uncommitted_work_and_set_the_reviews_model_and_skills() {
+    let w = Whooper::new();
+    let top = checkout(&w);
+    reviewing_claude(&w);
+    let out = w.run(&[
+        "review-local",
+        top.to_str().unwrap(),
+        "--committed",
+        "--model",
+        "local-model",
+        "--skills",
+        "frontend-review",
+        "--skip",
+        "gaps,mutation",
+        "--wait",
+        "--json",
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(result["snapshot"], false);
+    assert_eq!(result["head_sha"], w.git(&top, &["rev-parse", "HEAD"]));
+    let run = w
+        .state
+        .join("runs")
+        .join(result["run_id"].as_str().unwrap());
+    let diff = fs::read_to_string(run.join("diff.patch")).unwrap();
+    assert!(diff.contains("+two") && !diff.contains("+sting"), "{diff}");
+    let args = fs::read_to_string(w.fakes.join("args")).unwrap();
+    assert!(args.contains("\n--model\nlocal-model\n"), "{args}");
+    let ran = read_json(&run.join("run.json"));
+    assert_eq!(ran["review_skills"], json!(["frontend-review"]));
+    assert_eq!(ran["local"]["skip"], json!(["gaps", "mutation"]));
+}
+
+#[test]
+fn review_local_refuses_what_it_cannot_review() {
+    let w = Whooper::new();
+    let top = checkout(&w);
+    reviewing_claude(&w);
+    let refused = |args: &[&str], says: &str| {
+        let out = w.run(args);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {stderr}");
+        assert!(stderr.contains(says), "{args:?}: {stderr}");
+    };
+    let path = top.to_str().unwrap();
+    refused(
+        &["review-local", path, "--skip", "lint"],
+        "--skip takes steps from setup, gaps, connections, examples, mutation, not lint",
+    );
+    refused(
+        &["review-local", path, "--swarm", "9"],
+        "--swarm takes a number of agents from 0 to 6, not 9",
+    );
+    refused(
+        &["review-local", path, "--repo", "example-org/other"],
+        "example-org/other has no [repos.\"example-org/other\"] table",
+    );
+    refused(
+        &["review-local", path, "--base", "nope"],
+        "nope names no commit",
+    );
+    refused(
+        &["review-local", w.root().to_str().unwrap()],
+        "is not in a git checkout",
+    );
+    // A checkout with nothing new since its base has nothing to review.
+    w.git(&top, &["stash", "--include-untracked", "--quiet"]);
+    w.git(&top, &["checkout", "--quiet", "main"]);
+    refused(&["review-local", path], "nothing to review");
+    // A checkout whose remotes name no configured repo needs --repo.
+    w.git(
+        &top,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://github.com/unknown/elsewhere.git",
+        ],
+    );
+    refused(&["review-local", path], "names a repo in Whooper's config");
+}
+
+#[test]
+fn swarm_starts_the_swarm_on_the_finished_review_and_wait_waits_for_its_answers() {
+    let w = Whooper::new();
+    let top = checkout(&w);
+    reviewing_claude(&w);
+    let out = w.run(&[
+        "review-local",
+        top.to_str().unwrap(),
+        "--swarm",
+        "2",
+        "--swarm-angles",
+        "trust,inputs",
+        "--swarm-model",
+        "swarm-model",
+        "--wait",
+        "--json",
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let swarm = result["swarm"].as_array().unwrap();
+    let angles: Vec<&str> = swarm.iter().map(|a| a["angle"].as_str().unwrap()).collect();
+    assert_eq!(angles, ["trust", "inputs"]);
+    for agent in swarm {
+        assert_eq!(agent["status"], "answered", "{agent}");
+        assert_eq!(agent["answer"], "It stopped.");
+    }
+    // Each agent worked on the local review's commits, in a swarm folder of its own.
+    let run = w
+        .state
+        .join("runs")
+        .join(result["run_id"].as_str().unwrap());
+    let first = read_json(&run.join(format!("asks/{}.json", swarm[0]["id"])));
+    assert_eq!(first["swarm"]["model"], "swarm-model");
+    let folder = w
+        .root()
+        .join("cache/whooper/checkouts/sample-org-plain-repo/swarm-0");
+    assert_eq!(
+        w.git(&folder.join("head"), &["rev-parse", "HEAD"]),
+        result["head_sha"].as_str().unwrap()
+    );
+}
+
+#[test]
+fn skipping_setup_runs_neither_the_setup_nor_the_teardown_script() {
+    let w = Whooper::new();
+    let top = checkout(&w);
+    reviewing_claude(&w);
+    for name in ["setup", "teardown"] {
+        script(
+            &w.root().join(format!("config/{name}.sh")),
+            &format!(
+                "echo ran >> '{}'",
+                w.root().join(format!("{name}.ran")).display()
+            ),
+        );
+    }
+    w.set_config(
+        "[repos.\"sample-org/plain-repo\"]\n",
+        "[repos.\"sample-org/plain-repo\"]\nsetup = \"setup.sh\"\nteardown = \"teardown.sh\"\n",
+    );
+    let path = top.to_str().unwrap();
+    let out = w.run(&["review-local", path, "--skip", "setup", "--wait"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    for name in ["setup", "teardown"] {
+        assert!(!w.root().join(format!("{name}.ran")).exists(), "{name} ran");
+    }
+    let out = w.run(&["review-local", path, "--wait"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    for name in ["setup", "teardown"] {
+        assert!(
+            w.root().join(format!("{name}.ran")).exists(),
+            "{name} did not run"
+        );
+    }
+}

@@ -1213,7 +1213,10 @@ export function createPageStore(link: HostLink) {
   const versions = (): StatusReview[] => {
     const open = entry();
     if (!open) return [];
-    return state.status!.reviews.filter((review) => review.repo === open.repo && review.pr === open.pr).reverse();
+    // A review of local work's versions are the reviews of the same checkout's branch.
+    const same = (review: StatusReview) =>
+      open.local ? review.local?.path === open.local.path && review.local?.branch === open.local.branch : review.pr === open.pr;
+    return state.status!.reviews.filter((review) => review.repo === open.repo && same(review)).reverse();
   };
   /** Whether a newer run of the PR supersedes the open one, which then only shows. */
   const earlier = () => {
@@ -1315,6 +1318,8 @@ export function createPageStore(link: HostLink) {
     state,
     place,
     entry,
+    /** Whether the open review is of local work (whooper review-local), which has no PR to submit to. */
+    isLocal: () => !!(entry()?.local ?? (state.shown?.run_id === shownRun() ? state.shown?.run?.local : null)),
     versions,
     earlier,
     /** Whether the action buttons are disabled: while an action other than Ask or a round runs, and for HOLD_MS

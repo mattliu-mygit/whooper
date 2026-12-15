@@ -196,7 +196,7 @@ pub fn ask(args: &[String]) -> Result<()> {
     if quote.as_deref().is_some_and(|q| q.trim().is_empty()) {
         return Err(die("the --quote text is empty"));
     }
-    let whooper = Whooper::load()?;
+    let mut whooper = Whooper::load()?;
     let Some(run_id) = run_id.filter(|r| !r.is_empty()) else {
         return Err(usage());
     };
@@ -245,8 +245,31 @@ pub fn ask(args: &[String]) -> Result<()> {
     };
     // The ask's AI (Whooper::agent_on_review) answers every ask, a follow-up or retry too, even in a
     // conversation another agent started, where it starts a session of its own whose prompt carries
-    // the conversation so far.
-    let agent = whooper.agent_on_review("ask", &reviewed_by);
+    // the conversation so far. A swarm's agent runs on the swarm's AI, model, and time limit, and its
+    // conversation's follow-ups and retries on those its first ask recorded.
+    let root = swarm_root(&run, thread.as_deref(), retry.as_deref());
+    let agent = match (swarm, &root) {
+        (Some(_), _) => whooper.agent_on_review("swarm", &reviewed_by),
+        (None, Some(root)) => root["swarm"]["ai"].as_str().map_or_else(
+            || whooper.agent_on_review("ask", &reviewed_by),
+            str::to_string,
+        ),
+        (None, None) => whooper.agent_on_review("ask", &reviewed_by),
+    };
+    let (swarm_model, swarm_minutes) = match (swarm, &root) {
+        (Some(_), _) => (whooper.swarm_model(&agent), whooper.limits.swarm_timeout),
+        (None, Some(root)) => (
+            root["swarm"]["model"].as_str().map(str::to_string),
+            root["swarm"]["timeout_minutes"].as_f64(),
+        ),
+        (None, None) => (None, None),
+    };
+    if let Some(model) = &swarm_model {
+        whooper.set_agent_setting(&agent, "ask_model", model);
+    }
+    if let Some(minutes) = swarm_minutes {
+        whooper.limits.ask = minutes;
+    }
     if Agent::from_name(&agent).is_none() {
         return Err(die(format!(
             "{} ran on {agent}, which Whooper cannot run",
@@ -401,7 +424,8 @@ pub fn ask(args: &[String]) -> Result<()> {
                 json!(finding),
             );
             if let Some(angle) = swarm {
-                record["swarm"] = crate::swarm::record_of(angle);
+                record["swarm"] =
+                    crate::swarm::record_of(angle, &agent, swarm_model.as_deref(), swarm_minutes);
             }
             fsx::write_file(
                 &asks.join(format!("{n}.json")),
@@ -1138,6 +1162,22 @@ pub fn read_ask(path: &Path) -> Option<Value> {
         }
     }
     Some(saved)
+}
+
+/// The first ask of the swarm conversation a follow-up (`thread`) or a retry (`retry`) asks in, or
+/// None when it asks in no swarm's conversation.
+fn swarm_root(run: &Path, thread: Option<&str>, retry: Option<&str>) -> Option<Value> {
+    let asks = run.join("asks");
+    let read = |n: &str| read_ask(&asks.join(format!("{}.json", n.parse::<u64>().ok()?)));
+    let first = match (thread, retry) {
+        (Some(n), _) => read(n)?,
+        (None, Some(n)) => {
+            let old = read(n)?;
+            read(&old["thread"].as_u64()?.to_string())?
+        }
+        (None, None) => return None,
+    };
+    (!first["swarm"].is_null()).then_some(first)
 }
 
 /// The saved asks of the conversation ask `n` started, oldest first, for a follow-up's prompt;

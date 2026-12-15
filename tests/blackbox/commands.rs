@@ -311,7 +311,8 @@ fn the_manifest_declares_the_groups_and_row_actions_whooper_status_uses() {
             ("not-reviewed", false),
             ("reviewing", false),
             ("waiting", false),
-            ("done", false)
+            ("done", false),
+            ("local", false)
         ]
     );
     let actions = manifest["actions"].as_array().unwrap();
@@ -366,7 +367,7 @@ fn each_agents_cli_is_needed_only_when_a_job_runs_on_it_and_the_page_speaks_the_
     let settings: Value = serde_json::from_str(&w.ok(&["settings", "get"])).unwrap();
     assert_eq!(
         settings["runs_on"],
-        json!({"review": "claude", "ask": "claude", "poll": "codex", "rewrite_places": "claude"})
+        json!({"review": "claude", "ask": "claude", "poll": "codex", "rewrite_places": "claude", "swarm": "claude"})
     );
     assert!(root.join("page/index.html").exists());
     let protocol = fs::read_to_string(root.join("page/src/protocol.ts")).unwrap();

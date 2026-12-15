@@ -65,8 +65,9 @@ export function wholeStack(listed: ReviewList, list: StackList, id: string): Sta
   if (!stack) return null;
   const here = new Map<string, ListedReview>();
   const there = new Map<string, ListedReview>();
-  for (const review of listed.reviews) (inList(review, list) ? here : there).set(key(review.repo, review.pr), review);
-  const outside = new Map((listed.stack_reviews ?? []).map((review) => [key(review.repo, review.pr), review]));
+  // A local review (pr null) is in no stack.
+  for (const review of listed.reviews) if (review.pr !== null) (inList(review, list) ? here : there).set(key(review.repo, review.pr), review);
+  const outside = new Map((listed.stack_reviews ?? []).flatMap((review) => (review.pr === null ? [] : [[key(review.repo, review.pr), review] as const])));
   const requests = new Map(list === "past" ? [] : (listed.requests ?? []).map((request) => [key(request.repo, request.pr), request]));
   return stack.prs.map((p, i) => {
     const k = key(p.repo, p.pr);

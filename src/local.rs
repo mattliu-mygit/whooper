@@ -1,0 +1,551 @@
+//! whooper review-local: reviews work in one of the user's checkouts before it is a pull request, with
+//! the same review a PR gets (src/review.rs), for an agent's development loop and for the user's page.
+//!
+//! The checkout is never changed: its HEAD is the head, and with uncommitted changes, tracked and
+//! untracked files that are not ignored, a commit made from a temporary index on top of HEAD, which no
+//! ref names, so the branch, the index, and the files stay as they are. The review fetches that commit
+//! and the base from the checkout into Whooper's clone, so nothing is pushed anywhere.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use crate::config::{self, Whooper};
+use crate::fsx::{self, Exit, Result};
+use crate::proc::{self, Ended};
+
+fn die(message: impl Into<String>) -> Exit {
+    Exit::new(1, format!("whooper-review-local: {}", message.into()))
+}
+
+const USAGE: &str = "usage: whooper review-local [path] [--repo owner/repo] [--base REF] [--committed] [--ai AI] [--model M] [--sessions N] [--skills a,b] [--timeout MIN] [--skip steps] [--swarm N] [--swarm-ai AI] [--swarm-model M] [--swarm-angles a,b] [--swarm-timeout MIN] [--wait] [--json]";
+
+/// What whooper review-local was asked to do.
+#[derive(Default)]
+struct Options {
+    path: Option<PathBuf>,
+    repo: Option<String>,
+    base: Option<String>,
+    committed: bool,
+    ai: Option<String>,
+    model: Option<String>,
+    sessions: Option<i64>,
+    skills: Option<Vec<String>>,
+    minutes: Option<i64>,
+    skip: Option<Vec<String>>,
+    swarm: crate::swarm::Options,
+    wait: bool,
+    json: bool,
+}
+
+fn parse(args: &[String]) -> Result<Options> {
+    let mut o = Options::default();
+    let mut rest = args.iter();
+    let list = |value: &str| -> Vec<String> {
+        value
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect()
+    };
+    while let Some(arg) = rest.next() {
+        let mut value = || {
+            rest.next()
+                .cloned()
+                .ok_or_else(|| die(format!("{arg} needs a value; {USAGE}")))
+        };
+        match arg.as_str() {
+            "--repo" => o.repo = Some(value()?),
+            "--base" => o.base = Some(value()?),
+            "--committed" => o.committed = true,
+            "--ai" => {
+                let ai = value()?;
+                if crate::agent::Agent::from_name(&ai).is_none() {
+                    return Err(die(format!(
+                        "--ai takes {}, not {ai}",
+                        crate::agent::names()
+                    )));
+                }
+                o.ai = Some(ai);
+            }
+            "--model" => o.model = Some(value()?),
+            "--sessions" => {
+                let n = value()?;
+                o.sessions = Some(
+                    n.parse()
+                        .map_err(|_| die(format!("--sessions takes a whole number, not {n}")))?,
+                );
+            }
+            "--skills" => o.skills = Some(list(&value()?)),
+            "--timeout" => {
+                let n = value()?;
+                o.minutes = Some(n.parse().ok().filter(|&n| n >= 1).ok_or_else(|| {
+                    die(format!(
+                        "--timeout takes a whole number of minutes, at least 1, not {n}"
+                    ))
+                })?);
+            }
+            "--skip" => {
+                let steps = list(&value()?);
+                if let Some(bad) = steps
+                    .iter()
+                    .find(|s| !config::LOCAL_STEPS.contains(&s.as_str()))
+                {
+                    return Err(die(format!(
+                        "--skip takes steps from {}, not {bad}",
+                        config::LOCAL_STEPS.join(", ")
+                    )));
+                }
+                o.skip = Some(steps);
+            }
+            "--swarm" => {
+                let n = value()?;
+                let agents: usize = n
+                    .parse()
+                    .ok()
+                    .filter(|&n| n <= crate::swarm::ANGLES.len())
+                    .ok_or_else(|| {
+                        die(format!(
+                            "--swarm takes a number of agents from 0 to {}, not {n}",
+                            crate::swarm::ANGLES.len()
+                        ))
+                    })?;
+                o.swarm.agents = Some(agents);
+            }
+            "--wait" => o.wait = true,
+            "--json" => o.json = true,
+            _ if o.swarm.take("swarm-", arg, &mut rest)? => {}
+            _ if o.path.is_none() && !arg.starts_with("--") => o.path = Some(PathBuf::from(arg)),
+            _ => return Err(die(USAGE)),
+        }
+    }
+    Ok(o)
+}
+
+/// git in folder, with no GIT_DIR or GIT_INDEX_FILE from the environment.
+fn git(folder: &Path) -> Command {
+    let mut command = Command::new("git");
+    command
+        .arg("-C")
+        .arg(folder)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .stdin(Stdio::null());
+    command
+}
+
+/// What git printed, trimmed, or why it failed.
+fn output(command: &mut Command) -> Result<String> {
+    let out = command.output()?;
+    if !out.status.success() {
+        return Err(die(String::from_utf8_lossy(&out.stderr).trim().to_string()));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// The owner/repo a remote URL names on GitHub, as https://github.com/o/r.git or git@github.com:o/r.
+fn github_repo(url: &str) -> Option<String> {
+    let rest = url
+        .split_once("github.com")?
+        .1
+        .trim_start_matches([':', '/']);
+    let name = rest.trim_end_matches('/').trim_end_matches(".git");
+    let mut parts = name.split('/');
+    let (owner, repo) = (parts.next()?, parts.next()?);
+    (!owner.is_empty() && !repo.is_empty() && parts.next().is_none())
+        .then(|| format!("{owner}/{repo}"))
+}
+
+/// The configured repo the checkout at top is a clone of: --repo, else the one a remote names, origin
+/// first.
+fn find_repo(whooper: &Whooper, top: &Path, named: Option<&str>) -> Result<String> {
+    let configured: Vec<String> = config::table(&whooper.values, "repos")
+        .keys()
+        .cloned()
+        .collect();
+    if let Some(name) = named {
+        if !configured.iter().any(|r| r == name) {
+            return Err(die(format!(
+                "{name} has no [repos.\"{name}\"] table in Whooper's config; it has {}",
+                configured.join(", ")
+            )));
+        }
+        return Ok(name.to_string());
+    }
+    let remotes = output(git(top).args(["remote", "-v"]))?;
+    let mut found: Vec<(bool, String)> = remotes
+        .lines()
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            let (name, url) = (words.next()?, words.next()?);
+            Some((name != "origin", github_repo(url)?))
+        })
+        .filter(|(_, repo)| configured.iter().any(|r| r.eq_ignore_ascii_case(repo)))
+        .collect();
+    found.sort();
+    let repo = found.into_iter().next().map(|(_, r)| r).ok_or_else(|| {
+        die(format!(
+            "no remote of {} names a repo in Whooper's config ({}); pass --repo owner/repo",
+            top.display(),
+            configured.join(", ")
+        ))
+    })?;
+    Ok(configured
+        .into_iter()
+        .find(|r| r.eq_ignore_ascii_case(&repo))
+        .unwrap_or(repo))
+}
+
+/// The commit that holds the checkout's work: HEAD, or with uncommitted changes and uncommitted on, a
+/// commit of them on top of HEAD made from a temporary index, which leaves the checkout, its index,
+/// and its refs as they were. Returns the commit and whether it is such a snapshot.
+fn snapshot(top: &Path, uncommitted: bool) -> Result<(String, bool)> {
+    let head = output(git(top).args(["rev-parse", "HEAD"]))?;
+    if !uncommitted || output(git(top).args(["status", "--porcelain"]))?.is_empty() {
+        return Ok((head, false));
+    }
+    let scratch = tempfile::tempdir()?;
+    let index = scratch.path().join("index");
+    let with_index = |args: &[&str]| -> Result<String> {
+        output(git(top).env("GIT_INDEX_FILE", &index).args(args))
+    };
+    with_index(&["read-tree", "HEAD"])?;
+    with_index(&["add", "--all"])?;
+    let tree = with_index(&["write-tree"])?;
+    let commit = output(
+        git(top)
+            .args(["commit-tree", &tree, "-p", &head, "-m"])
+            .arg("Uncommitted changes, as Whooper's local review saw them")
+            .envs([
+                ("GIT_AUTHOR_NAME", "Whooper"),
+                ("GIT_AUTHOR_EMAIL", "whooper@localhost"),
+                ("GIT_COMMITTER_NAME", "Whooper"),
+                ("GIT_COMMITTER_EMAIL", "whooper@localhost"),
+            ]),
+    )?;
+    Ok((commit, true))
+}
+
+/// The ref local work is compared to: --base, else [local] base, else the default branch origin
+/// names (refs/remotes/origin/HEAD), else main.
+fn base_ref(top: &Path, given: Option<&str>) -> String {
+    given.map(str::to_string).unwrap_or_else(|| {
+        output(git(top).args(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]))
+            .unwrap_or_else(|_| "main".into())
+    })
+}
+
+/// The settings the options lay over the config for the review (config::OVERLAY), over any this
+/// command runs with: the AI as [jobs] review, the model as that AI's review_model, and the sessions,
+/// skills, and time limit in [review]; --skills also drops the [[review.skill_sets]] rules, so the
+/// review loads those skills alone.
+fn overlay(whooper: &Whooper, o: &Options) -> fsx::Object {
+    let mut overlay = std::env::var(config::OVERLAY)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    let mut mine = json!({});
+    if let Some(ai) = &o.ai {
+        mine["jobs"] = json!({"review": ai});
+    }
+    if let Some(model) = &o.model {
+        let ai = o.ai.clone().unwrap_or_else(|| whooper.agent("review"));
+        mine["agents"] = json!({ ai: {"review_model": model} });
+    }
+    let mut review = json!({});
+    if let Some(n) = o.sessions {
+        review["sessions"] = json!(n);
+    }
+    if let Some(skills) = &o.skills {
+        review["skills"] = json!(skills);
+        review["skill_sets"] = json!([]);
+    }
+    if let Some(minutes) = o.minutes {
+        review["timeout_minutes"] = json!(minutes);
+    }
+    if review != json!({}) {
+        mine["review"] = review;
+    }
+    if let Value::Object(mine) = mine {
+        config::lay_over(&mut overlay, &mine);
+    }
+    overlay
+}
+
+/// whooper review-local: snapshots the checkout's work, writes a work item for it in
+/// <state>/local/, and runs `whooper review` on it with the options laid over the config. Without
+/// --wait it prints the run ID once the review made its run folder and leaves it running in a session
+/// of its own; with --wait it waits for the review, and with --swarm N for the swarm it then starts,
+/// and prints the result (result). Exits 1 when the review failed.
+pub fn review_local(args: &[String]) -> Result<()> {
+    let o = parse(args)?;
+    let whooper = Whooper::load()?;
+    let start = o.path.clone().unwrap_or_else(|| PathBuf::from("."));
+    let top = PathBuf::from(
+        output(git(&start).args(["rev-parse", "--show-toplevel"]))
+            .map_err(|_| die(format!("{} is not in a git checkout", start.display())))?,
+    );
+    let repo = find_repo(&whooper, &top, o.repo.as_deref())?;
+    whooper.repo(&repo)?;
+    let settings = &whooper.limits.local;
+    let branch = output(git(&top).args(["rev-parse", "--abbrev-ref", "HEAD"]))?;
+    let (head, snapshot) = snapshot(&top, settings.uncommitted && !o.committed)?;
+    let base_ref = base_ref(&top, o.base.as_deref().or(settings.base.as_deref()));
+    let base_sha = output(git(&top).args(["rev-parse", &format!("{base_ref}^{{commit}}")]))
+        .map_err(|_| die(format!("{base_ref} names no commit in {}", top.display())))?;
+    let merge_base = output(git(&top).args(["merge-base", &head, &base_sha]))?;
+    if output(git(&top).args(["diff", "--name-only", &merge_base, &head]))?.is_empty() {
+        return Err(die(format!(
+            "nothing to review: {} has no changes since {base_ref}",
+            top.display()
+        )));
+    }
+    let skip = o.skip.clone().unwrap_or_else(|| settings.skip.clone());
+    let item = json!({
+        "repo": repo,
+        "kind": "local",
+        "head_sha": head,
+        "base_ref": base_ref,
+        "base_sha": base_sha,
+        "reason": "you asked for a review of your local work",
+        "local": {"path": top, "branch": branch, "snapshot": snapshot, "skip": skip},
+    });
+    let folder = whooper.state.join("local");
+    fs::create_dir_all(&folder)?;
+    let stamp = jiff::Timestamp::now()
+        .strftime("%Y%m%dT%H%M%S%.3fZ")
+        .to_string();
+    let item_path = folder.join(format!("{stamp}.json"));
+    fs::write(&item_path, fsx::pretty(&item))?;
+    let printed = folder.join(format!("{stamp}.out"));
+    let errors = folder.join(format!("{stamp}.log"));
+    let mut command = Command::new(fsx::me()?);
+    command
+        .arg("review")
+        .arg(&item_path)
+        .env(
+            config::OVERLAY,
+            Value::Object(overlay(&whooper, &o)).to_string(),
+        )
+        .stdin(Stdio::null())
+        .stdout(fs::File::create(&printed)?)
+        .stderr(fs::File::create(&errors)?);
+    proc::catch_signals();
+    let mut child = proc::spawn(&mut command)?;
+    // The review prints its run folder as soon as it makes it.
+    let run = loop {
+        if let Some(line) =
+            fsx::read_text(&printed).and_then(|t| t.lines().next().map(String::from))
+        {
+            break PathBuf::from(line.trim());
+        }
+        if child.try_wait()?.is_some() {
+            let said = fsx::read_text(&errors).unwrap_or_default();
+            return Err(die(format!(
+                "the review ended before it started: {}",
+                said.trim()
+            )));
+        }
+        if proc::stopping() {
+            proc::stop_tree(child.id() as i32);
+            return Err(proc::stopped());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let run_id = fsx::name_of(&run);
+    if !o.wait {
+        if o.json {
+            println!(
+                "{}",
+                fsx::pretty(&json!({"run_id": run_id, "status": "reviewing", "run": run}))
+            );
+        } else {
+            println!(
+                "Reviewing {repo} {branch} as run {run_id}; whooper review-local --wait waits for the result, and Whooper's page shows it."
+            );
+        }
+        return Ok(());
+    }
+    let group = child.id() as i32;
+    let ended = proc::wait_ticking(&mut child, None, false, &mut || {
+        if proc::stopping() {
+            proc::stop_tree(group);
+        }
+    });
+    if ended == Ended::Stopped {
+        return Err(proc::stopped());
+    }
+    let reviewed = matches!(ended, Ended::Exited(0)) && run.join("findings.json").is_file();
+    if !reviewed {
+        crate::review::keep_error_output(&run, &fsx::read_text(&errors).unwrap_or_default());
+    }
+    let agents = o.swarm.agents.unwrap_or(settings.swarm);
+    let swarm = if reviewed && agents > 0 {
+        let options = crate::swarm::Options {
+            agents: Some(agents),
+            angles: o.swarm.angles.clone(),
+            ai: o.swarm.ai.clone(),
+            model: o.swarm.model.clone(),
+            minutes: o.swarm.minutes,
+        };
+        let started = crate::swarm::start(&whooper, &run, &run_id, &options)?;
+        wait_for_asks(&run, &started)?
+    } else {
+        Vec::new()
+    };
+    let result = result(&run, &run_id, &repo, &branch, snapshot, swarm);
+    if o.json {
+        println!("{}", fsx::pretty(&result));
+    } else {
+        print!("{}", words(&result));
+    }
+    if reviewed {
+        Ok(())
+    } else {
+        Err(Exit::new(1, ""))
+    }
+}
+
+/// The swarm's asks once none is still answered, each as {id, angle, status, answer, error}.
+fn wait_for_asks(run: &Path, started: &[Value]) -> Result<Vec<Value>> {
+    loop {
+        let asks: Vec<Value> = started
+            .iter()
+            .filter_map(|s| {
+                let n = s["id"].as_u64()?;
+                crate::ask::read_ask(&run.join("asks").join(format!("{n}.json")))
+            })
+            .collect();
+        if asks.iter().all(|a| a["status"] != "asking") {
+            return Ok(asks
+                .iter()
+                .map(|a| {
+                    json!({"id": a["id"], "angle": a["swarm"]["angle"], "title": a["swarm"]["title"],
+                           "status": a["status"], "answer": a["answer"], "error": a["error"]})
+                })
+                .collect());
+        }
+        proc::check()?;
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
+/// What --wait --json prints: the run, the work, the review's status and verdict, its findings, and
+/// the swarm's answers; a failed review says why.
+fn result(
+    run: &Path,
+    run_id: &str,
+    repo: &str,
+    branch: &str,
+    snapshot: bool,
+    swarm: Vec<Value>,
+) -> Value {
+    let ran = fsx::read_json(&run.join("run.json")).unwrap_or_default();
+    let findings = fsx::read_json(&run.join("findings.json"));
+    let status = match &findings {
+        Some(f) => f["status"].clone(),
+        None => json!("failed"),
+    };
+    let listed: Vec<Value> = findings
+        .as_ref()
+        .and_then(|f| f["findings"].as_array())
+        .into_iter()
+        .flatten()
+        .map(|f| {
+            json!({"id": f["id"], "path": f["path"], "line": f["line"], "side": f["side"],
+                   "kind": f["kind"], "title": f["title"], "draft": f["draft"]})
+        })
+        .collect();
+    json!({
+        "run_id": run_id,
+        "run": run,
+        "repo": repo,
+        "branch": branch,
+        "head_sha": ran["head_sha"],
+        "merge_base": ran["merge_base"],
+        "snapshot": snapshot,
+        "status": status,
+        "verdict": findings.as_ref().map(|f| f["approval"]["verdict"].clone()),
+        "verdict_reason": findings.as_ref().map(|f| f["approval"]["reason"].clone()),
+        "skip_reason": findings.as_ref().map(|f| f["skip_reason"].clone()),
+        "findings": listed,
+        "failure": fsx::read_text(&run.join("failure.txt")).map(|t| t.trim().to_string()),
+        "swarm": swarm,
+    })
+}
+
+/// The result in words, for a terminal.
+fn words(result: &Value) -> String {
+    let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
+    if result["status"] == "failed" {
+        return format!(
+            "The review of {} {} failed: {}\n",
+            text(&result["repo"]),
+            text(&result["branch"]),
+            text(&result["failure"])
+        );
+    }
+    let mut out = format!(
+        "Reviewed {} {} (run {}): {}: {}\n",
+        text(&result["repo"]),
+        text(&result["branch"]),
+        text(&result["run_id"]),
+        text(&result["verdict"]),
+        text(&result["verdict_reason"])
+    );
+    for f in result["findings"].as_array().into_iter().flatten() {
+        out += &format!(
+            "\n{}:{} [{}] {}\n{}\n",
+            text(&f["path"]),
+            f["line"],
+            text(&f["kind"]),
+            text(&f["title"]),
+            text(&f["draft"])
+        );
+    }
+    for a in result["swarm"].as_array().into_iter().flatten() {
+        out += &format!(
+            "\nSwarm agent, {} ({}):\n{}\n",
+            text(&a["title"]),
+            text(&a["status"]),
+            text(&a["answer"])
+        );
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_remotes_url_names_its_github_repo() {
+        for (url, repo) in [
+            (
+                "https://github.com/example-org/widgets.git",
+                Some("example-org/widgets"),
+            ),
+            (
+                "git@github.com:example-org/widgets.git",
+                Some("example-org/widgets"),
+            ),
+            (
+                "https://github.com/example-org/widgets",
+                Some("example-org/widgets"),
+            ),
+            (
+                "ssh://git@github.com/example-org/widgets/",
+                Some("example-org/widgets"),
+            ),
+            ("https://gitlab.com/example-org/widgets.git", None),
+            ("https://github.com/example-org", None),
+        ] {
+            assert_eq!(github_repo(url).as_deref(), repo, "{url}");
+        }
+    }
+}

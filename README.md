@@ -51,6 +51,9 @@ Whooper reads GitHub for them, read-only.
   gets no GitHub credential; Whooper reads GitHub for them through an allowlist of reads.
 - 🥞 **Understands stacks.** Stacked PRs group together, a queued stacked PR diffs from its
   parent's current head, and a rebase that changed no code carries the review forward.
+- 🧪 **Reviews your local work too.** `bin/whooper review-local` gives a branch and its uncommitted
+  changes the same review before any PR exists, for coding agents to call while they develop, and
+  Swarm starts agents that each try to break a change from one angle.
 - 🗂️ **Keeps a queue you can steer.** Request a review by link, rerun one, skip or remove one, and
   see why a review failed, with one cause such as "Docker isn't running" for every review it stops.
 
@@ -1172,9 +1175,24 @@ and an empty question.
 
 ## Try to break a PR (swarm mode)
 
-`bin/whooper swarm <run-id> [--agents N] [--json]` starts N agents at once, 4 unless N says, at most
-6, that each try to break the review's PR from one angle, in this order: edge-case inputs, failure
-paths, concurrency and ordering, callers and stored data, trust boundaries, and the PR's own tests.
+`bin/whooper swarm <run-id> [--agents N] [--angles a,b] [--ai AI] [--model M] [--timeout MIN]
+[--json]` starts N agents at once, at most 6, that each try to break the review's PR from one angle:
+`inputs` (edge-case inputs), `failures` (failure paths), `concurrency` (concurrency and ordering),
+`callers` (callers and stored data), `trust` (trust boundaries), and `tests` (the PR's own tests).
+Each option overrides a setting for this swarm:
+
+| Option | Setting it overrides | Default |
+| --- | --- | --- |
+| `--agents N` | `[swarm] agents` | 4 |
+| `--angles a,b` | `[swarm] angles`, the angles in order; N agents take the first N | all six, in the order above |
+| `--ai AI` | `[jobs] swarm` | the AI Ask uses |
+| `--model M` | `[agents.<ai>] swarm_model` | that AI's model for Ask |
+| `--timeout MIN` | `[swarm] timeout_minutes`, each agent's time limit, at most 60 | `[ask] timeout_minutes` |
+
+The options reach the agents' asks as settings laid over the config for those runs (the
+`WHOOPER_SETTINGS` environment variable, a JSON object merged table by table), and each agent's first
+ask records the AI, model, and limit it ran on as `swarm: {"angle", "title", "ai", "model",
+"timeout_minutes"}`, so its conversation's follow-ups and retries run on them too.
 Each agent is an ask, `bin/whooper ask <run-id> --swarm <angle>`, whose question is its angle's
 brief: work at the PR's head with its merge base beside it, build, run the tests, write new tests or
 scripts and run them, and report each break it reproduced, most serious first, with the exact command
@@ -1182,20 +1200,21 @@ or test that shows it and the output it got, what should happen instead, and the
 causes it; then what it suspects but could not reproduce, or what it tried when nothing broke. It
 pushes, posts, and comments nowhere, as any ask.
 
-The agents run as asks do ([Ask about a review](#ask-about-a-review)), on the ask's AI, each in a
+The agents run as asks do ([Ask about a review](#ask-about-a-review)), on the swarm's AI, each in a
 session of its own so they go on after the command ends, but in checkout folders of their own,
 `swarm-0` to `swarm-5` beside the asks' `ask-0` and `ask-1`, so they run side by side and take no
 folder from your own questions. A follow-up or a retry in a swarm agent's conversation stays in its
 folder. The command returns once each agent's ask has saved its record, and prints which ask each is;
-`--json` prints `{"run_id", "asks": [{"id", "angle", "title"}]}`. Each agent's first ask records
-`swarm: {"angle", "title"}`. An agent's ask that ends before it saved its record, as when the review
-still runs, stops the command with its reason; the agents started before it go on.
+`--json` prints `{"run_id", "asks": [{"id", "angle", "title"}]}`.
+An agent's ask that ends before it saved its record, as when the review still runs, stops the command
+with its reason; the agents started before it go on. It refuses more agents than angles.
 
 On the page, the Ask panel's Swarm button runs it and opens the first agent's conversation; the others
 are listed under Other conversations as "Swarm · Failure paths" and so on. Each agent's brief shows
 folded, under "Swarm agent · Edge-case inputs: try to break this PR". Its answer offers Draft comments,
-as any answer, to turn a break into a draft comment on its line. Each agent is a paid run of the ask's
-AI.
+as any answer, to turn a break into a draft comment on its line. Each agent is a paid run of the
+swarm's AI. The page's Settings tab sets the `[swarm]` defaults, and the swarm's AI and model under
+AI and Models.
 
 ## Explain a PR in plain words
 
@@ -1416,6 +1435,61 @@ PR again on its own; `head_sha`, the head that review takes, or the review's own
 round (1 of 3)`, `retries next round at the new head`, `failed 3 times at this head`, or, for a review
 you skipped or removed or a PR GitHub merged or closed, `won't retry on its own`; Rerun review in the
 row's ⋯ menu tries it again.
+
+## Review your local work
+
+`bin/whooper review-local [path] [options]` reviews work in one of your checkouts before it is a pull
+request, with the review a PR gets: the repo's setup script, the untested changed lines, the callers
+of the changed code, your review skills and skill sets, the sessions, the walkthrough, the examples,
+and the mutation step. It is for coding agents to call while they develop, and for you: the review
+shows on the page in its own group, Your local work, where Ask and Swarm work as on any review.
+
+**What it reviews.** The checkout's HEAD and, unless `--committed` or `[local] uncommitted = false`,
+its uncommitted changes, tracked and untracked files that are not ignored, against the merge base with
+`--base`, else `[local] base`, else the default branch the checkout's origin names. Uncommitted
+changes go into a commit made from a temporary index on top of HEAD, which no ref names, so the
+checkout's branch, index, and files stay as they are. The review fetches that commit and the base from
+the checkout into Whooper's clone, over git's protocol v2, which fetches a commit by its ID; nothing is
+pushed, and the clone keeps both under `refs/whooper-local/<run-id>/` for the asks about the review.
+The checkout's repo is the configured repo one of its remotes names on GitHub, origin first, or
+`--repo owner/repo`. It refuses a checkout with no changes since its base.
+
+**How it differs from a PR's review.** Its run ID is `<stamp>-local` and its lock names its branch,
+so no round selects, syncs, retries, re-reviews, or follows it up, and it runs at once, in its own
+process, beside the round's reviews and outside `[review] parallel`. It reads nothing from GitHub: it
+has no `github.json`, PR details, or stack, and its prompt says the work is local, with the branch,
+the checkout, and its commits since the merge base, the snapshot last. It writes no PR record. On the
+page its row and header name the branch and the checkout, and it has no decision, Submit, Skip,
+Remove, or Rerun review; `review-local` reviews it again.
+
+| Option | Setting it overrides | What it sets |
+| --- | --- | --- |
+| `--repo owner/repo` | | which configured repo the checkout is |
+| `--base REF` | `[local] base` | what the work is compared to |
+| `--committed` | `[local] uncommitted` | leave uncommitted changes out |
+| `--ai AI`, `--model M` | `[jobs] review`, `[agents.<ai>] review_model` | the review's AI and model |
+| `--sessions N` | `[review] sessions` | sessions, 1 to 4 |
+| `--skills a,b` | `[review] skills` and `[[review.skill_sets]]` | the skills the review loads, alone |
+| `--timeout MIN` | `[review] timeout_minutes` | the review's time limit |
+| `--skip steps` | `[local] skip` | steps to leave out: `setup`, `gaps`, `connections`, `examples`, `mutation` |
+| `--swarm N` | `[local] swarm` | swarm agents to start once the review ends, 0 for none |
+| `--swarm-ai`, `--swarm-model`, `--swarm-angles`, `--swarm-timeout` | as `whooper swarm`'s options | the swarm's AI, model, angles, and limit |
+
+The options reach the review as settings laid over the config (`WHOOPER_SETTINGS`), so they pass the
+checks the config does. Without `--wait`, it prints the run ID once the review made its run folder,
+and the review goes on in a session of its own; its item, the review's error output, and what it
+printed stay in `~/.local/state/whooper/local/`. With `--wait`, it waits for the review, and with
+`--swarm` for the swarm too, and prints the result; `--json` prints `run_id`, `run`, `repo`, `branch`,
+`head_sha`, `merge_base`, `snapshot`, `status` (`reviewed`, `skipped`, or `failed`), `verdict`,
+`verdict_reason`, `skip_reason`, `findings` (each `id`, `path`, `line`, `side`, `kind`, `title`, and
+`draft`), `failure` for a failed review, and `swarm` (each agent's `id`, `angle`, `title`, `status`,
+`answer`, and `error`). It exits 1 when the review failed. With `--wait`, a signal that stops it stops the review too.
+
+**For coding agents.** `skills/whooper-local-review/SKILL.md` teaches an agent when to run it (after
+a coherent change, not after every edit, since a review is a paid 10 to 30 minute run), how to read
+the result, and to check each finding, fix what holds, and say why it left the rest. Link it where
+your agents load skills, such as `ln -s ~/whooper-public/skills/whooper-local-review ~/.agents/skills/`
+and the same into `~/.claude/skills/`.
 
 ## Request a review
 

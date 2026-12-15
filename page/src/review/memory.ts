@@ -7,8 +7,9 @@ export type LastLook = { run: string; head: string | null; at: string };
 /** A review as whooper-status lists it, with what the memory keys it by. */
 type Reviewed = Pick<StatusReview, "run_id" | "repo" | "pr" | "pr_head_sha">;
 
-/** The pull request a review belongs to, such as "example-org/widgets#101". */
-const pullRequestKey = (review: Reviewed) => `${review.repo}#${review.pr}`;
+/** The pull request a review belongs to, such as "example-org/widgets#101"; a review of local work
+ * (pr null) is its own. */
+const pullRequestKey = (review: Reviewed) => (review.pr === null ? review.run_id : `${review.repo}#${review.pr}`);
 /** The version of the pull request that × hides the notice for: the review and the pull request's head, so a new commit or review brings it back. */
 const sinceVersion = (review: Reviewed) => `${review.run_id}@${review.pr_head_sha ?? ""}`;
 

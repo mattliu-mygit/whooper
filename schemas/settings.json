@@ -20,7 +20,8 @@
             "review": { "title": "Reviews", "enum": ["Same as above", "Claude Code", "Devin", "Codex CLI"] },
             "ask": { "title": "Ask", "enum": ["Same as above", "Claude Code", "Devin", "Codex CLI"] },
             "poll": { "title": "Slack poll", "description": "Reads the ask channel's posts and picks the review asks.", "enum": ["Same as above", "Claude Code", "Devin", "Codex CLI"] },
-            "rewrite_places": { "title": "Rewriting places", "enum": ["Same as above", "Claude Code", "Devin", "Codex CLI"] }
+            "rewrite_places": { "title": "Rewriting places", "enum": ["Same as above", "Claude Code", "Devin", "Codex CLI"] },
+            "swarm": { "title": "Swarm agents", "description": "The agents Swarm starts to try to break a PR. Same as above runs them on the AI Ask uses.", "enum": ["Same as above", "Claude Code", "Devin", "Codex CLI"] }
           }
         }
       }
@@ -86,6 +87,7 @@
           "properties": {
             "review_model": { "title": "Review model", "type": "string" },
             "ask_model": { "title": "Model for Ask (optional; defaults to the review model)", "type": "string" },
+            "swarm_model": { "title": "Model for swarm agents (optional; defaults to the model for Ask)", "type": "string" },
             "poll_model": { "title": "Poll model", "type": "string" },
             "budget_usd": { "title": "Most one review may spend (USD)", "description": "Leave out for no limit.", "type": "number", "minimum": 1 }
           }
@@ -97,6 +99,7 @@
           "properties": {
             "review_model": { "title": "Review model", "type": "string" },
             "ask_model": { "title": "Model for Ask (optional; defaults to the review model)", "type": "string" },
+            "swarm_model": { "title": "Model for swarm agents (optional; defaults to the model for Ask)", "type": "string" },
             "poll_model": { "title": "Poll model", "type": "string" },
             "sessions": { "title": "Sessions", "description": "Where Whooper's Devin runs keep their sessions. separate (the default): in Whooper's own store, out of Devin Desktop's list. delete: in your store, each deleted once no run needs it. keep: in your store, never deleted.", "enum": ["separate", "delete", "keep"] }
           }
@@ -109,6 +112,7 @@
           "properties": {
             "review_model": { "title": "Review model", "description": "Also looks up requests and rewrites places, and answers Ask unless the model for Ask is set.", "type": "string" },
             "ask_model": { "title": "Model for Ask (optional; defaults to the review model)", "type": "string" },
+            "swarm_model": { "title": "Model for swarm agents (optional; defaults to the model for Ask)", "type": "string" },
             "poll_model": { "title": "Poll model", "description": "Left out, polls use the review model.", "type": "string" }
           }
         }
@@ -170,6 +174,69 @@
           "description": "An answer whose agent shows no activity this long says so, with Retry. When the agent waits on a dropped connection, Whooper resumes its session, at most twice. Any number above 0; 5 when left out.",
           "type": "number",
           "exclusiveMinimum": 0
+        }
+      }
+    },
+    "swarm": {
+      "title": "Swarm",
+      "description": "Swarm starts agents that each try to break a review's PR from one angle, each in a checkout of its own. whooper swarm's options override these for one swarm.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "agents": {
+          "title": "Agents",
+          "description": "How many agents a swarm starts, each a paid run of its AI.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 6
+        },
+        "angles": {
+          "title": "Angles",
+          "description": "The angles the agents take, in order; a swarm of N agents takes the first N.",
+          "type": "array",
+          "items": { "enum": ["inputs", "failures", "concurrency", "callers", "trust", "tests"] },
+          "uniqueItems": true,
+          "minItems": 1
+        },
+        "timeout_minutes": {
+          "title": "Stop an agent after (minutes)",
+          "description": "Left out, an agent stops after the time limit of an answer to a question. At most 60.",
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 60
+        }
+      }
+    },
+    "local": {
+      "title": "Local reviews",
+      "description": "whooper review-local reviews work in one of your checkouts before it is a pull request. Its options override these for one review.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "base": {
+          "title": "Compare to",
+          "description": "The branch or commit local work is compared to. Left out, the repo's default branch.",
+          "type": "string",
+          "minLength": 1
+        },
+        "uncommitted": {
+          "title": "Include uncommitted changes",
+          "description": "Reviews uncommitted changes, tracked and untracked files alike, with the branch's commits. Your checkout is not changed.",
+          "type": "boolean"
+        },
+        "skip": {
+          "title": "Leave out these steps",
+          "description": "Steps a local review skips to finish sooner: setup (the repo's setup script), gaps (untested lines), connections (callers), examples, mutation.",
+          "type": "array",
+          "items": { "enum": ["setup", "gaps", "connections", "examples", "mutation"] },
+          "uniqueItems": true
+        },
+        "swarm": {
+          "title": "Swarm agents after each local review",
+          "description": "How many swarm agents start once a local review ends; 0 for none.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 6
         }
       }
     },

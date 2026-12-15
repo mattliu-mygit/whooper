@@ -2963,3 +2963,116 @@ fn swarm_refuses_what_it_cannot_start() {
     assert_eq!(code, Some(1));
     assert!(stderr.contains("no run 20310727T010246Z-99"), "{stderr}");
 }
+
+/// A claude that appends its --model to models, one line per run, and answers.
+fn model_claude(a: &Ask) {
+    a.w.fake(
+        "claude",
+        r#"fakes="${0%/*}"
+model=none; prev=""
+for arg in "$@"; do [ "$prev" = "--model" ] && model="$arg"; prev="$arg"; done
+echo "$model" >> "$fakes/models"
+printf '{"type": "result", "subtype": "success", "result": "%s"}\n' "Nothing broke.""#,
+    );
+}
+
+#[test]
+fn swarm_options_pick_its_angles_ai_model_and_time_limit_which_follow_ups_keep() {
+    let a = Ask::new();
+    a.on_a_clone();
+    model_claude(&a);
+
+    let out = a.w.run(&[
+        "swarm",
+        RUN_ID,
+        "--angles",
+        "trust,tests",
+        "--agents",
+        "2",
+        "--ai",
+        "claude",
+        "--model",
+        "swarm-model",
+        "--timeout",
+        "5",
+        "--json",
+    ]);
+    let (code, stdout, stderr) = text(&out);
+    assert_eq!(code, Some(0), "{stderr}");
+    let started: Value = serde_json::from_str(&stdout).unwrap();
+    let asks: Vec<(u64, String)> = started["asks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| {
+            (
+                s["id"].as_u64().unwrap(),
+                s["angle"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        asks.iter()
+            .map(|(_, angle)| angle.as_str())
+            .collect::<Vec<_>>(),
+        ["trust", "tests"]
+    );
+    for (n, _) in &asks {
+        let swarm = a.answered(*n)["swarm"].clone();
+        assert_eq!(swarm["ai"], "claude");
+        assert_eq!(swarm["model"], "swarm-model");
+        assert_eq!(swarm["timeout_minutes"], 5.0);
+    }
+    assert_eq!(a.recorded("models"), ["swarm-model", "swarm-model"]);
+
+    // A follow-up from the page, with none of the swarm's options, stays on its model.
+    let thread = asks[0].0.to_string();
+    assert_eq!(
+        text(&a.ask(&[RUN_ID, "Which line?", "--thread", &thread])).0,
+        Some(0)
+    );
+    assert_eq!(a.recorded("models").last().unwrap(), "swarm-model");
+    // A question of the user's own runs on the ask's model, as before.
+    assert_eq!(text(&a.ask(&[RUN_ID, QUESTION])).0, Some(0));
+    assert_eq!(a.recorded("models").last().unwrap(), "review-model");
+}
+
+#[test]
+fn the_configs_swarm_table_sets_how_many_agents_their_angles_and_model() {
+    let a = Ask::new();
+    a.on_a_clone();
+    model_claude(&a);
+    a.w.set_config(
+        "[agents.claude]\n",
+        "[swarm]\nagents = 1\nangles = [\"callers\", \"inputs\"]\n\n[agents.claude]\nswarm_model = \"config-swarm-model\"\n",
+    );
+    let (code, stdout, stderr) = text(&a.w.run(&["swarm", RUN_ID, "--json"]));
+    assert_eq!(code, Some(0), "{stderr}");
+    let started: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(started["asks"].as_array().unwrap().len(), 1);
+    assert_eq!(started["asks"][0]["angle"], "callers");
+    let n = started["asks"][0]["id"].as_u64().unwrap();
+    assert_eq!(a.answered(n)["swarm"]["model"], "config-swarm-model");
+    assert_eq!(a.recorded("models"), ["config-swarm-model"]);
+
+    // More agents than angles is refused, and so is an angle Whooper doesn't know.
+    let (code, _, stderr) = text(&a.w.run(&["swarm", RUN_ID, "--agents", "3"]));
+    assert_eq!(code, Some(1));
+    assert!(
+        stderr.contains("3 agents need 3 angles, and only 2 are chosen: callers, inputs"),
+        "{stderr}"
+    );
+    let (code, _, stderr) = text(&a.w.run(&["swarm", RUN_ID, "--angles", "inputs,nope"]));
+    assert_eq!(code, Some(1));
+    assert!(stderr.contains("no swarm angle nope"), "{stderr}");
+    a.w.set_config(
+        "angles = [\"callers\", \"inputs\"]",
+        "angles = [\"callers\", \"callers\"]",
+    );
+    let (code, _, stderr) = text(&a.w.run(&["swarm", RUN_ID]));
+    assert_eq!(code, Some(1));
+    assert!(
+        stderr.contains("[swarm] angles takes a list of angles, each once"),
+        "{stderr}"
+    );
+}

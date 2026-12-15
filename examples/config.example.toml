@@ -30,11 +30,13 @@ slackdump_workspace = "example"    # the poll's slackdump login: slackdump works
 # they go; Devin shows its answer once done.
 # [jobs]
 # ask = "claude"
+# swarm = "codex"                  # the agents Swarm starts; left out, they run on the ask's AI
 
 # Each AI's settings. Model names are the AI's own: Devin's names add the effort level.
 [agents.claude]
 review_model = "claude-opus-5-5"
 # ask_model = "claude-sonnet-5-5"  # the model Ask answers on, follow-ups too; left out, review_model
+# swarm_model = "claude-opus-5-5"  # the model swarm agents run on; left out, the model for Ask
 poll_model = "claude-haiku-5-5"
 # budget_usd = 15                  # the most one review may spend; leave out for no limit
 
@@ -98,6 +100,21 @@ timeout_minutes = 30               # whooper-ask stops a run that takes longer t
                                    # at most 60, so it stops before Prompting Time's limit
 stall_minutes = 5                  # an answer with no activity this long says so, with Retry, and
                                    # resumes on its own after a dropped connection, at most twice
+
+# Swarm: agents that each try to break a review's PR from one angle (whooper swarm's options override
+# these for one swarm). angles takes inputs, failures, concurrency, callers, trust, and tests.
+[swarm]
+agents = 4
+angles = ["inputs", "failures", "concurrency", "callers", "trust", "tests"]
+# timeout_minutes = 30             # each agent's limit; left out, [ask] timeout_minutes
+
+# whooper review-local: a review of work in one of your checkouts before it is a pull request (its
+# options override these for one review). skip takes setup, gaps, connections, examples, mutation.
+[local]
+# base = "main"                    # what local work is compared to; left out, the default branch
+uncommitted = true                 # review uncommitted changes too, without changing the checkout
+skip = []
+swarm = 0                          # swarm agents to start once each local review ends
 
 # When bin/whooper run polls: a round starts interval_minutes after the last one ended, at or after
 # start and before end (24-hour local times) on these days. These four are the defaults.

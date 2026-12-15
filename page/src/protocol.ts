@@ -169,7 +169,11 @@ export interface WhooperStatus {
     run_id: string;
     /** <owner>/<repo> */
     repo: string | null;
-    pr: number;
+    /** The PR's number; null for a review of local work, which local says. */
+    pr: number | null;
+    /** For a review of work in one of the user's checkouts (whooper review-local), the checkout, its
+     * branch, and whether the review took in uncommitted changes; absent for a PR's review. */
+    local?: LocalWork | null;
     title: string | null;
     author: string | null;
     /** The lines the run's diff.patch adds and removes and the files it changes, null before the run
@@ -613,7 +617,7 @@ export interface Shown {
    * GitHub since the review was queued, as after its parent PR merged, holds the note the review page
    * shows, such as "Base changed since queued: #4510 merged, now based on master"; an older Whooper
    * leaves it out. */
-  run: { repo: string; pr: number; head_sha?: string; agent?: string; base_change?: { note: string } | null } | null;
+  run: { repo: string; pr: number; head_sha?: string; agent?: string; base_change?: { note: string } | null; local?: LocalWork | null } | null;
   title: string | null;
   author: string | null;
   /** not_reviewed when GitHub merged or closed the PR before the review got its commits. */
@@ -889,6 +893,14 @@ export interface Ask {
   /** On the first ask of a conversation whooper swarm started: the angle its agent attacks the PR
    * from, such as "inputs", and that angle's title, such as "Edge-case inputs". */
   swarm?: SwarmAngle | null;
+}
+
+/** What stands in for the PR in a review of local work (whooper review-local). */
+export interface LocalWork {
+  path: string;
+  branch: string;
+  snapshot?: boolean;
+  skip?: string[];
 }
 
 export interface SwarmAngle {

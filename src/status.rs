@@ -85,11 +85,26 @@ pub fn parse_run_id(run_id: &str) -> Option<(Timestamp, i64)> {
     Some((when, m[3].parse().ok()?))
 }
 
+/// The suffix of a local review's run ID, <stamp>-local (whooper review-local).
+pub const LOCAL_RUN: &str = "-local";
+
+/// When the local review run_id started, for a run ID of the form <stamp>-local, which parse_run_id
+/// refuses, so no PR's sync, follow-up, carried drafts, or re-review takes a local review for a PR's.
+pub fn parse_local_run_id(run_id: &str) -> Option<Timestamp> {
+    let stamp = run_id.strip_suffix(LOCAL_RUN)?;
+    parse_run_id(&format!("{stamp}-0")).map(|(at, _)| at)
+}
+
+/// Whether run_id names a review run, of a PR or of local work.
+pub fn is_run_id(run_id: &str) -> bool {
+    parse_run_id(run_id).is_some() || parse_local_run_id(run_id).is_some()
+}
+
 /// The folder of the review run run_id under the state folder, for command, such as whooper-skip:
 /// refuses a run ID that names no run folder, so a path such as ../x reads nothing outside runs/.
 pub fn run_dir(state: &Path, run_id: &str, command: &str) -> Result<PathBuf> {
     let run = state.join("runs").join(run_id);
-    if parse_run_id(run_id).is_none() || !run.is_dir() {
+    if !is_run_id(run_id) || !run.is_dir() {
         fail!(
             "{command}: no run {run_id} in {}",
             state.join("runs").display()
@@ -745,6 +760,78 @@ fn run_folders(state: &Path, summaries: &mut cache::Index, schema: &Value) -> Ve
         run.repo = repo;
     }
     runs
+}
+
+/// The local reviews' run folders under runs/ (whooper review-local), newest first, each with its
+/// summary and the repo its run.json names, as run_folders reads a PR's.
+fn local_run_folders(state: &Path) -> Result<Vec<RunFolder>> {
+    let schema = findings_schema()?;
+    let mut summaries = summaries(state, &schema);
+    Ok(fsx::entries(&state.join("runs"))
+        .into_iter()
+        .rev()
+        .filter_map(|path| {
+            let name = fsx::name_of(&path);
+            let started = parse_local_run_id(&name).filter(|_| path.is_dir())?;
+            let summary = match summaries.value(&name, || summarize(&path, &schema)) {
+                Value::Object(summary) => summary,
+                _ => summarize(&path, &schema)
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default(),
+            };
+            let repo = summary["item"]
+                .get("repo")
+                .and_then(Value::as_str)
+                .map(String::from);
+            Some(RunFolder {
+                path,
+                started,
+                pr: 0,
+                repo,
+                summary,
+            })
+        })
+        .collect())
+}
+
+/// The newest local review of each repo and branch whose run started at or after since, newest first,
+/// as the lists show them: a review's record without the PR's parts, with its local table, which puts
+/// it in the lists' group of local work (review_group).
+fn local_reviews(state: &Path, reader: &Reader, since: Option<Timestamp>) -> Result<Vec<Object>> {
+    let mut seen = HashSet::new();
+    let mut reviews = Vec::new();
+    for run in local_run_folders(state)? {
+        let local = run.summary["item"]
+            .get("local")
+            .cloned()
+            .unwrap_or(json!({}));
+        if !seen.insert((
+            run.repo.clone(),
+            local["branch"].clone(),
+            local["path"].clone(),
+        )) || since.is_some_and(|s| run.started < s)
+        {
+            continue;
+        }
+        let mut review = reader.record(&run, false);
+        for key in ["pr", "url", "pr_head_sha", "retry", "next_review"] {
+            review.insert(key.into(), Value::Null);
+        }
+        review.insert("needs_you".into(), json!(false));
+        if review["title"].is_null() {
+            review.insert(
+                "title".into(),
+                json!(format!(
+                    "{} · local work",
+                    local["branch"].as_str().unwrap_or("HEAD")
+                )),
+            );
+        }
+        review.insert("local".into(), local);
+        reviews.push(review);
+    }
+    Ok(reviews)
 }
 
 /// The PR a run reviews, as the lists tell PRs apart.
@@ -1757,9 +1844,16 @@ pub fn list_reviews(
             entry["github"] = github[&key].clone();
         }
     }
+    let mut reviews: Vec<Object> = listed.into_iter().map(|(r, _)| r).collect();
+    for mut review in local_reviews(state, &reader, since)? {
+        let item = review_group(&review).map(|group| review_item(&review, group, &now));
+        review.insert("item".into(), item.unwrap_or(Value::Null));
+        review.insert("stack".into(), Value::Null);
+        reviews.push(review);
+    }
     Ok(json!({
         "since": since.map(|s| local_time(s.as_second())),
-        "reviews": listed.into_iter().map(|(r, _)| r).collect::<Vec<_>>(),
+        "reviews": reviews,
         "requests": requests,
         "queued": reader.queue.iter().map(Queued::to_json).collect::<Vec<_>>(),
         "stacks": stacks,
@@ -2045,6 +2139,10 @@ fn review_group(review: &Object) -> Option<&'static str> {
     if review["removed_by_user"] == true {
         return None;
     }
+    // Local work is in a group of its own, which waits on no one: no one submits it.
+    if review.get("local").is_some_and(|l| !l.is_null()) {
+        return Some("local");
+    }
     if review["skipped_by_user"] != true && rerun_queued(review) {
         return Some("reviewing");
     }
@@ -2116,6 +2214,9 @@ fn retry_words(review: &Object) -> Option<String> {
 }
 
 fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
+    if group == "local" {
+        return local_item(review, now);
+    }
     let (repo, pr, cause) = (review["repo"].as_str(), &review["pr"], &review["cause"]);
     let name = match repo {
         Some(r) => format!("{}#{pr}", r.rsplit('/').next().unwrap_or(r)),
@@ -2338,6 +2439,56 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
     item
 }
 
+/// A local review's row in the group of local work: its branch, its repo and checkout, and how it went,
+/// with no actions, since none of a PR's, such as Rerun review, fits work that isn't on GitHub;
+/// whooper review-local reviews it again.
+fn local_item(review: &Object, now: &Zoned) -> Value {
+    let outcome = review["outcome"].as_str().unwrap_or_default();
+    let findings = review["findings"].as_u64().unwrap_or(0);
+    let mut detail = vec![review["repo"].as_str().unwrap_or("local work").to_string()];
+    let progress = (outcome == "running")
+        .then(|| crate::watch::words(review.get("progress").unwrap_or(&Value::Null), now))
+        .flatten();
+    detail.push(match outcome {
+        "running" => progress.clone().unwrap_or_else(|| "Reviewing…".into()),
+        "failed" => "Review failed".into(),
+        _ => {
+            let verdict = match review["verdict"].as_str() {
+                Some("approve_once_ci_passes") => "looks ready",
+                Some("look_first") => "needs a look",
+                _ => "reviewed",
+            };
+            format!(
+                "{verdict} · {}",
+                fsx::plural(findings as usize, "comment", "comments")
+            )
+        }
+    });
+    let dot = match (outcome, review["verdict"].as_str()) {
+        ("running", _) => "running",
+        ("failed", _) => "error",
+        (_, Some("look_first")) => "attention",
+        (_, Some("approve_once_ci_passes")) => "success",
+        _ => "idle",
+    };
+    let id = review["run_id"].as_str().unwrap_or_default();
+    let mut item = json!({
+        "id": id,
+        "group": "local",
+        "title": review["title"],
+        "detail": detail.join(" · "),
+        "dot": dot,
+        "project": null,
+        "updated_at": if review["ended_at"].is_null() { review["started_at"].clone() } else { review["ended_at"].clone() },
+        "route": format!("/reviews/{id}"),
+        "actions": [],
+    });
+    if let Some(words) = progress {
+        item["progress_words"] = json!(words);
+    }
+    item
+}
+
 /// The fields of Prompting Time's status format 2: Whooper's agent row, the causes that stop every
 /// review as blockers, and the newest review of each PR the user did not remove as items, at most 50,
 /// those still current before the finished ones and each part newest first.
@@ -2379,7 +2530,11 @@ fn status_v2(status: &Object, now: &Zoned) -> Object {
     let mut items = Vec::new();
     for review in status["reviews"].as_array().into_iter().flatten() {
         let review = review.as_object().unwrap();
-        if !seen.insert((review["repo"].to_string(), review["pr"].to_string())) {
+        // A local review is told apart by its branch and checkout, as it has no PR.
+        let local = review
+            .get("local")
+            .map(|l| format!("{} {}", l["branch"], l["path"]));
+        if !seen.insert((review["repo"].to_string(), review["pr"].to_string(), local)) {
             continue;
         }
         if let Some(group) = review_group(review) {
@@ -2481,11 +2636,9 @@ pub fn read_status(state: &Path, repos: &Object) -> Result<Value> {
             )
         }),
     );
-    let reviews = reviews_since(
-        runs,
-        &reader,
-        now.timestamp() - jiff::SignedDuration::from_hours(24 * REVIEW_DAYS),
-    );
+    let since = now.timestamp() - jiff::SignedDuration::from_hours(24 * REVIEW_DAYS);
+    let mut reviews = reviews_since(runs, &reader, since);
+    reviews.extend(local_reviews(state, &reader, Some(since))?);
     let local = |v: &Value| v.as_i64().map(local_time);
     let last_round = last.map(|mut l| {
         let started = local(&l["started_at"]);
@@ -2694,7 +2847,7 @@ pub fn show_lines(
     lines: Option<&str>,
 ) -> Result<Value> {
     let run = state.join("runs").join(run_id);
-    if parse_run_id(run_id).is_none() || !run.is_dir() {
+    if !is_run_id(run_id) || !run.is_dir() {
         fail!(
             "whooper-show: no run {run_id} in {}",
             state.join("runs").display()
@@ -2800,7 +2953,7 @@ pub fn show_lines(
 /// while an ask's answer streams in, without the rest of the review, which takes a second to read.
 pub fn show_asks(state: &Path, run_id: &str) -> Result<Value> {
     let run = state.join("runs").join(run_id);
-    if parse_run_id(run_id).is_none() || !run.is_dir() {
+    if !is_run_id(run_id) || !run.is_dir() {
         fail!(
             "whooper-show: no run {run_id} in {}",
             state.join("runs").display()
@@ -2841,7 +2994,10 @@ fn line_drafts(findings: Option<&Value>, drafts: Option<&Value>) -> Vec<Value> {
 
 pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
     let run = state.join("runs").join(run_id);
-    let Some((started, pr)) = parse_run_id(run_id).filter(|_| run.is_dir()) else {
+    let Some((started, pr)) = parse_run_id(run_id)
+        .or_else(|| parse_local_run_id(run_id).map(|at| (at, 0)))
+        .filter(|_| run.is_dir())
+    else {
         fail!(
             "whooper-show: no run {run_id} in {}",
             state.join("runs").display()

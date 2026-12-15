@@ -1,0 +1,50 @@
+import { screen, waitFor, within } from "@testing-library/dom";
+import { describe, expect, it } from "vitest";
+import { NAME_RUN, reviewRecords, status } from "./fixtures";
+import type { LocalWork, WhooperStatus } from "./protocol";
+import { renderWithFakeHost } from "./test/connect";
+import { SLOW, walkthrough } from "./test/review";
+
+// A review of local work (whooper review-local): fixtures' NAME_RUN review, as if it reviewed branch
+// search-v2 in the user's checkout instead of a pull request.
+
+const LOCAL: LocalWork = { path: "/Users/sam/widgets", branch: "search-v2", snapshot: true };
+
+function localStatus(): Partial<WhooperStatus> {
+  const all = status();
+  return {
+    reviews: all.reviews.map((r) => (r.run_id === NAME_RUN ? { ...r, pr: null, url: null, title: null, needs_you: false, local: LOCAL } : r)),
+    items: all.items.map((i) =>
+      i.id === NAME_RUN ? { ...i, group: "local", title: "search-v2 · local work", detail: "example-org/widgets · needs a look · 2 comments", actions: [] } : i,
+    ),
+  };
+}
+
+const record = () => reviewRecords().find((r) => r.run_id === NAME_RUN)!;
+
+describe("a review of local work", () => {
+  it("lists in Your local work", async () => {
+    renderWithFakeHost({ openOnReady: "/", status: localStatus() });
+    await waitFor(() => expect(document.querySelector('[data-section="local"]')).toBeTruthy(), SLOW);
+    const section = document.querySelector<HTMLElement>('[data-section="local"]')!;
+    expect(section.querySelector(".w-section-title")?.textContent).toBe("Your local work · 1");
+    expect(within(section).getByText("search-v2 · local work")).toBeInTheDocument();
+  }, 30_000);
+
+  it("is headed by its branch and checkout and offers no decision, Submit, Skip, Remove, or Rerun", async () => {
+    const run = record();
+    renderWithFakeHost({
+      openOnReady: `/reviews/${NAME_RUN}`,
+      status: localStatus(),
+      // whooper show gives a local review no title: it has no PR on GitHub.
+      shown: { [NAME_RUN]: { title: null, run: { repo: run.repo, pr: 0, head_sha: run.head_sha ?? undefined, local: LOCAL } } },
+    });
+    await walkthrough();
+    expect(await screen.findByRole("heading", { name: "search-v2 · local work" }, SLOW)).toBeInTheDocument();
+    expect(screen.getByText(/^Local work in \/Users\/sam\/widgets · example-org\/widgets · with uncommitted changes/)).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /example-org\/widgets#/ })).toBeNull();
+    await waitFor(() => expect(screen.queryByRole("button", { name: /^Decide/ })).toBeNull());
+    for (const name of ["Skip", "Remove", "Rerun review"]) expect(screen.queryByRole("button", { name })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Submit review" })).toBeNull();
+  }, 30_000);
+});

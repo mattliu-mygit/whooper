@@ -551,7 +551,52 @@ struct Review {
     looked: Option<Option<String>>,
     /// The checkout folders of the review's sessions beyond the first (src/sessions.rs).
     extras: Vec<Extra>,
+    /// For a review of local work (whooper review-local), what stands in for the PR.
+    local: Option<Local>,
 }
+
+/// What a review of local work (src/local.rs) has instead of a PR: the checkout it fetches the work
+/// from, its branch, the commits the work adds, and the steps it leaves out.
+struct Local {
+    path: PathBuf,
+    branch: String,
+    snapshot: bool,
+    skip: Vec<String>,
+}
+
+impl Local {
+    /// The local work the item names in its local table, or None for a PR's review.
+    fn of(item: &Object) -> Option<Local> {
+        let local = item.get("local")?.as_object()?;
+        Some(Local {
+            path: PathBuf::from(str_of(local, "path")?),
+            branch: str_of(local, "branch").unwrap_or("HEAD").to_string(),
+            snapshot: local.get("snapshot") == Some(&json!(true)),
+            skip: local
+                .get("skip")
+                .and_then(Value::as_array)
+                .map(|list| {
+                    list.iter()
+                        .filter_map(|v| v.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default(),
+        })
+    }
+
+    fn skips(&self, step: &str) -> bool {
+        self.skip.iter().any(|s| s == step)
+    }
+}
+
+/// Whether review skips step, one of config::LOCAL_STEPS: only a local review leaves steps out.
+fn skips(local: &Option<Local>, step: &str) -> bool {
+    local.as_ref().is_some_and(|l| l.skips(step))
+}
+
+/// The ref namespace that keeps a local review's commits in the clone after the review, since only
+/// the user's checkout has them and the asks about the review check them out.
+pub const LOCAL_REFS: &str = "refs/whooper-local";
 
 /// A session of the review agent beyond the first: its number, its checkout folder, the environment
 /// its setup script got, which its teardown script gets too, and its own work folder.
@@ -711,15 +756,16 @@ pub fn review(item_path: &Path, as_of: Option<&str>) -> Result<()> {
     };
     let repo_name = str_of(&item, "repo").unwrap_or("").to_string();
     let repo = whooper.repo(&repo_name)?;
-    let pr = item["pr"].as_i64().filter(|&n| n > 0);
+    let local = Local::of(&item);
+    let pr = item.get("pr").and_then(Value::as_i64).filter(|&n| n > 0);
     let head = str_of(&item, "head_sha").unwrap_or("");
     let full_sha = head.len() == 40 && head.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
-    let (Some(pr), true) = (pr, full_sha) else {
+    if !full_sha || (pr.is_none() && local.is_none()) {
         return Err(die(format!(
-            "{} needs a PR number and a full head_sha",
+            "{} needs a PR number, or a local table, and a full head_sha",
             item_path.display()
         )));
-    };
+    }
     let base_ref = str_of(&item, "base_ref").unwrap_or("").to_string();
     // base_ref names a branch, or for a replay the commit the base branch pointed at then.
     let valid = Command::new("git")
@@ -732,12 +778,29 @@ pub fn review(item_path: &Path, as_of: Option<&str>) -> Result<()> {
             "base_ref {base_ref} is not a branch or commit"
         )));
     }
-    let run_id = format!("{}-{pr}", jiff::Timestamp::now().strftime("%Y%m%dT%H%M%SZ"));
+    // A local review's run ID ends in -local and its lock names its branch, so it never takes a PR's.
+    let (suffix, locked, named) = match (&local, pr) {
+        (Some(local), _) => (
+            crate::status::LOCAL_RUN.to_string(),
+            format!("local-{}", local.branch.replace(['/', '.'], "-")),
+            format!("{repo_name}'s local work on {}", local.branch),
+        ),
+        (None, Some(pr)) => (
+            format!("-{pr}"),
+            pr.to_string(),
+            format!("{repo_name}#{pr}"),
+        ),
+        (None, None) => unreachable!("checked above"),
+    };
+    let run_id = format!(
+        "{}{suffix}",
+        jiff::Timestamp::now().strftime("%Y%m%dT%H%M%SZ")
+    );
     let state = whooper.state.clone();
     let run = state.join("runs").join(&run_id);
     let lock_dir = state
         .join("locks")
-        .join(format!("{}-{pr}", repo_name.replace('/', "-")));
+        .join(format!("{}-{locked}", repo_name.replace('/', "-")));
     // The work folder goes with the lock, so a review a SIGKILL cuts short leaves it for the next
     // review of the PR to delete, not in $TMPDIR for good.
     let work = lock_dir.join("work");
@@ -746,9 +809,7 @@ pub fn review(item_path: &Path, as_of: Option<&str>) -> Result<()> {
     })? {
         lock::Taken::Mine => {}
         lock::Taken::HeldBy(pid) => {
-            return Err(die(format!(
-                "process {pid} is already reviewing {repo_name}#{pr}"
-            )));
+            return Err(die(format!("process {pid} is already reviewing {named}")));
         }
     }
     let mut review = Review {
@@ -771,6 +832,7 @@ pub fn review(item_path: &Path, as_of: Option<&str>) -> Result<()> {
         watch: None,
         looked: None,
         extras: vec![],
+        local,
     };
     let result = review.go(as_of);
     review.cleanup(result)
@@ -809,15 +871,22 @@ impl Review {
             },
             notice: crate::watch::Notice {
                 title: "Whooper: review stalled".into(),
-                name: format!(
-                    "{}#{}",
-                    str_of(&self.item, "repo")
-                        .unwrap_or_default()
-                        .rsplit('/')
-                        .next()
-                        .unwrap_or_default(),
-                    self.item["pr"]
-                ),
+                name: match &self.local {
+                    Some(local) => format!(
+                        "{} {}",
+                        str_of(&self.item, "repo").unwrap_or_default(),
+                        local.branch
+                    ),
+                    None => format!(
+                        "{}#{}",
+                        str_of(&self.item, "repo")
+                            .unwrap_or_default()
+                            .rsplit('/')
+                            .next()
+                            .unwrap_or_default(),
+                        self.item["pr"]
+                    ),
+                },
             },
             notify: if notify { self.whooper.notify() } else { None },
             hosts: vec![
@@ -1013,7 +1082,11 @@ impl Review {
                 return Err(e.into());
             }
             at += jiff::SignedDuration::from_secs(1);
-            self.run_id = format!("{}-{}", at.strftime("%Y%m%dT%H%M%SZ"), self.item["pr"]);
+            let suffix = match &self.local {
+                Some(_) => crate::status::LOCAL_RUN.to_string(),
+                None => format!("-{}", self.item["pr"]),
+            };
+            self.run_id = format!("{}{suffix}", at.strftime("%Y%m%dT%H%M%SZ"));
             self.run = runs.join(&self.run_id);
         }
         let (run, work) = (self.run.clone(), self.work.clone());
@@ -1027,14 +1100,17 @@ impl Review {
         watch.watch_files(vec![run.clone(), run.join("tmp")]);
         self.watch = Some(watch);
         let state = self.whooper.state.clone();
-        write_record(&state, &self.item, "running")?;
+        // Local work has no PR record: no round selects it, retries it, or reviews it again.
+        if self.local.is_none() {
+            write_record(&state, &self.item, "running")?;
+        }
         proc::check()?;
 
         // Checked only now, so a review of a repo without a clone leaves its run directory and failure.
         self.step = "clone".into();
         let core = self.repo.clone.clone();
         let repo = str_of(&self.item, "repo").unwrap_or("").to_string();
-        let pr = self.item["pr"].clone();
+        let pr = self.item.get("pr").cloned().unwrap_or(Value::Null);
         let head_sha = str_of(&self.item, "head_sha").unwrap_or("").to_string();
         if !core.join(".git").is_dir() {
             return Err(die(format!(
@@ -1064,8 +1140,18 @@ impl Review {
                 .or(str_of(&self.item, "base_ref"))
                 .unwrap_or("")
                 .to_string();
-            let fetched = git(&core)
-                .args(["fetch", "--quiet", "--no-write-fetch-head", "origin"])
+            // Local work comes from the user's checkout, where a snapshot of uncommitted changes is a
+            // commit no ref names. Protocol v2 fetches such a commit by its ID; v0 refuses it, and git
+            // does not pass -c settings to a local upload-pack, so the fetch asks for v2 itself.
+            let mut fetch = git(&core);
+            match &self.local {
+                Some(local) => fetch
+                    .args(["-c", "protocol.version=2"])
+                    .args(["fetch", "--quiet", "--no-write-fetch-head"])
+                    .arg(&local.path),
+                None => fetch.args(["fetch", "--quiet", "--no-write-fetch-head", "origin"]),
+            };
+            let fetched = fetch
                 .arg(format!("{head_sha}:refs/whooper/{}/head", self.run_id))
                 .arg(format!("{base_source}:refs/whooper/{}/base", self.run_id))
                 .stdin(Stdio::null())
@@ -1080,7 +1166,7 @@ impl Review {
             // The base may have changed on GitHub since the round looked, as when the parent PR
             // merged and GitHub deleted its branch in between: one more look, and one more fetch
             // when that look changed what the review fetches.
-            if self.looked.is_none() && self.look_again() {
+            if self.local.is_none() && self.looked.is_none() && self.look_again() {
                 continue;
             }
             self.failure_detail = Some(("fetch.log".into(), tail(&printed, TAIL_LINES)));
@@ -1103,6 +1189,15 @@ impl Review {
         ]))?
         .trim()
         .to_string();
+        if self.local.is_some() {
+            for (name, commit) in [("head", &head_sha), ("base", &merge_base)] {
+                checked(git(&core).args([
+                    "update-ref",
+                    &format!("{LOCAL_REFS}/{}/{name}", self.run_id),
+                    commit,
+                ]))?;
+            }
+        }
         // Checking out both trees fetches every file in them, so the run can read both without a login.
         // They go in a checkout folder the review holds alone, at the paths earlier reviews used, so go
         // reuses their build cache entries (src/checkouts.rs).
@@ -1162,7 +1257,7 @@ impl Review {
             });
         // The user's drafts from the PR's previous review, with how their files' lines moved since. A
         // replay of a past review carries none: they are from after it.
-        if as_of.is_none() {
+        if as_of.is_none() && self.local.is_none() {
             self.carry =
                 crate::carried::prepare(&state, &core, &run, &self.item, &head_sha, &merge_base);
         }
@@ -1199,76 +1294,84 @@ impl Review {
             fsx::pretty(&Value::Object(ran)) + "\n",
         )?;
 
-        let (owner, name) = repo.split_once('/').unwrap_or((&repo, ""));
-        let fetched = Command::new("gh")
-            .args([
-                "api",
-                "graphql",
-                "-F",
-                &format!(
-                    "query=@{}",
-                    config::root()
-                        .join("queries/conversation.graphql")
-                        .display()
-                ),
-                "-f",
-                &format!("owner={owner}"),
-                "-f",
-                &format!("name={name}"),
-                "-F",
-                &format!("number={pr}"),
-            ])
-            .stdin(Stdio::null())
-            .stderr(to_stderr())
-            .output()?;
-        proc::check()?;
-        let github = fetched
-            .status
-            .success()
-            .then(|| serde_json::from_slice::<Value>(&fetched.stdout).ok())
-            .flatten()
-            .and_then(|result| {
-                match conversation(&result["data"]["repository"]["pullRequest"], as_of) {
-                    Ok(c) => Some(c),
-                    Err(e) => {
-                        eprintln!("whooper: {e}");
-                        None
+        // Local work has no PR on GitHub: no conversation, details, or stack to read.
+        let (github_saved, stack_fetched) = if self.local.is_some() {
+            (false, false)
+        } else {
+            let (owner, name) = repo.split_once('/').unwrap_or((&repo, ""));
+            let fetched = Command::new("gh")
+                .args([
+                    "api",
+                    "graphql",
+                    "-F",
+                    &format!(
+                        "query=@{}",
+                        config::root()
+                            .join("queries/conversation.graphql")
+                            .display()
+                    ),
+                    "-f",
+                    &format!("owner={owner}"),
+                    "-f",
+                    &format!("name={name}"),
+                    "-F",
+                    &format!("number={pr}"),
+                ])
+                .stdin(Stdio::null())
+                .stderr(to_stderr())
+                .output()?;
+            proc::check()?;
+            let github = fetched
+                .status
+                .success()
+                .then(|| serde_json::from_slice::<Value>(&fetched.stdout).ok())
+                .flatten()
+                .and_then(|result| {
+                    match conversation(&result["data"]["repository"]["pullRequest"], as_of) {
+                        Ok(c) => Some(c),
+                        Err(e) => {
+                            eprintln!("whooper: {e}");
+                            None
+                        }
                     }
+                });
+            let github_saved = match github {
+                Some(conversation) => {
+                    fsx::write_file(&run.join("github.json"), &fsx::pretty(&conversation), false)?;
+                    true
                 }
-            });
-        let github_saved = match github {
-            Some(conversation) => {
-                fsx::write_file(&run.join("github.json"), &fsx::pretty(&conversation), false)?;
-                true
+                None => {
+                    eprintln!(
+                        "whooper-review: the GitHub fetch failed, so the run has no github.json"
+                    );
+                    false
+                }
+            };
+            // The page's PR tab: the PR's labels, branches, reviewers, and CI checks as they are now.
+            match crate::details::fetch(&repo, pr.as_i64().unwrap_or_default())? {
+                Ok(mut details) => {
+                    crate::details::save(&run, &mut details, crate::description::Images::Download)?
+                }
+                Err(why) => eprintln!(
+                    "whooper-review: couldn't read the PR's details for the page, so the run has no {}: {why}",
+                    crate::details::FILE
+                ),
             }
-            None => {
-                eprintln!("whooper-review: the GitHub fetch failed, so the run has no github.json");
-                false
+            // The walkthrough's Stack section: the PRs below this one and those built on it.
+            let target = crate::stack::Target {
+                run: run.clone(),
+                repo: repo.clone(),
+                pr: pr.as_i64().unwrap_or_default(),
+            };
+            for why in crate::stack::save_all(&[target], 1)? {
+                eprintln!(
+                    "whooper-review: couldn't read the PR's stack for the page, so the run has no {}: {why}",
+                    crate::stack::FILE
+                );
             }
+            let stack_fetched = fetch_stack(&core, &run, pr.as_i64().unwrap_or_default())?;
+            (github_saved, stack_fetched)
         };
-        // The page's PR tab: the PR's labels, branches, reviewers, and CI checks as they are now.
-        match crate::details::fetch(&repo, pr.as_i64().unwrap_or_default())? {
-            Ok(mut details) => {
-                crate::details::save(&run, &mut details, crate::description::Images::Download)?
-            }
-            Err(why) => eprintln!(
-                "whooper-review: couldn't read the PR's details for the page, so the run has no {}: {why}",
-                crate::details::FILE
-            ),
-        }
-        // The walkthrough's Stack section: the PRs below this one and those built on it.
-        let target = crate::stack::Target {
-            run: run.clone(),
-            repo: repo.clone(),
-            pr: pr.as_i64().unwrap_or_default(),
-        };
-        for why in crate::stack::save_all(&[target], 1)? {
-            eprintln!(
-                "whooper-review: couldn't read the PR's stack for the page, so the run has no {}: {why}",
-                crate::stack::FILE
-            );
-        }
-        let stack_fetched = fetch_stack(&core, &run, pr.as_i64().unwrap_or_default())?;
         // The comments and review messages a follow-up checks, every round's, with their threads'
         // replies from github.json, and which an earlier follow-up settled.
         let bots = crate::config::review_bots(&self.whooper.values);
@@ -1302,7 +1405,9 @@ impl Review {
         let changed = work.join("changed.txt");
         self.env = script_env(&self.run_id, &run, &head, &base, &work, &changed, &go_cache)?;
         let mut setup = "none".to_string();
-        if let Some(script) = self.repo.setup.clone() {
+        if skips(&self.local, "setup") {
+            setup = "skipped: the local review leaves out the setup script".into();
+        } else if let Some(script) = self.repo.setup.clone() {
             // What the script leaves running, such as a database the run uses, stays until the teardown
             // script removes it. The run directory keeps what it printed as setup.log. When it fails, its
             // last line on stderr ends the reason, and failure.txt and failure.json keep its last lines.
@@ -1313,11 +1418,15 @@ impl Review {
         }
         self.step = "review".into();
         self.step_log = None;
-        self.start_connections()?;
+        if !skips(&self.local, "connections") {
+            self.start_connections()?;
+        }
 
         // Before the run starts, while the head's worktree holds the head as committed. The run may change
         // test_gaps.json, so a copy outside the run directory replaces it once the run ends.
-        self.run_step("test-gaps", "test_gaps.json")?;
+        if !skips(&self.local, "gaps") {
+            self.run_step("test-gaps", "test_gaps.json")?;
+        }
         let gaps_saved = run.join("test_gaps.json").is_file()
             && fs::copy(run.join("test_gaps.json"), work.join("test_gaps.json")).is_ok();
 
@@ -1357,7 +1466,9 @@ impl Review {
                 // The teardown script gets the environment even when the setup script fails.
                 self.extras[i].env = env.clone();
                 let mut setup = "none".to_string();
-                if let Some(script) = self.repo.setup.clone() {
+                if skips(&self.local, "setup") {
+                    setup = "skipped: the local review leaves out the setup script".into();
+                } else if let Some(script) = self.repo.setup.clone() {
                     let (out, extra) = self.setup(&script, &folder, &extra_work, &env)?;
                     setup = out;
                     env.extend(extra);
@@ -1396,9 +1507,16 @@ impl Review {
             &run.join(crate::skill_source::FOLDER),
         )?;
         let stack_lines = crate::request::prompt_lines(&self.item);
+        let what = match &self.local {
+            Some(local) => local_work(&core, local, &merge_base, &head_sha, &base_ref)?,
+            None => String::new(),
+        };
         for seat in &seats {
             let folder = &seat.folder;
             let github = match (github_saved, as_of) {
+                (false, _) if self.local.is_some() => {
+                    "none: local work has no pull request on GitHub".to_string()
+                }
                 (false, _) => "missing, because the GitHub fetch failed".to_string(),
                 (true, Some(t)) => format!(
                     "{}, which holds only what existed before {t}",
@@ -1428,15 +1546,17 @@ impl Review {
             } else {
                 String::new()
             };
-            let text = format!(
-                "{review_prompt}\n## This run\n\n- Pull request: https://github.com/{repo}/pull/{pr}, base {base_ref}. Why it is {}'s work: {}{forced}\n- Head: {head_sha}, checked out in {}, the working directory.\n- Merge base: {merge_base}, checked out in {}.\n- Run directory: {}. Write log.md and overview.json there.\n- github.json: {github}\n- Repository setup: {}{gaps}{stack_lines}{stack_map}\n{}{follow_up}{carried}",
-                self.whooper.login,
-                str_of(&self.item, "reason").unwrap_or(""),
-                seat.head.display(),
-                seat.base.display(),
-                folder.display(),
-                seat.setup,
-                prompt::review_stack(
+            let subject = match &self.local {
+                Some(_) => what.clone(),
+                None => format!(
+                    "- Pull request: https://github.com/{repo}/pull/{pr}, base {base_ref}. Why it is {}'s work: {}{forced}",
+                    self.whooper.login,
+                    str_of(&self.item, "reason").unwrap_or(""),
+                ),
+            };
+            let stack = match &self.local {
+                Some(_) => String::new(),
+                None => prompt::review_stack(
                     &self.whooper,
                     &agent_name,
                     folder,
@@ -1445,6 +1565,13 @@ impl Review {
                     &head_sha,
                     stack_fetched,
                 )?,
+            };
+            let text = format!(
+                "{review_prompt}\n## This run\n\n{subject}\n- Head: {head_sha}, checked out in {}, the working directory.\n- Merge base: {merge_base}, checked out in {}.\n- Run directory: {}. Write log.md and overview.json there.\n- github.json: {github}\n- Repository setup: {}{gaps}{stack_lines}{stack_map}\n{stack}{follow_up}{carried}",
+                seat.head.display(),
+                seat.base.display(),
+                folder.display(),
+                seat.setup,
             );
             fs::write(folder.join("prompt.md"), text)?;
         }
@@ -1557,10 +1684,14 @@ impl Review {
             beside.end(false);
         }
         proc::check()?;
-        for seat in &seats {
-            self.run_step_in("examples", &seat.folder, "examples.json")?;
+        if !skips(&self.local, "examples") {
+            for seat in &seats {
+                self.run_step_in("examples", &seat.folder, "examples.json")?;
+            }
         }
-        self.run_step("mutation", "survived or caught lines in test_gaps.json")?;
+        if !skips(&self.local, "mutation") {
+            self.run_step("mutation", "survived or caught lines in test_gaps.json")?;
+        }
 
         let findings = run.join("findings.json");
         if seats.len() == 1 {
@@ -1639,6 +1770,9 @@ impl Review {
         if !run.join("log.md").is_file() {
             eprintln!("whooper-review: the run wrote no log.md");
         }
+        if self.local.is_some() {
+            return Ok(());
+        }
         // Without the PR's head now, as when gh fails, the record says done at the reviewed head.
         let head_now = Command::new("gh")
             .args([
@@ -1683,6 +1817,7 @@ impl Review {
             // to review, which is no failure.
             if e.code != 130
                 && self.has_run
+                && self.local.is_none()
                 && matches!(self.step.as_str(), "fetch" | "prepare" | "setup")
                 && let Some(state_on_github) = self.closed_on_github()
             {
@@ -1713,9 +1848,13 @@ impl Review {
             if this.has_run && !this.run.join("failure.txt").exists() {
                 this.save_failure(&reason);
             }
-            let _ = write_record(&this.whooper.state, &this.item, "failed");
+            // A local review has no PR record, and no round retries it.
+            if this.local.is_none() {
+                let _ = write_record(&this.whooper.state, &this.item, "failed");
+            }
             // A review the user skipped or stopped is not retried; any other goes on the recheck list.
-            if !this.run.join(SKIPPED_BY_USER).exists() && !stopped_by_user {
+            if this.local.is_none() && !this.run.join(SKIPPED_BY_USER).exists() && !stopped_by_user
+            {
                 let _ = list_failed(&this.whooper.state, &this.item);
             }
             this.finish();
@@ -1928,7 +2067,7 @@ impl Review {
         let settings = config::read_sync(&self.whooper.values).ok()?;
         let asked = crate::sync::Asked {
             repo: str_of(&self.item, "repo")?.to_string(),
-            pr: self.item["pr"].as_i64()?,
+            pr: self.item.get("pr").and_then(Value::as_i64)?,
             base_ref: str_of(&self.item, "base_ref").unwrap_or("").to_string(),
             activity: false,
         };
@@ -2012,7 +2151,13 @@ impl Review {
                 e.env.clone(),
             )
         }));
-        if let Some(teardown) = &self.repo.teardown {
+        // A local review that left out the setup script has nothing for the teardown script to remove.
+        let teardown = self
+            .repo
+            .teardown
+            .as_ref()
+            .filter(|_| !skips(&self.local, "setup"));
+        if let Some(teardown) = teardown {
             for (folder, work, env) in torn.iter().filter(|(.., env)| !env.is_empty()) {
                 self.phase("teardown");
                 // The session's folder keeps what it printed as teardown.log.
@@ -2077,6 +2222,35 @@ impl Review {
         drop(self.watch.take());
         lock::release(&self.lock);
     }
+}
+
+/// What a local review's prompt says of the work in place of a PR: that it is local work, its branch
+/// and checkout, that it has no description or comments yet, and its commits since the merge base,
+/// oldest first, with a snapshot of uncommitted changes last.
+fn local_work(
+    core: &Path,
+    local: &Local,
+    merge_base: &str,
+    head_sha: &str,
+    base_ref: &str,
+) -> Result<String> {
+    let log = checked(git(core).args([
+        "log",
+        "--reverse",
+        "--format=  - %h %s",
+        &format!("{merge_base}..{head_sha}"),
+    ]))?;
+    let snapshot = if local.snapshot {
+        " The last commit is a snapshot Whooper made of the checkout's uncommitted changes, tracked and untracked files alike; the author has not committed them yet."
+    } else {
+        ""
+    };
+    Ok(format!(
+        "- Local work, not a pull request yet: branch {} in the author's checkout {}, compared to {base_ref}. There is no PR description and no one has commented on it, so review the code and the commit messages alone. The author asked for this review while developing, so a finding they can act on before opening the PR is worth the most.{snapshot}\n- Commits since the merge base:\n{}",
+        local.branch,
+        local.path.display(),
+        log.trim_end()
+    ))
 }
 
 /// Fetches the heads of the other PRs of the stack saved in run into the clone at core, as

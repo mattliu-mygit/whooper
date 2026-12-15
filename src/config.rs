@@ -15,7 +15,7 @@ use crate::fsx::{self, Object, Result};
 
 /// The jobs the config's [jobs] may run on an AI of their own, instead of the one `ai` names for every
 /// job (Whooper::agent). A request's resolution runs on the reviews' AI.
-pub const JOBS: [&str; 4] = ["review", "ask", "poll", "rewrite_places"];
+pub const JOBS: [&str; 5] = ["review", "ask", "poll", "rewrite_places", "swarm"];
 /// What the settings form shows for a job that [jobs] leaves to `ai`.
 const SAME_AI: &str = "Same as above";
 pub const DAYS: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
@@ -201,9 +201,34 @@ pub fn load() -> Result<Config> {
     })
 }
 
-/// Reads the config and runs the checks every command runs as it starts (check).
+/// The environment variable whose JSON object, when set, lies over the config's values for this
+/// command and every command it starts, such as {"review": {"sessions": 1}}: how whooper review-local
+/// and whooper swarm apply their options to the review and the asks they start. Each table merges
+/// key by key; any other value replaces the config's.
+pub const OVERLAY: &str = "WHOOPER_SETTINGS";
+
+/// Lays overlay over values, table by table.
+pub fn lay_over(values: &mut Object, overlay: &Object) {
+    for (key, value) in overlay {
+        match (values.get_mut(key), value) {
+            (Some(Value::Object(table)), Value::Object(over)) => lay_over(table, over),
+            _ => {
+                values.insert(key.clone(), value.clone());
+            }
+        }
+    }
+}
+
+/// Reads the config, with OVERLAY's settings over it, and runs the checks every command runs as it
+/// starts (check), so an overlay's settings must pass them too.
 pub fn load_checked() -> Result<(Config, Limits)> {
-    let config = load()?;
+    let mut config = load()?;
+    if let Ok(text) = std::env::var(OVERLAY) {
+        let Ok(Value::Object(overlay)) = serde_json::from_str::<Value>(&text) else {
+            fail!("whooper: {OVERLAY} holds no JSON object: {text}")
+        };
+        lay_over(&mut config.values, &overlay);
+    }
     let limits = check(&config.values)?;
     Ok((config, limits))
 }
@@ -240,6 +265,13 @@ pub struct Limits {
     pub parallel: usize,
     /// [review] sessions: the review agent's sessions per review, merged by code (src/sessions.rs).
     pub sessions: usize,
+    /// [swarm] agents, angles, and timeout_minutes: how many agents whooper swarm starts, the angles
+    /// it gives them, in order, and each agent's time limit, else [ask] timeout_minutes.
+    pub swarm_agents: usize,
+    pub swarm_angles: Vec<String>,
+    pub swarm_timeout: Option<f64>,
+    /// [local]: what whooper review-local does unless its options say otherwise.
+    pub local: LocalSettings,
     pub busy_load_per_cpu: f64,
     pub go_cache_gb: f64,
     pub history_days: i64,
@@ -423,6 +455,61 @@ pub fn check(values: &Object) -> Result<Limits> {
     read_sync(values)?;
     crate::skills::check(values)?;
     crate::skill_source::check(values)?;
+    let swarm = table(values, "swarm");
+    let swarm_angles: Vec<String> = match swarm.get("angles") {
+        None => crate::swarm::ANGLES
+            .iter()
+            .map(|a| a.id.to_string())
+            .collect(),
+        Some(given) => given
+            .as_array()
+            .map(|list| {
+                list.iter()
+                    .map(|v| v.as_str().unwrap_or_default().to_string())
+                    .collect()
+            })
+            .unwrap_or_default(),
+    };
+    let known = |id: &String| crate::swarm::angle(id).is_some();
+    let unique = swarm_angles
+        .iter()
+        .collect::<std::collections::BTreeSet<_>>()
+        .len()
+        == swarm_angles.len();
+    if swarm_angles.is_empty() || !swarm_angles.iter().all(known) || !unique {
+        fail!(
+            "whooper: [swarm] angles takes a list of angles, each once, from {}; see {}",
+            crate::swarm::ANGLES.map(|a| a.id).join(", "),
+            config_path().display()
+        )
+    }
+    let swarm_agents = match swarm.get("agents") {
+        None => Some(crate::swarm::DEFAULT_AGENTS as i64),
+        given => whole(given),
+    };
+    let Some(swarm_agents) =
+        swarm_agents.filter(|&n| n >= 1 && n as usize <= crate::swarm::ANGLES.len())
+    else {
+        fail!(
+            "whooper: [swarm] agents takes a whole number of agents from 1 to {}; see {}",
+            crate::swarm::ANGLES.len(),
+            config_path().display()
+        )
+    };
+    let swarm_timeout = match swarm.get("timeout_minutes") {
+        None => None,
+        Some(v) => match v
+            .as_f64()
+            .filter(|&n| v.is_number() && n > 0.0 && n <= MAX_ASK_MINUTES)
+        {
+            Some(n) => Some(n),
+            None => fail!(
+                "whooper: [swarm] timeout_minutes takes a number of minutes above 0, at most {MAX_ASK_MINUTES}; see {}",
+                config_path().display()
+            ),
+        },
+    };
+    let local = local_settings(values)?;
     Ok(Limits {
         poll,
         review,
@@ -431,10 +518,88 @@ pub fn check(values: &Object) -> Result<Limits> {
         ask_stall,
         parallel: parallel as usize,
         sessions: sessions as usize,
+        swarm_agents: swarm_agents as usize,
+        swarm_angles,
+        swarm_timeout,
+        local,
         busy_load_per_cpu,
         go_cache_gb,
         history_days,
         clone_gb,
+    })
+}
+
+/// The steps of a review that whooper review-local may leave out ([local] skip, --skip).
+pub const LOCAL_STEPS: [&str; 5] = ["setup", "gaps", "connections", "examples", "mutation"];
+
+/// The config's [local]: what whooper review-local does unless its options say otherwise.
+#[derive(Clone, Debug, Default)]
+pub struct LocalSettings {
+    /// The branch or commit local work is compared to; None for the repo's default branch.
+    pub base: Option<String>,
+    /// Whether the review takes in uncommitted changes, tracked and untracked; true unless set.
+    pub uncommitted: bool,
+    /// Steps of LOCAL_STEPS the review leaves out.
+    pub skip: Vec<String>,
+    /// How many swarm agents start once a local review ends; 0 for none.
+    pub swarm: usize,
+}
+
+/// Reads and checks [local].
+fn local_settings(values: &Object) -> Result<LocalSettings> {
+    let local = table(values, "local");
+    let bad = |key: &str, takes: &str| -> Result<LocalSettings> {
+        fail!(
+            "whooper: [local] {key} takes {takes}; see {}",
+            config_path().display()
+        )
+    };
+    let base = match local.get("base") {
+        None => None,
+        Some(Value::String(s)) if !s.trim().is_empty() => Some(s.clone()),
+        Some(_) => return bad("base", "the name of a branch or commit"),
+    };
+    let uncommitted = match local.get("uncommitted") {
+        None => true,
+        Some(Value::Bool(b)) => *b,
+        Some(_) => return bad("uncommitted", "true or false"),
+    };
+    let skip: Vec<String> = match local.get("skip") {
+        None => Vec::new(),
+        Some(Value::Array(list))
+            if list
+                .iter()
+                .all(|v| v.as_str().is_some_and(|s| LOCAL_STEPS.contains(&s))) =>
+        {
+            list.iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        }
+        Some(_) => {
+            return bad(
+                "skip",
+                &format!("a list of steps from {}", LOCAL_STEPS.join(", ")),
+            );
+        }
+    };
+    let swarm = match local.get("swarm") {
+        None => Some(0),
+        given => whole(given),
+    };
+    let Some(swarm) = swarm.filter(|&n| n >= 0 && n as usize <= crate::swarm::ANGLES.len()) else {
+        return bad(
+            "swarm",
+            &format!(
+                "a whole number of agents from 0 to {}",
+                crate::swarm::ANGLES.len()
+            ),
+        );
+    };
+    Ok(LocalSettings {
+        base,
+        uncommitted,
+        skip,
+        swarm: swarm as usize,
     })
 }
 
@@ -626,6 +791,10 @@ fn job_agent(values: &Object, job: &str, reviewed_by: Option<&str>) -> String {
     if let Some(agent) = named(job) {
         return agent.to_string();
     }
+    // A swarm's agents are asks, so without a [jobs] swarm they run on the ask's AI.
+    if job == "swarm" {
+        return job_agent(values, "ask", reviewed_by);
+    }
     let before_ai = match job {
         _ if values.contains_key("ai") => None,
         "ask" => reviewed_by,
@@ -646,7 +815,8 @@ fn ai_settings(values: &Object) -> Value {
         .map(|&job| {
             let agent = job_agent(values, job, None);
             let named = table(values, "jobs").contains_key(job);
-            let shown = if named || agent != every {
+            // A swarm without [jobs] swarm follows the ask's AI, which "Same as above" says for it.
+            let shown = if named || (job != "swarm" && agent != every) {
                 label(&agent)
             } else {
                 SAME_AI.into()
@@ -774,6 +944,20 @@ pub fn read_settings(values: &Object) -> Result<Value> {
     with(
         "ask",
         json!({"timeout_minutes": ASK_TIMEOUT_MINUTES, "stall_minutes": ASK_STALL_MINUTES})
+            .as_object()
+            .cloned()
+            .unwrap(),
+    );
+    with(
+        "swarm",
+        json!({"agents": crate::swarm::DEFAULT_AGENTS, "angles": crate::swarm::ANGLES.map(|a| a.id)})
+            .as_object()
+            .cloned()
+            .unwrap(),
+    );
+    with(
+        "local",
+        json!({"uncommitted": true, "skip": [], "swarm": 0})
             .as_object()
             .cloned()
             .unwrap(),
@@ -997,6 +1181,23 @@ impl Whooper {
         }
     }
 
+    /// The model a swarm's agents run on: [agents.<agent>] swarm_model, else the agent's ask model,
+    /// or None for Codex with neither, which runs on Codex's own default.
+    pub fn swarm_model(&self, agent: &str) -> Option<String> {
+        self.agent_setting(agent, "swarm_model")
+            .or_else(|| self.ask_model(agent).ok())
+    }
+
+    /// Sets one of an agent's settings for this command only, such as the ask model a swarm's agent
+    /// runs on, which the agent's launcher then reads (agent_setting).
+    pub fn set_agent_setting(&mut self, agent: &str, key: &str, value: &str) {
+        let agents = self.values.entry("agents").or_insert_with(|| json!({}));
+        if let Some(agents) = agents.as_object_mut() {
+            let table = agents.entry(agent).or_insert_with(|| json!({}));
+            table[key] = json!(value);
+        }
+    }
+
     /// An agent's setting the agent's launcher needs.
     pub fn agent_required(&self, agent: &str, key: &str) -> Result<String> {
         match self.agent_setting(agent, key) {
@@ -1191,27 +1392,30 @@ mod tests {
 
     #[test]
     fn each_job_runs_on_its_own_ai_else_on_ai_else_where_a_config_from_before_ai_ran_it() {
-        // review, ask, poll, rewrite_places
+        // review, ask, poll, rewrite_places, swarm
         for (config, want) in [
-            (json!({}), ["claude", "devin", "claude", "devin"]),
-            (json!({"ai": "codex"}), ["codex", "codex", "codex", "codex"]),
+            (json!({}), ["claude", "devin", "claude", "devin", "devin"]),
+            (
+                json!({"ai": "codex"}),
+                ["codex", "codex", "codex", "codex", "codex"],
+            ),
             (
                 json!({"ai": "codex", "jobs": {"ask": "claude", "poll": "devin"}}),
-                ["codex", "claude", "devin", "codex"],
+                ["codex", "claude", "devin", "codex", "claude"],
             ),
             (
                 json!({"ai": "claude", "jobs": {"rewrite_places": "codex"}}),
-                ["claude", "claude", "claude", "codex"],
+                ["claude", "claude", "claude", "codex", "claude"],
             ),
             // A config from before ai: an ask runs on the review's AI, unless [jobs] ask names one, and
             // a rewrite of places on [jobs] ask's, else the review's, as they did.
             (
                 json!({"jobs": {"review": "devin", "poll": "devin", "ask": "claude", "summary": "devin"}}),
-                ["devin", "claude", "devin", "claude"],
+                ["devin", "claude", "devin", "claude", "claude"],
             ),
             (
                 json!({"jobs": {"review": "claude", "poll": "claude"}}),
-                ["claude", "devin", "claude", "devin"],
+                ["claude", "devin", "claude", "devin", "devin"],
             ),
         ] {
             assert_eq!(runs_on(config.clone()), want, "{config}");
@@ -1226,11 +1430,11 @@ mod tests {
     fn the_form_shows_the_ai_each_job_runs_on_and_same_as_above_for_a_job_that_follows_ai() {
         assert_eq!(
             ai_settings(&values(json!({}))),
-            json!({"use": "Claude Code", "advanced": {"review": SAME_AI, "ask": SAME_AI, "poll": SAME_AI, "rewrite_places": SAME_AI}})
+            json!({"use": "Claude Code", "advanced": {"review": SAME_AI, "ask": SAME_AI, "poll": SAME_AI, "rewrite_places": SAME_AI, "swarm": SAME_AI}})
         );
         assert_eq!(
             ai_settings(&values(json!({"ai": "codex", "jobs": {"ask": "codex"}}))),
-            json!({"use": "Codex CLI", "advanced": {"review": SAME_AI, "ask": "Codex CLI", "poll": SAME_AI, "rewrite_places": SAME_AI}})
+            json!({"use": "Codex CLI", "advanced": {"review": SAME_AI, "ask": "Codex CLI", "poll": SAME_AI, "rewrite_places": SAME_AI, "swarm": SAME_AI}})
         );
         // A config from before ai: the reviews' AI is the one above, and a rewrite of places shows the
         // AI [jobs] ask names, which it runs on.
@@ -1238,7 +1442,7 @@ mod tests {
             ai_settings(&values(
                 json!({"jobs": {"review": "devin", "poll": "devin", "ask": "claude"}})
             )),
-            json!({"use": "Devin", "advanced": {"review": "Devin", "ask": "Claude Code", "poll": "Devin", "rewrite_places": "Claude Code"}})
+            json!({"use": "Devin", "advanced": {"review": "Devin", "ask": "Claude Code", "poll": "Devin", "rewrite_places": "Claude Code", "swarm": SAME_AI}})
         );
     }
 
@@ -1266,6 +1470,95 @@ mod tests {
                 "whooper: [jobs] rewrite_places names 3, which Whooper cannot run; it takes claude, devin, or codex{see}"
             )
         );
+    }
+
+    #[test]
+    fn local_and_swarm_settings_have_defaults_and_refuse_what_they_cannot_use() {
+        let with = |key: &str, table: Value| {
+            let mut v = values(json!({"review": {"timeout_minutes": 45}}));
+            v.insert(key.into(), table);
+            check(&v).map_err(|e| e.message)
+        };
+        let limits = with("local", json!({})).unwrap();
+        assert_eq!(
+            (
+                limits.local.base,
+                limits.local.uncommitted,
+                limits.local.skip,
+                limits.local.swarm
+            ),
+            (None, true, vec![], 0)
+        );
+        assert_eq!(
+            (
+                limits.swarm_agents,
+                limits.swarm_angles.len(),
+                limits.swarm_timeout
+            ),
+            (4, 6, None)
+        );
+        let limits = with(
+            "local",
+            json!({"base": "develop", "uncommitted": false, "skip": ["mutation"], "swarm": 2}),
+        )
+        .unwrap();
+        assert_eq!(
+            (
+                limits.local.base.as_deref(),
+                limits.local.uncommitted,
+                limits.local.skip,
+                limits.local.swarm
+            ),
+            (Some("develop"), false, vec!["mutation".to_string()], 2)
+        );
+        for (table, says) in [
+            (
+                json!({"local": {"skip": ["lint"]}}),
+                "[local] skip takes a list of steps from setup, gaps, connections, examples, mutation",
+            ),
+            (
+                json!({"local": {"swarm": 7}}),
+                "[local] swarm takes a whole number of agents from 0 to 6",
+            ),
+            (
+                json!({"local": {"base": ""}}),
+                "[local] base takes the name of a branch or commit",
+            ),
+            (
+                json!({"swarm": {"agents": 0}}),
+                "[swarm] agents takes a whole number of agents from 1 to 6",
+            ),
+            (
+                json!({"swarm": {"timeout_minutes": 61}}),
+                "[swarm] timeout_minutes takes a number of minutes above 0, at most 60",
+            ),
+        ] {
+            let (key, value) = table.as_object().unwrap().iter().next().unwrap();
+            let message = with(key, value.clone()).map(|_| ()).unwrap_err();
+            assert!(message.contains(says), "{message}");
+        }
+    }
+
+    #[test]
+    fn an_overlay_merges_table_by_table_and_replaces_other_values() {
+        let mut config =
+            values(json!({"review": {"sessions": 2, "skills": ["a"]}, "ai": "claude"}));
+        lay_over(
+            &mut config,
+            &values(json!({"review": {"sessions": 1}, "ai": "devin", "local": {"swarm": 2}})),
+        );
+        assert_eq!(
+            Value::Object(config),
+            json!({"review": {"sessions": 1, "skills": ["a"]}, "ai": "devin", "local": {"swarm": 2}})
+        );
+    }
+
+    #[test]
+    fn a_swarm_runs_on_the_asks_ai_unless_jobs_names_its_own() {
+        let config = values(json!({"ai": "claude", "jobs": {"ask": "devin"}}));
+        assert_eq!(job_agent(&config, "swarm", None), "devin");
+        let config = values(json!({"ai": "claude", "jobs": {"ask": "devin", "swarm": "codex"}}));
+        assert_eq!(job_agent(&config, "swarm", None), "codex");
     }
 
     #[test]
@@ -1512,6 +1805,10 @@ mod tests {
                 go_cache_gb: 20.0,
                 history_days: HISTORY_DAYS,
                 clone_gb: CLONE_GB,
+                swarm_agents: 4,
+                swarm_angles: Vec::new(),
+                swarm_timeout: None,
+                local: Default::default(),
             },
             state: PathBuf::new(),
             login: String::new(),

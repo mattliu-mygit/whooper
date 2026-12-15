@@ -27,6 +27,7 @@ mod fetch;
 mod follow_ups;
 mod gaps;
 mod lines;
+mod local;
 mod locks;
 mod not_reviewed;
 mod parallel;

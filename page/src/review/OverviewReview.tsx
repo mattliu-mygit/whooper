@@ -102,7 +102,7 @@ export function OverviewReview(props: {
             views={props.views}
             top={top()}
             active={full() === null}
-            canDecide={!store.locked() && !removed()}
+            canDecide={!store.locked() && !removed() && !store.isLocal()}
             onShowDiff={() => props.onMode("diff")}
             onOpenInDiff={openInDiff}
             onDraftInDiff={draftInDiff}

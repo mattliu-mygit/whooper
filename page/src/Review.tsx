@@ -181,7 +181,9 @@ export function ReviewScreen(props: { store: PageStore; top?: JSX.Element; openA
           </ExplainScope>
         </div>
       </div>
-      <SubmitBar store={store} />
+      <Show when={!store.isLocal()}>
+        <SubmitBar store={store} />
+      </Show>
     </div>
   );
 }

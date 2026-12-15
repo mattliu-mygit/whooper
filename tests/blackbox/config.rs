@@ -81,7 +81,7 @@ fn the_example_config_loads_with_every_value_whooper_reads() {
     assert_eq!(got["ai"]["use"], "Devin");
     assert_eq!(
         got["runs_on"],
-        json!({"review": "devin", "ask": "devin", "poll": "devin", "rewrite_places": "devin"})
+        json!({"review": "devin", "ask": "devin", "poll": "devin", "rewrite_places": "devin", "swarm": "devin"})
     );
     assert_eq!(got["ask"]["timeout_minutes"], 30);
     assert_eq!(got["schedule"]["notify"], "notify.sh");
@@ -97,13 +97,15 @@ fn settings_get_fills_in_whoopers_defaults() {
         json!({
             "schedule": {"interval_minutes": 15, "start": "10:00", "end": "18:00", "days": ["mon", "tue", "wed", "thu", "fri"]},
             "poll": {"timeout_minutes": 10},
-            "ai": {"use": "Claude Code", "advanced": {"review": "Claude Code", "ask": SAME, "poll": "Claude Code", "rewrite_places": SAME}},
+            "ai": {"use": "Claude Code", "advanced": {"review": "Claude Code", "ask": SAME, "poll": "Claude Code", "rewrite_places": SAME, "swarm": SAME}},
             "agents": {"claude": {"review_model": "review-model", "poll_model": "poll-model", "budget_usd": 15},
                        "devin": {"review_model": "devin-review-model", "poll_model": "devin-poll-model"}},
             "review": {"timeout_minutes": 45, "parallel": 3, "sessions": 1, "stall_minutes": 10.0, "skills": ["review-skill", "language-skill"]},
             "ask": {"timeout_minutes": 30, "stall_minutes": 5.0},
             "sync": {"interval_minutes": 15, "skip_closed": true, "settle_minutes": 5},
-            "runs_on": {"review": "claude", "ask": "claude", "poll": "claude", "rewrite_places": "claude"},
+            "swarm": {"agents": 4, "angles": ["inputs", "failures", "concurrency", "callers", "trust", "tests"]},
+            "local": {"uncommitted": true, "skip": [], "swarm": 0},
+            "runs_on": {"review": "claude", "ask": "claude", "poll": "claude", "rewrite_places": "claude", "swarm": "claude"},
         })
     );
 }
@@ -122,11 +124,11 @@ fn a_config_without_ai_or_jobs_runs_every_job_on_claude_code() {
     let got = settings(&w);
     assert_eq!(
         got["ai"],
-        json!({"use": "Claude Code", "advanced": {"review": SAME, "ask": SAME, "poll": SAME, "rewrite_places": SAME}})
+        json!({"use": "Claude Code", "advanced": {"review": SAME, "ask": SAME, "poll": SAME, "rewrite_places": SAME, "swarm": SAME}})
     );
     assert_eq!(
         got["runs_on"],
-        json!({"review": "claude", "ask": "claude", "poll": "claude", "rewrite_places": "claude"})
+        json!({"review": "claude", "ask": "claude", "poll": "claude", "rewrite_places": "claude", "swarm": "claude"})
     );
 }
 
@@ -183,7 +185,7 @@ fn choosing_the_ai_in_a_config_from_before_ai_keeps_each_job_on_the_ai_the_form_
     use_config(&w, &before);
     assert_eq!(
         settings(&w)["ai"],
-        json!({"use": "Devin", "advanced": {"review": "Devin", "ask": "Claude Code", "poll": "Devin", "rewrite_places": "Claude Code"}})
+        json!({"use": "Devin", "advanced": {"review": "Devin", "ask": "Claude Code", "poll": "Devin", "rewrite_places": "Claude Code", "swarm": SAME}})
     );
     w.ok(&["settings", "set", r#"{"ai": {"use": "Codex CLI"}}"#]);
     let text = config_text(&w);
@@ -191,7 +193,7 @@ fn choosing_the_ai_in_a_config_from_before_ai_keeps_each_job_on_the_ai_the_form_
     assert!(text.contains("[jobs]\nreview = \"devin\"\npoll = \"devin\"\nask = \"claude\"\nrewrite_places = \"claude\"\n"), "{text}");
     assert_eq!(
         settings(&w)["runs_on"],
-        json!({"review": "devin", "ask": "claude", "poll": "devin", "rewrite_places": "claude"})
+        json!({"review": "devin", "ask": "claude", "poll": "devin", "rewrite_places": "claude", "swarm": "claude"})
     );
     // Same as above for reviews and polls moves them to the AI above.
     w.ok(&[
@@ -201,11 +203,11 @@ fn choosing_the_ai_in_a_config_from_before_ai_keeps_each_job_on_the_ai_the_form_
     ]);
     assert_eq!(
         settings(&w)["ai"],
-        json!({"use": "Codex CLI", "advanced": {"review": SAME, "ask": "Claude Code", "poll": SAME, "rewrite_places": "Claude Code"}})
+        json!({"use": "Codex CLI", "advanced": {"review": SAME, "ask": "Claude Code", "poll": SAME, "rewrite_places": "Claude Code", "swarm": SAME}})
     );
     assert_eq!(
         settings(&w)["runs_on"],
-        json!({"review": "codex", "ask": "claude", "poll": "codex", "rewrite_places": "claude"})
+        json!({"review": "codex", "ask": "claude", "poll": "codex", "rewrite_places": "claude", "swarm": "claude"})
     );
 }
 

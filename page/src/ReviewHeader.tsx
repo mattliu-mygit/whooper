@@ -21,7 +21,7 @@ export function rerunnable(store: PageStore): boolean {
   const review = store.entry();
   // A stalled review reruns too: whooper rerun stops it first.
   const idle = review?.outcome !== "running" || !!review?.progress?.stalled_since;
-  return !!review && !store.earlier() && idle && !review.skipped && review.repo !== null && review.head_sha !== null;
+  return !!review && !review.local && !store.earlier() && idle && !review.skipped && review.repo !== null && review.head_sha !== null;
 }
 
 /** The pull request's page on GitHub: whooper-status's url, or for a review that has none, the
@@ -45,6 +45,7 @@ function TitleRow(props: { store: PageStore; entry: StatusReview | null; onOpen(
   };
   const repo = () => props.entry?.repo ?? shown()?.run?.repo ?? null;
   const pr = () => props.entry?.pr ?? shown()?.run?.pr ?? null;
+  const local = () => props.entry?.local ?? shown()?.run?.local ?? null;
   const title = () => props.entry?.title ?? shown()?.title ?? null;
   const author = () => props.entry?.author ?? shown()?.author ?? null;
   // whooper-status's count of the run's diff.patch, or the same count of the diff whooper-show printed.
@@ -60,6 +61,19 @@ function TitleRow(props: { store: PageStore; entry: StatusReview | null; onOpen(
     });
   });
   return (
+    <Show
+      when={!local()}
+      fallback={
+        <div class="w-review-title">
+          <h1>{title() ?? `${local()!.branch} · local work`}</h1>
+          <p class="w-meta">
+            {[`Local work in ${local()!.path}`, repo(), local()!.snapshot ? "with uncommitted changes" : null, size()]
+              .filter(Boolean)
+              .join(" · ")}
+          </p>
+        </div>
+      }
+    >
     <Show when={repo() !== null && pr() !== null}>
       <div class="w-review-title">
         <h1>{title() ?? `${repo()}#${pr()}`}</h1>
@@ -77,6 +91,7 @@ function TitleRow(props: { store: PageStore; entry: StatusReview | null; onOpen(
             .join("")}
         </p>
       </div>
+    </Show>
     </Show>
   );
 }
@@ -157,8 +172,10 @@ export function ReviewHeader(props: {
         const canRerun = () => rerunnable(store);
         // whooper-skip stops a review that runs, and Whooper starts no new review of the PR until Undo.
         // A PR GitHub merged or closed before its review started left nothing to skip.
-        const canSkip = () => !earlier() && !removed() && review().submitted === null && review().outcome !== "not_reviewed";
-        const canRemove = () => !earlier() && !running() && !removed();
+        // Local work has no PR for Skip, Remove, Stop, or Rerun review to act on: review-local reviews it again.
+        const local = () => !!review().local;
+        const canSkip = () => !local() && !earlier() && !removed() && review().submitted === null && review().outcome !== "not_reviewed";
+        const canRemove = () => !local() && !earlier() && !running() && !removed();
         const newCommits = () =>
           !earlier() && !running() && review().head_sha !== null && review().pr_head_sha !== null && review().head_sha !== review().pr_head_sha;
         // A rebase that changed none of the PR's code carried the review to the PR's newest head.
@@ -281,7 +298,7 @@ export function ReviewHeader(props: {
               </Show>
             </div>
             <TitleRow store={store} entry={review()} onOpen={openPullRequest} />
-            <Show when={stalled() && !earlier() ? review().progress : null}>
+            <Show when={stalled() && !earlier() && !local() ? review().progress : null}>
               {(progress) => (
                 <div class="w-banner w-stalled" role="alert">
                   <span>

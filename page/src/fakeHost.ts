@@ -514,7 +514,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     const found = records.get(runId);
     if (found) return found;
     const listed = { ...fixtures.status(), ...options.status }.reviews.find((review) => review.run_id === runId);
-    if (!listed?.repo) return record(runId, command);
+    if (!listed?.repo || listed.pr === null) return record(runId, command);
     return { repo: listed.repo, pr: listed.pr, head_sha: listed.head_sha ?? "", outcome: listed.outcome };
   }
 

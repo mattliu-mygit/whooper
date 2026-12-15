@@ -2,6 +2,7 @@
 //! PR from one angle in a checkout of its own (ask_workspace::Pool::Swarm).
 
 use std::fs;
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -76,40 +77,139 @@ pub fn brief(angle: &Angle) -> String {
     )
 }
 
-/// What an ask record says of the swarm agent it is: its angle and that angle's title.
-pub fn record_of(angle: &Angle) -> Value {
-    json!({"angle": angle.id, "title": angle.title})
+/// What an ask record says of the swarm agent it is: its angle and that angle's title, and the AI,
+/// model, and time limit it runs on, which its conversation's follow-ups and retries keep. A model of
+/// None runs on the AI's own default, and a limit of None on [ask] timeout_minutes.
+pub fn record_of(angle: &Angle, ai: &str, model: Option<&str>, minutes: Option<f64>) -> Value {
+    json!({"angle": angle.id, "title": angle.title, "ai": ai, "model": model, "timeout_minutes": minutes})
 }
 
 fn die(message: impl Into<String>) -> Exit {
     Exit::new(1, format!("whooper-swarm: {}", message.into()))
 }
 
-/// whooper swarm <run-id> [--agents N] [--json]: starts N asks about the review, DEFAULT_AGENTS
-/// unless N says, one for each of the first N ANGLES, each `whooper ask <run-id> --swarm <angle>` in a
-/// session of its own, so they go on after this command ends, and returns once each has written its
-/// record, saying which ask each is. An ask that ends before it wrote one, as when the review still
-/// runs, stops the swarm with its reason; the asks started before it go on.
+/// The options of whooper swarm, which whooper review-local passes on for its --swarm.
+#[derive(Default)]
+pub struct Options {
+    pub agents: Option<usize>,
+    pub angles: Option<Vec<String>>,
+    pub ai: Option<String>,
+    pub model: Option<String>,
+    pub minutes: Option<f64>,
+}
+
+impl Options {
+    /// Takes the option arg, one of --agents, --angles, --ai, --model, and --timeout, with its value
+    /// from rest, under the name `prefix` adds (such as --swarm-ai for "swarm-"); false for any other
+    /// arg.
+    pub fn take<'a>(
+        &mut self,
+        prefix: &str,
+        arg: &str,
+        rest: &mut impl Iterator<Item = &'a String>,
+    ) -> Result<bool> {
+        let Some(name) = arg.strip_prefix("--").and_then(|a| a.strip_prefix(prefix)) else {
+            return Ok(false);
+        };
+        if !["agents", "angles", "ai", "model", "timeout"].contains(&name) {
+            return Ok(false);
+        }
+        let value = rest
+            .next()
+            .ok_or_else(|| die(format!("{arg} needs a value")))?;
+        match name {
+            "agents" => {
+                self.agents = Some(
+                    value
+                        .parse()
+                        .ok()
+                        .filter(|n| (1..=ANGLES.len()).contains(n))
+                        .ok_or_else(|| {
+                            die(format!(
+                                "{arg} takes a number from 1 to {}, not {value}",
+                                ANGLES.len()
+                            ))
+                        })?,
+                );
+            }
+            "angles" => {
+                let list: Vec<String> = value.split(',').map(|a| a.trim().to_string()).collect();
+                if let Some(bad) = list.iter().find(|a| angle(a).is_none()) {
+                    return Err(die(format!(
+                        "no swarm angle {bad}; the angles are {}",
+                        ANGLES.map(|a| a.id).join(", ")
+                    )));
+                }
+                self.angles = Some(list);
+            }
+            "ai" => {
+                if crate::agent::Agent::from_name(value).is_none() {
+                    return Err(die(format!(
+                        "{arg} takes {}, not {value}",
+                        crate::agent::names()
+                    )));
+                }
+                self.ai = Some(value.clone());
+            }
+            "model" => self.model = Some(value.clone()),
+            _ => {
+                self.minutes = Some(
+                    value
+                        .parse()
+                        .ok()
+                        .filter(|&n: &f64| n > 0.0 && n <= crate::config::MAX_ASK_MINUTES)
+                        .ok_or_else(|| {
+                            die(format!(
+                                "{arg} takes a number of minutes above 0, at most {}, not {value}",
+                                crate::config::MAX_ASK_MINUTES
+                            ))
+                        })?,
+                );
+            }
+        }
+        Ok(true)
+    }
+
+    /// The settings these options lay over the config for the swarm's asks (config::OVERLAY): the
+    /// AI as [jobs] swarm, the model as every AI's swarm_model, the limit as [swarm] timeout_minutes.
+    fn overlay(&self) -> Value {
+        let mut overlay = json!({});
+        if let Some(ai) = &self.ai {
+            overlay["jobs"] = json!({"swarm": ai});
+        }
+        if let Some(model) = &self.model {
+            overlay["agents"] = crate::agent::Agent::ALL
+                .iter()
+                .map(|agent| (agent.name().to_string(), json!({"swarm_model": model})))
+                .collect::<serde_json::Map<String, Value>>()
+                .into();
+        }
+        if let Some(minutes) = self.minutes {
+            overlay["swarm"] = json!({"timeout_minutes": minutes});
+        }
+        overlay
+    }
+}
+
+/// whooper swarm <run-id> [--agents N] [--angles a,b] [--ai AI] [--model M] [--timeout MIN] [--json]:
+/// starts N asks about the review, [swarm] agents unless N says, one for each of the first N angles,
+/// [swarm] angles unless --angles says, each `whooper ask <run-id> --swarm <angle>` in a session of
+/// its own, so they go on after this command ends, and returns once each has written its record,
+/// saying which ask each is. --ai, --model, and --timeout reach the asks as settings over the config
+/// (Options::overlay). An ask that ends before it wrote one, as when the review still runs, stops the
+/// swarm with its reason; the asks started before it go on.
 pub fn swarm(args: &[String]) -> Result<()> {
-    let usage = || die("usage: whooper swarm <run-id> [--agents N] [--json]");
-    let (mut run_id, mut agents, mut as_json) = (None, DEFAULT_AGENTS, false);
+    let usage = || {
+        die(
+            "usage: whooper swarm <run-id> [--agents N] [--angles a,b] [--ai AI] [--model M] [--timeout MIN] [--json]",
+        )
+    };
+    let (mut run_id, mut options, mut as_json) = (None, Options::default(), false);
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         match arg.as_str() {
-            "--agents" => {
-                let n = rest.next().ok_or_else(usage)?;
-                agents = n
-                    .parse()
-                    .ok()
-                    .filter(|n| (1..=ANGLES.len()).contains(n))
-                    .ok_or_else(|| {
-                        die(format!(
-                            "--agents takes a number from 1 to {}, not {n}",
-                            ANGLES.len()
-                        ))
-                    })?;
-            }
             "--json" => as_json = true,
+            _ if options.take("", arg, &mut rest)? => {}
             _ if run_id.is_none() && !arg.starts_with("--") => run_id = Some(arg.clone()),
             _ => return Err(usage()),
         }
@@ -117,26 +217,73 @@ pub fn swarm(args: &[String]) -> Result<()> {
     let run_id = run_id.ok_or_else(usage)?;
     let whooper = Whooper::load()?;
     let run = crate::status::run_dir(&whooper.state, &run_id, "whooper-swarm")?;
+    let started = start(&whooper, &run, &run_id, &options)?;
+    if as_json {
+        println!(
+            "{}",
+            fsx::pretty(&json!({"run_id": run_id, "asks": started}))
+        );
+    } else {
+        let names: Vec<String> = started
+            .iter()
+            .map(|a| format!("ask {} ({})", a["id"], a["title"].as_str().unwrap_or("")))
+            .collect();
+        println!(
+            "Started {} agents trying to break the PR: {}.",
+            started.len(),
+            names.join(", ")
+        );
+    }
+    Ok(())
+}
+
+/// Starts the swarm's asks on run (whooper swarm), returning {id, angle, title} of each.
+pub fn start(whooper: &Whooper, run: &Path, run_id: &str, options: &Options) -> Result<Vec<Value>> {
+    let angles = options
+        .angles
+        .clone()
+        .unwrap_or_else(|| whooper.limits.swarm_angles.clone());
+    let agents = options.agents.unwrap_or(whooper.limits.swarm_agents);
+    if agents > angles.len() {
+        return Err(die(format!(
+            "{agents} agents need {agents} angles, and only {} are chosen: {}",
+            angles.len(),
+            angles.join(", ")
+        )));
+    }
+    // Over any settings this command itself runs with, as under whooper review-local.
+    let mut overlay = std::env::var(crate::config::OVERLAY)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    if let Value::Object(mine) = options.overlay() {
+        crate::config::lay_over(&mut overlay, &mine);
+    }
     let me = fsx::me()?;
     let mut started = Vec::new();
-    for angle in &ANGLES[..agents] {
-        let before: Vec<Value> = known(&run);
+    for angle in angles[..agents].iter().filter_map(|id| angle(id)) {
+        let before: Vec<Value> = known(run);
         let errors = tempfile::NamedTempFile::new()?;
         let mut command = Command::new(&me);
         command
-            .args(["ask", &run_id, "--swarm", angle.id])
+            .args(["ask", run_id, "--swarm", angle.id])
+            .env(
+                crate::config::OVERLAY,
+                Value::Object(overlay.clone()).to_string(),
+            )
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(errors.reopen()?);
         let mut child = proc::spawn(&mut command)?;
         let waited = Instant::now();
         let n = loop {
-            if let Some(n) = new_record(&run, &before, angle) {
+            if let Some(n) = new_record(run, &before, angle) {
                 break n;
             }
             if let Some(status) = child.try_wait()? {
                 // An ask that answered at once has its record too.
-                if let Some(n) = new_record(&run, &before, angle) {
+                if let Some(n) = new_record(run, &before, angle) {
                     break n;
                 }
                 let said = fs::read_to_string(errors.path()).unwrap_or_default();
@@ -164,23 +311,7 @@ pub fn swarm(args: &[String]) -> Result<()> {
         };
         started.push(json!({"id": n, "angle": angle.id, "title": angle.title}));
     }
-    if as_json {
-        println!(
-            "{}",
-            fsx::pretty(&json!({"run_id": run_id, "asks": started}))
-        );
-    } else {
-        let names: Vec<String> = started
-            .iter()
-            .map(|a| format!("ask {} ({})", a["id"], a["title"].as_str().unwrap_or("")))
-            .collect();
-        println!(
-            "Started {} agents trying to break the PR: {}.",
-            started.len(),
-            names.join(", ")
-        );
-    }
-    Ok(())
+    Ok(started)
 }
 
 /// The numbers of the run's saved asks now.

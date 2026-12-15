@@ -1,0 +1,68 @@
+---
+name: whooper-local-review
+description: Use when you have finished a coherent change in a checkout of a repo Whooper reviews and want a full code review before opening a pull request, or the user asks for a Whooper review, a local review, or a swarm of agents to try to break the change.
+---
+
+# Whooper local review
+
+`whooper review-local` gives work in a checkout the review Whooper gives a pull request: the repo's
+setup script, untested changed lines, callers of the changed code, the user's review skills, a
+walkthrough, and mutation testing, then optionally a swarm of agents that each try to break the
+change. It changes nothing in the checkout and posts nothing: uncommitted changes are reviewed from a
+snapshot only Whooper's clone holds.
+
+A review is a paid agent run of 10 to 30 minutes. Run it at milestones, not after every edit.
+
+## When
+
+- After a coherent change builds and its tests pass, before you ask the user to look or open a PR.
+- When the user asks for a Whooper review, a local review, or a swarm on the change.
+- Not for a one-line fix, and not again until you changed something the last review would see.
+
+## Run it
+
+From the checkout, or with its path:
+
+```sh
+bin/whooper review-local --wait --json            # from Whooper's folder: add the checkout's path
+whooper review-local ~/code/widgets --wait --json
+```
+
+Useful options (each overrides the user's `[local]`, `[review]`, or `[swarm]` setting for this run):
+
+| Option | Use |
+| --- | --- |
+| `--base REF` | Compare to another branch, such as the parent of a stacked branch |
+| `--committed` | Leave uncommitted changes out |
+| `--skip gaps,mutation` | Finish sooner; steps: setup, gaps, connections, examples, mutation |
+| `--sessions 1` | One review session instead of the user's setting |
+| `--swarm N` | Then start N agents (up to 6) that try to break the change, and wait for them |
+| `--swarm-angles trust,inputs` | Pick the swarm's angles: inputs, failures, concurrency, callers, trust, tests |
+| `--ai`, `--model`, `--swarm-ai`, `--swarm-model` | Run on another AI or model |
+
+Run it with a long tool timeout (45 minutes, or 75 with `--swarm`). Without `--wait` it prints the run
+ID and the review goes on; the user sees it on Whooper's page under "Your local work".
+
+## Read the result
+
+`--json` prints `status` (`reviewed`, `skipped`, or `failed` with `failure`), `verdict`
+(`approve_once_ci_passes` or `look_first`) with `verdict_reason`, `findings` (each `path`, `line`,
+`kind`, `title`, and `draft`, the comment as the user would post it), and `swarm` (each agent's
+`angle`, `status`, and `answer`, which lists the breaks it reproduced with the command that shows
+each). The command exits 1 when the review failed.
+
+## Act on it
+
+1. For each finding and each reproduced break, check it against the code yourself. Fix what holds.
+2. For one you disagree with, say why in your report to the user; do not silently drop it.
+3. Re-run the review once after the fixes if they were substantial, not for each fix.
+4. Tell the user the run ID, what you fixed, and what you left and why. A clean review is not the
+   user's approval: they still review the PR.
+
+## When it refuses
+
+- "names a repo in Whooper's config": the checkout's remote is not a repo Whooper reviews; pass
+  `--repo owner/repo` if it is one under another remote, else Whooper can't review it.
+- "nothing to review": no changes since the base; check `--base`.
+- "the review ended before it started": read the message; a review of the same branch may already
+  run.
