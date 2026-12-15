@@ -546,6 +546,16 @@ detail line, such as `Can't start this round: outside review hours (10:00–18:0
 A stack's group keeps its PRs together, bottom first: its rows have no handle, and a row can move before
 or after the group.
 
+`bin/whooper queue remove owner/repo#12` takes PR 12's waiting review off the queue, a review you
+requested or one a sync or a poll queued: its record at the PR's head says `unqueued`, the PR leaves
+the recheck list and `queue-order.json`, and the running round drops it before it starts, which the
+command waits up to 3 seconds for, so whooper-status no longer lists it once the command ends. Rounds
+after it leave the PR alone at that head, even while GitHub still requests your review; new commits a
+sync finds, or a new request, queue it again. Several `--item owner/repo#12` take each off, with one
+JSON result for each. It fails, changing nothing, for a PR with no review waiting, as one that runs.
+Prompting Time runs it as the manifest's `queue-remove` action, Take off the queue in a waiting row's ⋯
+menu, or for the rows you selected.
+
 ```sh
 bin/whooper show <run-id>   # one review in full, for its review screen
 bin/whooper show <run-id> --asks   # only its asks, as the page reads them while an answer streams in

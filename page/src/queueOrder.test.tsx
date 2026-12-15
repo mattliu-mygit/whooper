@@ -139,13 +139,22 @@ describe("moving reviews in the queue", () => {
       await waitFor(() => expect(screen.queryAllByRole("menuitem")).toHaveLength(0));
       return names;
     };
-    expect(await items(150)).toEqual(["Open", "Move down⌥↓"]);
+    expect(await items(150)).toEqual(["Open", "Select", "Move down⌥↓", "Take off the queue"]);
     // The next round's only review moves up into the running round's queue.
-    expect(await items(160)).toEqual(["Open", "Move to top", "Move up⌥↑"]);
+    expect(await items(160)).toEqual(["Open", "Select", "Move to top", "Move up⌥↑", "Take off the queue"]);
     click(within(rowOf(reviewing, 152)).getByRole("button", { name: "Actions for PR 152" }));
     click(await screen.findByRole("menuitem", { name: /^Move to top/ }));
     await waitFor(() => expect(titles(reviewing).slice(1)).toEqual(["PR 152", "PR 150", "PR 151", "PR 160"]));
     await waitFor(() => expect(host.calls("queue-move")).toEqual([[PR(152), "--before", PR(150), "--json"]]));
+  });
+
+  it("takes a waiting review off the queue from its ⋯ menu, by its PR", async () => {
+    const { host, reviewing } = await open();
+    click(within(rowOf(reviewing, 151)).getByRole("button", { name: "Actions for PR 151" }));
+    click(await screen.findByRole("menuitem", { name: "Take off the queue" }));
+    await waitFor(() => expect(host.calls("queue-remove")).toEqual([[PR(151)]]));
+    await waitFor(() => expect(titles(reviewing)).not.toContain("PR 151"));
+    expect(titles(reviewing)).toHaveLength(4);
   });
 
   it("puts a row back and says why when Whooper refuses the move", async () => {
@@ -193,7 +202,7 @@ describe("moving reviews in the queue", () => {
     expect(titles(reviewing).slice(1)).toEqual(["PR 150", "PR 160", "PR 151", "PR 152"]);
     click(within(rowOf(reviewing, 160)).getByRole("button", { name: "Actions for PR 160" }));
     await screen.findByRole("menuitem", { name: "Open" });
-    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Open", "Move to top", "Move up⌥↑", "Move down⌥↓"]);
+    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Open", "Select", "Move to top", "Move up⌥↑", "Move down⌥↓", "Take off the queue"]);
   });
 
   it("moves the next round's top row to the end of the running round's queue with Alt+↑, and Move to top puts it first", async () => {

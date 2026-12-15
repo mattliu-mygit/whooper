@@ -937,6 +937,17 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         stopped.add(runId);
         changed([`runs/${runId}/stopped-by-user`]);
         return `stopped ${runId}; Whooper won't retry it on its own, and bin/whooper rerun ${runId} starts it again`;
+      case "queue-remove": {
+        // As whooper queue remove: the PR's waiting review, a request or one the queue lists, leaves.
+        const queued = options.status?.queued ?? [];
+        const listed = queued.some((q) => `${q.repo}#${q.pr}` === runId);
+        if (!requested.has(runId) && !listed)
+          throw new Error(`whooper queue remove: ${runId} has no review waiting to start; whooper status lists those under queued`);
+        requested.delete(runId);
+        if (listed) options.status = { ...options.status, queued: queued.filter((q) => `${q.repo}#${q.pr}` !== runId) };
+        changed(["rechecks"]);
+        return `took ${runId}'s review off the queue; a new request, or new commits a sync finds, queue it again`;
+      }
       case "start-now": {
         const all = marked();
         const review = all.reviews.find((r) => r.run_id === runId);
@@ -1298,7 +1309,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     if (action === "explain-code") return explainCode(args);
     if (action === "check") return check();
     await options.wait?.(action, args);
-    if (action === "skip" || action === "stop" || action === "remove" || action === "retry" || action === "review-anyway" || action === "start-now")
+    if (action === "skip" || action === "stop" || action === "remove" || action === "retry" || action === "review-anyway" || action === "start-now" || action === "queue-remove")
       return actOnRuns(action, args);
     const refusal = options.refuse?.(action, args);
     if (refusal) throw new Error(refusal);

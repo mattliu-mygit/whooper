@@ -63,6 +63,16 @@ pub fn write_record(state: &Path, item: &Object, status: &str) -> Result<()> {
     Ok(())
 }
 
+/// The record status whooper queue remove writes at a queued review's head: no round starts that
+/// review, and select drops the PR's work at that head, while new commits or a new request queue it
+/// again.
+pub const UNQUEUED: &str = "unqueued";
+
+/// Whether the user took item's review off the queue (UNQUEUED) at its head.
+pub fn unqueued(state: &Path, item: &Object) -> bool {
+    read_object(&record_path(state, item)).is_some_and(|r| str_of(&r, "status") == Some(UNQUEUED))
+}
+
 /// The recheck list's file for the item's PR: rechecks/<owner>-<repo>-<pr>.json.
 pub fn recheck_path(state: &Path, item: &Object) -> PathBuf {
     state.join("rechecks").join(format!(

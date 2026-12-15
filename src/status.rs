@@ -1291,7 +1291,9 @@ impl<'a> Reader<'a> {
                 let found = chosen
                     .iter()
                     .rev()
-                    .find(|i| format!("{}#{}", str_of(i, "repo").unwrap_or(""), i["pr"]) == name);
+                    .find(|i| format!("{}#{}", str_of(i, "repo").unwrap_or(""), i["pr"]) == name)
+                    // One the user took off the queue, which the round has yet to drop, waits no more.
+                    .filter(|i| !crate::work::unqueued(self.state, i));
                 from_round.extend(found.map(|i| (i.clone(), "this-round")));
             }
         }

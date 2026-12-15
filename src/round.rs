@@ -606,6 +606,26 @@ pub fn start_now(state: &Path, items: &[Object]) -> Vec<Start> {
     }
 }
 
+/// Waits up to START_WAIT for the running round's queue, as round.json lists it, to no longer hold pr,
+/// as once the round dropped a review the user took off the queue.
+pub fn wait_dropped(state: &Path, pr: &str) {
+    let deadline = std::time::Instant::now() + START_WAIT;
+    while std::time::Instant::now() < deadline {
+        let round_lock = state.join("round.lock");
+        let holds = lock::pid_in(&round_lock)
+            .and_then(|_| fsx::read_json(&round_lock.join("round.json")))
+            .is_some_and(|round| {
+                round["queued"]
+                    .as_array()
+                    .is_some_and(|prs| prs.iter().any(|p| p == pr))
+            });
+        if !holds {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 /// The recheck list's items a sync the user ran or whooper start asked to start now (start_listed):
 /// those select would start, each with how it starts, and those it holds back, with why.
 pub struct Asked {
@@ -850,10 +870,30 @@ pub fn round(user: bool) -> Result<()> {
                 selected_items.extend(arranged);
                 last_order = order;
             }
-            if added || reordered {
+            // A review the user took off the queue (whooper queue remove) leaves it before it starts.
+            let mut dropped = false;
+            let mut at = next;
+            while at < selected_items.len() {
+                if work::unqueued(&state, &selected_items[at]) {
+                    let item = selected_items.remove(at);
+                    println!(
+                        "--- {} {} not started: you took it off the queue",
+                        pr_of(&item),
+                        str_of(&item, "kind").unwrap_or("")
+                    );
+                    dropped = true;
+                } else {
+                    at += 1;
+                }
+            }
+            if added || reordered || dropped {
                 held = None;
                 write_selected(&items, &selected_items)?;
                 record.insert("selected".into(), json!(selected_items.len()));
+            }
+            if dropped {
+                note(&mut record, &selected_items, next, &running);
+                save(&record_path, &Value::Object(record.clone()))?;
             }
             // Reviews start in the queue's order, while fewer than parallel_for run. Once one
             // stopped at a cause that stops every review, the rest wait; those running go on.

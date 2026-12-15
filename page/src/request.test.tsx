@@ -101,6 +101,23 @@ describe("Request a review", () => {
     await waitFor(() => expect(host.opened).toEqual(["https://github.com/example-org/widgets/pull/302"]));
   });
 
+  it("takes a queued request off the queue from its row's ⋯ menu", async () => {
+    const host = renderWithFakeHost({ openOnReady: "/" });
+    const box = await openBox();
+    ask(box, "#302");
+    const list = await within(box).findByRole("list", { name: "Pull requests found" });
+    click(within(list).getByRole("checkbox", { name: "Queue Show ledger rows in the runs table" }));
+    click(within(box).getByRole("button", { name: "Queue 2 reviews" }));
+    const reviewing = await screen.findByRole("list", { name: "Reviewing" });
+    await waitFor(() => expect(reviewing.querySelector('[data-row="request:example-org/widgets#302"]')).not.toBeNull());
+    const row = reviewing.querySelector<HTMLElement>('[data-row="request:example-org/widgets#302"]')!;
+    click(within(row).getByRole("button", { name: /^Actions for / }));
+    click(await screen.findByRole("menuitem", { name: "Take off the queue" }));
+    await waitFor(() => expect(host.calls("queue-remove")).toEqual([["example-org/widgets#302"]]));
+    await waitFor(() => expect(reviewing.querySelector('[data-row="request:example-org/widgets#302"]')).toBeNull());
+    expect(reviewing.querySelector('[data-row="request:example-org/widgets#303"]')).not.toBeNull();
+  });
+
   it("queues 40 picks in calls of at most 64 arguments, and says which picks could not be queued", async () => {
     /** 40 open PRs of example-org/widgets, #1 to #40, none reviewed, with #40 running when queued. */
     const forty = (text: string): RequestedPr[] =>

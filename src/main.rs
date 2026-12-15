@@ -214,7 +214,8 @@ enum Command {
     },
     /// Changes the order the reviews that wait start in: move <owner/repo#123> --before
     /// <owner/repo#123> | --top | --bottom. Running reviews go on; the holds, the hours, and
-    /// which round starts a review stay as they were.
+    /// which round starts a review stay as they were. remove <owner/repo#123> takes a PR's waiting
+    /// review off the queue.
     Queue {
         #[command(subcommand)]
         action: QueueAction,
@@ -472,6 +473,14 @@ enum QueueAction {
         /// running round, as JSON.
         #[arg(long)]
         json: bool,
+    },
+    /// Takes PRs' waiting reviews off the queue, so they don't start; new commits a sync finds, or a
+    /// new request, queue a PR again.
+    Remove {
+        #[arg(long = "item")]
+        item: Vec<String>,
+        /// The PR whose waiting review leaves the queue, as owner/repo#123.
+        pr: Option<String>,
     },
 }
 
@@ -829,6 +838,11 @@ fn run(cli: Cli) -> Result<()> {
                     })?
                 }
                 Command::Queue {
+                    action: QueueAction::Remove { item, pr },
+                } => each(&runs_of(item, pr, "queue")?, |pr| {
+                    queue_order::remove(&state, pr, || status::queued(&state, repos))
+                })?,
+                Command::Queue {
                     action:
                         QueueAction::Move {
                             pr,
@@ -892,6 +906,9 @@ fn usage(command: &str) -> Option<&'static str> {
         "stop" => "usage: whooper stop (<run-id> | --item <run-id>...)",
         "skip" => "usage: whooper skip (<run-id> | --item <run-id>...) [--undo]",
         "remove" => "usage: whooper remove (<run-id> | --item <run-id>...) [--undo]",
+        "queue" => {
+            "usage: whooper queue move <owner/repo#123> (--before <owner/repo#123> | --after <owner/repo#123> | --top | --bottom) [--json] | remove (<owner/repo#123> | --item <owner/repo#123>...)"
+        }
         "settings" => "usage: whooper settings get | set <json>",
         "sync" => "usage: whooper sync [--run <run-id>]",
         "check" => "usage: whooper check",

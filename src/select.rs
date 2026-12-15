@@ -162,6 +162,11 @@ pub fn select_work(
             if from_list {
                 finished.push(item.clone());
             }
+        } else if status == Some(crate::work::UNQUEUED) {
+            reason = Some("taken off the queue by the user at this head".into());
+            if from_list {
+                finished.push(item.clone());
+            }
         } else if removed_request(state, item) {
             reason = Some("removed by the user".into());
             if from_list {
@@ -879,6 +884,33 @@ mod tests {
         );
         // Only the PR's newest run counts: a skip of an earlier review holds nothing back.
         state.make_run("20310801T140000Z-12", &listed, Some(SKIPPED_BY_USER));
+        assert_eq!(
+            got(state.select(std::slice::from_ref(&standing), &[])),
+            (vec![standing], vec![], vec![])
+        );
+    }
+
+    #[test]
+    fn a_review_taken_off_the_queue_is_dropped_at_its_head_until_new_commits_or_a_new_request() {
+        let state = State::new();
+        let standing = with(&item(), json!({"source": "github_request"}));
+        state.record("head3.first_review.json", crate::work::UNQUEUED, 0);
+        assert_eq!(
+            got(state.select(std::slice::from_ref(&standing), &[])),
+            (
+                vec![],
+                dropped(&standing, "taken off the queue by the user at this head"),
+                vec![]
+            )
+        );
+        // New commits are another head, with no record yet.
+        let newer = with(&standing, json!({"head_sha": "head4"}));
+        assert_eq!(
+            got(state.select(std::slice::from_ref(&newer), &[])),
+            (vec![newer], vec![], vec![])
+        );
+        // A new request writes retry over it, as whooper request does.
+        state.record("head3.first_review.json", "retry", 0);
         assert_eq!(
             got(state.select(std::slice::from_ref(&standing), &[])),
             (vec![standing], vec![], vec![])

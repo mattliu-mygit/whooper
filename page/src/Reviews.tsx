@@ -156,6 +156,8 @@ interface Row {
   running: boolean;
   /** Whether it reviews local work, which has no PR. */
   local?: boolean;
+  /** For a review that waits to start, its PR, owner/repo#12, which Take off the queue names. */
+  queuedPr?: string;
   /** A running review's progress, and the words of its detail that the page replaces with what the
    * progress says now, "Agent · 12 min · last activity 20 s ago". */
   progress?: { words: string; value: Progress };
@@ -287,7 +289,7 @@ function groupStacks(sections: Section[], whole: (id: string) => StackPr[] | nul
   });
 }
 
-export type RowAction = "skip" | "unskip" | "stop" | "remove" | "restore" | "retry" | "anyway" | "start" | "rewrite";
+export type RowAction = "skip" | "unskip" | "stop" | "remove" | "restore" | "retry" | "anyway" | "start" | "unqueue" | "rewrite";
 
 /** What each row action calls, and how its notice words what it did: `what` is the review's quoted
  * title, or "3 reviews". Skip and Remove offer Undo, which is Undo skip and Restore. `counted` puts how
@@ -303,7 +305,7 @@ export const ACTIONS: Record<
     asks: string;
     /** What `asks` says instead when every review it runs on is of local work, which has no PR. */
     asksLocal?: string;
-    command: "skip" | "stop" | "remove" | "retry" | "review-anyway" | "start-now" | "rewrite-places";
+    command: "skip" | "stop" | "remove" | "retry" | "review-anyway" | "start-now" | "queue-remove" | "rewrite-places";
     flags: string[];
     done(what: string, outcomes: Outcome[]): string;
     /** What the list's line says the moment the action is pressed, for `what` of `count` reviews. */
@@ -410,6 +412,19 @@ export const ACTIONS: Record<
     done: (what, outcomes) => startedText(outcomes.map((outcome) => startOf(outcome.printed!)), "queued review", what),
     pending: (what, count) => (count === 1 ? `Starting the queued review of ${what}…` : `Starting ${plural(count, "queued review")}…`),
     row: "starting…",
+  },
+  // Take off the queue, for a review that waits to start: it doesn't start, and new commits a sync
+  // finds, or a new request, queue its PR again.
+  unqueue: {
+    label: "Take off the queue",
+    counted: (count) => `Take ${count} off the queue`,
+    verb: "Take off",
+    asks: "Their reviews don't start. New commits a sync finds, or a new request, queue them again.",
+    command: "queue-remove",
+    flags: [],
+    done: (what) => `Took ${what} off the queue.`,
+    pending: (what) => `Taking ${what} off the queue…`,
+    row: "taking off the queue…",
   },
   // Rewrite places, for a review whose places to look are from before each said what the code is
   // for, what could go wrong, and what to check. whooper rewrite-places runs as many at once as
@@ -584,8 +599,9 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters; stac
         size: sizeWords(request),
         day: null,
         text: `${title} ${detail}`,
-        menu: [],
+        menu: ["unqueue"],
         running: false,
+        queuedPr: `${request.repo}#${request.pr}`,
       },
     };
   };
@@ -610,8 +626,9 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters; stac
         size: null,
         day: null,
         text: `${title} ${detail} ${name}`,
-        menu: queued.can_start && queued.run_id ? ["start"] : [],
+        menu: queued.can_start && queued.run_id ? ["start", "unqueue"] : ["unqueue"],
         running: false,
+        queuedPr: name,
         queue: queued.when ? { pr: name, when: queued.when } : undefined,
       },
     };
@@ -1162,7 +1179,14 @@ function RowList(props: {
       const progress = (done: number, total: number) => feedback.progress(`${words} ${done} of ${total} done`);
       try {
         outcomes =
-          rows.length > 0 ? await store.actOn(command as Exclude<typeof command, "rewrite-places">, rows.map((r) => r.runId ?? r.id), flags, progress) : [];
+          rows.length > 0
+            ? await store.actOn(
+                command as Exclude<typeof command, "rewrite-places">,
+                rows.map((r) => (action === "unqueue" ? r.queuedPr! : (r.runId ?? r.id))),
+                flags,
+                progress,
+              )
+            : [];
       } finally {
         // Once the call returns, or throws, no row says it runs: each says what Whooper now lists,
         // such as "Rerun starting…".
@@ -1212,7 +1236,7 @@ function RowList(props: {
     if (store.heldNow() || (action === "rewrite" ? rewrites.busy() : feedback.busy())) return;
     const fit = fitting(rows, action);
     const left = rows.filter((row) => !row.menu.includes(action));
-    if (fit.length > 1 && (ask || action === "remove" || action === "anyway")) setConfirming({ action, rows: fit, left });
+    if (fit.length > 1 && (ask || action === "remove" || action === "anyway" || action === "unqueue")) setConfirming({ action, rows: fit, left });
     else await apply(fit, action, left);
   }
 

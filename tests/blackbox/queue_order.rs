@@ -3,7 +3,8 @@
 //! goes on; whooper status lists the queue in the new order at once; the order never lets a review
 //! past the [schedule] hours; and Start now takes its PR off the order. A review that waits for the
 //! next round, moved among the running round's queue, joins that round and starts there, unless a
-//! pause or the hours hold it back, which the move says.
+//! pause or the hours hold it back, which the move says. whooper queue remove takes a waiting review
+//! off the queue, so neither the running round nor a later one starts it at that head.
 
 use std::fs;
 
@@ -304,4 +305,47 @@ fn a_later_review_that_a_pause_or_the_hours_hold_back_stays_out_of_the_running_r
     wait_for("the round to end", || !history(&w).is_empty());
     let text = fs::read_to_string(&log).unwrap();
     assert_eq!(started_reviews(&text), [name(12), name(13)], "{text}");
+}
+
+#[test]
+fn a_review_taken_off_the_queue_never_starts_nor_does_a_later_rounds_at_that_head() {
+    let w = Whooper::new();
+    let agents = w.root().join("agents");
+    let gate = w.root().join("gate");
+    fake_prs(&w, &[12, 13, 14], 1, &gated(&agents, &gate));
+    let log = w.root().join("log");
+    let _run = w.start(&["run"], &log);
+    wait_for("PR 12's review to run", || {
+        lines(&agents.join("order")).len() == 1
+    });
+    assert_eq!(
+        w.ok(&["queue", "remove", &name(13)]),
+        format!(
+            "took {}'s review off the queue; a new request, or new commits a sync finds, queue it again\n",
+            name(13)
+        )
+    );
+    // whooper status no longer lists it, at once.
+    assert_eq!(
+        queue(&w.status()),
+        vec![entry(14, "this-round", "waits", 0)]
+    );
+    // The review that runs, and a PR with nothing queued, have no review to take off.
+    for pr in [12, 13] {
+        let refused = w.run(&["queue", "remove", &name(pr)]);
+        assert_eq!(
+            String::from_utf8_lossy(&refused.stderr),
+            format!(
+                "whooper queue remove: {} has no review waiting to start; whooper status lists those under queued\n",
+                name(pr)
+            )
+        );
+    }
+    fs::write(&gate, "").unwrap();
+    wait_for("the round to end", || !history(&w).is_empty());
+    // GitHub still requests PR 13 at the same head, which a later round leaves alone.
+    w.ok(&["check"]);
+    wait_for("the check's round to end", || history(&w).len() >= 2);
+    let text = fs::read_to_string(&log).unwrap();
+    assert_eq!(started_reviews(&text), [name(12), name(14)], "{text}");
 }
