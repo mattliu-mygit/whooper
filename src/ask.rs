@@ -83,7 +83,7 @@ pub fn ask(args: &[String]) -> Result<()> {
     let (mut quote, mut from, mut thread, mut as_json) = (None, None, None, false);
     let (mut retry, mut stop, mut resume) = (None, None, None);
     let (mut queue, mut queued) = (None, Vec::new());
-    let mut swarm = None;
+    let (mut swarm, mut capture) = (None, None);
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         match arg.as_str() {
@@ -97,14 +97,36 @@ pub fn ask(args: &[String]) -> Result<()> {
             "--queue" => queue = Some(rest.next().ok_or_else(usage)?.clone()),
             "--queued" => queued.push(rest.next().ok_or_else(usage)?.clone()),
             "--swarm" => swarm = Some(rest.next().ok_or_else(usage)?.clone()),
+            "--capture" => {
+                let n = rest.next().ok_or_else(usage)?;
+                capture =
+                    Some(n.parse::<u64>().ok().filter(|&n| n > 0).ok_or_else(|| {
+                        die(format!("--capture takes a capture's number, not {n}"))
+                    })?);
+            }
             "--json" => as_json = true,
             _ if run_id.is_none() => run_id = Some(arg.clone()),
             _ if question.is_none() => question = Some(arg.clone()),
             _ => return Err(usage()),
         }
     }
+    if capture.is_some()
+        && (swarm.is_some()
+            || question.is_some()
+            || finding.is_some()
+            || quote.is_some()
+            || thread.is_some()
+            || retry.is_some()
+            || stop.is_some()
+            || resume.is_some()
+            || queue.is_some())
+    {
+        return Err(die(
+            "--capture starts a conversation with the capture's brief, so it takes no question, --swarm, --finding, --quote, --thread, --retry, --stop, --resume, or --queue",
+        ));
+    }
     let swarm = match swarm {
-        None => None,
+        None => capture.map(|_| &crate::swarm::CAPTURE),
         Some(id) => {
             if question.is_some()
                 || finding.is_some()
@@ -213,17 +235,29 @@ pub fn ask(args: &[String]) -> Result<()> {
         return save_queue(&run, &n, &queued, as_json);
     }
     let question = question.filter(|q| !q.is_empty());
-    if retry.is_none() && question.is_none() {
+    if retry.is_none() && question.is_none() && capture.is_none() {
         return Err(usage());
     }
     let state = whooper.state.clone();
     let run = crate::status::run_dir(&state, &run_id, "whooper-ask")?;
+    // A capture asks in the folder whooper capture made for it.
+    let question = match capture {
+        Some(n) if !crate::capture::folder(&run, n).is_dir() => {
+            return Err(die(format!("no capture {n} in {}", run.display())));
+        }
+        Some(_) => Some(crate::capture::brief()),
+        None => question,
+    };
     let reviewed_by = match fsx::read_object(&run.join("run.json")) {
         Some(ran) => {
+            // The review's lock, as whooper review names it: by PR, or by branch for local work.
+            let locked = match ran.get("local").and_then(|l| l["branch"].as_str()) {
+                Some(branch) => crate::review::local_lock(branch),
+                None => ran.get("pr").cloned().unwrap_or(Value::Null).to_string(),
+            };
             let lock = state.join("locks").join(format!(
-                "{}-{}",
+                "{}-{locked}",
                 fsx::str_of(&ran, "repo").unwrap_or("").replace('/', "-"),
-                ran.get("pr").cloned().unwrap_or(Value::Null)
             ));
             if let Some(pid) = crate::lock::pid_in(&lock)
                 && fsx::read_text(&lock.join("run_id")).is_some_and(|r| r.trim() == run_id)
@@ -427,6 +461,9 @@ pub fn ask(args: &[String]) -> Result<()> {
                 record["swarm"] =
                     crate::swarm::record_of(angle, &agent, swarm_model.as_deref(), swarm_minutes);
             }
+            if let Some(n) = capture {
+                record["capture"] = json!(n);
+            }
             fsx::write_file(
                 &asks.join(format!("{n}.json")),
                 &fsx::pretty(&record),
@@ -462,6 +499,16 @@ pub fn ask(args: &[String]) -> Result<()> {
         },
         &mut workspace,
     );
+    // A capture's agent saved its frames in its workspace; they move to the capture's folder before
+    // the record says the ask ended, which whooper show reads as the capture being done.
+    let captured =
+        read_ask(&asks.join(format!("{thread}.json"))).and_then(|r| r["capture"].as_u64());
+    if let (Some(k), Some(ws)) = (captured, &workspace) {
+        match crate::capture::collect(&ws.head(), &crate::capture::folder(&run, k)) {
+            Ok(_) => {}
+            Err(why) => eprintln!("whooper-ask: kept none of capture {k}'s frames: {why}"),
+        }
+    }
     let _ = fs::remove_dir_all(scratch(&asks, n));
     // whooper ask --stop leaves asks/<n>.stop before it sends the signal, so this ask was stopped by the
     // user rather than by Prompting Time quitting.

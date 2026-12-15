@@ -15,6 +15,9 @@ import {
   type FileLines,
   type SwarmAngle,
   type SwarmStarted,
+  type Capture,
+  type CaptureSide,
+  type CaptureStarted,
   type FindingsResult,
   type HostMessage,
   type HostUpdate,
@@ -94,6 +97,9 @@ export interface FakeHostOptions {
   /** Top-level fields of what show-review prints, by run ID, that replace the fixture's, as a test's
    * variation of a review, such as one without connections. */
   shown?: Record<string, Partial<Shown>>;
+  /** What whooper show --capture prints for each side of a capture's frame, by
+   * "<run-id>/<capture>/<frame>/<side>"; a side it leaves out has no file. */
+  captureSides?: Record<string, CaptureSide>;
   /** The lines of path at run runId's head, which whooper show --file prints from; without it, the
    * patch's lines and invented ones between them. */
   fileLines?: (runId: string, path: string) => string[];
@@ -339,6 +345,8 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
   /** Each run's saved asks once the page asked about it: the record's, or a test's in their place,
    * and the page's, which show-review lists. */
   const asks = new Map<string, Ask[]>();
+  /** Each run's captures since whooper capture started one, which replace those options.shown gives. */
+  const captures = new Map<string, Capture[]>();
   /** Each run's Ask queues once the page saved one, as whooper ask --queue keeps asks/queue.json. */
   const queues = new Map<string, Record<string, string[]>>();
   // whooper rewrite-places's records by run, and the overviews it rewrote.
@@ -696,6 +704,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       ...structuredClone(r.extras),
       ...structuredClone(options.shown?.[runId]),
       ...(asks.has(runId) ? { asks: structuredClone(asks.get(runId)!) } : {}),
+      ...(captures.has(runId) ? { captures: structuredClone(captures.get(runId)!) } : {}),
       ...(queues.has(runId) ? { ask_queue: structuredClone(queues.get(runId)!) } : {}),
       ...(rewritten.has(runId) ? { overview: structuredClone(rewritten.get(runId)!) } : {}),
       ...(rewrites.has(runId) ? { places_rewrite: structuredClone(rewrites.get(runId)!) } : {}),
@@ -1089,6 +1098,22 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     return started;
   }
 
+  /** whooper capture: starts a capture agent, an ask labeled Change capture that runs on, and a
+   * capture that says capturing; prints what it started (--json). */
+  async function capture(args: string[]): Promise<CaptureStarted> {
+    const refusal = options.refuse?.("capture", args);
+    if (refusal) throw new CallError(refusal);
+    const [runId] = args;
+    const ask = Math.max(0, ...asksOf(runId).map((a) => a.id)) + 1;
+    const before = captures.get(runId) ?? structuredClone(show(runId).captures ?? []);
+    const id = Math.max(0, ...before.map((c) => c.id)) + 1;
+    const question = "Change capture: show what this change does by running it.";
+    asks.set(runId, [...asksOf(runId), { id: ask, thread: ask, question, finding: null, status: "asking", swarm: { angle: "capture", title: "Change capture" } }]);
+    captures.set(runId, [...before, { id, ask, status: "capturing", summary: null, frames: [], problem: null }]);
+    changed([`runs/${runId}/asks/${ask}.json`, `runs/${runId}/captures/${id}`]);
+    return { run_id: runId, capture: id, ask };
+  }
+
   /** whooper rewrite-places: on the one run ID, or on each --item, says rewriting, waits for
    * options.wait, then gives each place from before does, risk, and check plain words, unless --stop
    * stopped it meanwhile; prints its line, or each run's line or refusal. */
@@ -1265,6 +1290,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     if (!DECLARED.has(action)) throw new Error(`Whooper declares no ${action} action.`);
     if (action === "ask") return ask(args);
     if (action === "swarm") return swarm(args);
+    if (action === "capture") return capture(args);
     if (action === "rewrite-places") return rewritePlaces(args);
     if (action === "explain") return explain(args);
     if (action === "explain-code") return explainCode(args);
@@ -1282,6 +1308,12 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         return reviewList(args);
       case "show-review":
         if (rest[0] === "--file") return fileLines(runId, rest);
+        if (rest[0] === "--capture") {
+          const [, n, frame, side] = rest;
+          const found = options.captureSides?.[`${runId}/${n}/${frame}/${side}`];
+          if (!found) throw new CallError(`whooper-show: capture ${n} has no ${side} side of frame ${frame}`);
+          return structuredClone(found);
+        }
         if (rest[0] === "--image") {
           const n = Number(rest[1]);
           const saved = show(runId).description_images?.[n];

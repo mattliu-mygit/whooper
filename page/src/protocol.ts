@@ -639,6 +639,9 @@ export interface Shown {
   /** The follow-ups the Ask panel queued in each conversation, oldest first, by the number of the ask
    * that started it, from asks/queue.json; an older Whooper leaves it out. */
   ask_queue?: Record<string, string[]>;
+  /** The agents' captures of what the change does (whooper capture), oldest first; an older Whooper
+   * leaves it out. */
+  captures?: Capture[];
   /** submit.json once whooper-submit posted. */
   submitted: Submitted | null;
   cause: Cause | null;
@@ -913,6 +916,57 @@ export interface SwarmStarted {
   run_id: string;
   asks: (SwarmAngle & { id: number })[];
 }
+
+/** What whooper capture --json prints: the capture it started and the ask that makes it. */
+export interface CaptureStarted {
+  run_id: string;
+  capture: number;
+  ask: number;
+}
+
+/** A red box around a region that differs, in a screenshot's pixels. */
+export interface CaptureBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** One frame of a capture: the same scenario at the merge base and at the head, as capture.json
+ * lists it (schemas/capture.json), with what Whooper found differs between its sides, or the problem
+ * that keeps it from showing. */
+export interface CaptureFrame {
+  title: string;
+  kind: "image" | "text";
+  /** The side's file in the capture's folder, or null when the scenario does not exist on that side. */
+  base: string | null;
+  head: string | null;
+  how: string;
+  note?: string;
+  problem: string | null;
+  /** For a screenshot: each side's size, and the boxes around what differs. */
+  base_size?: { width: number; height: number } | null;
+  head_size?: { width: number; height: number } | null;
+  boxes?: CaptureBox[];
+  /** For text: the lines, counted from 0, that differ on each side. */
+  base_changed?: number[];
+  head_changed?: number[];
+}
+
+/** A capture of what the change does (whooper capture): capturing while its ask runs, then captured
+ * with its frames, not_showable when running code shows nothing the change does, or failed with why. */
+export interface Capture {
+  id: number;
+  ask: number;
+  status: "capturing" | "captured" | "not_showable" | "failed";
+  summary: string | null;
+  frames: CaptureFrame[];
+  problem: string | null;
+}
+
+/** One side of a capture's frame as whooper show --capture prints it: a screenshot as a data URL, or
+ * an output's text, with the file's path. */
+export type CaptureSide = { data_url: string; path: string; text?: undefined } | { text: string; path: string; data_url?: undefined };
 
 export type AskStatus = "asking" | "answered" | "failed" | "interrupted" | "stopped";
 
@@ -1303,6 +1357,8 @@ export interface Review {
   test_gaps: TestGaps | null;
   /** null when the review run chose no examples. */
   examples: Examples | null;
+  /** The agents' captures of what the change does, oldest first (Shown's captures). */
+  captures: Capture[];
   /** places.patch, which shows each place's lines with 3 lines around them; null for a review from
    * before whooper-review saved it, whose places show from `patch`. */
   places_patch: string | null;

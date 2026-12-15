@@ -52,7 +52,11 @@ export function DraftThread(props: { store: PageStore; findingId: string }) {
   const choice = () => store.state.review?.drafts.findings[props.findingId];
   const locked = () => store.locked();
   const lockedWhy = () =>
-    store.earlier() ? "A newer review replaced this one, so its drafts no longer change." : "The review was submitted, so its drafts no longer change.";
+    store.isLocal()
+      ? "Your agent reviewed this local work and acts on it, so the page only shows it."
+      : store.earlier()
+        ? "A newer review replaced this one, so its drafts no longer change."
+        : "The review was submitted, so its drafts no longer change.";
   const lockedId = createUniqueId();
   const feedback = createFeedback();
   // While the host has not answered, the card shows the user's Include or Leave out.

@@ -3124,7 +3124,7 @@ pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
             Value::Null
         }
     };
-    Ok(json!({
+    let mut shown = json!({
         "run_id": run_id,
         "run": item,
         "title": title,
@@ -3172,7 +3172,11 @@ pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
         "description_html": description_html,
         "description_images": description_images,
         "pr_details": details,
-    }))
+    });
+    // Past serde_json's json! limit of keys in one object: the agents' captures of what the change
+    // does, with Whooper's red boxes (src/capture.rs).
+    shown["captures"] = crate::capture::read_all(&run);
+    Ok(shown)
 }
 
 #[cfg(test)]

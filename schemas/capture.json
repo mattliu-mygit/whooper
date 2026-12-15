@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "A change capture",
+  "description": "What a capture agent (whooper capture) writes as captures/<n>/capture.json in a review's run folder: the frames that show what the change does, each the same thing at the merge base and at the head. Whooper draws red boxes around what differs between a frame's two sides.",
+  "type": "object",
+  "required": ["status", "summary", "frames"],
+  "additionalProperties": false,
+  "properties": {
+    "status": {
+      "enum": ["captured", "not_showable"],
+      "description": "captured with at least one frame, or not_showable when running the code shows nothing the change does, such as a pure refactor; summary then says why."
+    },
+    "summary": { "type": "string", "minLength": 1, "description": "What the frames show, or why nothing could be shown." },
+    "frames": {
+      "type": "array",
+      "maxItems": 12,
+      "items": {
+        "type": "object",
+        "required": ["title", "kind", "base", "head", "how"],
+        "additionalProperties": false,
+        "properties": {
+          "title": { "type": "string", "minLength": 1, "description": "What the frame shows, such as \"Search results page, empty query\"." },
+          "kind": { "enum": ["image", "text"], "description": "image: two PNG screenshots of the same size; text: two text files, such as a command's output or an API response." },
+          "base": { "type": ["string", "null"], "description": "The file at the merge base, relative to the capture's folder, or null when the scenario does not exist before the change." },
+          "head": { "type": ["string", "null"], "description": "The file at the head, relative to the capture's folder, or null when the change removes the scenario." },
+          "how": { "type": "string", "minLength": 1, "description": "How the frame was made: the command, URL, window size, and inputs, the same at base and head." },
+          "note": { "type": "string", "description": "What to look at in the frame." }
+        }
+      }
+    }
+  }
+}

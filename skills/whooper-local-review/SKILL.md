@@ -8,7 +8,8 @@ description: Use when you have finished a coherent change in a checkout of a rep
 `whooper review-local` gives work in a checkout the review Whooper gives a pull request: the repo's
 setup script, untested changed lines, callers of the changed code, the user's review skills, a
 walkthrough, and mutation testing, then optionally a swarm of agents that each try to break the
-change. It changes nothing in the checkout and posts nothing: uncommitted changes are reviewed from a
+change, and a change capture: the change run at the base and at the head, as screenshots or outputs,
+with what differs marked. It changes nothing in the checkout and posts nothing: uncommitted changes are reviewed from a
 snapshot only Whooper's clone holds.
 
 A review is a paid agent run of 10 to 30 minutes. Run it at milestones, not after every edit.
@@ -38,10 +39,12 @@ Useful options (each overrides the user's `[local]`, `[review]`, or `[swarm]` se
 | `--sessions 1` | One review session instead of the user's setting |
 | `--swarm N` | Then start N agents (up to 6) that try to break the change, and wait for them |
 | `--swarm-angles trust,inputs` | Pick the swarm's angles: inputs, failures, concurrency, callers, trust, tests |
+| `--capture` | Then run the change at base and head and save what it shows; useful for UI, CLI, and API changes |
 | `--ai`, `--model`, `--swarm-ai`, `--swarm-model` | Run on another AI or model |
 
-Run it with a long tool timeout (45 minutes, or 75 with `--swarm`). Without `--wait` it prints the run
-ID and the review goes on; the user sees it on Whooper's page under "Your local work".
+Run it with `--wait` and a long tool timeout (45 minutes, or 75 with `--swarm` or `--capture`, which
+need `--wait`). The user can look at the review, read-only, on Whooper's page under "Your local
+work"; you are the one who acts on it.
 
 ## Read the result
 
@@ -49,11 +52,17 @@ ID and the review goes on; the user sees it on Whooper's page under "Your local 
 (`approve_once_ci_passes` or `look_first`) with `verdict_reason`, `findings` (each `path`, `line`,
 `kind`, `title`, and `draft`, the comment as the user would post it), and `swarm` (each agent's
 `angle`, `status`, and `answer`, which lists the breaks it reproduced with the command that shows
-each). The command exits 1 when the review failed.
+each), and with `--capture`, `capture`: its `status` (`captured`, `not_showable` with why in
+`summary`, or `failed` with `problem`), `folder`, and `frames`. Each frame's `base` and `head` are
+files in `folder`: PNG screenshots, with `boxes` (x, y, width, height in pixels) around what differs,
+or text outputs, with `base_changed` and `head_changed` line numbers counted from 0. Open the files to
+check what changed matches what the change meant to do. The command exits 1 when the review failed.
 
 ## Act on it
 
 1. For each finding and each reproduced break, check it against the code yourself. Fix what holds.
+   For a capture, look at each frame with boxes or changed lines: a difference the change did not
+   intend is a bug to fix; no difference where one was intended is one too.
 2. For one you disagree with, say why in your report to the user; do not silently drop it.
 3. Re-run the review once after the fixes if they were substantial, not for each fix.
 4. Tell the user the run ID, what you fixed, and what you left and why. A clean review is not the

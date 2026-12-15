@@ -11,6 +11,8 @@ import {
   type Ask,
   type BatchResults,
   type SwarmStarted,
+  type CaptureSide,
+  type CaptureStarted,
   type Drafts,
   type DroppedComment,
   type FileLines,
@@ -188,6 +190,7 @@ function mergedReview(shown: Shown): Review | null {
     connections: shown.connections,
     test_gaps: shown.test_gaps,
     examples: shown.examples,
+    captures: shown.captures ?? [],
     places_patch: shown.places_patch ?? null,
     places_rewrite: shown.places_rewrite ?? null,
     explain: shown.explain ?? null,
@@ -399,7 +402,7 @@ export const READ_RETRY_MS = 1000;
  * the page reads nothing again for them. The Ask queues, asks/queue.json, are read, but only the page
  * changes them, so it reads nothing again for them either. */
 export const UNREAD =
-  /^runs\/[^/]+\/((head|base|tmp)(\/|$)|(log\.md|setup\.log|teardown\.log|fetch\.log)$|(.*\/)?([^/]*\.)?(transcript\.jsonl?|stdout\.log|stderr\.log|prompt\.md)$|asks\/\.?queue\.json(\.[^/]*)?$)|^locks\/[^/]+\/work(\/|$)|^[^/]+\.log$/;
+  /^runs\/[^/]+\/((head|base|tmp)(\/|$)|(log\.md|setup\.log|teardown\.log|fetch\.log)$|(.*\/)?([^/]*\.)?(transcript\.jsonl?|stdout\.log|stderr\.log|prompt\.md)$|asks\/\.?queue\.json(\.[^/]*)?$|captures\/\d+\/boxes\.json$)|^locks\/[^/]+\/work(\/|$)|^[^/]+\.log$/;
 
 /** An ask's answer so far, asks/<n>.partial.md in a run's folder, or its steps so far,
  * asks/<n>.steps.txt, or the temporary file whooper ask writes either to first, which it rewrites a
@@ -925,6 +928,18 @@ export function createPageStore(link: HostLink) {
     }
   }
 
+  /** Starts whooper capture on the open review, an agent that shows what the change does by running
+   * it, then reads the review again, so the capture and its conversation show; resolves with what it
+   * started. */
+  async function startCapture(): Promise<CaptureStarted> {
+    const id = runId();
+    try {
+      return (await call("capture", [id, "--json"])) as CaptureStarted;
+    } finally {
+      if (openRun() === id) await readReview(id);
+    }
+  }
+
   /** Stops ask `ask` of the open review while its agent answers; whooper ask saves it stopped, with its
    * answer so far and steps, and the asks are read again. Rejects with why it could not stop it. */
   async function stopAsk(ask: number) {
@@ -1218,6 +1233,9 @@ export function createPageStore(link: HostLink) {
       open.local ? review.local?.path === open.local.path && review.local?.branch === open.local.branch : review.pr === open.pr;
     return state.status!.reviews.filter((review) => review.repo === open.repo && same(review)).reverse();
   };
+  /** Whether the open review is of local work (whooper review-local), which has no PR to submit to and
+   * only shows here, read-only, since the agent that ran it reads its results. */
+  const isLocal = () => !!(entry()?.local ?? (state.shown?.run_id === shownRun() ? state.shown?.run?.local : null));
   /** Whether a newer run of the PR supersedes the open one, which then only shows. */
   const earlier = () => {
     const all = versions();
@@ -1318,8 +1336,7 @@ export function createPageStore(link: HostLink) {
     state,
     place,
     entry,
-    /** Whether the open review is of local work (whooper review-local), which has no PR to submit to. */
-    isLocal: () => !!(entry()?.local ?? (state.shown?.run_id === shownRun() ? state.shown?.run?.local : null)),
+    isLocal,
     versions,
     earlier,
     /** Whether the action buttons are disabled: while an action other than Ask or a round runs, and for HOLD_MS
@@ -1339,7 +1356,8 @@ export function createPageStore(link: HostLink) {
       });
     },
     /** Whether the open review takes no more changes: submitted, or superseded by a newer run. */
-    locked: () => state.submitted !== null || state.shown?.submitted != null || earlier(),
+    // A review of local work only shows here: the agent that ran whooper review-local acts on it.
+    locked: () => isLocal() || state.submitted !== null || state.shown?.submitted != null || earlier(),
     ready: () => link.post({ version: PROTOCOL_VERSION, type: "ready" }),
     /** Shows another route, as a link inside the page does. */
     open,
@@ -1485,6 +1503,10 @@ export function createPageStore(link: HostLink) {
     },
     stopAsk,
     startSwarm,
+    startCapture,
+    /** One side of a capture's frame of the open review, a screenshot as a data URL or an output's text. */
+    captureSide: async (capture: number, frame: number, side: "base" | "head") =>
+      (await readCall("show-review", [runId(), "--capture", String(capture), String(frame), side])) as CaptureSide,
     resumeAsk,
     /** Conversation `thread`'s queue in the review shown, or undefined before anything was queued or
      * asked in it this page load. */

@@ -3076,3 +3076,206 @@ fn the_configs_swarm_table_sets_how_many_agents_their_angles_and_model() {
         "{stderr}"
     );
 }
+
+/// A PNG of width by height pixels, white but for a red square at (8..16, 8..16) when marked.
+fn png(width: u32, height: u32, marked: bool) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut bytes, width, height);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    let pixels: Vec<u8> = (0..height)
+        .flat_map(|y| (0..width).map(move |x| (x, y)))
+        .flat_map(|(x, y)| {
+            if marked && (8..16).contains(&x) && (8..16).contains(&y) {
+                [255, 0, 0]
+            } else {
+                [255, 255, 255]
+            }
+        })
+        .collect();
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&pixels).unwrap();
+    writer.finish().unwrap();
+    bytes
+}
+
+/// A claude that records its working directory and, as a capture's agent, saves a screenshot frame
+/// and a text frame in .whooper-capture in its working directory, the only place a real agent's mode
+/// lets it write, writing capture.json as capture says: "json" as the schema asks, "none" not at all,
+/// or any other text as written.
+fn capture_claude(a: &Ask, capture: &str) {
+    fs::write(a.w.fakes.join("base.png"), png(40, 30, false)).unwrap();
+    fs::write(a.w.fakes.join("head.png"), png(40, 30, true)).unwrap();
+    let written = match capture {
+        "json" => json!({"status": "captured", "summary": "The badge turns red and the count goes up.", "frames": [
+            {"title": "Badge", "kind": "image", "base": "base/1.png", "head": "head/1.png", "how": "chrome --window-size=40,30 /badge", "note": "the corner"},
+            {"title": "Count", "kind": "text", "base": "base/2.txt", "head": "head/2.txt", "how": "widgets count"},
+        ]}).to_string(),
+        other => other.to_string(),
+    };
+    fs::write(a.w.fakes.join("capture.json"), written).unwrap();
+    a.w.fake(
+        "claude",
+        &format!(
+            r#"fakes="${{0%/*}}"
+pwd >> "$fakes/cwds"
+dir="$PWD/.whooper-capture"
+mkdir -p "$dir/base" "$dir/head"
+cp "$fakes/base.png" "$dir/base/1.png"
+cp "$fakes/head.png" "$dir/head/1.png"
+printf 'name: badge\ncount: 3\n' > "$dir/base/2.txt"
+printf 'name: badge\ncount: 4\n' > "$dir/head/2.txt"
+[ "{capture}" = none ] || cp "$fakes/capture.json" "$dir/capture.json"
+printf '{{"type": "result", "subtype": "success", "result": "%s"}}\n' "Captured 2 frames.""#
+        ),
+    );
+}
+
+#[test]
+fn a_capture_saves_frames_that_show_with_red_boxes_on_what_differs() {
+    let a = Ask::new();
+    let top = a.on_a_clone();
+    capture_claude(&a, "json");
+
+    let out = a.w.run(&["capture", RUN_ID, "--json"]);
+    let (code, stdout, stderr) = text(&out);
+    assert_eq!(code, Some(0), "{stderr}");
+    let started: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(started["capture"], 1);
+    let n = started["ask"].as_u64().unwrap();
+    let record = a.answered(n);
+    assert_eq!(record["capture"], 1);
+    assert_eq!(record["swarm"]["title"], "Change capture");
+    let question = record["question"].as_str().unwrap();
+    assert!(
+        question.starts_with("Change capture: show what this change does by running it"),
+        "{question}"
+    );
+    assert!(
+        question.contains("Save each pair in .whooper-capture/ in your working directory"),
+        "{question}"
+    );
+    // It worked in a swarm folder, not the user's ask folders.
+    assert_eq!(
+        a.recorded("cwds"),
+        [top.join("swarm-0/head").display().to_string()]
+    );
+
+    let shown: Value = serde_json::from_str(&a.w.ok(&["show", RUN_ID])).unwrap();
+    let capture = &shown["captures"][0];
+    assert_eq!(capture["id"], 1);
+    assert_eq!(capture["ask"], n);
+    assert_eq!(capture["status"], "captured");
+    assert_eq!(
+        capture["summary"],
+        "The badge turns red and the count goes up."
+    );
+    let image = &capture["frames"][0];
+    assert_eq!(image["base_size"], json!({"width": 40, "height": 30}));
+    assert_eq!(
+        image["boxes"],
+        json!([{"x": 8, "y": 8, "width": 8, "height": 8}])
+    );
+    assert_eq!(image["problem"], Value::Null);
+    let text_frame = &capture["frames"][1];
+    assert_eq!(text_frame["base_changed"], json!([1]));
+    assert_eq!(text_frame["head_changed"], json!([1]));
+    // The frames moved from the agent's workspace into the run, and Whooper keeps the boxes until
+    // capture.json changes.
+    assert!(a.run.join("captures/1/head/1.png").is_file());
+    assert!(a.run.join("captures/1/boxes.json").is_file());
+
+    let head: Value =
+        serde_json::from_str(&a.w.ok(&["show", RUN_ID, "--capture", "1", "0", "head"])).unwrap();
+    assert!(
+        head["data_url"]
+            .as_str()
+            .unwrap()
+            .starts_with("data:image/png;base64,iVBORw0KGgo"),
+        "{head}"
+    );
+    let base: Value =
+        serde_json::from_str(&a.w.ok(&["show", RUN_ID, "--capture", "1", "1", "base"])).unwrap();
+    assert_eq!(base["text"], "name: badge\ncount: 3\n");
+}
+
+#[test]
+fn a_capture_without_a_capture_json_that_fits_failed_and_says_why() {
+    for (written, why) in [
+        ("none", "the agent ended without writing capture.json"),
+        (
+            "{\"status\": \"captured\", \"summary\": \"x\", \"frames\": []}",
+            "capture.json says captured but lists no frame",
+        ),
+        ("{\"status\": \"done\"}", "capture.json"),
+    ] {
+        let a = Ask::new();
+        a.on_a_clone();
+        capture_claude(&a, written);
+        let started: Value = serde_json::from_str(&a.w.ok(&["capture", RUN_ID, "--json"])).unwrap();
+        a.answered(started["ask"].as_u64().unwrap());
+        let shown: Value = serde_json::from_str(&a.w.ok(&["show", RUN_ID])).unwrap();
+        assert_eq!(shown["captures"][0]["status"], "failed", "{written}");
+        assert!(
+            shown["captures"][0]["problem"]
+                .as_str()
+                .unwrap()
+                .contains(why),
+            "{written}: {}",
+            shown["captures"][0]
+        );
+    }
+    // A frame naming a file outside the capture's folder shows its problem, and show refuses the file.
+    let a = Ask::new();
+    a.on_a_clone();
+    fs::write(a.w.root().join("secret.txt"), "secret\n").unwrap();
+    capture_claude(&a, &json!({"status": "captured", "summary": "x", "frames": [
+        {"title": "Out", "kind": "text", "base": "../../../../secret.txt", "head": "head/2.txt", "how": "cat"},
+    ]}).to_string());
+    let started: Value = serde_json::from_str(&a.w.ok(&["capture", RUN_ID, "--json"])).unwrap();
+    a.answered(started["ask"].as_u64().unwrap());
+    let shown: Value = serde_json::from_str(&a.w.ok(&["show", RUN_ID])).unwrap();
+    assert_eq!(shown["captures"][0]["status"], "captured");
+    assert!(
+        shown["captures"][0]["frames"][0]["problem"]
+            .as_str()
+            .unwrap()
+            .contains("is not in the capture's folder")
+    );
+    let (code, _, stderr) = text(&a.w.run(&["show", RUN_ID, "--capture", "1", "0", "base"]));
+    assert_eq!(code, Some(1));
+    assert!(
+        stderr.contains("is not in the capture's folder"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn capture_refuses_what_it_cannot_start() {
+    let a = Ask::new();
+    a.on_a_clone();
+    for (args, why) in [
+        (
+            vec!["capture", RUN_ID, "--agents", "2"],
+            "usage: whooper capture <run-id>",
+        ),
+        (vec!["capture"], "usage: whooper capture <run-id>"),
+        (vec!["ask", RUN_ID, "--capture", "9"], "no capture 9"),
+        (
+            vec!["ask", RUN_ID, "--capture", "x"],
+            "--capture takes a capture's number, not x",
+        ),
+        (
+            vec!["ask", RUN_ID, "Why?", "--capture", "1"],
+            "--capture starts a conversation with the capture's brief",
+        ),
+        (
+            vec!["show", RUN_ID, "--capture", "1", "0", "middle"],
+            "capture 1 has no middle side of frame 0",
+        ),
+    ] {
+        let (code, _, stderr) = text(&a.w.run(&args));
+        assert_eq!(code, Some(1), "{args:?}: {stderr}");
+        assert!(stderr.contains(why), "{args:?}: {stderr}");
+    }
+}

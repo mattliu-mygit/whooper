@@ -10,6 +10,7 @@ mod ask_workspace;
 mod backfill;
 mod base_change;
 mod cache;
+mod capture;
 mod carried;
 mod check;
 mod checkouts;
@@ -79,8 +80,11 @@ enum Command {
     /// its changed files at its head or merge base, or with --image one image of its PR description.
     Show {
         run_id: String,
-        #[arg(long, conflicts_with_all = ["file", "image"])]
+        #[arg(long, conflicts_with_all = ["file", "image", "capture"])]
         asks: bool,
+        /// One side, base or head, of a frame of a capture, both counted from 0: <n> <frame> <side>.
+        #[arg(long, num_args = 3, value_names = ["N", "FRAME", "SIDE"], conflicts_with_all = ["file", "image"])]
+        capture: Option<Vec<String>>,
         /// Image <n> of the PR's description as Whooper saved it, as a data URL, counted from 0.
         #[arg(long, conflicts_with = "file")]
         image: Option<usize>,
@@ -237,6 +241,14 @@ enum Command {
     /// and posts nothing.
     #[command(name = "review-local")]
     ReviewLocal {
+        #[arg(allow_hyphen_values = true, num_args = 0..)]
+        args: Vec<String>,
+    },
+    /// Starts an agent that shows what a review's change does by running it at the merge base and at
+    /// the head, saving each pair of screenshots or outputs as a frame: <run-id> [--ai AI] [--model M]
+    /// [--timeout MIN] [--json], on the swarm's AI and model unless they say. Returns once its ask has
+    /// started; posts nothing.
+    Capture {
         #[arg(allow_hyphen_values = true, num_args = 0..)]
         args: Vec<String>,
     },
@@ -541,6 +553,7 @@ fn run(cli: Cli) -> Result<()> {
         Command::Round { user } => return round::round(user),
         Command::Ask { args } => return ask::ask(&args),
         Command::Swarm { args } => return swarm::swarm(&args),
+        Command::Capture { args } => return capture::capture(&args),
         Command::ReviewLocal { args } => return local::review_local(&args),
         Command::AskRead { args } => return ask_read::ask_read(&args),
         Command::AskSetup { args } => return ask_workspace::ask_setup(&args),
@@ -626,6 +639,30 @@ fn run(cli: Cli) -> Result<()> {
                     "{}",
                     fsx::pretty(&description::show_image(&state, &run_id, n)?)
                 ),
+                Command::Show {
+                    run_id,
+                    capture: Some(capture),
+                    ..
+                } => {
+                    let bad = || {
+                        fsx::Exit::new(
+                            1,
+                            "whooper-show: --capture takes a capture's number, a frame's number, and base or head",
+                        )
+                    };
+                    let n = capture[0].parse().map_err(|_| bad())?;
+                    let frame = capture[1].parse().map_err(|_| bad())?;
+                    println!(
+                        "{}",
+                        fsx::pretty(&capture::show_frame(
+                            &state,
+                            &run_id,
+                            n,
+                            frame,
+                            &capture[2]
+                        )?)
+                    )
+                }
                 Command::Show {
                     run_id, asks: true, ..
                 } => println!("{}", fsx::pretty(&status::show_asks(&state, &run_id)?)),
@@ -840,7 +877,7 @@ fn usage(command: &str) -> Option<&'static str> {
     Some(match command {
         "status" => "usage: whooper status",
         "show" => {
-            "usage: whooper show <run-id> [--asks | --image <n> | --file <path> [--side head|base] [--lines <first>-<last>]]"
+            "usage: whooper show <run-id> [--asks | --image <n> | --capture <n> <frame> base|head | --file <path> [--side head|base] [--lines <first>-<last>]]"
         }
         "details" => "usage: whooper details <run-id>",
         "draft" => submit::DRAFT_USAGE,

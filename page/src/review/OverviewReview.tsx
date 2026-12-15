@@ -6,6 +6,7 @@ import type { PageStore } from "../store";
 import { ExplainScope } from "./CodeExplain";
 import { ConnectionsView } from "./Connections";
 import { diffReturn, setDiffReturn } from "./answerDrafts";
+import { CaptureView } from "./Capture";
 import { ExamplesView } from "./Examples";
 import type { LastLook, ReviewMemory } from "./memory";
 import { ReviewTop } from "./ReviewTop";
@@ -123,6 +124,9 @@ export function OverviewReview(props: {
           </Match>
           <Match when={full() === "inputs" && review().examples}>
             {(examples) => <ExamplesView examples={snapshot(examples())} onBack={back} />}
+          </Match>
+          <Match when={full() === "capture" && review().captures}>
+            {(captures) => <CaptureView store={store} captures={snapshot(captures())} onBack={back} />}
           </Match>
         </Switch>
       </div>

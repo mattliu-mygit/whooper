@@ -54,6 +54,14 @@ pub const ANGLES: [Angle; 6] = [
     },
 ];
 
+/// A capture's agent (whooper capture), which is no angle of the swarm's, but runs as a swarm's agent
+/// does, in a swarm checkout on the swarm's AI and model, and is labeled with this title.
+pub const CAPTURE: Angle = Angle {
+    id: "capture",
+    title: "Change capture",
+    focus: "",
+};
+
 /// How many agents a swarm starts when the command does not say.
 pub const DEFAULT_AGENTS: usize = 4;
 
@@ -251,67 +259,91 @@ pub fn start(whooper: &Whooper, run: &Path, run_id: &str, options: &Options) -> 
             angles.join(", ")
         )));
     }
+    let mut started = Vec::new();
+    for angle in angles[..agents].iter().filter_map(|id| angle(id)) {
+        let n = start_ask(
+            run,
+            run_id,
+            &["--swarm".to_string(), angle.id.to_string()],
+            options,
+            angle.id,
+            |ask| ask["swarm"]["angle"] == angle.id,
+        )?;
+        started.push(json!({"id": n, "angle": angle.id, "title": angle.title}));
+    }
+    Ok(started)
+}
+
+/// Starts `whooper ask <run-id> <args>` in a session of its own, with options' settings laid over
+/// the config, and returns the number of the ask once its record shows, the first new one mine
+/// matches; an ask that ends before, or writes no record in RECORD_WAIT, fails with why, naming it
+/// as name.
+pub fn start_ask(
+    run: &Path,
+    run_id: &str,
+    args: &[String],
+    options: &Options,
+    name: &str,
+    mine: impl Fn(&Value) -> bool,
+) -> Result<u64> {
     // Over any settings this command itself runs with, as under whooper review-local.
     let mut overlay = std::env::var(crate::config::OVERLAY)
         .ok()
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
         .and_then(|v| v.as_object().cloned())
         .unwrap_or_default();
-    if let Value::Object(mine) = options.overlay() {
-        crate::config::lay_over(&mut overlay, &mine);
+    if let Value::Object(own) = options.overlay() {
+        crate::config::lay_over(&mut overlay, &own);
     }
-    let me = fsx::me()?;
-    let mut started = Vec::new();
-    for angle in angles[..agents].iter().filter_map(|id| angle(id)) {
-        let before: Vec<Value> = known(run);
-        let errors = tempfile::NamedTempFile::new()?;
-        let mut command = Command::new(&me);
-        command
-            .args(["ask", run_id, "--swarm", angle.id])
-            .env(
-                crate::config::OVERLAY,
-                Value::Object(overlay.clone()).to_string(),
-            )
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(errors.reopen()?);
-        let mut child = proc::spawn(&mut command)?;
-        let waited = Instant::now();
-        let n = loop {
-            if let Some(n) = new_record(run, &before, angle) {
-                break n;
+    let before: Vec<Value> = known(run);
+    let new_record = || {
+        crate::ask::ask_files(run)
+            .iter()
+            .filter_map(|p| crate::ask::read_ask(p))
+            .find(|a| !before.contains(&a["id"]) && mine(a))
+            .and_then(|a| a["id"].as_u64())
+    };
+    let errors = tempfile::NamedTempFile::new()?;
+    let mut command = Command::new(fsx::me()?);
+    command
+        .args(["ask", run_id])
+        .args(args)
+        .env(crate::config::OVERLAY, Value::Object(overlay).to_string())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(errors.reopen()?);
+    let mut child = proc::spawn(&mut command)?;
+    let waited = Instant::now();
+    loop {
+        if let Some(n) = new_record() {
+            return Ok(n);
+        }
+        if let Some(status) = child.try_wait()? {
+            // An ask that answered at once has its record too.
+            if let Some(n) = new_record() {
+                return Ok(n);
             }
-            if let Some(status) = child.try_wait()? {
-                // An ask that answered at once has its record too.
-                if let Some(n) = new_record(run, &before, angle) {
-                    break n;
+            let said = fs::read_to_string(errors.path()).unwrap_or_default();
+            let said = said.trim();
+            return Err(die(format!(
+                "the {name} agent's ask ended before it started (exit {}){}",
+                proc::code(status),
+                if said.is_empty() {
+                    String::new()
+                } else {
+                    format!(": {said}")
                 }
-                let said = fs::read_to_string(errors.path()).unwrap_or_default();
-                let said = said.trim();
-                return Err(die(format!(
-                    "the {} agent's ask ended before it started (exit {}){}",
-                    angle.id,
-                    proc::code(status),
-                    if said.is_empty() {
-                        String::new()
-                    } else {
-                        format!(": {said}")
-                    }
-                )));
-            }
-            if waited.elapsed() > RECORD_WAIT {
-                return Err(die(format!(
-                    "the {} agent's ask, process {}, wrote no record in {} s",
-                    angle.id,
-                    child.id(),
-                    RECORD_WAIT.as_secs()
-                )));
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        };
-        started.push(json!({"id": n, "angle": angle.id, "title": angle.title}));
+            )));
+        }
+        if waited.elapsed() > RECORD_WAIT {
+            return Err(die(format!(
+                "the {name} agent's ask, process {}, wrote no record in {} s",
+                child.id(),
+                RECORD_WAIT.as_secs()
+            )));
+        }
+        std::thread::sleep(Duration::from_millis(100));
     }
-    Ok(started)
 }
 
 /// The numbers of the run's saved asks now.
@@ -321,13 +353,4 @@ fn known(run: &std::path::Path) -> Vec<Value> {
         .filter_map(|p| crate::ask::read_ask(p))
         .map(|a| a["id"].clone())
         .collect()
-}
-
-/// The number of the ask about angle that started since before, once its record is saved.
-fn new_record(run: &std::path::Path, before: &[Value], angle: &Angle) -> Option<u64> {
-    crate::ask::ask_files(run)
-        .iter()
-        .filter_map(|p| crate::ask::read_ask(p))
-        .find(|a| !before.contains(&a["id"]) && a["swarm"]["angle"] == angle.id)
-        .and_then(|a| a["id"].as_u64())
 }

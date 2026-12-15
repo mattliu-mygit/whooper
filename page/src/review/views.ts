@@ -7,10 +7,11 @@ import type { Review } from "../protocol";
  * every view, saying when one has nothing for this review, except one marked `onlyWithData`, which it
  * lists only for a review that has its data.
  */
-export type ViewId = "since" | "calls" | "co-change" | "connections" | "test-gaps" | "inputs";
+export type ViewId = "since" | "capture" | "calls" | "co-change" | "connections" | "test-gaps" | "inputs";
 export type ReviewView = { id: ViewId; name: string; description: string; onlyWithData?: boolean };
 export const REVIEW_VIEWS: readonly ReviewView[] = [
   { id: "since", name: "Changes since you last looked", description: "New commits since the review, and what you last read." },
+  { id: "capture", name: "The change, played", description: "Each scenario run at the merge base and at the head, switching between them, with red boxes on what differs." },
   { id: "inputs", name: "Example inputs, before and after", description: "What the old and new code give for the same inputs, from running both.", onlyWithData: true },
   { id: "test-gaps", name: "Changes no test would catch", description: "Changed lines no test ran, and changes made on purpose that no test noticed.", onlyWithData: true },
   { id: "calls", name: "Calls before and after", description: "Old and new calls for one input, overlaid." },
@@ -19,7 +20,7 @@ export const REVIEW_VIEWS: readonly ReviewView[] = [
 ];
 
 /** The views that show in full in the walkthrough's place, opened from their summary. */
-export type FullViewId = Extract<ViewId, "connections" | "test-gaps" | "inputs">;
+export type FullViewId = Extract<ViewId, "connections" | "test-gaps" | "inputs" | "capture">;
 
 export const viewName = (id: ViewId) => REVIEW_VIEWS.find((view) => view.id === id)!.name;
 
@@ -38,6 +39,8 @@ export function viewHasData(id: ViewId, review: Review): boolean {
       return review.test_gaps !== null;
     case "inputs":
       return review.examples !== null;
+    case "capture":
+      return review.captures.some((c) => c.status === "captured" && c.frames.length > 0);
   }
 }
 

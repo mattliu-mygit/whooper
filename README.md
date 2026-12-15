@@ -54,6 +54,8 @@ Whooper reads GitHub for them, read-only.
 - 🧪 **Reviews your local work too.** `bin/whooper review-local` gives a branch and its uncommitted
   changes the same review before any PR exists, for coding agents to call while they develop, and
   Swarm starts agents that each try to break a change from one angle.
+- 🎬 **Shows what a change does.** Capture runs the change at its base and its head, as screenshots
+  or outputs, and the page plays them before and after with red boxes on what differs.
 - 🗂️ **Keeps a queue you can steer.** Request a review by link, rerun one, skip or remove one, and
   see why a review failed, with one cause such as "Docker isn't running" for every review it stops.
 
@@ -1216,6 +1218,47 @@ as any answer, to turn a break into a draft comment on its line. Each agent is a
 swarm's AI. The page's Settings tab sets the `[swarm]` defaults, and the swarm's AI and model under
 AI and Models.
 
+## See what a change does (change capture)
+
+`bin/whooper capture <run-id> [--ai AI] [--model M] [--timeout MIN] [--json]` starts an agent that
+shows what the review's change does by running it, wherever running it shows something: a page or
+component, a command's output, an API response, a generated file, an error message, a log line. It is
+an ask, `bin/whooper ask <run-id> --capture <n>`, on the swarm's AI, model, and limit (the options
+override them as `whooper swarm`'s do), in a swarm checkout of its own, with the merge base beside the
+head. Its brief asks it to pick at most 8 scenarios, make each the same way at the merge base and at
+the head (the same command, inputs, data, URL, window size, and seed, with timestamps, IDs, and ports
+replaced by fixed text), and save each pair as a frame in `captures/<n>/` in the run folder:
+`base/<k>.png` and `head/<k>.png`, screenshots of the same size taken with headless Chrome when the Mac
+has it, or `base/<k>.txt` and `head/<k>.txt` for text. A scenario the change adds has no base file, and
+one it removes has no head file. It writes `captures/<n>/capture.json` last, as
+`schemas/capture.json` says: `status` (`captured`, or `not_showable` when running code shows nothing
+the change does, such as a pure refactor), `summary`, and `frames`, each `title`, `kind` (`image` or
+`text`), `base`, `head`, `how`, and `note`. It returns once the ask started; the capture goes on.
+
+**The red boxes.** `whooper show <run-id>` lists the run's captures as `captures`: each one's `id`, its
+`ask`, `status` (`capturing` while the ask runs, `captured`, `not_showable`, or `failed` with
+`problem`, as when the agent ended without a `capture.json` that fits the schema), `summary`, and
+`frames`. For each screenshot frame, Whooper compares the two PNGs in squares of 8 pixels: a square
+where a pixel's red, green, blue, or alpha moved by more than 32 of 255, or that only one side has, as
+when the head grew taller, is changed, and changed squares at most one square apart share a box. The
+frame lists both sides' sizes and `boxes`, at most the 40 largest, in pixels. For each text frame, it
+lists the lines, counted from 0, outside the two sides' longest common subsequence of lines, as
+`base_changed` and `head_changed`. A frame whose file is missing, outside the capture's folder, not a
+PNG or UTF-8 text, over 8 MB for a screenshot or 256 KB for text, or over 40 million pixels shows its
+`problem` instead. Whooper keeps what it found in `captures/<n>/boxes.json` until `capture.json`
+changes. `whooper show <run-id> --capture <n> <frame> base|head` prints one side, a screenshot as a data
+URL or an output's text, with the file's path. Whooper only draws the boxes; whether a difference
+matters is for the frame's note, the review, and you.
+
+**On the page.** Under About this PR, The change, played says what the newest capture found, with
+Capture the change to start one, and Play the change, which shows the capture in the walkthrough's
+place. The player switches between Before and After every 1.2 seconds, like a short video of the
+change, with red boxes drawn over each screenshot at its scale and around each run of changed lines;
+Pause holds a side, Before and After show one, a checkbox hides the boxes, and j and k step through the
+frames. The capture's conversation is in the Ask panel as "Swarm · Change capture". Views turns the
+line off. For your own work, `bin/whooper review-local --capture --wait` runs a capture once the review
+ends and returns its frames ([Review your local work](#review-your-local-work)).
+
 ## Explain a PR in plain words
 
 The walkthrough opens with About this PR, the overview's `explainer`, open under the verdict and
@@ -1441,8 +1484,9 @@ row's ⋯ menu tries it again.
 `bin/whooper review-local [path] [options]` reviews work in one of your checkouts before it is a pull
 request, with the review a PR gets: the repo's setup script, the untested changed lines, the callers
 of the changed code, your review skills and skill sets, the sessions, the walkthrough, the examples,
-and the mutation step. It is for coding agents to call while they develop, and for you: the review
-shows on the page in its own group, Your local work, where Ask and Swarm work as on any review.
+and the mutation step. It is for coding agents to call while they develop: the agent starts it, waits,
+and reads the result as JSON, so the review comes when the agent's work is ready for one. The page
+lists it, read-only, in its own group, Your local work.
 
 **What it reviews.** The checkout's HEAD and, unless `--committed` or `[local] uncommitted = false`,
 its uncommitted changes, tracked and untracked files that are not ignored, against the merge base with
@@ -1459,8 +1503,10 @@ so no round selects, syncs, retries, re-reviews, or follows it up, and it runs a
 process, beside the round's reviews and outside `[review] parallel`. It reads nothing from GitHub: it
 has no `github.json`, PR details, or stack, and its prompt says the work is local, with the branch,
 the checkout, and its commits since the merge base, the snapshot last. It writes no PR record. On the
-page its row and header name the branch and the checkout, and it has no decision, Submit, Skip,
-Remove, or Rerun review; `review-local` reviews it again.
+page its row and header name the branch and the checkout, and it is read-only: no decision, Submit,
+Skip, Remove, Rerun review, draft edits, Ask question box, Swarm, or Capture, since what they start
+would not reach the agent; the Ask panel shows the swarm's and the capture's conversations.
+`review-local` reviews it again.
 
 | Option | Setting it overrides | What it sets |
 | --- | --- | --- |
@@ -1473,17 +1519,22 @@ Remove, or Rerun review; `review-local` reviews it again.
 | `--timeout MIN` | `[review] timeout_minutes` | the review's time limit |
 | `--skip steps` | `[local] skip` | steps to leave out: `setup`, `gaps`, `connections`, `examples`, `mutation` |
 | `--swarm N` | `[local] swarm` | swarm agents to start once the review ends, 0 for none |
-| `--swarm-ai`, `--swarm-model`, `--swarm-angles`, `--swarm-timeout` | as `whooper swarm`'s options | the swarm's AI, model, angles, and limit |
+| `--swarm-ai`, `--swarm-model`, `--swarm-angles`, `--swarm-timeout` | as `whooper swarm`'s options | the swarm's AI, model, angles, and limit, and the capture's |
+| `--capture` | | run a change capture once the review ends ([change capture](#see-what-a-change-does-change-capture)) |
 
 The options reach the review as settings laid over the config (`WHOOPER_SETTINGS`), so they pass the
 checks the config does. Without `--wait`, it prints the run ID once the review made its run folder,
 and the review goes on in a session of its own; its item, the review's error output, and what it
-printed stay in `~/.local/state/whooper/local/`. With `--wait`, it waits for the review, and with
-`--swarm` for the swarm too, and prints the result; `--json` prints `run_id`, `run`, `repo`, `branch`,
+printed stay in `~/.local/state/whooper/local/`. `--swarm` and `--capture` need `--wait`, and
+`[local] swarm` applies only with it: they start once the review ends, at once, and only a command
+that waits sees it end. With `--wait`, it waits for the review, then for the swarm and the capture,
+and prints the result; `--json` prints `run_id`, `run`, `repo`, `branch`,
 `head_sha`, `merge_base`, `snapshot`, `status` (`reviewed`, `skipped`, or `failed`), `verdict`,
 `verdict_reason`, `skip_reason`, `findings` (each `id`, `path`, `line`, `side`, `kind`, `title`, and
-`draft`), `failure` for a failed review, and `swarm` (each agent's `id`, `angle`, `title`, `status`,
-`answer`, and `error`). It exits 1 when the review failed. With `--wait`, a signal that stops it stops the review too.
+`draft`), `failure` for a failed review, `swarm` (each agent's `id`, `angle`, `title`, `status`,
+`answer`, and `error`), and `capture`, null without `--capture` (its `id`, `status`, `summary`,
+`problem`, `frames` as `whooper show` lists them, `folder`, the capture's absolute folder, which each
+frame's `base` and `head` are relative to, and the agent's `answer`). It exits 1 when the review failed. With `--wait`, a signal that stops it stops the review too.
 
 **For coding agents.** `skills/whooper-local-review/SKILL.md` teaches an agent when to run it (after
 a coherent change, not after every edit, since a review is a paid 10 to 30 minute run), how to read

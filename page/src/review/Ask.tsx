@@ -379,9 +379,11 @@ export function SelectionBar(props: { ask: AskState; root: () => HTMLElement | u
       <Show when={selected()}>
         {(at) => (
           <div class="ask-bar" role="toolbar" aria-label="Selected text" style={place(at().rect, 36)} onMouseDown={(event) => event.preventDefault()}>
-            <button type="button" class="ask-bar-button" onClick={ask}>
-              Ask <kbd>A</kbd>
-            </button>
+            <Show when={!store.isLocal()}>
+              <button type="button" class="ask-bar-button" onClick={ask}>
+                Ask <kbd>A</kbd>
+              </button>
+            </Show>
             <Show when={!store.locked()}>
               <button type="button" class="ask-bar-button" onClick={comment}>
                 Comment <kbd>C</kbd>
@@ -890,7 +892,7 @@ export function AskPanel(props: { ask: AskState; width?: AskWidth }) {
           <Show when={panelTab() === "ask" && (props.ask.current().kind === "thread" || quote())}>
             <Button onClick={() => props.ask.ask(null)}>New question</Button>
           </Show>
-          <Show when={panelTab() === "ask"}>
+          <Show when={panelTab() === "ask" && !store.isLocal()}>
             <Button
               disabled={swarming.pending() || store.locked()}
               title="Start 4 agents that each try to break this PR from one angle, each in a checkout of its own"
@@ -983,11 +985,15 @@ export function AskPanel(props: { ask: AskState; width?: AskWidth }) {
           <FeedbackLine feedback={swarming} held={false} />
           <Show when={!thread() && !quote() && !asked()}>
             <EmptyState>
+              <Show when={!store.isLocal()} fallback="Your agent reviewed this local work. Its swarm and capture agents' conversations show here; ask from the agent with whooper review-local.">
               Ask anything about this pull request, or select text in the review and press A. {TITLE}'s agent answers from the review's record. Swarm starts 4 agents that each try to break the PR from one angle. Nothing posts.
+              </Show>
             </EmptyState>
           </Show>
         </Thread>
-        {/* ⌘↵ sends, as everywhere on the page. While an answer runs, the button says Queue. */}
+        {/* ⌘↵ sends, as everywhere on the page. While an answer runs, the button says Queue. A review of
+            local work only shows its conversations: the agent that ran review-local asks. */}
+        <Show when={!store.isLocal()}>
         <Composer
           class="ask-composer"
           label="Ask a question"
@@ -1010,6 +1016,7 @@ export function AskPanel(props: { ask: AskState; width?: AskWidth }) {
             }
           }}
         />
+        </Show>
         </div>
         </Show>
       </aside>

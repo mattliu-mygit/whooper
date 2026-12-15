@@ -589,6 +589,12 @@ impl Local {
     }
 }
 
+/// The part of a local review's lock name after its repo: local-<branch>, so a review of one branch
+/// waits for no other's, and an ask about a review finds the lock of the review that runs.
+pub fn local_lock(branch: &str) -> String {
+    format!("local-{}", branch.replace(['/', '.'], "-"))
+}
+
 /// Whether review skips step, one of config::LOCAL_STEPS: only a local review leaves steps out.
 fn skips(local: &Option<Local>, step: &str) -> bool {
     local.as_ref().is_some_and(|l| l.skips(step))
@@ -782,7 +788,7 @@ pub fn review(item_path: &Path, as_of: Option<&str>) -> Result<()> {
     let (suffix, locked, named) = match (&local, pr) {
         (Some(local), _) => (
             crate::status::LOCAL_RUN.to_string(),
-            format!("local-{}", local.branch.replace(['/', '.'], "-")),
+            local_lock(&local.branch),
             format!("{repo_name}'s local work on {}", local.branch),
         ),
         (None, Some(pr)) => (

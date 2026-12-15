@@ -3021,3 +3021,67 @@ textarea.pd-text {
   padding-inline: var(--s-space-8);
   font-size: var(--s-size-xs);
 }
+
+/* The change, played (Capture.tsx): a frame's side at a time, with red boxes on what differs. */
+.capture-view .capture-frames,
+.capture-view .capture-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-space-8);
+  margin-block: var(--s-space-8);
+}
+
+.capture-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-space-4);
+}
+
+.capture-side {
+  overflow: auto;
+  max-block-size: 70vh;
+  border: var(--s-border-thin) var(--s-border-style) var(--s-border-strong);
+}
+
+.capture-stage {
+  position: relative;
+  inline-size: fit-content;
+  max-inline-size: 100%;
+}
+
+.capture-image {
+  display: block;
+  max-inline-size: 100%;
+  block-size: auto;
+}
+
+.capture-box {
+  outline: 2px solid var(--s-error);
+  outline-offset: -1px;
+}
+
+.capture-region {
+  position: absolute;
+  pointer-events: none;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 70%);
+}
+
+.capture-text {
+  margin: 0;
+  padding: var(--s-space-8);
+  white-space: pre;
+}
+
+.capture-lines {
+  min-block-size: 1lh;
+}
+
+.capture-missing {
+  padding: var(--s-space-12);
+  color: var(--s-text-muted);
+}
+
+.capture-about h4 {
+  margin-block: var(--s-space-8) var(--s-space-4);
+}

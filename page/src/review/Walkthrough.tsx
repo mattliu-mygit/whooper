@@ -18,6 +18,7 @@ import type { DiffLines } from "../Review";
 import { createSameMemo } from "../same";
 import { ConnectionsSummary } from "./Connections";
 import { DecideBar } from "./DecideBar";
+import { CaptureLine } from "./Capture";
 import { ExamplesLine } from "./Examples";
 import { AboutBody, aboutGist, aboutIsOld, aboutOf, aboutShows, ExplainRun, NO_EXPLAINER } from "./Explainer";
 import { FlowDiagram } from "./FlowDiagram";
@@ -1025,6 +1026,15 @@ function WalkthroughView(props: Props) {
                   codeHref={codeHref}
                   onCode={showCode}
                   extra={<Show when={examples()}>{(found) => <ExamplesLine examples={found()} onOpen={(button) => openView("inputs", button)} />}</Show>}
+                />
+              </Show>
+              {/* A local review is read-only here: its agent starts captures with review-local --capture. */}
+              <Show when={props.views.isOn("capture") && ((review().captures.length) > 0 || (!props.store.isLocal() && !props.store.earlier()))}>
+                <CaptureLine
+                  store={props.store}
+                  captures={review().captures}
+                  canStart={!props.store.isLocal() && !props.store.earlier()}
+                  onOpen={(button) => openView("capture", button)}
                 />
               </Show>
               <ExplainRun store={props.store} missing={aboutIsOld(overview())} />

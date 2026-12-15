@@ -348,3 +348,66 @@ fn skipping_setup_runs_neither_the_setup_nor_the_teardown_script() {
         );
     }
 }
+
+#[test]
+fn capture_runs_a_capture_agent_once_the_review_ends_and_lists_its_frames() {
+    let w = Whooper::new();
+    let top = checkout(&w);
+    reviewing_claude(&w);
+    let review = fs::read_to_string(w.fakes.join("claude")).unwrap();
+    // The capture's agent saves a text frame in .whooper-capture in its working directory, as its
+    // brief asks.
+    let capture = json!({"status": "captured", "summary": "The count goes up.", "frames": [
+        {"title": "Count", "kind": "text", "base": "base/1.txt", "head": "head/1.txt", "how": "widgets count"}]});
+    fs::write(w.fakes.join("capture.json"), capture.to_string()).unwrap();
+    script(
+        &w.fakes.join("claude"),
+        &format!(
+            r#"case "$*" in
+  *--json-schema*) ;;
+  *) dir="$PWD/.whooper-capture"
+     mkdir -p "$dir/base" "$dir/head"
+     printf 'count: 3\n' > "$dir/base/1.txt"
+     printf 'count: 4\n' > "$dir/head/1.txt"
+     cp "${{0%/*}}/capture.json" "$dir/capture.json"
+     echo '{{"type": "result", "subtype": "success", "result": "Captured 1 frame."}}'
+     exit 0 ;;
+esac
+{}"#,
+            review.lines().skip(1).collect::<Vec<_>>().join("\n")
+        ),
+    );
+    let out = w.run(&[
+        "review-local",
+        top.to_str().unwrap(),
+        "--capture",
+        "--wait",
+        "--json",
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let capture = &result["capture"];
+    assert_eq!(capture["status"], "captured", "{capture}");
+    assert_eq!(capture["summary"], "The count goes up.");
+    assert_eq!(capture["answer"], "Captured 1 frame.");
+    assert_eq!(capture["frames"][0]["head_changed"], json!([0]));
+    let folder = PathBuf::from(capture["folder"].as_str().unwrap());
+    assert_eq!(
+        fs::read_to_string(folder.join("head/1.txt")).unwrap(),
+        "count: 4\n"
+    );
+    // The capture's agent is no swarm agent.
+    assert_eq!(result["swarm"], json!([]));
+
+    // Without --wait nothing would start them.
+    let out = w.run(&["review-local", top.to_str().unwrap(), "--capture"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&out.stderr)
+            .contains("--swarm and --capture start once the review ends, so they need --wait")
+    );
+}

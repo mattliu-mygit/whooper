@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/dom";
+import { fireEvent, screen, waitFor, within } from "@testing-library/dom";
 import { describe, expect, it } from "vitest";
 import { NAME_RUN, reviewRecords, status } from "./fixtures";
 import type { LocalWork, WhooperStatus } from "./protocol";
@@ -46,5 +46,11 @@ describe("a review of local work", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: /^Decide/ })).toBeNull());
     for (const name of ["Skip", "Remove", "Rerun review"]) expect(screen.queryByRole("button", { name })).toBeNull();
     expect(screen.queryByRole("region", { name: "Submit review" })).toBeNull();
+    // The Ask panel shows the agent's conversations, with no question box or Swarm, and no capture starts here.
+    fireEvent.click(screen.getByRole("button", { name: /^Ask · / }));
+    const panel = await screen.findByRole("complementary", { name: /^Ask about/ }, SLOW);
+    expect(within(panel).queryByRole("textbox", { name: "Question" })).toBeNull();
+    expect(within(panel).queryByRole("button", { name: "Swarm" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Capture/ })).toBeNull();
   }, 30_000);
 });
