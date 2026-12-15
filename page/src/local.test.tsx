@@ -15,7 +15,7 @@ function localStatus(): Partial<WhooperStatus> {
   return {
     reviews: all.reviews.map((r) => (r.run_id === NAME_RUN ? { ...r, pr: null, url: null, title: null, needs_you: false, local: LOCAL } : r)),
     items: all.items.map((i) =>
-      i.id === NAME_RUN ? { ...i, group: "local", title: "search-v2 · local work", detail: "example-org/widgets · needs a look · 2 comments", actions: [] } : i,
+      i.id === NAME_RUN ? { ...i, group: "local", title: "search-v2 · local work", detail: "example-org/widgets · needs a look · 2 comments", actions: ["remove"] } : i,
     ),
   };
 }
@@ -23,15 +23,34 @@ function localStatus(): Partial<WhooperStatus> {
 const record = () => reviewRecords().find((r) => r.run_id === NAME_RUN)!;
 
 describe("a review of local work", () => {
-  it("lists in Your local work", async () => {
-    renderWithFakeHost({ openOnReady: "/", status: localStatus() });
+  it("lists in Your local work, with Remove on its row as a PR review has", async () => {
+    const host = renderWithFakeHost({ openOnReady: "/", status: localStatus() });
     await waitFor(() => expect(document.querySelector('[data-section="local"]')).toBeTruthy(), SLOW);
     const section = document.querySelector<HTMLElement>('[data-section="local"]')!;
     expect(section.querySelector(".w-section-title")?.textContent).toBe("Your local work · 1");
     expect(within(section).getByText("search-v2 · local work")).toBeInTheDocument();
+    fireEvent.click(within(section).getByRole("button", { name: "Actions for search-v2 · local work" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Remove from the list" }));
+    await waitFor(() => expect(host.calls("remove")).toEqual([[NAME_RUN]]));
   }, 30_000);
 
-  it("is headed by its branch and checkout and offers no decision, Submit, Skip, Remove, or Rerun", async () => {
+  it("shows in Past reviews once removed, named by its repo and checkout, with Restore", async () => {
+    const status = localStatus();
+    const removed = {
+      reviews: status.reviews!.map((r) => (r.run_id === NAME_RUN ? { ...r, removed_by_user: true } : r)),
+      items: status.items!.filter((i) => i.id !== NAME_RUN),
+    };
+    renderWithFakeHost({ openOnReady: "/past", status: removed });
+    await waitFor(() => expect(document.querySelector('[data-section="removed"]')).toBeTruthy(), SLOW);
+    const section = document.querySelector<HTMLElement>('[data-section="removed"]')!;
+    const row = within(section).getByText("search-v2 · local work").closest("li")!;
+    expect(row).toHaveTextContent("example-org/widgets · local work in /Users/sam/widgets");
+    expect(row).not.toHaveTextContent("#null");
+    fireEvent.click(within(section).getByRole("button", { name: "Actions for search-v2 · local work" }));
+    expect(await screen.findByRole("menuitem", { name: "Restore to the list" })).toBeInTheDocument();
+  }, 30_000);
+
+  it("is headed by its branch and checkout and offers Remove but no decision, Submit, Skip, or Rerun", async () => {
     const run = record();
     renderWithFakeHost({
       openOnReady: `/reviews/${NAME_RUN}`,
@@ -44,7 +63,8 @@ describe("a review of local work", () => {
     expect(screen.getByText(/^Local work in \/Users\/sam\/widgets · example-org\/widgets · with uncommitted changes/)).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /example-org\/widgets#/ })).toBeNull();
     await waitFor(() => expect(screen.queryByRole("button", { name: /^Decide/ })).toBeNull());
-    for (const name of ["Skip", "Remove", "Rerun review"]) expect(screen.queryByRole("button", { name })).toBeNull();
+    for (const name of ["Skip", "Rerun review"]) expect(screen.queryByRole("button", { name })).toBeNull();
+    expect(screen.getByRole("button", { name: "Remove" })).toBeEnabled();
     expect(screen.queryByRole("region", { name: "Submit review" })).toBeNull();
     // The Ask panel shows the agent's conversations, with no question box or Swarm, and no capture starts here.
     fireEvent.click(screen.getByRole("button", { name: /^Ask · / }));

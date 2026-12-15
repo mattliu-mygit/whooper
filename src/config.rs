@@ -483,8 +483,9 @@ pub fn check(values: &Object) -> Result<Limits> {
             config_path().display()
         )
     }
+    // Each agent takes an angle of its own, so agents left out starts one per angle, up to the default.
     let swarm_agents = match swarm.get("agents") {
-        None => Some(crate::swarm::DEFAULT_AGENTS as i64),
+        None => Some(crate::swarm::DEFAULT_AGENTS.min(swarm_angles.len()) as i64),
         given => whole(given),
     };
     let Some(swarm_agents) =
@@ -510,6 +511,18 @@ pub fn check(values: &Object) -> Result<Limits> {
         },
     };
     let local = local_settings(values)?;
+    for (table, agents) in [
+        ("[swarm] agents", swarm_agents as usize),
+        ("[local] swarm", local.swarm),
+    ] {
+        if agents > swarm_angles.len() {
+            fail!(
+                "whooper: {table} starts {agents} agents, and [swarm] angles chooses only {}, while each agent takes an angle of its own; see {}",
+                swarm_angles.len(),
+                config_path().display()
+            )
+        }
+    }
     Ok(Limits {
         poll,
         review,
@@ -1537,6 +1550,35 @@ mod tests {
             let message = with(key, value.clone()).map(|_| ()).unwrap_err();
             assert!(message.contains(says), "{message}");
         }
+        // Each agent takes an angle of its own, so neither table may start more agents than there
+        // are angles; [swarm] agents left out starts one per angle, up to its default.
+        let two = json!({"agents": null, "angles": ["trust", "inputs"]});
+        let both = |local: Value, swarm: Value| {
+            let mut v = values(json!({"review": {"timeout_minutes": 45}}));
+            v.insert("local".into(), local);
+            let mut swarm = swarm;
+            swarm.as_object_mut().unwrap().retain(|_, v| !v.is_null());
+            v.insert("swarm".into(), swarm);
+            check(&v).map_err(|e| e.message)
+        };
+        assert_eq!(both(json!({}), two.clone()).unwrap().swarm_agents, 2);
+        let message = both(json!({"swarm": 3}), two.clone())
+            .map(|_| ())
+            .unwrap_err();
+        assert!(
+            message.contains("[local] swarm starts 3 agents, and [swarm] angles chooses only 2"),
+            "{message}"
+        );
+        let message = both(
+            json!({}),
+            json!({"agents": 3, "angles": ["trust", "inputs"]}),
+        )
+        .map(|_| ())
+        .unwrap_err();
+        assert!(
+            message.contains("[swarm] agents starts 3 agents, and [swarm] angles chooses only 2"),
+            "{message}"
+        );
     }
 
     #[test]

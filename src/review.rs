@@ -589,10 +589,16 @@ impl Local {
     }
 }
 
-/// The part of a local review's lock name after its repo: local-<branch>, so a review of one branch
-/// waits for no other's, and an ask about a review finds the lock of the review that runs.
-pub fn local_lock(branch: &str) -> String {
-    format!("local-{}", branch.replace(['/', '.'], "-"))
+/// The part of a local review's lock name after its repo: local-<branch>-<hash of the checkout's path
+/// and the branch>, so a review waits only for another of the same checkout's branch, and an ask
+/// about a review finds the lock of the review that runs. The branch in the name is for reading; the
+/// hash tells apart checkouts on one branch and branches the name writes alike, such as feat/a and
+/// feat-a.
+pub fn local_lock(path: &Path, branch: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(format!("{}\0{branch}", path.display()).as_bytes());
+    let hash: String = digest[..6].iter().map(|b| format!("{b:02x}")).collect();
+    format!("local-{}-{hash}", branch.replace(['/', '.'], "-"))
 }
 
 /// Whether review skips step, one of config::LOCAL_STEPS: only a local review leaves steps out.
@@ -784,11 +790,12 @@ pub fn review(item_path: &Path, as_of: Option<&str>) -> Result<()> {
             "base_ref {base_ref} is not a branch or commit"
         )));
     }
-    // A local review's run ID ends in -local and its lock names its branch, so it never takes a PR's.
+    // A local review's run ID ends in -local and its lock names its checkout and branch, so it never
+    // takes a PR's.
     let (suffix, locked, named) = match (&local, pr) {
         (Some(local), _) => (
             crate::status::LOCAL_RUN.to_string(),
-            local_lock(&local.branch),
+            local_lock(&local.path, &local.branch),
             format!("{repo_name}'s local work on {}", local.branch),
         ),
         (None, Some(pr)) => (
@@ -2714,5 +2721,17 @@ mod tests {
                 .unwrap()
                 .starts_with("overview.json is not JSON: ")
         );
+    }
+
+    #[test]
+    fn a_local_reviews_lock_names_its_checkout_and_its_exact_branch() {
+        let lock = |path: &str, branch: &str| local_lock(Path::new(path), branch);
+        assert_eq!(lock("/w/a", "feat/a"), lock("/w/a", "feat/a"));
+        assert!(lock("/w/a", "feat/a").starts_with("local-feat-a-"));
+        // Two checkouts on one branch, two detached checkouts, and branches that read alike each
+        // get a lock of their own.
+        assert_ne!(lock("/w/a", "main-work"), lock("/w/b", "main-work"));
+        assert_ne!(lock("/w/a", "HEAD"), lock("/w/b", "HEAD"));
+        assert_ne!(lock("/w/a", "feat/a"), lock("/w/a", "feat-a"));
     }
 }

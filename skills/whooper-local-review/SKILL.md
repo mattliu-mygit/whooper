@@ -34,7 +34,7 @@ Useful options (each overrides the user's `[local]`, `[review]`, or `[swarm]` se
 | Option | Use |
 | --- | --- |
 | `--base REF` | Compare to another branch, such as the parent of a stacked branch |
-| `--committed` | Leave uncommitted changes out |
+| `--committed` | Leave uncommitted changes out, and untracked files such as scratch notes, which the review otherwise takes in |
 | `--skip gaps,mutation` | Finish sooner; steps: setup, gaps, connections, examples, mutation |
 | `--sessions 1` | One review session instead of the user's setting |
 | `--swarm N` | Then start N agents (up to 6) that try to break the change, and wait for them |
@@ -52,7 +52,7 @@ work"; you are the one who acts on it.
 (`approve_once_ci_passes` or `look_first`) with `verdict_reason`, `findings` (each `path`, `line`,
 `kind`, `title`, and `draft`, the comment as the user would post it), and `swarm` (each agent's
 `angle`, `status`, and `answer`, which lists the breaks it reproduced with the command that shows
-each), and with `--capture`, `capture`: its `status` (`captured`, `not_showable` with why in
+each), or `swarm_error` when the swarm couldn't start, and with `--capture`, `capture`: its `status` (`captured`, `not_showable` with why in
 `summary`, or `failed` with `problem`), `folder`, and `frames`. Each frame's `base` and `head` are
 files in `folder`: PNG screenshots, with `boxes` (x, y, width, height in pixels) around what differs,
 or text outputs, with `base_changed` and `head_changed` line numbers counted from 0. Open the files to
@@ -73,5 +73,7 @@ check what changed matches what the change meant to do. The command exits 1 when
 - "names a repo in Whooper's config": the checkout's remote is not a repo Whooper reviews; pass
   `--repo owner/repo` if it is one under another remote, else Whooper can't review it.
 - "nothing to review": no changes since the base; check `--base`.
-- "the review ended before it started": read the message; a review of the same branch may already
-  run.
+- "the review ended before it started": read the message; a review of this checkout's branch may
+  already run.
+- "N agents need N angles": `--swarm` asks for more agents than `--swarm-angles` or `[swarm] angles`
+  chooses; ask for fewer agents or more angles.

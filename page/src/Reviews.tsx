@@ -425,7 +425,7 @@ const ORDER = Object.keys(ACTIONS) as RowAction[];
 
 /** The action a section's header shows as a link, with how many reviews it runs on, "Rerun all 4",
  * beside its ⋯ menu, which holds the rest. Ready to approve and Needs a look have none. */
-const LINKED: Record<string, RowAction> = { failed: "retry", "not-reviewed": "anyway", reviewing: "skip", waiting: "skip", done: "remove", removed: "restore" };
+const LINKED: Record<string, RowAction> = { failed: "retry", "not-reviewed": "anyway", reviewing: "skip", waiting: "skip", done: "remove", local: "remove", removed: "restore" };
 
 /** An action's label for the `fit` of `total` reviews it runs on: its plain label for one review,
  * "Rerun all 7" when it fits each of them, else "Rerun 5 of 7". */
@@ -710,9 +710,11 @@ export function PastTab(props: { store: PageStore; filters: ListFilters; stackPa
   const store = props.store;
   const f = props.filters;
   const rowOf = (review: ListedReview): Row => {
-    const title = review.title ?? `${review.repo ?? ""}#${review.pr}`;
+    // A review of local work names its branch, repo, and checkout, as it has no PR.
+    const title = review.title ?? (review.local ? `${review.local.branch} · local work` : `${review.repo ?? ""}#${review.pr}`);
     const author = review.author ? `@${review.author}` : null;
-    const detail = [review.repo ? `${review.repo}#${review.pr}` : `#${review.pr}`, author, shortDate(review.ended_at ?? review.started_at)]
+    const what = review.local ? `${review.repo ?? ""} · local work in ${review.local.path}` : review.repo ? `${review.repo}#${review.pr}` : `#${review.pr}`;
+    const detail = [what, author, shortDate(review.ended_at ?? review.started_at)]
       .filter(Boolean)
       .join(" · ");
     return {

@@ -245,8 +245,9 @@ pub fn swarm(args: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// Starts the swarm's asks on run (whooper swarm), returning {id, angle, title} of each.
-pub fn start(whooper: &Whooper, run: &Path, run_id: &str, options: &Options) -> Result<Vec<Value>> {
+/// How many agents a swarm on options starts and the angles they take, from options or else the
+/// [swarm] settings, refusing more agents than angles, since each agent takes an angle of its own.
+pub fn agents_and_angles(whooper: &Whooper, options: &Options) -> Result<(usize, Vec<String>)> {
     let angles = options
         .angles
         .clone()
@@ -259,6 +260,12 @@ pub fn start(whooper: &Whooper, run: &Path, run_id: &str, options: &Options) -> 
             angles.join(", ")
         )));
     }
+    Ok((agents, angles))
+}
+
+/// Starts the swarm's asks on run (whooper swarm), returning {id, angle, title} of each.
+pub fn start(whooper: &Whooper, run: &Path, run_id: &str, options: &Options) -> Result<Vec<Value>> {
+    let (agents, angles) = agents_and_angles(whooper, options)?;
     let mut started = Vec::new();
     for angle in angles[..agents].iter().filter_map(|id| angle(id)) {
         let n = start_ask(

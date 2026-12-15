@@ -314,6 +314,17 @@ pub fn review_local(args: &[String]) -> Result<()> {
         )));
     }
     let skip = o.skip.clone().unwrap_or_else(|| settings.skip.clone());
+    // The swarm's agents and the capture's run once the review ends, on the swarm's settings; a swarm
+    // that cannot start is refused now rather than after the review.
+    let agents = o.swarm.agents.unwrap_or(settings.swarm);
+    let options = crate::swarm::Options {
+        agents: Some(agents),
+        angles: o.swarm.angles.clone(),
+        ai: o.swarm.ai.clone(),
+        model: o.swarm.model.clone(),
+        minutes: o.swarm.minutes,
+    };
+    crate::swarm::agents_and_angles(&whooper, &options)?;
     let item = json!({
         "repo": repo,
         "kind": "local",
@@ -392,24 +403,24 @@ pub fn review_local(args: &[String]) -> Result<()> {
     if !reviewed {
         crate::review::keep_error_output(&run, &fsx::read_text(&errors).unwrap_or_default());
     }
-    // Once the review ends, the swarm's agents and the capture's run at once, on the swarm's settings.
-    let agents = o.swarm.agents.unwrap_or(settings.swarm);
-    let options = crate::swarm::Options {
-        agents: Some(agents),
-        angles: o.swarm.angles.clone(),
-        ai: o.swarm.ai.clone(),
-        model: o.swarm.model.clone(),
-        minutes: o.swarm.minutes,
-    };
+    // Once the review ends, the swarm's agents and the capture's run at once. One that can't start
+    // goes in the result beside the review's findings, which the agent needs either way.
     let mut started = Vec::new();
+    let mut swarm_error = None;
     let mut capture = None;
     if reviewed && agents > 0 {
-        started = crate::swarm::start(&whooper, &run, &run_id, &options)?;
+        match crate::swarm::start(&whooper, &run, &run_id, &options) {
+            Ok(asks) => started = asks,
+            Err(e) => swarm_error = Some(e.message),
+        }
     }
     if reviewed && o.capture {
-        let (n, ask) = crate::capture::start(&run, &run_id, &options)?;
-        started.push(json!({"id": ask}));
-        capture = Some(n);
+        capture = Some(
+            crate::capture::start(&run, &run_id, &options).map(|(n, ask)| {
+                started.push(json!({"id": ask}));
+                n
+            }),
+        );
     }
     let asks = wait_for_asks(&run, &started)?;
     let swarm = asks
@@ -420,8 +431,12 @@ pub fn review_local(args: &[String]) -> Result<()> {
                    "status": a["status"], "answer": a["answer"], "error": a["error"]})
         })
         .collect();
-    let capture = capture.map(|n| captured(&run, n, &asks));
-    let result = result(&run, &run_id, &repo, &branch, snapshot, swarm, capture);
+    let capture = capture.map(|started| match started {
+        Ok(n) => captured(&run, n, &asks),
+        Err(e) => json!({"id": null, "status": "failed", "problem": e.message, "frames": []}),
+    });
+    let mut result = result(&run, &run_id, &repo, &branch, snapshot, swarm, capture);
+    result["swarm_error"] = json!(swarm_error);
     if o.json {
         println!("{}", fsx::pretty(&result));
     } else {
@@ -546,10 +561,12 @@ fn words(result: &Value) -> String {
         );
     }
     if let Some(c) = result["capture"].as_object() {
+        let folder = c["folder"]
+            .as_str()
+            .map_or(String::new(), |f| format!(", in {f}"));
         out += &format!(
-            "\nChange capture ({}), in {}: {}\n",
+            "\nChange capture ({}){folder}: {}\n",
             text(&c["status"]),
-            text(&c["folder"]),
             text(if c["summary"].is_string() {
                 &c["summary"]
             } else {
@@ -579,6 +596,9 @@ fn words(result: &Value) -> String {
             text(&a["status"]),
             text(&a["answer"])
         );
+    }
+    if let Some(e) = result["swarm_error"].as_str() {
+        out += &format!("\nThe swarm didn't start: {e}\n");
     }
     out
 }

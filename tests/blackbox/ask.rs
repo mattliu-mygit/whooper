@@ -3279,3 +3279,36 @@ fn capture_refuses_what_it_cannot_start() {
         assert!(stderr.contains(why), "{args:?}: {stderr}");
     }
 }
+
+#[test]
+fn retrying_a_capture_keeps_it_a_capture_and_collects_its_frames() {
+    let a = Ask::new();
+    a.on_a_clone();
+    capture_claude(&a, "json");
+    // The capture's first run fails before it saves anything; the retry captures.
+    let capturing = fs::read_to_string(a.w.fakes.join("claude")).unwrap();
+    script(
+        &a.w.fakes.join("claude"),
+        &format!(
+            "if [ ! -e \"${{0%/*}}/failed-once\" ]; then touch \"${{0%/*}}/failed-once\"; echo 'the agent crashed' >&2; exit 1; fi\n{}",
+            capturing.lines().skip(1).collect::<Vec<_>>().join("\n")
+        ),
+    );
+    let started: Value = serde_json::from_str(&a.w.ok(&["capture", RUN_ID, "--json"])).unwrap();
+    let n = started["ask"].as_u64().unwrap().to_string();
+    let shown = || -> Value { serde_json::from_str(&a.w.ok(&["show", RUN_ID])).unwrap() };
+    for _ in 0..300 {
+        if shown()["captures"][0]["status"] == "failed" {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert_eq!(shown()["captures"][0]["status"], "failed");
+
+    assert_eq!(text(&a.ask(&[RUN_ID, "--retry", &n])).0, Some(0));
+    let record = a.answered(n.parse().unwrap());
+    assert_eq!(record["capture"], 1, "{record}");
+    let capture = &shown()["captures"][0];
+    assert_eq!(capture["status"], "captured", "{capture}");
+    assert!(a.run.join("captures/1/head/1.png").is_file());
+}

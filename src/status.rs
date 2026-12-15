@@ -2440,8 +2440,8 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
 }
 
 /// A local review's row in the group of local work: its branch, its repo and checkout, and how it went,
-/// with no actions, since none of a PR's, such as Rerun review, fits work that isn't on GitHub;
-/// whooper review-local reviews it again.
+/// with Remove once it ends, as a PR review's row has, and no other action, since the rest, such as
+/// Rerun review, act on a PR; whooper review-local reviews local work again.
 fn local_item(review: &Object, now: &Zoned) -> Value {
     let outcome = review["outcome"].as_str().unwrap_or_default();
     let findings = review["findings"].as_u64().unwrap_or(0);
@@ -2481,7 +2481,7 @@ fn local_item(review: &Object, now: &Zoned) -> Value {
         "project": null,
         "updated_at": if review["ended_at"].is_null() { review["started_at"].clone() } else { review["ended_at"].clone() },
         "route": format!("/reviews/{id}"),
-        "actions": [],
+        "actions": if outcome == "running" { json!([]) } else { json!(["remove"]) },
     });
     if let Some(words) = progress {
         item["progress_words"] = json!(words);

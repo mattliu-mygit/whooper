@@ -182,6 +182,9 @@ impl Whooper {
             .env("GOTELEMETRY", "off")
             .env("GOCACHE", go_cache())
             .env_remove("WHOOPER_RUN")
+            // The settings a review-local or swarm run lays over the config reach its agents, which
+            // may run these tests; each test reads only its own config.
+            .env_remove("WHOOPER_SETTINGS")
             .env_remove("DEVIN_SESSIONS_DIR")
             .env_remove("XDG_DATA_HOME");
         command

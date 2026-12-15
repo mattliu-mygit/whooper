@@ -1185,7 +1185,7 @@ Each option overrides a setting for this swarm:
 
 | Option | Setting it overrides | Default |
 | --- | --- | --- |
-| `--agents N` | `[swarm] agents` | 4 |
+| `--agents N` | `[swarm] agents`, at most the number of angles, since each agent takes its own | 4, or one per angle when fewer are chosen |
 | `--angles a,b` | `[swarm] angles`, the angles in order; N agents take the first N | all six, in the order above |
 | `--ai AI` | `[jobs] swarm` | the AI Ask uses |
 | `--model M` | `[agents.<ai>] swarm_model` | that AI's model for Ask |
@@ -1498,14 +1498,17 @@ pushed, and the clone keeps both under `refs/whooper-local/<run-id>/` for the as
 The checkout's repo is the configured repo one of its remotes names on GitHub, origin first, or
 `--repo owner/repo`. It refuses a checkout with no changes since its base.
 
-**How it differs from a PR's review.** Its run ID is `<stamp>-local` and its lock names its branch,
-so no round selects, syncs, retries, re-reviews, or follows it up, and it runs at once, in its own
+**How it differs from a PR's review.** Its run ID is `<stamp>-local`, and its lock names its
+checkout and branch, so two checkouts are reviewed at once, and one checkout's branch once at a time.
+No round selects, syncs, retries, re-reviews, or follows it up, and it runs at once, in its own
 process, beside the round's reviews and outside `[review] parallel`. It reads nothing from GitHub: it
 has no `github.json`, PR details, or stack, and its prompt says the work is local, with the branch,
 the checkout, and its commits since the merge base, the snapshot last. It writes no PR record. On the
 page its row and header name the branch and the checkout, and it is read-only: no decision, Submit,
-Skip, Remove, Rerun review, draft edits, Ask question box, Swarm, or Capture, since what they start
-would not reach the agent; the Ask panel shows the swarm's and the capture's conversations.
+Skip, Rerun review, draft edits, Ask question box, Swarm, or Capture, since what they start would not
+reach the agent; the Ask panel shows the swarm's and the capture's conversations. Once it ends, Remove
+on its row or in its header takes it off the list, as for a PR's review, and Restore in Past reviews
+puts it back.
 `review-local` reviews it again.
 
 | Option | Setting it overrides | What it sets |
@@ -1532,9 +1535,13 @@ and prints the result; `--json` prints `run_id`, `run`, `repo`, `branch`,
 `head_sha`, `merge_base`, `snapshot`, `status` (`reviewed`, `skipped`, or `failed`), `verdict`,
 `verdict_reason`, `skip_reason`, `findings` (each `id`, `path`, `line`, `side`, `kind`, `title`, and
 `draft`), `failure` for a failed review, `swarm` (each agent's `id`, `angle`, `title`, `status`,
-`answer`, and `error`), and `capture`, null without `--capture` (its `id`, `status`, `summary`,
-`problem`, `frames` as `whooper show` lists them, `folder`, the capture's absolute folder, which each
-frame's `base` and `head` are relative to, and the agent's `answer`). It exits 1 when the review failed. With `--wait`, a signal that stops it stops the review too.
+`answer`, and `error`), `swarm_error`, why the swarm didn't start, else null, and `capture`, null
+without `--capture` (its `id`, `status`, `summary`, `problem`, `frames` as `whooper show` lists them,
+`folder`, the capture's absolute folder, which each frame's `base` and `head` are relative to, and the
+agent's `answer`; a capture that didn't start is `failed` with why in `problem`). A swarm or capture
+that can't start leaves the review's result whole. It refuses, before reviewing, a swarm of more
+agents than angles. It exits 1 when the review failed. With `--wait`, a signal that stops it stops the
+review too.
 
 **For coding agents.** `skills/whooper-local-review/SKILL.md` teaches an agent when to run it (after
 a coherent change, not after every edit, since a review is a paid 10 to 30 minute run), how to read

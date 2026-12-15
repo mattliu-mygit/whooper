@@ -342,6 +342,9 @@ describe("swarm mode", () => {
     const host = openReview(RUN, {}, { answer: (question) => `Broke it: ${question.split(". ")[1]}` });
     await walkthrough();
     fireEvent.click(screen.getByRole("button", { name: "Ask · PR · A" }));
+    // [swarm] agents in Settings says how many start, so the button promises no number before it runs.
+    expect(within(panel()!).getByRole("button", { name: "Swarm" }).title).not.toMatch(/\d/);
+    expect(within(panel()!).getByText(/Swarm starts agents/).textContent).not.toMatch(/\d agents/);
     fireEvent.click(within(panel()!).getByRole("button", { name: "Swarm" }));
     expect(await within(panel()!).findByText("Started 4 agents trying to break this PR.")).toBeInTheDocument();
     expect(host.calls("swarm")).toEqual([[RUN, "--json"]]);

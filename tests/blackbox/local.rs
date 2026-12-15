@@ -159,7 +159,7 @@ fn a_local_review_reviews_the_branch_and_uncommitted_work_without_changing_the_c
         json!({"id": run_id, "group": "local", "title": "feature · local work",
                "detail": "sample-org/plain-repo · needs a look · 1 comment", "dot": "attention",
                "project": null, "updated_at": review["ended_at"], "route": format!("/reviews/{run_id}"),
-               "actions": []})
+               "actions": ["remove"]})
     );
     let status: Value = serde_json::from_str(&w.ok(&["status"])).unwrap();
     assert!(
@@ -232,6 +232,19 @@ fn review_local_refuses_what_it_cannot_review() {
         &["review-local", path, "--swarm", "9"],
         "--swarm takes a number of agents from 0 to 6, not 9",
     );
+    // Each swarm agent takes an angle of its own; this is refused before the review, not after it.
+    refused(
+        &[
+            "review-local",
+            path,
+            "--swarm",
+            "3",
+            "--swarm-angles",
+            "trust,inputs",
+            "--wait",
+        ],
+        "3 agents need 3 angles, and only 2 are chosen: trust, inputs",
+    );
     refused(
         &["review-local", path, "--repo", "example-org/other"],
         "example-org/other has no [repos.\"example-org/other\"] table",
@@ -259,6 +272,84 @@ fn review_local_refuses_what_it_cannot_review() {
         ],
     );
     refused(&["review-local", path], "names a repo in Whooper's config");
+    assert!(
+        !w.state.join("runs").exists()
+            || fs::read_dir(w.state.join("runs")).unwrap().next().is_none()
+    );
+}
+
+#[test]
+fn an_ask_about_a_running_local_review_finds_its_lock_and_waits() {
+    let w = Whooper::new();
+    let top = checkout(&w);
+    reviewing_claude(&w);
+    // While the review runs, its agent asks about it, as the page's Ask would.
+    let fake = fs::read_to_string(w.fakes.join("claude")).unwrap();
+    let asking = format!(
+        "run=\"$WHOOPER_RUN\"; [ -n \"$run\" ] && env -u WHOOPER_RUN {} ask \"${{run##*/}}\" 'Q' 2> \"${{0%/*}}/ask-err\";",
+        env!("CARGO_BIN_EXE_whooper")
+    );
+    let fake = fake.replacen(
+        "printf '%s\\n' \"$@\" > \"${0%/*}/args\";",
+        &format!("printf '%s\\n' \"$@\" > \"${{0%/*}}/args\"; {asking}"),
+        1,
+    );
+    assert!(fake.contains(" ask "), "{fake}");
+    fs::write(w.fakes.join("claude"), fake).unwrap();
+    let out = w.run(&["review-local", top.to_str().unwrap(), "--wait", "--json"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let asked = fs::read_to_string(w.fakes.join("ask-err")).unwrap();
+    assert!(asked.contains("the review is still running"), "{asked}");
+}
+
+#[test]
+fn a_swarm_or_capture_that_cannot_start_still_prints_the_finished_review() {
+    let w = Whooper::new();
+    let top = checkout(&w);
+    reviewing_claude(&w);
+    // The review's agent leaves a file where the run's asks go, so no ask can start once it ends.
+    let fake = fs::read_to_string(w.fakes.join("claude")).unwrap();
+    let fake = fake.replacen(
+        "printf '%s\\n' \"$@\" > \"${0%/*}/args\";",
+        "printf '%s\\n' \"$@\" > \"${0%/*}/args\"; [ -n \"$WHOOPER_RUN\" ] && touch \"$WHOOPER_RUN/asks\";",
+        1,
+    );
+    assert!(fake.contains("/asks"), "{fake}");
+    fs::write(w.fakes.join("claude"), fake).unwrap();
+    let out = w.run(&[
+        "review-local",
+        top.to_str().unwrap(),
+        "--swarm",
+        "1",
+        "--capture",
+        "--wait",
+        "--json",
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(result["verdict"], "look_first", "{result}");
+    assert_eq!(result["findings"].as_array().unwrap().len(), 1);
+    assert!(
+        result["swarm_error"]
+            .as_str()
+            .is_some_and(|e| !e.is_empty()),
+        "{result}"
+    );
+    assert_eq!(result["capture"]["status"], "failed", "{result}");
+    assert!(
+        result["capture"]["problem"]
+            .as_str()
+            .is_some_and(|e| !e.is_empty()),
+        "{result}"
+    );
 }
 
 #[test]

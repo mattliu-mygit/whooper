@@ -250,9 +250,13 @@ pub fn ask(args: &[String]) -> Result<()> {
     };
     let reviewed_by = match fsx::read_object(&run.join("run.json")) {
         Some(ran) => {
-            // The review's lock, as whooper review names it: by PR, or by branch for local work.
-            let locked = match ran.get("local").and_then(|l| l["branch"].as_str()) {
-                Some(branch) => crate::review::local_lock(branch),
+            // The review's lock, as whooper review names it: by PR, or by checkout and branch for
+            // local work.
+            let locked = match ran.get("local") {
+                Some(local) => crate::review::local_lock(
+                    Path::new(local["path"].as_str().unwrap_or_default()),
+                    local["branch"].as_str().unwrap_or_default(),
+                ),
                 None => ran.get("pr").cloned().unwrap_or(Value::Null).to_string(),
             };
             let lock = state.join("locks").join(format!(
@@ -401,8 +405,11 @@ pub fn ask(args: &[String]) -> Result<()> {
                 old["from"].clone(),
                 old["finding"].clone(),
             );
-            if !old["swarm"].is_null() {
-                record["swarm"] = old["swarm"].clone();
+            // A swarm agent's angle and a capture's number stay with the ask through a retry.
+            for key in ["swarm", "capture"] {
+                if !old[key].is_null() {
+                    record[key] = old[key].clone();
+                }
             }
             fsx::write_file(
                 &asks.join(format!("{n}.json")),
