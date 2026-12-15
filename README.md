@@ -3032,8 +3032,8 @@ up to six more, `swarm-0` to `swarm-5`, each checked out when a swarm first need
 ([Try to break a PR](#try-to-break-a-pr-swarm-mode)).
 
 A review also removes its `tmp/`, every other folder its agent made in the run folder, and its
-`refs/whooper/<run-id>/` refs in the repo's clone when it ends; the run folder keeps its files and
-`asks/`. A review killed before then leaves them, and a review of an older Whooper left its worktrees
+`refs/whooper/<run-id>/` refs in the repo's clone when it ends; the run folder keeps its files,
+`asks/`, `description/`, the skill links, the sessions' folders, and `captures/`. A review killed before then leaves them, and a review of an older Whooper left its worktrees
 `head/` and `base/` in the run folder, with the clone's entries for them under `.git/worktrees`.
 Each round, before its sync, and whooper-run, as it starts (a restart in place included), remove
 them for every run whose review no longer runs, and run `git worktree prune` on each clone in
