@@ -246,13 +246,16 @@ pub fn swarm(args: &[String]) -> Result<()> {
 }
 
 /// How many agents a swarm on options starts and the angles they take, from options or else the
-/// [swarm] settings, refusing more agents than angles, since each agent takes an angle of its own.
+/// [swarm] settings, refusing more agents than angles, since each agent takes an angle of its own;
+/// without a number of agents, fewer angles start one agent each.
 pub fn agents_and_angles(whooper: &Whooper, options: &Options) -> Result<(usize, Vec<String>)> {
     let angles = options
         .angles
         .clone()
         .unwrap_or_else(|| whooper.limits.swarm_angles.clone());
-    let agents = options.agents.unwrap_or(whooper.limits.swarm_agents);
+    let agents = options
+        .agents
+        .unwrap_or(whooper.limits.swarm_agents.min(angles.len()));
     if agents > angles.len() {
         return Err(die(format!(
             "{agents} agents need {agents} angles, and only {} are chosen: {}",

@@ -961,9 +961,14 @@ pub fn read_settings(values: &Object) -> Result<Value> {
             .cloned()
             .unwrap(),
     );
+    // As check reads it: agents left out starts one agent per angle, up to the default.
+    let angles = table(values, "swarm")
+        .get("angles")
+        .and_then(Value::as_array)
+        .map_or(crate::swarm::ANGLES.len(), Vec::len);
     with(
         "swarm",
-        json!({"agents": crate::swarm::DEFAULT_AGENTS, "angles": crate::swarm::ANGLES.map(|a| a.id)})
+        json!({"agents": crate::swarm::DEFAULT_AGENTS.min(angles), "angles": crate::swarm::ANGLES.map(|a| a.id)})
             .as_object()
             .cloned()
             .unwrap(),

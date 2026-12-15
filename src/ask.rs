@@ -250,23 +250,7 @@ pub fn ask(args: &[String]) -> Result<()> {
     };
     let reviewed_by = match fsx::read_object(&run.join("run.json")) {
         Some(ran) => {
-            // The review's lock, as whooper review names it: by PR, or by checkout and branch for
-            // local work.
-            let locked = match ran.get("local") {
-                Some(local) => crate::review::local_lock(
-                    Path::new(local["path"].as_str().unwrap_or_default()),
-                    local["branch"].as_str().unwrap_or_default(),
-                ),
-                None => ran.get("pr").cloned().unwrap_or(Value::Null).to_string(),
-            };
-            let lock = state.join("locks").join(format!(
-                "{}-{locked}",
-                fsx::str_of(&ran, "repo").unwrap_or("").replace('/', "-"),
-            ));
-            if let Some(pid) = crate::lock::pid_in(&lock)
-                && fsx::read_text(&lock.join("run_id")).is_some_and(|r| r.trim() == run_id)
-                && crate::lock::runs(pid, "whooper-review")
-            {
+            if let Some(pid) = crate::status::running_runs(&state).get(&run_id) {
                 return Err(die(format!(
                     "the review is still running, in process {pid}; ask again once it ends"
                 )));

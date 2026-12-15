@@ -590,11 +590,10 @@ impl Local {
 }
 
 /// The part of a local review's lock name after its repo: local-<branch>-<hash of the checkout's path
-/// and the branch>, so a review waits only for another of the same checkout's branch, and an ask
-/// about a review finds the lock of the review that runs. The branch in the name is for reading; the
+/// and the branch>, so a review waits only for another of the same checkout's branch. The branch in the name is for reading; the
 /// hash tells apart checkouts on one branch and branches the name writes alike, such as feat/a and
 /// feat-a.
-pub fn local_lock(path: &Path, branch: &str) -> String {
+fn local_lock(path: &Path, branch: &str) -> String {
     use sha2::{Digest, Sha256};
     let digest = Sha256::digest(format!("{}\0{branch}", path.display()).as_bytes());
     let hash: String = digest[..6].iter().map(|b| format!("{b:02x}")).collect();

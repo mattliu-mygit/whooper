@@ -563,8 +563,10 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       queued: all.queued ?? [],
       reviews: all.reviews.flatMap((review) => {
         const pr = `${review.repo}#${review.pr}`;
-        if (prs.has(pr)) return [];
-        prs.add(pr);
+        // As whooper reviews lists local work: one review per checkout and branch, not per PR.
+        const key = review.local ? `${review.repo} ${review.local.path} ${review.local.branch}` : pr;
+        if (prs.has(key)) return [];
+        prs.add(key);
         const item = items.get(review.run_id) ?? null;
         const inSpan = since === null || Date.parse(review.started_at) >= Date.parse(since);
         if (inSpan || (item !== null && NEEDS_YOU.has(item.group))) return [{ ...review, item }];

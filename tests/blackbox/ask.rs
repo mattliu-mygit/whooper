@@ -407,6 +407,21 @@ fn a_lock_whose_process_is_another_program_does_not_stop_an_ask_but_a_live_revie
 }
 
 #[test]
+fn an_ask_finds_its_running_review_by_run_id_whatever_its_lock_is_named() {
+    let a = Ask::new();
+    // A lock under a name this version doesn't build, such as an earlier version's for local work.
+    let lock = a.w.state.join("locks/example-org-example-repo-local-main");
+    let mut holder = a.w.holder("whooper-review");
+    a.w.hold(&lock, holder.id());
+    fs::write(lock.join("run_id"), format!("{RUN_ID}\n")).unwrap();
+    let out = a.ask(&[RUN_ID, QUESTION]);
+    holder.kill().unwrap();
+    holder.wait().unwrap();
+    assert_eq!(text(&out).0, Some(1), "{}", text(&out).2);
+    assert!(text(&out).2.contains("the review is still running"));
+}
+
+#[test]
 fn a_review_has_no_spending_limit_unless_the_config_sets_one() {
     for (budget, want) in [(true, Some("15")), (false, None)] {
         let w = Whooper::new();
@@ -2974,6 +2989,32 @@ for arg in "$@"; do [ "$prev" = "--model" ] && model="$arg"; prev="$arg"; done
 echo "$model" >> "$fakes/models"
 printf '{"type": "result", "subtype": "success", "result": "%s"}\n' "Nothing broke.""#,
     );
+}
+
+#[test]
+fn a_swarm_given_fewer_angles_than_its_default_agents_starts_one_per_angle() {
+    let a = Ask::new();
+    a.on_a_clone();
+    model_claude(&a);
+    let out =
+        a.w.run(&["swarm", RUN_ID, "--angles", "trust,tests", "--json"]);
+    let (code, stdout, stderr) = text(&out);
+    assert_eq!(code, Some(0), "{stderr}");
+    let started: Value = serde_json::from_str(&stdout).unwrap();
+    let angles: Vec<&str> = started["asks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["angle"].as_str().unwrap())
+        .collect();
+    assert_eq!(angles, ["trust", "tests"]);
+    // Settings shows the number a swarm on the config's angles starts.
+    a.w.set_config(
+        "[repos.",
+        "[swarm]\nangles = [\"callers\", \"inputs\"]\n\n[repos.",
+    );
+    let settings: Value = serde_json::from_str(&a.w.ok(&["settings", "get"])).unwrap();
+    assert_eq!(settings["swarm"]["agents"], 2, "{settings}");
 }
 
 #[test]

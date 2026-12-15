@@ -13,7 +13,7 @@ const LOCAL: LocalWork = { path: "/Users/sam/widgets", branch: "search-v2", snap
 function localStatus(): Partial<WhooperStatus> {
   const all = status();
   return {
-    reviews: all.reviews.map((r) => (r.run_id === NAME_RUN ? { ...r, pr: null, url: null, title: null, needs_you: false, local: LOCAL } : r)),
+    reviews: all.reviews.map((r) => (r.run_id === NAME_RUN ? { ...r, pr: null, url: null, title: "search-v2 · local work", needs_you: false, local: LOCAL } : r)),
     items: all.items.map((i) =>
       i.id === NAME_RUN ? { ...i, group: "local", title: "search-v2 · local work", detail: "example-org/widgets · needs a look · 2 comments", actions: ["remove"] } : i,
     ),
@@ -32,6 +32,25 @@ describe("a review of local work", () => {
     fireEvent.click(within(section).getByRole("button", { name: "Actions for search-v2 · local work" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Remove from the list" }));
     await waitFor(() => expect(host.calls("remove")).toEqual([[NAME_RUN]]));
+  }, 30_000);
+
+  it("asks before removing all of Your local work without speaking of pull requests or Rerun", async () => {
+    const base = localStatus();
+    const first = base.reviews!.find((r) => r.run_id === NAME_RUN)!;
+    const firstItem = base.items!.find((i) => i.id === NAME_RUN)!;
+    const id = "20310726T120000Z-local";
+    const LOCAL_B: LocalWork = { path: "/Users/sam/widgets-2", branch: "search-v3", snapshot: false };
+    const two = {
+      reviews: [...base.reviews!, { ...first, run_id: id, title: "search-v3 · local work", local: LOCAL_B }],
+      items: [...base.items!, { ...firstItem, id, route: `/reviews/${id}`, title: "search-v3 · local work" }],
+    };
+    renderWithFakeHost({ openOnReady: "/", status: two });
+    await waitFor(() => expect(document.querySelector('[data-section="local"]')).toBeTruthy(), SLOW);
+    const section = document.querySelector<HTMLElement>('[data-section="local"]')!;
+    fireEvent.click(within(section).getByRole("button", { name: "Remove all 2 from the list" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Remove 2 reviews from the list?" });
+    expect(dialog).toHaveTextContent("They move to Past reviews, where Restore puts them back. Their files stay.");
+    expect(dialog).not.toHaveTextContent(/pull request|Rerun/);
   }, 30_000);
 
   it("shows in Past reviews once removed, named by its repo and checkout, with Restore", async () => {

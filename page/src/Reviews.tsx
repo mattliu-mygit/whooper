@@ -154,6 +154,8 @@ interface Row {
   menu: RowAction[];
   /** Whether its review still runs, which keeps Remove and Rerun from it. */
   running: boolean;
+  /** Whether it reviews local work, which has no PR. */
+  local?: boolean;
   /** A running review's progress, and the words of its detail that the page replaces with what the
    * progress says now, "Agent · 12 min · last activity 20 s ago". */
   progress?: { words: string; value: Progress };
@@ -299,6 +301,8 @@ export const ACTIONS: Record<
     counted(count: string): string;
     verb: string;
     asks: string;
+    /** What `asks` says instead when every review it runs on is of local work, which has no PR. */
+    asksLocal?: string;
     command: "skip" | "stop" | "remove" | "retry" | "review-anyway" | "start-now" | "rewrite-places";
     flags: string[];
     done(what: string, outcomes: Outcome[]): string;
@@ -349,6 +353,7 @@ export const ACTIONS: Record<
     counted: (count) => `Remove ${count} from the list`,
     verb: "Remove",
     asks: "They move to Past reviews, where Restore puts them back, and Whooper reviews their pull requests again only after a new review request or a Rerun. Their files stay.",
+    asksLocal: "They move to Past reviews, where Restore puts them back. Their files stay.",
     command: "remove",
     flags: [],
     done: (what) => `Removed ${what} from the list.`,
@@ -533,6 +538,7 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters; stac
       text: searchText(item.title, item.detail ?? "", review),
       menu,
       running: review.outcome === "running",
+      local: !!review.local,
       progress: review.progress && item.progress_words ? { words: item.progress_words, value: review.progress } : undefined,
     };
   };
@@ -710,9 +716,9 @@ export function PastTab(props: { store: PageStore; filters: ListFilters; stackPa
   const store = props.store;
   const f = props.filters;
   const rowOf = (review: ListedReview): Row => {
-    // A review of local work names its branch, repo, and checkout, as it has no PR.
-    const title = review.title ?? (review.local ? `${review.local.branch} · local work` : `${review.repo ?? ""}#${review.pr}`);
+    const title = review.title ?? `${review.repo ?? ""}#${review.pr}`;
     const author = review.author ? `@${review.author}` : null;
+    // A review of local work names its repo and checkout, as it has no PR.
     const what = review.local ? `${review.repo ?? ""} · local work in ${review.local.path}` : review.repo ? `${review.repo}#${review.pr}` : `#${review.pr}`;
     const detail = [what, author, shortDate(review.ended_at ?? review.started_at)]
       .filter(Boolean)
@@ -1723,7 +1729,7 @@ function RowList(props: {
             }}
             onCancel={() => setConfirming(null)}
           >
-            <p>{ACTIONS[asked().action].asks}</p>
+            <p>{(asked().rows.every((row) => row.local) && ACTIONS[asked().action].asksLocal) || ACTIONS[asked().action].asks}</p>
             <Show when={asked().left.length}>
               {(kept) => (
                 <p>
