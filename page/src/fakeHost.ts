@@ -13,6 +13,8 @@ import {
   type BatchResults,
   type Drafts,
   type FileLines,
+  type SwarmAngle,
+  type SwarmStarted,
   type FindingsResult,
   type HostMessage,
   type HostUpdate,
@@ -146,6 +148,16 @@ export interface FakeHostOptions {
    * stacks know beyond the list's; without it, none, as from an older Whooper. */
   stacks?: ReviewList["stacks"];
 }
+
+/** The angles whooper swarm's agents take, in order (src/swarm.rs). */
+const SWARM_ANGLES: SwarmAngle[] = [
+  { angle: "inputs", title: "Edge-case inputs" },
+  { angle: "failures", title: "Failure paths" },
+  { angle: "concurrency", title: "Concurrency and ordering" },
+  { angle: "callers", title: "Callers and stored data" },
+  { angle: "trust", title: "Trust boundaries" },
+  { angle: "tests", title: "The PR's own tests" },
+];
 
 /** The actions prompting-time-plugin.json declares. */
 const DECLARED = new Set(manifest.actions.map((action) => action.name));
@@ -1056,6 +1068,27 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     return structuredClone(done);
   }
 
+  /** whooper swarm: starts --agents agents, 4 unless it says, each an ask on its angle that answers at
+   * once that nothing broke, unless `options.answer` says otherwise; prints what it started (--json). */
+  async function swarm(args: string[]): Promise<SwarmStarted> {
+    const refusal = options.refuse?.("swarm", args);
+    if (refusal) throw new Error(refusal);
+    const [runId, ...rest] = args;
+    const agents = rest.includes("--agents") ? Number(rest[rest.indexOf("--agents") + 1]) : 4;
+    const started: SwarmStarted = { run_id: runId, asks: [] };
+    for (const angle of SWARM_ANGLES.slice(0, agents)) {
+      const id = Math.max(0, ...asksOf(runId).map((a) => a.id)) + 1;
+      const question = `Swarm mode: try to break this pull request. Your angle: ${angle.title}.`;
+      asks.set(runId, [
+        ...asksOf(runId),
+        { id, thread: id, question, finding: null, status: "answered", answer: options.answer?.(question, rest) ?? `Nothing broke from the ${angle.angle} angle.`, swarm: angle },
+      ]);
+      changed([`runs/${runId}/asks/${id}.json`]);
+      started.asks.push({ id, ...angle });
+    }
+    return started;
+  }
+
   /** whooper rewrite-places: on the one run ID, or on each --item, says rewriting, waits for
    * options.wait, then gives each place from before does, risk, and check plain words, unless --stop
    * stopped it meanwhile; prints its line, or each run's line or refusal. */
@@ -1231,6 +1264,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
   async function run(action: string, args: string[]): Promise<unknown> {
     if (!DECLARED.has(action)) throw new Error(`Whooper declares no ${action} action.`);
     if (action === "ask") return ask(args);
+    if (action === "swarm") return swarm(args);
     if (action === "rewrite-places") return rewritePlaces(args);
     if (action === "explain") return explain(args);
     if (action === "explain-code") return explainCode(args);

@@ -337,6 +337,33 @@ describe("selecting text in a review", () => {
   }, 30_000);
 });
 
+describe("swarm mode", () => {
+  it("starts the swarm's agents, shows the first one's conversation, and names each by its angle", async () => {
+    const host = openReview(RUN, {}, { answer: (question) => `Broke it: ${question.split(". ")[1]}` });
+    await walkthrough();
+    fireEvent.click(screen.getByRole("button", { name: "Ask · PR · A" }));
+    fireEvent.click(within(panel()!).getByRole("button", { name: "Swarm" }));
+    expect(await within(panel()!).findByText("Started 4 agents trying to break this PR.")).toBeInTheDocument();
+    expect(host.calls("swarm")).toEqual([[RUN, "--json"]]);
+    // The first agent's conversation shows, named by its angle, with its brief folded and its answer.
+    expect(within(panel()!).getByText("Swarm agent · Edge-case inputs: try to break this PR")).toBeInTheDocument();
+    expect(within(panel()!).getByText("Broke it: Your angle: Edge-case inputs.")).toBeInTheDocument();
+    // The others are listed by their angles.
+    expect(panel()).toHaveTextContent("Other conversations · 3");
+    for (const title of ["Failure paths", "Concurrency and ordering", "Callers and stored data"])
+      expect(within(panel()!).getByRole("button", { name: new RegExp(`Swarm · ${title}`) })).toBeInTheDocument();
+  }, 30_000);
+
+  it("says why when the swarm cannot start", async () => {
+    openReview(RUN, {}, { refuse: (action) => (action === "swarm" ? "whooper-swarm: the inputs agent's ask ended before it started (exit 1): the review is still running" : null) });
+    await walkthrough();
+    fireEvent.click(screen.getByRole("button", { name: "Ask · PR · A" }));
+    fireEvent.click(within(panel()!).getByRole("button", { name: "Swarm" }));
+    expect(await within(panel()!).findByText(/the review is still running/)).toBeInTheDocument();
+    expect(within(panel()!).getByRole("button", { name: "Swarm" })).toBeEnabled();
+  }, 30_000);
+});
+
 describe("drafting comments from an answer", () => {
   // Three drafts: one on a changed line, one citing a line outside the diff, which goes in the review
   // message with a note, and one for the review message.

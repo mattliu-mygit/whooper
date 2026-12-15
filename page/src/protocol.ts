@@ -886,6 +886,20 @@ export interface Ask {
   started_at?: string;
   /** The AI that answers it, such as codex; left out by an older Whooper. */
   agent?: string;
+  /** On the first ask of a conversation whooper swarm started: the angle its agent attacks the PR
+   * from, such as "inputs", and that angle's title, such as "Edge-case inputs". */
+  swarm?: SwarmAngle | null;
+}
+
+export interface SwarmAngle {
+  angle: string;
+  title: string;
+}
+
+/** What whooper swarm --json prints: the ask each agent it started is. */
+export interface SwarmStarted {
+  run_id: string;
+  asks: (SwarmAngle & { id: number })[];
 }
 
 export type AskStatus = "asking" | "answered" | "failed" | "interrupted" | "stopped";

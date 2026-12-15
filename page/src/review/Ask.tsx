@@ -545,7 +545,17 @@ function AskItem(props: { store: PageStore; ask: Ask; quote: string | null; from
   return (
     <div class="ask-answer">
       <Message role="user">
-        <p class="sc-plain">{isDraft() ? "Draft comments from the answer above." : props.ask.question}</p>
+        <Show
+          when={props.ask.swarm}
+          fallback={<p class="sc-plain">{isDraft() ? "Draft comments from the answer above." : props.ask.question}</p>}
+        >
+          {(swarm) => (
+            <details class="ask-swarm-brief">
+              <summary>{`Swarm agent · ${swarm().title}: try to break this PR`}</summary>
+              <p class="sc-plain">{props.ask.question}</p>
+            </details>
+          )}
+        </Show>
       </Message>
       <Message
         role="assistant"
@@ -679,6 +689,9 @@ export function ResizeHandle(props: { width: AskWidth; shown: () => number; max:
 
 /** What a conversation in the panel's list says beside its first question: how many questions it
  * has, and how its last one stands when it has no answer. */
+/** How a conversation is named in the panel's list: a swarm agent's by its angle, a question by its text. */
+export const threadName = (first: Ask) => (first.swarm ? `Swarm · ${first.swarm.title}` : first.question);
+
 function otherLabel(thread: Ask[]): string {
   const count = thread.length === 1 ? "1 question" : `${thread.length} questions`;
   const last = askStatus(thread[thread.length - 1]);
@@ -709,6 +722,17 @@ export function AskPanel(props: { ask: AskState; width?: AskWidth }) {
   // The question that runs, shown in the conversation while it does, or after it failed.
   const [asked, setAsked] = createSignal<string | null>(null);
   const feedback = createFeedback();
+  // Swarm: starts the agents, then shows the first one's conversation, the others under Other
+  // conversations; a refusal says why on the panel's line.
+  const swarming = createFeedback();
+  function startSwarm() {
+    void swarming.run("Starting the swarm…", async () => {
+      const started = await store.startSwarm();
+      const first = started.asks[0];
+      if (first) props.ask.setCurrent({ kind: "thread", id: first.id });
+      return { text: `Started ${started.asks.length} agents trying to break this PR.` };
+    });
+  }
   // The new question sent and not yet answered, with the asks the review had then, until whooper
   // ask's record of it, which it writes as it starts, arrives with a read of the review: from then the
   // record shows the question and how it goes, as it does after the user leaves and comes back. A
@@ -866,6 +890,15 @@ export function AskPanel(props: { ask: AskState; width?: AskWidth }) {
           <Show when={panelTab() === "ask" && (props.ask.current().kind === "thread" || quote())}>
             <Button onClick={() => props.ask.ask(null)}>New question</Button>
           </Show>
+          <Show when={panelTab() === "ask"}>
+            <Button
+              disabled={swarming.pending() || store.locked()}
+              title="Start 4 agents that each try to break this PR from one angle, each in a checkout of its own"
+              onClick={startSwarm}
+            >
+              Swarm
+            </Button>
+          </Show>
           <IconButton label="Fold the Ask panel" onClick={() => props.ask.close()}>
             <ChevronsRightIcon />
           </IconButton>
@@ -889,7 +922,7 @@ export function AskPanel(props: { ask: AskState; width?: AskWidth }) {
                   {(t) => (
                     <li>
                       <button type="button" class="ask-other" onClick={() => props.ask.setCurrent({ kind: "thread", id: t[0].id })}>
-                        <span class="ask-other-text">{t[0].question}</span>
+                        <span class="ask-other-text">{threadName(t[0])}</span>
                         <span class="walk-count">{otherLabel(t)}</span>
                       </button>
                     </li>
@@ -947,9 +980,10 @@ export function AskPanel(props: { ask: AskState; width?: AskWidth }) {
             </Show>
             <FeedbackLine feedback={feedback} held={false} />
           </Show>
+          <FeedbackLine feedback={swarming} held={false} />
           <Show when={!thread() && !quote() && !asked()}>
             <EmptyState>
-              Ask anything about this pull request, or select text in the review and press A. {TITLE}'s agent answers from the review's record. Nothing posts.
+              Ask anything about this pull request, or select text in the review and press A. {TITLE}'s agent answers from the review's record. Swarm starts 4 agents that each try to break the PR from one angle. Nothing posts.
             </EmptyState>
           </Show>
         </Thread>

@@ -2142,6 +2142,16 @@ body.ask-resizing {
   margin: 0;
 }
 
+.ask-swarm-brief summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.ask-swarm-brief p {
+  margin: var(--s-space-4) 0 0;
+  color: var(--s-text-muted);
+}
+
 .ask-others summary {
   color: var(--s-text-muted);
   font-size: var(--s-size-xs);

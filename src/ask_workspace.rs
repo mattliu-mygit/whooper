@@ -1,9 +1,10 @@
 //! The writable checkouts an ask's agent works in, so it can run the PR's tests, break a line to see a
 //! test fail, and run scripts, as in a normal session at the PR's head: the PR's head and merge base as
 //! git worktrees head/ and base/ of the repo's clone, in <cache>/checkouts/<owner>-<repo>/ask-<n>/,
-//! beside the review's checkout folders (src/checkouts.rs), whose put and clean they reuse.
+//! or swarm-<n>/ for the asks a swarm starts (Pool), beside the review's checkout folders
+//! (src/checkouts.rs), whose put and clean they reuse.
 //!
-//! A repo has at most SLOTS of them. Each belongs to one conversation, the asks that share a thread,
+//! A repo has at most SLOTS of them, and SWARM_SLOTS of a swarm's. Each belongs to one conversation, the asks that share a thread,
 //! from the first ask that takes it until it goes IDLE unused or another conversation needs a folder
 //! and every one is taken; ask.json in the folder names the conversation, when its last ask ended,
 //! the agent session its asks run in, and the setup script's variables once ask-setup ran it. A
@@ -37,6 +38,44 @@ use crate::proc::{self, Ended};
 /// 840 MB for example-org/widgets, and possibly its setup script's databases. A constant; make it a setting
 /// should the user keep more conversations going at once and see their follow-ups lose their folder.
 pub const SLOTS: usize = 2;
+
+/// How many conversations of one repo that Whooper starts itself, a swarm's agents and a change
+/// capture's, have a checkout folder at once: swarm-0 to swarm-<SWARM_SLOTS - 1>, apart from the
+/// user's ask-<n> folders, so they run beside each other and beside the user's questions without
+/// taking a folder from one. As many as a swarm has angles (swarm::ANGLES).
+pub const SWARM_SLOTS: usize = 6;
+
+/// Which folders an ask's conversation takes: ask-<n> for the user's own questions, swarm-<n> for the
+/// asks a swarm or a change capture starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pool {
+    Ask,
+    Swarm,
+}
+
+impl Pool {
+    fn prefix(self) -> &'static str {
+        match self {
+            Pool::Ask => "ask-",
+            Pool::Swarm => "swarm-",
+        }
+    }
+
+    fn slots(self) -> usize {
+        match self {
+            Pool::Ask => SLOTS,
+            Pool::Swarm => SWARM_SLOTS,
+        }
+    }
+}
+
+/// Whether folder, in a repo's checkouts folder, is a conversation's checkout folder of either pool.
+fn is_conversation_folder(folder: &Path) -> bool {
+    let name = fsx::name_of(folder);
+    [Pool::Ask, Pool::Swarm]
+        .iter()
+        .any(|pool| name.starts_with(pool.prefix()))
+}
 
 /// How long a conversation keeps its folder, and its databases running, after its last ask ended.
 pub const IDLE: Duration = Duration::from_secs(30 * 60);
@@ -135,7 +174,7 @@ pub fn kept_sessions(agent: &str) -> Vec<String> {
     fsx::entries(&crate::checkouts::checkouts_dir())
         .iter()
         .flat_map(|top| fsx::entries(top))
-        .filter(|folder| fsx::name_of(folder).starts_with("ask-"))
+        .filter(|folder| is_conversation_folder(folder))
         .filter_map(|folder| fsx::read_json(&folder.join(RECORD)))
         .filter(|record| record["session"]["agent"] == agent)
         .filter_map(|record| record["session"]["id"].as_str().map(str::to_string))
@@ -151,10 +190,12 @@ pub struct Session {
     pub drafts: Option<Value>,
 }
 
-/// The checkout folders of repo, ask-0 to ask-<SLOTS - 1>.
-fn slots(repo: &str) -> Vec<PathBuf> {
+/// The checkout folders of repo in pool, such as ask-0 to ask-<SLOTS - 1>.
+fn slots(repo: &str, pool: Pool) -> Vec<PathBuf> {
     let top = crate::checkouts::checkouts_dir().join(repo.replace('/', "-"));
-    (0..SLOTS).map(|n| top.join(format!("ask-{n}"))).collect()
+    (0..pool.slots())
+        .map(|n| top.join(format!("{}{n}", pool.prefix())))
+        .collect()
 }
 
 /// The conversation an ask belongs to: its review's run and its thread, the number of the ask that
@@ -163,10 +204,11 @@ fn conversation(run_id: &str, thread: u64) -> String {
     format!("{run_id}/{thread}")
 }
 
-/// Takes the checkout folder of the conversation thread of run run_id about repo, with head and
-/// merge_base checked out in it: the conversation's own folder as its last ask left it, or another,
-/// made ready for it. Waits while every folder is held by a running ask, as when the user asks a third
-/// question at once with SLOTS 2; a stop ends the wait.
+/// Takes the checkout folder of the conversation thread of run run_id about repo, from pool, with head
+/// and merge_base checked out in it: the conversation's own folder as its last ask left it, or another,
+/// made ready for it. Waits while every folder of the pool is held by a running ask, as when the user
+/// asks a third question at once with SLOTS 2; a stop ends the wait.
+#[allow(clippy::too_many_arguments)]
 pub fn take(
     whooper: &Whooper,
     repo: &str,
@@ -175,10 +217,11 @@ pub fn take(
     thread: u64,
     head: &str,
     merge_base: &str,
+    pool: Pool,
 ) -> Result<Workspace> {
     free_idle(whooper);
     let owner = conversation(run_id, thread);
-    let folders = slots(repo);
+    let folders = slots(repo, pool);
     for folder in &folders {
         fs::create_dir_all(folder)?;
     }
@@ -322,7 +365,7 @@ pub fn free_idle(whooper: &Whooper) {
     let now = jiff::Timestamp::now().as_second();
     for top in fsx::entries(&crate::checkouts::checkouts_dir()) {
         for folder in fsx::entries(&top) {
-            if !fsx::name_of(&folder).starts_with("ask-") {
+            if !is_conversation_folder(&folder) {
                 continue;
             }
             let Some(record) = fsx::read_json(&folder.join(RECORD)) else {

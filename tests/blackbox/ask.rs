@@ -2839,3 +2839,127 @@ fn queue_saves_the_follow_ups_queued_in_a_conversation_which_show_lists_and_refu
     }
     assert!(!a.run.join("asks/queue.json").exists());
 }
+
+/// A claude that records each working directory it starts in, one line per run, and answers.
+fn swarm_claude(a: &Ask) {
+    a.w.fake(
+        "claude",
+        r#"fakes="${0%/*}"
+pwd >> "$fakes/cwds"
+printf '{"type": "result", "subtype": "success", "result": "%s"}\n' "Nothing broke.""#,
+    );
+}
+
+impl Ask {
+    /// The saved record of ask n, once its answer is saved, waiting at most 30 s.
+    fn answered(&self, n: u64) -> Value {
+        let path = self.run.join(format!("asks/{n}.json"));
+        for _ in 0..300 {
+            if let Ok(text) = fs::read_to_string(&path)
+                && let Ok(record) = serde_json::from_str::<Value>(&text)
+                && record["status"] == "answered"
+            {
+                return record;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        panic!("ask {n} has no answer: {:?}", fs::read_to_string(&path));
+    }
+}
+
+#[test]
+fn a_swarm_starts_one_ask_per_angle_each_in_a_swarm_folder_of_its_own() {
+    let a = Ask::new();
+    let top = a.on_a_clone();
+    swarm_claude(&a);
+
+    let out = a.w.run(&["swarm", RUN_ID, "--agents", "3", "--json"]);
+    let (code, stdout, stderr) = text(&out);
+    assert_eq!(code, Some(0), "{stderr}");
+    let started: Value = serde_json::from_str(&stdout).unwrap();
+    let angles: Vec<&str> = started["asks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["angle"].as_str().unwrap())
+        .collect();
+    assert_eq!(angles, ["inputs", "failures", "concurrency"]);
+
+    for (started, title) in started["asks"].as_array().unwrap().iter().zip([
+        "Edge-case inputs",
+        "Failure paths",
+        "Concurrency and ordering",
+    ]) {
+        let n = started["id"].as_u64().unwrap();
+        let record = a.answered(n);
+        assert_eq!(record["swarm"]["title"], title);
+        assert_eq!(record["thread"], n);
+        let question = record["question"].as_str().unwrap();
+        assert!(
+            question.starts_with(&format!(
+                "Swarm mode: try to break this pull request. Your angle: {title}."
+            )),
+            "{question}"
+        );
+        assert!(question.contains("Push, post, and comment nowhere."));
+        assert!(a.prompt(n as usize).contains(question));
+        assert_eq!(record["answer"], "Nothing broke.");
+    }
+    // Each worked in a swarm folder of its own, and none took the user's ask folders.
+    let mut folders = a.recorded("cwds");
+    folders.sort();
+    let expected: Vec<String> = (0..3)
+        .map(|k| top.join(format!("swarm-{k}/head")).display().to_string())
+        .collect();
+    assert_eq!(folders, expected);
+    assert!(!top.join("ask-0/ask.json").exists());
+
+    // A follow-up in a swarm conversation goes on in its swarm folder.
+    let first = started["asks"][0]["id"].as_u64().unwrap();
+    let folder = (0..3)
+        .map(|k| top.join(format!("swarm-{k}")))
+        .find(|f| read_json(&f.join("ask.json"))["conversation"] == format!("{RUN_ID}/{first}"))
+        .expect("the first agent's conversation holds a swarm folder");
+    fs::remove_file(a.w.fakes.join("cwds")).unwrap();
+    let thread = first.to_string();
+    assert_eq!(
+        text(&a.ask(&[RUN_ID, "Which test shows it?", "--thread", &thread])).0,
+        Some(0)
+    );
+    assert_eq!(
+        a.recorded("cwds"),
+        [folder.join("head").display().to_string()]
+    );
+}
+
+#[test]
+fn swarm_refuses_what_it_cannot_start() {
+    let a = Ask::new();
+    for (args, says) in [
+        (
+            vec!["swarm", RUN_ID, "--agents", "0"],
+            "--agents takes a number from 1 to 6, not 0",
+        ),
+        (
+            vec!["swarm", RUN_ID, "--agents", "7"],
+            "--agents takes a number from 1 to 6, not 7",
+        ),
+        (vec!["swarm"], "usage: whooper swarm <run-id>"),
+        (
+            vec!["ask", RUN_ID, "--swarm", "nope"],
+            "no swarm angle nope",
+        ),
+        (
+            vec!["ask", RUN_ID, "Why?", "--swarm", "inputs"],
+            "--swarm starts a conversation with its angle's brief",
+        ),
+    ] {
+        let (code, _, stderr) = text(&a.w.run(&args));
+        assert_eq!(code, Some(1), "{args:?}");
+        assert!(stderr.contains(says), "{args:?}: {stderr}");
+    }
+    // A run that doesn't exist starts no agent.
+    let (code, _, stderr) = text(&a.w.run(&["swarm", "20310727T010246Z-99"]));
+    assert_eq!(code, Some(1));
+    assert!(stderr.contains("no run 20310727T010246Z-99"), "{stderr}");
+}

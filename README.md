@@ -1170,6 +1170,33 @@ the list comes back after the page reloads, as when Prompting Time restarts: the
 interrupted, so the list waits for Resume. It refuses a number that names no conversation's first ask
 and an empty question.
 
+## Try to break a PR (swarm mode)
+
+`bin/whooper swarm <run-id> [--agents N] [--json]` starts N agents at once, 4 unless N says, at most
+6, that each try to break the review's PR from one angle, in this order: edge-case inputs, failure
+paths, concurrency and ordering, callers and stored data, trust boundaries, and the PR's own tests.
+Each agent is an ask, `bin/whooper ask <run-id> --swarm <angle>`, whose question is its angle's
+brief: work at the PR's head with its merge base beside it, build, run the tests, write new tests or
+scripts and run them, and report each break it reproduced, most serious first, with the exact command
+or test that shows it and the output it got, what should happen instead, and the changed line that
+causes it; then what it suspects but could not reproduce, or what it tried when nothing broke. It
+pushes, posts, and comments nowhere, as any ask.
+
+The agents run as asks do ([Ask about a review](#ask-about-a-review)), on the ask's AI, each in a
+session of its own so they go on after the command ends, but in checkout folders of their own,
+`swarm-0` to `swarm-5` beside the asks' `ask-0` and `ask-1`, so they run side by side and take no
+folder from your own questions. A follow-up or a retry in a swarm agent's conversation stays in its
+folder. The command returns once each agent's ask has saved its record, and prints which ask each is;
+`--json` prints `{"run_id", "asks": [{"id", "angle", "title"}]}`. Each agent's first ask records
+`swarm: {"angle", "title"}`. An agent's ask that ends before it saved its record, as when the review
+still runs, stops the command with its reason; the agents started before it go on.
+
+On the page, the Ask panel's Swarm button runs it and opens the first agent's conversation; the others
+are listed under Other conversations as "Swarm · Failure paths" and so on. Each agent's brief shows
+folded, under "Swarm agent · Edge-case inputs: try to break this PR". Its answer offers Draft comments,
+as any answer, to turn a break into a draft comment on its line. Each agent is a paid run of the ask's
+AI.
+
 ## Explain a PR in plain words
 
 The walkthrough opens with About this PR, the overview's `explainer`, open under the verdict and
@@ -2875,7 +2902,9 @@ before then, as by a stop's SIGKILL, leaves its worktrees as they were, and the 
 the folder cleans them.
 
 Asks have checkout folders of their own beside the reviews', `ask-0` and `ask-1`, each kept for one
-conversation and reset for the next ([Ask about a review](#ask-about-a-review)).
+conversation and reset for the next ([Ask about a review](#ask-about-a-review)), and a swarm's agents
+up to six more, `swarm-0` to `swarm-5`, each checked out when a swarm first needs it
+([Try to break a PR](#try-to-break-a-pr-swarm-mode)).
 
 A review also removes its `tmp/`, every other folder its agent made in the run folder, and its
 `refs/whooper/<run-id>/` refs in the repo's clone when it ends; the run folder keeps its files and

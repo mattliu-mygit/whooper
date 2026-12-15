@@ -48,6 +48,7 @@ mod skills;
 mod stack;
 mod status;
 mod submit;
+mod swarm;
 mod sync;
 mod watch;
 mod work;
@@ -225,6 +226,13 @@ enum Command {
     },
     /// Answers a question about a review: <run-id> <question> [--finding <finding-id>] [--quote <text> [--from <where>]] [--thread <n>] [--json], or asks an interrupted, stopped, or failed one again: <run-id> --retry <n> [--json], or stops one that runs: <run-id> --stop <n> [--json], or starts its agent again in the same session, as for an answer that stalled: <run-id> --resume <n> [--json].
     Ask {
+        #[arg(allow_hyphen_values = true, num_args = 0..)]
+        args: Vec<String>,
+    },
+    /// Starts several agents at once that each try to break a review's PR from one angle, as asks in
+    /// checkouts of their own: <run-id> [--agents N] [--json], 4 agents unless N says, at most 6.
+    /// Returns once each ask has started; posts nothing.
+    Swarm {
         #[arg(allow_hyphen_values = true, num_args = 0..)]
         args: Vec<String>,
     },
@@ -520,6 +528,7 @@ fn run(cli: Cli) -> Result<()> {
         }
         Command::Round { user } => return round::round(user),
         Command::Ask { args } => return ask::ask(&args),
+        Command::Swarm { args } => return swarm::swarm(&args),
         Command::AskRead { args } => return ask_read::ask_read(&args),
         Command::AskSetup { args } => return ask_workspace::ask_setup(&args),
         Command::AgentEnv { args } => return agent::github::agent_env(&args),

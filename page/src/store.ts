@@ -10,6 +10,7 @@ import {
   type AddedComment,
   type Ask,
   type BatchResults,
+  type SwarmStarted,
   type Drafts,
   type DroppedComment,
   type FileLines,
@@ -913,6 +914,17 @@ export function createPageStore(link: HostLink) {
     advance(run, thread, now);
   }
 
+  /** Starts whooper swarm's agents on the open review, each an ask that tries to break the PR from one
+   * angle, then reads the asks again, so their conversations show; resolves with the asks it started. */
+  async function startSwarm(): Promise<SwarmStarted> {
+    const id = runId();
+    try {
+      return (await call("swarm", [id, "--json"])) as SwarmStarted;
+    } finally {
+      if (openRun() === id) await readAsks(id);
+    }
+  }
+
   /** Stops ask `ask` of the open review while its agent answers; whooper ask saves it stopped, with its
    * answer so far and steps, and the asks are read again. Rejects with why it could not stop it. */
   async function stopAsk(ask: number) {
@@ -1467,6 +1479,7 @@ export function createPageStore(link: HostLink) {
       }
     },
     stopAsk,
+    startSwarm,
     resumeAsk,
     /** Conversation `thread`'s queue in the review shown, or undefined before anything was queued or
      * asked in it this page load. */

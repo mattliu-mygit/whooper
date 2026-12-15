@@ -83,6 +83,7 @@ pub fn ask(args: &[String]) -> Result<()> {
     let (mut quote, mut from, mut thread, mut as_json) = (None, None, None, false);
     let (mut retry, mut stop, mut resume) = (None, None, None);
     let (mut queue, mut queued) = (None, Vec::new());
+    let mut swarm = None;
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         match arg.as_str() {
@@ -95,12 +96,39 @@ pub fn ask(args: &[String]) -> Result<()> {
             "--resume" => resume = Some(rest.next().ok_or_else(usage)?.clone()),
             "--queue" => queue = Some(rest.next().ok_or_else(usage)?.clone()),
             "--queued" => queued.push(rest.next().ok_or_else(usage)?.clone()),
+            "--swarm" => swarm = Some(rest.next().ok_or_else(usage)?.clone()),
             "--json" => as_json = true,
             _ if run_id.is_none() => run_id = Some(arg.clone()),
             _ if question.is_none() => question = Some(arg.clone()),
             _ => return Err(usage()),
         }
     }
+    let swarm = match swarm {
+        None => None,
+        Some(id) => {
+            if question.is_some()
+                || finding.is_some()
+                || quote.is_some()
+                || thread.is_some()
+                || retry.is_some()
+                || stop.is_some()
+                || resume.is_some()
+                || queue.is_some()
+            {
+                return Err(die(
+                    "--swarm starts a conversation with its angle's brief, so it takes no question, --finding, --quote, --thread, --retry, --stop, --resume, or --queue",
+                ));
+            }
+            let angle = crate::swarm::angle(&id).ok_or_else(|| {
+                die(format!(
+                    "no swarm angle {id}; the angles are {}",
+                    crate::swarm::ANGLES.map(|a| a.id).join(", ")
+                ))
+            })?;
+            question = Some(crate::swarm::brief(angle));
+            Some(angle)
+        }
+    };
     if queue.is_some()
         && (question.is_some()
             || finding.is_some()
@@ -308,7 +336,7 @@ pub fn ask(args: &[String]) -> Result<()> {
             }
             // The scratch folder a killed run left.
             let _ = fs::remove_dir_all(scratch(&asks, n));
-            let record = asking(
+            let mut record = asking(
                 n,
                 thread,
                 old["question"].as_str().unwrap_or_default(),
@@ -316,6 +344,9 @@ pub fn ask(args: &[String]) -> Result<()> {
                 old["from"].clone(),
                 old["finding"].clone(),
             );
+            if !old["swarm"].is_null() {
+                record["swarm"] = old["swarm"].clone();
+            }
             fsx::write_file(
                 &asks.join(format!("{n}.json")),
                 &fsx::pretty(&record),
@@ -361,7 +392,7 @@ pub fn ask(args: &[String]) -> Result<()> {
                 }
             }
             let thread = root.and_then(|a| a["id"].as_u64()).unwrap_or(n);
-            let record = asking(
+            let mut record = asking(
                 n,
                 thread,
                 question,
@@ -369,6 +400,9 @@ pub fn ask(args: &[String]) -> Result<()> {
                 json!(from),
                 json!(finding),
             );
+            if let Some(angle) = swarm {
+                record["swarm"] = crate::swarm::record_of(angle);
+            }
             fsx::write_file(
                 &asks.join(format!("{n}.json")),
                 &fsx::pretty(&record),
@@ -382,6 +416,11 @@ pub fn ask(args: &[String]) -> Result<()> {
     let steps = asks.join(format!("{n}.steps.txt"));
     let question = record["question"].as_str().unwrap_or_default().to_string();
     let thread = record["thread"].as_u64().unwrap_or(n);
+    // A swarm's conversations work in the swarm's folders, its follow-ups and retries too.
+    let pool = match read_ask(&asks.join(format!("{thread}.json"))) {
+        Some(root) if !root["swarm"].is_null() => crate::ask_workspace::Pool::Swarm,
+        _ => crate::ask_workspace::Pool::Ask,
+    };
     let mut workspace = None;
     let outcome = run_ask(
         &whooper,
@@ -395,6 +434,7 @@ pub fn ask(args: &[String]) -> Result<()> {
             question: &question,
             finding: record["finding"].as_str(),
             answer: &answer,
+            pool,
         },
         &mut workspace,
     );
@@ -719,6 +759,8 @@ struct AskRun<'a> {
     question: &'a str,
     finding: Option<&'a str>,
     answer: &'a Path,
+    /// The folders its conversation takes its checkout from.
+    pool: crate::ask_workspace::Pool,
 }
 
 /// The scratch folder of ask n, asks/<n>.tmp/, the agent's TMPDIR, which goes when the ask ends.
@@ -1024,16 +1066,17 @@ fn take_workspace(
     else {
         return Err("the review's run.json names no repo, head, or merge base".into());
     };
-    crate::ask_workspace::take(whooper, repo, ask.run, ask.run_id, ask.thread, head, base).map_err(
-        |e| {
-            let message = e.message.trim_start_matches("whooper: ").trim();
-            if message.is_empty() {
-                format!("git could not check out {head} and {base}; see the ask's error output")
-            } else {
-                message.to_string()
-            }
-        },
+    crate::ask_workspace::take(
+        whooper, repo, ask.run, ask.run_id, ask.thread, head, base, ask.pool,
     )
+    .map_err(|e| {
+        let message = e.message.trim_start_matches("whooper: ").trim();
+        if message.is_empty() {
+            format!("git could not check out {head} and {base}; see the ask's error output")
+        } else {
+            message.to_string()
+        }
+    })
 }
 
 /// The asks among asks that have their answer, for a prompt's conversation so far.
