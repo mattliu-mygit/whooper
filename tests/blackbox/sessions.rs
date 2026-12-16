@@ -6,7 +6,6 @@
 
 use std::fs;
 use std::path::PathBuf;
-use std::time::Duration;
 
 use crate::common::*;
 use crate::parallel::{fake_prs, gated, lines};
@@ -285,7 +284,6 @@ fn checks_of_disputed_findings_run_at_once_one_in_each_sessions_worktrees() {
             running.display()
         ),
     );
-    let started = std::time::Instant::now();
     let out = w.run(&["review", item.to_str().unwrap()]);
     assert!(
         out.status.success(),
@@ -293,12 +291,8 @@ fn checks_of_disputed_findings_run_at_once_one_in_each_sessions_worktrees() {
         String::from_utf8_lossy(&out.stderr)
     );
     let run = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
-    // Checks 1 and 2 ran at once, so neither waited out its 10 s; no more than the 2 sessions' worth.
-    assert!(
-        started.elapsed() < Duration::from_secs(10),
-        "{:?}",
-        started.elapsed()
-    );
+    // Checks 1 and 2 ran at once, and no more than the 2 sessions' worth: one after another, each
+    // would have counted only itself. The counts, not the time taken, so a busy machine can't fail it.
     let counts: Vec<usize> = lines(&w.root().join("running.counts"))
         .iter()
         .map(|c| c.parse().unwrap())

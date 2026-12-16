@@ -2385,8 +2385,12 @@ impl Review {
         // ends: what git then fails to clean, the next review to take the folder cleans. The checkout
         // folder stays for the next review, cleaned back to its commits, and its flock goes with the
         // review.
-        let clone_lock = lock::clone_write_for(&core.join(".git"), CLEANUP_LOCK_WAIT);
-        if clone_lock.is_none() && !proc::stopping() {
+        // A review that found no clone has no checkouts to clean, and no lock to wait for.
+        let has_clone = core.join(".git").is_dir();
+        let clone_lock = has_clone
+            .then(|| lock::clone_write_for(&core.join(".git"), CLEANUP_LOCK_WAIT))
+            .flatten();
+        if has_clone && clone_lock.is_none() && !proc::stopping() {
             eprintln!(
                 "whooper-review: another command held the lock on {} for {} minutes, so the review cleaned its worktrees without it",
                 core.display(),

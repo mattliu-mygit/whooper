@@ -401,6 +401,18 @@ fn a_review_refuses_a_pr_a_live_review_holds_and_takes_over_a_stale_lock() {
 }
 
 #[test]
+fn a_review_of_a_repo_with_no_clone_says_so_and_no_wait_for_the_clones_lock() {
+    let w = Whooper::new();
+    let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
+    fs::remove_dir_all(w.root().join("cache/whooper/repos/sample-org-plain-repo")).unwrap();
+    let out = w.run(&["review", item.to_str().unwrap()]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success());
+    assert!(err.contains("no clone of sample-org/plain-repo"), "{err}");
+    assert!(!err.contains("held the lock"), "{err}");
+}
+
+#[test]
 fn a_review_counts_as_reviewed_once_its_findings_are_written_while_its_teardown_runs() {
     let w = Whooper::new();
     let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);

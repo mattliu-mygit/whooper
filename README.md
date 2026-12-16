@@ -1118,8 +1118,9 @@ record `asking`; whooper show reports such a record as `interrupted` once its `p
 live whooper ask, or a day after it started, whatever the process. An ask a swarm or a capture
 started in the background keeps its own error output in `asks/<n>.whooper.log`, and an interrupted
 one's `error` quotes that file's last 5 lines, such as `the ask's process ended without an answer; it
-printed:` and then `whooper: File exists (os error 17)`, so a crash says how it ended; an empty file
-means a signal ended it. A retry starts the file again. An ask the user stopped
+printed:` and then `whooper: File exists (os error 17)`, so a crash says how it ended. It leaves out
+the watchdog's notes, such as `whooper-ask: Connection dropped · resumed at 3:47 PM`, which the steps
+list too, so an ask with nothing else in the file has no `error`: a signal ended it. A retry starts the file again. An ask the user stopped
 ([Stop an ask](#stop-an-ask)) says `stopped`. An ask's prompt names only the
 earlier asks that have their answer, and a follow-up carries only those.
 

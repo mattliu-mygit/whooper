@@ -1190,10 +1190,18 @@ pub fn read_ask(path: &Path) -> Option<Value> {
     object.entry("status").or_insert(json!("answered"));
     if interrupted {
         object.insert("status".into(), json!("interrupted"));
+        // The watchdog's notes, such as "Connection dropped · resumed at 3:47 PM", which it prints as
+        // whooper-ask: and adds to the steps, are progress, not why the process died.
+        let steps =
+            fsx::read_text(&path.with_file_name(format!("{n}.steps.txt"))).unwrap_or_default();
+        let noted = |l: &str| {
+            l.strip_prefix("whooper-ask: ")
+                .is_some_and(|note| steps.lines().any(|s| s == note))
+        };
         let printed: Vec<String> = fsx::read_text(&whooper_log(path.parent()?, n))
             .unwrap_or_default()
             .lines()
-            .filter(|l| !l.trim().is_empty())
+            .filter(|l| !l.trim().is_empty() && !noted(l))
             .map(String::from)
             .collect();
         if !printed.is_empty() && object.get("error").is_none_or(Value::is_null) {

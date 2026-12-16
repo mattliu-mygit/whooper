@@ -3021,6 +3021,43 @@ fn an_interrupted_ask_shows_the_last_lines_its_process_printed_as_its_error() {
     assert!(!a.run.join("asks/1.whooper.log").exists());
 }
 
+#[test]
+fn an_interrupted_asks_error_leaves_out_the_watchdogs_notes_its_steps_list() {
+    let a = Ask::new();
+    assert_eq!(a.ask(&[RUN_ID, "Why 500?"]).status.code(), Some(0));
+    let mut record = read_json(&a.run.join("asks/1.json"));
+    record["status"] = json!("asking");
+    record["pid"] = json!(999_999);
+    record.as_object_mut().unwrap().remove("answer");
+    fs::write(a.run.join("asks/1.json"), record.to_string()).unwrap();
+    // The watchdog resumed the stalled agent, which the steps and the log both say, then a signal
+    // ended the process, which prints nothing.
+    let note = "Connection dropped · resumed at 3:47 PM";
+    fs::write(
+        a.run.join("asks/1.steps.txt"),
+        format!("Reading diff.patch\n{note}"),
+    )
+    .unwrap();
+    fs::write(
+        a.run.join("asks/1.whooper.log"),
+        format!("whooper-ask: {note}\n"),
+    )
+    .unwrap();
+    let shown = &a.shown()[0];
+    assert_eq!(shown["status"], "interrupted");
+    assert!(shown["error"].is_null(), "{}", shown["error"]);
+    // A line it printed after the note is still why it died.
+    fs::write(
+        a.run.join("asks/1.whooper.log"),
+        format!("whooper-ask: {note}\nwhooper: File exists (os error 17)\n"),
+    )
+    .unwrap();
+    assert_eq!(
+        a.shown()[0]["error"],
+        "the ask's process ended without an answer; it printed:\nwhooper: File exists (os error 17)"
+    );
+}
+
 /// A claude that appends its --model to models, one line per run, and answers.
 fn model_claude(a: &Ask) {
     a.w.fake(

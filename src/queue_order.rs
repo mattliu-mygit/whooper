@@ -245,7 +245,17 @@ fn held(
     if !user_round && let Some(why) = outside_hours(schedule, now) {
         return Some(why);
     }
-    let stack = |item: &Object| item.get("stack").map(|s| s["prs"].clone());
+    // A stack by the PRs it names, as select::queue_order groups them: a started review's item has
+    // its entries' heads and states refreshed, so whole entries differ between two of its PRs.
+    let stack = |item: &Object| {
+        item.get("stack")
+            .and_then(|s| s["prs"].as_array())
+            .map(|prs| {
+                prs.iter()
+                    .map(|p| (p["repo"].clone(), p["pr"].clone()))
+                    .collect::<Vec<_>>()
+            })
+    };
     let position = |item: &Object| item.get("stack").and_then(|s| s["position"].as_i64());
     if let (Some(prs), Some(at)) = (stack(&moved.item), position(&moved.item)) {
         let below = waiting.iter().find(|w| {
@@ -499,6 +509,12 @@ mod tests {
         for (w, position) in rounds[1..].iter_mut().zip([1, 2]) {
             let mut s = stack.clone();
             s["position"] = position.into();
+            // A started review's item had its stack's entries refreshed, as base_change::refresh does,
+            // and its re-review copies them, so the two lists differ but in the PRs they name.
+            if position == 2 {
+                s["prs"][0]["head_sha"] = "refreshed".into();
+                s["prs"][0]["state"] = "MERGED".into();
+            }
             w.item.insert("stack".into(), s);
         }
         let e = move_pr(dir.path(), &pr(6), &Place::Top, &always(), move || {
