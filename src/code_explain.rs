@@ -30,6 +30,8 @@ pub(crate) const FOLDER: &str = "code-explain";
 /// The longest name the page sends, such as `(*Store).Get`, `lines 40–58`, or a test's title,
 /// which can run to a few hundred characters (page/src/regions.ts).
 const MAX_NAME: usize = 500;
+/// The longest name of a caller an explanation keeps, such as `(*Store).Get`.
+const MAX_CALLER_NAME: usize = 120;
 /// The most callers and questions an explanation keeps.
 const MAX_CALLERS: usize = 6;
 const MAX_QUESTIONS: usize = 3;
@@ -421,7 +423,7 @@ fn check(answer: &Value, tree: Option<&Path>) -> std::result::Result<(Value, Vec
             .unwrap_or_default()
             .trim_start_matches("./");
         let line = caller["line"].as_i64().unwrap_or(0);
-        let name = text_of(&caller["name"], MAX_NAME);
+        let name = text_of(&caller["name"], MAX_CALLER_NAME);
         let effect = text_of(&caller["effect"], MAX_EFFECT);
         let reason = if path.is_empty()
             || path.starts_with('/')
@@ -551,6 +553,16 @@ mod tests {
         assert_eq!(problems.len(), 4, "{problems:?}");
         assert!(check(&json!({"changed": "x"}), None).is_err());
         assert!(check(&json!({"does": "x".repeat(MAX_PART + 1)}), None).is_err());
+    }
+
+    #[test]
+    fn a_callers_name_keeps_its_own_short_limit() {
+        let mut long = caller("a.ts", 3);
+        long["name"] = json!("n".repeat(200));
+        let answer = json!({"does": "x", "callers": [long]});
+        let (kept, problems) = check(&answer, None).unwrap();
+        assert_eq!(kept["callers"], json!([]));
+        assert_eq!(problems.len(), 1, "{problems:?}");
     }
 
     #[test]
