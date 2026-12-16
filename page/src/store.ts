@@ -856,8 +856,9 @@ export function createPageStore(link: HostLink) {
   /**
    * Asks conversation `thread`'s next queued follow-up in run `run`, as the run's asks `asks` stand,
    * once the conversation's last ask is answered or stopped, none of the page's calls in it runs, and
-   * the user edits none of its queue. A last ask that failed or was interrupted, or a follow-up that
-   * whooper ask refused, pauses the queue: then only `resume`, the user's Resume or Send now, asks it.
+   * the user edits none of its queue. A last ask that failed, was interrupted, or the user stopped,
+   * or a follow-up that whooper ask refused, pauses the queue: then only `resume`, the user's Resume
+   * or Send now, asks it. So Stop, and Esc, which presses it, end one answer and start none.
    */
   function advance(run: string, thread: number, asks: readonly Ask[], resume = false) {
     const queue = queueOf(run, thread);
@@ -866,7 +867,7 @@ export function createPageStore(link: HostLink) {
     if ((last?.id ?? 0) < queue.seen) return;
     const status = last ? askStatus(last) : null;
     if (status === "asking") return;
-    if (!resume && (queue.refused !== null || status === "failed" || status === "interrupted")) return;
+    if (!resume && (queue.refused !== null || status === "failed" || status === "interrupted" || status === "stopped")) return;
     const next = queue.queued[0];
     changeQueue(run, thread, (q) => {
       q.queued = q.queued.slice(1);
@@ -1577,10 +1578,10 @@ export function createPageStore(link: HostLink) {
         if (first) q.queued = [first, ...q.queued.filter((i) => i.id !== item)];
       });
       saveQueue(id, thread);
-      const asks = shownAsks(id) ?? [];
-      const last = lastAsk(asks, thread);
-      if (last && askStatus(last) === "asking") return stopAsk(last.id);
-      advance(id, thread, asks, true);
+      const last = lastAsk(shownAsks(id) ?? [], thread);
+      // Its stop pauses the queue, as Stop does, so this one is asked as Resume asks it.
+      if (last && askStatus(last) === "asking") await stopAsk(last.id);
+      advance(id, thread, shownAsks(id) ?? [], true);
     },
     /** Rewrites the open review's places to look in plain words with whooper rewrite-places, which
      * takes the agent a minute or more, so like Ask it holds no button while it runs. The review is read

@@ -556,13 +556,16 @@ fn outside(arg: &str) -> bool {
 /// flock with no one to read its output.
 fn limited(command: &mut Command, sub: &str, limit: Duration) -> Result<i32> {
     let caller = unsafe { libc::getppid() };
-    let mut child = proc::spawn(command)?;
-    let ended = proc::wait_ticking(&mut child, Some(limit), false, &mut || {
+    // In ask-read's own process group, so a harness that kills the group of a command it timed out
+    // ends git too, rather than leave it holding the clone's flock with nothing to stop it.
+    let mut child = proc::spawn_in_group(command)?;
+    let tick = &mut || {
         let parent = unsafe { libc::getppid() };
         if parent != caller || parent == 1 {
             proc::request_stop();
         }
-    });
+    };
+    let ended = proc::wait_stopping(&mut child, Some(limit), false, tick, proc::stop_process);
     match ended {
         proc::Ended::Exited(code) => Ok(code),
         proc::Ended::Stopped => Err(proc::stopped()),
@@ -602,6 +605,34 @@ mod tests {
                 && e.message.contains("limit it to a path and a few commits"),
             "{}",
             e.message
+        );
+        // git stays in ask-read's process group, so a harness's SIGKILL of the group ends it too,
+        // and a stop at the limit still ends what it started.
+        let dir = tempfile::tempdir().unwrap();
+        let (group, inner) = (dir.path().join("group"), dir.path().join("inner"));
+        let mut nested = Command::new("sh");
+        nested.arg("-c").arg(format!(
+            "ps -o pgid= -p $$ > '{}'; sleep 30 & echo $! > '{}'; wait",
+            group.display(),
+            inner.display()
+        ));
+        assert!(limited(&mut nested, "log", Duration::from_millis(500)).is_err());
+        let pgid = std::fs::read_to_string(&group)
+            .unwrap()
+            .trim()
+            .parse::<i32>()
+            .unwrap();
+        assert_eq!(pgid, unsafe { libc::getpgrp() });
+        let sleeping: i32 = std::fs::read_to_string(&inner)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        assert_ne!(
+            unsafe { libc::kill(sleeping, 0) },
+            0,
+            "the sleep git started still runs"
         );
         let mut quick = Command::new("sh");
         quick.args(["-c", "exit 3"]);

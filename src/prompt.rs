@@ -610,6 +610,11 @@ fn message_item(m: &Value, posted_github: Option<&Path>) -> String {
         text.push_str("\n\nComments in the PR's conversation since the review, oldest first, without the user's and bots':\n");
         text.push_str(&listed_replies(&replies));
     }
+    let yours = m["yours"].as_array().cloned().unwrap_or_default();
+    if !yours.is_empty() {
+        text.push_str("\n\nWhat the user wrote in the PR's conversation since the review, oldest first; don't ask it again:");
+        text.push_str(&listed_replies(&yours));
+    }
     if let (true, Some(then)) = (m["body_changed"] == true, posted_github) {
         text.push_str(&format!(
             "\n\nThe author edited the PR's body since the review read it: compare the body in `{}` with the one in this run's `github.json`.",
@@ -1457,6 +1462,14 @@ mod tests {
         );
         let read = serde_json::json!({"id": "r1-m", "round": 1, "body": "Why?", "replies": []});
         assert!(message_item(&read, None).contains("No one but the user"));
+        // The user's own comments since, listed apart and marked as the user's.
+        let asked = serde_json::json!({"id": "r1-m", "round": 1, "body": "Why?", "replies": [],
+            "yours": [{"author": "sam", "created_at": "2031-07-28T01:00:00Z", "body": "Ping: why a new table?"}]});
+        let text = message_item(&asked, None);
+        assert!(
+            text.contains("What the user wrote in the PR's conversation since the review, oldest first; don't ask it again:\n- @sam, 2031-07-28T01:00:00Z:\n  > Ping: why a new table?"),
+            "{text}"
+        );
     }
     use serde_json::json;
 

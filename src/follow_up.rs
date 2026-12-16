@@ -37,7 +37,8 @@
 //!
 //! A message's replies are the comments in the PR's conversation after its review, by someone other
 //! than the user and no bot, and the agent may say it asks nothing (no_ask), which leaves it out of the
-//! counts. A review message has no thread, so a reply drafted for it posts as a comment in the PR's
+//! counts and stops conversation comments alone from queuing follow-ups. The user's own comments there
+//! since the review go in the prompt apart (own_comments), so the agent doesn't ask the same again. A review message has no thread, so a reply drafted for it posts as a comment in the PR's
 //! conversation that quotes the message. A follow-up from before rounds named the newest review's
 //! comments c1, c2, ... and its message m; items reads it in the same form, and it still shows.
 
@@ -293,7 +294,8 @@ pub fn new_replies(
             })
     });
     let messages: Vec<Option<jiff::Timestamp>> = on_github.chain(submitted).collect();
-    if !messages.is_empty() {
+    // A message the newest follow-up judged to ask nothing has nothing for a comment to answer.
+    if !messages.is_empty() && !message_asks_nothing(newest) {
         let posted_at = messages.iter().flatten().min().copied();
         for comment in pr["comments"]["nodes"].as_array().into_iter().flatten() {
             let Some(id) = comment["databaseId"].as_i64() else {
@@ -791,6 +793,26 @@ fn message_replies(
     kept_replies(replies)
 }
 
+/// The user's own comments in github's PR conversation written after posted_at, oldest first, which
+/// the follow-up's prompt shows beside a review message so its agent doesn't ask the same again.
+/// Deciding whether to queue a follow-up leaves them out (new_replies).
+fn own_comments(
+    github: Option<&Value>,
+    posted_at: Option<jiff::Timestamp>,
+    user: &str,
+) -> Vec<Value> {
+    let yours: Vec<&Value> = github
+        .and_then(|g| g["comments"].as_array())
+        .into_iter()
+        .flatten()
+        .filter(|c| {
+            let written = c["created_at"].as_str().and_then(fsx::parse_time);
+            matches!((written, posted_at), (Some(w), Some(p)) if w > p) && c["author"] == user
+        })
+        .collect();
+    kept_replies(yours)
+}
+
 /// Whether the PR's body changed between then and now, two runs' github.json; null when either is
 /// unknown.
 fn body_changed(then: Option<&Value>, now: Option<&Value>) -> Value {
@@ -848,6 +870,7 @@ fn from_github(
                 "id": format!("r{n}-{REVIEW_MESSAGE}"), "round": n, "kind": "message",
                 "github_id": review["id"], "url": url, "body": body,
                 "replies": message_replies(Some(github), posted_at, user, bots),
+                "yours": own_comments(Some(github), posted_at, user),
                 "body_changed": body_changed(then.as_ref(), Some(github)),
                 "posted_run": from.map(|run| fsx::name_of(run)),
             }));
@@ -914,6 +937,7 @@ fn from_submit(
             "id": format!("r{n}-{REVIEW_MESSAGE}"), "round": n, "kind": "message",
             "github_id": submit["response"]["id"], "url": url, "body": body,
             "replies": message_replies(github, posted_at, user, bots),
+            "yours": own_comments(github, posted_at, user),
             // Without the PR's conversation, as when the GitHub read failed, no replies is no news.
             "replies_read": github.is_some(),
             "body_changed": body_changed(then.as_ref(), github),
@@ -1049,6 +1073,40 @@ pub fn ids(run: &Path) -> Option<HashSet<String>> {
     )
 }
 
+/// A follow-up run's items, every round's, and the entries its kept overview (diff::read_overview)
+/// gives them; None for a review that is no follow-up or whose overview says nothing of its items.
+fn judged_items(run: &Path) -> Option<(Vec<Value>, Vec<Value>)> {
+    let saved = read(run)?;
+    let patch = fsx::read_text(&run.join("diff.patch")).unwrap_or_default();
+    let crate::diff::Overview::Kept { overview, .. } = crate::diff::read_overview(run, &patch)
+    else {
+        return None;
+    };
+    let entries = overview["follow_up"]["comments"].as_array()?.clone();
+    Some((items(&saved), entries))
+}
+
+/// An item's status: its entry's, else for a settled item the one that settled it, else none.
+fn item_status<'a>(entries: &'a [Value], item: &'a Value) -> Option<&'a str> {
+    match entries.iter().find(|e| e["id"] == item["id"]) {
+        Some(entry) => entry["status"].as_str(),
+        None if item["settled"] == true => item["earlier"]["status"].as_str(),
+        None => None,
+    }
+}
+
+/// Whether run, a follow-up, judged its newest round's review message to ask nothing (no_ask).
+fn message_asks_nothing(run: &Path) -> bool {
+    let Some((items, entries)) = judged_items(run) else {
+        return false;
+    };
+    let newest = items.iter().filter_map(|i| i["round"].as_u64()).max();
+    items
+        .iter()
+        .filter(|i| i["kind"] == "message" && i["round"].as_u64() == newest)
+        .any(|i| item_status(&entries, i) == Some("no_ask"))
+}
+
 /// What the overview Whooper keeps (diff::read_overview) says of a follow-up's items, every round's:
 /// each item's status is its entry's, else for a settled item the one that settled it, else none.
 /// How many were fixed or answered and hold, how many there are to address (a message that asks
@@ -1058,14 +1116,7 @@ pub fn ids(run: &Path) -> Option<HashSet<String>> {
 /// answer is missing or doesn't hold. None for a review that is no follow-up or whose overview says
 /// nothing of its items.
 pub fn addressed(run: &Path) -> Option<Addressed> {
-    let saved = read(run)?;
-    let patch = fsx::read_text(&run.join("diff.patch")).unwrap_or_default();
-    let crate::diff::Overview::Kept { overview, .. } = crate::diff::read_overview(run, &patch)
-    else {
-        return None;
-    };
-    let entries = overview["follow_up"]["comments"].as_array()?;
-    let items = items(&saved);
+    let (items, entries) = judged_items(run)?;
     let newest = items.iter().filter_map(|i| i["round"].as_u64()).max();
     let mut counts = Addressed {
         done: 0,
@@ -1076,11 +1127,7 @@ pub fn addressed(run: &Path) -> Option<Addressed> {
         resolved_unfixed: 0,
     };
     for item in &items {
-        let status = match entries.iter().find(|e| e["id"] == item["id"]) {
-            Some(entry) => entry["status"].as_str(),
-            None if item["settled"] == true => item["earlier"]["status"].as_str(),
-            None => None,
-        };
+        let status = item_status(&entries, item);
         let open = matches!(status, None | Some("open"));
         let wrong = matches!(status, Some("fixed_incorrectly" | "answer_wrong"));
         counts.done += usize::from(matches!(status, Some("fixed" | "answered")));
@@ -1648,6 +1695,14 @@ mod tests {
         );
         let authors: Vec<&Value> = replies.iter().map(|r| &r["author"]).collect();
         assert_eq!(authors, [&json!("bob"), &json!("alice")]);
+        // The user's own, which the prompt shows apart so the agent doesn't ask the same again.
+        let yours = own_comments(
+            Some(&github),
+            fsx::parse_time("2031-07-27T01:00:00Z"),
+            "sam",
+        );
+        let bodies: Vec<&Value> = yours.iter().map(|r| &r["body"]).collect();
+        assert_eq!(bodies, [&json!("b3")]);
         assert_eq!(
             body_changed(
                 Some(&json!({"pr": {"body": "old"}})),
@@ -1755,8 +1810,50 @@ mod tests {
         undated["reviews"]["nodes"][0]["submittedAt"] = Value::Null;
         assert!(new_replies(dir.path(), &newest, &undated, &[], "sam").is_some());
         // With no review message, a conversation comment answers nothing.
-        let mut silent = pr(vec![], vec![comment], false);
+        let mut silent = pr(vec![], vec![comment.clone()], false);
         silent["reviews"]["nodes"][0]["body"] = json!("");
         assert!(new_replies(dir.path(), &newest, &silent, &[], "sam").is_none());
+
+        // Once the newest follow-up judged the message to ask nothing, a conversation comment alone
+        // queues none; a reply in a thread still does.
+        let mut saved = read(&newest).unwrap();
+        saved.insert(
+            "review_message".into(),
+            json!({"id": "m", "body": "Nice cleanup, a few nits inline.", "replies": []}),
+        );
+        fs::write(
+            newest.join("follow-up.json"),
+            Value::Object(saved).to_string(),
+        )
+        .unwrap();
+        let mut overview: Value =
+            serde_json::from_str(&fs::read_to_string(newest.join("overview.json")).unwrap())
+                .unwrap();
+        overview["follow_up"]["comments"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"id": "m", "summary": "s", "status": "no_ask", "evidence": "e"}));
+        fs::write(newest.join("overview.json"), overview.to_string()).unwrap();
+        assert!(
+            new_replies(
+                dir.path(),
+                &newest,
+                &pr(vec![], vec![comment], false),
+                &[],
+                "sam"
+            )
+            .is_none()
+        );
+        let bob = node(82, "bob", "2031-07-29T00:00:00Z", 13, "COMMENTED");
+        assert!(
+            new_replies(
+                dir.path(),
+                &newest,
+                &pr(vec![bob], vec![], false),
+                &[],
+                "sam"
+            )
+            .is_some()
+        );
     }
 }

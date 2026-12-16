@@ -283,6 +283,50 @@ fn a_clone_over_its_cap_drops_the_file_contents_it_fetched_and_keeps_what_was_ma
 }
 
 #[test]
+fn a_clone_its_own_backfill_took_over_the_cap_is_not_dropped_and_fetched_again() {
+    let w = Whooper::new();
+    let h = history(&w);
+    // The commits and trees fit under 3/4 of the cap, and the window's 2 MB file takes it over.
+    add_cache(&w, "history_days = 300\nclone_gb = 0.0015");
+    let first = w.ok(&["backfill"]);
+    assert!(
+        first.contains("its own fetches took it over [cache] clone_gb = 0.0015, so the next backfill leaves it: raise [cache] clone_gb or lower [cache] history_days"),
+        "{first}"
+    );
+    assert!(has(&w, &h.clone, &h.big));
+
+    let again = w.ok(&["backfill"]);
+    assert!(
+        again.contains("its last backfill's own fetches took it over [cache] clone_gb = 0.0015, so it drops and fetches nothing: raise [cache] clone_gb or lower [cache] history_days"),
+        "{again}"
+    );
+    assert!(has(&w, &h.clone, &h.big));
+    let listed = w.ok(&["clean"]);
+    assert!(
+        listed.contains("; its own backfill took it over, so raise [cache] clone_gb or lower [cache] history_days"),
+        "{listed}"
+    );
+
+    // A file a review fetched since grows it further, which a backfill drops as before.
+    let other = w.root().join("other.bin");
+    fs::write(
+        &other,
+        incompressible()
+            .iter()
+            .map(|b| b ^ 0x5a)
+            .collect::<Vec<u8>>(),
+    )
+    .unwrap();
+    let blob = w.git(&h.origin, &["hash-object", "-w", other.to_str().unwrap()]);
+    w.git(&h.clone, &["cat-file", "-s", &blob]);
+    let dropped = w.ok(&["backfill"]);
+    assert!(
+        dropped.contains("so dropped the file contents it fetched"),
+        "{dropped}"
+    );
+}
+
+#[test]
 fn a_backfill_holds_no_lock_reviews_and_asks_wait_for_and_says_when_origin_fails() {
     let w = Whooper::new();
     let h = history(&w);

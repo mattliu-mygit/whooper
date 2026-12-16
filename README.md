@@ -1184,10 +1184,11 @@ what it saved. It writes only in the run's `asks/` folder and posts nothing.
 
 While an answer runs, the Ask panel's box stays open: its button says Queue, and each follow-up sent
 then waits under the answer, in a list headed "Queued · 2", with Send now, Edit, and Remove. ↑ in the
-empty box edits the last one. When the answer ends, answered or stopped, the page asks the next as a
-follow-up in the same conversation, one at a time, in order. An answer that failed or was interrupted,
-or a follow-up whooper ask refused before it started, which goes back first in the list, pauses the
-list with Resume and Clear. Send now stops the answer that runs, as Stop does, and asks that one next.
+empty box edits the last one. When an answer ends, the page asks the next as a follow-up in the same
+conversation, one at a time, in order. An answer you stopped (Stop, or Esc, which presses it), one
+that failed or was interrupted, or a follow-up whooper ask refused before it started, which goes back
+first in the list, pauses the list with Resume and Clear: "Queue paused: you stopped the answer".
+Send now stops the answer that runs and asks that one next.
 A follow-up waits too while you edit it.
 
 The page sends each queued follow-up itself. `bin/whooper ask <run-id> --queue <n> [--queued
@@ -2436,7 +2437,11 @@ in `[github] review_bots`), that the PR's newest review has not seen
 (not in its `github.json`, and written after it started), queues a follow-up at the PR's head with
 `follow_up`'s `new_replies`, `reply_id`, the newest such reply's GitHub ID, and `reply_head`. Its
 record is `<head>.r<reply_id>.follow_up.json`, so a further reply queues another follow-up at the
-same head. The holds of any follow-up apply: a skipped review, a later posted approval, a PR that is
+same head. Once the PR's newest follow-up judged your review's message to ask nothing (`no_ask`),
+conversation comments alone queue none, since they have nothing to answer; replies in your threads
+and code changes still do. The prompt of a follow-up lists your own conversation comments since the
+review apart from the others', so its agent doesn't ask again what you already asked. The holds of
+any follow-up apply: a skipped review, a later posted approval, a PR that is
 not open, and the `[schedule]` hours; Check now, or a sync you run, starts it at once. A code
 change and new replies at once queue one follow-up, which checks both. The sync's entry for the PR
 says `new_replies`. For example, you post a comment on #12; alice replies "15 is the SLO"; the next
@@ -2836,15 +2841,16 @@ Once every session ended, Whooper merges their findings (`src/sessions.rs`), the
 disputed findings below beside the examples step and the wait for the connections step:
 
 - Two findings of different sessions are one comment when they have the same path and side, lines at
-  most 3 apart, and the same kind; or lines at most 12 apart, whatever their kind, when their titles
-  share at least 3 words and 30% of the shorter title's words (leaving out words such as "the" and
-  ones under 3 letters). Sessions often word one problem with another kind or anchor it a few lines
-  away: "Selected row is marked only by color once the checkbox is hidden" at line 477 and "The
-  selected row is now marked by color alone" at 484 share 4 of the second's 5 words. Findings
-  within 12 lines that neither rule merges go to one short run of the poll job's AI on its poll
-  model, with no tools, which answers for each pair whether the two raise the same problem; its prompt,
-  answer, and transcript stay in `sessions/same-findings.*`, and when it fails or passes 3 minutes they
-  stay apart. A merged comment keeps the words of the session the page shows (below), else of the
+  most 3 apart, and the same kind. Every other pair within 12 lines, whatever their kinds, goes to one
+  short run of the poll job's AI on its poll model, with no tools, which answers for each pair whether
+  the two raise the same problem, and its answer decides: sessions often word one problem with another
+  kind or anchor it a few lines away, and titles that share words often name two problems of one
+  function. Its prompt, answer, and transcript stay in `sessions/same-findings.*`. When it fails or
+  passes 3 minutes, titles decide instead: two findings are one comment when their titles share at
+  least 3 words and 30% of the shorter title's words (leaving out words such as "the" and ones under
+  3 letters), as "Selected row is marked only by color once the checkbox is hidden" at line 477 and
+  "The selected row is now marked by color alone" at 484 share 4 of the second's 5 words. A merged
+  comment keeps the words of the session the page shows (below), else of the
   lowest-numbered session that found it. For example, session 1's `caller_visible_bug` at
   `api/list.go` line 88 and session 2's at line 91 are one comment, "found by both"; session 2's
   `nit` "Limit defaults to 100" at line 144 next to session 1's "Doc comment says 50" at 140 is
@@ -3186,7 +3192,12 @@ fetched packs that were there before, since `git repack --filter` keeps what a p
 Refs, worktrees, and anything made locally, such as a commit an agent made in a worktree, stay, and
 git fetches a dropped file again when a command needs it. example-org/widgets's clone of 1.6 GB took 8 s, down
 to 210 MB. The backfill then fills the window again, fetching only while the clone takes at most 3/4
-of the cap, so its own fetches never take the clone over the cap and into another drop. Set both in
+of the cap, so its own fetches seldom take the clone over the cap. When one batch of large files
+does, the backfill says so, and the next ones drop and fetch nothing while the clone stays that size,
+saying `its last backfill's own fetches took it over [cache] clone_gb = 2, so it drops and fetches
+nothing: raise [cache] clone_gb or lower [cache] history_days`, and `whooper clean` says the same,
+rather than drop and fetch the same files every half hour. A clone that grew more than 5% since, by
+reviews' and asks' reads, drops as before. Set both in
 the config file, as the settings form does not show them:
 
 ```toml

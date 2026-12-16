@@ -1168,6 +1168,33 @@ describe("follow-ups queued while an answer runs", () => {
     ]);
   }, 30_000);
 
+  it("pauses the queue when Stop ends the answer, so Esc stops one answer, until Resume asks the next", async () => {
+    const turn = answers();
+    const host = openReview(RUN, {}, { wait: turn.wait, answer: (question) => `Answer to ${question}` });
+    await walkthrough();
+    fireEvent.click(rail());
+    typeQuestion("Where does it read the config?");
+    sendQuestion();
+    await waitFor(() => expect(askBox()).toHaveAttribute("placeholder", "Ask a follow-up"));
+    for (const question of ["First?", "Second?"]) {
+      typeQuestion(question);
+      fireEvent.click(queueButton());
+    }
+
+    fireEvent.click(within(panel()!).getByRole("button", { name: "Stop Esc" }));
+    await within(panel()!).findByText("Stopped before the answer finished.");
+    await waitFor(() => expect(queueList()).toHaveTextContent("Queue paused: you stopped the answer · Resume · Clear"));
+    expect(asked(host)).toEqual([
+      [RUN, "Where does it read the config?", "--json"],
+      [RUN, "--stop", "1", "--json"],
+    ]);
+
+    fireEvent.click(within(queueList()!).getByRole("button", { name: "Resume" }));
+    await waitFor(() => expect(asked(host).at(-1)).toEqual([RUN, "First?", "--thread", "1", "--json"]));
+    await turn.answer(1);
+    await waitFor(() => expect(asked(host).at(-1)).toEqual([RUN, "Second?", "--thread", "1", "--json"]));
+  }, 30_000);
+
   it("keeps the queue when the panel folds and while another page shows, where the next one still goes once the answer ends", async () => {
     const turn = answers();
     const host = openReview(RUN, {}, { wait: turn.wait, answer: (question) => `Answer to ${question}` });

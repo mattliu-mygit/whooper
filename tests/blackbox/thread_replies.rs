@@ -524,6 +524,14 @@ esac"#,
             "2031-07-28T02:00:00Z",
             "No, one per request is enough.",
         ),
+        // The user's own, which the prompt lists apart, so the agent doesn't ask it again.
+        comment(
+            98,
+            "sam-example",
+            "User",
+            "2031-07-28T01:30:00Z",
+            "Ping: a batch route?",
+        ),
     ];
     pr["comments"] = json!({"totalCount": comments.len(), "nodes": comments});
     fs::write(r.w.fakes.join("conversation.json"), github.to_string()).unwrap();
@@ -545,6 +553,9 @@ esac"#,
                "replies": [{"author": "alice", "created_at": "2031-07-28T02:00:00Z",
                             "body": "No, one per request is enough.",
                             "url": format!("https://github.com/{REPO}/pull/12#issuecomment-99")}],
+               "yours": [{"author": "sam-example", "created_at": "2031-07-28T01:30:00Z",
+                          "body": "Ping: a batch route?",
+                          "url": format!("https://github.com/{REPO}/pull/12#issuecomment-98")}],
                "body_changed": null, "posted_run": RUN_ID, "settled": false})
     );
     let prompt = fs::read_to_string(follow.join("prompt.md")).unwrap();
@@ -554,6 +565,7 @@ esac"#,
             "#### r1-m: round 1's review message ([on GitHub](https://github.com/{REPO}/pull/12#pullrequestreview-7))\n\n> {MESSAGE}"
         ),
         "- @alice, 2031-07-28T02:00:00Z:\n  > No, one per request is enough.",
+        "What the user wrote in the PR's conversation since the review, oldest first; don't ask it again:\n- @sam-example, 2031-07-28T01:30:00Z:\n  > Ping: a batch route?",
     ] {
         assert!(prompt.contains(line), "{line}\n---\n{prompt}");
     }

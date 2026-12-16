@@ -779,7 +779,9 @@ export function AskPanel(props: { ask: AskState; width?: AskWidth }) {
     const q = queue();
     if (!t || !q?.queued.length || running()) return null;
     if (q.refused !== null) return q.refused;
-    return ["failed", "interrupted"].includes(askStatus(t[t.length - 1])) ? "" : null;
+    const last = askStatus(t[t.length - 1]);
+    if (last === "stopped") return "you stopped the answer";
+    return ["failed", "interrupted"].includes(last) ? "" : null;
   };
   // A follow-up sent and not yet recorded: whooper ask writes its record as it starts.
   const followingUp = () => {
@@ -1033,8 +1035,8 @@ type Editing = { thread: number; id: number };
 /**
  * The follow-ups queued in a conversation, under its answers (solid-chat's Queue): "Queued · 2", each
  * one's question cut to two lines until a click shows it whole, with Send now, which stops the answer
- * that runs and asks this one next, Edit, and Remove. When a failure paused the queue, it says so,
- * with Resume and Clear. `editing` is the follow-up whose editor is open, and `done` closes it.
+ * that runs and asks this one next, Edit, and Remove. When a failure or Stop paused the queue, it says
+ * so, with Resume and Clear. `editing` is the follow-up whose editor is open, and `done` closes it.
  */
 function AskQueueList(props: {
   store: PageStore;

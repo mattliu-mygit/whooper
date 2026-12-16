@@ -96,6 +96,21 @@ pub fn spawn(command: &mut Command) -> std::io::Result<Child> {
     command.spawn()
 }
 
+/// Starts command in this command's process group, with the default signal handlers, so a signal to
+/// the group, such as a harness's SIGKILL of a command it timed out, ends it too; stop_process stops
+/// it and what it started.
+pub fn spawn_in_group(command: &mut Command) -> std::io::Result<Child> {
+    unsafe {
+        command.pre_exec(|| {
+            for signal in SIGNALS {
+                libc::signal(signal, libc::SIG_DFL);
+            }
+            Ok(())
+        });
+    }
+    command.spawn()
+}
+
 /// How a wait ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ended {
@@ -175,6 +190,18 @@ pub fn wait_ticking(
     ignore_stop: bool,
     tick: &mut dyn FnMut(),
 ) -> Ended {
+    wait_stopping(child, limit, ignore_stop, tick, stop_tree)
+}
+
+/// wait_ticking that ends child with stop, given its process ID: stop_tree for a child that leads a
+/// group of its own (spawn), stop_process for one in this command's group (spawn_in_group).
+pub fn wait_stopping(
+    child: &mut Child,
+    limit: Option<Duration>,
+    ignore_stop: bool,
+    tick: &mut dyn FnMut(),
+    stop: fn(i32),
+) -> Ended {
     let deadline = limit.map(|l| Instant::now() + l);
     let how = loop {
         if ended(child) {
@@ -189,7 +216,7 @@ pub fn wait_ticking(
         }
         std::thread::sleep(Duration::from_millis(20));
     };
-    stop_tree(child.id() as i32);
+    stop(child.id() as i32);
     let status = child.wait();
     match how {
         Some(how) => how,
@@ -331,6 +358,55 @@ pub fn stop_tree(group: i32) {
     let deadline = Instant::now() + Duration::from_secs(2);
     while left(&groups) && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Stops process pid and every process below it, by parent process ID, as stop_tree stops groups: a
+/// TERM to each, up to 4 seconds for them to end, then a SIGKILL to what is left. A process that ended
+/// and waits for its parent to read its status (a zombie) counts as ended.
+pub fn stop_process(pid: i32) {
+    if pid <= 1 {
+        return;
+    }
+    // The processes at or below pid that still run, by ps's pid, ppid, and state.
+    let tree = || {
+        let Ok(out) = Command::new("/bin/ps")
+            .args(["-A", "-o", "pid=", "-o", "ppid=", "-o", "stat="])
+            .output()
+        else {
+            return vec![pid];
+        };
+        let rows: Vec<(i32, i32, bool)> = String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter_map(|l| {
+                let mut f = l.split_whitespace();
+                let (p, pp) = (f.next()?.parse().ok()?, f.next()?.parse().ok()?);
+                Some((p, pp, f.next().is_some_and(|s| s.starts_with('Z'))))
+            })
+            .collect();
+        let mut found = vec![pid];
+        let mut i = 0;
+        while i < found.len() {
+            let parent = found[i];
+            found.extend(rows.iter().filter(|r| r.1 == parent).map(|r| r.0));
+            i += 1;
+        }
+        found.retain(|p| rows.iter().any(|r| r.0 == *p && !r.2));
+        found
+    };
+    let running = tree();
+    if running.is_empty() {
+        return;
+    }
+    for p in running {
+        unsafe { libc::kill(p, libc::SIGTERM) };
+    }
+    let deadline = Instant::now() + Duration::from_secs(4);
+    while !tree().is_empty() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    for p in tree() {
+        unsafe { libc::kill(p, libc::SIGKILL) };
     }
 }
 

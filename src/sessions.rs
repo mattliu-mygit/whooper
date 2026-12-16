@@ -158,15 +158,21 @@ fn similar_titles(a: &Value, b: &Value) -> bool {
 /// A test of whether a finding belongs to a group, given the group's finding and the finding.
 type Matches<'a> = dyn Fn(&Value, &Value) -> bool + 'a;
 
-/// Whether findings a and b are the same comment by code: the same place and the same kind, or nearby
-/// with titles that share words.
+/// Whether findings a and b are one comment for certain: the same place and the same kind.
+fn exact(a: &Value, b: &Value) -> bool {
+    same_place(a, b) && a["kind"] == b["kind"]
+}
+
+/// Whether findings a and b are the same comment by code alone, when the model gave no answer: exact,
+/// or nearby with titles that share words.
 pub fn same_finding(a: &Value, b: &Value) -> bool {
-    same_place(a, b) && a["kind"] == b["kind"] || nearby(a, b) && similar_titles(a, b)
+    exact(a, b) || nearby(a, b) && similar_titles(a, b)
 }
 
 /// The pairs of findings of different sessions, each with its session's prefixed ID, that sit nearby
-/// and that same_finding leaves apart: the review asks the cheap model which of them are the same
-/// comment, and merge takes its answer.
+/// and aren't exact: the review asks the cheap model which of them are the same comment, and merge
+/// takes its answer. Titles that share words often name one function's two problems, so only the
+/// model decides those too.
 pub fn near_pairs(sessions: &[Session]) -> Vec<(Value, Value)> {
     let found: Vec<(usize, Value)> = sessions
         .iter()
@@ -177,7 +183,7 @@ pub fn near_pairs(sessions: &[Session]) -> Vec<(Value, Value)> {
     let mut pairs = vec![];
     for (i, (n, a)) in found.iter().enumerate() {
         for (m, b) in &found[i + 1..] {
-            if n != m && nearby(a, b) && !same_finding(a, b) {
+            if n != m && nearby(a, b) && !exact(a, b) {
                 pairs.push((a.clone(), b.clone()));
             }
         }
@@ -212,12 +218,13 @@ fn summaries(sessions: &[Session]) -> Vec<Value> {
         .collect()
 }
 
-/// Merges the sessions as the module's note says, with same the pairs of prefixed finding IDs a judge
-/// found to be the same comment (near_pairs); None when no session left findings that fit.
-pub fn merge(same: &[(String, String)], sessions: &[Session]) -> Option<Merged> {
+/// Merges the sessions as the module's note says, with same the pairs of prefixed finding IDs the
+/// model found to be the same comment (near_pairs), or None when it gave no answer, and the title rule
+/// decides instead (same_finding); None when no session left findings that fit.
+pub fn merge(same: Option<&[(String, String)]>, sessions: &[Session]) -> Option<Merged> {
     let judged = |a: &Value, b: &Value| {
         let (a, b) = (a["id"].as_str(), b["id"].as_str());
-        same.iter().any(|(x, y)| {
+        same.into_iter().flatten().any(|(x, y)| {
             (Some(x.as_str()), Some(y.as_str())) == (a, b)
                 || (Some(y.as_str()), Some(x.as_str())) == (a, b)
         })
@@ -266,14 +273,18 @@ pub fn merge(same: &[(String, String)], sessions: &[Session]) -> Option<Merged> 
     let mut groups: Vec<Group> = vec![];
     for s in &order {
         // Each session's findings join the groups pass by pass, the strongest match first: at the
-        // finding's place and kind, then by the title rule, then as the judge answered. So an exact
-        // duplicate never loses its comment to a nearby finding whose title shares words with it,
-        // whatever order the session lists them in. A group takes one finding of each session.
+        // finding's place and kind, then as the model answered, or without an answer by the title
+        // rule. So an exact duplicate never loses its comment to a nearby finding, whatever order
+        // the session lists them in. A group takes one finding of each session.
         let mut left: Vec<Value> = list(result(s), "findings")
             .map(|f| prefixed(f, s.n))
             .collect();
-        let exact = |g: &Value, f: &Value| same_place(g, f) && g["kind"] == f["kind"];
-        let passes: [&Matches<'_>; 3] = [&exact, &same_finding, &judged];
+        let second: &Matches<'_> = if same.is_some() {
+            &judged
+        } else {
+            &same_finding
+        };
+        let passes: [&Matches<'_>; 2] = [&exact, second];
         for test in passes {
             left.retain(|f| {
                 // The closest of the groups that match, so a finding near two comments joins
@@ -649,7 +660,7 @@ mod tests {
             ],
             vec![],
         );
-        let merged = merge(&[], &[session(1, one), session(2, two)]).unwrap();
+        let merged = merge(None, &[session(1, one), session(2, two)]).unwrap();
         assert_eq!(ids(&merged), ["s1-f1", "s1-f2", "s1-f3", "s2-f2", "s2-f3"]);
         // The merged comment keeps the words of the session shown, which said look_first like the other
         // and has as many findings, so the lower number.
@@ -721,7 +732,7 @@ mod tests {
             ],
             vec![],
         );
-        let merged = merge(&[], &[session(1, one), session(2, two)]).unwrap();
+        let merged = merge(None, &[session(1, one), session(2, two)]).unwrap();
         assert_eq!(ids(&merged), ["s1-f1", "s1-f2", "s2-f2", "s2-f3"]);
         assert_eq!(
             merged.record["findings"]["s1-f1"]["found_by"],
@@ -741,7 +752,7 @@ mod tests {
         let nit = |id: &str| finding(id, API, 105, "nit", "Cursor parse error message wording");
         let one = result("look_first", "r", vec![bug, nit("f2")], vec![]);
         let two = result("look_first", "r", vec![nit("f1")], vec![]);
-        let merged = merge(&[], &[session(1, one), session(2, two)]).unwrap();
+        let merged = merge(None, &[session(1, one), session(2, two)]).unwrap();
         assert_eq!(ids(&merged), ["s1-f1", "s1-f2"]);
         assert_eq!(merged.record["findings"]["s1-f1"]["found_by"], json!([1]));
         assert_eq!(
@@ -772,13 +783,42 @@ mod tests {
         let elsewhere = finding("f2", STORE, 40, "nit", "Name the limit");
         let one = result("look_first", "r", vec![bug("f1"), elsewhere], vec![]);
         let two = result("look_first", "r", vec![question, bug("f2")], vec![]);
-        let merged = merge(&[], &[session(1, one), session(2, two)]).unwrap();
+        let merged = merge(None, &[session(1, one), session(2, two)]).unwrap();
         assert_eq!(ids(&merged), ["s1-f1", "s1-f2", "s2-f1"]);
         assert_eq!(
             merged.record["findings"]["s1-f1"]["found_by"],
             json!([1, 2])
         );
         assert_eq!(merged.record["findings"]["s2-f1"]["found_by"], json!([2]));
+    }
+
+    #[test]
+    fn a_bug_and_a_nit_whose_titles_match_stay_apart_when_the_model_says_so() {
+        let one = result(
+            "look_first",
+            "r",
+            vec![
+                finding("f1", API, 15, "nit", "Cursor parse error message wording"),
+                finding("f2", STORE, 40, "nit", "Name the limit"),
+            ],
+            vec![],
+        );
+        let two = result(
+            "look_first",
+            "r",
+            vec![finding(
+                "f1",
+                API,
+                10,
+                "caller_visible_bug",
+                "Cursor parse error returns status 500",
+            )],
+            vec![],
+        );
+        let sessions = [session(1, one), session(2, two)];
+        assert_eq!(near_pairs(&sessions).len(), 1);
+        let merged = merge(Some(&[]), &sessions).unwrap();
+        assert_eq!(ids(&merged), ["s1-f1", "s1-f2", "s2-f1"]);
     }
 
     #[test]
@@ -836,7 +876,7 @@ mod tests {
             )],
             vec![],
         );
-        let merged = merge(&[], &[session(1, one), session(2, two)]).unwrap();
+        let merged = merge(None, &[session(1, one), session(2, two)]).unwrap();
         assert_eq!(merged.record["findings"]["s1-f1"]["found_by"], json!([1]));
         assert_eq!(
             merged.record["findings"]["s1-f2"]["found_by"],
@@ -877,21 +917,27 @@ mod tests {
             vec![],
         );
         let sessions = [session(1, one), session(2, two)];
-        // Only the pair within 12 lines that neither rule merges: its titles share 1 word. The
-        // f2s share 3 of 3 and merge.
+        // Every pair within 12 lines that isn't at one place with one kind goes to the model: the
+        // f1s, whose titles share 1 word, and the f2s, 5 lines apart, whose titles share 3 of 3.
         let pairs = near_pairs(&sessions);
         let named: Vec<(&str, &str)> = pairs
             .iter()
             .map(|(a, b)| (a["id"].as_str().unwrap(), b["id"].as_str().unwrap()))
             .collect();
-        assert_eq!(named, [("s1-f1", "s2-f1")]);
+        assert_eq!(named, [("s1-f1", "s2-f1"), ("s1-f2", "s2-f2")]);
+        // The model's answer decides: none the same keeps all four, though the f2s' titles match.
         assert_eq!(
-            ids(&merge(&[], &sessions).unwrap()),
+            ids(&merge(Some(&[]), &sessions).unwrap()),
+            ["s1-f1", "s1-f2", "s2-f1", "s2-f2"]
+        );
+        // Without an answer, as when the model's run failed, the title rule decides.
+        assert_eq!(
+            ids(&merge(None, &sessions).unwrap()),
             ["s1-f1", "s1-f2", "s2-f1"]
         );
         let same = [("s1-f1".to_string(), "s2-f1".to_string())];
-        let merged = merge(&same, &sessions).unwrap();
-        assert_eq!(ids(&merged), ["s1-f1", "s1-f2"]);
+        let merged = merge(Some(&same), &sessions).unwrap();
+        assert_eq!(ids(&merged), ["s1-f1", "s1-f2", "s2-f2"]);
         assert_eq!(
             merged.record["findings"]["s1-f1"]["found_by"],
             json!([1, 2])
@@ -921,7 +967,7 @@ mod tests {
             )],
             vec![],
         );
-        let merged = merge(&[], &[session(1, approve), session(2, look)]).unwrap();
+        let merged = merge(None, &[session(1, approve), session(2, look)]).unwrap();
         assert_eq!(merged.result["approval"]["verdict"], "look_first");
         assert_eq!(
             merged.result["approval"]["reason"],
@@ -941,7 +987,7 @@ mod tests {
             vec![finding("f1", API, 10, "nit", "Typo")],
             vec![],
         );
-        let merged = merge(&[], &[session(1, few), session(2, more)]).unwrap();
+        let merged = merge(None, &[session(1, few), session(2, more)]).unwrap();
         assert_eq!(merged.shown, 2);
         assert_eq!(
             merged.result["approval"]["verdict"],
@@ -978,7 +1024,7 @@ mod tests {
                 dropped("d2", API, 7, "already covered"),
             ],
         );
-        let merged = merge(&[], &[session(1, one), session(2, two)]).unwrap();
+        let merged = merge(None, &[session(1, one), session(2, two)]).unwrap();
         assert_eq!(merged.checks.len(), 1);
         let check = &merged.checks[0];
         assert_eq!((check.found_by, check.dropped_by), (1, 2));
@@ -1019,7 +1065,7 @@ mod tests {
             vec![],
             vec![dropped("d1", STORE, 43, "page 2 differs")],
         );
-        let mut merged = merge(&[], &[session(1, merge_input_one()), session(2, two)]).unwrap();
+        let mut merged = merge(None, &[session(1, merge_input_one()), session(2, two)]).unwrap();
         settle(
             &mut merged,
             "s1-f1",
@@ -1059,7 +1105,8 @@ mod tests {
                 vec![],
                 vec![dropped("d1", STORE, 40, "x")],
             );
-            let mut merged = merge(&[], &[session(1, merge_input_one()), session(2, two)]).unwrap();
+            let mut merged =
+                merge(None, &[session(1, merge_input_one()), session(2, two)]).unwrap();
             settle(
                 &mut merged,
                 "s1-f1",
@@ -1083,7 +1130,7 @@ mod tests {
             result: None,
             failure: Some("the review run passed its 45-minute limit".into()),
         };
-        let merged = merge(&[], &[session(1, merge_input_one()), failed]).unwrap();
+        let merged = merge(None, &[session(1, merge_input_one()), failed]).unwrap();
         assert_eq!(merged.record["of"], 1);
         assert_eq!(merged.record["findings"]["s1-f1"]["found_by"], json!([1]));
         assert_eq!(merged.record["sessions"][1]["status"], "failed");
@@ -1096,14 +1143,14 @@ mod tests {
             result: None,
             failure: Some("x".into()),
         };
-        assert!(merge(&[], &[none]).is_none());
+        assert!(merge(None, &[none]).is_none());
     }
 
     #[test]
     fn sessions_that_all_skip_keep_the_first_skip() {
         let skip = json!({"status": "skipped", "skip_reason": "A generated file only.", "findings": [],
                           "approval": {"verdict": "approve_once_ci_passes", "reason": "Skipped."}});
-        let merged = merge(&[], &[session(1, skip.clone()), session(2, skip.clone())]).unwrap();
+        let merged = merge(None, &[session(1, skip.clone()), session(2, skip.clone())]).unwrap();
         assert_eq!(merged.result, skip);
     }
 
@@ -1143,7 +1190,7 @@ mod tests {
         let mut two = result("approve_once_ci_passes", "r", vec![], vec![]);
         two["thread_replies"] = json!([{"comment": "r1-c1", "body": "**issue:** two"}, {"comment": "r1-c2", "body": "**issue:** b"}]);
         two["carried"] = json!([{"from": "c1", "status": "fixed", "path": API, "side": "RIGHT", "reason": "Fixed in a1b2c3d: done"}]);
-        let merged = merge(&[], &[session(1, one), session(2, two)]).unwrap();
+        let merged = merge(None, &[session(1, one), session(2, two)]).unwrap();
         assert_eq!(merged.result["thread_replies"][0]["body"], "**issue:** one");
         assert_eq!(merged.result["thread_replies"][1]["comment"], "r1-c2");
         assert_eq!(merged.result["carried"][0]["from"], "c1");
@@ -1163,7 +1210,7 @@ mod tests {
             vec![finding("f1", API, 90, "caller_visible_bug", "u")],
             vec![],
         );
-        let merged = merge(&[], &[session(1, one), session(2, two)]).unwrap();
+        let merged = merge(None, &[session(1, one), session(2, two)]).unwrap();
         crate::status::check_findings(
             &merged.result,
             &crate::status::findings_schema().unwrap(),

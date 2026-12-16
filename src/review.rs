@@ -2005,7 +2005,7 @@ impl Review {
             });
         }
         let same = self.judge_near_pairs(&sessions);
-        let Some(merged) = crate::sessions::merge(&same, &sessions) else {
+        let Some(merged) = crate::sessions::merge(same.as_deref(), &sessions) else {
             self.step = if ends[0] == Ended::TimedOut {
                 "time-limit"
             } else {
@@ -2022,14 +2022,17 @@ impl Review {
     }
 
     /// Asks the poll job's AI, on its cheap poll model with no tools, which of the nearby findings of
-    /// different sessions that code leaves apart (sessions::near_pairs) are the same comment, and returns
-    /// those pairs of prefixed IDs. Its prompt, answer, and transcript stay in the sessions folder as
-    /// same-findings.*. A run that fails, passes JUDGE_LIMIT, or answers out of shape merges none, and
-    /// says why.
-    fn judge_near_pairs(&self, sessions: &[crate::sessions::Session]) -> Vec<(String, String)> {
+    /// different sessions that aren't at one place with one kind (sessions::near_pairs) are the same
+    /// comment, and returns those pairs of prefixed IDs. Its prompt, answer, and transcript stay in the
+    /// sessions folder as same-findings.*. A run that fails, passes JUDGE_LIMIT, or answers out of
+    /// shape gives None, and says why, and the title rule decides (sessions::same_finding).
+    fn judge_near_pairs(
+        &self,
+        sessions: &[crate::sessions::Session],
+    ) -> Option<Vec<(String, String)>> {
         let pairs = crate::sessions::near_pairs(sessions);
         if pairs.is_empty() {
-            return vec![];
+            return Some(vec![]);
         }
         let prefix = self.run.join(crate::sessions::DIR).join("same-findings");
         let (prompt, answer) = (
@@ -2080,15 +2083,15 @@ impl Review {
                     same.len(),
                     pairs.len()
                 );
-                same
+                Some(same)
             }
             Err(e) => {
                 eprintln!(
-                    "whooper-review: couldn't ask {agent} which nearby comments are the same, so they stay apart: {}; see {}.*",
+                    "whooper-review: couldn't ask {agent} which nearby comments are the same, so their titles decide: {}; see {}.*",
                     e.message,
                     prefix.display()
                 );
-                vec![]
+                None
             }
         }
     }

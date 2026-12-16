@@ -26,8 +26,10 @@
 //! branch's files. Before it fetches, a backfill measures the clone, and above [cache] clone_gb it drops
 //! every file content the clone fetched (drop_contents), down to its commits and trees, then fills the
 //! window again. It fetches only while the clone takes at most 3/4 of the cap, so its own fetches seldom
-//! take the clone over the cap and into another drop; one batch of large files still can, and then
-//! each backfill drops and fetches the window again until clone_gb is raised or history_days lowered.
+//! take the clone over the cap and into another drop. One batch of large files still can: the backfill
+//! then notes the size it left (OVER), and the next one drops and fetches nothing while the clone is no
+//! bigger, and says to raise clone_gb or lower history_days, rather than drop and fetch the same files
+//! every half hour. A clone that grew since, by reviews' and asks' fetches, drops as before.
 //!
 //! whooper run starts a backfill of every clone in the cache as it starts and every BACKFILL_EVERY
 //! after (src/round.rs), and logs its lines; whooper backfill runs one now.
@@ -54,6 +56,18 @@ pub(crate) const GIT_LIMIT: Duration = Duration::from_secs(5 * 60);
 /// How old a pack git left half-written (tmp_*) is, at least, for a drop to delete it: no fetch runs
 /// that long.
 const STALE_TMP: Duration = Duration::from_secs(3600);
+
+/// The file in a clone's .git folder that holds the size in bytes a backfill's own fetches left it at,
+/// above [cache] clone_gb, so the next backfill leaves it.
+const OVER: &str = "whooper-backfill-over";
+
+/// Whether clone, at size bytes, is no bigger than a backfill's own fetches left it above the cap, give
+/// or take the 5% git's own files, such as gc's and the fetch's records, add; while OVER is there.
+pub fn overshot(clone: &Path, size: u64) -> bool {
+    fsx::read_text(&clone.join(".git").join(OVER))
+        .and_then(|t| t.trim().parse::<u64>().ok())
+        .is_some_and(|left| size <= left + left / 20)
+}
 
 /// [cache] clone_gb in bytes.
 pub fn clone_cap(whooper: &Whooper) -> u64 {
@@ -182,6 +196,17 @@ fn backfill_clone(clone: &Path, days: i64, cap: u64, gb: f64) -> Result<Option<L
     let shown_cap = format!("[cache] clone_gb = {}", fsx::number(gb));
     let mut said = vec![];
     let mut size = clean::disk_usage(clone);
+    let over = clone.join(".git").join(OVER);
+    if size > cap && overshot(clone, size) {
+        return Ok(Some(Line {
+            text: format!(
+                "its last backfill's own fetches took it over {shown_cap}, so it drops and fetches nothing: raise [cache] clone_gb or lower [cache] history_days; the clone takes {}",
+                clean::size(size)
+            ),
+            idle: true,
+        }));
+    }
+    let _ = fs::remove_file(&over);
     if size > cap {
         let before = size;
         if !drop_contents(clone)? {
@@ -218,6 +243,13 @@ fn backfill_clone(clone: &Path, days: i64, cap: u64, gb: f64) -> Result<Option<L
         fill(clone, days, cap, &shown_cap)?
     };
     said.push(text);
+    let after = clean::disk_usage(clone);
+    if after > cap {
+        fs::write(&over, after.to_string())?;
+        said.push(format!(
+            "its own fetches took it over {shown_cap}, so the next backfill leaves it: raise [cache] clone_gb or lower [cache] history_days"
+        ));
+    }
     Ok(Some(Line {
         text: format!(
             "{}; the clone takes {}, {shown_cap}",

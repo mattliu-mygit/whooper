@@ -530,8 +530,12 @@ pub fn clean(yes: bool) -> Result<()> {
     };
     for clone in clones() {
         let before = disk_usage(&clone);
+        let overshot = crate::backfill::overshot(&clone, before);
         let what = match (before > clone_cap, yes) {
             (false, _) => String::new(),
+            (true, _) if overshot => {
+                "; its own backfill took it over, so raise [cache] clone_gb or lower [cache] history_days".into()
+            }
             (true, false) => "; whooper clean --yes drops the file contents it fetched".into(),
             (true, true) if crate::backfill::drop_contents(&clone)? => format!(
                 "; dropped the file contents it fetched, down to {}",
