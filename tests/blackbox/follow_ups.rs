@@ -73,7 +73,7 @@ fn a_sync_queues_one_follow_up_for_each_new_head_once_the_code_changed_after_a_p
         json!({"kind": "follow_up", "repo": REPO, "pr": 12, "head_sha": second, "base_ref": "main",
                "source": "follow_up", "slack": null,
                "reason": "The author pushed code changes after you posted your review's comments, so this run follows up on them.",
-               "follow_up": {"run_id": RUN_ID, "head_sha": first, "since_head": first},
+               "follow_up": {"run_id": RUN_ID, "head_sha": first, "since_head": first, "since_run": RUN_ID},
                "queued_by": "sync"})
     );
 
@@ -141,7 +141,7 @@ fn a_posted_comment_the_user_removed_gets_follow_ups_for_30_days() {
     assert_eq!(synced["message"], "1 with new commits, 1 follow-up queued");
     assert_eq!(
         listed(&r).unwrap()["follow_up"],
-        json!({"run_id": RUN_ID, "head_sha": first, "since_head": first})
+        json!({"run_id": RUN_ID, "head_sha": first, "since_head": first, "since_run": RUN_ID})
     );
     r.poll(&[]);
     let (work, said) = r.select();
@@ -420,7 +420,7 @@ fn after_a_follow_up_the_user_did_not_post_the_next_code_change_gets_one_since_t
     // The comments come from the posted review, and the diff starts at the follow-up's head.
     assert_eq!(
         listed(&r).unwrap()["follow_up"],
-        json!({"run_id": RUN_ID, "head_sha": first, "since_head": second})
+        json!({"run_id": RUN_ID, "head_sha": first, "since_head": second, "since_run": FOLLOW_UP_ID})
     );
 
     // The follow-up's review checks the posted comment, and its patch holds only the change since the
@@ -560,7 +560,7 @@ fn follow_ups_follow_the_newest_decision_a_withdrawn_approval_gets_them_and_a_la
         assert_eq!(synced["prs"][0]["follow_up_queued"], true, "{to}: {synced}");
         assert_eq!(
             listed(&r).unwrap()["follow_up"],
-            json!({"run_id": RUN_ID, "head_sha": first, "since_head": first}),
+            json!({"run_id": RUN_ID, "head_sha": first, "since_head": first, "since_run": RUN_ID}),
             "{to}"
         );
     }

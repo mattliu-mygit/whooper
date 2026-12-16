@@ -557,6 +557,53 @@ struct Review {
     extras: Vec<Extra>,
     /// For a review of local work (whooper review-local), what stands in for the PR.
     local: Option<Local>,
+    /// For a reply check, the earlier run whose review of this same head stands (reply_check_of).
+    reply_check: Option<PathBuf>,
+}
+
+/// For a reply check of earlier's head, which reviews no new code and so reports no findings of its
+/// own: run's findings.json keeps none of the agent's findings or left-out candidates, and holds
+/// earlier's, with earlier's drafts.json, the same head's lines, while the user has not posted earlier,
+/// as a follow-up they read and left, so the reply check shows what earlier did. A posted earlier's
+/// findings are threads on GitHub now, which the reply check judges as items.
+fn keep_unposted(earlier: &Path, item: &Object, run: &Path) -> Result<()> {
+    let posted = item
+        .get("follow_up")
+        .and_then(|f| f["run_id"].as_str())
+        .is_some_and(|id| id == fsx::name_of(earlier));
+    let Some(mut written) = fsx::read_json(&run.join("findings.json")) else {
+        return Ok(());
+    };
+    let before = match posted {
+        true => Value::Null,
+        false => fsx::read_json(&earlier.join("findings.json")).unwrap_or_default(),
+    };
+    for key in ["findings", "dropped"] {
+        written[key] = json!(before[key].as_array().cloned().unwrap_or_default());
+    }
+    fs::write(run.join("findings.json"), fsx::pretty(&written))?;
+    if !posted && earlier.join("drafts.json").is_file() && !run.join("drafts.json").exists() {
+        fs::copy(earlier.join("drafts.json"), run.join("drafts.json"))?;
+    }
+    Ok(())
+}
+
+/// The earlier run a follow-up queued only by new replies starts from, when it read the same head:
+/// a reply check, which judges the replies without running the setup script or the steps or reviewing
+/// the PR again, and keeps that run's walkthrough, and its findings and drafts while the user has not
+/// posted it. None for any other review, as one whose earlier run a rebase carried to this head.
+fn reply_check_of(state: &Path, item: &Object) -> Option<PathBuf> {
+    if str_of(item, "kind") != Some(crate::follow_up::KIND) {
+        return None;
+    }
+    let follow = item.get("follow_up")?;
+    follow["new_replies"].as_u64().filter(|n| *n > 0)?;
+    let run = state.join("runs").join(follow["since_run"].as_str()?);
+    let ran = read_object(&run.join("run.json"))?;
+    let head = str_of(item, "head_sha")?;
+    (str_of(&ran, "head_sha") == Some(head) && follow["since_head"].as_str() == Some(head))
+        .then_some(run)
+        .filter(|run| run.join("overview.json").is_file())
 }
 
 /// What a review of local work (src/local.rs) has instead of a PR: the checkout it fetches the work
@@ -658,15 +705,20 @@ fn script_env(
 /// Runs the review agent of seat until it ends or deadline passes. The time limit holds for the
 /// agent's runs together: one watch stopped as stalled, or whose CLI gave up reaching the model,
 /// starts again from its prompt with the time left once the Mac is online (src/watch.rs). A review's
-/// agent writes findings.json and overview.json only at its end, so the files a cut run left go first.
+/// agent writes findings.json and overview.json only at its end, so the files a cut run left go first,
+/// and overview, a reply check's start (Review::start_overview), is written again.
 fn run_agent(
     whooper: &Whooper,
     agent_name: &str,
     seat: &Seat,
     watch: Option<&crate::watch::Watch>,
     deadline: std::time::Instant,
+    overview: Option<&str>,
 ) -> Result<Ended> {
     let folder = &seat.folder;
+    if let Some(overview) = overview {
+        fs::write(folder.join("overview.json"), overview)?;
+    }
     let env: Vec<(String, String)> = std::iter::once(scratch(folder))
         .chain(seat.env.clone())
         .collect();
@@ -704,6 +756,9 @@ fn run_agent(
                 );
                 for cut in ["findings.json", "overview.json"] {
                     let _ = fs::remove_file(folder.join(cut));
+                }
+                if let Some(overview) = overview {
+                    fs::write(folder.join("overview.json"), overview)?;
                 }
             }
             _ => return Ok(ended),
@@ -843,8 +898,12 @@ pub fn review(item_path: &Path, as_of: Option<&str>) -> Result<()> {
         watch: None,
         looked: None,
         extras: vec![],
+        reply_check: None,
         local,
     };
+    if review.local.is_none() && as_of.is_none() {
+        review.reply_check = reply_check_of(&state, &review.item);
+    }
     let result = review.go(as_of);
     review.cleanup(result)
 }
@@ -983,15 +1042,30 @@ impl Review {
     /// Whether the review leaves out step, one of config::STEPS: a local review by its [local] skip or
     /// --skip, a review of a PR by [review] skip.
     fn skips(&self, step: &str) -> bool {
+        // A reply check reads code it already reviewed, so it runs neither the setup script nor a step.
+        if self.reply_check.is_some() {
+            return true;
+        }
         match &self.local {
             Some(local) => local.skips(step),
             None => self.whooper.limits.review_skip.iter().any(|s| s == step),
         }
     }
 
+    /// A reply check's overview.json as its agent starts: the earlier run's walkthrough of this same
+    /// head, without its follow_up, which the agent writes anew. None for any other review.
+    fn start_overview(&self) -> Option<String> {
+        let mut overview = fsx::read_json(&self.reply_check.as_ref()?.join("overview.json"))?;
+        overview.as_object_mut()?.remove("follow_up");
+        Some(fsx::pretty(&overview))
+    }
+
     /// What the prompt says of the setup script when the review leaves it out.
     fn setup_skipped(&self) -> String {
         match &self.local {
+            _ if self.reply_check.is_some() => {
+                "skipped: this reply check reads the code an earlier review already read"
+            }
             Some(_) => "skipped: the local review leaves out the setup script",
             None => "skipped: [review] skip leaves out the setup script",
         }
@@ -1258,7 +1332,12 @@ impl Review {
         checkouts::put(&core, &base, &merge_base, keep_packages)?;
         // Each further session of the agent reviews in a checkout folder of its own, so no session reads
         // another's probe edits (src/sessions.rs).
-        for n in 2..=self.whooper.limits.sessions {
+        // A reply check judges replies in one session.
+        let sessions = match self.reply_check {
+            Some(_) => 1,
+            None => self.whooper.limits.sessions,
+        };
+        for n in 2..=sessions {
             let slot = checkouts::take(&repo)?;
             checkouts::put(&core, &slot.head(), &head_sha, keep_packages)?;
             checkouts::put(&core, &slot.base(), &merge_base, keep_packages)?;
@@ -1307,7 +1386,8 @@ impl Review {
             });
         // The user's drafts from the PR's previous review, with how their files' lines moved since. A
         // replay of a past review carries none: they are from after it.
-        if as_of.is_none() && self.local.is_none() {
+        // A reply check keeps the earlier run's drafts as they are, the same head's lines.
+        if as_of.is_none() && self.local.is_none() && self.reply_check.is_none() {
             self.carry =
                 crate::carried::prepare(&state, &core, &run, &self.item, &head_sha, &merge_base);
         }
@@ -1592,7 +1672,15 @@ impl Review {
                 _ => String::new(),
             };
             let follow_up = if follow_up_saved {
-                prompt::review_follow_up(&self.whooper, folder)?
+                let reply_check = self.reply_check.as_deref().map(|earlier| {
+                    let posted = self
+                        .item
+                        .get("follow_up")
+                        .and_then(|f| f["run_id"].as_str())
+                        == Some(fsx::name_of(earlier).as_str());
+                    (earlier, posted)
+                });
+                prompt::review_follow_up(&self.whooper, folder, reply_check)?
             } else {
                 String::new()
             };
@@ -1639,6 +1727,7 @@ impl Review {
                 seat,
                 self.watch.as_ref(),
                 deadline,
+                self.start_overview().as_deref(),
             )?]
         } else {
             // The sessions run at once. Each has a watchdog of its own, which restarts its agent alone;
@@ -1668,7 +1757,7 @@ impl Review {
                             watch.watch_files(vec![seat.folder.clone(), seat.folder.join("tmp")]);
                             watch.phase("agent", true);
                             let ended =
-                                run_agent(whooper, agent_name, seat, Some(&watch), deadline);
+                                run_agent(whooper, agent_name, seat, Some(&watch), deadline, None);
                             if let Ok(e) = &ended {
                                 eprintln!(
                                     "whooper-review: session {} of the review ended: {e:?}",
@@ -1796,6 +1885,10 @@ impl Review {
                 "the review run's findings.json does not fit the schema",
             ));
         }
+        if let Some(earlier) = &self.reply_check {
+            keep_unposted(earlier, &self.item, &run)?;
+        }
+        let written = fsx::read_json(&findings);
         // A left-out candidate that breaks the schema is skipped, not a failed run; whooper show lists
         // each as dropped_problems.
         let (_, problems) = crate::submit::dropped_comments(written.as_ref().unwrap());
@@ -2306,7 +2399,14 @@ impl Review {
         watch.watch_files(vec![folder.clone(), folder.join("tmp")]);
         watch.phase("check", true);
         let deadline = std::time::Instant::now() + CHECK_LIMIT;
-        let ended = run_agent(&self.whooper, agent_name, &checker, Some(&watch), deadline)?;
+        let ended = run_agent(
+            &self.whooper,
+            agent_name,
+            &checker,
+            Some(&watch),
+            deadline,
+            None,
+        )?;
         let id = dispute.finding["id"].as_str().unwrap_or_default();
         let schema = crate::status::findings_schema()?;
         let check = match ended {

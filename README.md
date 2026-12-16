@@ -2453,6 +2453,15 @@ says `new_replies`. For example, you post a comment on #12; alice replies "15 is
 sync logs `nothing changed; 1 PR open, 1 follow-up queued`, and the follow-up judges whether her
 answer holds.
 
+A follow-up queued by replies alone, at the head the PR's newest review read, is a reply check: the
+code is the code that review read, so it runs neither the setup script nor any step, in one session,
+and its agent judges the items without reviewing the PR again or reporting findings. Its
+`overview.json` starts from that review's walkthrough (without its `follow_up`, which the agent
+writes), and its findings are that review's, with your drafts of them, while you haven't posted it,
+or none once you have, since they're threads now. `follow_up`'s `since_run` names that review. A
+follow-up whose PR's newest review a rebase carried to this head, or that has no walkthrough, is a
+whole follow-up as before.
+
 #### Rounds
 
 A follow-up checks every round of your reviews of the PR, so a comment from an earlier round that no
@@ -2548,12 +2557,20 @@ list the same files with the same paths, modes, and hunks of the same lines, the
 each change too, leaving out only what a moved base changes: each hunk's line numbers and the code it
 quotes after them, and blob names, except a binary file's, whose only sign of change they are.
 
+A rebase onto a base that edited code next to the PR's lines changes the unchanged lines around those
+changes. When the added and removed lines are all the same, and every hunk has the same length, only
+those surrounding lines differ: the review carries forward as well, while no finding or added comment
+sits in a hunk whose surrounding lines changed. `rebased.json`'s `beside` lists those hunks, each
+`{path, line}` at its first line at the new head, the row says `rebased, the base changed code beside
+1 hunk`, and the review's banner names them. A finding or comment in such a hunk needs a new look, so
+that rebase gets a review.
+
 When they are the same, no review starts. The review carries forward: the run gets `rebased.json`,
 naming the new head, and `rebased.patch`, the change there; the record at the new head says done with
-`carried_from` naming the run, so whooper-select drops the head's items, saying `rebased with no code
-change; review <run-id> still applies`, and takes the PR off the recheck list. The findings and
+`carried_from` naming the run, so whooper-select drops the head's items, saying `rebased with no change
+to the PR's own lines; review <run-id> still applies`, and takes the PR off the recheck list. The findings and
 drafts stay, their lines counted in `diff.patch` as the page shows them, and whooper-submit posts them
-on the new head. A change that differs in any line, a head the user asked to review with Rerun,
+on the new head. A change that differs in any added or removed line, a head the user asked to review with Rerun,
 Review anyway, or `request --queue`, and a review that failed, runs, waits, or that you skipped get a
 review as before, as does any item when git cannot tell, as when the fetch fails, which select and
 sync say on their error output. For example, PR #12 changes line 15 of `a.txt`; main gains 5 lines at

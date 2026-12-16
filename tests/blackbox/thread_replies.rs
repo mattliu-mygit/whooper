@@ -97,7 +97,7 @@ fn a_new_reply_in_a_posted_comments_thread_queues_a_follow_up_with_no_code_chang
         json!({"kind": "follow_up", "repo": REPO, "pr": 12, "head_sha": head, "base_ref": "main",
                "source": "follow_up", "slack": null, "reason": REPLIES_REASON,
                "follow_up": {"run_id": RUN_ID, "head_sha": head, "since_head": head,
-                             "new_replies": 1, "reply_id": 80, "reply_head": head},
+                             "since_run": RUN_ID, "new_replies": 1, "reply_id": 80, "reply_head": head},
                "queued_by": "sync"})
     );
 
@@ -206,9 +206,79 @@ fn a_code_change_and_new_replies_at_once_queue_one_follow_up() {
         json!({"kind": "follow_up", "repo": REPO, "pr": 12, "head_sha": second, "base_ref": "main",
                "source": "follow_up", "slack": null,
                "reason": "The author pushed code changes after you posted your review's comments, and there are new replies to your review, so this run follows up on them.",
-               "follow_up": {"run_id": RUN_ID, "head_sha": first, "since_head": first, "new_replies": 1},
+               "follow_up": {"run_id": RUN_ID, "head_sha": first, "since_head": first, "since_run": RUN_ID, "new_replies": 1},
                "queued_by": "sync"})
     );
+}
+
+#[test]
+fn a_reply_with_no_code_change_gets_a_reply_check_that_keeps_the_earlier_walkthrough() {
+    let (r, earlier, _) = quiet_pr();
+    // The earlier review's walkthrough, with the follow_up it had.
+    let walkthrough = json!({"summary": "Adds 15b.", "verdict_reason": "r", "before_after": [], "places": [],
+        "layers": [], "flow": null, "checked": ["Read the diff."], "not_checked": [],
+        "follow_up": {"summary": "old", "comments": []}});
+    fs::write(earlier.join("overview.json"), walkthrough.to_string()).unwrap();
+    let marker = r.w.root().join("setup-ran");
+    script(
+        &r.w.root().join("config/setup.sh"),
+        &format!("touch '{}'", marker.display()),
+    );
+    r.w.set_config(
+        "[repos.\"sample-org/plain-repo\"]\n",
+        "[repos.\"sample-org/plain-repo\"]\nsetup = \"setup.sh\"\n",
+    );
+    threads(&r, &[ALICE]);
+    sync(&r);
+    // The agent's own findings, which a reply check doesn't keep.
+    r.w.fake_claude("");
+    let mut result = read_json(&r.w.fakes.join("result.json"));
+    result["structured_output"]["findings"] = json!([{"id": "1", "path": "a.txt", "line": 16, "side": "RIGHT",
+        "title": "New?", "draft": "**issue:** New?", "kind": "caller_visible_bug"}]);
+    fs::write(r.w.fakes.join("result.json"), result.to_string()).unwrap();
+    r.w.fake(
+        "gh",
+        r#"case "$*" in
+  *conversation.graphql*) cat "${0%/*}/conversation.json" ;;
+  *) echo "fake gh: unexpected call: gh $*" >&2; exit 1 ;;
+esac"#,
+    );
+    fs::write(
+        r.w.fakes.join("conversation.json"),
+        conversation().to_string(),
+    )
+    .unwrap();
+    let item_path = r.w.root().join("item.json");
+    fs::write(&item_path, listed(&r).unwrap().to_string()).unwrap();
+    let out = r.w.run(&["review", item_path.to_str().unwrap()]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+
+    let prompt = fs::read_to_string(run.join("prompt.md")).unwrap();
+    assert!(
+        prompt.contains("3. This is a reply check: do not review the PR again."),
+        "{prompt}"
+    );
+    assert!(
+        prompt.contains(&format!("the code review `{RUN_ID}` read")),
+        "{prompt}"
+    );
+    assert!(
+        !prompt.contains("3. Review the PR again at the head"),
+        "{prompt}"
+    );
+    assert!(prompt.contains("Repository setup: skipped: this reply check reads the code an earlier review already read"), "{prompt}");
+    assert!(!marker.exists(), "the setup script ran");
+    // The walkthrough the agent started from is the earlier one, without its follow_up.
+    let overview = read_json(&run.join("overview.json"));
+    assert_eq!(overview["summary"], "Adds 15b.");
+    assert!(overview.get("follow_up").is_none(), "{overview}");
+    // The earlier review was posted, so its findings are threads now, and the agent's aren't kept.
+    assert_eq!(read_json(&run.join("findings.json"))["findings"], json!([]));
 }
 
 #[test]
@@ -477,7 +547,7 @@ fn a_new_conversation_comment_after_a_review_with_a_message_queues_a_follow_up()
     assert_eq!(synced["prs"][0]["new_replies"], 1, "{synced}");
     assert_eq!(
         listed(&r).unwrap()["follow_up"],
-        json!({"run_id": RUN_ID, "head_sha": head, "since_head": head,
+        json!({"run_id": RUN_ID, "head_sha": head, "since_head": head, "since_run": RUN_ID,
                "new_replies": 1, "reply_id": 99, "reply_head": head})
     );
 

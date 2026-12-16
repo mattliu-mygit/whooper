@@ -333,8 +333,14 @@ pub fn quoted(text: &str) -> String {
 /// follow-up.json saved in run (crate::follow_up): the rounds of the user's reviews, each item still to
 /// check, newest round first, with its text, its thread's replies or for a message the comments in the
 /// PR's conversation since, its thread's state on GitHub, and what the last check said of it; the
-/// settled items, a line each; and how follow-up.patch holds what changed since.
-pub fn review_follow_up(whooper: &Whooper, run: &Path) -> Result<String> {
+/// settled items, a line each; and how follow-up.patch holds what changed since. For a reply check,
+/// reply_check names the earlier run whose review of this head stands and whether the user posted it:
+/// the run then judges the items and reviews the PR no further.
+pub fn review_follow_up(
+    whooper: &Whooper,
+    run: &Path,
+    reply_check: Option<(&Path, bool)>,
+) -> Result<String> {
     let Some(saved) = crate::follow_up::read(run) else {
         return Ok(String::new());
     };
@@ -446,6 +452,33 @@ pub fn review_follow_up(whooper: &Whooper, run: &Path) -> Result<String> {
         ),
     };
     values.insert("rounds", rounds_text(&saved, &items, &user, &reviewed));
+    let (and_review, review_step) = match reply_check {
+        None => (
+            ", and reviews the PR again".to_string(),
+            format!(
+                "3. Review the PR again at the head, as a review does, and report new findings under the usual\n   rules, with candidates you leave out in `dropped`. Look hardest at what changed since\n   `{since_head}`. Do not repeat an item above as a finding, since its status and thread reply\n   say it."
+            ),
+        ),
+        Some((earlier, posted)) => {
+            let kept = if posted {
+                "Its findings are the threads above now.".to_string()
+            } else {
+                format!(
+                    "{user} has not posted it, so Whooper keeps its findings, in `{}`: weigh them in the verdict.",
+                    earlier.join("findings.json").display()
+                )
+            };
+            (
+                " (a reply check: the code is the code an earlier review read)".to_string(),
+                format!(
+                    "3. This is a reply check: do not review the PR again. The head is the code review `{}` read, and its walkthrough is already in `overview.json` in the run directory: keep it as it is and add `follow_up` to it. Skip How to review's probes of the PR as a whole, and its setup: read code and run a check only to judge an item above. Report no findings and no candidates in `dropped`. {kept}",
+                    fsx::name_of(earlier)
+                ),
+            )
+        }
+    };
+    values.insert("and_review", and_review);
+    values.insert("review_step", review_step);
     values.insert("since_head", since_head);
     values.insert("again", again);
     values.insert("why", why);
@@ -2032,7 +2065,7 @@ notes = "notes.md"
         let write =
             |saved: &Value| fs::write(run.join(crate::follow_up::FILE), saved.to_string()).unwrap();
         write(&saved);
-        let text = review_follow_up(&w, &run).unwrap();
+        let text = review_follow_up(&w, &run, None).unwrap();
         assert!(text.contains("and posted 1 comment on GitHub."), "{text}");
         assert!(!text.contains("#### m:"), "{text}");
 
@@ -2041,7 +2074,7 @@ notes = "notes.md"
             "body": "Did you consider a batch route?", "body_changed": true,
             "replies": [{"author": "alice", "created_at": "2031-07-28T02:00:00Z", "body": "Not yet.", "url": null}]});
         write(&saved);
-        let text = review_follow_up(&w, &run).unwrap();
+        let text = review_follow_up(&w, &run, None).unwrap();
         assert!(
             text.contains("and posted a review message and 1 comment on GitHub."),
             "{text}"
@@ -2097,7 +2130,7 @@ notes = "notes.md"
                 {"id": "r2-c1", "round": 2, "kind": "comment", "github_id": 120, "url": "u120", "path": "c.txt", "line": 5,
                  "commit": "h1", "body": "And here?", "replies": [], "resolved": false, "outdated": true, "settled": false}]});
         fs::write(run.join(crate::follow_up::FILE), saved.to_string()).unwrap();
-        let text = review_follow_up(&w, &run).unwrap();
+        let text = review_follow_up(&w, &run, None).unwrap();
         for line in [
             "Sam reviewed this PR in 2 rounds and posted each on GitHub: round 1 at `h7` on 2031-07-27 (2 comments), round 2 at `h1` on 2031-07-29 (1 comment).",
             "#### r1-c1: `a.txt` line 3 at `h7` ([on GitHub](u70))\n\n> Why 3?",

@@ -349,7 +349,8 @@ pub fn queue(
     if posted.head == head_now {
         return Ok(false);
     }
-    let mut follow = json!({"run_id": fsx::name_of(&posted.run), "head_sha": posted.head, "since_head": posted.since});
+    let mut follow = json!({"run_id": fsx::name_of(&posted.run), "head_sha": posted.head, "since_head": posted.since,
+                            "since_run": fsx::name_of(newest)});
     if let Some(r) = replies {
         follow["new_replies"] = json!(r.count);
     }
@@ -379,6 +380,7 @@ pub fn queue_replies(
         return Ok(false);
     };
     let follow = json!({"run_id": fsx::name_of(&posted.run), "head_sha": posted.head, "since_head": posted.since,
+                        "since_run": fsx::name_of(newest),
                         "new_replies": replies.count, "reply_id": replies.newest, "reply_head": head_now});
     list(state, &posted, head_now, base_ref, REPLIES_REASON, follow)
 }
