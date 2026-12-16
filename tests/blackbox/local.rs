@@ -502,3 +502,34 @@ esac
             .contains("--swarm and --capture start once the review ends, so they need --wait")
     );
 }
+
+#[test]
+fn a_failed_local_review_leaves_status_and_the_lists_readable_and_is_never_retried() {
+    let w = Whooper::new();
+    let top = checkout(&w);
+    reviewing_claude(&w);
+    w.fake_claude("echo 'the agent crashed' >&2; exit 1;");
+    let out = w.run(&["review-local", top.to_str().unwrap(), "--wait", "--json"]);
+    assert_eq!(out.status.code(), Some(1));
+    let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let run_id = result["run_id"].as_str().unwrap().to_string();
+    let status = w.status();
+    let reviews: Value = serde_json::from_str(&w.ok(&["reviews"])).unwrap();
+    let listed = reviews["reviews"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["run_id"] == run_id.as_str())
+        .unwrap();
+    assert_eq!(listed["outcome"], "failed", "{listed}");
+    assert_eq!(listed["retry"], Value::Null, "{listed}");
+    assert_eq!(listed["item"]["group"], "local", "{listed}");
+    assert_eq!(listed["item"]["actions"], json!(["remove"]), "{listed}");
+    assert!(
+        status["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["id"] == run_id.as_str())
+    );
+}

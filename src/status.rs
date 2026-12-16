@@ -1463,7 +1463,11 @@ impl<'a> Reader<'a> {
     /// at that head, and max_failures. A record that still says running belongs to a review that ended
     /// without writing how, which select counts as one more failure.
     fn retry(&self, item: &Object, held: bool) -> Option<Value> {
-        let key = (str_of(item, "repo")?.to_string(), item["pr"].as_i64()?);
+        // A local review has no PR, and no round retries it.
+        let key = (
+            str_of(item, "repo")?.to_string(),
+            item.get("pr").and_then(Value::as_i64)?,
+        );
         let queued_head = self.requested.heads.get(&key).cloned().or_else(|| {
             read_object(&crate::work::recheck_path(self.state, item))
                 .as_ref()
