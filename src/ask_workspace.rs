@@ -84,7 +84,7 @@ pub const IDLE: Duration = Duration::from_secs(30 * 60);
 const TEARDOWN_LIMIT: Duration = Duration::from_secs(5 * 60);
 
 /// The file in a folder that names the conversation it belongs to.
-const RECORD: &str = "ask.json";
+pub(crate) const RECORD: &str = "ask.json";
 
 /// The environment variable that names an ask's folder for the commands its agent runs, such as
 /// ask-setup.

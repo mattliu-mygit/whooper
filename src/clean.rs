@@ -357,12 +357,19 @@ pub fn go_cache_cap(whooper: &Whooper) -> u64 {
 /// installs, so it runs at a round's end and in whooper clean, not after each review; keep each
 /// install's size beside it should that grow slow. A stop ends the trim where it is.
 pub fn trim_node_modules(cap: u64, remove: bool) -> Trim {
-    let mut folders: Vec<(SystemTime, PathBuf, Vec<PathBuf>, u64)> = vec![];
+    /// A checkout folder with installed packages: when a review last took it, and their size.
+    struct Installed {
+        used: SystemTime,
+        folder: PathBuf,
+        installs: Vec<PathBuf>,
+        bytes: u64,
+    }
+    let mut folders: Vec<Installed> = vec![];
     for repo in fsx::entries(&checkouts::checkouts_dir()) {
         for folder in fsx::entries(&repo).into_iter().filter(|f| f.is_dir()) {
             // An Ask conversation's folder, which its ask.json holds until the conversation goes
             // idle (src/ask_workspace.rs): its next ask needs the packages, and it has no last-used.
-            if folder.join("ask.json").exists() {
+            if folder.join(crate::ask_workspace::RECORD).exists() {
                 continue;
             }
             let mut installs = vec![];
@@ -376,10 +383,15 @@ pub fn trim_node_modules(cap: u64, remove: bool) -> Trim {
             let used = fs::metadata(folder.join(checkouts::LAST_USED))
                 .and_then(|m| m.modified())
                 .unwrap_or(SystemTime::UNIX_EPOCH);
-            folders.push((used, folder, installs, bytes));
+            folders.push(Installed {
+                used,
+                folder,
+                installs,
+                bytes,
+            });
         }
     }
-    let before = folders.iter().map(|f| f.3).sum();
+    let before = folders.iter().map(|f| f.bytes).sum();
     let mut trim = Trim {
         before,
         after: before,
@@ -388,9 +400,15 @@ pub fn trim_node_modules(cap: u64, remove: bool) -> Trim {
     if before <= cap {
         return trim;
     }
-    folders.sort_by_key(|f| f.0);
+    folders.sort_by_key(|f| f.used);
     let target = cap / 4 * 3;
-    for (_, folder, installs, bytes) in folders {
+    for Installed {
+        folder,
+        installs,
+        bytes,
+        ..
+    } in folders
+    {
         if trim.after <= target || proc::stopping() {
             break;
         }

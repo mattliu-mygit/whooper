@@ -2836,7 +2836,7 @@ disputed findings below beside the examples step and the wait for the connection
 
 - Two findings of different sessions are one comment when they have the same path and side, lines at
   most 3 apart, and the same kind; or lines at most 12 apart, whatever their kind, when their titles
-  share at least 2 words and 30% of the shorter title's words (leaving out words such as "the" and
+  share at least 3 words and 30% of the shorter title's words (leaving out words such as "the" and
   ones under 3 letters). Sessions often word one problem with another kind or anchor it a few lines
   away: "Selected row is marked only by color once the checkbox is hidden" at line 477 and "The
   selected row is now marked by color alone" at 484 share 4 of the second's 5 words. Findings

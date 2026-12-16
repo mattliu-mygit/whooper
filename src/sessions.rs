@@ -46,10 +46,11 @@ pub const NEAR: i64 = 3;
 pub const NEARBY: i64 = 12;
 /// The share of the shorter title's words, and how many words at least, two titles share to name one
 /// problem (similar_titles). In two weeks of two-session reviews, the duplicates' titles shared 0.33 to
-/// 0.88 of their words, 3 or more, and different comments a few lines apart 0.12 at most; the floor of
-/// 2 words, below what any duplicate shared, keeps two short titles that share one word apart.
+/// 0.88 of their words, 3 or more, and different comments a few lines apart 0.12 at most. The floor of
+/// 3 words keeps apart two comments about one function whose titles share only its names; the judge
+/// still sees those pairs.
 const SHARED: f64 = 0.3;
-const SHARED_WORDS: usize = 2;
+const SHARED_WORDS: usize = 3;
 /// Words too common to tell two titles apart.
 const COMMON: [&str; 46] = [
     "the", "and", "but", "are", "was", "for", "with", "its", "this", "that", "these", "those",
@@ -275,8 +276,18 @@ pub fn merge(same: &[(String, String)], sessions: &[Session]) -> Option<Merged> 
         let passes: [&Matches<'_>; 3] = [&exact, &same_finding, &judged];
         for test in passes {
             left.retain(|f| {
+                // The closest of the groups that match, so a finding near two comments joins
+                // the one on its own lines.
                 let matches = |g: &Group| !g.members.contains(&s.n) && test(&g.finding, f);
-                match groups.iter_mut().find(|g| matches(g)) {
+                let distance = |g: &Group| {
+                    (g.finding["line"].as_i64().unwrap_or(0) - f["line"].as_i64().unwrap_or(0))
+                        .abs()
+                };
+                match groups
+                    .iter_mut()
+                    .filter(|g| matches(g))
+                    .min_by_key(|g| distance(g))
+                {
                     Some(g) => {
                         g.members.push(s.n);
                         false
@@ -768,6 +779,69 @@ mod tests {
             json!([1, 2])
         );
         assert_eq!(merged.record["findings"]["s2-f1"]["found_by"], json!([2]));
+    }
+
+    #[test]
+    fn titles_that_share_only_two_words_stay_apart() {
+        // A bug and a doc nit about one function share its name and an argument's, nothing more.
+        let bug = finding(
+            "f1",
+            API,
+            40,
+            "caller_visible_bug",
+            "A malformed `cursor` makes `parse_query` return 500",
+        );
+        let nit = finding(
+            "f1",
+            API,
+            46,
+            "nit",
+            "`parse_query`'s doc comment still says `cursor` is optional",
+        );
+        assert!(!same_finding(&bug, &nit));
+    }
+
+    #[test]
+    fn a_finding_the_title_rule_matches_twice_joins_the_closest_comment() {
+        let one = result(
+            "look_first",
+            "r",
+            vec![
+                finding(
+                    "f1",
+                    API,
+                    10,
+                    "question",
+                    "Cursor parse error returns status 500",
+                ),
+                finding(
+                    "f2",
+                    API,
+                    20,
+                    "question",
+                    "Cursor parse error message wording",
+                ),
+            ],
+            vec![],
+        );
+        let two = result(
+            "look_first",
+            "r",
+            vec![finding(
+                "f1",
+                API,
+                20,
+                "other",
+                "Cursor parse error message wording is unclear",
+            )],
+            vec![],
+        );
+        let merged = merge(&[], &[session(1, one), session(2, two)]).unwrap();
+        assert_eq!(merged.record["findings"]["s1-f1"]["found_by"], json!([1]));
+        assert_eq!(
+            merged.record["findings"]["s1-f2"]["found_by"],
+            json!([1, 2])
+        );
     }
 
     #[test]
