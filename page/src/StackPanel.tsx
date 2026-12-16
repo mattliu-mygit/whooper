@@ -323,12 +323,13 @@ export function StackPanel(props: { store: PageStore; panel: StackPanelState; fi
   const counts = () => (unreviewed() > 0 ? `${members().length - unreviewed()} reviewed · ${unreviewed()} not reviewed` : null);
 
   /** Queues a review of a PR Whooper never reviewed with whooper request, which reads its stack again
-   * and asks whooper run to start it now, and says whether it started. */
+   * and asks whooper run to start it now, and to review it again after new commits, as the request
+   * box does by default, and says whether it started. */
   async function requestReview(member: Member) {
     const ref = member.request;
     if (!ref || store.heldNow() || feedback.busy()) return;
     await feedback.run(`Starting a review of “${member.title}”…`, async () => {
-      const { queued, started, paused, stopped, refused } = await store.queueRequest(ref, [ref]);
+      const { queued, started, paused, stopped, refused } = await store.queueRequest(ref, [ref], true);
       if (queued === 0) throw new Error(refused.join("\n"));
       const start: Started = started > 0 ? "started" : paused ? "paused" : stopped ? "stopped" : "queued";
       return { text: startedText([start], "review", `“${member.title}”`) };

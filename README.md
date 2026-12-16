@@ -1155,7 +1155,8 @@ rewrites `asks/<n>.json` as `asking`, with the same number, thread, question, qu
 and a prompt that carries the conversation's answered asks before it, then saves the answer or the
 failure there; while the conversation keeps its session, the retry resumes it with the question
 alone. It refuses an ask still being answered or one that has its answer. The page's Ask
-panel shows an interrupted ask as "Interrupted: the answer didn't finish." in red, a stopped one as
+panel shows an interrupted ask as "Interrupted: the answer didn't finish." in red, with its `error`
+when its process printed one, a stopped one as
 "Stopped before the answer finished.", and a failed one as "Failed:" and why, each with Retry, which
 runs this.
 
@@ -2004,7 +2005,9 @@ it found in stack order, bottom first, each with a checkbox, its place, such as 
 and its repo and number, author, state, and notes, such as `reviewed at this head`, its box checked as
 whooper request selects and disabled, with why, for one it can't queue, such as a merged PR. `Queue 3
 reviews` queues the checked ones, which whooper request asks whooper-run to start now, so it is the
-one button; the box closes and its line says `Started 3 reviews.` or `Queued 3 reviews; they start as
+one button. Review again after new commits, beside it and checked at first, queues them with
+`--rereview`, so a sync reviews each again once new commits change its code; unchecked, each review
+runs once. A stack panel's request for a PR Whooper never reviewed asks for re-reviews too. The box closes and its line says `Started 3 reviews.` or `Queued 3 reviews; they start as
 slots free.`, and each queued PR shows in Reviewing, as `Review starting… · 2 of 4 in stack`, or
 `Review queued · 1 ahead`, a row that opens the PR on GitHub until its
 review starts. Escape or Cancel closes the box, and why anything failed shows as

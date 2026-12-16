@@ -83,6 +83,7 @@ describe("Request a review", () => {
     expect(host.calls("request")[1]).toEqual([
       "example-org/widgets#301 example-org/widgets#302 example-org/widgets#303 example-org/widgets#304",
       "--queue",
+      "--rereview",
       "--pick",
       "example-org/widgets#302",
       "--pick",
@@ -99,6 +100,20 @@ describe("Request a review", () => {
     // The row opens the PR on GitHub, since it has no review yet.
     click(row.querySelector(".w-row-open")!);
     await waitFor(() => expect(host.opened).toEqual(["https://github.com/example-org/widgets/pull/302"]));
+  });
+
+  it("reviews the queued PRs again after new commits unless Review again after new commits is unchecked", async () => {
+    const host = renderWithFakeHost({ openOnReady: "/" });
+    const box = await openBox();
+    ask(box, "#302");
+    await within(box).findByRole("list", { name: "Pull requests found" });
+    const again = within(box).getByRole("checkbox", { name: "Review again after new commits" });
+    expect(again).toBeChecked();
+    click(again);
+    click(within(box).getByRole("button", { name: "Queue 3 reviews" }));
+    await waitFor(() => expect(host.calls("request")).toHaveLength(2));
+    expect(host.calls("request")[1]).not.toContain("--rereview");
+    expect(host.calls("request")[1].slice(1, 3)).toEqual(["--queue", "--pick"]);
   });
 
   it("takes a queued request off the queue from its row's ⋯ menu", async () => {
@@ -140,9 +155,9 @@ describe("Request a review", () => {
     click(within(box).getByRole("button", { name: "Queue 40 reviews" }));
     await waitFor(() => expect(screen.getByText("Queued 39 reviews; they start as slots free.")).toBeInTheDocument());
     expect(screen.getByRole("alert")).toHaveTextContent("Failed: example-org/widgets#40: a review of this head is running now");
-    // The references, --queue, and 31 picks make 64 arguments; the other 9 picks go in a second call.
-    expect(host.calls("request").slice(1).map((args) => args.length)).toEqual([64, 20]);
-    expect(host.calls("request")[2].slice(1, 4)).toEqual(["--queue", "--pick", "example-org/widgets#32"]);
+    // The references, --queue, --rereview, and 30 picks make 63 arguments; the other 10 picks go in a second call.
+    expect(host.calls("request").slice(1).map((args) => args.length)).toEqual([63, 23]);
+    expect(host.calls("request")[2].slice(1, 5)).toEqual(["--queue", "--rereview", "--pick", "example-org/widgets#31"]);
     expect(host.limited).toEqual([]);
   });
 

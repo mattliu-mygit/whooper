@@ -1610,7 +1610,16 @@ ul {
 
 .w-request-actions {
   display: flex;
+  align-items: center;
   gap: var(--s-space-8);
+}
+
+/* Review again after new commits, before the buttons. */
+.w-request-again {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-space-4);
+  margin-inline-end: auto;
 }
 
 /* A stack's panel at the window's right, as wide as the Ask panel, whose handle it shares: its title

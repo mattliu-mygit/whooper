@@ -610,7 +610,10 @@ function AskItem(props: { store: PageStore; ask: Ask; quote: string | null; from
           </Match>
           <Match when={status() === "interrupted"}>
             {partial()}
-            <ErrorNotice title="Interrupted: the answer didn't finish." onRetry={again} />
+            {/* The ask's error, when its process printed something before it died, says how it ended. */}
+            <ErrorNotice title="Interrupted: the answer didn't finish." onRetry={again}>
+              {props.ask.error}
+            </ErrorNotice>
           </Match>
           <Match when={status() === "failed"}>
             {partial()}

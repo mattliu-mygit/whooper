@@ -837,6 +837,15 @@ describe("an ask the user leaves", () => {
     expect(within(panel()!).getByRole("button", { name: "Retry" })).toBeInTheDocument();
   }, 30_000);
 
+  it("says why an interrupted question ended when its process printed something before it died", async () => {
+    const error = "the ask's process ended without an answer; it printed:\nwhooper: File exists (os error 17)";
+    const interrupted: Ask = { id: 2, thread: 1, question: "And from the API?", finding: null, status: "interrupted", started_at: "2031-07-27T10:00:00Z", error };
+    openReview(RUN, { asks: [answered, interrupted] });
+    await walkthrough();
+    await waitFor(() => expect(within(panel()!).getByRole("alert")).toHaveTextContent("Interrupted: the answer didn't finish."));
+    expect(within(panel()!).getByRole("alert")).toHaveTextContent("whooper: File exists (os error 17)");
+  }, 30_000);
+
   it("says an interrupted question's answer didn't finish, in red, with Retry, which asks it again in place", async () => {
     const asked = gate();
     const interrupted: Ask = { id: 2, thread: 1, question: "And from the API?", finding: null, status: "interrupted", started_at: "2031-07-27T10:00:00Z" };

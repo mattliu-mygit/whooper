@@ -1707,15 +1707,18 @@ export function createPageStore(link: HostLink) {
     findRequest: async (text: string) => (await call("request", ["--", text])) as RequestResult,
     /** Queues reviews of picks, each owner/repo#n, of the PRs text names, in calls of as many picks as
      * Prompting Time's MAX_CALL_ARGS lets through, one after another, then reads the lists, which then
-     * show them as queued. whooper request asks whooper run to start them now. Resolves with how many
+     * show them as queued. whooper request asks whooper run to start them now, and with rereview, to
+     * review each PR again once new commits change its code (--rereview). Resolves with how many
      * it queued, how many of those started at once, whether any waits for a resume or for whooper run,
      * and a line for each pick it could not queue: the PR and whooper request's notes on it, or the
      * call's error. */
     queueRequest: async (
       text: string,
-      picks: readonly string[]
+      picks: readonly string[],
+      rereview: boolean
     ): Promise<{ queued: number; started: number; paused: boolean; stopped: boolean; refused: string[] }> => {
-      const size = Math.floor((MAX_CALL_ARGS - 2) / 2);
+      const flags = rereview ? ["--queue", "--rereview"] : ["--queue"];
+      const size = Math.floor((MAX_CALL_ARGS - 1 - flags.length) / 2);
       let queued = 0;
       let started = 0;
       let paused = false;
@@ -1724,7 +1727,7 @@ export function createPageStore(link: HostLink) {
       for (let start = 0; start < picks.length; start += size) {
         const part = picks.slice(start, start + size);
         try {
-          const printed = (await call("request", [text, "--queue", ...part.flatMap((pick) => ["--pick", pick])])) as RequestResult;
+          const printed = (await call("request", [text, ...flags, ...part.flatMap((pick) => ["--pick", pick])])) as RequestResult;
           queued += printed.queued ?? part.length;
           started += printed.started ?? 0;
           for (const pr of printed.prs) {

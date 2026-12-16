@@ -27,7 +27,9 @@ const placeOf = (pr: RequestedPr) => (pr.stack.size > 1 ? `${pr.stack.position} 
  * first: a checkbox, the place in the stack, the title, and the repo's name and number, author, state,
  * and notes, such as "reviewed at this head". The boxes start as whooper request selects, and a PR it
  * can't queue, such as a merged one, has its box disabled and says why. Queue 3 reviews queues the
- * checked ones, and whooper request asks whooper run to start them now, so one button does it. The box
+ * checked ones, and whooper request asks whooper run to start them now, so one button does it; Review
+ * again after new commits, checked at first, has a sync review each again once new commits change its
+ * code (whooper request --rereview). The box
  * closes and its line says which started and which wait, "Started 2 reviews.", and the queued PRs show
  * in Reviewing as "Review starting…", then as reviews that run. Esc, Cancel, or the
  * button closes the box; why anything failed shows as "Failed:" in red.
@@ -39,6 +41,9 @@ export function RequestReview(props: { store: PageStore }) {
   const [text, setText] = createSignal("");
   const [found, setFound] = createSignal<RequestResult | null>(null);
   const [picked, setPicked] = createSignal<ReadonlySet<string>>(new Set());
+  // Review again after new commits: whooper request --rereview, which a request from an agent session
+  // leaves off, as it asks for each review it wants.
+  const [rereview, setRereview] = createSignal(true);
   let input: HTMLInputElement | undefined;
 
   const close = () => {
@@ -80,7 +85,7 @@ export function RequestReview(props: { store: PageStore }) {
     // The PRs found, by reference, so whooper request reads the same stacks again without the agent.
     const refs = result.prs.map(refOf).join(" ");
     await feedback.run(`Starting ${plural(picks.length, "review")}…`, async () => {
-      const { queued: count, started, paused, stopped, refused } = await store.queueRequest(refs, picks);
+      const { queued: count, started, paused, stopped, refused } = await store.queueRequest(refs, picks, rereview());
       // Nothing queued keeps the box open, with why under it.
       if (count === 0) throw new Error(refused.join("\n"));
       close();
@@ -144,6 +149,10 @@ export function RequestReview(props: { store: PageStore }) {
                   <p class="w-row-detail">{result().notes.join(" · ")}</p>
                 </Show>
                 <div class="w-request-actions">
+                  <label class="w-request-again">
+                    <input type="checkbox" checked={rereview()} onClick={(e) => setRereview(e.currentTarget.checked)} />
+                    Review again after new commits
+                  </label>
                   <Button variant="primary" disabled={count() === 0 || feedback.pending()} onClick={() => void queue()}>
                     {`Queue ${plural(count(), "review")}`}
                   </Button>
