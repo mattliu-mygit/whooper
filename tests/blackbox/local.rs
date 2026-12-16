@@ -433,6 +433,36 @@ fn swarm_starts_the_swarm_on_the_finished_review_and_wait_waits_for_its_answers(
 }
 
 #[test]
+fn stop_ends_a_local_reviews_teardown_that_hangs() {
+    let w = Whooper::new();
+    let top = checkout(&w);
+    reviewing_claude(&w);
+    let tearing = w.root().join("tearing");
+    script(&w.root().join("config/setup.sh"), "true");
+    script(
+        &w.root().join("config/teardown.sh"),
+        &format!("touch '{}'; exec sleep 120", tearing.display()),
+    );
+    w.set_config(
+        "[repos.\"sample-org/plain-repo\"]\n",
+        "[repos.\"sample-org/plain-repo\"]\nsetup = \"setup.sh\"\nteardown = \"teardown.sh\"\n",
+    );
+    let log = w.root().join("log");
+    let _review = w.start(&["review-local", top.to_str().unwrap(), "--wait"], &log);
+    wait_for("the teardown", || tearing.exists());
+    let id = fs::read_dir(w.state.join("runs"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .file_name()
+        .into_string()
+        .unwrap();
+    let out = w.ok(&["stop", &id]);
+    assert!(out.contains("stopped the teardown"), "{out}");
+}
+
+#[test]
 fn skipping_setup_runs_neither_the_setup_nor_the_teardown_script() {
     let w = Whooper::new();
     let top = checkout(&w);

@@ -347,12 +347,11 @@ pub fn stop(state: &Path, run_id: &str) -> Result<String> {
 /// stops only its teardown script, as one that hangs, and its cleanup goes on (review.rs's finish).
 /// The review stays as it ended, so no STOPPED_BY_USER. Waits up to STOP_WAIT for the cleanup.
 fn stop_finishing(state: &Path, run_id: &str, name: &str) -> Result<String> {
-    let lock = read_object(&run_dir(state, run_id, "whooper-stop")?.join("run.json"))
-        .map(|item| lock_path(state, &item))
-        .filter(|lock| {
-            lock.join(crate::status::FINISHING).exists()
-                && fs::read_to_string(lock.join("run_id")).is_ok_and(|r| r.trim() == run_id)
-        });
+    // By the run its lock names: a local review's lock is named after its checkout, not a PR.
+    let lock = fsx::entries(&state.join("locks")).into_iter().find(|lock| {
+        lock.join(crate::status::FINISHING).exists()
+            && fs::read_to_string(lock.join("run_id")).is_ok_and(|r| r.trim() == run_id)
+    });
     let Some((lock, pid)) =
         lock.and_then(|lock| Some((lock.clone(), crate::lock::holder(&lock, "whooper-review")?)))
     else {
