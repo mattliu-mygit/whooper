@@ -213,6 +213,40 @@ fn options_leave_out_uncommitted_work_and_set_the_reviews_model_and_skills() {
 }
 
 #[test]
+fn base_takes_any_revision_such_as_the_commit_before_the_last() {
+    let w = Whooper::new();
+    let top = checkout(&w);
+    fs::write(top.join("b.txt"), "bee\nsting\n").unwrap();
+    w.git(&top, &["commit", "--quiet", "-am", "Add sting"]);
+    reviewing_claude(&w);
+    let out = w.run(&[
+        "review-local",
+        top.to_str().unwrap(),
+        "--base",
+        "HEAD~1",
+        "--committed",
+        "--skip",
+        "gaps,mutation",
+        "--wait",
+        "--json",
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(result["status"], "reviewed", "{result}");
+    let run = w
+        .state
+        .join("runs")
+        .join(result["run_id"].as_str().unwrap());
+    // Only the last commit: its sting, not the commit before's two.
+    let diff = fs::read_to_string(run.join("diff.patch")).unwrap();
+    assert!(diff.contains("+sting") && !diff.contains("+two"), "{diff}");
+}
+
+#[test]
 fn review_local_refuses_what_it_cannot_review() {
     let w = Whooper::new();
     let top = checkout(&w);

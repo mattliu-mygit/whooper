@@ -322,11 +322,19 @@ pub fn review_local(args: &[String]) -> Result<()> {
         minutes: o.swarm.minutes,
     };
     crate::swarm::agents_and_angles(&whooper, &options)?;
+    // A revision that names no branch, such as HEAD~1 or @{u}, goes to the review as its commit,
+    // which the review takes as a base as it does a branch's name.
+    let branch_name = git(&top)
+        .args(["check-ref-format", "--branch", &base_ref])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
     let item = json!({
         "repo": repo,
         "kind": "local",
         "head_sha": head,
-        "base_ref": base_ref,
+        "base_ref": if branch_name { &base_ref } else { &base_sha },
         "base_sha": base_sha,
         "reason": "you asked for a review of your local work",
         "local": {"path": top, "branch": branch, "snapshot": snapshot, "skip": skip},
