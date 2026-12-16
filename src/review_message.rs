@@ -166,6 +166,19 @@ fn no_message_to_edit(command: &str, run_id: &str) -> Exit {
 /// The message's text, as written but for the blanks it ends with; refuses an empty one, saying
 /// `empty` for why.
 pub(crate) fn text_of(message: &Message, command: &str, empty: &str) -> Result<String> {
+    // Arguments that end with --message, or with no text, take the --print or --expect Prompting
+    // Time adds after them as the text, as the text takes values that start with "-": refused, so
+    // nothing posts without the user's confirmation.
+    if let Some(flag) = message.text.as_deref().filter(|t| {
+        ["--print", "--expect"].iter().any(|f| {
+            t.strip_prefix(f)
+                .is_some_and(|r| r.is_empty() || r.starts_with('='))
+        })
+    }) {
+        fail!(
+            "{command}: nothing posted: the text or --message is missing, so {flag}, the confirmation's own flag, came in its place"
+        );
+    }
     let text = match (&message.text, &message.file) {
         (Some(text), None) => text.clone(),
         (None, Some(file)) => fs::read_to_string(file)

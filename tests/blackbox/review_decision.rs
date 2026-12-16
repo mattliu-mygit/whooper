@@ -420,6 +420,23 @@ fn withdraw_refuses_without_a_message_on_no_approval_and_on_one_github_no_longer
 }
 
 #[test]
+fn a_message_option_last_never_takes_the_confirmations_print_as_its_text() {
+    // A page that ends the arguments with --message: Prompting Time adds --print after them, which
+    // must stay the preview's flag, not become the message, or the action would post unconfirmed.
+    for (event, state, how) in [
+        ("COMMENT", "COMMENTED", "approve"),
+        ("APPROVE", "APPROVED", "withdraw"),
+    ] {
+        let d = Decided::new(event, state, "h1");
+        let o = d.decide(how, &["--message", "--print"]);
+        assert!(!o.status.success(), "{how}: {}", out(&o));
+        assert!(err(&o).contains("--message"), "{how}: {}", err(&o));
+        assert!(d.writes().is_empty(), "{how}");
+        assert!(d.changes().is_empty(), "{how}");
+    }
+}
+
+#[test]
 fn a_dismissal_that_fails_otherwise_requests_no_changes() {
     let d = Decided::new("APPROVE", "APPROVED", "h1");
     // GitHub has no such review by the time of the dismissal: 404 is no refusal to fall back from.
