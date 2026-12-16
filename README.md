@@ -1623,8 +1623,11 @@ when no pick could be queued, it queues nothing and exits 1 with those notes. As
 3 failures at a head does not hold the review back, and asks whooper-run
 to start the queued reviews now ([Reviews you ask for start now](#reviews-you-ask-for-start-now)):
 each queued PR's `start` says `started`, `waits` with `ahead`, `paused`, `stopped`, or `pending`, and
-the top-level `started` counts those that started. The recheck list's item has `"source": "request"`, a reason
-quoting your text, and `stack`: its position, the stack's size, and each PR of the stack with its
+the top-level `started` counts those that started. A requested review runs once: new commits to the PR
+queue no re-review ([Re-reviews](#re-reviews)), so an agent session that wants another review of its own
+PR asks again. `--rereview` asks for re-reviews as Slack asks and review requests get them, and the item
+then has `"rereview": true`, which its reruns and re-reviews keep. The recheck list's item has
+`"source": "request"`, a reason quoting your text, and `stack`: its position, the stack's size, and each PR of the stack with its
 title, author, branches, head, state, and parent. When the PR's base branch is its parent PR's head
 branch, the item also has `base_sha`, the parent's head, and the review fetches that commit instead
 of the base branch: the merge base is then the parent's head, so the diff holds only the PR's own
@@ -2300,7 +2303,8 @@ starts it now instead ([Queued reviews a sync you run starts](#queued-reviews-a-
 whooper-run's own syncs and the page's check as a review opens start none. A rebase or a merge
 of the base branch that changes no code gets none, nor does a posted review (a comment gets a
 follow-up instead, an approval nothing), a merged or closed PR, a follow-up you did not post (the
-next follow-up covers it), or a head that already has a record of that kind, listed or done. The
+next follow-up covers it), a review `whooper request` queued without `--rereview`
+([Request a review](#request-a-review)), or a head that already has a record of that kind, listed or done. The
 list keeps another item of the PR, such as a follow-up; a re-review of an older head gives way to
 the new one. For example, Whooper reviews #12 at `abc1234` and you read it but don't post; the author
 pushes `def5678`, which changes a line; the next sync logs `1 with new commits, 1 re-review queued`,

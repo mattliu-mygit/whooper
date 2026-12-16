@@ -810,9 +810,20 @@ fn work_key(pr: &Pr) -> Object {
         .clone()
 }
 
+/// The field of a work item whooper request --queue --rereview sets: a sync then reviews the PR again
+/// once new commits change its code, as it does every review that came another way, such as a Slack
+/// ask. Without it a requested review runs once (crate::sync's queue_rereview).
+pub const REREVIEW: &str = "rereview";
+
 /// What whooper request prints, and with queue, what it queued. picks names the PRs to queue; without
-/// any, it queues each PR it selects by default.
-pub fn request(whooper: &Whooper, text: &str, queue: bool, picks: &[String]) -> Result<Value> {
+/// any, it queues each PR it selects by default; rereview asks for re-reviews of them (REREVIEW).
+pub fn request(
+    whooper: &Whooper,
+    text: &str,
+    queue: bool,
+    picks: &[String],
+    rereview: bool,
+) -> Result<Value> {
     let repos = table(&whooper.values, "repos");
     let default = repos.keys().next().map(String::as_str);
     let (mut seeds, mut notes) = parse_refs(text, default);
@@ -958,6 +969,9 @@ pub fn request(whooper: &Whooper, text: &str, queue: bool, picks: &[String]) -> 
                     let mut work = item.clone();
                     work.insert("base_ref".into(), json!(pr.base_ref));
                     work.insert("source".into(), json!("request"));
+                    if rereview {
+                        work.insert(REREVIEW.into(), json!(true));
+                    }
                     work.insert("slack".into(), Value::Null);
                     work.insert(
                         "reason".into(),

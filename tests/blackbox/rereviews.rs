@@ -78,6 +78,29 @@ fn a_sync_queues_one_re_review_for_each_new_head_that_changes_the_code_of_an_unp
 }
 
 #[test]
+fn a_review_whooper_request_queued_gets_a_re_review_only_when_queued_with_rereview() {
+    let (r, run, _first, second) = changed_pr();
+    let mut ran = read_json(&run.join("run.json"));
+    ran["source"] = json!("request");
+    fs::write(run.join("run.json"), ran.to_string()).unwrap();
+    on_github(&r, "OPEN", &second);
+    let synced = sync(&r);
+    assert_eq!(synced["prs"][0]["outcome"], "new_commits");
+    assert_eq!(synced["prs"][0]["rereview_queued"], Value::Null);
+    assert_eq!(listed(&r), None);
+
+    // Asked with --rereview, its new commits queue a re-review that keeps asking for the next.
+    ran["rereview"] = json!(true);
+    fs::write(run.join("run.json"), ran.to_string()).unwrap();
+    assert_eq!(sync(&r)["prs"][0]["rereview_queued"], true);
+    let item = listed(&r).unwrap();
+    assert_eq!(
+        (&item["source"], &item["rereview"]),
+        (&json!("request"), &json!(true))
+    );
+}
+
+#[test]
 fn no_re_review_for_a_rebase_a_posted_skipped_or_removed_review_a_merged_pr_or_a_listed_pr() {
     // A rebase that changes no code.
     let (r, _run, head) = crate::rebases::rebased_pr();

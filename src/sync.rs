@@ -699,7 +699,9 @@ const REREVIEW_REASON: &str = "New commits changed the code since this PR's last
 /// list: the newest review's work item, of the same kind, at found's head and against the base branch
 /// the PR has now. None when the user posted that review, as a follow-up (crate::follow_up) or nothing
 /// comes after a posted comment or approval; when they skipped it (sync reads no PR whose newest review
-/// they removed without posting it); or when it is a follow-up, which follow_up::queue covers. At most
+/// they removed without posting it); when it is a follow-up, which follow_up::queue covers; or when
+/// whooper request queued it without --rereview, as an agent asks for one review of its own PR, and
+/// asks again when it wants another (crate::request::REREVIEW). At most
 /// one per head: none once a record at the new head and kind exists, as after a review there, or when
 /// the list holds the PR at that head or for another kind of work, such as a follow-up
 /// (work::list_new_head). Select then holds it as any listed item: no round starts outside the
@@ -711,7 +713,10 @@ fn queue_rereview(state: &Path, target: &Target, found: &Found) -> Result<bool> 
     let posted = read_object(&target.run.join("submit.json"))
         .is_some_and(|s| str_of(&s, "status") == Some("posted"));
     let kind = str_of(&item, "kind");
+    let asked_once = str_of(&item, "source") == Some("request")
+        && item.get(crate::request::REREVIEW) != Some(&json!(true));
     if posted
+        || asked_once
         || target.run.join(SKIPPED_BY_USER).exists()
         || kind.is_none_or(|k| k == crate::follow_up::KIND)
     {

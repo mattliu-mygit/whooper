@@ -462,6 +462,18 @@ fn queue_puts_each_chosen_pr_on_the_recheck_list_with_its_place_in_the_stack() {
 }
 
 #[test]
+fn queue_asks_for_re_reviews_only_with_rereview() {
+    let w = Whooper::new();
+    four(&w);
+    request(&w, &["#101", "--queue", "--pick", "#101"]);
+    let item = read_json(&w.state.join("rechecks/example-org-example-repo-101.json"));
+    assert_eq!(item.get("rereview"), None, "{item}");
+    request(&w, &["#102", "--queue", "--rereview", "--pick", "#102"]);
+    let item = read_json(&w.state.join("rechecks/example-org-example-repo-102.json"));
+    assert_eq!(item["rereview"], true, "{item}");
+}
+
+#[test]
 fn a_poll_item_for_a_queued_pr_keeps_its_stack() {
     let w = Whooper::new();
     four(&w);

@@ -179,6 +179,10 @@ enum Command {
         queue: bool,
         #[arg(long = "pick")]
         pick: Vec<String>,
+        /// With --queue: review each PR again once new commits change its code, as Slack asks are;
+        /// without it each requested review runs once.
+        #[arg(long)]
+        rereview: bool,
     },
     /// Pauses whooper-run's scheduled rounds.
     Pause,
@@ -590,9 +594,14 @@ fn run(cli: Cli) -> Result<()> {
             proc::catch_signals();
             return poll::poll(&config::Whooper::load()?);
         }
-        Command::Request { text, queue, pick } => {
+        Command::Request {
+            text,
+            queue,
+            pick,
+            rereview,
+        } => {
             let whooper = config::Whooper::load()?;
-            let printed = request::request(&whooper, &text.join(" "), queue, &pick)?;
+            let printed = request::request(&whooper, &text.join(" "), queue, &pick, rereview)?;
             println!("{}", fsx::pretty(&printed));
             return Ok(());
         }
