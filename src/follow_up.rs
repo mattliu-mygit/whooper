@@ -914,6 +914,8 @@ fn from_submit(
             "id": format!("r{n}-{REVIEW_MESSAGE}"), "round": n, "kind": "message",
             "github_id": submit["response"]["id"], "url": url, "body": body,
             "replies": message_replies(github, posted_at, user, bots),
+            // Without the PR's conversation, as when the GitHub read failed, no replies is no news.
+            "replies_read": github.is_some(),
             "body_changed": body_changed(then.as_ref(), github),
             "posted_run": name,
         }));

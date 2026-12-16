@@ -598,7 +598,11 @@ fn message_item(m: &Value, posted_github: Option<&Path>) -> String {
         quoted(m["body"].as_str().unwrap_or_default())
     );
     let replies = m["replies"].as_array().cloned().unwrap_or_default();
-    if replies.is_empty() {
+    if m["replies_read"] == false {
+        text.push_str(
+            "\n\nWhooper couldn't read the PR's conversation, so whether anyone answered this message is unknown: look for answers in `github.json` if it is there, and on GitHub.",
+        );
+    } else if replies.is_empty() {
         text.push_str(
             "\n\nNo one but the user and bots commented in the PR's conversation since the review.",
         );
@@ -1440,6 +1444,20 @@ pub fn ask_stack(run: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_message_whose_conversation_was_not_read_says_so_rather_than_that_no_one_answered() {
+        let m = serde_json::json!({"id": "r1-m", "round": 1, "body": "Why a new table?",
+                                   "replies": [], "replies_read": false});
+        let text = message_item(&m, None);
+        assert!(!text.contains("No one but the user"), "{text}");
+        assert!(
+            text.contains("couldn't read the PR's conversation"),
+            "{text}"
+        );
+        let read = serde_json::json!({"id": "r1-m", "round": 1, "body": "Why?", "replies": []});
+        assert!(message_item(&read, None).contains("No one but the user"));
+    }
     use serde_json::json;
 
     #[test]
