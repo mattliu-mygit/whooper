@@ -690,7 +690,7 @@ echo '{"type":"thread.started","thread_id":"t"}'"#,
     assert_eq!(items["items"][0]["pr"], 7);
     let args = fs::read_to_string(w.fakes.join("codex-args")).unwrap();
     assert!(
-        args.starts_with("exec\n--json\n--ephemeral\n--skip-git-repo-check\n--sandbox\nread-only\n--ignore-user-config\n--ignore-rules\n-c\napproval_policy=\"never\"\n-c\nweb_search=\"disabled\"\n-o\n"),
+        args.starts_with("exec\n--json\n-c\nmodel_reasoning_effort=\"medium\"\n--ephemeral\n--skip-git-repo-check\n--sandbox\nread-only\n--ignore-user-config\n--ignore-rules\n-c\napproval_policy=\"never\"\n-c\nweb_search=\"disabled\"\n-o\n"),
         "{args}"
     );
     assert!(args.contains("Reply with only the JSON"), "{args}");

@@ -314,7 +314,7 @@ fn a_description_goes_to_codex_in_its_own_folder_with_the_network_and_none_of_th
     assert_eq!(numbers(&out), [101, 102, 103, 104]);
     let said = fs::read_to_string(&args).unwrap();
     assert!(
-        said.starts_with("exec\n--json\n--ephemeral\n--skip-git-repo-check\n--sandbox\nworkspace-write\n--ignore-user-config\n--ignore-rules\n-c\napproval_policy=\"never\"\n-c\nsandbox_workspace_write.network_access=true\n"),
+        said.starts_with("exec\n--json\n-c\nmodel_reasoning_effort=\"medium\"\n--ephemeral\n--skip-git-repo-check\n--sandbox\nworkspace-write\n--ignore-user-config\n--ignore-rules\n-c\napproval_policy=\"never\"\n-c\nsandbox_workspace_write.network_access=true\n"),
         "{said}"
     );
     assert!(

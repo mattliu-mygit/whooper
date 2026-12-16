@@ -101,6 +101,8 @@ fn assert_claude_ask_args(args: &[String]) {
     let after = |flag: &str| args[args.iter().position(|a| a == flag).unwrap() + 1].clone();
     assert_eq!(after("--permission-mode"), "auto");
     assert_eq!(after("--permission-prompts"), "none");
+    // Medium thinking unless [agents.claude] effort says otherwise.
+    assert_eq!(after("--effort"), "medium");
     for gone in [
         "--setting-sources",
         "--strict-mcp-config",
@@ -2807,6 +2809,8 @@ fn the_codex_ask_run_runs_with_full_access_and_its_conversation_resumes_one_sess
         "sandbox_mode=\"workspace-write\"",
         "approval_policy=\"never\"",
         "sandbox_workspace_write.network_access=true",
+        // Medium thinking unless [agents.codex] effort says otherwise.
+        "model_reasoning_effort=\"medium\"",
     ] {
         assert!(configs.iter().any(|c| *c == wanted), "{wanted} in {args:?}");
     }

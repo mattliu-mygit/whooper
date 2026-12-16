@@ -1151,6 +1151,10 @@ fn toml_value(value: &Value) -> toml_edit::Value {
     }
 }
 
+/// The thinking level every Claude Code and Codex run uses unless its [agents.<agent>] effort says
+/// otherwise.
+pub const DEFAULT_EFFORT: &str = "medium";
+
 /// What the commands that poll, review, and ask read from the checked config.
 pub struct Whooper {
     pub values: Object,
@@ -1229,6 +1233,14 @@ impl Whooper {
             Some(model) => Ok(model),
             None => self.agent_required(agent, "review_model"),
         }
+    }
+
+    /// How hard an agent thinks, which Claude Code takes as --effort and Codex as
+    /// model_reasoning_effort: [agents.<agent>] effort, else medium. Devin's model names carry their
+    /// own level, such as claude-opus-5-5-medium.
+    pub fn effort(&self, agent: &str) -> String {
+        self.agent_setting(agent, "effort")
+            .unwrap_or_else(|| DEFAULT_EFFORT.to_string())
     }
 
     /// The model a swarm's agents run on: [agents.<agent>] swarm_model, else the agent's ask model,
@@ -1915,6 +1927,40 @@ mod tests {
                     .contains("[cache] clone_gb takes a number of GB above 0")
             );
         }
+    }
+
+    #[test]
+    fn an_agent_thinks_at_medium_effort_unless_its_effort_says_otherwise() {
+        let whooper = Whooper {
+            values: values(
+                json!({"agents": {"claude": {"review_model": "m"}, "codex": {"effort": "high"}}}),
+            ),
+            dir: PathBuf::new(),
+            limits: Limits {
+                poll: 10,
+                review: 45,
+                ask: 10.0,
+                review_stall: REVIEW_STALL_MINUTES,
+                ask_stall: ASK_STALL_MINUTES,
+                parallel: 3,
+                sessions: 1,
+                busy_load_per_cpu: 1.5,
+                go_cache_gb: 20.0,
+                node_modules_gb: NODE_MODULES_GB,
+                history_days: HISTORY_DAYS,
+                clone_gb: CLONE_GB,
+                swarm_agents: 4,
+                swarm_angles: Vec::new(),
+                swarm_timeout: None,
+                local: Default::default(),
+                review_skip: Vec::new(),
+            },
+            state: PathBuf::new(),
+            login: String::new(),
+            orgs: Vec::new(),
+        };
+        assert_eq!(whooper.effort("claude"), "medium");
+        assert_eq!(whooper.effort("codex"), "high");
     }
 
     #[test]

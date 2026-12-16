@@ -656,6 +656,8 @@ echo '{{"type":"turn.completed","usage":{{"input_tokens":10,"output_tokens":2}}}
     for (i, arg) in [
         "exec",
         "--json",
+        "-c",
+        "model_reasoning_effort=\"medium\"",
         "--ephemeral",
         "--sandbox",
         "workspace-write",

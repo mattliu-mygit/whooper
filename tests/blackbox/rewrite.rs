@@ -239,7 +239,7 @@ echo '{"type":"thread.started","thread_id":"t"}'"#,
     assert_eq!(r.record()["agent"], "codex");
     let args = fs::read_to_string(r.w.fakes.join("codex-args")).unwrap();
     assert!(
-        args.starts_with("exec\n--json\n-m\nreview-model-codex\n--ephemeral\n--skip-git-repo-check\n--sandbox\nread-only\n--ignore-user-config\n--ignore-rules\n-c\napproval_policy=\"never\"\n-c\nweb_search=\"live\"\n-o\n"),
+        args.starts_with("exec\n--json\n-m\nreview-model-codex\n-c\nmodel_reasoning_effort=\"medium\"\n--ephemeral\n--skip-git-repo-check\n--sandbox\nread-only\n--ignore-user-config\n--ignore-rules\n-c\napproval_policy=\"never\"\n-c\nweb_search=\"live\"\n-o\n"),
         "{args}"
     );
     assert!(args.contains("gh and ask-read can't run in it"), "{args}");

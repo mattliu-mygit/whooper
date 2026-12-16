@@ -67,6 +67,10 @@ fn codex(s: &Start, key: &str, resume: Option<&str>) -> Command {
     if let Some(model) = model {
         command.args(["-m", &model]);
     }
+    command.args([
+        "-c".to_string(),
+        format!("model_reasoning_effort=\"{}\"", s.whooper.effort("codex")),
+    ]);
     command
 }
 

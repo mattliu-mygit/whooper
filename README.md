@@ -203,8 +203,13 @@ Prompting Time it is the **AI** setting. Each needs its command installed and si
 - Codex CLI: `codex`, signed in with `codex login`. It needs no model setting: it uses the model in
   `~/.codex/config.toml`, unless `[agents.codex] review_model` names one.
 
+Every run thinks at medium: Claude Code gets `--effort medium` and Codex
+`model_reasoning_effort="medium"`, unless `[agents.claude] effort` or `[agents.codex] effort` names
+another level (**Thinking level** in Prompting Time). Devin's model names carry their own level, such
+as `claude-opus-5-5-medium`.
+
 Asks run on the AI's `review_model` unless its `ask_model` names another, such as a faster one:
-`ask_model = "claude-opus-5-5-high-fast"` under `[agents.devin]` answers Ask on Devin's fast Opus
+`ask_model = "claude-opus-5-5-medium-fast"` under `[agents.devin]` answers Ask on Devin's fast Opus
 while reviews stay on `review_model`. A follow-up passes the model too, so a conversation that
 started on another model moves to `ask_model`. Request lookups, rewriting places, and explaining a PR stay on
 `review_model`. In Prompting Time it is **Model for Ask** under each AI's models.

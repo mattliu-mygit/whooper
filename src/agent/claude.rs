@@ -24,6 +24,7 @@ pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
     let whooper = s.whooper;
     let model = |key: &str| whooper.agent_required("claude", key);
     let mut command = Command::new("claude");
+    command.args(["--effort", &whooper.effort("claude")]);
     match *job {
         Job::Review {
             prompt,

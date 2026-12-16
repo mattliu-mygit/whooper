@@ -76,7 +76,7 @@
     },
     "agents": {
       "title": "Models",
-      "description": "Each AI's models. Model names are the AI's own: Devin's names add the effort level.",
+      "description": "Each AI's models. Model names are the AI's own: Devin's names add the thinking level, such as claude-opus-5-5-medium. Claude Code and Codex think at medium unless their thinking level says otherwise.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -89,6 +89,7 @@
             "ask_model": { "title": "Model for Ask (optional; defaults to the review model)", "type": "string" },
             "swarm_model": { "title": "Model for swarm agents (optional; defaults to the model for Ask)", "type": "string" },
             "poll_model": { "title": "Poll model", "type": "string" },
+            "effort": { "title": "Thinking level", "description": "Claude Code's --effort for every run. Left out, medium.", "enum": ["low", "medium", "high", "xhigh", "max"] },
             "budget_usd": { "title": "Most one review may spend (USD)", "description": "Leave out for no limit.", "type": "number", "minimum": 1 }
           }
         },
@@ -113,7 +114,8 @@
             "review_model": { "title": "Review model", "description": "Also looks up requests and rewrites places, and answers Ask unless the model for Ask is set.", "type": "string" },
             "ask_model": { "title": "Model for Ask (optional; defaults to the review model)", "type": "string" },
             "swarm_model": { "title": "Model for swarm agents (optional; defaults to the model for Ask)", "type": "string" },
-            "poll_model": { "title": "Poll model", "description": "Left out, polls use the review model.", "type": "string" }
+            "poll_model": { "title": "Poll model", "description": "Left out, polls use the review model.", "type": "string" },
+            "effort": { "title": "Thinking level", "description": "Codex's model_reasoning_effort for every run. Left out, medium.", "enum": ["minimal", "low", "medium", "high", "xhigh"] }
           }
         }
       }
