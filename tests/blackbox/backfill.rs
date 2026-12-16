@@ -307,6 +307,18 @@ fn a_clone_its_own_backfill_took_over_the_cap_is_not_dropped_and_fetched_again()
         "{listed}"
     );
 
+    // whooper clean --yes drops it still, and the next backfill fetches the window again.
+    let cleaned = w.ok(&["clean", "--yes"]);
+    assert!(
+        cleaned.contains("; dropped the file contents it fetched, down to"),
+        "{cleaned}"
+    );
+    let refilled = w.ok(&["backfill"]);
+    assert!(
+        refilled.contains("its own fetches took it over"),
+        "{refilled}"
+    );
+
     // A file a review fetched since grows it further, which a backfill drops as before.
     let other = w.root().join("other.bin");
     fs::write(
@@ -324,6 +336,15 @@ fn a_clone_its_own_backfill_took_over_the_cap_is_not_dropped_and_fetched_again()
         dropped.contains("so dropped the file contents it fetched"),
         "{dropped}"
     );
+
+    // Lowering history_days, as the line says, drops it too, and fills the shorter window.
+    w.set_config("history_days = 300", "history_days = 100");
+    let shorter = w.ok(&["backfill"]);
+    assert!(
+        shorter.contains("so dropped the file contents it fetched"),
+        "{shorter}"
+    );
+    assert!(!has(&w, &h.clone, &h.big));
 }
 
 #[test]

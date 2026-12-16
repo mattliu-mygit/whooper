@@ -2190,6 +2190,15 @@ printf '{"type": "result", "subtype": "success", "result": "%s"}\n' "Checked.""#
             .unwrap()
             .contains("compose: no such project")
     );
+    // The second conversation started its own services in that folder, which Clean up leaves.
+    let id = failed["id"].as_str().unwrap();
+    let out = a.w.run(&["cleanup", id]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("a conversation's services run in"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 #[test]

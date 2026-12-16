@@ -537,10 +537,10 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     return drafts.get(runId)!;
   }
 
-  /** What bin/whooper-status --json prints, with the user's marks and submissions since. */
   /** The failed cleanups whooper cleanup ran again, which succeeded. */
   const cleaned = new Set<string>();
 
+  /** What bin/whooper-status --json prints, with the user's marks and submissions since. */
   function status(): WhooperStatus {
     const all = marked();
     return { ...all, items: all.items.slice(0, STATUS_ITEMS), truncated: all.items.length > STATUS_ITEMS };

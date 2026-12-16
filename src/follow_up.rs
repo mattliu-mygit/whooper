@@ -294,8 +294,13 @@ pub fn new_replies(
             })
     });
     let messages: Vec<Option<jiff::Timestamp>> = on_github.chain(submitted).collect();
-    // A message the newest follow-up judged to ask nothing has nothing for a comment to answer.
-    if !messages.is_empty() && !message_asks_nothing(newest) {
+    // A message the newest follow-up judged to ask nothing has nothing for a comment to answer,
+    // unless the user posted one since that follow-up started, which it didn't judge.
+    let newer_message = messages.iter().any(|at| match (at, started) {
+        (Some(at), Some(started)) => *at > started,
+        _ => true,
+    });
+    if !messages.is_empty() && (newer_message || !message_asks_nothing(newest)) {
         let posted_at = messages.iter().flatten().min().copied();
         for comment in pr["comments"]["nodes"].as_array().into_iter().flatten() {
             let Some(id) = comment["databaseId"].as_i64() else {
@@ -1838,7 +1843,7 @@ mod tests {
             new_replies(
                 dir.path(),
                 &newest,
-                &pr(vec![], vec![comment], false),
+                &pr(vec![], vec![comment.clone()], false),
                 &[],
                 "sam"
             )
@@ -1855,5 +1860,14 @@ mod tests {
             )
             .is_some()
         );
+        // A message the user posted after that follow-up started asks again, so comments count.
+        let mut asked = pr(vec![], vec![comment.clone()], false);
+        asked["reviews"]["nodes"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+            "databaseId": 12, "state": "COMMENTED", "submittedAt": "2031-07-28T07:00:00Z",
+            "author": {"login": "sam"}, "body": "Could you split this PR?"}));
+        assert!(new_replies(dir.path(), &newest, &asked, &[], "sam").is_some());
     }
 }

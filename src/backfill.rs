@@ -58,15 +58,20 @@ pub(crate) const GIT_LIMIT: Duration = Duration::from_secs(5 * 60);
 const STALE_TMP: Duration = Duration::from_secs(3600);
 
 /// The file in a clone's .git folder that holds the size in bytes a backfill's own fetches left it at,
-/// above [cache] clone_gb, so the next backfill leaves it.
+/// above [cache] clone_gb, and the [cache] history_days it filled, so the next backfill leaves it
+/// while both stand.
 const OVER: &str = "whooper-backfill-over";
 
-/// Whether clone, at size bytes, is no bigger than a backfill's own fetches left it above the cap, give
-/// or take the 5% git's own files, such as gc's and the fetch's records, add; while OVER is there.
-pub fn overshot(clone: &Path, size: u64) -> bool {
-    fsx::read_text(&clone.join(".git").join(OVER))
-        .and_then(|t| t.trim().parse::<u64>().ok())
-        .is_some_and(|left| size <= left + left / 20)
+/// Whether clone, at size bytes, is no bigger than a backfill's own fetches of days' window left it
+/// above the cap, give or take the 5% git's own files, such as gc's and the fetch's records, add;
+/// while OVER is there. A shorter window, as the line advises, is another fill.
+pub fn overshot(clone: &Path, size: u64, days: i64) -> bool {
+    let text = fsx::read_text(&clone.join(".git").join(OVER)).unwrap_or_default();
+    let mut words = text.split_whitespace().map(str::parse::<i64>);
+    match (words.next(), words.next()) {
+        (Some(Ok(left)), Some(Ok(filled))) => filled == days && size as i64 <= left + left / 20,
+        _ => false,
+    }
 }
 
 /// [cache] clone_gb in bytes.
@@ -197,7 +202,7 @@ fn backfill_clone(clone: &Path, days: i64, cap: u64, gb: f64) -> Result<Option<L
     let mut said = vec![];
     let mut size = clean::disk_usage(clone);
     let over = clone.join(".git").join(OVER);
-    if size > cap && overshot(clone, size) {
+    if size > cap && overshot(clone, size, days) {
         return Ok(Some(Line {
             text: format!(
                 "its last backfill's own fetches took it over {shown_cap}, so it drops and fetches nothing: raise [cache] clone_gb or lower [cache] history_days; the clone takes {}",
@@ -245,7 +250,7 @@ fn backfill_clone(clone: &Path, days: i64, cap: u64, gb: f64) -> Result<Option<L
     said.push(text);
     let after = clean::disk_usage(clone);
     if after > cap {
-        fs::write(&over, after.to_string())?;
+        fs::write(&over, format!("{after} {days}"))?;
         said.push(format!(
             "its own fetches took it over {shown_cap}, so the next backfill leaves it: raise [cache] clone_gb or lower [cache] history_days"
         ));

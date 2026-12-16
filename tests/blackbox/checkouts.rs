@@ -129,7 +129,9 @@ fn reviews_one_after_another_reuse_one_checkout_folder_and_find_only_their_own_c
 #[test]
 fn a_checkout_folder_keeps_its_node_modules_folders_and_drops_every_other_file_a_review_made() {
     let w = Whooper::new();
-    let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
+    // A node_modules folder the repo commits, as a JavaScript GitHub Action does.
+    let action = ("action/node_modules/dep/index.js", "module.exports = 1;\n");
+    let (item, _) = w.pull_request(&[("a.txt", "1\n"), action], &[("a.txt", "2\n"), action]);
     // A repo whose setup script installs its packages, so each review's setup brings them up to date.
     script(&w.root().join("config/setup.sh"), "true");
     w.set_config(
@@ -155,7 +157,7 @@ fn a_checkout_folder_keeps_its_node_modules_folders_and_drops_every_other_file_a
     assert!(checkout_folder(&w, 0).join("last-used").is_file());
 
     // Packages installed over a day ago go too, as an install can drift from the lockfile meanwhile.
-    for folder in ["node_modules", "web/node_modules"] {
+    for folder in ["node_modules", "web/node_modules", "action/node_modules"] {
         let out = std::process::Command::new("touch")
             .args(["-t", "202001010000"])
             .arg(head.join(folder))
@@ -163,10 +165,19 @@ fn a_checkout_folder_keeps_its_node_modules_folders_and_drops_every_other_file_a
             .unwrap();
         assert!(out.success());
     }
-    w.fake_claude("true;");
+    w.fake_claude(&format!(
+        "ls \"$WHOOPER_HEAD/{}\" > \"${{0%/*}}/tracked\" 2>&1;",
+        action.0
+    ));
     review(&w, &item);
     assert!(!head.join("node_modules").exists());
     assert!(!head.join("web/node_modules").exists());
+    // The committed one keeps its files, which the review reads.
+    assert!(
+        !fs::read_to_string(w.fakes.join("tracked"))
+            .unwrap()
+            .contains("No such file")
+    );
     w.fake_claude(
         "for f in node_modules/a/index.js; do mkdir -p \"$WHOOPER_HEAD/${f%/*}\"; echo x > \"$WHOOPER_HEAD/$f\"; done;",
     );

@@ -139,25 +139,26 @@ fn reset(tree: &Path, commit: &str, keep_packages: bool) -> bool {
             .status()
             .is_ok_and(|s| s.success())
     };
-    let keep: &[&str] = if keep_packages {
-        &["-e", NODE_MODULES]
-    } else {
-        &[]
-    };
-    let reset = ok(git(tree).args(["checkout", "--quiet", "--force", "--detach", commit]))
-        && ok(git(tree).args(["clean", "--quiet", "-ffdx"]).args(keep));
-    if reset && keep_packages {
+    if !ok(git(tree).args(["checkout", "--quiet", "--force", "--detach", commit])) {
+        return false;
+    }
+    // The node_modules folders installed less than PACKAGES_KEPT ago, by when each was made, which a
+    // new install after a drop sets anew, as patterns git clean leaves alone; it removes the older
+    // installs itself, which keeps the files of a node_modules folder the repo commits.
+    let mut keep = vec![];
+    if keep_packages {
         let mut installs = vec![];
         crate::clean::find_node_modules(tree, &mut installs);
         for install in installs {
-            // By when it was made, which a new install after a drop sets anew.
             let made = fs::metadata(&install).and_then(|m| m.created());
-            if made.is_ok_and(|t| t.elapsed().is_ok_and(|age| age > PACKAGES_KEPT)) {
-                let _ = fs::remove_dir_all(&install);
+            let young = made.is_ok_and(|t| t.elapsed().is_ok_and(|age| age <= PACKAGES_KEPT));
+            if let (true, Ok(path)) = (young, install.strip_prefix(tree)) {
+                keep.push("-e".to_string());
+                keep.push(format!("/{}/", path.display()));
             }
         }
     }
-    reset
+    ok(git(tree).args(["clean", "--quiet", "-ffdx"]).args(&keep))
 }
 
 /// Whether tree's worktree hides files or their changes, as a PR's own code may leave it for the next

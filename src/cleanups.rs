@@ -191,6 +191,19 @@ pub fn cleanup(args: &[String]) -> Result<()> {
             ));
         }
     };
+    // An Ask conversation's folder whose services run now, which an idle conversation keeps without
+    // holding the flock: the old teardown would stop them, as a compose project is named after the
+    // folder.
+    let record = fsx::read_json(&folder.join(crate::ask_workspace::RECORD));
+    if record.is_some_and(|r| !r["setup"].is_null()) {
+        return Err(Exit::new(
+            1,
+            format!(
+                "whooper-cleanup: a conversation's services run in {} now; try again once it ends",
+                folder.display()
+            ),
+        ));
+    }
     let whooper = config::Whooper::load()?;
     if let Some(parent) = log.parent() {
         let _ = fs::create_dir_all(parent);

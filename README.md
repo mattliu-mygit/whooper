@@ -2765,7 +2765,7 @@ is recorded, the page's sidebar shows a **Cleanups** tab, with how many: each fa
 first, with what it ran after (`widgets#12 · review teardown`), why (`exited 3`, or `ran over 10
 minutes, so Whooper stopped it`), when, its log's last 20 lines, and **Clean up**, which runs
 `whooper cleanup <id>`: the script again, with the same variables, once no review or ask holds its
-checkout folder, refused meanwhile. When it succeeds, the record and its log go; when it fails
+checkout folder and no later Ask conversation's services run there, refused meanwhile. When it succeeds, the record and its log go; when it fails
 again, the record says why. `whooper status` lists them under `cleanups`, without the variables,
 which can hold the setup script's passwords.
 
@@ -3209,7 +3209,8 @@ does, the backfill says so, and the next ones drop and fetch nothing while the c
 saying `its last backfill's own fetches took it over [cache] clone_gb = 2, so it drops and fetches
 nothing: raise [cache] clone_gb or lower [cache] history_days`, and `whooper clean` says the same,
 rather than drop and fetch the same files every half hour. A clone that grew more than 5% since, by
-reviews' and asks' reads, drops as before. Set both in
+reviews' and asks' reads, drops as before, as does one whose `history_days` changed, and `whooper
+clean --yes`. Set both in
 the config file, as the settings form does not show them:
 
 ```toml
