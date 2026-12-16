@@ -810,9 +810,10 @@ fn work_key(pr: &Pr) -> Object {
         .clone()
 }
 
-/// The field of a work item whooper request --queue --rereview sets: a sync then reviews the PR again
-/// once new commits change its code, as it does every review that came another way, such as a Slack
-/// ask. Without it a requested review runs once (crate::sync's queue_rereview).
+/// The field of a work item whooper request --queue sets: true with --rereview, so a sync reviews the
+/// PR again once new commits change its code, as it does every review that came another way, such as
+/// a Slack ask, and false without, so the requested review runs once (crate::sync's queue_rereview).
+/// A request queued before the field existed has none, and keeps the re-reviews requests had then.
 pub const REREVIEW: &str = "rereview";
 
 /// What whooper request prints, and with queue, what it queued. picks names the PRs to queue; without
@@ -969,9 +970,7 @@ pub fn request(
                     let mut work = item.clone();
                     work.insert("base_ref".into(), json!(pr.base_ref));
                     work.insert("source".into(), json!("request"));
-                    if rereview {
-                        work.insert(REREVIEW.into(), json!(true));
-                    }
+                    work.insert(REREVIEW.into(), json!(rereview));
                     work.insert("slack".into(), Value::Null);
                     work.insert(
                         "reason".into(),

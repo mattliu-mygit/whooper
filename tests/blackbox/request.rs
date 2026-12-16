@@ -467,7 +467,7 @@ fn queue_asks_for_re_reviews_only_with_rereview() {
     four(&w);
     request(&w, &["#101", "--queue", "--pick", "#101"]);
     let item = read_json(&w.state.join("rechecks/example-org-example-repo-101.json"));
-    assert_eq!(item.get("rereview"), None, "{item}");
+    assert_eq!(item["rereview"], false, "{item}");
     request(&w, &["#102", "--queue", "--rereview", "--pick", "#102"]);
     let item = read_json(&w.state.join("rechecks/example-org-example-repo-102.json"));
     assert_eq!(item["rereview"], true, "{item}");

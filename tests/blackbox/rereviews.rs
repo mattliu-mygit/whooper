@@ -82,6 +82,7 @@ fn a_review_whooper_request_queued_gets_a_re_review_only_when_queued_with_rerevi
     let (r, run, _first, second) = changed_pr();
     let mut ran = read_json(&run.join("run.json"));
     ran["source"] = json!("request");
+    ran["rereview"] = json!(false);
     fs::write(run.join("run.json"), ran.to_string()).unwrap();
     on_github(&r, "OPEN", &second);
     let synced = sync(&r);
@@ -98,6 +99,18 @@ fn a_review_whooper_request_queued_gets_a_re_review_only_when_queued_with_rerevi
         (&item["source"], &item["rereview"]),
         (&json!("request"), &json!(true))
     );
+}
+
+#[test]
+fn a_review_requested_before_requests_could_run_once_keeps_its_re_reviews() {
+    let (r, run, _first, second) = changed_pr();
+    // Whooper's page queued it before whooper request wrote rereview, when every request re-reviewed.
+    let mut ran = read_json(&run.join("run.json"));
+    ran["source"] = json!("request");
+    ran.as_object_mut().unwrap().remove("rereview");
+    fs::write(run.join("run.json"), ran.to_string()).unwrap();
+    on_github(&r, "OPEN", &second);
+    assert_eq!(sync(&r)["prs"][0]["rereview_queued"], true);
 }
 
 #[test]

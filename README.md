@@ -1631,8 +1631,9 @@ to start the queued reviews now ([Reviews you ask for start now](#reviews-you-as
 each queued PR's `start` says `started`, `waits` with `ahead`, `paused`, `stopped`, or `pending`, and
 the top-level `started` counts those that started. A requested review runs once: new commits to the PR
 queue no re-review ([Re-reviews](#re-reviews)), so an agent session that wants another review of its own
-PR asks again. `--rereview` asks for re-reviews as Slack asks and review requests get them, and the item
-then has `"rereview": true`, which its reruns and re-reviews keep. The recheck list's item has
+PR asks again; its item has `"rereview": false`. `--rereview` asks for re-reviews as Slack asks and
+review requests get them, and the item then has `"rereview": true`. Reruns and re-reviews keep either. A
+review requested before requests could run once has no `rereview` and keeps its re-reviews. The recheck list's item has
 `"source": "request"`, a reason quoting your text, and `stack`: its position, the stack's size, and each PR of the stack with its
 title, author, branches, head, state, and parent. When the PR's base branch is its parent PR's head
 branch, the item also has `base_sha`, the parent's head, and the review fetches that commit instead

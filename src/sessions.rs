@@ -46,7 +46,8 @@ pub const NEAR: i64 = 3;
 pub const NEARBY: i64 = 12;
 /// The share of the shorter title's words, and how many words at least, two titles share to name one
 /// problem (similar_titles). In two weeks of two-session reviews, the duplicates' titles shared 0.33 to
-/// 0.88 of their words, 3 or more, and different comments a few lines apart 0.12 at most.
+/// 0.88 of their words, 3 or more, and different comments a few lines apart 0.12 at most; the floor of
+/// 2 words, below what any duplicate shared, keeps two short titles that share one word apart.
 const SHARED: f64 = 0.3;
 const SHARED_WORDS: usize = 2;
 /// Words too common to tell two titles apart.

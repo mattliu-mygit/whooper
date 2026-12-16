@@ -158,9 +158,13 @@ fn put_on_list(
     if let Some(stack) = item.get("stack").filter(|v| !v.is_null()) {
         work.insert("stack".into(), stack.clone());
     }
-    // A request's ask for re-reviews (crate::request::REREVIEW), which holds at later heads too.
-    if item.get(crate::request::REREVIEW) == Some(&json!(true)) {
-        work.insert(crate::request::REREVIEW.into(), json!(true));
+    // A request's ask for re-reviews, or for one review (crate::request::REREVIEW), which holds at
+    // later heads too.
+    if let Some(rereview) = item
+        .get(crate::request::REREVIEW)
+        .filter(|v| v.is_boolean())
+    {
+        work.insert(crate::request::REREVIEW.into(), rereview.clone());
     }
     // The review a follow-up checks, which holds at any later head too.
     if let Some(review) = item.get("follow_up").filter(|v| !v.is_null()) {
