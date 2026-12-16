@@ -541,10 +541,11 @@ pub fn poll(whooper: &Whooper) -> Result<()> {
     match crate::agent::run(
         whooper,
         &agent,
-        &crate::agent::Job::Poll {
+        &crate::agent::Job::Judge {
             prompt: &prompt,
             answer: &answer,
             prefix: &prefix,
+            schema: &config::root().join("schemas").join("slack-asks.json"),
         },
         Duration::from_secs(limit as u64 * 60),
         None,

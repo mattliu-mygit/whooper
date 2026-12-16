@@ -129,11 +129,15 @@ pub enum Job<'a> {
         base: &'a Path,
         work: &'a Path,
     },
-    /// A poll's judgment: the prompt file, the answer file, and the prefix of its record files.
-    Poll {
+    /// A judgment on the agent's poll model with no tools: the prompt file, the answer file, the prefix
+    /// of its record files, and the JSON Schema its answer fits, as a poll's choice of Slack asks
+    /// (schemas/slack-asks.json) or which nearby findings of a review's sessions are the same comment
+    /// (schemas/same-findings.json).
+    Judge {
         prompt: &'a Path,
         answer: &'a Path,
         prefix: &'a Path,
+        schema: &'a Path,
     },
     /// A request's resolution: which PRs a description names, read with gh's read-only PR commands:
     /// the prompt file, the answer file, and the prefix of its record files.
@@ -296,7 +300,7 @@ pub fn run_watched(
     // The job's GitHub reader (broker.rs), which stops once the agent ends. A poll, whose prompt holds
     // Slack posts, gets none.
     let log = match job {
-        Job::Poll { .. } => None,
+        Job::Judge { .. } => None,
         Job::Review { run, .. } => Some(run.join("github-reads.jsonl")),
         Job::Resolve { prefix, .. } | Job::Ask { prefix, .. } | Job::Read { prefix, .. } => {
             Some(with_suffix(prefix, ".github-reads.jsonl"))

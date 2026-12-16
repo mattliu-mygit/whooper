@@ -1,7 +1,8 @@
 //! Black-box tests of a review with several sessions of its agent ([review] sessions): the sessions run
 //! at once, each in its own worktrees and folder with its own setup and teardown, as one of the reviews
 //! a round runs at once; their findings merge by place, and a check session settles a disputed one,
-//! the checks at once, one in each session's worktrees.
+//! the checks at once, one in each session's worktrees; the poll model decides near comments the rules
+//! leave apart.
 
 use std::fs;
 use std::path::PathBuf;
@@ -331,6 +332,57 @@ fn checks_of_disputed_findings_run_at_once_one_in_each_sessions_worktrees() {
             .iter()
             .all(|r| r.contains("the check found it does not hold")),
         "{reasons:?}"
+    );
+}
+
+#[test]
+fn the_poll_model_decides_whether_near_comments_the_rules_leave_apart_are_the_same() {
+    let w = Whooper::new();
+    w.set_config("sessions = 1\n", "sessions = 2\n");
+    let (base, head) = changed_file();
+    let (item, _) = w.pull_request(&[("app.py", &base)], &[("app.py", &head)]);
+    let titled = |id: &str, line: i64, kind: &str, title: &str| {
+        json!({"id": id, "path": "app.py", "line": line, "side": "RIGHT", "title": title,
+               "draft": format!("{title}."), "kind": kind})
+    };
+    // One problem, worded with few shared words and another kind, 4 lines apart.
+    let one = json!({"status": "reviewed", "skip_reason": "", "approval": {"verdict": "look_first",
+        "reason": "Read it."}, "findings": [titled("f1", 10, "nit",
+        "Mean and the interval now come from two copies of one formula")]});
+    let two = json!({"status": "reviewed", "skip_reason": "", "approval": {"verdict": "approve_once_ci_passes",
+        "reason": "Read it."}, "findings": [titled("f1", 14, "other",
+        "The mean is now computed twice, here and inside intervalFor")]});
+    let same = json!({"pairs": [{"id": "p1", "same": true}]});
+    for (name, output) in [("one", one), ("two", two), ("same", same)] {
+        fs::write(w.fakes.join(format!("{name}.json")), answer(output)).unwrap();
+    }
+    w.fake(
+        "claude",
+        "case \"$*\" in\n  *\"Two sessions of one code review\"*) printf '%s\\n' \"$@\" > \"${0%/*}/judge-args\"; f=same ;;\n  *\"sessions/1. Write\"*) f=one ;;\n  *\"sessions/2. Write\"*) f=two ;;\n  *) exit 1 ;;\nesac\necho \"# log\" > \"$WHOOPER_RUN/log.md\" 2>/dev/null\ncat \"${0%/*}/$f.json\"",
+    );
+    let out = w.run(&["review", item.to_str().unwrap()]);
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(out.status.success(), "{err}");
+    let run = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+    let findings = read_json(&run.join("findings.json"));
+    assert_eq!(
+        findings["findings"].as_array().unwrap().len(),
+        1,
+        "{findings}"
+    );
+    let record = read_json(&run.join("sessions.json"));
+    assert_eq!(record["findings"]["s1-f1"]["found_by"], json!([1, 2]));
+    assert!(
+        err.contains("poll model found 1 of 1 nearby comment pairs the same"),
+        "{err}"
+    );
+    // It ran on the poll model, with the pair in its prompt, which stays with the review.
+    let args = fs::read_to_string(w.fakes.join("judge-args")).unwrap();
+    assert!(args.contains("\npoll-model\n"), "{args}");
+    let prompt = fs::read_to_string(run.join("sessions/same-findings.prompt.md")).unwrap();
+    assert!(
+        prompt.contains("app.py line 14 (RIGHT), kind `other`"),
+        "{prompt}"
     );
 }
 

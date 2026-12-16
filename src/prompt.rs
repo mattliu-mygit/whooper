@@ -126,6 +126,32 @@ pub fn poll(whooper: &Whooper) -> Result<String> {
     fill(&template("poll")?, &common(whooper)?)
 }
 
+/// The prompt of the short run on the cheap model that decides which nearby comments of a review's
+/// sessions are the same (crate::sessions::near_pairs): prompts/same-findings.md with each pair as p1,
+/// p2, and so on, each comment's place, kind, title, and words.
+pub fn same_findings(pairs: &[(Value, Value)]) -> Result<String> {
+    let shown = |f: &Value| {
+        format!(
+            "- {} line {} ({}), kind `{}`: {}\n\n{}\n",
+            f["path"].as_str().unwrap_or_default(),
+            f["line"],
+            f["side"].as_str().unwrap_or_default(),
+            f["kind"].as_str().unwrap_or_default(),
+            f["title"].as_str().unwrap_or_default(),
+            f["draft"].as_str().unwrap_or_default()
+        )
+    };
+    let listed: Vec<String> = pairs
+        .iter()
+        .enumerate()
+        .map(|(i, (a, b))| format!("## p{}\n\n{}\n{}", i + 1, shown(a), shown(b)))
+        .collect();
+    fill(
+        &template("same-findings")?,
+        &BTreeMap::from([("pairs", listed.join("\n"))]),
+    )
+}
+
 /// A review run's prompt, before the run's own facts. skills are the skill lists the PR's changed
 /// files take (skills::select), and skills_dir the run's folder of links to them (skill_source).
 pub fn review(
@@ -1664,7 +1690,10 @@ notes = "notes.md"
                 "review-follow-up.md",
                 "review-carried.md",
             ];
-            if !part.contains(&path.file_name().unwrap().to_str().unwrap()) {
+            // same-findings.md answers only true or false, which nobody reads as prose.
+            let answers_only = ["same-findings.md"];
+            let name = path.file_name().unwrap().to_str().unwrap();
+            if !part.contains(&name) && !answers_only.contains(&name) {
                 let text = fs::read_to_string(&path).unwrap();
                 assert!(text.contains("{{how_to_write}}"), "{}", path.display());
                 assert!(text.contains("{{purpose}}"), "{}", path.display());

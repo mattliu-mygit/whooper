@@ -1,0 +1,19 @@
+{
+  "type": "object",
+  "required": ["pairs"],
+  "additionalProperties": false,
+  "properties": {
+    "pairs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "same"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string" },
+          "same": { "type": "boolean" }
+        }
+      }
+    }
+  }
+}

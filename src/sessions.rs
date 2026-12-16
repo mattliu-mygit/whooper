@@ -6,9 +6,14 @@
 //! (src/review.rs). Once they end, merge reads each session's findings.json and writes the review's:
 //!
 //! - Two findings of different sessions are the same comment when they sit on the same path and side,
-//!   at lines at most NEAR apart, with the same kind. The comment keeps the wording of the session the
-//!   page shows (shown), else of the lowest-numbered session that found it, and sessions.json says which
-//!   sessions found it, which the page shows as "found by both" or "found by 1 of 2".
+//!   at lines at most NEAR apart, with the same kind; or at most NEARBY apart, whatever their kind, when
+//!   their titles share words (similar_titles); or within NEARBY when a short run on the cheap model
+//!   judged them the same (near_pairs lists those the review asks about, src/review.rs). Sessions often
+//!   word one problem with another kind or anchor it a few lines away, and of the duplicates in two
+//!   weeks of reviews, the first rule alone merged none of those. The comment keeps the wording of the
+//!   session the page shows (shown), else of the lowest-numbered session that found it, and
+//!   sessions.json says which sessions found it, which the page shows as "found by both" or "found by
+//!   1 of 2".
 //! - A finding one session reported and another left out in its dropped list at the same place (path,
 //!   side, lines at most NEAR apart; a dropped candidate has no kind) is disputed, and a check session
 //!   (src/review.rs) runs a probe for that one claim and answers valid or invalid (settle). The
@@ -35,6 +40,22 @@ pub const DIR: &str = "sessions";
 pub const RECORD: &str = "sessions.json";
 /// How many lines apart two findings at the same place may sit and still be the same comment.
 pub const NEAR: i64 = 3;
+/// How many lines apart two findings may sit and still be the same comment when their titles share
+/// words, or a judge says so: duplicates sat up to 11 lines apart, as when one session anchored a
+/// comment on a function's first line and another on the line it names.
+pub const NEARBY: i64 = 12;
+/// The share of the shorter title's words, and how many words at least, two titles share to name one
+/// problem (similar_titles). In two weeks of two-session reviews, the duplicates' titles shared 0.33 to
+/// 0.88 of their words, 3 or more, and different comments a few lines apart 0.12 at most.
+const SHARED: f64 = 0.3;
+const SHARED_WORDS: usize = 2;
+/// Words too common to tell two titles apart.
+const COMMON: [&str; 46] = [
+    "the", "and", "but", "are", "was", "for", "with", "its", "this", "that", "these", "those",
+    "from", "into", "once", "now", "when", "while", "not", "only", "same", "than", "then", "there",
+    "their", "they", "you", "your", "our", "can", "could", "would", "should", "does", "has",
+    "have", "had", "all", "any", "out", "who", "what", "which", "why", "how", "too",
+];
 /// The most characters a dropped comment's body takes (schemas/findings.json).
 const BODY_CHARS: usize = 3000;
 
@@ -95,9 +116,68 @@ pub fn same_place(a: &Value, b: &Value) -> bool {
         }
 }
 
-/// Whether findings a and b are the same comment: the same place and the same kind.
+/// Whether a and b sit on the same path and side at lines at most NEARBY apart.
+fn nearby(a: &Value, b: &Value) -> bool {
+    a["path"] == b["path"]
+        && a["side"] == b["side"]
+        && match (a["line"].as_i64(), b["line"].as_i64()) {
+            (Some(x), Some(y)) => (x - y).abs() <= NEARBY,
+            _ => false,
+        }
+}
+
+/// The words of a title that can tell it apart: lowercase, from a letter or _, 3 characters or more,
+/// and not COMMON. "The `avg_tokens` skips trials" has avg_tokens, skips, and trials.
+fn title_words(title: &str) -> std::collections::BTreeSet<String> {
+    title
+        .to_lowercase()
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .filter(|w| {
+            w.len() >= 3
+                && w.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+                && !COMMON.contains(w)
+        })
+        .map(String::from)
+        .collect()
+}
+
+/// Whether the titles of findings a and b share at least SHARED of the shorter's words, and at least
+/// SHARED_WORDS: "Selected row is marked only by color once the checkbox is hidden" and "The
+/// selected row is now marked by color alone" share 4 of the second's 5.
+fn similar_titles(a: &Value, b: &Value) -> bool {
+    let (x, y) = (
+        title_words(a["title"].as_str().unwrap_or_default()),
+        title_words(b["title"].as_str().unwrap_or_default()),
+    );
+    let shared = x.intersection(&y).count();
+    shared >= SHARED_WORDS && shared as f64 >= SHARED * x.len().min(y.len()) as f64
+}
+
+/// Whether findings a and b are the same comment by code: the same place and the same kind, or nearby
+/// with titles that share words.
 pub fn same_finding(a: &Value, b: &Value) -> bool {
-    same_place(a, b) && a["kind"] == b["kind"]
+    same_place(a, b) && a["kind"] == b["kind"] || nearby(a, b) && similar_titles(a, b)
+}
+
+/// The pairs of findings of different sessions, each with its session's prefixed ID, that sit nearby
+/// and that same_finding leaves apart: the review asks the cheap model which of them are the same
+/// comment, and merge takes its answer.
+pub fn near_pairs(sessions: &[Session]) -> Vec<(Value, Value)> {
+    let found: Vec<(usize, Value)> = sessions
+        .iter()
+        .filter_map(|s| Some((s.n, s.result.as_ref()?)))
+        .filter(|(_, r)| r["status"] == "reviewed")
+        .flat_map(|(n, r)| list(r, "findings").map(move |f| (n, prefixed(f, n))))
+        .collect();
+    let mut pairs = vec![];
+    for (i, (n, a)) in found.iter().enumerate() {
+        for (m, b) in &found[i + 1..] {
+            if n != m && nearby(a, b) && !same_finding(a, b) {
+                pairs.push((a.clone(), b.clone()));
+            }
+        }
+    }
+    pairs
 }
 
 /// item with its ID prefixed by its session's, s<n>-, so the IDs of different sessions stay apart.
@@ -127,8 +207,16 @@ fn summaries(sessions: &[Session]) -> Vec<Value> {
         .collect()
 }
 
-/// Merges the sessions as the module's note says; None when no session left findings that fit.
-pub fn merge(sessions: &[Session]) -> Option<Merged> {
+/// Merges the sessions as the module's note says, with same the pairs of prefixed finding IDs a judge
+/// found to be the same comment (near_pairs); None when no session left findings that fit.
+pub fn merge(same: &[(String, String)], sessions: &[Session]) -> Option<Merged> {
+    let judged = |a: &Value, b: &Value| {
+        let (a, b) = (a["id"].as_str(), b["id"].as_str());
+        same.iter().any(|(x, y)| {
+            (Some(x.as_str()), Some(y.as_str())) == (a, b)
+                || (Some(y.as_str()), Some(x.as_str())) == (a, b)
+        })
+    };
     let reviewed: Vec<&Session> = sessions
         .iter()
         .filter(|s| s.result.as_ref().is_some_and(|r| r["status"] == "reviewed"))
@@ -174,10 +262,10 @@ pub fn merge(sessions: &[Session]) -> Option<Merged> {
     for s in &order {
         for f in list(result(s), "findings") {
             let f = prefixed(f, s.n);
-            match groups
-                .iter_mut()
-                .find(|g| !g.members.contains(&s.n) && same_finding(&g.finding, &f))
-            {
+            match groups.iter_mut().find(|g| {
+                !g.members.contains(&s.n)
+                    && (same_finding(&g.finding, &f) || judged(&g.finding, &f))
+            }) {
                 Some(g) => g.members.push(s.n),
                 None => groups.push(Group {
                     finding: f,
@@ -521,8 +609,8 @@ mod tests {
                     "caller_visible_bug",
                     "Malformed cursor gives 500",
                 ),
-                // Four lines away: another comment.
-                finding("f2", API, 144, "nit", "Doc comment is stale"),
+                // Four lines away, about something else: another comment.
+                finding("f2", API, 144, "nit", "Limit defaults to 100"),
                 // The same line as session 1's f3 but another kind: another comment.
                 finding(
                     "f3",
@@ -534,7 +622,7 @@ mod tests {
             ],
             vec![],
         );
-        let merged = merge(&[session(1, one), session(2, two)]).unwrap();
+        let merged = merge(&[], &[session(1, one), session(2, two)]).unwrap();
         assert_eq!(ids(&merged), ["s1-f1", "s1-f2", "s1-f3", "s2-f2", "s2-f3"]);
         // The merged comment keeps the words of the session shown, which said look_first like the other
         // and has as many findings, so the lower number.
@@ -550,6 +638,122 @@ mod tests {
         assert_eq!(merged.record["of"], 2);
         assert_eq!(merged.record["count"], 2);
         assert!(merged.checks.is_empty());
+    }
+
+    #[test]
+    fn findings_up_to_12_lines_apart_whose_titles_share_words_merge_whatever_their_kind() {
+        let one = result(
+            "look_first",
+            "r",
+            vec![
+                finding(
+                    "f1",
+                    API,
+                    477,
+                    "question",
+                    "Selected row is marked only by color once the checkbox is hidden",
+                ),
+                finding(
+                    "f2",
+                    API,
+                    757,
+                    "question",
+                    "Rollup sets an unfinished job's cached byte count",
+                ),
+            ],
+            vec![],
+        );
+        let two = result(
+            "approve_once_ci_passes",
+            "r",
+            vec![
+                // 7 lines away, another kind, sharing 4 of its 5 title words: the same comment.
+                finding(
+                    "f1",
+                    API,
+                    484,
+                    "other",
+                    "The selected row is now marked by color alone",
+                ),
+                // 2 lines away, sharing one word: another comment.
+                finding(
+                    "f2",
+                    API,
+                    759,
+                    "nit",
+                    "Reuse parseRows for the job-plus-steps error walk",
+                ),
+                // 13 lines away, sharing every word: too far to be the same.
+                finding(
+                    "f3",
+                    API,
+                    490,
+                    "question",
+                    "Selected row is marked only by color",
+                ),
+            ],
+            vec![],
+        );
+        let merged = merge(&[], &[session(1, one), session(2, two)]).unwrap();
+        assert_eq!(ids(&merged), ["s1-f1", "s1-f2", "s2-f2", "s2-f3"]);
+        assert_eq!(
+            merged.record["findings"]["s1-f1"]["found_by"],
+            json!([1, 2])
+        );
+    }
+
+    #[test]
+    fn near_findings_the_rules_leave_apart_are_asked_about_and_merge_when_judged_the_same() {
+        let one = result(
+            "look_first",
+            "r",
+            vec![
+                finding(
+                    "f1",
+                    API,
+                    10,
+                    "nit",
+                    "Mean and the interval now come from two copies of one formula",
+                ),
+                finding("f2", API, 80, "nit", "Unrelated far away"),
+            ],
+            vec![],
+        );
+        let two = result(
+            "look_first",
+            "r",
+            vec![
+                finding(
+                    "f1",
+                    API,
+                    10,
+                    "other",
+                    "The mean is now computed twice, here and inside intervalFor",
+                ),
+                finding("f2", API, 85, "nit", "Unrelated far away too"),
+            ],
+            vec![],
+        );
+        let sessions = [session(1, one), session(2, two)];
+        // Only the pair within 12 lines that neither rule merges: its titles share 1 word. The
+        // f2s share 3 of 3 and merge.
+        let pairs = near_pairs(&sessions);
+        let named: Vec<(&str, &str)> = pairs
+            .iter()
+            .map(|(a, b)| (a["id"].as_str().unwrap(), b["id"].as_str().unwrap()))
+            .collect();
+        assert_eq!(named, [("s1-f1", "s2-f1")]);
+        assert_eq!(
+            ids(&merge(&[], &sessions).unwrap()),
+            ["s1-f1", "s1-f2", "s2-f1"]
+        );
+        let same = [("s1-f1".to_string(), "s2-f1".to_string())];
+        let merged = merge(&same, &sessions).unwrap();
+        assert_eq!(ids(&merged), ["s1-f1", "s1-f2"]);
+        assert_eq!(
+            merged.record["findings"]["s1-f1"]["found_by"],
+            json!([1, 2])
+        );
     }
 
     #[test]
@@ -575,7 +779,7 @@ mod tests {
             )],
             vec![],
         );
-        let merged = merge(&[session(1, approve), session(2, look)]).unwrap();
+        let merged = merge(&[], &[session(1, approve), session(2, look)]).unwrap();
         assert_eq!(merged.result["approval"]["verdict"], "look_first");
         assert_eq!(
             merged.result["approval"]["reason"],
@@ -595,7 +799,7 @@ mod tests {
             vec![finding("f1", API, 10, "nit", "Typo")],
             vec![],
         );
-        let merged = merge(&[session(1, few), session(2, more)]).unwrap();
+        let merged = merge(&[], &[session(1, few), session(2, more)]).unwrap();
         assert_eq!(merged.shown, 2);
         assert_eq!(
             merged.result["approval"]["verdict"],
@@ -632,7 +836,7 @@ mod tests {
                 dropped("d2", API, 7, "already covered"),
             ],
         );
-        let merged = merge(&[session(1, one), session(2, two)]).unwrap();
+        let merged = merge(&[], &[session(1, one), session(2, two)]).unwrap();
         assert_eq!(merged.checks.len(), 1);
         let check = &merged.checks[0];
         assert_eq!((check.found_by, check.dropped_by), (1, 2));
@@ -673,7 +877,7 @@ mod tests {
             vec![],
             vec![dropped("d1", STORE, 43, "page 2 differs")],
         );
-        let mut merged = merge(&[session(1, merge_input_one()), session(2, two)]).unwrap();
+        let mut merged = merge(&[], &[session(1, merge_input_one()), session(2, two)]).unwrap();
         settle(
             &mut merged,
             "s1-f1",
@@ -713,7 +917,7 @@ mod tests {
                 vec![],
                 vec![dropped("d1", STORE, 40, "x")],
             );
-            let mut merged = merge(&[session(1, merge_input_one()), session(2, two)]).unwrap();
+            let mut merged = merge(&[], &[session(1, merge_input_one()), session(2, two)]).unwrap();
             settle(
                 &mut merged,
                 "s1-f1",
@@ -737,7 +941,7 @@ mod tests {
             result: None,
             failure: Some("the review run passed its 45-minute limit".into()),
         };
-        let merged = merge(&[session(1, merge_input_one()), failed]).unwrap();
+        let merged = merge(&[], &[session(1, merge_input_one()), failed]).unwrap();
         assert_eq!(merged.record["of"], 1);
         assert_eq!(merged.record["findings"]["s1-f1"]["found_by"], json!([1]));
         assert_eq!(merged.record["sessions"][1]["status"], "failed");
@@ -750,14 +954,14 @@ mod tests {
             result: None,
             failure: Some("x".into()),
         };
-        assert!(merge(&[none]).is_none());
+        assert!(merge(&[], &[none]).is_none());
     }
 
     #[test]
     fn sessions_that_all_skip_keep_the_first_skip() {
         let skip = json!({"status": "skipped", "skip_reason": "A generated file only.", "findings": [],
                           "approval": {"verdict": "approve_once_ci_passes", "reason": "Skipped."}});
-        let merged = merge(&[session(1, skip.clone()), session(2, skip.clone())]).unwrap();
+        let merged = merge(&[], &[session(1, skip.clone()), session(2, skip.clone())]).unwrap();
         assert_eq!(merged.result, skip);
     }
 
@@ -797,7 +1001,7 @@ mod tests {
         let mut two = result("approve_once_ci_passes", "r", vec![], vec![]);
         two["thread_replies"] = json!([{"comment": "r1-c1", "body": "**issue:** two"}, {"comment": "r1-c2", "body": "**issue:** b"}]);
         two["carried"] = json!([{"from": "c1", "status": "fixed", "path": API, "side": "RIGHT", "reason": "Fixed in a1b2c3d: done"}]);
-        let merged = merge(&[session(1, one), session(2, two)]).unwrap();
+        let merged = merge(&[], &[session(1, one), session(2, two)]).unwrap();
         assert_eq!(merged.result["thread_replies"][0]["body"], "**issue:** one");
         assert_eq!(merged.result["thread_replies"][1]["comment"], "r1-c2");
         assert_eq!(merged.result["carried"][0]["from"], "c1");
@@ -817,7 +1021,7 @@ mod tests {
             vec![finding("f1", API, 90, "caller_visible_bug", "u")],
             vec![],
         );
-        let merged = merge(&[session(1, one), session(2, two)]).unwrap();
+        let merged = merge(&[], &[session(1, one), session(2, two)]).unwrap();
         crate::status::check_findings(
             &merged.result,
             &crate::status::findings_schema().unwrap(),

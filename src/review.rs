@@ -84,6 +84,10 @@ const TAIL_LINES: usize = 20;
 /// them without it. A review's fetch and checkouts hold the lock for seconds to a minute or two.
 const CLEANUP_LOCK_WAIT: Duration = Duration::from_secs(5 * 60);
 
+/// How long the run that decides which nearby comments of the sessions are the same may take
+/// (judge_near_pairs): one short answer on a cheap model.
+const JUDGE_LIMIT: Duration = Duration::from_secs(3 * 60);
+
 /// How long a check of a disputed finding runs at most (check_dispute). The checks run in the sessions'
 /// worktrees, one a session at once (examples_and_checks); when reviews often have more disputes than
 /// sessions, give the extra checks checkout folders of their own.
@@ -1947,7 +1951,8 @@ impl Review {
                 result: read.ok(),
             });
         }
-        let Some(merged) = crate::sessions::merge(&sessions) else {
+        let same = self.judge_near_pairs(&sessions);
+        let Some(merged) = crate::sessions::merge(&same, &sessions) else {
             self.step = if ends[0] == Ended::TimedOut {
                 "time-limit"
             } else {
@@ -1961,6 +1966,78 @@ impl Review {
             )));
         };
         Ok(merged)
+    }
+
+    /// Asks the poll job's AI, on its cheap poll model with no tools, which of the nearby findings of
+    /// different sessions that code leaves apart (sessions::near_pairs) are the same comment, and returns
+    /// those pairs of prefixed IDs. Its prompt, answer, and transcript stay in the sessions folder as
+    /// same-findings.*. A run that fails, passes JUDGE_LIMIT, or answers out of shape merges none, and
+    /// says why.
+    fn judge_near_pairs(&self, sessions: &[crate::sessions::Session]) -> Vec<(String, String)> {
+        let pairs = crate::sessions::near_pairs(sessions);
+        if pairs.is_empty() {
+            return vec![];
+        }
+        let prefix = self.run.join(crate::sessions::DIR).join("same-findings");
+        let (prompt, answer) = (
+            prefix.with_extension("prompt.md"),
+            prefix.with_extension("answer.json"),
+        );
+        let schema = config::root().join("schemas/same-findings.json");
+        let agent = self.whooper.agent("poll");
+        let judged = (|| -> Result<Vec<(String, String)>> {
+            fs::write(&prompt, prompt::same_findings(&pairs)?)?;
+            let ended = agent::run(
+                &self.whooper,
+                &agent,
+                &agent::Job::Judge {
+                    prompt: &prompt,
+                    answer: &answer,
+                    prefix: &prefix,
+                    schema: &schema,
+                },
+                JUDGE_LIMIT,
+                None,
+                &[],
+            )?;
+            if ended != Ended::Exited(0) {
+                return Err(Exit::new(1, format!("the run ended {ended:?}")));
+            }
+            let answered =
+                fsx::read_json(&answer).ok_or_else(|| Exit::new(1, "it left no JSON answer"))?;
+            let fits = fsx::read_json(&schema).unwrap_or_default();
+            crate::schema::check(&answered, &fits, "the answer").map_err(|e| Exit::new(1, e))?;
+            let same: Vec<(String, String)> = answered["pairs"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|p| p["same"] == json!(true))
+                .filter_map(|p| {
+                    let i: usize = p["id"].as_str()?.strip_prefix('p')?.parse().ok()?;
+                    let (a, b) = pairs.get(i.checked_sub(1)?)?;
+                    Some((a["id"].as_str()?.to_string(), b["id"].as_str()?.to_string()))
+                })
+                .collect();
+            Ok(same)
+        })();
+        match judged {
+            Ok(same) => {
+                eprintln!(
+                    "whooper-review: {agent}'s poll model found {} of {} nearby comment pairs the same",
+                    same.len(),
+                    pairs.len()
+                );
+                same
+            }
+            Err(e) => {
+                eprintln!(
+                    "whooper-review: couldn't ask {agent} which nearby comments are the same, so they stay apart: {}; see {}.*",
+                    e.message,
+                    prefix.display()
+                );
+                vec![]
+            }
+        }
     }
 
     /// Runs each session's examples step and then the checks that fall to it, the sessions at once,

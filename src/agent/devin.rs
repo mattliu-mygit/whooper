@@ -202,13 +202,18 @@ pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
                 .stdout(file(&run.join("stdout.log"))?)
                 .stderr(file(&run.join("stderr.log"))?);
         }
-        Job::Poll { prompt, prefix, .. } => {
+        Job::Judge {
+            prompt,
+            prefix,
+            schema,
+            ..
+        } => {
             // accept-edits lets it write files in its empty folder only, and anything else needs an
             // approval nobody gives.
             let text = format!(
                 "{}\nWrite your answer to answer.json in the working directory with your file-writing tool, and nothing else. This run rejects shell commands, so write out the whole JSON yourself instead of generating it with a script. It must be JSON that fits this JSON Schema:\n\n{}",
                 fs::read_to_string(prompt)?,
-                fs::read_to_string(s.schemas.join("slack-asks.json"))?
+                fs::read_to_string(schema)?
             );
             let folder = s.empty_folder()?;
             fs::write(folder.join("prompt.md"), text)?;
@@ -378,7 +383,7 @@ pub(super) fn finish(s: &Start, job: &Job, status: i32) -> Result<Ended> {
                 && fsx::read_text(&run.join("stderr.log")).is_some_and(|e| e.contains(GAVE_UP));
             Ok(Ended::Exited(if dropped { super::DROPPED } else { status }))
         }
-        Job::Poll { answer, prefix, .. }
+        Job::Judge { answer, prefix, .. }
         | Job::Ask { answer, prefix, .. }
         | Job::Read { answer, prefix, .. }
         | Job::Resolve { answer, prefix, .. } => {
@@ -390,7 +395,7 @@ pub(super) fn finish(s: &Start, job: &Job, status: i32) -> Result<Ended> {
             if status != 0 {
                 return Ok(Ended::Exited(status));
             }
-            let name = if matches!(job, Job::Poll { .. }) {
+            let name = if matches!(job, Job::Judge { .. }) {
                 "answer.json"
             } else {
                 "answer.md"

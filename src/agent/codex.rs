@@ -159,15 +159,16 @@ pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
                 .stdout(file(&run.join("transcript.jsonl"))?)
                 .stderr(file(&run.join("stderr.log"))?);
         }
-        Job::Poll {
+        Job::Judge {
             prompt: text,
             prefix,
+            schema,
             ..
         } => {
             let text = format!(
                 "{}\nReply with only the JSON, with nothing before or after it. It must fit this JSON Schema:\n\n{}",
                 fs::read_to_string(text)?,
-                fs::read_to_string(s.schemas.join("slack-asks.json"))?
+                fs::read_to_string(schema)?
             );
             let folder = s.empty_folder()?;
             command = codex(s, "poll_model", None);
@@ -336,14 +337,14 @@ pub(super) fn finish(s: &Start, job: &Job, status: i32) -> Result<Ended> {
             );
             Ok(Ended::Exited(status))
         }
-        Job::Poll { answer, .. }
+        Job::Judge { answer, .. }
         | Job::Ask { answer, .. }
         | Job::Read { answer, .. }
         | Job::Resolve { answer, .. } => {
             if status != 0 {
                 return Ok(Ended::Exited(status));
             }
-            let name = if matches!(job, Job::Poll { .. }) {
+            let name = if matches!(job, Job::Judge { .. }) {
                 "answer.json"
             } else {
                 "answer.md"

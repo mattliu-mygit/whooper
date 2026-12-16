@@ -2822,10 +2822,19 @@ Once every session ended, Whooper merges their findings (`src/sessions.rs`), the
 disputed findings below beside the examples step and the wait for the connections step:
 
 - Two findings of different sessions are one comment when they have the same path and side, lines at
-  most 3 apart, and the same kind. It keeps the words of the session the page shows (below), else of
-  the lowest-numbered session that found it. For example, session 1's `caller_visible_bug` at
+  most 3 apart, and the same kind; or lines at most 12 apart, whatever their kind, when their titles
+  share at least 2 words and 30% of the shorter title's words (leaving out words such as "the" and
+  ones under 3 letters). Sessions often word one problem with another kind or anchor it a few lines
+  away: "Selected row is marked only by color once the checkbox is hidden" at line 477 and "The
+  selected row is now marked by color alone" at 484 share 4 of the second's 5 words. Findings
+  within 12 lines that neither rule merges go to one short run of the poll job's AI on its poll
+  model, with no tools, which answers for each pair whether the two raise the same problem; its prompt,
+  answer, and transcript stay in `sessions/same-findings.*`, and when it fails or passes 3 minutes they
+  stay apart. A merged comment keeps the words of the session the page shows (below), else of the
+  lowest-numbered session that found it. For example, session 1's `caller_visible_bug` at
   `api/list.go` line 88 and session 2's at line 91 are one comment, "found by both"; session 2's
-  `nit` at line 144 next to session 1's at 140 is another, "found by 1 of 2".
+  `nit` "Limit defaults to 100" at line 144 next to session 1's "Doc comment says 50" at 140 is
+  another, "found by 1 of 2".
 - A finding one session reported and another left out in its `dropped` list at the same place (same
   path and side, lines at most 3 apart; a left-out candidate has no kind) is disputed, and a check
   runs for it, even when the reporting session's overview marks that place `ran`, since that label is

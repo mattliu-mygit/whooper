@@ -78,7 +78,12 @@ pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
                 .stdout(file(&run.join("transcript.jsonl"))?)
                 .stderr(file(&run.join("stderr.log"))?);
         }
-        Job::Poll { prompt, prefix, .. } => {
+        Job::Judge {
+            prompt,
+            prefix,
+            schema,
+            ..
+        } => {
             command
                 .env("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1")
                 .env("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1")
@@ -95,7 +100,7 @@ pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
                     "--no-session-persistence",
                     "--json-schema",
                 ])
-                .arg(fs::read_to_string(s.schemas.join("slack-asks.json"))?)
+                .arg(fs::read_to_string(schema)?)
                 .args(["--output-format", "stream-json", "--verbose"])
                 .stdout(file(&with_suffix(prefix, ".transcript.jsonl"))?);
         }
@@ -299,7 +304,7 @@ pub(super) fn finish(_: &Start, job: &Job, status: i32) -> Result<Ended> {
             }
             Ok(Ended::Exited(status))
         }
-        Job::Poll { answer, prefix, .. } => {
+        Job::Judge { answer, prefix, .. } => {
             let lines = stream(&with_suffix(prefix, ".transcript.jsonl"));
             let outputs: Vec<String> = successes(&lines)
                 .filter(|l| !l["structured_output"].is_null())
