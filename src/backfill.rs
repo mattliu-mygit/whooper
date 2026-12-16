@@ -249,7 +249,9 @@ fn backfill_clone(clone: &Path, days: i64, cap: u64, gb: f64) -> Result<Option<L
     };
     said.push(text);
     let after = clean::disk_usage(clone);
-    if after > cap {
+    // Only when the fill itself crossed the cap: a clone whose commits and trees alone exceed it
+    // was told above to raise it, and lowering history_days can't help.
+    if size <= cap && after > cap {
         fs::write(&over, format!("{after} {days}"))?;
         said.push(format!(
             "its own fetches took it over {shown_cap}, so the next backfill leaves it: raise [cache] clone_gb or lower [cache] history_days"

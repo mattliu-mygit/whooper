@@ -214,7 +214,7 @@ pub fn cleanup(args: &[String]) -> Result<()> {
             if json {
                 println!("{}", json!({"id": id, "cleaned": true}));
             } else {
-                println!("{} succeeded; see {}", script.display(), log.display());
+                println!("{} succeeded", script.display());
             }
             Ok(())
         }

@@ -348,6 +348,22 @@ fn a_clone_its_own_backfill_took_over_the_cap_is_not_dropped_and_fetched_again()
 }
 
 #[test]
+fn a_cap_below_the_commits_and_trees_alone_says_to_raise_it_at_every_backfill() {
+    let w = Whooper::new();
+    history(&w);
+    add_cache(&w, "history_days = 300\nclone_gb = 0.000001");
+    for _ in 0..2 {
+        let line = w.ok(&["backfill"]);
+        assert!(
+            line.contains("its commits and trees alone take more than [cache] clone_gb = 0.000001, so raise it"),
+            "{line}"
+        );
+        // Lowering history_days can't help, so the line doesn't say to.
+        assert!(!line.contains("own fetches took it over"), "{line}");
+    }
+}
+
+#[test]
 fn a_backfill_holds_no_lock_reviews_and_asks_wait_for_and_says_when_origin_fails() {
     let w = Whooper::new();
     let h = history(&w);

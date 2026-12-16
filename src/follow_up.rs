@@ -1100,16 +1100,25 @@ fn item_status<'a>(entries: &'a [Value], item: &'a Value) -> Option<&'a str> {
     }
 }
 
-/// Whether run, a follow-up, judged its newest round's review message to ask nothing (no_ask).
+/// Whether run, a follow-up, judged its newest round's review message to ask nothing (no_ask), and
+/// every earlier round's message settled (fixed, answered, or no_ask), so a conversation comment has
+/// no question left to answer.
 fn message_asks_nothing(run: &Path) -> bool {
     let Some((items, entries)) = judged_items(run) else {
         return false;
     };
     let newest = items.iter().filter_map(|i| i["round"].as_u64()).max();
-    items
+    let messages: Vec<&Value> = items.iter().filter(|i| i["kind"] == "message").collect();
+    let newest_asks_nothing = messages
         .iter()
-        .filter(|i| i["kind"] == "message" && i["round"].as_u64() == newest)
-        .any(|i| item_status(&entries, i) == Some("no_ask"))
+        .any(|i| i["round"].as_u64() == newest && item_status(&entries, i) == Some("no_ask"));
+    newest_asks_nothing
+        && messages.iter().all(|i| {
+            matches!(
+                item_status(&entries, i),
+                Some("fixed" | "answered" | "no_ask")
+            )
+        })
 }
 
 /// What the overview Whooper keeps (diff::read_overview) says of a follow-up's items, every round's:
@@ -1454,6 +1463,35 @@ mod tests {
     /// A state folder with PR 12's runs: round 1 posted from run 1 (review 7) and judged by follow-up
     /// run 2, which found c1 (comment 70) open and c2 (comment 71) fixed, round 2 posted from run 2
     /// (review 12), and run 3, the follow-up of round 2, reading two_rounds.
+    #[test]
+    fn a_no_ask_newest_message_gates_comments_only_while_no_older_message_asks_still() {
+        let dir = tempfile::tempdir().unwrap();
+        let run = dir.path();
+        let message =
+            |n: u64| json!({"id": format!("r{n}-m"), "round": n, "kind": "message", "body": "b"});
+        fs::write(
+            run.join(FILE),
+            json!({"run_id": "r", "head_sha": "h", "items": [message(1), message(2)]}).to_string(),
+        )
+        .unwrap();
+        let judged = |first: &str| {
+            let entry = |id: &str, status: &str| json!({"id": id, "summary": "s", "status": status, "evidence": "e"});
+            fs::write(
+                run.join("overview.json"),
+                json!({"summary": "s", "verdict_reason": "r", "before_after": [], "places": [],
+                       "layers": [], "flow": null, "checked": [], "not_checked": [],
+                       "follow_up": {"summary": "s", "comments": [entry("r1-m", first), entry("r2-m", "no_ask")]}})
+                .to_string(),
+            )
+            .unwrap();
+        };
+        // Round 1 asked "Why a queue?" and nobody answered: a comment may answer it.
+        judged("open");
+        assert!(!message_asks_nothing(run));
+        judged("answered");
+        assert!(message_asks_nothing(run));
+    }
+
     fn state_with_rounds() -> (tempfile::TempDir, PathBuf) {
         let dir = tempfile::tempdir().unwrap();
         let runs = dir.path().join("runs");
