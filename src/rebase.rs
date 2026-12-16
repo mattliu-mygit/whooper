@@ -252,29 +252,22 @@ pub fn carry_forward(state: &Path, moves: &[Move], by: &str) -> Result<Vec<Optio
 
 /// Whether run's review, of the change reviewed, carries to the change patch at a new head: Some with
 /// each hunk whose unchanged lines the base changed, {path, line}, its first line at the new head, when
-/// the added and removed lines are the same and no finding or added comment sits in such a hunk; None
+/// the added and removed lines are the same and no finding, left-out candidate the user didn't discard,
+/// or added comment sits in such a hunk; None
 /// when the review needs a new look.
 fn carries(run: &Path, reviewed: &str, patch: &str) -> Option<Vec<Value>> {
     let changed = diff::context_changed_hunks(reviewed, patch)?;
     let (old, new) = (diff::diff_files(reviewed), diff::diff_files(patch));
-    let findings = fsx::read_json(&run.join("findings.json")).unwrap_or_default();
-    let drafts = fsx::read_json(&run.join("drafts.json")).unwrap_or_default();
-    let comments = findings["findings"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .chain(drafts["comments"].as_array().into_iter().flatten());
-    for c in comments {
+    let findings = fsx::read_json(&run.join("findings.json"));
+    let drafts = fsx::read_json(&run.join("drafts.json"));
+    // Left-out candidates count too, since the user can still include and post them.
+    for c in crate::status::line_drafts(findings.as_ref(), drafts.as_ref()) {
         let (path, side) = (
             c["path"].as_str().unwrap_or_default(),
             c["side"].as_str().unwrap_or("RIGHT"),
         );
-        let hunk = diff::hunk_of(&old, path, side, c["line"].as_i64().unwrap_or(0));
-        let file = old
-            .iter()
-            .find(|f| f.path == path || f.old.as_deref() == Some(path));
-        if let (Some(hunk), Some(file)) = (hunk, file)
-            && changed.contains(&(file.path.clone(), hunk))
+        if let Some((at, hunk)) = diff::hunk_of(&old, path, side, c["line"].as_i64().unwrap_or(0))
+            && changed.contains(&(old[at].path.clone(), hunk))
         {
             return None;
         }

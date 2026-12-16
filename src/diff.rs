@@ -275,21 +275,22 @@ pub fn context_changed_hunks(old: &str, new: &str) -> Option<Vec<(String, usize)
     Some(changed)
 }
 
-/// The index of the hunk of path that line, on side RIGHT (the head) or LEFT (the merge base), sits in,
-/// in files, a change's files; None for a line outside every hunk.
-pub fn hunk_of(files: &[FileDiff], path: &str, side: &str, line: i64) -> Option<usize> {
+/// Where line, on side RIGHT (the head) or LEFT (the merge base) of path, sits in files, a change's
+/// files: the index of its file and of the hunk it is in; None for a line outside every hunk.
+pub fn hunk_of(files: &[FileDiff], path: &str, side: &str, line: i64) -> Option<(usize, usize)> {
     let left = side == "LEFT";
-    let file = files.iter().find(|f| {
+    let at = files.iter().position(|f| {
         if left {
             f.old.as_deref() == Some(path)
         } else {
             f.path == path
         }
     })?;
-    file.hunks.iter().position(|h| {
+    let hunk = files[at].hunks.iter().position(|h| {
         let (s, n) = if left { (h[0], h[1]) } else { (h[2], h[3]) };
         n > 0 && s <= line && line < s + n
-    })
+    })?;
+    Some((at, hunk))
 }
 
 /// Where line, on side RIGHT (the head) or LEFT (the merge base) of path in the change old shows, sits
@@ -302,22 +303,10 @@ pub fn remap_line(
     side: &str,
     line: i64,
 ) -> Option<i64> {
-    let left = side == "LEFT";
-    let at = old.iter().position(|f| {
-        if left {
-            f.old.as_deref() == Some(path)
-        } else {
-            f.path == path
-        }
-    })?;
-    let (from, to) = (&old[at], new.get(at)?);
-    let start = |h: &[i64; 4]| if left { (h[0], h[1]) } else { (h[2], h[3]) };
-    let hunk = from.hunks.iter().position(|h| {
-        let (s, n) = start(h);
-        n > 0 && s <= line && line < s + n
-    })?;
-    let (old_start, _) = start(&from.hunks[hunk]);
-    let (new_start, _) = start(to.hunks.get(hunk)?);
+    let (at, hunk) = hunk_of(old, path, side, line)?;
+    let start = |h: &[i64; 4]| if side == "LEFT" { h[0] } else { h[2] };
+    let old_start = start(&old[at].hunks[hunk]);
+    let new_start = start(new.get(at)?.hunks.get(hunk)?);
     Some(line - old_start + new_start)
 }
 

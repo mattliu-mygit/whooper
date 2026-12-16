@@ -2996,7 +2996,7 @@ pub fn show_asks(state: &Path, run_id: &str) -> Result<Value> {
 /// The review's draft comments that sit on a line, as since::impact reads them: findings.json's
 /// findings and the left-out candidates whooper show keeps but those the user discarded, then the
 /// comments the user added, each with its ID, path, side, and line.
-fn line_drafts(findings: Option<&Value>, drafts: Option<&Value>) -> Vec<Value> {
+pub fn line_drafts(findings: Option<&Value>, drafts: Option<&Value>) -> Vec<Value> {
     let discarded: Vec<&Value> = drafts
         .and_then(|d| d["discarded"].as_array())
         .into_iter()

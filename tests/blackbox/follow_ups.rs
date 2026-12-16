@@ -412,6 +412,54 @@ fn chained_pr() -> (Rebases, PathBuf, PathBuf, String, String, String) {
 }
 
 #[test]
+fn a_reply_check_after_a_follow_up_the_user_did_not_post_keeps_its_findings_and_drafts() {
+    let (r, _, follow, _, second, _) = chained_pr();
+    let walkthrough = json!({"summary": "Adds 15b.", "verdict_reason": "r", "before_after": [], "places": [],
+        "layers": [], "flow": null, "checked": [], "not_checked": []});
+    fs::write(follow.join("overview.json"), walkthrough.to_string()).unwrap();
+    fs::write(
+        follow.join("drafts.json"),
+        json!({"included": ["1"]}).to_string(),
+    )
+    .unwrap();
+    on_github(&r, "OPEN", &second);
+    crate::thread_replies::threads_and_comments(&r, &[crate::thread_replies::ALICE], &[]);
+    sync(&r);
+    assert_eq!(listed(&r).unwrap()["follow_up"]["since_run"], FOLLOW_UP_ID);
+    r.w.fake_claude("");
+    r.w.fake(
+        "gh",
+        r#"case "$*" in
+  *conversation.graphql*) cat "${0%/*}/conversation.json" ;;
+  *) echo "fake gh: unexpected call: gh $*" >&2; exit 1 ;;
+esac"#,
+    );
+    fs::write(
+        r.w.fakes.join("conversation.json"),
+        conversation().to_string(),
+    )
+    .unwrap();
+    let item_path = r.w.root().join("item.json");
+    fs::write(&item_path, listed(&r).unwrap().to_string()).unwrap();
+    let out = r.w.run(&["review", item_path.to_str().unwrap()]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+    let prompt = fs::read_to_string(run.join("prompt.md")).unwrap();
+    assert!(prompt.contains("so Whooper keeps its findings"), "{prompt}");
+    // The unposted follow-up's question, and the user's include of it, come along.
+    let findings = read_json(&run.join("findings.json"));
+    assert_eq!(findings["findings"][0]["title"], "Why 15?");
+    assert_eq!(
+        read_json(&run.join("drafts.json"))["included"],
+        json!(["1"])
+    );
+}
+
+#[test]
 fn after_a_follow_up_the_user_did_not_post_the_next_code_change_gets_one_since_that_follow_up() {
     let (r, _, _, first, second, third) = chained_pr();
     on_github(&r, "OPEN", &third);

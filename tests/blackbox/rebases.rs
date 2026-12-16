@@ -357,6 +357,22 @@ fn a_rebase_that_changes_code_beside_a_hunk_a_comment_is_on_gets_a_review() {
 }
 
 #[test]
+fn a_rebase_that_changes_code_beside_a_hunk_a_left_out_comment_is_on_gets_a_review() {
+    let (r, run, head) = rebased_beside(15);
+    // The question moves to the left-out list, which the user can still include.
+    let mut findings = read_json(&run.join("findings.json"));
+    findings["dropped"] = json!([{"id": "d1", "path": "a.txt", "line": 15, "side": "RIGHT",
+                                  "body": "**question:** Why 15?", "reason": "unsure"}]);
+    findings["findings"] = json!([]);
+    fs::write(run.join("findings.json"), findings.to_string()).unwrap();
+    let item = r.item(12, &head, "main");
+    r.poll(std::slice::from_ref(&item));
+    let (work, said) = r.select();
+    assert_eq!(work, vec![item], "{said}");
+    assert!(!run.join("rebased.json").exists());
+}
+
+#[test]
 fn a_stacked_pr_rebased_onto_its_restacked_parent_carries_its_review() {
     let r = Rebases::new();
     // main <- PR 11 (branch p1, b.txt) <- PR 13 (branch p2 on p1, changes a.txt).

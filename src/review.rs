@@ -558,7 +558,7 @@ struct Review {
     /// For a review of local work (whooper review-local), what stands in for the PR.
     local: Option<Local>,
     /// For a reply check, the earlier run whose review of this same head stands (reply_check_of).
-    reply_check: Option<PathBuf>,
+    reply_check: Option<ReplyCheck>,
 }
 
 /// For a reply check of earlier's head, which reviews no new code and so reports no findings of its
@@ -566,11 +566,8 @@ struct Review {
 /// earlier's, with earlier's drafts.json, the same head's lines, while the user has not posted earlier,
 /// as a follow-up they read and left, so the reply check shows what earlier did. A posted earlier's
 /// findings are threads on GitHub now, which the reply check judges as items.
-fn keep_unposted(earlier: &Path, item: &Object, run: &Path) -> Result<()> {
-    let posted = item
-        .get("follow_up")
-        .and_then(|f| f["run_id"].as_str())
-        .is_some_and(|id| id == fsx::name_of(earlier));
+fn keep_unposted(check: &ReplyCheck, run: &Path) -> Result<()> {
+    let (earlier, posted) = (&check.earlier, check.posted);
     let Some(mut written) = fsx::read_json(&run.join("findings.json")) else {
         return Ok(());
     };
@@ -588,11 +585,18 @@ fn keep_unposted(earlier: &Path, item: &Object, run: &Path) -> Result<()> {
     Ok(())
 }
 
+/// What a reply check starts from: the earlier run whose review of the same head stands, and whether
+/// the user posted it, so its findings are threads now.
+struct ReplyCheck {
+    earlier: PathBuf,
+    posted: bool,
+}
+
 /// The earlier run a follow-up queued only by new replies starts from, when it read the same head:
 /// a reply check, which judges the replies without running the setup script or the steps or reviewing
 /// the PR again, and keeps that run's walkthrough, and its findings and drafts while the user has not
 /// posted it. None for any other review, as one whose earlier run a rebase carried to this head.
-fn reply_check_of(state: &Path, item: &Object) -> Option<PathBuf> {
+fn reply_check_of(state: &Path, item: &Object) -> Option<ReplyCheck> {
     if str_of(item, "kind") != Some(crate::follow_up::KIND) {
         return None;
     }
@@ -601,9 +605,14 @@ fn reply_check_of(state: &Path, item: &Object) -> Option<PathBuf> {
     let run = state.join("runs").join(follow["since_run"].as_str()?);
     let ran = read_object(&run.join("run.json"))?;
     let head = str_of(item, "head_sha")?;
-    (str_of(&ran, "head_sha") == Some(head) && follow["since_head"].as_str() == Some(head))
-        .then_some(run)
-        .filter(|run| run.join("overview.json").is_file())
+    let posted = follow["run_id"].as_str() == Some(fsx::name_of(&run).as_str());
+    (str_of(&ran, "head_sha") == Some(head)
+        && follow["since_head"].as_str() == Some(head)
+        && run.join("overview.json").is_file())
+    .then_some(ReplyCheck {
+        earlier: run,
+        posted,
+    })
 }
 
 /// What a review of local work (src/local.rs) has instead of a PR: the checkout it fetches the work
@@ -1055,7 +1064,8 @@ impl Review {
     /// A reply check's overview.json as its agent starts: the earlier run's walkthrough of this same
     /// head, without its follow_up, which the agent writes anew. None for any other review.
     fn start_overview(&self) -> Option<String> {
-        let mut overview = fsx::read_json(&self.reply_check.as_ref()?.join("overview.json"))?;
+        let mut overview =
+            fsx::read_json(&self.reply_check.as_ref()?.earlier.join("overview.json"))?;
         overview.as_object_mut()?.remove("follow_up");
         Some(fsx::pretty(&overview))
     }
@@ -1672,14 +1682,10 @@ impl Review {
                 _ => String::new(),
             };
             let follow_up = if follow_up_saved {
-                let reply_check = self.reply_check.as_deref().map(|earlier| {
-                    let posted = self
-                        .item
-                        .get("follow_up")
-                        .and_then(|f| f["run_id"].as_str())
-                        == Some(fsx::name_of(earlier).as_str());
-                    (earlier, posted)
-                });
+                let reply_check = self
+                    .reply_check
+                    .as_ref()
+                    .map(|c| (c.earlier.as_path(), c.posted));
                 prompt::review_follow_up(&self.whooper, folder, reply_check)?
             } else {
                 String::new()
@@ -1885,8 +1891,8 @@ impl Review {
                 "the review run's findings.json does not fit the schema",
             ));
         }
-        if let Some(earlier) = &self.reply_check {
-            keep_unposted(earlier, &self.item, &run)?;
+        if let Some(check) = &self.reply_check {
+            keep_unposted(check, &run)?;
         }
         let written = fsx::read_json(&findings);
         // A left-out candidate that breaks the schema is skipped, not a failed run; whooper show lists

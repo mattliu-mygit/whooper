@@ -638,10 +638,12 @@ Each review also has `head_sha`, the commit it reviewed, from `run.json`, and `p
 newest head of its PR that Whooper knows: of the heads its latest poll saw, the recheck list holds,
 and the PR's records name, the one it learned last. The two differ once the PR has new commits since
 the review, and `pr_head_sha` is null when nothing names the PR. whooper-show gives `head_sha` too.
-`rebased` is the run's `rebased.json` when a rebase that changed none of the PR's code carried the
-review forward to a newer head ([No-op rebases](#no-op-rebases)), else null: `head_sha`, that head,
-`reviewed_head`, `merge_base` there, `at`, and `by`, `select` or `sync`. While that head is
-`pr_head_sha`, the item's line says `rebased, no code change` in place of the new commits, and
+`rebased` is the run's `rebased.json` when a rebase that changed none of the PR's own lines carried
+the review forward to a newer head ([No-op rebases](#no-op-rebases)), else null: `head_sha`, that
+head, `reviewed_head`, `merge_base` there, `at`, `by`, `select` or `sync`, and `beside`, each hunk
+whose surrounding lines the base changed, as `{path, line}` at the new head. While that head is
+`pr_head_sha`, the item's line says `rebased, no code change`, or with `beside`, `rebased, the base
+changed code beside 1 hunk`, in place of the new commits, and
 whooper-show also gives `rebased.lines`:
 where each finding and added comment sits at that head, by ID, as `{path, side, line}`, or null for one
 on a line outside the diff, which needs a new look before it can post there.
@@ -2560,7 +2562,8 @@ quotes after them, and blob names, except a binary file's, whose only sign of ch
 A rebase onto a base that edited code next to the PR's lines changes the unchanged lines around those
 changes. When the added and removed lines are all the same, and every hunk has the same length, only
 those surrounding lines differ: the review carries forward as well, while no finding or added comment
-sits in a hunk whose surrounding lines changed. `rebased.json`'s `beside` lists those hunks, each
+sits in a hunk whose surrounding lines changed, nor a left-out candidate you haven't discarded, which
+you can still include. `rebased.json`'s `beside` lists those hunks, each
 `{path, line}` at its first line at the new head, the row says `rebased, the base changed code beside
 1 hunk`, and the review's banner names them. A finding or comment in such a hunk needs a new look, so
 that rebase gets a review.
