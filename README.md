@@ -1115,7 +1115,11 @@ its conversation (its own for a new one), `question`, `finding` (its ID or null)
 when the limit passes before it starts, and, like a run that fails, saves `failed`; its number is
 not used again. An ask stopped by a signal, as when Prompting Time quits, or killed, leaves its
 record `asking`; whooper show reports such a record as `interrupted` once its `pid` no longer names a
-live whooper ask, or a day after it started, whatever the process. An ask the user stopped
+live whooper ask, or a day after it started, whatever the process. An ask a swarm or a capture
+started in the background keeps its own error output in `asks/<n>.whooper.log`, and an interrupted
+one's `error` quotes that file's last 5 lines, such as `the ask's process ended without an answer; it
+printed:` and then `whooper: File exists (os error 17)`, so a crash says how it ended; an empty file
+means a signal ended it. A retry starts the file again. An ask the user stopped
 ([Stop an ask](#stop-an-ask)) says `stopped`. An ask's prompt names only the
 earlier asks that have their answer, and a follow-up carries only those.
 

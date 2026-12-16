@@ -2979,6 +2979,48 @@ fn swarm_refuses_what_it_cannot_start() {
     assert!(stderr.contains("no run 20310727T010246Z-99"), "{stderr}");
 }
 
+#[test]
+fn a_swarm_asks_own_error_output_stays_in_its_whooper_log() {
+    let a = Ask::new();
+    a.on_a_clone();
+    a.w.fake("claude", "exit 1");
+    let out = a.w.run(&["swarm", RUN_ID, "--angles", "trust", "--json"]);
+    let (code, _, stderr) = text(&out);
+    assert_eq!(code, Some(0), "{stderr}");
+    wait_for("the ask to fail", || {
+        read_json(&a.run.join("asks/1.json"))["status"] == "failed"
+    });
+    let log = fs::read_to_string(a.run.join("asks/1.whooper.log")).unwrap();
+    assert!(log.contains("exited 1 without an answer"), "{log}");
+}
+
+#[test]
+fn an_interrupted_ask_shows_the_last_lines_its_process_printed_as_its_error() {
+    let a = Ask::new();
+    assert_eq!(a.ask(&[RUN_ID, "Why 500?"]).status.code(), Some(0));
+    // An ask whose process died after its record said asking, as a crash does.
+    let mut record = read_json(&a.run.join("asks/1.json"));
+    record["status"] = json!("asking");
+    record["pid"] = json!(999_999);
+    record.as_object_mut().unwrap().remove("answer");
+    fs::write(a.run.join("asks/1.json"), record.to_string()).unwrap();
+    let lines: String = (1..=8).map(|i| format!("line {i}\n")).collect();
+    fs::write(
+        a.run.join("asks/1.whooper.log"),
+        lines + "whooper: File exists (os error 17)\n",
+    )
+    .unwrap();
+    let shown = &a.shown()[0];
+    assert_eq!(shown["status"], "interrupted");
+    assert_eq!(
+        shown["error"],
+        "the ask's process ended without an answer; it printed:\nline 5\nline 6\nline 7\nline 8\nwhooper: File exists (os error 17)"
+    );
+    // A retry runs again in place and starts its own log.
+    assert_eq!(a.ask(&[RUN_ID, "--retry", "1"]).status.code(), Some(0));
+    assert!(!a.run.join("asks/1.whooper.log").exists());
+}
+
 /// A claude that appends its --model to models, one line per run, and answers.
 fn model_claude(a: &Ask) {
     a.w.fake(

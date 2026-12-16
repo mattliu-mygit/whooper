@@ -4,6 +4,15 @@ use std::path::{Path, PathBuf};
 
 use crate::fsx;
 
+/// Ask n's own error output, which a swarm's or capture's ask, started in the background, keeps
+/// (swarm::start_ask): read_ask quotes its last lines when the ask's process ended without an answer.
+pub fn whooper_log(asks: &Path, n: u64) -> PathBuf {
+    asks.join(format!("{n}.whooper.log"))
+}
+
+/// How many of the last lines of whooper_log an interrupted ask's error quotes.
+const LOG_LINES: usize = 5;
+
 /// whooper-ask's saved asks about the review in run, asks/1.json, asks/2.json, and so on, in
 /// number order.
 pub fn ask_files(run: &Path) -> Vec<PathBuf> {
@@ -374,6 +383,7 @@ pub fn ask(args: &[String]) -> Result<()> {
                     || name == format!("{n}.{RESUME}")
                     || name == format!("{n}.partial.md")
                     || name == format!("{n}.steps.txt")
+                    || name == format!("{n}.whooper.log")
                     || name == format!("{n}.stop")
                 {
                     let _ = fs::remove_file(old_file);
@@ -1164,7 +1174,8 @@ fn still_asking(record: &Value) -> bool {
 
 /// Ask n's saved record, with its number as `id`, the conversation it belongs to as `thread`: its
 /// own number for an ask saved before conversations, or one that started its own; and its `status`:
-/// asking while its process answers it, interrupted once that process is gone without an answer,
+/// asking while its process answers it, interrupted once that process is gone without an answer, with
+/// `error` quoting the last lines it printed when it kept them (whooper_log),
 /// stopped when the user stopped it (whooper ask --stop), answered, or failed with `error`. An ask
 /// saved before statuses has its answer. One without its answer has `partial`, the answer so far,
 /// once its agent started writing one, and one still asking, or stopped, has `steps`, what its agent
@@ -1179,6 +1190,22 @@ pub fn read_ask(path: &Path) -> Option<Value> {
     object.entry("status").or_insert(json!("answered"));
     if interrupted {
         object.insert("status".into(), json!("interrupted"));
+        let printed: Vec<String> = fsx::read_text(&whooper_log(path.parent()?, n))
+            .unwrap_or_default()
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(String::from)
+            .collect();
+        if !printed.is_empty() && object.get("error").is_none_or(Value::is_null) {
+            let last = &printed[printed.len().saturating_sub(LOG_LINES)..];
+            object.insert(
+                "error".into(),
+                json!(format!(
+                    "the ask's process ended without an answer; it printed:\n{}",
+                    last.join("\n")
+                )),
+            );
+        }
     }
     if object["status"] != "answered"
         && let Some(text) = fsx::read_text(&path.with_file_name(format!("{n}.partial.md")))

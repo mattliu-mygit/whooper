@@ -313,7 +313,18 @@ pub fn start_ask(
             .find(|a| !before.contains(&a["id"]) && mine(a))
             .and_then(|a| a["id"].as_u64())
     };
-    let errors = tempfile::NamedTempFile::new()?;
+    // The ask's own error output, which becomes asks/<n>.whooper.log once its record names n, so what
+    // it prints after it started, such as the error a crash ends it with, stays (ask::whooper_log).
+    let asks = run.join("asks");
+    fs::create_dir_all(&asks)?;
+    let errors = tempfile::Builder::new()
+        .prefix(".starting-")
+        .suffix(".whooper.log")
+        .tempfile_in(&asks)?;
+    let kept = |errors: tempfile::NamedTempFile, n: u64| {
+        let _ = errors.persist(crate::ask::whooper_log(&asks, n));
+        n
+    };
     let mut command = Command::new(fsx::me()?);
     command
         .args(["ask", run_id])
@@ -326,12 +337,12 @@ pub fn start_ask(
     let waited = Instant::now();
     loop {
         if let Some(n) = new_record() {
-            return Ok(n);
+            return Ok(kept(errors, n));
         }
         if let Some(status) = child.try_wait()? {
             // An ask that answered at once has its record too.
             if let Some(n) = new_record() {
-                return Ok(n);
+                return Ok(kept(errors, n));
             }
             let said = fs::read_to_string(errors.path()).unwrap_or_default();
             let said = said.trim();
