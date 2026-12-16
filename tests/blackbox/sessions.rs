@@ -330,6 +330,41 @@ fn checks_of_disputed_findings_run_at_once_one_in_each_sessions_worktrees() {
 }
 
 #[test]
+fn a_check_starts_without_the_untracked_files_a_session_left_in_its_worktrees() {
+    let w = Whooper::new();
+    w.set_config("sessions = 1\n", "sessions = 2\n");
+    let (base, head) = changed_file();
+    let (item, _) = w.pull_request(&[("app.py", &base)], &[("app.py", &head)]);
+    let one = json!({"status": "reviewed", "skip_reason": "", "approval": {"verdict": "look_first",
+        "reason": "Ran the tests."}, "findings": [finding("f1", 10, "A bad cursor returns 500")]});
+    let two = json!({"status": "reviewed", "skip_reason": "", "approval": {"verdict": "approve_once_ci_passes",
+        "reason": "Ran the tests."}, "findings": [],
+        "dropped": [{"id": "d1", "path": "app.py", "line": 11, "side": "RIGHT", "title": "Not a bug",
+                     "body": "**question:** Is it?", "reason": "Its test passes at head"}]});
+    let check = json!({"status": "reviewed", "skip_reason": "", "approval": {"verdict": "look_first",
+        "reason": "Ran it at head and base."}, "findings": [], "dropped": []});
+    for (name, output) in [("one", one), ("two", two), ("check", check)] {
+        fs::write(w.fakes.join(format!("{name}.json")), answer(output)).unwrap();
+    }
+    // Session 1 copies a probe test into the merge base's worktree, as the review prompt suggests; the
+    // check lists what the base worktree holds when it starts.
+    w.fake(
+        "claude",
+        "case \"$*\" in\n  *\"check-1. Write\"*) f=check; ls ../base > \"$WHOOPER_RUN/base.txt\" ;;\n  *\"sessions/1. Write\"*) f=one; echo probe > ../base/probe_test.py ;;\n  *\"sessions/2. Write\"*) f=two ;;\n  *) exit 1 ;;\nesac\necho \"# log of $f\" > \"$WHOOPER_RUN/log.md\"\ncat \"${0%/*}/$f.json\"",
+    );
+    let out = w.run(&["review", item.to_str().unwrap()]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+    let listed = fs::read_to_string(run.join("sessions/check-1/base.txt")).unwrap();
+    assert!(listed.contains("app.py"), "{listed}");
+    assert!(!listed.contains("probe_test.py"), "{listed}");
+}
+
+#[test]
 fn the_poll_model_decides_whether_near_comments_the_rules_leave_apart_are_the_same() {
     let w = Whooper::new();
     w.set_config("sessions = 1\n", "sessions = 2\n");

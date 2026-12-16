@@ -120,6 +120,8 @@ describe("a review with several sessions", () => {
     expect(foundByText(record, { found_by: [1, 2, 3] })).toBe("found by all 3");
     expect(foundByText(record, { found_by: [2] })).toBe("found by 1 of 3");
     expect(foundByText({ ...record, of: 2 }, { found_by: [1, 2] })).toBe("found by both");
+    // One of two sessions failed: only the other's findings merged, so no agreement to claim.
+    expect(foundByText({ ...record, of: 1, count: 2 }, { found_by: [1] })).toBe("found by session 1, the only one that finished");
   });
 });
 

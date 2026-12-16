@@ -2204,12 +2204,17 @@ impl Review {
             &folder,
             &json!({"head": seat.head, "base": seat.base}),
         )?;
+        // The session's edits go, and its untracked files, such as a test it copied into the base
+        // worktree, which would break the check's own runs there; ignored files, such as installed
+        // packages, stay.
         for tree in [&seat.head, &seat.base] {
-            let _ = git(tree)
-                .args(["checkout", "--quiet", "--", "."])
-                .stdin(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
+            for args in [&["checkout", "--quiet", "--", "."][..], &["clean", "-fdq"]] {
+                let _ = git(tree)
+                    .args(args)
+                    .stdin(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+            }
         }
         let text = format!(
             "{}\n## This run\n\n- Pull request: https://github.com/{}/pull/{}.\n- Head: {}, checked out in {}, the working directory.\n- Merge base: {}, checked out in {}.\n- Run directory: {}. Write log.md there.\n- Repository setup: {}\n",

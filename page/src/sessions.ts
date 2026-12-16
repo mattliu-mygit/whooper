@@ -8,8 +8,10 @@ export function sessionEntry(record: SessionsRecord | null | undefined, id: stri
   return record?.findings[id] ?? record?.dropped[id];
 }
 
-/** "found by both", "found by all 3", or "found by 1 of 2", for a comment of a review with several sessions. */
+/** "found by both", "found by all 3", or "found by 1 of 2", for a comment of a review with several sessions;
+ * "found by session 1, the only one that finished" when the others failed. */
 export function foundByText(record: SessionsRecord, entry: SessionFinding): string {
+  if (record.of === 1 && record.count > 1) return `found by session ${entry.found_by[0]}, the only one that finished`;
   const found = entry.found_by.length;
   if (found < record.of) return `found by ${found} of ${record.of}`;
   return record.of === 2 ? "found by both" : `found by all ${record.of}`;
