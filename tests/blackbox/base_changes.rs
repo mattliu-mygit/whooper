@@ -466,3 +466,59 @@ fn a_round_whose_look_fails_keeps_the_pinned_parent_head_as_before() {
         (&json!(s.parent), &Value::Null)
     );
 }
+
+#[test]
+fn a_queued_review_whose_pr_got_commits_before_it_started_reviews_the_head_github_has_now() {
+    let w = Whooper::new();
+    let s = stack(&w);
+    fake_look(&w);
+    // #12 gets a commit with c2.txt after its review was queued at s.child.
+    let origin = w.root().join("origin");
+    w.git(&origin, &["checkout", "--quiet", "child"]);
+    fs::write(origin.join("c2.txt"), "child again\n").unwrap();
+    w.git(&origin, &["add", "."]);
+    w.git(&origin, &["commit", "--quiet", "-m", "child again"]);
+    let newer = w.git(&origin, &["rev-parse", "HEAD"]);
+    w.git(&origin, &["checkout", "--quiet", "main"]);
+    fs::write(w.fakes.join("head"), format!("{newer}\n")).unwrap();
+    queue_pinned(&w, &s.child, &s.parent);
+    // As whooper request queues a review to run once.
+    let listed = w.state.join("rechecks/sample-org-plain-repo-12.json");
+    let mut item = read_json(&listed);
+    item["source"] = json!("request");
+    item["rereview"] = json!(false);
+    fs::write(&listed, item.to_string()).unwrap();
+    // And asked to start now, as whooper request asks.
+    let mark = w.state.join("start-now/sample-org-plain-repo-12.json");
+    fs::create_dir_all(mark.parent().unwrap()).unwrap();
+    fs::write(
+        &mark,
+        json!({"head_sha": s.child, "kind": "first_review", "at": "2031-07-27T02:00:00Z"})
+            .to_string(),
+    )
+    .unwrap();
+    answer(&w, &newer, "parent", &s.parent, Some(11), None);
+    parent_head(&w, &s.parent);
+    let (text, run) = round(&w);
+    assert!(
+        text.contains(&format!(
+            "--- sample-org/plain-repo#12 has new commits since it was queued: reviewing {}",
+            &newer[..7]
+        )),
+        "{text}"
+    );
+    let ran = read_json(&run.join("run.json"));
+    assert_eq!(ran["head_sha"], json!(newer));
+    assert_eq!(ran["merge_base"], json!(s.parent));
+    let mut files = changed(&run);
+    files.sort();
+    assert_eq!(files, ["c.txt", "c2.txt"]);
+    // The recheck list's item moved with it, so the next round's select finds that head done and
+    // takes the item off the list instead of reviewing the head it was queued at again.
+    assert_eq!(read_json(&listed)["head_sha"], json!(newer));
+    assert_eq!(read_json(&mark)["head_sha"], json!(newer));
+    let record = w.state.join(format!(
+        "prs/sample-org-plain-repo-12/{newer}.first_review.json"
+    ));
+    assert_eq!(read_json(&record)["status"], json!("done"));
+}

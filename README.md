@@ -1644,7 +1644,9 @@ to start the queued reviews now ([Reviews you ask for start now](#reviews-you-as
 each queued PR's `start` says `started`, `waits` with `ahead`, `paused`, `stopped`, or `pending`, and
 the top-level `started` counts those that started. A requested review runs once: new commits to the PR,
 pushed during the review or after it, queue no re-review ([Re-reviews](#re-reviews)), so an agent session that wants another review of its own
-PR asks again; its item has `"rereview": false`. `--rereview` asks for re-reviews as Slack asks and
+PR asks again; its item has `"rereview": false`. Commits pushed while it waits in the queue are read: the round's look at the PR just
+before the review starts moves the review, and its recheck list item, to the head GitHub has then, and the round prints
+`has new commits since it was queued: reviewing <head>`. `--rereview` asks for re-reviews as Slack asks and
 review requests get them, and the item then has `"rereview": true`. Reruns and re-reviews keep either. A
 review requested before requests could run once has no `rereview` and keeps its re-reviews. The recheck list's item has
 `"source": "request"`, a reason quoting your text, and `stack`: its position, the stack's size, and each PR of the stack with its

@@ -108,6 +108,42 @@ pub fn list_again(state: &Path, item: &Object, head: &str) -> Result<()> {
     put_on_list(state, item, head, |_| true).map(|_| ())
 }
 
+/// Points item, whose review is about to start, at head, the PR's head on GitHub now, when its PR got
+/// commits since it was queued, so the review reads them, and moves the recheck list's item for it,
+/// and a start-now file that asks for it, along when they are at the head it was queued at; returns the note the round prints, or
+/// None when the head is the same. The parent's head a request pinned, and Review anyway's full
+/// review, go as at any new head (put_on_list); crate::base_change::refresh pins the base again.
+pub fn move_to_head(state: &Path, item: &mut Object, head: &str) -> Result<Option<String>> {
+    let queued = str_of(item, "head_sha").unwrap_or_default().to_string();
+    if head.len() != 40 || head == queued {
+        return Ok(None);
+    }
+    let kind = item.get("kind").cloned();
+    let asked = start_asked(state, item);
+    let mark = read_object(&start_path(state, item));
+    for field in ["base_sha", crate::base_change::FIELD, "force_full"] {
+        item.remove(field);
+    }
+    item.insert("head_sha".into(), json!(head));
+    put_on_list(state, item, head, |listed| {
+        listed.is_some_and(|l| {
+            l.get("kind") == kind.as_ref() && str_of(l, "head_sha") == Some(&queued)
+        })
+    })?;
+    if asked && let Some(mut mark) = mark {
+        mark.insert("head_sha".into(), json!(head));
+        fsx::write_file(
+            &start_path(state, item),
+            &Value::Object(mark).to_string(),
+            false,
+        )?;
+    }
+    Ok(Some(format!(
+        "has new commits since it was queued: reviewing {}",
+        &head[..7]
+    )))
+}
+
 /// Puts a failed review's work item on the recheck list at its own head unless the list holds its PR
 /// already, so later rounds retry it until a review at that head is done or has failed MAX_FAILURES
 /// times, whatever brought the PR in. Returns whether it listed the item.

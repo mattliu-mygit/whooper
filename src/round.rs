@@ -1071,6 +1071,13 @@ pub fn round(user: bool) -> Result<()> {
                         save(&record_path, &Value::Object(record.clone()))?;
                         continue;
                     }
+                    // A review reads the head GitHub has now, as after a push while it waited.
+                    if let Some(look) = look.as_ref().filter(|l| l.state == "open")
+                        && let Some(note) =
+                            work::move_to_head(&state, &mut selected_items[next], &look.head)?
+                    {
+                        println!("--- {} {note}", pr_of(&selected_items[next]));
+                    }
                     // A review fetches the base GitHub has now, as after its parent PR merged and
                     // GitHub deleted the branch it was queued against.
                     if let Some(look) = &look

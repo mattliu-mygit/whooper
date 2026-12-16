@@ -17,7 +17,8 @@ const MARK: &str = "start-now/sample-org-plain-repo-12.json";
 
 /// PR 12 of fake_prs, reviewed an hour ago at an older head (earlier_review), with a re-review of the
 /// PR's head on the recheck list, as a sync queues it once new commits change the code, and a sync's
-/// read of GitHub that finds the PR open at the reviewed head, so that sync queues nothing itself.
+/// read of GitHub that finds the PR open at the reviewed head, so that sync queues nothing itself, and
+/// the round's look that finds it at the queued head.
 /// Reviews take 0.2 seconds, and each adds its run ID to <root>/agents/order. Returns the run ID and
 /// the PR's head.
 pub(crate) fn queued_rereview(w: &Whooper) -> (String, String) {
@@ -34,6 +35,11 @@ pub(crate) fn queued_rereview(w: &Whooper) -> (String, String) {
         "p0": {"pullRequest": {"state": "OPEN", "headRefOid": "a".repeat(40), "baseRefName": "main", "headRefName": "pr-12",
                "isCrossRepository": false, "commits": {"nodes": [{"commit": {"oid": "a".repeat(40)}}]}}}}});
     fs::write(w.fakes.join("graphql.json"), reply.to_string()).unwrap();
+    // The round's look right before the review starts finds the PR at the queued head.
+    let look = json!({"data": {"p0": {"defaultBranchRef": {"name": "main"},
+        "pullRequest": {"state": "OPEN", "headRefOid": head, "baseRefName": "main", "headRefName": "pr-12",
+            "isCrossRepository": false, "commits": {"nodes": []}}}}});
+    fs::write(w.fakes.join("look.json"), look.to_string()).unwrap();
     (id, head)
 }
 

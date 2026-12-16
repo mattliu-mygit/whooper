@@ -157,6 +157,12 @@ pub fn select_work(
             if from_list {
                 finished.push(item.clone());
             }
+        } else if from_list && status == Some("stale") && crate::request::runs_once(item) {
+            // whooper review marked the head stale at its end and listed nothing at the new head.
+            reason = Some(
+                "reviewed at this head; new commits came after, and the request runs once".into(),
+            );
+            finished.push(item.clone());
         } else if status == Some(crate::work::UNQUEUED) {
             reason = Some("taken off the queue by the user at this head".into());
             if from_list {
@@ -564,6 +570,36 @@ mod tests {
             state.record("head3.first_review.json", status, failures);
             assert_eq!(state.selected(&item()), want, "{status} {failures}");
         }
+    }
+
+    #[test]
+    fn a_request_run_once_whose_pr_got_new_commits_during_its_review_is_finished_not_reviewed_again()
+     {
+        // whooper review marks the reviewed head stale and, for a request run once, lists nothing at
+        // the new head, so the request's item at the reviewed head must leave the list.
+        let state = State::new();
+        state.record("head3.first_review.json", "stale", 0);
+        let request = with(
+            &item(),
+            json!({"source": "request", crate::request::REREVIEW: false}),
+        );
+        assert_eq!(
+            got(state.select(&[], std::slice::from_ref(&request))),
+            (
+                vec![],
+                dropped(
+                    &request,
+                    "reviewed at this head; new commits came after, and the request runs once"
+                ),
+                vec![request.clone()]
+            )
+        );
+        // Asked with --rereview, a stale head is still work, as for any listed item.
+        let rereview = with(&request, json!({crate::request::REREVIEW: true}));
+        assert_eq!(
+            got(state.select(&[], std::slice::from_ref(&rereview))).0,
+            vec![rereview.clone()]
+        );
     }
 
     #[test]
