@@ -1220,6 +1220,7 @@ impl Review {
         self.step = "prepare".into();
         self.phase("prepare");
         self.step_log = None;
+        self.keep_pin_when_parent_was_rewritten(&core)?;
         let merge_base = checked(git(&core).args([
             "merge-base",
             &format!("refs/whooper/{}/head", self.run_id),
@@ -1843,6 +1844,43 @@ impl Review {
                 );
             }
         }
+        Ok(())
+    }
+
+    /// A stacked PR whose parent's head moved since it was queued diffs from the parent's head now
+    /// (base_change::refresh) only when the PR's head has that commit, as after a restack onto new
+    /// parent commits. A parent amended or rebased before the PR was restacked has a head the PR's
+    /// history lacks, so the merge base with it would be older than the parent's changes and the
+    /// diff would show them: the review diffs from the pinned head, which the PR's head still has.
+    fn keep_pin_when_parent_was_rewritten(&mut self, core: &Path) -> Result<()> {
+        let change = self.item.get(crate::base_change::FIELD);
+        let Some(pinned) = change
+            .filter(|c| c.get("parent_moved") == Some(&json!(true)))
+            .and_then(|c| c.get("pinned"))
+            .and_then(Value::as_str)
+            .map(String::from)
+        else {
+            return Ok(());
+        };
+        let head = format!("refs/whooper/{}/head", self.run_id);
+        let base = format!("refs/whooper/{}/base", self.run_id);
+        let has = |commit: &str| {
+            git(core)
+                .args(["merge-base", "--is-ancestor", commit, &head])
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success())
+        };
+        if has(&base) || !has(&pinned) {
+            return Ok(());
+        }
+        checked(git(core).args(["update-ref", &base, &pinned]))?;
+        self.item.insert("base_sha".into(), json!(pinned));
+        eprintln!(
+            "whooper-review: the parent's new head isn't in the PR's history yet, so the review diffs from its head when queued, {}",
+            &pinned[..pinned.len().min(7)]
+        );
         Ok(())
     }
 

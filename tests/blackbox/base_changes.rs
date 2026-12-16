@@ -380,6 +380,29 @@ fn a_review_whose_parent_got_commits_since_queued_diffs_from_the_parents_head_no
 }
 
 #[test]
+fn a_review_whose_parent_was_amended_before_it_was_restacked_keeps_its_pinned_parent_head() {
+    let w = Whooper::new();
+    let s = stack(&w);
+    fake_look(&w);
+    // #11 is amended, a new commit on main in place of its old head; #12 still sits on the old one.
+    let origin = w.root().join("origin");
+    w.git(&origin, &["checkout", "--quiet", "-B", "parent", "main"]);
+    fs::write(origin.join("p.txt"), "parent amended\n").unwrap();
+    w.git(&origin, &["add", "."]);
+    w.git(&origin, &["commit", "--quiet", "-m", "parent amended"]);
+    let amended = w.git(&origin, &["rev-parse", "HEAD"]);
+    w.git(&origin, &["checkout", "--quiet", "main"]);
+    queue_pinned(&w, &s.child, &s.parent);
+    answer(&w, &s.child, "parent", &amended, Some(11), None);
+    parent_head(&w, &amended);
+    let (_text, run) = round(&w);
+    // The amended head isn't in #12's history, so diffing from it would add #11's p.txt.
+    assert_eq!(changed(&run), ["c.txt"]);
+    let ran = read_json(&run.join("run.json"));
+    assert_eq!(ran["merge_base"], json!(s.parent));
+}
+
+#[test]
 fn a_review_without_a_pinned_parent_head_diffs_from_the_parents_head_over_githubs_stale_base_commit()
  {
     let w = Whooper::new();

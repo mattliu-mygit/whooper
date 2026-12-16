@@ -18,7 +18,8 @@ use crate::fsx::{Object, str_of};
 
 /// The work item's field that says how refresh changed its base: {from, to, parent, merged, base_sha,
 /// note}, parent and merged as owner/repo#123 or null, and parent_moved, true when the base is the
-/// same branch and only its parent PR's head moved.
+/// same branch and only its parent PR's head moved, with pinned, the parent's head before it moved,
+/// which the review diffs from instead when the PR's head doesn't have the new one yet.
 pub const FIELD: &str = "base_change";
 
 /// A PR GitHub merged from the branch a review was queued against: its number, its last head, and the
@@ -78,7 +79,10 @@ pub fn refresh(item: &mut Object, now: &BaseNow) -> Option<String> {
         let parent = now
             .parent
             .zip(now.parent_head.as_deref().filter(|h| is_sha(h)));
-        let Some(pinned) = str_of(item, "base_sha").filter(|s| is_sha(s)) else {
+        let Some(pinned) = str_of(item, "base_sha")
+            .filter(|s| is_sha(s))
+            .map(String::from)
+        else {
             if let Some(sha) = parent
                 .map(|(_, h)| h)
                 .or(now.base_oid.as_deref().filter(|o| is_sha(o)))
@@ -100,7 +104,7 @@ pub fn refresh(item: &mut Object, now: &BaseNow) -> Option<String> {
         item.insert(
             FIELD.into(),
             json!({"from": from, "to": old, "parent": name(n), "merged": null, "base_sha": head,
-                   "parent_moved": true, "note": note}),
+                   "parent_moved": true, "pinned": pinned, "note": note}),
         );
         return Some(note);
     }

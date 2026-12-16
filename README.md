@@ -1484,10 +1484,12 @@ takes the parent PR's head as GitHub has it now, not the base commit GitHub reco
 GitHub refreshes only when the PR's own head moves. A PR in a stack that whooper request queued keeps
 its parent's head from then; when the parent got commits since, as after a restack, the review takes the
 parent's head now, so the diff still holds only the PR's own changes, and the log and the review page
-say, for example, `Parent #4510 moved since queued: now at 1a2b3c4`. A fetch
+say, for example, `Parent #4510 moved since queued: now at 1a2b3c4`. A parent amended or rebased before
+the PR was restacked has a head the PR's history lacks, so the review diffs from the parent's head when
+queued (`pinned` in `base_change`), which the PR still sits on. A fetch
 that fails anyway looks at the PR once more and, when that changes the base, fetches again before it
 fails as `base_branch_gone`. The work item keeps what changed as `base_change` ({`from`, `to`, `parent`,
-`merged`, `base_sha`, `note`, and `parent_moved` when only the parent's head moved}) at that head, as it
+`merged`, `base_sha`, `note`, and `parent_moved` and `pinned` when only the parent's head moved}) at that head, as it
 keeps `base_sha`.
 
 A review that fails at a cause that stops
