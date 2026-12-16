@@ -936,9 +936,10 @@ once without using one of the two.
 `bin/whooper stop <run-id>` stops a running review: it leaves `stopped-by-user` in the run
 directory, which makes the review fail as `stopped_by_user` and keeps it off the recheck list, and
 waits up to a minute for it to end. `bin/whooper rerun` of a stalled review stops it the same way
-first; of a running review that is not stalled, it still refuses. Of a review that wrote its
-findings and only cleans up, it stops the teardown script, as one that hangs, and waits for the
-cleanup; the review stays as it ended.
+first; of a running review that is not stalled, it still refuses. `bin/whooper stop` of a review
+that wrote its findings and only cleans up stops the teardown script, as one that hangs, and waits
+for the cleanup; the review stays as it ended. `rerun` of such a review queues the new review,
+which waits for that cleanup.
 
 ## Skip a review
 

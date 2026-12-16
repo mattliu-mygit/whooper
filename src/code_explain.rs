@@ -26,7 +26,7 @@ use crate::proc;
 const TAG: &str = "whooper-explain-code";
 const USAGE: &str = "usage: whooper explain-code <run-id> --file <path> --name <name> --lines <first>-<last>, or whooper explain-code <run-id> --file <path> --name <name> --stop";
 /// The folder of a run's explanations.
-const FOLDER: &str = "code-explain";
+pub(crate) const FOLDER: &str = "code-explain";
 /// The longest name the page sends, such as `(*Store).Get` or `lines 40–58`.
 const MAX_NAME: usize = 120;
 /// The most callers and questions an explanation keeps.

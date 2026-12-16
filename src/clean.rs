@@ -48,14 +48,17 @@ use crate::{checkouts, lock, proc};
 /// The folders of a run folder that stay once its review ended: whooper ask's saved asks, the PR's
 /// description with its images (src/description.rs), the captures of what the change does
 /// (src/capture.rs), and the links to the review's skills, which the asks about it read
-/// (src/skill_source.rs), and the folders of a review's several sessions, whose own scratch folders
-/// go (src/sessions.rs). Every other folder there is the review's own (review_folders).
-const KEPT_FOLDERS: [&str; 5] = [
+/// (src/skill_source.rs), the folders of a review's several sessions, whose own scratch folders go
+/// (src/sessions.rs), and the saved explanations of its code (src/code_explain.rs), which the page
+/// can ask for once the review wrote its findings, while its cleanup still runs. Every other folder
+/// there is the review's own (review_folders).
+const KEPT_FOLDERS: [&str; 6] = [
     "asks",
     crate::description::DIR,
     crate::capture::DIR,
     crate::skill_source::FOLDER,
     crate::sessions::DIR,
+    crate::code_explain::FOLDER,
 ];
 
 /// How long a Go build cache file goes unchanged, at least, before trim_go_cache deletes it while a

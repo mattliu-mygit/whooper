@@ -152,6 +152,9 @@ fn leftover(w: &Whooper) -> PathBuf {
     fs::write(run.join("description/1.png"), "png").unwrap();
     fs::create_dir_all(run.join("captures/1/head")).unwrap();
     fs::write(run.join("captures/1/head/1.png"), "png").unwrap();
+    // A saved Explain this code, which stays too.
+    fs::create_dir_all(run.join("code-explain")).unwrap();
+    fs::write(run.join("code-explain/k1.json"), "{}").unwrap();
     fs::write(run.join("run.json"), "{}").unwrap();
     let clone = clone_of(w);
     for (tree, commit) in [("head", &head), ("base", &merge_base)] {
@@ -223,6 +226,7 @@ fn clean_lists_what_killed_reviews_left_and_removes_it_only_with_yes() {
     assert!(run.join("asks/1.json").exists());
     assert!(run.join("description/1.png").exists());
     assert!(run.join("captures/1/head/1.png").exists());
+    assert!(run.join("code-explain/k1.json").exists());
     assert_eq!(w.git(&clone, &["for-each-ref", "refs/whooper/"]), "");
     assert!(!clone.join(".git/worktrees").exists());
 

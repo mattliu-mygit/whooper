@@ -2987,11 +2987,12 @@ fn a_swarm_asks_own_error_output_stays_in_its_whooper_log() {
     let out = a.w.run(&["swarm", RUN_ID, "--angles", "trust", "--json"]);
     let (code, _, stderr) = text(&out);
     assert_eq!(code, Some(0), "{stderr}");
-    wait_for("the ask to fail", || {
+    // The ask may fail before Whooper moves its log under its number, so this waits for both.
+    let log = a.run.join("asks/1.whooper.log");
+    wait_for("the ask to fail and its log", || {
         read_json(&a.run.join("asks/1.json"))["status"] == "failed"
+            && fs::read_to_string(&log).is_ok_and(|l| l.contains("exited 1 without an answer"))
     });
-    let log = fs::read_to_string(a.run.join("asks/1.whooper.log")).unwrap();
-    assert!(log.contains("exited 1 without an answer"), "{log}");
 }
 
 #[test]
