@@ -242,6 +242,22 @@ fn explain_code_refuses_a_file_outside_the_diff_and_saves_why_an_answer_breaks_t
     c.answer_text(&explanation().to_string());
     c.w.ok(&header("1-4"));
     assert_eq!(c.records()[0]["status"], "explained");
+
+    // A test's name is its title, which can run long; a name of two lines is no name.
+    let long = format!(
+        "Test \"{}\"",
+        "gives the point, why, and what to check ".repeat(4)
+    );
+    let mut args = HEADER.to_vec();
+    args[5] = &long;
+    args.push("1-4");
+    c.w.ok(&args);
+    let mut args = HEADER.to_vec();
+    args[5] = "header\nsecond";
+    args.push("1-4");
+    let (code, _, stderr) = out(&c.w.run(&args));
+    assert_eq!(code, Some(1));
+    assert!(stderr.contains("--name takes one line"), "{stderr}");
 }
 
 #[test]

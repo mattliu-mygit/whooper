@@ -27,8 +27,9 @@ const TAG: &str = "whooper-explain-code";
 const USAGE: &str = "usage: whooper explain-code <run-id> --file <path> --name <name> --lines <first>-<last>, or whooper explain-code <run-id> --file <path> --name <name> --stop";
 /// The folder of a run's explanations.
 pub(crate) const FOLDER: &str = "code-explain";
-/// The longest name the page sends, such as `(*Store).Get` or `lines 40–58`.
-const MAX_NAME: usize = 120;
+/// The longest name the page sends, such as `(*Store).Get`, `lines 40–58`, or a test's title,
+/// which can run to a few hundred characters (page/src/regions.ts).
+const MAX_NAME: usize = 500;
 /// The most callers and questions an explanation keeps.
 const MAX_CALLERS: usize = 6;
 const MAX_QUESTIONS: usize = 3;
