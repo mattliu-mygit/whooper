@@ -1243,14 +1243,15 @@ impl Review {
         let slot = self.slot.insert(checkouts::take(&repo)?);
         let (head, base) = (slot.head(), slot.base());
         let worktrees = slot.record();
-        checkouts::put(&core, &head, &head_sha)?;
-        checkouts::put(&core, &base, &merge_base)?;
+        let keep_packages = self.repo.setup.is_some() && !self.skips("setup");
+        checkouts::put(&core, &head, &head_sha, keep_packages)?;
+        checkouts::put(&core, &base, &merge_base, keep_packages)?;
         // Each further session of the agent reviews in a checkout folder of its own, so no session reads
         // another's probe edits (src/sessions.rs).
         for n in 2..=self.whooper.limits.sessions {
             let slot = checkouts::take(&repo)?;
-            checkouts::put(&core, &slot.head(), &head_sha)?;
-            checkouts::put(&core, &slot.base(), &merge_base)?;
+            checkouts::put(&core, &slot.head(), &head_sha, keep_packages)?;
+            checkouts::put(&core, &slot.base(), &merge_base, keep_packages)?;
             let work = work.join(format!("session-{n}"));
             fs::create_dir_all(&work)?;
             self.extras.push(Extra {

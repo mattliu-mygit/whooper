@@ -3086,7 +3086,8 @@ two checkouts as big as the repo's files (about 840 MB each for example-org/widg
 folders, so go builds a review's code at paths an earlier review built at and reuses the cache entries
 of the packages that did not change (see the Go build cache below), and git rewrites only the files
 that differ. The review that takes a folder checks out its commits over what is there, discarding
-changes, and removes every untracked and ignored file but `node_modules` folders; a worktree git
+changes, and removes every untracked and ignored file but, in a repo whose setup script runs,
+`node_modules` folders; a worktree git
 cannot reuse, such as one the clone no longer knows, is checked out anew. So is one an earlier PR's code left hiding files from a
 checkout: a sparse checkout, files marked skip-worktree, whose edits a forced checkout keeps, or
 files marked assume-unchanged, whose later edits git diff doesn't show. Checking for those takes under
@@ -3095,7 +3096,9 @@ reuse it. A review that ends cleans its worktrees the same way, so
 a folder no review holds keeps no file a review made but the JavaScript packages its setup script
 installed. Deleting and reinstalling some 2,800 packages each review took about 10 s a session, and
 macOS's file tracking, indexing, and security tools spent cores on each file; kept, the next
-review's install, such as `bun install --frozen-lockfile`, changes only what its lockfile changes. A
+review's install, such as `bun install --frozen-lockfile`, changes only what its lockfile changes.
+Without a setup script, or with it left out, nothing would bring them up to date for the next
+commit, so they go too. A
 package a PR's lockfile no longer lists can stay installed meanwhile, so a test importing it could
 pass. At its end, a round (one whose poll failed too) deletes the `node_modules` folders of the least
 recently used checkout folders, by when a review last took each, once all of them hold more than

@@ -124,7 +124,9 @@ fn of_clone(clone: &Path, tree: &Path) -> bool {
 
 /// Checks out commit in tree, a worktree of clone, discarding its changes, and removes every untracked
 /// and ignored file there but its node_modules folders; false when git fails.
-fn reset(tree: &Path, commit: &str) -> bool {
+/// Checks commit out over tree and removes every untracked and ignored file, but its node_modules
+/// folders when keep_packages, as a setup script that installs them each time brings them up to date.
+fn reset(tree: &Path, commit: &str, keep_packages: bool) -> bool {
     let ok = |command: &mut Command| {
         command
             .stdout(Stdio::null())
@@ -132,8 +134,13 @@ fn reset(tree: &Path, commit: &str) -> bool {
             .status()
             .is_ok_and(|s| s.success())
     };
+    let keep: &[&str] = if keep_packages {
+        &["-e", NODE_MODULES]
+    } else {
+        &[]
+    };
     ok(git(tree).args(["checkout", "--quiet", "--force", "--detach", commit]))
-        && ok(git(tree).args(["clean", "--quiet", "-ffdx", "-e", NODE_MODULES]))
+        && ok(git(tree).args(["clean", "--quiet", "-ffdx"]).args(keep))
 }
 
 /// Whether tree's worktree hides files or their changes, as a PR's own code may leave it for the next
@@ -168,10 +175,12 @@ fn hides_files(tree: &Path) -> bool {
 
 /// Puts commit in tree as a worktree of clone that holds nothing else: the worktree there reset to it,
 /// or a new one when tree holds none git can reuse or one that hides files (hides_files). git's error output is passed on. Run under the
-/// clone's flock, since a checkout fetches the files the blob-less clone lacks.
-pub fn put(clone: &Path, tree: &Path, commit: &str) -> Result<()> {
+/// clone's flock, since a checkout fetches the files the blob-less clone lacks. keep_packages keeps
+/// the node_modules folders an earlier review installed, for a repo whose setup script installs them
+/// again (NODE_MODULES); without one, nothing would bring them up to date for this commit.
+pub fn put(clone: &Path, tree: &Path, commit: &str, keep_packages: bool) -> Result<()> {
     if fs::symlink_metadata(tree).is_ok() {
-        if of_clone(clone, tree) && !hides_files(tree) && reset(tree, commit) {
+        if of_clone(clone, tree) && !hides_files(tree) && reset(tree, commit, keep_packages) {
             return Ok(());
         }
         fs::remove_dir_all(tree).or_else(|_| fs::remove_file(tree))?;
@@ -194,7 +203,7 @@ pub fn put(clone: &Path, tree: &Path, commit: &str) -> Result<()> {
 /// to clean, the next review to take the folder cleans.
 pub fn clean(clone: &Path, tree: &Path) {
     if of_clone(clone, tree) {
-        reset(tree, "HEAD");
+        reset(tree, "HEAD", true);
     }
 }
 

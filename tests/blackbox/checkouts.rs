@@ -130,6 +130,12 @@ fn reviews_one_after_another_reuse_one_checkout_folder_and_find_only_their_own_c
 fn a_checkout_folder_keeps_its_node_modules_folders_and_drops_every_other_file_a_review_made() {
     let w = Whooper::new();
     let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
+    // A repo whose setup script installs its packages, so each review's setup brings them up to date.
+    script(&w.root().join("config/setup.sh"), "true");
+    w.set_config(
+        "[repos.\"sample-org/plain-repo\"]\n",
+        "[repos.\"sample-org/plain-repo\"]\nsetup = \"setup.sh\"\n",
+    );
     // As a setup script's installs and a build leave them.
     w.fake_claude(
         "for f in node_modules/a/index.js web/node_modules/b/index.js dist/out.js; do mkdir -p \"$WHOOPER_HEAD/${f%/*}\"; echo x > \"$WHOOPER_HEAD/$f\"; done;",
@@ -147,6 +153,21 @@ fn a_checkout_folder_keeps_its_node_modules_folders_and_drops_every_other_file_a
         "index.js\n"
     );
     assert!(checkout_folder(&w, 0).join("last-used").is_file());
+
+    // Without a setup script nothing would bring them up to date, so the next review starts
+    // without them.
+    w.set_config(
+        "[repos.\"sample-org/plain-repo\"]\nsetup = \"setup.sh\"\n",
+        "[repos.\"sample-org/plain-repo\"]\n",
+    );
+    w.fake_claude("ls \"$WHOOPER_HEAD/node_modules/a\" > \"${0%/*}/installed\" 2>&1;");
+    review(&w, &item);
+    assert!(!head.join("node_modules").exists());
+    assert!(
+        !fs::read_to_string(w.fakes.join("installed"))
+            .unwrap()
+            .contains("index.js")
+    );
 }
 
 #[test]

@@ -283,11 +283,12 @@ fn prepare(
 ) -> Result<()> {
     let folder = &workspace.folder;
     let_go(whooper, folder);
-    let clone = whooper.repo(repo)?.clone;
+    let config = whooper.repo(repo)?;
+    let (clone, keep_packages) = (config.clone.clone(), config.setup.is_some());
     {
         let _held = lock::clone_write(&clone.join(".git"))?;
-        crate::checkouts::put(&clone, &workspace.head(), head)?;
-        crate::checkouts::put(&clone, &workspace.base(), merge_base)?;
+        crate::checkouts::put(&clone, &workspace.head(), head, keep_packages)?;
+        crate::checkouts::put(&clone, &workspace.base(), merge_base, keep_packages)?;
     }
     for name in ["setup.env", "changed.txt", "setup.log", "teardown.log"] {
         let _ = fs::remove_file(folder.join(name));
