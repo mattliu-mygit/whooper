@@ -400,6 +400,10 @@ fn a_review_whose_parent_was_amended_before_it_was_restacked_keeps_its_pinned_pa
     assert_eq!(changed(&run), ["c.txt"]);
     let ran = read_json(&run.join("run.json"));
     assert_eq!(ran["merge_base"], json!(s.parent));
+    // The prompt names the commit the diff starts at, not the amended head.
+    let prompt = fs::read_to_string(run.join("prompt.md")).unwrap();
+    assert!(prompt.contains(&s.parent), "{prompt}");
+    assert!(!prompt.contains(&amended), "{prompt}");
 }
 
 #[test]

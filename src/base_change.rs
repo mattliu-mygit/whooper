@@ -19,7 +19,8 @@ use crate::fsx::{Object, str_of};
 /// The work item's field that says how refresh changed its base: {from, to, parent, merged, base_sha,
 /// note}, parent and merged as owner/repo#123 or null, and parent_moved, true when the base is the
 /// same branch and only its parent PR's head moved, with pinned, the parent's head before it moved,
-/// which the review diffs from instead when the PR's head doesn't have the new one yet.
+/// which the review diffs from instead when the PR's head doesn't have the new one yet, setting
+/// base_sha to it and kept_pin.
 pub const FIELD: &str = "base_change";
 
 /// A PR GitHub merged from the branch a review was queued against: its number, its last head, and the
@@ -168,6 +169,13 @@ pub fn prompt_line(item: &Object) -> Option<String> {
     if change.get("parent_moved") == Some(&json!(true))
         && let (Some(parent), Some(sha)) = (str_of(change, "parent"), str_of(change, "base_sha"))
     {
+        // The review kept the parent's head from when it was queued (review.rs), as the PR isn't
+        // restacked on the parent's amended head yet.
+        if change.get("kept_pin") == Some(&json!(true)) {
+            return Some(format!(
+                "\n- Its parent {parent} was amended or rebased after Whooper queued it, and this PR isn't restacked on it yet. The merge base above is taken from {parent}'s head when queued, {sha}: the diff holds only this PR's own changes. Review those; {parent}'s changes are its own review's."
+            ));
+        }
         return Some(format!(
             "\n- Its parent {parent} got new commits after Whooper queued it. The merge base above is taken from {parent}'s head now, {sha}: the diff holds only this PR's own changes. Review those; {parent}'s changes are its own review's."
         ));

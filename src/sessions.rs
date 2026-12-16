@@ -263,10 +263,19 @@ pub fn merge(same: &[(String, String)], sessions: &[Session]) -> Option<Merged> 
     for s in &order {
         for f in list(result(s), "findings") {
             let f = prefixed(f, s.n);
-            match groups.iter_mut().find(|g| {
-                !g.members.contains(&s.n)
-                    && (same_finding(&g.finding, &f) || judged(&g.finding, &f))
-            }) {
+            // The strongest match first: a group at the finding's place and kind, then one the title
+            // rule matches, then one the judge called the same, so an exact duplicate never joins
+            // an earlier nearby comment whose title shares words with it.
+            let open = |g: &Group| !g.members.contains(&s.n);
+            let tests: [&dyn Fn(&Value) -> bool; 3] = [
+                &|g| same_place(g, &f) && g["kind"] == f["kind"],
+                &|g| same_finding(g, &f),
+                &|g| judged(g, &f),
+            ];
+            let at = tests
+                .iter()
+                .find_map(|test| groups.iter().position(|g| open(g) && test(&g.finding)));
+            match at.map(|i| &mut groups[i]) {
                 Some(g) => g.members.push(s.n),
                 None => groups.push(Group {
                     finding: f,
@@ -699,6 +708,27 @@ mod tests {
         assert_eq!(ids(&merged), ["s1-f1", "s1-f2", "s2-f2", "s2-f3"]);
         assert_eq!(
             merged.record["findings"]["s1-f1"]["found_by"],
+            json!([1, 2])
+        );
+    }
+
+    #[test]
+    fn a_finding_joins_the_group_at_its_place_and_kind_before_one_whose_title_shares_words() {
+        let bug = finding(
+            "f1",
+            API,
+            100,
+            "caller_visible_bug",
+            "Cursor parse error returns status 500",
+        );
+        let nit = |id: &str| finding(id, API, 105, "nit", "Cursor parse error message wording");
+        let one = result("look_first", "r", vec![bug, nit("f2")], vec![]);
+        let two = result("look_first", "r", vec![nit("f1")], vec![]);
+        let merged = merge(&[], &[session(1, one), session(2, two)]).unwrap();
+        assert_eq!(ids(&merged), ["s1-f1", "s1-f2"]);
+        assert_eq!(merged.record["findings"]["s1-f1"]["found_by"], json!([1]));
+        assert_eq!(
+            merged.record["findings"]["s1-f2"]["found_by"],
             json!([1, 2])
         );
     }

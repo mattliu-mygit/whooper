@@ -1877,6 +1877,14 @@ impl Review {
         }
         checked(git(core).args(["update-ref", &base, &pinned]))?;
         self.item.insert("base_sha".into(), json!(pinned));
+        if let Some(change) = self
+            .item
+            .get_mut(crate::base_change::FIELD)
+            .and_then(Value::as_object_mut)
+        {
+            change.insert("base_sha".into(), json!(pinned));
+            change.insert("kept_pin".into(), json!(true));
+        }
         eprintln!(
             "whooper-review: the parent's new head isn't in the PR's history yet, so the review diffs from its head when queued, {}",
             &pinned[..pinned.len().min(7)]
