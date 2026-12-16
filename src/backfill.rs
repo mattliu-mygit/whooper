@@ -25,8 +25,9 @@
 //! and git's gc never drops one, so without a cap it grows towards the repo's whole history and every
 //! branch's files. Before it fetches, a backfill measures the clone, and above [cache] clone_gb it drops
 //! every file content the clone fetched (drop_contents), down to its commits and trees, then fills the
-//! window again. It fetches only while the clone takes at most 3/4 of the cap, so its own fetches never
-//! take the clone over the cap and into another drop.
+//! window again. It fetches only while the clone takes at most 3/4 of the cap, so its own fetches seldom
+//! take the clone over the cap and into another drop; one batch of large files still can, and then
+//! each backfill drops and fetches the window again until clone_gb is raised or history_days lowered.
 //!
 //! whooper run starts a backfill of every clone in the cache as it starts and every BACKFILL_EVERY
 //! after (src/round.rs), and logs its lines; whooper backfill runs one now.
@@ -48,7 +49,7 @@ const BATCH: usize = 50_000;
 /// How long each git command of a backfill may take, past which it counts the network as too slow and
 /// stops; the next backfill goes on from there. A drop also waits this long at most for the clone's
 /// flock, as a review's fetch or an ask's git read may hold it.
-const GIT_LIMIT: Duration = Duration::from_secs(5 * 60);
+pub(crate) const GIT_LIMIT: Duration = Duration::from_secs(5 * 60);
 
 /// How old a pack git left half-written (tmp_*) is, at least, for a drop to delete it: no fetch runs
 /// that long.

@@ -1719,8 +1719,6 @@ notes = "notes.md"
         }
     }
 
-    /// Agents copy the style of the text they read, so the prompts and schemas keep
-    /// prompts/writing.md's rule against em dashes too.
     #[test]
     fn the_ask_prompt_steers_history_questions_away_from_unbounded_pickaxe_searches() {
         let dir = tempfile::tempdir().unwrap();
@@ -1834,6 +1832,8 @@ notes = "notes.md"
         assert!(run.join("skills/review-skill").is_dir());
     }
 
+    /// Agents copy the style of the text they read, so the prompts and schemas keep
+    /// prompts/writing.md's rule against em dashes too.
     #[test]
     fn prompts_and_schemas_have_no_em_dashes() {
         for dir in ["prompts", "schemas"] {

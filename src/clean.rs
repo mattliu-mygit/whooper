@@ -537,9 +537,10 @@ pub fn clean(yes: bool) -> Result<()> {
                 "; dropped the file contents it fetched, down to {}",
                 size(disk_usage(&clone))
             ),
-            (true, true) => {
-                "; another command held it for 5 minutes, so it drops nothing now".into()
-            }
+            (true, true) => format!(
+                "; another command held it for {} minutes, so it drops nothing now",
+                crate::backfill::GIT_LIMIT.as_secs() / 60
+            ),
         };
         println!(
             "  {:>8}  {}, the repo's clone, whose file contents whooper run fills in for {history}, and drops once it takes more than [cache] clone_gb = {}{what}",
