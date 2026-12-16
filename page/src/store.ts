@@ -64,6 +64,7 @@ export type Place =
   | { kind: "home" }
   | { kind: "past" }
   | { kind: "causes" }
+  | { kind: "cleanups" }
   | { kind: "settings" }
   | { kind: "review"; runId: string }
   | { kind: "cause"; cause: string }
@@ -76,6 +77,7 @@ export function placeOf(route: string | null): Place {
   if (route === "/") return { kind: "home" };
   if (route === "/past") return { kind: "past" };
   if (route === "/causes") return { kind: "causes" };
+  if (route === "/cleanups") return { kind: "cleanups" };
   if (route === "/settings") return { kind: "settings" };
   const match = route ? /^\/(reviews|causes)\/([^/]+)$/.exec(route) : null;
   if (!match) return null;
@@ -1745,6 +1747,15 @@ export function createPageStore(link: HostLink) {
       return { queued, started, paused, stopped, refused };
     },
     check,
+    /** Runs failed cleanup `id`'s teardown script again (whooper cleanup), then reads the status, so
+     * one that succeeded leaves the Cleanups tab. Rejects with why it failed again. */
+    async cleanUp(id: string) {
+      try {
+        await call("cleanup", [id, "--json"]);
+      } finally {
+        await readStatus();
+      }
+    },
     start,
     checkOnceRunning,
     /** How far the round that runs got, as whooper-status says, or null while none runs or for a

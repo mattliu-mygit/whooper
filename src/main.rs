@@ -15,6 +15,7 @@ mod carried;
 mod check;
 mod checkouts;
 mod clean;
+mod cleanups;
 mod code_explain;
 mod config;
 mod connections;
@@ -301,6 +302,12 @@ enum Command {
         #[arg(allow_hyphen_values = true, num_args = 0.., trailing_var_arg = true)]
         args: Vec<String>,
     },
+    /// Runs a failed cleanup's teardown script again, as it ran, once nothing holds its checkout
+    /// folder; whooper status lists failed cleanups.
+    Cleanup {
+        #[arg(allow_hyphen_values = true, num_args = 0.., trailing_var_arg = true)]
+        args: Vec<String>,
+    },
     /// For an ask's agent: runs the repo's setup script for the ask's checkout folder, which
     /// WHOOPER_ASK_WORKSPACE names, and prints how to use the variables it leaves; teardown runs the
     /// teardown script.
@@ -570,6 +577,7 @@ fn run(cli: Cli) -> Result<()> {
         Command::ReviewLocal { args } => return local::review_local(&args),
         Command::AskRead { args } => return ask_read::ask_read(&args),
         Command::AskSetup { args } => return ask_workspace::ask_setup(&args),
+        Command::Cleanup { args } => return cleanups::cleanup(&args),
         Command::AgentEnv { args } => return agent::github::agent_env(&args),
         Command::RewritePlaces { args } => return rewrite::rewrite_places(&args),
         Command::Explain { args } => return rewrite::explain(&args),

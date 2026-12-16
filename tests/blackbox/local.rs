@@ -433,6 +433,69 @@ fn swarm_starts_the_swarm_on_the_finished_review_and_wait_waits_for_its_answers(
 }
 
 #[test]
+fn a_failed_teardown_is_listed_and_cleanup_runs_it_again() {
+    let w = Whooper::new();
+    let top = checkout(&w);
+    reviewing_claude(&w);
+    let fixed = w.root().join("fixed");
+    script(
+        &w.root().join("config/setup.sh"),
+        "echo DB_PASSWORD=secret-pw > \"$WHOOPER_SETUP_ENV\"",
+    );
+    script(
+        &w.root().join("config/teardown.sh"),
+        &format!(
+            "echo stopping db; echo \"$DB_PASSWORD\" > '{}'; [ -e '{}' ] || {{ echo 'docker: daemon not running' >&2; exit 3; }}",
+            w.root().join("password").display(),
+            fixed.display()
+        ),
+    );
+    w.set_config(
+        "[repos.\"sample-org/plain-repo\"]\n",
+        "[repos.\"sample-org/plain-repo\"]\nsetup = \"setup.sh\"\nteardown = \"teardown.sh\"\n",
+    );
+    let out = w.run(&["review-local", top.to_str().unwrap(), "--wait"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let status: Value = serde_json::from_str(&w.ok(&["status"])).unwrap();
+    let failed = &status["cleanups"][0];
+    assert_eq!(failed["kind"], "review");
+    assert_eq!(failed["why"], "exited 3");
+    assert!(
+        failed["log_tail"]
+            .as_str()
+            .unwrap()
+            .contains("docker: daemon not running"),
+        "{failed}"
+    );
+    // The variables stay out of the status, as they can hold the setup script's passwords.
+    assert!(failed.get("env").is_none() && !status.to_string().contains("secret-pw"));
+    let id = failed["id"].as_str().unwrap().to_string();
+
+    // Run again, it fails again until its cause is fixed, then succeeds and is forgotten.
+    let again = w.run(&["cleanup", &id, "--json"]);
+    assert_eq!(again.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&again.stderr).contains("exited 3"));
+    fs::write(&fixed, "").unwrap();
+    let log = PathBuf::from(failed["log"].as_str().unwrap());
+    let cleaned: Value = serde_json::from_str(&w.ok(&["cleanup", &id, "--json"])).unwrap();
+    assert_eq!(cleaned["cleaned"], true);
+    // The record and its log go once it succeeds.
+    assert!(!log.exists());
+    // With the variables it ran with first.
+    assert_eq!(
+        fs::read_to_string(w.root().join("password")).unwrap(),
+        "secret-pw\n"
+    );
+    let status: Value = serde_json::from_str(&w.ok(&["status"])).unwrap();
+    assert_eq!(status["cleanups"], serde_json::json!([]));
+}
+
+#[test]
 fn stop_ends_a_local_reviews_teardown_that_hangs() {
     let w = Whooper::new();
     let top = checkout(&w);

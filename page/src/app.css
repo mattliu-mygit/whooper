@@ -1229,6 +1229,22 @@ ul {
   font-weight: var(--s-weight-medium);
 }
 
+.w-cause .w-cleanup-log {
+  margin: 0;
+  padding: var(--s-space-8);
+  max-height: 16rem;
+  overflow: auto;
+  border-radius: var(--s-card-radius);
+  background: var(--s-surface-sunken, var(--s-surface));
+  font-family: var(--s-font-mono, monospace);
+  font-size: var(--s-size-xs);
+  white-space: pre-wrap;
+}
+
+.w-cause > button {
+  justify-self: start;
+}
+
 .w-cause .w-cause-review {
   padding: var(--s-space-8);
   font-size: var(--s-size-sm);

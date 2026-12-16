@@ -524,3 +524,49 @@ describe("selecting rows to act on several reviews at once", () => {
     expect(host.calls("retry")).toEqual([["--item", first, "--item", refused]]);
   });
 });
+
+describe("the Cleanups tab", () => {
+  const failed = {
+    id: "20310727T010246Z-12-1",
+    kind: "review" as const,
+    repo: "example-org/widgets",
+    pr: 12,
+    run_id: "20310727T010246Z-12",
+    script: "/config/teardown.sh",
+    folder: "/checkouts/example-org-widgets/0",
+    log: "/state/cleanups/20310727T010246Z-12-1.log",
+    why: "exited 3",
+    at: "2031-07-27T10:00:00Z",
+    log_tail: "stopping db\ndocker: daemon not running",
+  };
+
+  it("lists each failed cleanup with why and its log, and Clean up runs it again; with none left, the tab goes once another shows", async () => {
+    const host = renderWithFakeHost({ openOnReady: "/", status: { cleanups: [failed] } });
+    expect(await screen.findByRole("heading", { name: "Reviews" })).toBeInTheDocument();
+    await waitFor(() => expect(tab("Cleanups")).toHaveTextContent("Cleanups1"));
+    fireEvent.click(tab("Cleanups"));
+    expect(await screen.findByRole("heading", { name: "Cleanups" })).toBeInTheDocument();
+    const item = screen.getByRole("region", { name: "widgets#12 · review teardown" });
+    expect(item).toHaveTextContent("exited 3");
+    expect(item).toHaveTextContent("docker: daemon not running");
+
+    fireEvent.click(within(item).getByRole("button", { name: "Clean up" }));
+    await waitFor(() => expect(host.calls("cleanup")).toEqual([[failed.id, "--json"]]));
+    expect(await screen.findByText("No cleanup failed.")).toBeInTheDocument();
+    // The tab stays while it shows, and goes once another tab does.
+    expect(tab("Cleanups").textContent).toBe("Cleanups");
+    fireEvent.click(tab("Reviews"));
+    await waitFor(() => expect(within(screen.getByRole("navigation", { name: "Whooper" })).queryByRole("button", { name: /^Cleanups/ })).toBeNull());
+  });
+
+  it("keeps a cleanup that fails again, beside why", async () => {
+    renderWithFakeHost({
+      openOnReady: "/cleanups",
+      status: { cleanups: [failed] },
+      refuse: (action) => (action === "cleanup" ? "whooper-cleanup: /config/teardown.sh exited 3; see the log" : null),
+    });
+    const item = await screen.findByRole("region", { name: "widgets#12 · review teardown" });
+    fireEvent.click(within(item).getByRole("button", { name: "Clean up" }));
+    expect(await within(item).findByText(/exited 3; see the log/)).toBeInTheDocument();
+  });
+});

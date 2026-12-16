@@ -538,6 +538,9 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
   }
 
   /** What bin/whooper-status --json prints, with the user's marks and submissions since. */
+  /** The failed cleanups whooper cleanup ran again, which succeeded. */
+  const cleaned = new Set<string>();
+
   function status(): WhooperStatus {
     const all = marked();
     return { ...all, items: all.items.slice(0, STATUS_ITEMS), truncated: all.items.length > STATUS_ITEMS };
@@ -580,6 +583,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
   /** The status with the user's marks and submissions since, its items all of them. */
   function marked(): WhooperStatus {
     const base: WhooperStatus = { ...fixtures.status(), ...structuredClone(options.status) };
+    if (base.cleanups) base.cleanups = base.cleanups.filter((c) => !cleaned.has(c.id));
     for (const review of base.reviews) {
       review.skipped_by_user = skipped.has(review.run_id);
       if (skipReasons.has(review.run_id)) review.skip_reason = skipReasons.get(review.run_id);
@@ -1317,6 +1321,11 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     switch (action) {
       case "status":
         return status();
+      case "cleanup":
+        // As whooper cleanup: the script succeeded, so the failure is forgotten.
+        cleaned.add(runId);
+        changed([`cleanups/${runId}.json`]);
+        return { id: runId, cleaned: true };
       case "reviews":
         return reviewList(args);
       case "show-review":

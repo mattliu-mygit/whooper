@@ -923,7 +923,7 @@ impl Review {
         self.step = "setup".into();
         self.phase("setup");
         self.step_log = Some(folder.join("setup.log"));
-        let (code, out, text) = self.run_repo_script(script, "setup", folder, work, env)?;
+        let (code, out, text) = self.run_repo_script(script, "setup", folder, work, env, None)?;
         eprint!("{text}");
         if code != 0 {
             let last = text.lines().rev().find(|l| !l.trim().is_empty());
@@ -946,7 +946,7 @@ impl Review {
         Ok((out.trim_end_matches('\n').to_string(), extra))
     }
 
-    /// Runs the repo's setup or teardown script, named name, as run_script does with env, with its
+    /// Runs the repo's setup or teardown script, named name, as run_script does with env and limit, with its
     /// stdout in work/<name>.out and its stderr in folder's <name>.log, which once the script ends
     /// starts with the stdout too, so the session's folder keeps everything the script printed. Returns
     /// its exit code, stdout, and stderr; a stop still leaves the log.
@@ -957,6 +957,7 @@ impl Review {
         folder: &Path,
         work: &Path,
         env: &[(String, String)],
+        limit: Option<Duration>,
     ) -> Result<(i32, String, String)> {
         let out_file = work.join(format!("{name}.out"));
         let log = folder.join(format!("{name}.log"));
@@ -964,7 +965,7 @@ impl Review {
         command
             .stdout(fs::File::create(&out_file)?)
             .stderr(fs::File::create(&log)?);
-        let ended = self.run_script(command, env);
+        let ended = self.run_script(command, env, limit);
         let out = fsx::read_text(&out_file).unwrap_or_default();
         let err = fsx::read_text(&log).unwrap_or_default();
         if !out.is_empty() {
@@ -1006,8 +1007,13 @@ impl Review {
 
     /// Runs a program in a session of its own with env, a session's environment, and only the agents'
     /// GitHub access, since the setup script and the steps run the PR's code (agent::github::seal), and
-    /// waits for it; a stop stops it and the review.
-    fn run_script(&self, mut command: Command, env: &[(String, String)]) -> Result<i32> {
+    /// waits for it, up to limit; a stop stops it and the review, and limit stops it with why.
+    fn run_script(
+        &self,
+        mut command: Command,
+        env: &[(String, String)],
+        limit: Option<Duration>,
+    ) -> Result<i32> {
         command.envs(env.iter().map(|(k, v)| (k, v)));
         agent::github::seal(&mut command, &self.whooper, None);
         command.stdin(Stdio::null());
@@ -1015,9 +1021,13 @@ impl Review {
         if let Some(watch) = &self.watch {
             watch.started(child.id() as i32);
         }
-        match proc::wait(&mut child, None) {
+        match proc::wait(&mut child, limit) {
             Ended::Exited(code) => Ok(code),
-            _ => Err(proc::stopped()),
+            Ended::TimedOut => Err(Exit::new(
+                1,
+                crate::cleanups::why(Ended::TimedOut).unwrap_or_default(),
+            )),
+            Ended::Stopped => Err(proc::stopped()),
         }
     }
 
@@ -1043,7 +1053,7 @@ impl Review {
     /// finds, and even if it fails, the review goes on.
     fn run_step_in(&self, name: &str, folder: &Path, what: &str) -> Result<()> {
         self.phase(name);
-        if self.run_script(self.step_command(name, folder)?, &self.env)? != 0 {
+        if self.run_script(self.step_command(name, folder)?, &self.env, None)? != 0 {
             eprintln!("whooper-review: the {name} step failed, so the review has no {what}");
         }
         Ok(())
@@ -2409,32 +2419,77 @@ impl Review {
         }
         // From now on a signal stops only the teardown script, so it cannot cut the cleanup short.
         proc::clear();
-        // Each session whose setup script got its environment, the first's in the run directory.
-        let mut torn = vec![(self.run.clone(), self.work.clone(), self.env.clone())];
+        // Each session whose setup script got its environment, the first's in the run directory, with
+        // its number and checkout folder.
+        let first = self.slot.as_ref().map(|s| s.folder.clone());
+        let mut torn = vec![(
+            self.run.clone(),
+            self.work.clone(),
+            self.env.clone(),
+            1,
+            first,
+        )];
         torn.extend(self.extras.iter().map(|e| {
             (
                 crate::sessions::dir(&self.run, e.n),
                 e.work.clone(),
                 e.env.clone(),
+                e.n,
+                Some(e.slot.folder.clone()),
             )
         }));
         // A local review that left out the setup script has nothing for the teardown script to remove.
         let teardown = self.repo.teardown.as_ref().filter(|_| !self.skips("setup"));
         if let Some(teardown) = teardown {
-            for (folder, work, env) in torn.iter().filter(|(.., env)| !env.is_empty()) {
+            for (folder, work, env, n, checkout) in
+                torn.iter().filter(|(_, _, env, ..)| !env.is_empty())
+            {
                 self.phase("teardown");
-                // The session's folder keeps what it printed as teardown.log.
-                match self.run_repo_script(teardown, "teardown", folder, work, env) {
-                    Ok((0, out, err)) => eprint!("{out}{err}"),
-                    Ok((_, out, err)) => {
+                // The session's folder keeps what it printed as teardown.log. One that fails or runs
+                // over its limit is recorded, so the page's Cleanups tab can run it again.
+                let ended = self.run_repo_script(
+                    teardown,
+                    "teardown",
+                    folder,
+                    work,
+                    env,
+                    Some(crate::cleanups::LIMIT),
+                );
+                let why = match ended {
+                    Ok((0, out, err)) => {
                         eprint!("{out}{err}");
-                        eprintln!(
-                            "whooper-review: {} failed; see {}",
-                            teardown.display(),
-                            folder.join("teardown.log").display()
+                        None
+                    }
+                    Ok((code, out, err)) => {
+                        eprint!("{out}{err}");
+                        crate::cleanups::why(Ended::Exited(code))
+                    }
+                    Err(e) if e.message.is_empty() => Some("was stopped".to_string()),
+                    Err(e) => Some(e.message),
+                };
+                if let Some(why) = why {
+                    let log = folder.join("teardown.log");
+                    eprintln!(
+                        "whooper-review: {} {why}; see {}",
+                        teardown.display(),
+                        log.display()
+                    );
+                    if let Some(checkout) = checkout {
+                        crate::cleanups::record(
+                            &crate::cleanups::Failed {
+                                id: format!("{}-{n}", self.run_id),
+                                kind: "review",
+                                repo: str_of(&self.item, "repo").unwrap_or_default(),
+                                pr: self.item.get("pr").and_then(Value::as_u64),
+                                run_id: &self.run_id,
+                                script: teardown,
+                                env,
+                                folder: checkout,
+                                log: &log,
+                            },
+                            &why,
                         );
                     }
-                    Err(_) => eprintln!("whooper-review: {} failed", teardown.display()),
                 }
                 proc::clear();
             }

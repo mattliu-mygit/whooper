@@ -256,6 +256,9 @@ export interface WhooperStatus {
   /** How many rounds started on each of the last 15 local days, oldest first and today last, by how
    * they ended: date is the local day, such as 2031-07-30. An older Whooper leaves it out. */
   rounds_by_day?: { date: string; done: number; poll_failed: number; interrupted: number; skipped: number }[];
+  /** Teardown scripts that failed or ran over their limit, newest first, which the Cleanups tab lists.
+   * An older Whooper leaves it out. */
+  cleanups?: FailedCleanup[];
   // Prompting Time's status format 2 (schemas/prompting-time-status.json), beside format 1.
   format: 2;
   /** Whooper's row in Prompting Time, such as "Running · next poll 3:45 PM". */
@@ -265,6 +268,23 @@ export interface WhooperStatus {
   /** The newest review of each PR the user did not remove, at most 50, current before finished. */
   items: StatusItem[];
   truncated: boolean;
+}
+
+/** A teardown script that failed after a review's session or an Ask conversation (src/cleanups.rs):
+ * its ID, which `cleanup` takes, the review's or conversation's repo, PR, and run, the script, the
+ * checkout folder it ran for, its log and that log's last lines, why it failed, and when. */
+export interface FailedCleanup {
+  id: string;
+  kind: "review" | "ask";
+  repo: string;
+  pr: number | null;
+  run_id: string;
+  script: string;
+  folder: string;
+  log: string;
+  log_tail: string;
+  why: string;
+  at: string;
 }
 
 /** A dot of status format 2: error red, attention orange, success green, running uncolored, idle none. */

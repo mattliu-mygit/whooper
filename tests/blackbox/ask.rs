@@ -2152,6 +2152,47 @@ fn a_new_conversation_gets_no_packages_an_old_one_installed() {
 }
 
 #[test]
+fn a_conversations_teardown_that_fails_is_listed_for_cleanup() {
+    let a = Ask::new();
+    let top = a.on_a_clone();
+    let folder = top.join("ask-0");
+    a.w.set_config(
+        "[repos.\"sample-org/plain-repo\"]\n",
+        "[repos.\"sample-org/plain-repo\"]\nsetup = \"setup.sh\"\nteardown = \"teardown.sh\"\n",
+    );
+    script(
+        &a.w.config.with_file_name("setup.sh"),
+        "echo DB_URL=postgres://x >> \"$WHOOPER_SETUP_ENV\"",
+    );
+    script(
+        &a.w.config.with_file_name("teardown.sh"),
+        "echo 'compose: no such project' >&2; exit 4",
+    );
+    a.w.fake(
+        "claude",
+        r#"ask-setup > /dev/null 2>&1
+printf '{"type": "result", "subtype": "success", "result": "%s"}\n' "Checked.""#,
+    );
+    assert_eq!(text(&a.ask(&[RUN_ID, QUESTION])).0, Some(0));
+    a.age(&folder);
+    assert_eq!(text(&a.ask(&[RUN_ID, "Another?"])).0, Some(0));
+
+    let status: Value = serde_json::from_str(&a.w.ok(&["status"])).unwrap();
+    let failed = &status["cleanups"][0];
+    assert_eq!(
+        (&failed["kind"], &failed["why"], &failed["run_id"]),
+        (&json!("ask"), &json!("exited 4"), &json!(RUN_ID)),
+        "{failed}"
+    );
+    assert!(
+        failed["log_tail"]
+            .as_str()
+            .unwrap()
+            .contains("compose: no such project")
+    );
+}
+
+#[test]
 fn ask_setup_runs_the_setup_script_once_and_teardown_runs_on_stop_and_once_idle() {
     let a = Ask::new();
     let top = a.on_a_clone();

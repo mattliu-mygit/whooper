@@ -2757,6 +2757,18 @@ reviews start ahead of it. The round itself ends only once every review it start
 included, and trims the Go build cache after each one's cleanup. A review that fails still counts
 as running until its cleanup ends.
 
+A teardown script that exits other than 0, or runs past 10 minutes, which Whooper then stops, is a
+failed cleanup, after a review's session or an Ask conversation alike, since what the setup script
+started, such as containers, may still run. Whooper records it in `cleanups/<id>.json` in its state
+folder, with the variables the script ran with and a copy of its log, `cleanups/<id>.log`. While one
+is recorded, the page's sidebar shows a **Cleanups** tab, with how many: each failed cleanup, newest
+first, with what it ran after (`widgets#12 · review teardown`), why (`exited 3`, or `ran over 10
+minutes, so Whooper stopped it`), when, its log's last 20 lines, and **Clean up**, which runs
+`whooper cleanup <id>`: the script again, with the same variables, once no review or ask holds its
+checkout folder, refused meanwhile. When it succeeds, the record and its log go; when it fails
+again, the record says why. `whooper status` lists them under `cleanups`, without the variables,
+which can hold the setup script's passwords.
+
 A run that passes
 `[review] timeout_minutes` is stopped, or kept from starting when the limit passes before it starts,
 and when whooper-review exits it stops the run and every

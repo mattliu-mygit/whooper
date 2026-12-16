@@ -80,9 +80,6 @@ fn is_conversation_folder(folder: &Path) -> bool {
 /// How long a conversation keeps its folder, and its databases running, after its last ask ended.
 pub const IDLE: Duration = Duration::from_secs(30 * 60);
 
-/// How long a teardown script may run before Whooper stops it.
-const TEARDOWN_LIMIT: Duration = Duration::from_secs(5 * 60);
-
 /// The file in a folder that names the conversation it belongs to.
 pub(crate) const RECORD: &str = "ask.json";
 
@@ -309,8 +306,9 @@ fn prepare(
 }
 
 /// Runs the repo's teardown script with the variables the setup script ran with, when ask-setup ran
-/// it in folder, and records that it no longer did. What it prints goes to teardown.log in folder; a
-/// failure is only reported there.
+/// it in folder, and records that it no longer did. What it prints goes to teardown.log in folder; one
+/// that fails or runs over its limit is recorded, so the page's Cleanups tab can run it again
+/// (src/cleanups.rs).
 fn tear_down(whooper: &Whooper, folder: &Path) {
     let Some(mut record) = fsx::read_json(&folder.join(RECORD)) else {
         return;
@@ -322,21 +320,34 @@ fn tear_down(whooper: &Whooper, folder: &Path) {
         .as_str()
         .and_then(|repo| whooper.repo(repo).ok())
         .and_then(|r| r.teardown);
-    if let Some(script) = script
-        && let Ok(log) = fs::File::create(folder.join("teardown.log"))
-        && let Ok(err) = log.try_clone()
-    {
-        let mut command = Command::new(&script);
-        command
-            .envs(env.iter().map(|(k, v)| (k, v.as_str().unwrap_or_default())))
-            .stdin(Stdio::null())
-            .stdout(log)
-            .stderr(err);
-        // With the GitHub access the setup script had, from the ask's agent (agent::github).
-        crate::agent::github::seal(&mut command, whooper, None);
-        if let Ok(mut child) = proc::spawn(&mut command) {
-            // A stop does not cut the teardown short: it removes what the setup script started.
-            proc::wait_with(&mut child, Some(TEARDOWN_LIMIT), true);
+    if let Some(script) = script {
+        let env: Vec<(String, String)> = env
+            .iter()
+            .map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_string()))
+            .collect();
+        let log = folder.join("teardown.log");
+        // A stop does not cut the teardown short: it removes what the setup script started.
+        if let Some(why) = crate::cleanups::run(whooper, &script, &env, &log) {
+            let top = folder.parent().map(fsx::name_of).unwrap_or_default();
+            let run_id = record["run"].as_str().map(|r| fsx::name_of(Path::new(r)));
+            crate::cleanups::record(
+                &crate::cleanups::Failed {
+                    id: format!(
+                        "ask-{top}-{}-{}",
+                        fsx::name_of(folder),
+                        jiff::Timestamp::now().as_second()
+                    ),
+                    kind: "ask",
+                    repo: record["repo"].as_str().unwrap_or_default(),
+                    pr: None,
+                    run_id: run_id.as_deref().unwrap_or_default(),
+                    script: &script,
+                    env: &env,
+                    folder,
+                    log: &log,
+                },
+                &why,
+            );
         }
     }
     record["setup"] = Value::Null;

@@ -2680,6 +2680,9 @@ pub fn read_status(state: &Path, repos: &Object) -> Result<Value> {
             "to_ask": to_ask,
         },
         "blocked": read_blocked(&reviews),
+        // Teardown scripts that failed or ran over their limit, which the page's Cleanups tab lists
+        // with Clean up (src/cleanups.rs).
+        "cleanups": crate::cleanups::list(state),
         "reviews": reviews,
         "rounds_by_day": days.iter().map(|day| {
             let mut entry = serde_json::Map::new();
