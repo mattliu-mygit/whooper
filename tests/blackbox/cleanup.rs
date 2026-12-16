@@ -464,6 +464,32 @@ fn clean_trims_the_checkouts_node_modules_above_their_cap_least_recently_used_fi
 }
 
 #[test]
+fn clean_leaves_an_ask_conversations_node_modules_alone() {
+    let w = Whooper::new();
+    // 1 MiB.
+    w.set_config("[review]\n", "[review]\nnode_modules_gb = 0.0009765625\n");
+    let oldest = install(&w, 1, Duration::from_secs(4 * 3600));
+    let older = install(&w, 2, Duration::from_secs(3 * 3600));
+    let newer = install(&w, 3, Duration::from_secs(2 * 3600));
+    // An Ask conversation's folder, used a minute ago, has no last-used of its own.
+    let ask = w
+        .root()
+        .join("cache/whooper/checkouts/sample-org-plain-repo/ask-0");
+    let package = ask.join("head/web/node_modules/pkg");
+    fs::create_dir_all(&package).unwrap();
+    fs::write(package.join("index.js"), vec![7u8; 512 * 1024]).unwrap();
+    fs::write(ask.join("ask.json"), r#"{"conversation": "run/1"}"#).unwrap();
+
+    // The review folders' 1.5 MiB, trimmed to 3/4 of the cap, the oldest first; the conversation's
+    // packages, which its next ask needs, aren't counted or trimmed.
+    let out = w.ok(&["clean", "--yes"]);
+    assert!(out.contains("trimmed 2 MB to 512 KB"), "{out}");
+    assert!(package.exists());
+    assert!(!oldest.exists() && !older.exists());
+    assert!(newer.exists());
+}
+
+#[test]
 fn a_round_trims_the_checkouts_node_modules_above_their_cap() {
     let w = Whooper::new();
     w.set_config("[review]\n", "[review]\nnode_modules_gb = 0.0009765625\n");

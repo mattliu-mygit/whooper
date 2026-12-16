@@ -279,9 +279,13 @@ pub fn start_asked(state: &Path, item: &Object) -> bool {
 
 /// Records that a run's PR has new commits since the run: the reviewed head's record says stale, and
 /// the recheck list holds the run's work item at head_now, so the next round reviews the new commits
-/// whatever brought the PR in.
+/// whatever brought the PR in, except a review whooper request queued to run once
+/// (crate::request::runs_once), as for pushes during it.
 pub fn mark_new_commits(state: &Path, item: &Object, head_now: &str) -> Result<()> {
     write_record(state, item, "stale")?;
+    if crate::request::runs_once(item) {
+        return Ok(());
+    }
     list_again(state, item, head_now)
 }
 
@@ -708,6 +712,24 @@ mod tests {
             wait_review(state.path(), &again_ask, &cause, "claude").unwrap(),
             again
         );
+    }
+
+    #[test]
+    fn new_commits_to_a_review_requested_once_mark_it_stale_and_list_nothing() {
+        let state = tempfile::tempdir().unwrap();
+        let mut item = ask("1");
+        item.insert("source".into(), json!("request"));
+        item.insert(crate::request::REREVIEW.into(), json!(false));
+        mark_new_commits(state.path(), &item, "h8").unwrap();
+        assert_eq!(
+            read_object(&record_path(state.path(), &item)).unwrap()["status"],
+            "stale"
+        );
+        assert!(!recheck_path(state.path(), &item).exists());
+        // Asked with --rereview, the new commits get their review.
+        item.insert(crate::request::REREVIEW.into(), json!(true));
+        mark_new_commits(state.path(), &item, "h8").unwrap();
+        assert!(recheck_path(state.path(), &item).exists());
     }
 
     #[test]

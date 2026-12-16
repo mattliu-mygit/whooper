@@ -360,6 +360,11 @@ pub fn trim_node_modules(cap: u64, remove: bool) -> Trim {
     let mut folders: Vec<(SystemTime, PathBuf, Vec<PathBuf>, u64)> = vec![];
     for repo in fsx::entries(&checkouts::checkouts_dir()) {
         for folder in fsx::entries(&repo).into_iter().filter(|f| f.is_dir()) {
+            // An Ask conversation's folder, which its ask.json holds until the conversation goes
+            // idle (src/ask_workspace.rs): its next ask needs the packages, and it has no last-used.
+            if folder.join("ask.json").exists() {
+                continue;
+            }
             let mut installs = vec![];
             for tree in ["head", "base"] {
                 find_node_modules(&folder.join(tree), &mut installs);

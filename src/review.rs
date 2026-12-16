@@ -1833,9 +1833,15 @@ impl Review {
         write_record(&state, &item, "done")?;
         if !head_now.is_empty() && head_now != head_sha {
             mark_new_commits(&state, &item, &head_now)?;
-            eprintln!(
-                "whooper-review: the PR's head is now {head_now}; the next round reviews the new commits"
-            );
+            if crate::request::runs_once(&item) {
+                eprintln!(
+                    "whooper-review: the PR's head is now {head_now}; it was requested to run once, so nothing reviews the new commits"
+                );
+            } else {
+                eprintln!(
+                    "whooper-review: the PR's head is now {head_now}; the next round reviews the new commits"
+                );
+            }
         }
         Ok(())
     }

@@ -713,8 +713,7 @@ fn queue_rereview(state: &Path, target: &Target, found: &Found) -> Result<bool> 
     let posted = read_object(&target.run.join("submit.json"))
         .is_some_and(|s| str_of(&s, "status") == Some("posted"));
     let kind = str_of(&item, "kind");
-    let asked_once = str_of(&item, "source") == Some("request")
-        && item.get(crate::request::REREVIEW) == Some(&json!(false));
+    let asked_once = crate::request::runs_once(&item);
     if posted
         || asked_once
         || target.run.join(SKIPPED_BY_USER).exists()

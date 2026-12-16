@@ -1073,10 +1073,15 @@ pub fn submit(state: &Path, run_id: &str, flags: &SubmitFlags) -> Result<()> {
         let mut at_head = item.clone();
         at_head.insert("head_sha".into(), json!(head));
         work::mark_new_commits(state, &at_head, &head_now)?;
+        let next = if crate::request::runs_once(&item) {
+            "It was requested to run once, so ask again with whooper request for a review of them."
+        } else {
+            "Whooper reviews them in its next round; bin/whooper round runs that round now."
+        };
         return Err(refuse(
             NEW_COMMITS_EXIT,
             format!(
-                "whooper-submit: nothing posted: the PR has new commits since the review (head {}, now {}). Whooper reviews them in its next round; bin/whooper round runs that round now.",
+                "whooper-submit: nothing posted: the PR has new commits since the review (head {}, now {}). {next}",
                 &head[..head.len().min(12)],
                 &head_now[..head_now.len().min(12)]
             ),

@@ -816,6 +816,12 @@ fn work_key(pr: &Pr) -> Object {
 /// A request queued before the field existed has none, and keeps the re-reviews requests had then.
 pub const REREVIEW: &str = "rereview";
 
+/// Whether item is a review whooper request queued without --rereview, which new commits don't
+/// review again (REREVIEW).
+pub fn runs_once(item: &Object) -> bool {
+    item.get("source") == Some(&json!("request")) && item.get(REREVIEW) == Some(&json!(false))
+}
+
 /// What whooper request prints, and with queue, what it queued. picks names the PRs to queue; without
 /// any, it queues each PR it selects by default; rereview asks for re-reviews of them (REREVIEW).
 pub fn request(

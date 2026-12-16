@@ -1629,8 +1629,8 @@ when no pick could be queued, it queues nothing and exits 1 with those notes. As
 3 failures at a head does not hold the review back, and asks whooper-run
 to start the queued reviews now ([Reviews you ask for start now](#reviews-you-ask-for-start-now)):
 each queued PR's `start` says `started`, `waits` with `ahead`, `paused`, `stopped`, or `pending`, and
-the top-level `started` counts those that started. A requested review runs once: new commits to the PR
-queue no re-review ([Re-reviews](#re-reviews)), so an agent session that wants another review of its own
+the top-level `started` counts those that started. A requested review runs once: new commits to the PR,
+pushed during the review or after it, queue no re-review ([Re-reviews](#re-reviews)), so an agent session that wants another review of its own
 PR asks again; its item has `"rereview": false`. `--rereview` asks for re-reviews as Slack asks and
 review requests get them, and the item then has `"rereview": true`. Reruns and re-reviews keep either. A
 review requested before requests could run once has no `rereview` and keeps its re-reviews. The recheck list's item has
@@ -3095,7 +3095,8 @@ package a PR's lockfile no longer lists can stay installed meanwhile, so a test 
 pass. At its end, a round (one whose poll failed too) deletes the `node_modules` folders of the least
 recently used checkout folders, by when a review last took each, once all of them hold more than
 `[review] node_modules_gb` (30 by default; set it in the config file), until they hold 3/4 of that;
-a folder a review holds keeps its packages. `whooper clean` reports their size, and `--yes` trims them
+a folder a review holds keeps its packages, and so does an Ask conversation's folder, whose next ask
+needs them, until the conversation goes idle. `whooper clean` reports their size, and `--yes` trims them
 the same way. It cleans them
 under the clone's lock, and when another command holds the lock for 5 minutes, without it, so a
 review that is done always ends. A review killed
