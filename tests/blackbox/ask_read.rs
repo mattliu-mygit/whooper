@@ -560,3 +560,84 @@ fn clean_deletes_the_ask_checkouts_not_used_in_the_last_hour_only_with_yes() {
     assert!(!old.exists() && !cut.exists());
     assert_eq!(fs::read_to_string(fresh.join("a.txt")).unwrap(), "two\n");
 }
+
+#[test]
+fn git_reads_run_while_another_read_holds_the_clone_and_fetch_the_files_it_lacks_at_once() {
+    let w = Whooper::new();
+    let origin = w.root().join("origin");
+    fs::create_dir_all(&origin).unwrap();
+    w.git(&origin, &["init", "--quiet", "--initial-branch=main"]);
+    w.git(&origin, &["config", "uploadpack.allowFilter", "true"]);
+    w.git(
+        &origin,
+        &["config", "uploadpack.allowAnySHA1InWant", "true"],
+    );
+    for i in 0..8 {
+        fs::write(origin.join(format!("f{i}.txt")), format!("file {i}\n")).unwrap();
+    }
+    fs::write(origin.join("slow.txt"), "slow\n").unwrap();
+    w.git(&origin, &["add", "."]);
+    w.git(&origin, &["commit", "--quiet", "-m", "files"]);
+    let head = w.git(&origin, &["rev-parse", "HEAD"]);
+    // The cache's clone holds no file content, so each read below fetches its file from the origin.
+    let clone = w.root().join("cache/whooper/repos/sample-org-plain-repo");
+    fs::create_dir_all(clone.parent().unwrap()).unwrap();
+    w.git(
+        &w.root(),
+        &[
+            "clone",
+            "--quiet",
+            "--filter=blob:none",
+            "--no-checkout",
+            &format!("file://{}", origin.display()),
+            clone.to_str().unwrap(),
+        ],
+    );
+    // A git that holds the read of slow.txt until the test opens the gate.
+    let real = std::env::var("PATH")
+        .unwrap()
+        .split(':')
+        .map(|f| Path::new(f).join("git"))
+        .find(|g| g.is_file() && !g.starts_with(&w.fakes))
+        .expect("git is on PATH");
+    let (waiting, gate) = (w.root().join("waiting"), w.root().join("gate"));
+    w.fake(
+        "git",
+        &format!(
+            "case \"$*\" in *slow.txt*) touch '{}'; while [ ! -e '{}' ]; do sleep 0.05; done;; esac\nexec '{}' \"$@\"",
+            waiting.display(),
+            gate.display(),
+            real.display()
+        ),
+    );
+    let read = |path: &str| {
+        w.command(&["ask-read", "git", REPO, "show", &format!("{head}:{path}")])
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let mut slow = read("slow.txt");
+    wait_for("the read of slow.txt to hold the clone", || {
+        waiting.exists()
+    });
+    let mut reads: Vec<_> = (0..8).map(|i| read(&format!("f{i}.txt"))).collect();
+    for (i, child) in reads.iter_mut().enumerate() {
+        assert_eq!(
+            ends(child, 30),
+            Some(0),
+            "f{i}.txt waited for the read of slow.txt"
+        );
+    }
+    for (i, child) in reads.into_iter().enumerate() {
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), format!("file {i}\n"));
+    }
+    fs::write(&gate, "").unwrap();
+    assert_eq!(ends(&mut slow, 30), Some(0));
+    assert_eq!(
+        String::from_utf8_lossy(&slow.wait_with_output().unwrap().stdout),
+        "slow\n"
+    );
+    w.git(&clone, &["fsck", "--connectivity-only", "--no-progress"]);
+}

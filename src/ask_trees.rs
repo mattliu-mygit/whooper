@@ -59,7 +59,7 @@ pub fn checkout(repo: &str, clone: &Path, commit: &str) -> Result<(PathBuf, Stri
     let mut made = false;
     if !tree.is_dir() {
         fs::create_dir_all(&parent)?;
-        let _held = crate::lock::wait_exclusive(&clone.join(".git"))?;
+        let _held = crate::lock::clone_write(&clone.join(".git"))?;
         if !tree.is_dir() {
             make(clone, &parent, &sha)?;
             made = true;

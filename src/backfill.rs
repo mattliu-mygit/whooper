@@ -171,7 +171,7 @@ fn backfill_clone(clone: &Path, days: i64, cap: u64, gb: f64) -> Result<Option<L
     // it: git fetches each file a read lacks into a pack of its own, and with thousands of packs every
     // lookup of a missing file reads the pack folder again. example-org/widgets's clone had 3,650 packs after
     // one log -S, and listing the year's missing files took over 5 minutes; after gc's 16 s, 6 s.
-    if let Some(_flock) = lock::wait_exclusive_for(&clone.join(".git"), GIT_LIMIT) {
+    if let Some(_flock) = lock::clone_write_for(&clone.join(".git"), GIT_LIMIT) {
         let _ = run(
             git(clone).args(["-c", "gc.autoDetach=false", "gc", "--auto", "--quiet"]),
             None,
@@ -355,7 +355,7 @@ fn fill(clone: &Path, days: i64, cap: u64, shown_cap: &str) -> Result<(String, b
 /// pack, so they stay. A command reading the clone meanwhile keeps the packs it opened, and fetches a
 /// file it then lacks. example-org/widgets's 1.6 GB clone took 8 s, down to 210 MB (2026-12-04).
 pub fn drop_contents(clone: &Path) -> Result<bool> {
-    let Some(_flock) = lock::wait_exclusive_for(&clone.join(".git"), GIT_LIMIT) else {
+    let Some(_flock) = lock::clone_write_for(&clone.join(".git"), GIT_LIMIT) else {
         proc::check()?;
         return Ok(false);
     };

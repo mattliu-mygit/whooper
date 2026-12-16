@@ -84,9 +84,9 @@ const TAIL_LINES: usize = 20;
 /// them without it. A review's fetch and checkouts hold the lock for seconds to a minute or two.
 const CLEANUP_LOCK_WAIT: Duration = Duration::from_secs(5 * 60);
 
-/// How long a check of a disputed finding runs at most (check_dispute). The checks run one after
-/// another in the first session's worktrees; when reviews often have several disputes, give each check
-/// worktrees of its own and run them at once.
+/// How long a check of a disputed finding runs at most (check_dispute). The checks run in the sessions'
+/// worktrees, one a session at once (examples_and_checks); when reviews often have more disputes than
+/// sessions, give the extra checks checkout folders of their own.
 const CHECK_LIMIT: Duration = Duration::from_secs(10 * 60);
 
 /// The last n lines of text, without the blank lines it ends with.
@@ -600,11 +600,6 @@ fn local_lock(path: &Path, branch: &str) -> String {
     format!("local-{}-{hash}", branch.replace(['/', '.'], "-"))
 }
 
-/// Whether review skips step, one of config::LOCAL_STEPS: only a local review leaves steps out.
-fn skips(local: &Option<Local>, step: &str) -> bool {
-    local.as_ref().is_some_and(|l| l.skips(step))
-}
-
 /// The ref namespace that keeps a local review's commits in the clone after the review, since only
 /// the user's checkout has them and the asks about the review check them out.
 pub const LOCAL_REFS: &str = "refs/whooper-local";
@@ -980,6 +975,24 @@ impl Review {
         Ok((ended?, out, err))
     }
 
+    /// Whether the review leaves out step, one of config::STEPS: a local review by its [local] skip or
+    /// --skip, a review of a PR by [review] skip.
+    fn skips(&self, step: &str) -> bool {
+        match &self.local {
+            Some(local) => local.skips(step),
+            None => self.whooper.limits.review_skip.iter().any(|s| s == step),
+        }
+    }
+
+    /// What the prompt says of the setup script when the review leaves it out.
+    fn setup_skipped(&self) -> String {
+        match &self.local {
+            Some(_) => "skipped: the local review leaves out the setup script",
+            None => "skipped: [review] skip leaves out the setup script",
+        }
+        .into()
+    }
+
     /// Tells the watchdog the review moved on to step name, which it does not restart.
     fn phase(&self, name: &str) {
         if let Some(watch) = &self.watch {
@@ -1144,7 +1157,7 @@ impl Review {
         // clone for one review at a time: fetches into one repository can collide on its lock files and
         // the gc --auto a fetch may start, and each checkout fetches the files the blob-less clone lacks.
         // The wait is seconds, against the minutes of the run.
-        let clone_lock = lock::wait_exclusive(&core.join(".git"))?;
+        let clone_lock = lock::clone_write(&core.join(".git"))?;
         // The fetch is the review's first use of the user's GitHub login, so its error output shows when
         // gh is signed out.
         self.step = "fetch".into();
@@ -1426,8 +1439,8 @@ impl Review {
         let changed = work.join("changed.txt");
         self.env = script_env(&self.run_id, &run, &head, &base, &work, &changed, &go_cache)?;
         let mut setup = "none".to_string();
-        if skips(&self.local, "setup") {
-            setup = "skipped: the local review leaves out the setup script".into();
+        if self.skips("setup") {
+            setup = self.setup_skipped();
         } else if let Some(script) = self.repo.setup.clone() {
             // What the script leaves running, such as a database the run uses, stays until the teardown
             // script removes it. The run directory keeps what it printed as setup.log. When it fails, its
@@ -1439,13 +1452,13 @@ impl Review {
         }
         self.step = "review".into();
         self.step_log = None;
-        if !skips(&self.local, "connections") {
+        if !self.skips("connections") {
             self.start_connections()?;
         }
 
         // Before the run starts, while the head's worktree holds the head as committed. The run may change
         // test_gaps.json, so a copy outside the run directory replaces it once the run ends.
-        if !skips(&self.local, "gaps") {
+        if !self.skips("gaps") {
             self.run_step("test-gaps", "test_gaps.json")?;
         }
         let gaps_saved = run.join("test_gaps.json").is_file()
@@ -1487,8 +1500,8 @@ impl Review {
                 // The teardown script gets the environment even when the setup script fails.
                 self.extras[i].env = env.clone();
                 let mut setup = "none".to_string();
-                if skips(&self.local, "setup") {
-                    setup = "skipped: the local review leaves out the setup script".into();
+                if self.skips("setup") {
+                    setup = self.setup_skipped();
                 } else if let Some(script) = self.repo.setup.clone() {
                     let (out, extra) = self.setup(&script, &folder, &extra_work, &env)?;
                     setup = out;
@@ -1700,17 +1713,27 @@ impl Review {
                 );
             }
         }
-        if let Some(beside) = self.beside.take() {
-            self.phase("connections");
-            beside.end(false);
-        }
         proc::check()?;
-        if !skips(&self.local, "examples") {
-            for seat in &seats {
-                self.run_step_in("examples", &seat.folder, "examples.json")?;
-            }
+        // With several sessions, their findings merge as soon as they end, so the checks of disputed
+        // findings start beside the examples step and the wait for the connections step.
+        let merged = match seats.len() {
+            1 => None,
+            _ => Some(self.merge_findings(&seats, &ends)?),
+        };
+        let disputes = merged.as_ref().map_or(vec![], |m| m.checks.clone());
+        let facts = CheckFacts {
+            repo: repo.clone(),
+            pr: pr.clone(),
+            head_sha: head_sha.clone(),
+            merge_base: merge_base.clone(),
+        };
+        let beside = self.beside.take();
+        let checks = self.examples_and_checks(&seats, &disputes, beside, &agent_name, &facts)?;
+        if let Some(merged) = merged {
+            self.write_merged(merged, &disputes, checks, seats.len())?;
         }
-        if !skips(&self.local, "mutation") {
+        // After the checks, which may run in the first session's worktrees: mutation changes the head's.
+        if !self.skips("mutation") {
             self.run_step("mutation", "survived or caught lines in test_gaps.json")?;
         }
 
@@ -1735,14 +1758,6 @@ impl Review {
                     run.display()
                 )));
             }
-        } else {
-            let facts = CheckFacts {
-                repo: repo.clone(),
-                pr: pr.clone(),
-                head_sha: head_sha.clone(),
-                merge_base: merge_base.clone(),
-            };
-            self.merge_sessions(&seats, &ends, &agent_name, &facts)?;
         }
         let schema_path = config::root().join("schemas/findings.json");
         let written = fsx::read_json(&findings);
@@ -1881,23 +1896,24 @@ impl Review {
             this.finish();
             return Err(Exit::new(e.code, ""));
         }
-        self.finish();
+        // Its findings and its PR's record are written, so the page, the round, and every other reader
+        // of what runs take the review as ended while its teardown and cleanup go on, holding the lock
+        // until they end (status::FINISHING). Its watchdog stops, so the page shows no step after.
+        let mut this = self;
+        let _ = fs::write(this.lock.join(crate::status::FINISHING), "");
+        drop(this.watch.take());
+        this.finish();
         result
     }
 
-    /// Merges the sessions of a review with several (src/sessions.rs): reads each one's findings.json,
-    /// settles each disputed finding with a check session, and writes the review's findings.json,
-    /// sessions.json, and log.md, and the shown session's overview, places, and examples, at the run's
-    /// top level, where every reader of a review finds them. Fails when no session left findings that
-    /// fit, with the first session's reason.
-    fn merge_sessions(
+    /// Merges the findings of the sessions of a review with several (src/sessions.rs), reading each
+    /// one's findings.json; the merge lists the disputed findings a check must settle (write_merged).
+    /// Fails when no session left findings that fit, with the first session's reason.
+    fn merge_findings(
         &mut self,
         seats: &[Seat],
         ends: &[Ended],
-        agent_name: &str,
-        facts: &CheckFacts,
-    ) -> Result<()> {
-        let run = self.run.clone();
+    ) -> Result<crate::sessions::Merged> {
         let minutes = self.whooper.limits.review;
         let schema = crate::status::findings_schema()?;
         let mut sessions = vec![];
@@ -1931,7 +1947,7 @@ impl Review {
                 result: read.ok(),
             });
         }
-        let Some(mut merged) = crate::sessions::merge(&sessions) else {
+        let Some(merged) = crate::sessions::merge(&sessions) else {
             self.step = if ends[0] == Ended::TimedOut {
                 "time-limit"
             } else {
@@ -1944,13 +1960,110 @@ impl Review {
                 seats[0].folder.display()
             )));
         };
-        let disputes = merged.checks.clone();
-        for (i, dispute) in disputes.iter().enumerate() {
-            let check = self.check_dispute(i + 1, dispute, &seats[0], agent_name, facts)?;
+        Ok(merged)
+    }
+
+    /// Runs each session's examples step and then the checks that fall to it, the sessions at once,
+    /// while this thread waits for the connections step, beside; returns the checks' answers in the
+    /// order of disputes. Check i runs in session i's worktrees, counting round the sessions, which sit
+    /// idle once their agents end, so two sessions check two disputes at once and a third waits for the
+    /// first session; each check follows its session's examples step, which builds the code in those
+    /// worktrees, so a check's probe edits there cannot reach the examples' results.
+    fn examples_and_checks(
+        &self,
+        seats: &[Seat],
+        disputes: &[crate::sessions::Dispute],
+        beside: Option<Beside>,
+        agent_name: &str,
+        facts: &CheckFacts,
+    ) -> Result<Vec<crate::sessions::Check>> {
+        let mut watches: Vec<Option<crate::watch::Setup>> = (1..=disputes.len())
+            .map(|i| {
+                Some(self.watch_setup(
+                    crate::sessions::check_dir(&self.run, i).join(PROGRESS),
+                    false,
+                ))
+            })
+            .collect();
+        let ran: Vec<Result<Vec<(usize, crate::sessions::Check)>>> = std::thread::scope(|scope| {
+            let running: Vec<_> = seats
+                .iter()
+                .enumerate()
+                .map(|(k, seat)| {
+                    let mine: Vec<_> = disputes
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, _)| i % seats.len() == k)
+                        .map(|(i, dispute)| (i, dispute, watches[i].take().unwrap()))
+                        .collect();
+                    scope.spawn(move || {
+                        if !self.skips("examples") {
+                            self.run_step_in("examples", &seat.folder, "examples.json")?;
+                        }
+                        mine.into_iter()
+                            .map(|(i, dispute, watch)| {
+                                let check = self.check_dispute(
+                                    i + 1,
+                                    dispute,
+                                    seat,
+                                    agent_name,
+                                    facts,
+                                    watch,
+                                )?;
+                                Ok((i, check))
+                            })
+                            .collect()
+                    })
+                })
+                .collect();
+            if let Some(beside) = beside {
+                self.phase("connections");
+                beside.end(false);
+            }
+            // Each check has a watchdog of its own; the review's counts a change in their folders as
+            // activity, so it shows the step and notifies only once the whole review is quiet.
+            if let Some(watch) = self.watch.as_ref().filter(|_| !disputes.is_empty()) {
+                watch.phase("check", false);
+                watch.watch_files(
+                    (1..=disputes.len())
+                        .map(|i| crate::sessions::check_dir(&self.run, i))
+                        .flat_map(|f| [f.join("tmp"), f])
+                        .collect(),
+                );
+            }
+            running
+                .into_iter()
+                .map(|t| {
+                    t.join().unwrap_or_else(|_| {
+                        Err(Exit::new(1, "whooper-review: a session's thread crashed"))
+                    })
+                })
+                .collect()
+        });
+        let mut checks: Vec<(usize, crate::sessions::Check)> = vec![];
+        for answers in ran {
+            checks.extend(answers?);
+        }
+        checks.sort_by_key(|(i, _)| *i);
+        Ok(checks.into_iter().map(|(_, check)| check).collect())
+    }
+
+    /// Settles each of disputes by its check's answer in checks, and writes the review's findings.json,
+    /// sessions.json, and log.md, and the shown session's overview, places, and examples, at the run's
+    /// top level, where every reader of a review finds them.
+    fn write_merged(
+        &self,
+        mut merged: crate::sessions::Merged,
+        disputes: &[crate::sessions::Dispute],
+        checks: Vec<crate::sessions::Check>,
+        sessions: usize,
+    ) -> Result<()> {
+        let run = &self.run;
+        for (dispute, check) in disputes.iter().zip(checks) {
             let id = dispute.finding["id"].as_str().unwrap_or_default();
             crate::sessions::settle(&mut merged, id, check);
         }
-        let shown = crate::sessions::dir(&run, merged.shown);
+        let shown = crate::sessions::dir(run, merged.shown);
         for name in [
             "overview.json",
             "overview.invalid.json",
@@ -1963,7 +2076,7 @@ impl Review {
         }
         fs::write(
             run.join("log.md"),
-            crate::sessions::log(&run, &merged, seats.len()),
+            crate::sessions::log(run, &merged, sessions),
         )?;
         fsx::write_file(
             &run.join(crate::sessions::RECORD),
@@ -1977,7 +2090,7 @@ impl Review {
         )?;
         eprintln!(
             "whooper-review: merged {} sessions into {}; the page shows session {}",
-            seats.len(),
+            sessions,
             fsx::plural(
                 merged.result["findings"].as_array().map_or(0, Vec::len),
                 "finding",
@@ -1989,17 +2102,18 @@ impl Review {
     }
 
     /// Runs check i, a short session of the review's agent that gets only one disputed finding and the
-    /// reason another session left it out, and must run a probe to settle it, in the first session's
-    /// worktrees with their tracked files put back as committed (what setup installed stays), and its
-    /// own folder of the run directory. It answers valid or invalid with its evidence; it does not judge
-    /// or rewrite the reviews.
+    /// reason another session left it out, and must run a probe to settle it, in seat's worktrees with
+    /// their tracked files put back as committed (what setup installed stays), and its own folder of the
+    /// run directory, with a watchdog of its own from watch, which restarts its agent alone. It answers
+    /// valid or invalid with its evidence; it does not judge or rewrite the reviews.
     fn check_dispute(
-        &mut self,
+        &self,
         i: usize,
         dispute: &crate::sessions::Dispute,
         seat: &Seat,
         agent_name: &str,
         facts: &CheckFacts,
+        watch: crate::watch::Setup,
     ) -> Result<crate::sessions::Check> {
         let folder = crate::sessions::check_dir(&self.run, i);
         crate::sessions::prepare(
@@ -2040,17 +2154,11 @@ impl Review {
             env,
             setup: String::new(),
         };
-        if let Some(watch) = &self.watch {
-            watch.phase("check", true);
-        }
+        let watch = crate::watch::Watch::start(watch);
+        watch.watch_files(vec![folder.clone(), folder.join("tmp")]);
+        watch.phase("check", true);
         let deadline = std::time::Instant::now() + CHECK_LIMIT;
-        let ended = run_agent(
-            &self.whooper,
-            agent_name,
-            &checker,
-            self.watch.as_ref(),
-            deadline,
-        )?;
+        let ended = run_agent(&self.whooper, agent_name, &checker, Some(&watch), deadline)?;
         let id = dispute.finding["id"].as_str().unwrap_or_default();
         let schema = crate::status::findings_schema()?;
         let check = match ended {
@@ -2173,11 +2281,7 @@ impl Review {
             )
         }));
         // A local review that left out the setup script has nothing for the teardown script to remove.
-        let teardown = self
-            .repo
-            .teardown
-            .as_ref()
-            .filter(|_| !skips(&self.local, "setup"));
+        let teardown = self.repo.teardown.as_ref().filter(|_| !self.skips("setup"));
         if let Some(teardown) = teardown {
             for (folder, work, env) in torn.iter().filter(|(.., env)| !env.is_empty()) {
                 self.phase("teardown");
@@ -2204,7 +2308,7 @@ impl Review {
         // ends: what git then fails to clean, the next review to take the folder cleans. The checkout
         // folder stays for the next review, cleaned back to its commits, and its flock goes with the
         // review.
-        let clone_lock = lock::wait_exclusive_for(&core.join(".git"), CLEANUP_LOCK_WAIT);
+        let clone_lock = lock::clone_write_for(&core.join(".git"), CLEANUP_LOCK_WAIT);
         if clone_lock.is_none() && !proc::stopping() {
             eprintln!(
                 "whooper-review: another command held the lock on {} for {} minutes, so the review cleaned its worktrees without it",
@@ -2294,7 +2398,7 @@ fn fetch_stack(core: &Path, run: &Path, pr: i64) -> Result<bool> {
     if refspecs.is_empty() {
         return Ok(false);
     }
-    let _held = lock::wait_exclusive(&core.join(".git"))?;
+    let _held = lock::clone_write(&core.join(".git"))?;
     let fetched = git(core)
         .args(["fetch", "--quiet", "--no-write-fetch-head", "origin"])
         .args(&refspecs)

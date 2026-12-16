@@ -55,6 +55,10 @@ pub const SETTLE_MINUTES: i64 = 5;
 /// The size in GB (1024^3 bytes) above which each round trims the reviews' Go build cache, when the
 /// config's [review] leaves out go_cache_gb (src/clean.rs).
 pub const GO_CACHE_GB: f64 = 20.0;
+/// The size in GB (1024^3 bytes) above which each round trims the node_modules folders the checkout
+/// folders keep from one review to the next, when the config's [review] leaves out node_modules_gb
+/// (src/clean.rs). One frontend install of a large repo takes about 3 GB.
+pub const NODE_MODULES_GB: f64 = 30.0;
 /// How many days of each repo's default branch whooper backfill fills in the clone's file contents
 /// for, when the config's [cache] leaves out history_days (src/backfill.rs).
 pub const HISTORY_DAYS: i64 = 365;
@@ -272,8 +276,11 @@ pub struct Limits {
     pub swarm_timeout: Option<f64>,
     /// [local]: what whooper review-local does unless its options say otherwise.
     pub local: LocalSettings,
+    /// [review] skip: the steps of STEPS a review of a PR leaves out.
+    pub review_skip: Vec<String>,
     pub busy_load_per_cpu: f64,
     pub go_cache_gb: f64,
+    pub node_modules_gb: f64,
     pub history_days: i64,
     pub clone_gb: f64,
 }
@@ -295,7 +302,8 @@ fn shown(value: &Value) -> String {
 /// one Whooper runs, and each of [poll],
 /// [review], and [ask] timeout_minutes is a time limit its command can use, [review] parallel a
 /// whole number from 1 to MAX_REVIEW_PARALLEL, [review] busy_load_per_cpu a number, 0 or more,
-/// [review] go_cache a folder's path, [review] go_cache_gb a number above 0, [cache] history_days a
+/// [review] go_cache a folder's path, [review] go_cache_gb and node_modules_gb numbers above 0,
+/// [cache] history_days a
 /// whole number, 0 or more, [cache] clone_gb a number above 0, each [[review.skill_sets]] a
 /// rule Whooper can use (skills::check), and [skills] a source Whooper can use (skill_source::check).
 /// Other keys in [jobs], such
@@ -415,6 +423,17 @@ pub fn check(values: &Object) -> Result<Limits> {
             config_path().display()
         )
     };
+    let node_modules = match table(values, "review").get("node_modules_gb") {
+        None => Some(NODE_MODULES_GB),
+        Some(v) if v.is_number() => v.as_f64(),
+        Some(_) => None,
+    };
+    let Some(node_modules_gb) = node_modules.filter(|&n| n > 0.0) else {
+        fail!(
+            "whooper: [review] node_modules_gb takes a number of GB above 0; see {}",
+            config_path().display()
+        )
+    };
     let history_days = match table(values, "cache").get("history_days") {
         None => Some(HISTORY_DAYS),
         given => whole(given),
@@ -511,6 +530,7 @@ pub fn check(values: &Object) -> Result<Limits> {
         },
     };
     let local = local_settings(values)?;
+    let review_skip = steps("review", table(values, "review").get("skip"), &REVIEW_SKIP)?;
     for (table, agents) in [
         ("[swarm] agents", swarm_agents as usize),
         ("[local] swarm", local.swarm),
@@ -535,15 +555,44 @@ pub fn check(values: &Object) -> Result<Limits> {
         swarm_angles,
         swarm_timeout,
         local,
+        review_skip,
         busy_load_per_cpu,
         go_cache_gb,
+        node_modules_gb,
         history_days,
         clone_gb,
     })
 }
 
-/// The steps of a review that whooper review-local may leave out ([local] skip, --skip).
-pub const LOCAL_STEPS: [&str; 5] = ["setup", "gaps", "connections", "examples", "mutation"];
+/// The steps of a review that a setting may leave out: [review] skip for reviews of PRs, and
+/// [local] skip and --skip for local reviews.
+pub const STEPS: [&str; 5] = ["setup", "gaps", "connections", "examples", "mutation"];
+/// The steps a review of a PR leaves out when the config's [review] leaves out skip: untested lines,
+/// whose frontend runs mostly ran out of time while the agent waited for them, and mutation, which
+/// needs their Go results (README.md, How a review run works).
+const REVIEW_SKIP: [&str; 2] = ["gaps", "mutation"];
+
+/// The steps of STEPS the config's [name] skip lists, or default when it has none.
+fn steps(name: &str, value: Option<&Value>, default: &[&str]) -> Result<Vec<String>> {
+    match value {
+        None => Ok(default.iter().map(|s| s.to_string()).collect()),
+        Some(Value::Array(list))
+            if list
+                .iter()
+                .all(|v| v.as_str().is_some_and(|s| STEPS.contains(&s))) =>
+        {
+            Ok(list
+                .iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect())
+        }
+        Some(_) => fail!(
+            "whooper: [{name}] skip takes a list of steps from {}; see {}",
+            STEPS.join(", "),
+            config_path().display()
+        ),
+    }
+}
 
 /// The config's [local]: what whooper review-local does unless its options say otherwise.
 #[derive(Clone, Debug, Default)]
@@ -552,7 +601,7 @@ pub struct LocalSettings {
     pub base: Option<String>,
     /// Whether the review takes in uncommitted changes, tracked and untracked; true unless set.
     pub uncommitted: bool,
-    /// Steps of LOCAL_STEPS the review leaves out.
+    /// Steps of STEPS the review leaves out.
     pub skip: Vec<String>,
     /// How many swarm agents start once a local review ends; 0 for none.
     pub swarm: usize,
@@ -577,24 +626,7 @@ fn local_settings(values: &Object) -> Result<LocalSettings> {
         Some(Value::Bool(b)) => *b,
         Some(_) => return bad("uncommitted", "true or false"),
     };
-    let skip: Vec<String> = match local.get("skip") {
-        None => Vec::new(),
-        Some(Value::Array(list))
-            if list
-                .iter()
-                .all(|v| v.as_str().is_some_and(|s| LOCAL_STEPS.contains(&s))) =>
-        {
-            list.iter()
-                .filter_map(|v| v.as_str().map(str::to_string))
-                .collect()
-        }
-        Some(_) => {
-            return bad(
-                "skip",
-                &format!("a list of steps from {}", LOCAL_STEPS.join(", ")),
-            );
-        }
-    };
+    let skip = steps("local", local.get("skip"), &[])?;
     let swarm = match local.get("swarm") {
         None => Some(0),
         given => whole(given),
@@ -949,7 +981,7 @@ pub fn read_settings(values: &Object) -> Result<Value> {
     );
     with(
         "review",
-        json!({"parallel": REVIEW_PARALLEL, "sessions": REVIEW_SESSIONS, "stall_minutes": REVIEW_STALL_MINUTES})
+        json!({"parallel": REVIEW_PARALLEL, "sessions": REVIEW_SESSIONS, "stall_minutes": REVIEW_STALL_MINUTES, "skip": REVIEW_SKIP})
             .as_object()
             .cloned()
             .unwrap(),
@@ -1774,7 +1806,47 @@ mod tests {
     }
 
     #[test]
-    fn the_reviews_go_cache_is_capped_at_20_gb_unless_review_go_cache_gb_says_more_than_0() {
+    fn a_pr_review_skips_gaps_and_mutation_unless_review_skip_lists_other_steps() {
+        let with = |skip: Option<Value>| {
+            let mut review = json!({"timeout_minutes": 45});
+            if let Some(s) = skip {
+                review["skip"] = s;
+            }
+            check(&values(
+                json!({"jobs": {"review": "claude", "poll": "claude"}, "review": review}),
+            ))
+        };
+        assert_eq!(with(None).unwrap().review_skip, ["gaps", "mutation"]);
+        assert!(with(Some(json!([]))).unwrap().review_skip.is_empty());
+        assert_eq!(
+            with(Some(json!(["setup", "examples"])))
+                .unwrap()
+                .review_skip,
+            ["setup", "examples"]
+        );
+        for bad in [json!(["lint"]), json!("gaps"), json!([1])] {
+            let e = with(Some(bad.clone())).err().expect("refused");
+            assert!(
+                e.message.contains(
+                    "[review] skip takes a list of steps from setup, gaps, connections, examples, mutation"
+                ),
+                "{bad}: {}",
+                e.message
+            );
+        }
+        // The settings form shows the same default and offers the same steps.
+        assert_eq!(
+            read_settings(&values(json!({"review": {"timeout_minutes": 45}}))).unwrap()["review"]["skip"],
+            json!(["gaps", "mutation"])
+        );
+        assert_eq!(
+            settings_schema().unwrap()["properties"]["review"]["properties"]["skip"]["items"]["enum"],
+            json!(STEPS)
+        );
+    }
+
+    #[test]
+    fn the_go_cache_and_node_modules_caps_take_numbers_of_gb_above_0_with_defaults() {
         let with = |review: Value| {
             let mut all = json!({"timeout_minutes": 45});
             all.as_object_mut()
@@ -1785,6 +1857,20 @@ mod tests {
             ))
         };
         assert_eq!(with(json!({})).unwrap().go_cache_gb, GO_CACHE_GB);
+        assert_eq!(with(json!({})).unwrap().node_modules_gb, NODE_MODULES_GB);
+        assert_eq!(
+            with(json!({"node_modules_gb": 2})).unwrap().node_modules_gb,
+            2.0
+        );
+        for bad in [json!(0), json!("30")] {
+            let e = with(json!({"node_modules_gb": bad}))
+                .err()
+                .expect("refused");
+            assert!(
+                e.message
+                    .contains("[review] node_modules_gb takes a number of GB above 0")
+            );
+        }
         assert_eq!(with(json!({"go_cache_gb": 0.5})).unwrap().go_cache_gb, 0.5);
         for bad in [json!(0), json!(-1), json!("20"), json!(true)] {
             let e = with(json!({"go_cache_gb": bad})).err().expect("refused");
@@ -1850,12 +1936,14 @@ mod tests {
                 sessions: 1,
                 busy_load_per_cpu: 1.5,
                 go_cache_gb: 20.0,
+                node_modules_gb: NODE_MODULES_GB,
                 history_days: HISTORY_DAYS,
                 clone_gb: CLONE_GB,
                 swarm_agents: 4,
                 swarm_angles: Vec::new(),
                 swarm_timeout: None,
                 local: Default::default(),
+                review_skip: Vec::new(),
             },
             state: PathBuf::new(),
             login: String::new(),

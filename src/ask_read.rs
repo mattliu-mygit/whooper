@@ -368,7 +368,7 @@ fn pr(repo: &str, n: &str) -> Result<()> {
     let clone = clone_of(repo)?;
     let target = format!("refs/whooper/ask/pr-{n}");
     {
-        let _held = crate::lock::wait_exclusive(&clone.join(".git"))?;
+        let _held = crate::lock::clone_write(&clone.join(".git"))?;
         let fetched = limited(
             git_in(&clone)
                 .args(["fetch", "--quiet", "--no-write-fetch-head", "origin"])
@@ -400,8 +400,11 @@ fn pr(repo: &str, n: &str) -> Result<()> {
 }
 
 /// git <sub> [args] in repo's clone, for sub one of GIT_READS, with only the options it passes
-/// (checked). It holds the clone's flock, as a review does from its fetch through its checkouts, since
-/// reading a file the blob-less clone lacks fetches it.
+/// (checked). It holds the clone's flock shared with other reads (lock::clone_read), so it waits only
+/// for a command that changes the clone, such as a review's fetch. Reading a file the blob-less clone
+/// lacks fetches it: git writes each fetched pack to a file of its own and renames it into place, so
+/// reads that fetch at once do not collide, and gc.auto=0 and maintenance.auto=false keep such a fetch
+/// from starting a gc that repacks under the other reads.
 fn git(repo: &str, sub: &str, args: &[String]) -> Result<()> {
     let Some(read) = GIT_READS.iter().find(|r| r.name == sub) else {
         return Err(refuse(format!(
@@ -411,12 +414,13 @@ fn git(repo: &str, sub: &str, args: &[String]) -> Result<()> {
     };
     checked(read, args)?;
     let clone = clone_of(repo)?;
-    let _held = crate::lock::wait_exclusive(&clone.join(".git"))?;
+    let _held = crate::lock::clone_read(&clone.join(".git"))?;
     // git takes a unique start of a long option's name for the whole name; checked passes only whole
     // names, and this has git refuse the rest too.
     let mut command = git_in(&clone);
     command
         .env("GIT_TEST_DISALLOW_ABBREVIATED_OPTIONS", "1")
+        .args(["-c", "gc.auto=0", "-c", "maintenance.auto=false"])
         .arg(sub)
         .args(args);
     match limited(&mut command, sub, GIT_LIMIT)? {

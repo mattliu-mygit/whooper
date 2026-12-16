@@ -16,6 +16,15 @@ use crate::status::{
 /// Records fail at most this many times at one head before select stops retrying it.
 pub const MAX_FAILURES: i64 = 3;
 
+/// The lock folder of item's PR, which its review holds while it runs (src/review.rs), named as the
+/// PR's folder of records (record_path).
+pub fn lock_path(state: &Path, item: &Object) -> PathBuf {
+    let records = record_path(state, item);
+    state
+        .join("locks")
+        .join(fsx::name_of(records.parent().unwrap_or(state)))
+}
+
 /// The record of work on one head and kind: <owner>-<repo>-<pr>/<head>.<kind>.json under prs/. A
 /// follow-up that new replies queued at that head (crate::follow_up::queue_replies) is
 /// <head>.r<reply>.follow_up.json, by the GitHub ID of the newest reply, so each new reply gets a

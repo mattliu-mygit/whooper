@@ -3,7 +3,8 @@
 //! refs go at the next round while a running review keeps its own; the checkouts and worktree entries
 //! of a review from before checkout folders go at the next round; whooper clean lists them and removes them only with
 //! --yes; and reviews build Go in Whooper's own GOCACHE, which a round trims above [review]
-//! go_cache_gb after each review, sparing what a running review may use.
+//! go_cache_gb after each review, sparing what a running review may use; and a round and whooper clean
+//! --yes trim the checkout folders' node_modules above [review] node_modules_gb, sparing a held folder.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -402,6 +403,82 @@ fn a_round_trims_the_go_cache_after_each_review_not_only_at_its_end() {
             .count(),
         0
     );
+}
+
+/// Puts 512 KiB of installed packages in the head worktree of checkout folder n, and marks the folder
+/// last used ago before now.
+fn install(w: &Whooper, n: usize, ago: Duration) -> PathBuf {
+    let folder = w
+        .root()
+        .join(format!("cache/whooper/checkouts/sample-org-plain-repo/{n}"));
+    let package = folder.join("head/web/node_modules/pkg");
+    fs::create_dir_all(&package).unwrap();
+    fs::write(package.join("index.js"), vec![7u8; 512 * 1024]).unwrap();
+    let used = folder.join("last-used");
+    fs::write(&used, "").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&used)
+        .unwrap()
+        .set_modified(SystemTime::now() - ago)
+        .unwrap();
+    package
+}
+
+#[test]
+fn clean_trims_the_checkouts_node_modules_above_their_cap_least_recently_used_first_and_skips_a_held_folder()
+ {
+    let w = Whooper::new();
+    let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
+    // 1 MiB.
+    w.set_config("[review]\n", "[review]\nnode_modules_gb = 0.0009765625\n");
+    w.fake(
+        "claude",
+        "echo $$ >> \"${0%/*}/claude-pids\"\nexec sleep 30",
+    );
+    let mut kill = Kill(vec![], vec![]);
+    // The running review holds folder 0, the least recently used of the four.
+    let (running, _) = start_review(&w, &item, 1);
+    kill.0.push(running);
+    kill.1
+        .push(lines(&w.fakes.join("claude-pids"))[0].parse().unwrap());
+    let held = install(&w, 0, Duration::from_secs(4 * 3600));
+    let oldest = install(&w, 1, Duration::from_secs(3 * 3600));
+    let middle = install(&w, 2, Duration::from_secs(2 * 3600));
+    let newest = install(&w, 3, Duration::from_secs(3600));
+
+    // Without --yes it only says what it would delete.
+    let out = w.ok(&["clean"]);
+    assert!(out.contains("would trim 2 MB to 512 KB"), "{out}");
+    assert!(oldest.exists());
+
+    // 2 MiB, trimmed to 3/4 of the cap: the three folders no review holds, oldest first.
+    let out = w.ok(&["clean", "--yes"]);
+    assert!(out.contains("trimmed 2 MB to 512 KB"), "{out}");
+    assert!(held.exists());
+    for gone in [&oldest, &middle, &newest] {
+        assert!(!gone.parent().unwrap().exists(), "{}", gone.display());
+    }
+    // The worktree itself stays.
+    assert!(oldest.parent().unwrap().parent().unwrap().is_dir());
+}
+
+#[test]
+fn a_round_trims_the_checkouts_node_modules_above_their_cap() {
+    let w = Whooper::new();
+    w.set_config("[review]\n", "[review]\nnode_modules_gb = 0.0009765625\n");
+    let oldest = install(&w, 0, Duration::from_secs(2 * 3600));
+    let middle = install(&w, 1, Duration::from_secs(3600));
+    let newest = install(&w, 2, Duration::from_secs(60));
+    // The round's poll fails, as gh does, and the round still trims: 1.5 MiB to 3/4 of the cap.
+    let out = w.run(&["round"]);
+    let printed = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        printed.contains("trimmed the checkouts' node_modules"),
+        "{printed}"
+    );
+    assert!(!oldest.exists() && !middle.exists());
+    assert!(newest.exists());
 }
 
 /// whooper clean --devin-sessions lists the sessions Whooper's runs left in the user's Devin session

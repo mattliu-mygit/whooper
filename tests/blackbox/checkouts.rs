@@ -1,7 +1,8 @@
 //! Black-box tests of the checkout folders reviews check out in (src/checkouts.rs): reviews one after
 //! another reuse one folder at the same paths, each finding it holding only its own commits; reviews
 //! running at once each hold a folder of their own; the agent, the setup script, and the steps get the
-//! folder's paths; and a folder git cannot reuse, or one a review left hiding files, is checked out anew.
+//! folder's paths; a folder keeps its node_modules folders and nothing else a review made; and a folder
+//! git cannot reuse, or one a review left hiding files, is checked out anew.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -123,6 +124,29 @@ fn reviews_one_after_another_reuse_one_checkout_folder_and_find_only_their_own_c
         ),
         "{listed}"
     );
+}
+
+#[test]
+fn a_checkout_folder_keeps_its_node_modules_folders_and_drops_every_other_file_a_review_made() {
+    let w = Whooper::new();
+    let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
+    // As a setup script's installs and a build leave them.
+    w.fake_claude(
+        "for f in node_modules/a/index.js web/node_modules/b/index.js dist/out.js; do mkdir -p \"$WHOOPER_HEAD/${f%/*}\"; echo x > \"$WHOOPER_HEAD/$f\"; done;",
+    );
+    review(&w, &item);
+    let head = checkout_folder(&w, 0).join("head");
+    assert!(head.join("node_modules/a/index.js").exists());
+    assert!(head.join("web/node_modules/b/index.js").exists());
+    assert!(!head.join("dist").exists());
+    // The next review takes the folder with the installs still there.
+    w.fake_claude("ls \"$WHOOPER_HEAD/node_modules/a\" > \"${0%/*}/installed\";");
+    review(&w, &item);
+    assert_eq!(
+        fs::read_to_string(w.fakes.join("installed")).unwrap(),
+        "index.js\n"
+    );
+    assert!(checkout_folder(&w, 0).join("last-used").is_file());
 }
 
 #[test]

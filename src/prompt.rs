@@ -69,6 +69,7 @@ fn common(whooper: &Whooper) -> Result<BTreeMap<&'static str, String>> {
         ("purpose", "purpose"),
         ("place_rules", "places"),
         ("explainer_rules", "explainer"),
+        ("test_runs", "test-runs"),
     ] {
         values.insert(key, fill(&template(name)?, &values)?.trim_end().to_string());
     }
@@ -1472,12 +1473,14 @@ notes = "notes.md"
                 sessions: 1,
                 busy_load_per_cpu: 1.5,
                 go_cache_gb: 20.0,
+                node_modules_gb: config::NODE_MODULES_GB,
                 history_days: config::HISTORY_DAYS,
                 clone_gb: config::CLONE_GB,
                 swarm_agents: 4,
                 swarm_angles: Vec::new(),
                 swarm_timeout: None,
                 local: Default::default(),
+                review_skip: Vec::new(),
             },
             state: dir.join("state"),
             login: "sam-example".into(),
@@ -1624,15 +1627,39 @@ notes = "notes.md"
         ] {
             assert!(text.contains(rules.trim_end()));
         }
+        // A review session and a check of a disputed finding run tests by the same rules.
+        let test_runs = fill(&template("test-runs").unwrap(), &names(&w).unwrap()).unwrap();
+        assert!(test_runs.contains("in one test command"), "{test_runs}");
+        let dispute = crate::sessions::Dispute {
+            finding: json!({"id": "f1", "path": "a.go", "line": 3, "side": "RIGHT", "kind": "bug",
+                "title": "t", "draft": "d"}),
+            found_by: 1,
+            drop: json!({"title": "t", "body": "b", "reason": "r"}),
+            dropped_by: 2,
+        };
+        for text in [
+            review(
+                &w,
+                "example-org/example-repo",
+                "claude",
+                &default_skills(&w),
+                Path::new(SKILLS),
+            )
+            .unwrap(),
+            verify(&w, "claude", &dispute).unwrap(),
+        ] {
+            assert_eq!(text.matches(test_runs.trim_end()).count(), 1);
+        }
         for entry in fs::read_dir(config::root().join("prompts")).unwrap() {
             let path = entry.unwrap().path();
-            // writing.md, purpose.md, places.md, explainer.md, and the review's stack, follow-up, and
-            // carried-drafts sections are parts the other prompts include.
+            // writing.md, purpose.md, places.md, explainer.md, test-runs.md, and the review's stack,
+            // follow-up, and carried-drafts sections are parts the other prompts include.
             let part = [
                 "writing.md",
                 "purpose.md",
                 "places.md",
                 "explainer.md",
+                "test-runs.md",
                 "review-stack.md",
                 "review-follow-up.md",
                 "review-carried.md",

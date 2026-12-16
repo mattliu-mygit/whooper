@@ -56,7 +56,7 @@ pub fn refresh(targets: &[Target]) -> Result<()> {
         if !clone.join(".git").is_dir() {
             continue;
         }
-        let _held = crate::lock::wait_exclusive(&clone.join(".git"))?;
+        let _held = crate::lock::clone_write(&clone.join(".git"))?;
         let at = |i: usize, end: &str| format!("refs/whooper/since/{i}/{end}");
         let mut fetch: Vec<String> = ["fetch", "--quiet", "--no-write-fetch-head", "origin"]
             .map(String::from)

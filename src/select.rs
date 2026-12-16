@@ -115,16 +115,11 @@ pub fn select_work(
         .chain(waiting.iter().map(|r| (r, true)));
     for (item, from_list) in all {
         let path = record_path(state, item);
-        let pr_dir = path.parent().unwrap();
         let mut record = read_object(&path);
         if record
             .as_ref()
             .is_some_and(|r| str_of(r, "status") == Some("running"))
-            && lock::holder(
-                &state.join("locks").join(fsx::name_of(pr_dir)),
-                "whooper-review",
-            )
-            .is_none()
+            && lock::holder(&crate::work::lock_path(state, item), "whooper-review").is_none()
         {
             if write {
                 write_record(state, item, "failed")?;

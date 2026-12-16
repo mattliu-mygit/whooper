@@ -34,6 +34,11 @@ pub const SKIPPED_BY_USER: &str = "skipped-by-user";
 /// The empty file whooper-stop leaves in the folder of a running review it stops, so the review says
 /// the user stopped it and nothing retries it on its own.
 pub const STOPPED_BY_USER: &str = "stopped-by-user";
+/// The empty file a review leaves in its lock folder once its findings and its PR's record are written,
+/// while its teardown and cleanup go on (src/review.rs): every reader of what runs treats it as ended,
+/// and a round starts its next review. The lock stays until the cleanup ends, so a sweep leaves the
+/// review's files alone (src/clean.rs) and no new review of the PR starts meanwhile.
+pub const FINISHING: &str = "finishing";
 /// The file a running review's watchdog keeps its progress in (src/watch.rs).
 pub const PROGRESS: &str = "progress.json";
 /// The empty file whooper-remove leaves in the folder of a run the user removed from their lists.
@@ -115,17 +120,20 @@ pub fn run_dir(state: &Path, run_id: &str, command: &str) -> Result<PathBuf> {
 
 /// The IDs of the review runs a live whooper-review still runs, each with the process ID its lock
 /// names: the PR's lock names the run in run_id, and its process runs whooper-review. A lock whose
-/// process is gone, or now runs another program, is stale.
+/// process is gone, or now runs another program, is stale, and a review that wrote its findings and
+/// only cleans up (FINISHING) has ended.
 pub fn running_runs(state: &Path) -> HashMap<String, i64> {
     let held = held_locks(state);
     let live = lock::Processes::of(held.iter().map(|(pid, _)| *pid));
     running_of(held, &live)
 }
 
-/// Each PR lock's process ID with the run it names, read before ps is asked which of them live.
+/// Each PR lock's process ID with the run it names, read before ps is asked which of them live, but for
+/// a review that only finishes (FINISHING).
 fn held_locks(state: &Path) -> Vec<(i64, String)> {
     fsx::entries(&state.join("locks"))
         .iter()
+        .filter(|lock| !lock.join(FINISHING).exists())
         .filter_map(|lock| {
             Some((
                 lock::pid_in(lock)?,
@@ -3189,6 +3197,21 @@ pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_review_that_wrote_its_findings_and_only_cleans_up_no_longer_counts_as_running() {
+        let state = tempfile::tempdir().unwrap();
+        for (lock, run, finishing) in [("a-1", "run-1", false), ("a-2", "run-2", true)] {
+            let folder = state.path().join("locks").join(lock);
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join("pid"), "123\n").unwrap();
+            fs::write(folder.join("run_id"), run).unwrap();
+            if finishing {
+                fs::write(folder.join(FINISHING), "").unwrap();
+            }
+        }
+        assert_eq!(held_locks(state.path()), [(123, "run-1".to_string())]);
+    }
 
     fn cause(id: &str) -> Value {
         let (_, summary, scope) = CAUSES.iter().find(|(c, ..)| *c == id).unwrap();

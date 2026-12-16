@@ -401,8 +401,58 @@ fn a_review_refuses_a_pr_a_live_review_holds_and_takes_over_a_stale_lock() {
 }
 
 #[test]
-fn a_go_review_measures_test_gaps_before_its_run() {
+fn a_review_counts_as_reviewed_once_its_findings_are_written_while_its_teardown_runs() {
     let w = Whooper::new();
+    let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
+    w.fake_claude("");
+    let (tearing, gate) = (w.root().join("tearing"), w.root().join("gate"));
+    w.set_config(
+        "[repos.\"sample-org/plain-repo\"]\n",
+        "[repos.\"sample-org/plain-repo\"]\nteardown = \"teardown.sh\"\n",
+    );
+    script(
+        &w.config.parent().unwrap().join("teardown.sh"),
+        &format!(
+            "touch '{}'\nfor i in $(seq 1200); do [ -e '{}' ] && exit 0; sleep 0.05; done",
+            tearing.display(),
+            gate.display()
+        ),
+    );
+    let mut review = w
+        .command(&["review", item.to_str().unwrap()])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    wait_for("the teardown script", || tearing.exists());
+    let run_id = fs::read_dir(w.state.join("runs"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .file_name()
+        .into_string()
+        .unwrap();
+    let shown: Value = serde_json::from_str(&w.ok(&["show", &run_id])).unwrap();
+    assert_eq!(shown["outcome"], "reviewed", "{shown}");
+    let records = w.state.join("prs/sample-org-plain-repo-12");
+    let record = fs::read_dir(&records)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    assert_eq!(read_json(&record)["status"], "done");
+    // The lock stays until the cleanup ends, so no other review of the PR starts meanwhile.
+    let lock = w.state.join("locks/sample-org-plain-repo-12");
+    assert!(lock.join("pid").exists());
+    fs::write(&gate, "").unwrap();
+    assert_eq!(ends(&mut review, 30), Some(0));
+    assert!(!lock.exists());
+}
+
+/// A PR that adds a branch to a Go function whose test runs only the other one.
+fn go_pr_with_an_untested_line(w: &Whooper) -> PathBuf {
     let base = [
         ("go.mod", "module example.com/p\n\ngo 1.21\n"),
         (
@@ -418,7 +468,31 @@ fn a_go_review_measures_test_gaps_before_its_run() {
         "p/p.go",
         "package p\n\nfunc Clamp(n int) int {\n\tif n > 100 {\n\t\treturn 100\n\t}\n\treturn n\n}\n",
     )];
-    let (item, _) = w.pull_request(&base, &head);
+    w.pull_request(&base, &head).0
+}
+
+#[test]
+fn a_pr_review_leaves_out_test_gaps_and_mutation_unless_review_skip_says_otherwise() {
+    let w = Whooper::new();
+    let item = go_pr_with_an_untested_line(&w);
+    w.fake_claude("");
+    let (out, run) = review(&w, &item);
+    assert!(out.status.success(), "{}", err(&out));
+    // Mutation writes its lines into test_gaps.json, so neither step ran.
+    assert!(!run.join("test_gaps.json").exists());
+    // The facts name no test_gaps.json, which the prompt's places rule reads only when they do.
+    assert!(
+        !fs::read_to_string(run.join("prompt.md"))
+            .unwrap()
+            .contains("\n- test_gaps.json:")
+    );
+}
+
+#[test]
+fn a_go_review_measures_test_gaps_before_its_run() {
+    let w = Whooper::new();
+    w.set_config("sessions = 1\n", "sessions = 1\nskip = []\n");
+    let item = go_pr_with_an_untested_line(&w);
     w.fake_claude("cp \"$WHOOPER_RUN/test_gaps.json\" \"$WHOOPER_RUN/seen.json\"; echo changed > \"$WHOOPER_RUN/test_gaps.json\";");
     let (out, run) = review(&w, &item);
     assert!(out.status.success(), "{}", err(&out));

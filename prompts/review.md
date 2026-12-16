@@ -54,6 +54,8 @@ for this run, including the commits and paths, are at the end of this prompt.
    in an earlier {{shell}} call of its own. If it does not compile there, the base call proves nothing.
    Keep probe output short, with test filters and without verbose flags: {{output_limit}}, and a
    base output cut that way does not count.{{probe_rule}}
+
+   {{test_runs}}
 5. Notes for this repository:
 
 {{repo_notes}}

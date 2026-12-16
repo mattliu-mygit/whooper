@@ -10,9 +10,10 @@
 //! holds, so reviews running at once each have their own, and a repo has as many folders as it ever had
 //! reviews at once. The flock goes with the process, so a review killed before its cleanup leaves its
 //! folder free for the next one. The review that takes a folder checks out its commits over what is
-//! there, discarding changes, and removes every untracked and ignored file; a tree git cannot reuse, as
-//! one the clone no longer knows, or one left sparse or with files git skips, is checked out anew. A review that ends cleans its trees the same
-//! way, so the folder holds no file the review made, such as installed dependencies.
+//! there, discarding changes, and removes every untracked and ignored file but its node_modules folders
+//! (NODE_MODULES); a tree git cannot reuse, as one the clone no longer knows, or one left sparse or with
+//! files git skips, is checked out anew. A review that ends cleans its trees the same way, so the folder
+//! holds no file the review made but the packages its setup script installed.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -23,6 +24,18 @@ use serde_json::{Value, json};
 use crate::config;
 use crate::fsx::{self, Exit, Result};
 use crate::lock::{self, Flock};
+
+/// The folders a JavaScript package manager installs packages in, which a worktree keeps from one
+/// review to the next (reset): deleting and reinstalling some 2,800 packages each review took about
+/// 10 s a session, and macOS's file tracking, indexing, and security tools spent cores on each file.
+/// The next review's install, such as bun install --frozen-lockfile, changes only what its lockfile
+/// changes. A package a PR's lockfile no longer lists can stay installed until the folder's
+/// node_modules are trimmed (clean::trim_node_modules), so a test importing it could pass.
+pub const NODE_MODULES: &str = "node_modules";
+
+/// The file in a checkout folder whose modification time says when a review last took the folder,
+/// which orders clean::trim_node_modules.
+pub const LAST_USED: &str = "last-used";
 
 /// The folder of every repo's checkout folders, whooper/checkouts under $XDG_CACHE_HOME (default
 /// ~/.cache).
@@ -60,6 +73,7 @@ pub fn take(repo: &str) -> Result<Slot> {
         let folder = top.join(n.to_string());
         fs::create_dir_all(&folder)?;
         if let Some(flock) = lock::try_exclusive(&folder)? {
+            fs::write(folder.join(LAST_USED), "")?;
             return Ok(Slot {
                 folder: fs::canonicalize(&folder)?,
                 _flock: flock,
@@ -109,7 +123,7 @@ fn of_clone(clone: &Path, tree: &Path) -> bool {
 }
 
 /// Checks out commit in tree, a worktree of clone, discarding its changes, and removes every untracked
-/// and ignored file there; false when git fails.
+/// and ignored file there but its node_modules folders; false when git fails.
 fn reset(tree: &Path, commit: &str) -> bool {
     let ok = |command: &mut Command| {
         command
@@ -119,7 +133,7 @@ fn reset(tree: &Path, commit: &str) -> bool {
             .is_ok_and(|s| s.success())
     };
     ok(git(tree).args(["checkout", "--quiet", "--force", "--detach", commit]))
-        && ok(git(tree).args(["clean", "--quiet", "-ffdx"]))
+        && ok(git(tree).args(["clean", "--quiet", "-ffdx", "-e", NODE_MODULES]))
 }
 
 /// Whether tree's worktree hides files or their changes, as a PR's own code may leave it for the next

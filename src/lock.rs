@@ -234,6 +234,59 @@ pub fn try_exclusive(folder: &Path) -> std::io::Result<Option<Flock>> {
     }
 }
 
+/// The file in a clone's .git folder whose shared flock each command waiting to change the clone holds
+/// (clone_write), so reads that come meanwhile wait for it (clone_read).
+const WRITERS: &str = "whooper-writers";
+
+/// A shared flock on git_dir, a clone's .git folder, for a command that only reads the clone, such as
+/// whooper ask-read git; other reads hold it at the same moment. While a command waits to change the
+/// clone (clone_write), a new read waits until that change is done, so a stream of reads cannot keep a
+/// review's fetch or cleanup waiting; reads that already hold the flock go on, each for seconds. It
+/// looks every 50 ms, so a stop ends the wait; the flock goes with the process.
+pub fn clone_read(git_dir: &Path) -> fsx::Result<Flock> {
+    let writers = fs::File::options()
+        .create(true)
+        .append(true)
+        .open(git_dir.join(WRITERS))?;
+    loop {
+        // A writer that waits holds a shared flock on WRITERS, so an exclusive one fails meanwhile.
+        if unsafe { libc::flock(writers.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+            unsafe { libc::flock(writers.as_raw_fd(), libc::LOCK_UN) };
+            match flock(git_dir, libc::LOCK_SH | libc::LOCK_NB) {
+                Ok(held) => return Ok(held),
+                Err(e) if e.raw_os_error() == Some(libc::EWOULDBLOCK) => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        crate::proc::check()?;
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// An exclusive flock on git_dir, a clone's .git folder, for a command that changes the clone, such as
+/// a review's fetch, checkouts, and cleanup; it waits for every read and change that holds the flock,
+/// and new reads wait for it (clone_read). It waits as wait_exclusive does.
+pub fn clone_write(git_dir: &Path) -> fsx::Result<Flock> {
+    let _waiting = flock_file(&git_dir.join(WRITERS), libc::LOCK_SH)?;
+    wait_exclusive(git_dir)
+}
+
+/// clone_write for up to limit, as wait_exclusive_for waits: None once limit passes, a signal asks this
+/// command to stop, or the flock fails.
+pub fn clone_write_for(git_dir: &Path, limit: Duration) -> Option<Flock> {
+    let _waiting = flock_file(&git_dir.join(WRITERS), libc::LOCK_SH).ok()?;
+    wait_exclusive_for(git_dir, limit)
+}
+
+/// A flock on the file at path, made when missing.
+fn flock_file(path: &Path, operation: i32) -> std::io::Result<Flock> {
+    let file = fs::File::options().create(true).append(true).open(path)?;
+    if unsafe { libc::flock(file.as_raw_fd(), operation) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(Flock(file))
+}
+
 /// Waits for one of count slots named name, each an exclusive flock on the file <state>/locks/<name>.<n>,
 /// looking again every 50 ms, so a stop, or cancel once set, ends the wait; the slot goes when the value
 /// or the process does, so a review killed while it holds one leaves none taken.
@@ -297,6 +350,43 @@ mod tests {
         assert!(started.elapsed() >= Duration::from_millis(200));
         drop(held);
         assert!(wait_exclusive_for(folder.path(), Duration::from_millis(200)).is_some());
+    }
+
+    #[test]
+    fn reads_of_a_clone_hold_its_lock_at_once_and_a_write_waits_for_them() {
+        let git = tempfile::tempdir().unwrap();
+        let first = clone_read(git.path()).unwrap();
+        let second = clone_read(git.path()).unwrap();
+        assert!(clone_write_for(git.path(), Duration::from_millis(200)).is_none());
+        drop((first, second));
+        assert!(clone_write_for(git.path(), Duration::from_millis(200)).is_some());
+    }
+
+    #[test]
+    fn a_read_that_comes_while_a_write_waits_goes_after_the_write() {
+        let git = tempfile::tempdir().unwrap();
+        let reading = clone_read(git.path()).unwrap();
+        let (sender, order) = std::sync::mpsc::channel();
+        let (folder, writes) = (git.path().to_path_buf(), sender.clone());
+        let writer = std::thread::spawn(move || {
+            let held = clone_write(&folder).unwrap();
+            let _ = writes.send("write");
+            std::thread::sleep(Duration::from_millis(100));
+            drop(held);
+        });
+        // The write now waits for the first read.
+        std::thread::sleep(Duration::from_millis(200));
+        let folder = git.path().to_path_buf();
+        let reader = std::thread::spawn(move || {
+            let _held = clone_read(&folder).unwrap();
+            let _ = sender.send("read");
+        });
+        assert!(order.recv_timeout(Duration::from_millis(300)).is_err());
+        drop(reading);
+        assert_eq!(order.recv_timeout(Duration::from_secs(5)), Ok("write"));
+        assert_eq!(order.recv_timeout(Duration::from_secs(5)), Ok("read"));
+        writer.join().unwrap();
+        reader.join().unwrap();
     }
 
     #[test]

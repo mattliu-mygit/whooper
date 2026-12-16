@@ -405,7 +405,7 @@ tests run side by side instead of one file after another; a new file there needs
 `bin/whooper settings get` prints the settings `schemas/settings.json` describes as JSON, with
 Whooper's defaults for what the config leaves out. They are the ones a settings form may edit:
 the AI each job runs on, `[schedule]`, `[poll] timeout_minutes`, each AI's models, `[review]`
-`timeout_minutes`, `stall_minutes`, `parallel`, `sessions`, and `skills`, `[ask] timeout_minutes` and
+`timeout_minutes`, `stall_minutes`, `parallel`, `sessions`, `skip`, and `skills`, `[ask] timeout_minutes` and
 `stall_minutes`, and `[sync]`.
 `bin/whooper settings set '{"schedule": {"interval_minutes": 30}}'` saves part of them. It checks
 the values against the schema, and the config as it would be saved with the checks Whooper runs
@@ -1051,8 +1051,10 @@ such as `--output`, `--ext-diff`, `--no-index`, grep's `-O` and `-f`, and blame'
 `--contents`, and any commit or path that names a path outside the clone, absolute or with a `..`
 part, alone or after `<commit>:`, such as `HEAD:/etc/hosts`, since git looks for it on disk and its
 error says whether it exists; and the web.
-`ask-read pr`'s fetch and `ask-read git` hold the clone's lock, which reviews and asks wait for, so
-each stops its git after 5 minutes, saying to read fewer old files, since the blob-less clone fetches
+`ask-read pr`'s fetch holds the clone's lock alone, as a review's fetch, checkouts, and cleanup do.
+`ask-read git` holds it shared with other reads, so agents' reads run at once and wait only for a
+command that changes the clone; while such a command waits, new reads wait for it, so reads cannot
+hold off a review's fetch or cleanup. Reviews and asks wait for both, so each stops its git after 5 minutes, saying to read fewer old files, since the blob-less clone fetches
 each one it lacks from GitHub one at a time, and as soon as the command that ran it is gone, as when
 an agent's shell gave up waiting for it and the agent ended. The prompt steers history questions to
 `gh`, `ask-read github`, and `git log` limited to a path or `-L`, and asks for `--since` and a path on
@@ -2546,6 +2548,13 @@ review.
 
 ## How a review run works
 
+`[review] skip` lists the steps below a review of a PR leaves out: `setup` (the repo's setup script,
+and with it the teardown script), `gaps` (untested lines), `connections` (callers), `examples`, and
+`mutation`. Left out, it is `["gaps", "mutation"]`: on most frontend PRs the untested-lines step ran
+out of its 3 minutes and measured nothing, yet the agent waited for it, and mutation needs its Go
+results. `[]` runs every step. A local review takes `[local] skip` instead
+([Review your local work](#review-your-local-work)).
+
 whooper-review takes the PR's lock, then fetches with the user's login everything the run will
 read: the head and the merge base of the head and `base_ref`, checked out as two worktrees in a
 checkout folder the review holds alone ([Disk use](#disk-use)), whose paths `run.json` records as
@@ -2580,8 +2589,8 @@ every diff, and its `algorithm` the run's and gremlins'. And a submodule's own `
 the repo's `.gitmodules` or your config, hides that submodule's change from all of them alike, which
 `--ignore-submodules` would override for `diff.patch` alone. Then it runs the repo's
 setup script, if the config names one, which may add variables to the run's environment and prints
-a paragraph for the prompt. Then, when the diff adds lines to Go, JavaScript, or TypeScript code, a step
-saves `test_gaps.json`: which of those lines no test ran ([See reviews](#see-reviews)). For Go, it runs
+a paragraph for the prompt. Then, when the diff adds lines to Go, JavaScript, or TypeScript code and
+`[review] skip` leaves the step in, a step saves `test_gaps.json`: which of those lines no test ran ([See reviews](#see-reviews)). For Go, it runs
 `go test` once with coverage of the packages the PR changes, their own tests only, from their module's folder, or their workspace's when
 `go` finds a `go.work`, with no downloads (`GOPROXY=off`) and with the Go the code asks for (`GOTOOLCHAIN`, see
 [Which Go the steps run](#which-go-the-steps-run)), and takes for each block of
@@ -2681,7 +2690,8 @@ the limit rarely holds a review up, and at the 2 minutes it had before, 6 of 14 
 2026-11-30 stopped there. Like the overview, it never changes how a review ends: when it fails, the review has no
 `connections.json`.
 
-After the examples step below, while the worktrees still exist, a mutation step adds to `test_gaps.json`
+After the examples step below, while the worktrees still exist, a mutation step, when `[review] skip`
+leaves it in, adds to `test_gaps.json`
 which changed Go lines that tests ran still pass their tests when changed. It first puts back the committed
 text of each Go file the run changed in the head's worktree, and removes those it added, so gremlins reads the
 reviewed commit. Then it runs `gremlins unleash --diff <merge base> --workers 2 --timeout-coefficient 10` once
@@ -2713,6 +2723,16 @@ calls a function the PR adds, runs at the head only. Examples Whooper cannot rea
 with no rows and why in `limits`. Each step runs, as the run does, in a process group of its own, with only the
 agents' GitHub access ([GitHub access of agents](#github-access-of-agents)) and its temporary files in the run directory, and neither changes how a review ends: when
 one fails, the review has no file from it.
+
+A review whose findings and PR record are written counts as done before its teardown script and
+cleanup run, which took about a minute, and up to 6 when the cleanup waited for the clone's lock. It
+leaves `finishing` in its PR's lock folder and stops its watchdog. The page, `whooper status`,
+Submit, Ask, Stop, and syncs then treat it as ended, and the round notifies and starts its next
+review. The review keeps its lock and checkout folder until its cleanup ends, so a sweep leaves its
+files alone, and a new review of the same PR waits in the round's queue for that, while other
+reviews start ahead of it. The round itself ends only once every review it started ended, cleanup
+included, and trims the Go build cache after each one's cleanup. A review that fails still counts
+as running until its cleanup ends.
 
 A run that passes
 `[review] timeout_minutes` is stopped, or kept from starting when the limit passes before it starts,
@@ -2790,11 +2810,12 @@ repo's setup script runs once for each session after the first, one after anothe
 `WHOOPER_RUN_ID` `<run-id>-s<n>`, that session's worktrees and folder, and its own
 `WHOOPER_SETUP_ENV`, so a database it starts is its own; the teardown script runs once for each too.
 The test-gaps, connections, and mutation steps run once, in the run directory; the examples step runs
-once for each session that chose examples. Each session has a watchdog of its own, which restarts
+once for each session that chose examples, the sessions at once. Each session has a watchdog of its own, which restarts
 its agent alone; the review's own one notifies once the whole review shows no activity. Each
 session's cost line goes to whooper-review's error output.
 
-Once every session ended, Whooper merges them (`src/sessions.rs`):
+Once every session ended, Whooper merges their findings (`src/sessions.rs`), then runs the checks of
+disputed findings below beside the examples step and the wait for the connections step:
 
 - Two findings of different sessions are one comment when they have the same path and side, lines at
   most 3 apart, and the same kind. It keeps the words of the session the page shows (below), else of
@@ -2805,13 +2826,17 @@ Once every session ended, Whooper merges them (`src/sessions.rs`):
   path and side, lines at most 3 apart; a left-out candidate has no kind) is disputed, and a check
   runs for it, even when the reporting session's overview marks that place `ran`, since that label is
   the session's own word and a bad session can claim it. The check is a session of the
-  same agent and model, in session 1's worktrees with their tracked files put back as committed, that
+  same agent and model, in one session's worktrees with their tracked files put back as committed, that
   gets only that claim and the other session's reason, must run a probe, and answers valid, invalid,
   or that nothing it can run settles it, with its evidence, in `sessions/check-<n>/`, within 10
   minutes. It does not judge or rewrite the reviews. A finding found invalid moves to the left-out
   comments, with the dispute and the evidence as its reason; one found valid, or that the check
   could not settle, stays in. Either way the page marks it disputed with the other session's reason and
-  what the check found.
+  what the check found. Checks run at once, one in each session's worktrees, which sit idle once the
+  agents end, each after that session's examples step, which builds the code there: check 1 in
+  session 1's, check 2 in session 2's, check 3 in session 1's once check 1 ended. A third check waits
+  rather than taking a checkout folder of its own, whose setup script run would cost more. Mutation,
+  when it runs, waits for the checks, since it changes session 1's head worktree.
 - The verdict is `look_first` when any session says so, with that session's reason.
 - The page shows the overview, walkthrough, and examples of the session that said `look_first`, or
   when all agree, of the one with the most findings, the lower number on a tie, and a switch shows
@@ -3034,13 +3059,22 @@ two checkouts as big as the repo's files (about 840 MB each for example-org/widg
 folders, so go builds a review's code at paths an earlier review built at and reuses the cache entries
 of the packages that did not change (see the Go build cache below), and git rewrites only the files
 that differ. The review that takes a folder checks out its commits over what is there, discarding
-changes, and removes every untracked and ignored file; a worktree git cannot reuse, such as one the
-clone no longer knows, is checked out anew. So is one an earlier PR's code left hiding files from a
+changes, and removes every untracked and ignored file but `node_modules` folders; a worktree git
+cannot reuse, such as one the clone no longer knows, is checked out anew. So is one an earlier PR's code left hiding files from a
 checkout: a sparse checkout, files marked skip-worktree, whose edits a forced checkout keeps, or
 files marked assume-unchanged, whose later edits git diff doesn't show. Checking for those takes under
 30 ms a worktree on example-org/widgets; checking a worktree out anew takes about 6 s there, against 0.6 s to
 reuse it. A review that ends cleans its worktrees the same way, so
-a folder no review holds keeps no file a review made, such as installed dependencies. It cleans them
+a folder no review holds keeps no file a review made but the JavaScript packages its setup script
+installed. Deleting and reinstalling some 2,800 packages each review took about 10 s a session, and
+macOS's file tracking, indexing, and security tools spent cores on each file; kept, the next
+review's install, such as `bun install --frozen-lockfile`, changes only what its lockfile changes. A
+package a PR's lockfile no longer lists can stay installed meanwhile, so a test importing it could
+pass. At its end, a round (one whose poll failed too) deletes the `node_modules` folders of the least
+recently used checkout folders, by when a review last took each, once all of them hold more than
+`[review] node_modules_gb` (30 by default; set it in the config file), until they hold 3/4 of that;
+a folder a review holds keeps its packages. `whooper clean` reports their size, and `--yes` trims them
+the same way. It cleans them
 under the clone's lock, and when another command holds the lock for 5 minutes, without it, so a
 review that is done always ends. A review killed
 before then, as by a stop's SIGKILL, leaves its worktrees as they were, and the next review to take

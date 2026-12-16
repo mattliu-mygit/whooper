@@ -149,6 +149,67 @@ fn a_rerun_during_a_round_starts_in_its_free_slot_at_once() {
 }
 
 #[test]
+fn a_rerun_of_a_review_that_still_cleans_up_waits_for_its_cleanup_then_runs() {
+    let w = Whooper::new();
+    fake_prs(&w, &[12], 2, "true");
+    let (tearing, gate) = (w.root().join("tearing"), w.root().join("gate"));
+    // The first review's teardown runs until the test opens the gate.
+    w.set_config(
+        "[repos.\"sample-org/plain-repo\"]\n",
+        "[repos.\"sample-org/plain-repo\"]\nteardown = \"teardown.sh\"\n",
+    );
+    let first = w.root().join("first-teardown");
+    script(
+        &w.config.parent().unwrap().join("teardown.sh"),
+        &format!(
+            "if mkdir '{}' 2>/dev/null; then touch '{}'; for i in $(seq 1200); do [ -e '{}' ] && exit 0; sleep 0.05; done; fi",
+            first.display(),
+            tearing.display(),
+            gate.display()
+        ),
+    );
+    let log = w.root().join("log");
+    let _run = w.start(&["run"], &log);
+    wait_for("the first review's teardown", || tearing.exists());
+    let runs = || -> Vec<String> {
+        let mut all: Vec<String> = fs::read_dir(w.state.join("runs"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        all.sort();
+        all
+    };
+    let id = runs()[0].clone();
+    // It wrote its findings, so it no longer runs and Rerun starts another review of the PR, which
+    // waits for the cleanup that still holds the PR's lock instead of failing to take it.
+    w.ok(&["rerun", &id]);
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(runs().len(), 1, "{}", fs::read_to_string(&log).unwrap());
+    fs::write(&gate, "").unwrap();
+    wait_for("the second review", || {
+        runs().len() == 2
+            && w.state
+                .join("runs")
+                .join(&runs()[1])
+                .join("findings.json")
+                .exists()
+    });
+    let second = runs()[1].clone();
+    wait_for("the second review to end", || {
+        let shown: Value = serde_json::from_str(&w.ok(&["show", &second])).unwrap();
+        shown["outcome"] != "running"
+    });
+    let shown: Value = serde_json::from_str(&w.ok(&["show", &second])).unwrap();
+    let text = fs::read_to_string(&log).unwrap();
+    assert_eq!(shown["outcome"], "reviewed", "{text}");
+    assert!(!text.contains("already reviewing"), "{text}");
+    assert!(
+        !text.contains("review of sample-org/plain-repo#12 failed"),
+        "{text}"
+    );
+}
+
+#[test]
 fn a_rerun_while_every_slot_is_busy_starts_next_ahead_of_the_reviews_that_wait() {
     let w = Whooper::new();
     let agents = w.root().join("agents");

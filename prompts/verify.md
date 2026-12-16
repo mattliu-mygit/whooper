@@ -45,6 +45,8 @@ probe can be a test, a request to a server you start and stop in the same call, 
 mutation. Keep probe output short: {{output_limit}}.{{probe_rule}} Read the code only to find what to
 run: reading alone settles nothing.
 
+{{test_runs}}
+
 {{how_to_write}}
 
 ## Answer

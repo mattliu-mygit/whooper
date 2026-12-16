@@ -91,13 +91,10 @@ fn parse(args: &[String]) -> Result<Options> {
             }
             "--skip" => {
                 let steps = list(&value()?);
-                if let Some(bad) = steps
-                    .iter()
-                    .find(|s| !config::LOCAL_STEPS.contains(&s.as_str()))
-                {
+                if let Some(bad) = steps.iter().find(|s| !config::STEPS.contains(&s.as_str())) {
                     return Err(die(format!(
                         "--skip takes steps from {}, not {bad}",
-                        config::LOCAL_STEPS.join(", ")
+                        config::STEPS.join(", ")
                     )));
                 }
                 o.skip = Some(steps);

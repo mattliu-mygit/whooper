@@ -24,8 +24,13 @@
 //! as an entry it never cached, so deleting the oldest files keeps what recent reviews use, which
 //! `go clean -cache` would delete with the rest.
 //!
+//! Checkout folders keep the node_modules folders reviews' setup scripts install (src/checkouts.rs); at
+//! a round's end, trim_node_modules deletes the least recently used folders' installs once they hold
+//! more than [review] node_modules_gb, until they hold 3/4 of that.
+//!
 //! whooper clean prints what a sweep would remove, with sizes, and the sizes of the caches and the run
-//! folders; whooper clean --yes removes it, trims the Go build cache when it holds more than the cap,
+//! folders; whooper clean --yes removes it, trims the Go build cache and the checkouts' node_modules
+//! when they hold more than their caps,
 //! drops the file contents a repo's clone fetched when it takes more than [cache] clone_gb
 //! (src/backfill.rs), and deletes the asks' checkouts not used in the last hour (src/ask_trees.rs). It deletes no run folder: those are the review history.
 
@@ -38,7 +43,7 @@ use std::time::{Duration, SystemTime};
 
 use crate::config::{self, Whooper};
 use crate::fsx::{self, Result};
-use crate::{lock, proc};
+use crate::{checkouts, lock, proc};
 
 /// The folders of a run folder that stay once its review ended: whooper ask's saved asks, the PR's
 /// description with its images (src/description.rs), the captures of what the change does
@@ -227,7 +232,7 @@ pub fn sweep(state: &Path, remove: bool) -> Result<Swept> {
         // Under the clone's flock, which a review holds from its fetch through its checkouts and while
         // it removes them, so each ref and worktree entry seen here belongs to a review that wrote its
         // run_id before making it.
-        let _flock = lock::wait_exclusive(&clone.join(".git"))?;
+        let _flock = lock::clone_write(&clone.join(".git"))?;
         let live = live_runs(state);
         let refs = git(&clone)
             .args(["for-each-ref", "--format=%(refname)", "refs/whooper/"])
@@ -343,6 +348,103 @@ pub fn go_cache_cap(whooper: &Whooper) -> u64 {
     (whooper.limits.go_cache_gb * 1024.0 * 1024.0 * 1024.0) as u64
 }
 
+/// Deletes the node_modules folders the checkout folders keep (checkouts::NODE_MODULES), the least
+/// recently used folder's first by its checkouts::LAST_USED, until they hold at most 3/4 of cap bytes,
+/// when they hold more than cap; or with remove false only says how much it would delete. A folder a
+/// review holds keeps its packages, and the trim holds each folder's flock while it deletes, so no
+/// review takes the folder meanwhile; when the folders reviews hold are what is left above 3/4 of cap,
+/// held_back says so. It measures every install each time, seconds for a dozen folders of large
+/// installs, so it runs at a round's end and in whooper clean, not after each review; keep each
+/// install's size beside it should that grow slow. A stop ends the trim where it is.
+pub fn trim_node_modules(cap: u64, remove: bool) -> Trim {
+    let mut folders: Vec<(SystemTime, PathBuf, Vec<PathBuf>, u64)> = vec![];
+    for repo in fsx::entries(&checkouts::checkouts_dir()) {
+        for folder in fsx::entries(&repo).into_iter().filter(|f| f.is_dir()) {
+            let mut installs = vec![];
+            for tree in ["head", "base"] {
+                find_node_modules(&folder.join(tree), &mut installs);
+            }
+            if installs.is_empty() {
+                continue;
+            }
+            let bytes = installs.iter().map(|i| disk_usage(i)).sum();
+            let used = fs::metadata(folder.join(checkouts::LAST_USED))
+                .and_then(|m| m.modified())
+                .unwrap_or(SystemTime::UNIX_EPOCH);
+            folders.push((used, folder, installs, bytes));
+        }
+    }
+    let before = folders.iter().map(|f| f.3).sum();
+    let mut trim = Trim {
+        before,
+        after: before,
+        held_back: None,
+    };
+    if before <= cap {
+        return trim;
+    }
+    folders.sort_by_key(|f| f.0);
+    let target = cap / 4 * 3;
+    for (_, folder, installs, bytes) in folders {
+        if trim.after <= target || proc::stopping() {
+            break;
+        }
+        let Ok(Some(_held)) = lock::try_exclusive(&folder) else {
+            trim.held_back = Some("reviews running now hold the rest");
+            continue;
+        };
+        if remove {
+            for install in &installs {
+                let _ = fs::remove_dir_all(install);
+            }
+        }
+        trim.after -= bytes;
+    }
+    if trim.after <= target {
+        trim.held_back = None;
+    }
+    trim
+}
+
+/// Adds each node_modules folder under folder to found, without looking inside one, or inside .git.
+fn find_node_modules(folder: &Path, found: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(folder) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        // The type read_dir already has, so the walk makes no call a file.
+        if !entry.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        match entry.file_name().to_str() {
+            Some(checkouts::NODE_MODULES) => found.push(entry.path()),
+            Some(".git") => {}
+            _ => find_node_modules(&entry.path(), found),
+        }
+    }
+}
+
+/// What whooper clean says it trimmed, or with yes false would trim, of what holds more than cap.
+fn trimmed(trim: &Trim, cap: u64, yes: bool) -> String {
+    if trim.before <= cap {
+        return String::new();
+    }
+    format!(
+        "; {} {} to {}{}",
+        if yes { "trimmed" } else { "would trim" },
+        size(trim.before),
+        size(trim.after),
+        trim.held_back
+            .map(|why| format!(", as {why}"))
+            .unwrap_or_default()
+    )
+}
+
+/// [review] node_modules_gb in bytes.
+pub fn node_modules_cap(whooper: &Whooper) -> u64 {
+    (whooper.limits.node_modules_gb * 1024.0 * 1024.0 * 1024.0) as u64
+}
+
 /// path with the home folder shown as ~, for whooper clean's report.
 pub(crate) fn shown(path: &Path) -> String {
     let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
@@ -432,6 +534,16 @@ pub fn clean(yes: bool) -> Result<()> {
             fsx::plural(folders, "checkout folder", "checkout folders")
         );
     }
+    let cap = node_modules_cap(&whooper);
+    let trim = trim_node_modules(cap, yes);
+    if trim.before > 0 {
+        println!(
+            "  {:>8}  the checkout folders' node_modules, which a round trims to 3/4 of [review] node_modules_gb = {} once above it{}",
+            size(trim.before),
+            fsx::number(whooper.limits.node_modules_gb),
+            trimmed(&trim, cap, yes)
+        );
+    }
     let trees = crate::ask_trees::dir();
     let what = if yes {
         let trimmed = crate::ask_trees::trim(0);
@@ -452,24 +564,12 @@ pub fn clean(yes: bool) -> Result<()> {
     let go_cache = whooper.go_cache();
     let cap = go_cache_cap(&whooper);
     let trim = trim_go_cache(state, &go_cache, cap, yes);
-    let what = if trim.before > cap {
-        format!(
-            "; {} {} to {}{}",
-            if yes { "trimmed" } else { "would trim" },
-            size(trim.before),
-            size(trim.after),
-            trim.held_back
-                .map(|why| format!(", as {why}"))
-                .unwrap_or_default()
-        )
-    } else {
-        String::new()
-    };
     println!(
-        "  {:>8}  {}, the reviews' Go build cache, which a round trims to 3/4 of [review] go_cache_gb = {} once above it{what}",
+        "  {:>8}  {}, the reviews' Go build cache, which a round trims to 3/4 of [review] go_cache_gb = {} once above it{}",
         size(trim.before),
         shown(&go_cache),
-        fsx::number(whooper.limits.go_cache_gb)
+        fsx::number(whooper.limits.go_cache_gb),
+        trimmed(&trim, cap, yes)
     );
 
     let now = SystemTime::now();

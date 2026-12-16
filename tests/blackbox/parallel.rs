@@ -137,6 +137,50 @@ fn pid_in(path: &Path) -> i32 {
 }
 
 #[test]
+fn a_round_starts_the_next_review_once_a_review_wrote_its_findings_while_its_cleanup_runs() {
+    let w = Whooper::new();
+    let agents = w.root().join("agents");
+    let d = agents.display();
+    // One review at a time; the first review's teardown waits up to 20 s for the second's agent.
+    fake_prs(
+        &w,
+        &[12, 13],
+        1,
+        &format!("mkdir -p '{d}/started'; touch \"{d}/started/$WHOOPER_RUN_ID\""),
+    );
+    w.set_config(
+        "[repos.\"sample-org/plain-repo\"]\n",
+        "[repos.\"sample-org/plain-repo\"]\nteardown = \"teardown.sh\"\n",
+    );
+    script(
+        &w.config.parent().unwrap().join("teardown.sh"),
+        &format!(
+            "if mkdir '{d}/first-teardown' 2>/dev/null; then\n  for i in $(seq 400); do [ \"$(ls '{d}/started' | wc -l)\" -ge 2 ] && {{ echo saw >> '{d}/teardowns'; exit 0; }}; sleep 0.05; done\n  echo alone >> '{d}/teardowns'\nfi"
+        ),
+    );
+    let out = w.run(&["round"]);
+    let printed = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{printed}");
+    wait_for("the first review's teardown", || {
+        agents.join("teardowns").exists()
+    });
+    assert_eq!(lines(&agents.join("teardowns")), ["saw"], "{printed}");
+    assert_eq!(
+        outcomes(&w),
+        [
+            (
+                "sample-org/plain-repo#12".to_string(),
+                "reviewed".to_string()
+            ),
+            (
+                "sample-org/plain-repo#13".to_string(),
+                "reviewed".to_string()
+            )
+        ]
+    );
+}
+
+#[test]
 fn a_round_runs_parallel_reviews_at_once_in_the_order_it_chose_them_and_no_more() {
     let w = Whooper::new();
     let agents = w.root().join("agents");

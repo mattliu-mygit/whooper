@@ -109,7 +109,7 @@ fn changes(repo: &str, moves: &[&Move]) -> Result<Changes> {
     if !clone.join(".git").is_dir() {
         return Ok(Err(format!("no clone of {repo} at {}", clone.display())));
     }
-    let _held = crate::lock::wait_exclusive(&clone.join(".git"))?;
+    let _held = crate::lock::clone_write(&clone.join(".git"))?;
     let refs = |i: usize, end: &str| format!("refs/whooper/rebase/{i}/{end}");
     let mut fetch = vec![
         "fetch".to_string(),

@@ -58,7 +58,6 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{Read, Seek};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
@@ -81,19 +80,31 @@ fn child(args: &[&str], stdout: Stdio) -> Result<Ended> {
 }
 
 /// What a review's thread sends once the review ended: its place in the round's selection, how it
-/// ended, and what it printed on its output, the run directory's path, and on its error output.
+/// ended, and what it printed on its output, the run directory's path, and on its error output. A
+/// review whose findings and record are written sends with finishing true and what it printed so far,
+/// then, once its teardown and cleanup end, again with finishing false and only the rest of its error
+/// output.
 struct Finished {
     index: usize,
     ended: Ended,
     out: String,
     err: String,
+    finishing: bool,
 }
 
-/// Starts whooper review <file> in a session of its own, as child does, and a thread that waits for it
-/// and sends done what it printed once it ends. Each thread watches the stop flag itself, so a stop
-/// stops every review the round runs at the same moment, within the bounds of one review's stop.
-/// The review's output goes to files with no name, which a round killed meanwhile cannot leave behind.
-fn start_review(file: &Path, index: usize, done: mpsc::Sender<Finished>) -> Result<()> {
+/// Starts whooper review <file> of item in a session of its own, as child does, and a thread that waits
+/// for it and sends done what it printed once it ends, and before that, once the review wrote its
+/// findings and only cleans up (status::FINISHING in its lock, which names it), what it printed so far.
+/// Each thread watches the stop flag itself, so a stop stops every review the round runs at the same
+/// moment, within the bounds of one review's stop. The review's output goes to files with no name,
+/// which a round killed meanwhile cannot leave behind.
+fn start_review(
+    state: &Path,
+    item: &Object,
+    file: &Path,
+    index: usize,
+    done: mpsc::Sender<Finished>,
+) -> Result<()> {
     let out = tempfile::tempfile()?;
     let err = tempfile::tempfile()?;
     let mut command = Command::new(crate::fsx::me()?);
@@ -104,23 +115,55 @@ fn start_review(file: &Path, index: usize, done: mpsc::Sender<Finished>) -> Resu
         .stdout(out.try_clone()?)
         .stderr(err.try_clone()?);
     let mut child = proc::spawn(&mut command)?;
+    let lock = work::lock_path(state, item);
     std::thread::spawn(move || {
-        let ended = proc::wait(&mut child, None);
+        let pid = child.id() as i64;
+        // How much of its error output the review had printed when it began to finish.
+        let mut sent: Option<usize> = None;
+        let ended = proc::wait_ticking(&mut child, None, false, &mut || {
+            // The lock's pid tells this review's mark from one a review killed in its cleanup left.
+            if sent.is_none()
+                && lock.join(status::FINISHING).exists()
+                && lock::pid_in(&lock) == Some(pid)
+            {
+                let so_far = printed(&err);
+                sent = Some(so_far.len());
+                let _ = done.send(Finished {
+                    index,
+                    ended: Ended::Exited(0),
+                    out: printed(&out),
+                    err: so_far,
+                    finishing: true,
+                });
+            }
+        });
+        let err = printed(&err);
         let _ = done.send(Finished {
             index,
             ended,
-            out: read_back(out),
-            err: read_back(err),
+            out: printed(&out),
+            err: err.get(sent.unwrap_or(0)..).unwrap_or_default().to_string(),
+            finishing: false,
         });
     });
     Ok(())
 }
 
-/// What a child wrote to file, a file with no name that it had as its output.
-fn read_back(mut file: fs::File) -> String {
-    let mut bytes = vec![];
-    let _ = file.rewind().and_then(|()| file.read_to_end(&mut bytes));
+/// What a child wrote so far to file, a file with no name that it has as its output. pread reads it
+/// without moving the offset the child writes at, which the two share.
+fn printed(file: &fs::File) -> String {
+    use std::os::unix::fs::FileExt;
+    let mut bytes = vec![0; file.metadata().map_or(0, |m| m.len() as usize)];
+    let read = file.read_at(&mut bytes, 0).unwrap_or(0);
+    bytes.truncate(read);
     String::from_utf8_lossy(&bytes).into_owned()
+}
+
+/// Whether item's PR's last review wrote its findings and still holds its lock while it cleans up
+/// (status::FINISHING), so a new review of the PR cannot take the lock yet and waits for it.
+fn finishing(state: &Path, item: &Object) -> bool {
+    let lock = work::lock_path(state, item);
+    lock.join(status::FINISHING).exists() && lock::holder(&lock, "whooper-review").is_some()
 }
 
 /// How many reviews a round runs at once while the user's own request or a busy Mac holds it lower.
@@ -215,6 +258,25 @@ fn trim_go_cache(whooper: &Whooper) {
         "=== {} trimmed the Go build cache {} from {} to {}{}",
         local_clock(),
         cache.display(),
+        clean::size(trim.before),
+        clean::size(trim.after),
+        trim.held_back
+            .map(|why| format!(", as {why}; the next trim goes on"))
+            .unwrap_or_default()
+    );
+}
+
+/// Trims the node_modules folders the checkout folders keep once they hold more than [review]
+/// node_modules_gb (clean::trim_node_modules) and says so, at the round's end.
+fn trim_node_modules(whooper: &Whooper) {
+    let cap = clean::node_modules_cap(whooper);
+    let trim = clean::trim_node_modules(cap, true);
+    if trim.before <= cap {
+        return;
+    }
+    println!(
+        "=== {} trimmed the checkouts' node_modules from {} to {}{}",
+        local_clock(),
         clean::size(trim.before),
         clean::size(trim.after),
         trim.held_back
@@ -777,8 +839,10 @@ pub fn round(user: bool) -> Result<()> {
         let mut waited = 0;
         // [sync] settle_minutes, which a config the sync could not read leaves at 0.
         let settle_minutes = config::read_sync(&whooper.values).map_or(0, |s| s.settle_minutes);
-        // The reviews running now, by their place in the selection, each with its PR.
+        // The reviews running now, by their place in the selection, each with its PR, and those that
+        // wrote their findings and only clean up (status::FINISHING), which no longer count.
         let mut running: BTreeMap<usize, String> = BTreeMap::new();
+        let mut cleaning: BTreeMap<usize, String> = BTreeMap::new();
         let (done, finished) = mpsc::channel::<Finished>();
         let mut next = 0;
         // The item whose start the round said it holds back, so it says so once.
@@ -899,6 +963,17 @@ pub fn round(user: bool) -> Result<()> {
             // stopped at a cause that stops every review, the rest wait; those running go on.
             while next < selected_items.len() && !proc::stopping() {
                 if blocked.is_none() {
+                    // A PR whose last review wrote its findings and still cleans up holds its lock
+                    // until the cleanup ends, so its next review waits, and a later one goes first.
+                    if finishing(&state, &selected_items[next]) {
+                        let Some(later) = (next + 1..selected_items.len())
+                            .find(|&i| !finishing(&state, &selected_items[i]))
+                        else {
+                            break;
+                        };
+                        let item = selected_items.remove(later);
+                        selected_items.insert(next, item);
+                    }
                     let (limit, why) = parallel_for(&whooper, &state, &selected_items[next]);
                     // How many reviews may start now, the next one among them.
                     let free = limit.saturating_sub(running.len());
@@ -1033,7 +1108,7 @@ pub fn round(user: bool) -> Result<()> {
                     continue;
                 }
                 println!("--- review {pr} {kind}");
-                start_review(&file, index, done.clone())?;
+                start_review(&state, item, &file, index, done.clone())?;
                 if let Err(e) = crate::queue_order::forget(&state, std::slice::from_ref(&pr)) {
                     println!(
                         "=== {} could not take {pr} off the queue's order: {}",
@@ -1058,8 +1133,22 @@ pub fn round(user: bool) -> Result<()> {
             if let Some(ended) = check_ended.take() {
                 write_last_check(&state, &record, &ended)?;
             }
-            // A check that runs keeps the round going, so what it selects joins this round.
-            if running.is_empty() && (checking.is_none() || proc::stopping()) {
+            // A check that runs keeps the round going, so what it selects joins this round, as does a
+            // review that waits for its PR's last review to finish cleaning up. The round ends once every
+            // review it started ended, its cleanup included, so whatever follows, such as a restart in
+            // place or the trims at its end, finds them done.
+            let waits = blocked.is_none()
+                && !proc::stopping()
+                && selected_items
+                    .get(next..)
+                    .unwrap_or_default()
+                    .iter()
+                    .any(|item| finishing(&state, item));
+            if running.is_empty()
+                && cleaning.is_empty()
+                && !waits
+                && (checking.is_none() || proc::stopping())
+            {
                 break;
             }
             // Each review's thread sends once its review ended, or once a stop ended it. Meanwhile the
@@ -1069,7 +1158,23 @@ pub fn round(user: bool) -> Result<()> {
                 Err(mpsc::RecvTimeoutError::Timeout) => continue,
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
             };
+            // A review that counted as ended once it began to finish ended its teardown and cleanup:
+            // the rest of its error output comes out.
+            if !ended.finishing
+                && let Some(pr) = cleaning.remove(&ended.index)
+            {
+                for line in ended.err.lines() {
+                    eprintln!("[{pr}] {line}");
+                }
+                if !proc::stopping() {
+                    trim_go_cache(&whooper);
+                }
+                continue;
+            }
             let pr = running.remove(&ended.index).unwrap_or_default();
+            if ended.finishing {
+                cleaning.insert(ended.index, pr.clone());
+            }
             // The review's error output, which went to a file so that reviews running at once do not
             // mix their lines, comes out whole, each line marked with its PR.
             for line in ended.err.lines() {
@@ -1169,7 +1274,11 @@ pub fn round(user: bool) -> Result<()> {
             push(&mut record, &pr, outcome);
             note(&mut record, &selected_items, next, &running);
             save(&record_path, &Value::Object(record.clone()))?;
-            trim_go_cache(&whooper);
+            // A review that still cleans up trims once it ended, below: while it runs, the trim spares
+            // what its builds may use.
+            if !ended.finishing {
+                trim_go_cache(&whooper);
+            }
         }
         proc::check()?;
         result = "done";
@@ -1187,6 +1296,7 @@ pub fn round(user: bool) -> Result<()> {
     // Before the signals are ignored, so a stop ends the trim.
     if !proc::stopping() {
         trim_go_cache(&whooper);
+        trim_node_modules(&whooper);
     }
     // However the round ends, round.json becomes last-round.json, with each review still running listed
     // as interrupted, and the history gets the round.
@@ -1311,7 +1421,7 @@ impl Backfills {
             }
             let (mut child, out) = self.running.take().unwrap();
             proc::wait(&mut child, None);
-            for line in read_back(out).lines().filter(|l| !l.is_empty()) {
+            for line in printed(&out).lines().filter(|l| !l.is_empty()) {
                 println!("=== {} backfill {line}", local_clock());
             }
         }
@@ -1384,8 +1494,8 @@ fn sync_apart(state: &Path) -> std::io::Result<Option<String>> {
     if let Some(line) = abandoned {
         return Ok(Some(line.into()));
     }
-    let saved = serde_json::from_str::<Value>(read_back(out).trim()).ok();
-    let err = read_back(err);
+    let saved = serde_json::from_str::<Value>(printed(&out).trim()).ok();
+    let err = printed(&err);
     let mut said: Vec<&str> = err.lines().collect();
     // When whooper sync fails, its last line says why, which the logged line says instead.
     let why = if ended == Ended::Exited(0) {

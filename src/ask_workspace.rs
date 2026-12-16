@@ -285,7 +285,7 @@ fn prepare(
     let_go(whooper, folder);
     let clone = whooper.repo(repo)?.clone;
     {
-        let _held = lock::wait_exclusive(&clone.join(".git"))?;
+        let _held = lock::clone_write(&clone.join(".git"))?;
         crate::checkouts::put(&clone, &workspace.head(), head)?;
         crate::checkouts::put(&clone, &workspace.base(), merge_base)?;
     }

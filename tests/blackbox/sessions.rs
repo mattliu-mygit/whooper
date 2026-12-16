@@ -1,9 +1,11 @@
 //! Black-box tests of a review with several sessions of its agent ([review] sessions): the sessions run
 //! at once, each in its own worktrees and folder with its own setup and teardown, as one of the reviews
-//! a round runs at once; their findings merge by place, and a check session settles a disputed one.
+//! a round runs at once; their findings merge by place, and a check session settles a disputed one,
+//! the checks at once, one in each session's worktrees.
 
 use std::fs;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use crate::common::*;
 use crate::parallel::{fake_prs, gated, lines};
@@ -243,6 +245,93 @@ fn two_sessions_merge_their_findings_by_place_and_a_check_settles_a_disputed_one
     // Scratch folders of the sessions go; their records stay.
     assert!(!run.join("sessions/2/tmp").exists());
     assert!(run.join("sessions/2/findings.json").exists());
+}
+
+#[test]
+fn checks_of_disputed_findings_run_at_once_one_in_each_sessions_worktrees() {
+    let w = Whooper::new();
+    w.set_config("sessions = 1\n", "sessions = 2\n");
+    let (base, head) = changed_file();
+    let (item, _) = w.pull_request(&[("app.py", &base)], &[("app.py", &head)]);
+    // Session 1 reports three findings, and session 2 leaves out each at the same place, so each takes
+    // a check.
+    let one = json!({"status": "reviewed", "skip_reason": "", "approval": {"verdict": "look_first",
+        "reason": "Ran the tests."},
+        "findings": [finding("f1", 10, "A bad cursor returns 500"),
+                     finding("f2", 25, "A zero limit returns every row"),
+                     finding("f3", 40, "An empty cursor pages from the start")]});
+    let dropped = |id: &str, line: i64| {
+        json!({"id": id, "path": "app.py", "line": line, "side": "RIGHT",
+        "title": "Not a bug", "body": "**question:** Is it?", "reason": "Its test passes at head"})
+    };
+    let two = json!({"status": "reviewed", "skip_reason": "", "approval": {"verdict": "approve_once_ci_passes",
+        "reason": "Ran the tests."}, "findings": [],
+        "dropped": [dropped("d1", 11), dropped("d2", 26), dropped("d3", 41)]});
+    let check = json!({"status": "reviewed", "skip_reason": "", "approval": {"verdict": "approve_once_ci_passes",
+        "reason": "Ran its test at head and base."}, "findings": [],
+        "dropped": [{"id": "d1", "path": "app.py", "line": 10, "side": "RIGHT", "title": "Not a bug",
+                     "body": "It holds up.", "reason": "Both runs pass."}]});
+    for (name, output) in [("one", one), ("two", two), ("check", check)] {
+        fs::write(w.fakes.join(format!("{name}.json")), answer(output)).unwrap();
+    }
+    // Checks 1 and 2 each wait up to 10 s for the other to start; each check notes how many ran at once.
+    let running = w.root().join("running");
+    fs::create_dir_all(&running).unwrap();
+    w.fake(
+        "claude",
+        &format!(
+            "r='{}'\ncase \"$*\" in\n  *\"check-1. Write\"*) f=check; n=1; other=2 ;;\n  *\"check-2. Write\"*) f=check; n=2; other=1 ;;\n  *\"check-3. Write\"*) f=check; n=3; other= ;;\n  *\"sessions/1. Write\"*) f=one ;;\n  *\"sessions/2. Write\"*) f=two ;;\n  *) exit 1 ;;\nesac\nif [ -n \"$n\" ]; then touch \"$r/$n\"; ls \"$r\" | wc -l | tr -d ' ' >> \"$r.counts\"; if [ -n \"$other\" ]; then for i in $(seq 200); do [ -e \"$r/$other\" ] || [ -e \"$r.done-$other\" ] && break; sleep 0.05; done; fi; pwd > \"$WHOOPER_RUN/cwd.txt\"; fi\necho \"# log of $f\" > \"$WHOOPER_RUN/log.md\"\ncat \"${{0%/*}}/$f.json\"\n[ -n \"$n\" ] && rm \"$r/$n\" && touch \"$r.done-$n\"\nexit 0",
+            running.display()
+        ),
+    );
+    let started = std::time::Instant::now();
+    let out = w.run(&["review", item.to_str().unwrap()]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+    // Checks 1 and 2 ran at once, so neither waited out its 10 s; no more than the 2 sessions' worth.
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "{:?}",
+        started.elapsed()
+    );
+    let counts: Vec<usize> = lines(&w.root().join("running.counts"))
+        .iter()
+        .map(|c| c.parse().unwrap())
+        .collect();
+    assert_eq!(counts.len(), 3);
+    assert_eq!(counts.iter().max(), Some(&2), "{counts:?}");
+    // Check 1 and 3 ran in session 1's worktrees, check 2 in session 2's.
+    let cwd = |folder: &str| fs::read_to_string(run.join(folder).join("cwd.txt")).unwrap();
+    let session = |n: usize| {
+        read_json(&run.join(format!("sessions/{n}/run.json")))["worktrees"]["head"]
+            .as_str()
+            .unwrap()
+            .to_string()
+            + "\n"
+    };
+    assert_eq!(cwd("sessions/check-1"), session(1));
+    assert_eq!(cwd("sessions/check-2"), session(2));
+    assert_eq!(cwd("sessions/check-3"), session(1));
+    // Every ruling reached the findings: each finding does not hold, so each starts left out.
+    let findings = read_json(&run.join("findings.json"));
+    assert_eq!(findings["findings"], json!([]));
+    let reasons: Vec<&str> = findings["dropped"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["reason"].as_str().unwrap())
+        .collect();
+    assert_eq!(reasons.len(), 3, "{reasons:?}");
+    assert!(
+        reasons
+            .iter()
+            .all(|r| r.contains("the check found it does not hold")),
+        "{reasons:?}"
+    );
 }
 
 /// A review with one session keeps everything in its run directory, as before sessions.
