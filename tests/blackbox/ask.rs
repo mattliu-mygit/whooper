@@ -2126,6 +2126,32 @@ fn an_ask_works_in_a_checkout_its_conversation_keeps_and_a_new_conversation_gets
 }
 
 #[test]
+fn a_new_conversation_gets_no_packages_an_old_one_installed() {
+    let a = Ask::new();
+    let top = a.on_a_clone();
+    editing_claude(&a);
+    // Even in a repo with a setup script, which an ask runs only when a test needs services.
+    a.w.set_config(
+        "[repos.\"sample-org/plain-repo\"]\n",
+        "[repos.\"sample-org/plain-repo\"]\nsetup = \"setup.sh\"\n",
+    );
+    script(&a.w.config.with_file_name("setup.sh"), "true");
+    let first = top.join("ask-0");
+    assert_eq!(text(&a.ask(&[RUN_ID, QUESTION])).0, Some(0));
+    let installed = first.join("head/node_modules/old-pkg/index.js");
+    fs::create_dir_all(installed.parent().unwrap()).unwrap();
+    fs::write(&installed, "x").unwrap();
+    assert_eq!(text(&a.ask(&[RUN_ID, "Another question?"])).0, Some(0));
+    a.age(&first);
+    assert_eq!(text(&a.ask(&[RUN_ID, "A third question?"])).0, Some(0));
+    assert_eq!(
+        read_json(&first.join("ask.json"))["conversation"],
+        format!("{RUN_ID}/3")
+    );
+    assert!(!installed.exists());
+}
+
+#[test]
 fn ask_setup_runs_the_setup_script_once_and_teardown_runs_on_stop_and_once_idle() {
     let a = Ask::new();
     let top = a.on_a_clone();

@@ -123,9 +123,8 @@ fn of_clone(clone: &Path, tree: &Path) -> bool {
 }
 
 /// Checks out commit in tree, a worktree of clone, discarding its changes, and removes every untracked
-/// and ignored file there but its node_modules folders; false when git fails.
-/// Checks commit out over tree and removes every untracked and ignored file, but its node_modules
-/// folders when keep_packages, as a setup script that installs them each time brings them up to date.
+/// and ignored file there, but its node_modules folders when keep_packages, as a setup script that
+/// installs them each time brings them up to date; false when git fails.
 fn reset(tree: &Path, commit: &str, keep_packages: bool) -> bool {
     let ok = |command: &mut Command| {
         command

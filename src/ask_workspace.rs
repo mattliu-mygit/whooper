@@ -283,12 +283,13 @@ fn prepare(
 ) -> Result<()> {
     let folder = &workspace.folder;
     let_go(whooper, folder);
-    let config = whooper.repo(repo)?;
-    let (clone, keep_packages) = (config.clone.clone(), config.setup.is_some());
+    let clone = whooper.repo(repo)?.clone;
+    // No packages carry over: an ask runs the setup script only when a test needs its services, so
+    // nothing would bring an old conversation's installs up to date for this PR.
     {
         let _held = lock::clone_write(&clone.join(".git"))?;
-        crate::checkouts::put(&clone, &workspace.head(), head, keep_packages)?;
-        crate::checkouts::put(&clone, &workspace.base(), merge_base, keep_packages)?;
+        crate::checkouts::put(&clone, &workspace.head(), head, false)?;
+        crate::checkouts::put(&clone, &workspace.base(), merge_base, false)?;
     }
     for name in ["setup.env", "changed.txt", "setup.log", "teardown.log"] {
         let _ = fs::remove_file(folder.join(name));

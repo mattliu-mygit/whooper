@@ -3098,7 +3098,7 @@ installed. Deleting and reinstalling some 2,800 packages each review took about 
 macOS's file tracking, indexing, and security tools spent cores on each file; kept, the next
 review's install, such as `bun install --frozen-lockfile`, changes only what its lockfile changes.
 Without a setup script, or with it left out, nothing would bring them up to date for the next
-commit, so they go too. A
+commit, so they go too, as they do when a new Ask conversation takes a folder. A
 package a PR's lockfile no longer lists can stay installed meanwhile, so a test importing it could
 pass. At its end, a round (one whose poll failed too) deletes the `node_modules` folders of the least
 recently used checkout folders, by when a review last took each, once all of them hold more than
