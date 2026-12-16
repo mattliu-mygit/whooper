@@ -37,11 +37,14 @@ const CHILDREN: usize = 20;
 /// the stack panel the user's own review of each PR of a stack (stack.json, status::github_review).
 const FIELDS: &str = "number url title body state isDraft isCrossRepository baseRefName headRefName headRefOid additions deletions changedFiles author { login } repository { nameWithOwner defaultBranchRef { name } } latestReviews(first: 20) { nodes { author { login } state commit { oid } } }";
 
-/// What the reads ask of a PR's GitHub stack: its first 40 PRs (MAX_PRS) by position, bottom first.
+/// What the reads ask of a PR's GitHub stack: its first MAX_PRS PRs by position, bottom first.
 /// GitHub added stacks in 2026; a GitHub whose schema lacks the field fails the whole read, so read
 /// drops it then (NO_STACKS).
-const STACK_FIELDS: &str =
-    " stack { number entries(first: 40) { nodes { position pullRequest { number } } } }";
+fn stack_fields() -> String {
+    format!(
+        " stack {{ number entries(first: {MAX_PRS}) {{ nodes {{ position pullRequest {{ number }} }} }} }}"
+    )
+}
 
 /// Set once GitHub said PullRequest has no stack field, so the reads stop asking for it.
 static NO_STACKS: AtomicBool = AtomicBool::new(false);
@@ -185,7 +188,7 @@ impl Pr {
     }
 }
 
-/// The PRs of the GitHub stack a GraphQL PR node is in, bottom first, as STACK_FIELDS reads them.
+/// The PRs of the GitHub stack a GraphQL PR node is in, bottom first, as stack_fields reads them.
 fn github_stack_of(node: &Value) -> Vec<Ref> {
     let Some(repo) = node["repository"]["nameWithOwner"].as_str() else {
         return vec![];
@@ -247,7 +250,11 @@ fn query(lookups: &[Lookup], stacks: bool) -> String {
     text.push_str("}\n");
     text.push_str(&format!(
         "fragment P on PullRequest {{ {FIELDS}{} }}",
-        if stacks { STACK_FIELDS } else { "" }
+        if stacks {
+            stack_fields()
+        } else {
+            String::new()
+        }
     ));
     text
 }

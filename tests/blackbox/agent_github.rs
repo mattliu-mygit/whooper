@@ -93,6 +93,40 @@ fn sealed(w: &Whooper, env: &[String], reader: bool) {
     assert_eq!(fs::read_dir(folder.join("gh")).unwrap().count(), 0);
 }
 
+#[test]
+fn a_whooper_inside_another_whoopers_agent_keeps_the_users_zsh_startup_files() {
+    let w = Whooper::new();
+    // The user's own startup files, and the outer Whooper's agent environment, whose ZDOTDIR names its
+    // zsh folder and whose WHOOPER_USER_ZDOTDIR names the user's.
+    let user = w.root().join("user-zsh");
+    fs::create_dir_all(&user).unwrap();
+    fs::write(user.join(".zshenv"), "export MARK=from-the-user\n").unwrap();
+    let outer = w.root().join("outer-state/agent-github/zsh");
+    fs::create_dir_all(&outer).unwrap();
+    fs::write(
+        outer.join(".zshenv"),
+        "ZDOTDIR=\"$WHOOPER_USER_ZDOTDIR\"; . \"$WHOOPER_USER_ZDOTDIR/.zshenv\"\n",
+    )
+    .unwrap();
+    let out = w
+        .command(&[
+            "agent-env",
+            "/bin/zsh",
+            "-c",
+            "echo \"user=$WHOOPER_USER_ZDOTDIR mark=$MARK\"",
+        ])
+        .env("ZDOTDIR", &outer)
+        .env("WHOOPER_USER_ZDOTDIR", &user)
+        .output()
+        .unwrap();
+    let printed = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        printed.contains(&format!("user={} mark=from-the-user", user.display())),
+        "{printed}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
 /// whooper agent-env sh -c script, with the user's credentials in Whooper's environment.
 fn agent_env(w: &Whooper, script: &str) -> Output {
     w.command(&["agent-env", "sh", "-c", script])

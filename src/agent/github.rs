@@ -90,14 +90,16 @@ pub fn seal(command: &mut Command, whooper: &Whooper, broker: Option<&Broker>) {
             command.env("PATH", joined);
         }
         if zsh_startup(&zsh, &bin).is_ok() {
-            // The user's own ZDOTDIR, unless it is Whooper's already, as in an agent's program that
-            // runs whooper, whose WHOOPER_USER_ZDOTDIR then still names the user's.
+            // The user's own ZDOTDIR, unless it is a Whooper's already, this one's or another's with
+            // a state folder of its own, as in an agent's program that runs whooper: its
+            // WHOOPER_USER_ZDOTDIR then still names the user's, and naming the other Whooper's would
+            // make that folder's .zshenv read itself.
             let user = command
                 .get_envs()
                 .find(|(k, _)| *k == "ZDOTDIR")
                 .and_then(|(_, v)| v.map(|v| v.to_os_string()))
                 .or_else(|| std::env::var_os("ZDOTDIR"))
-                .filter(|z| Path::new(z) != zsh);
+                .filter(|z| Path::new(z) != zsh && !Path::new(z).ends_with("agent-github/zsh"));
             if let Some(user) = user {
                 command.env(USER_ZDOTDIR, user);
             }

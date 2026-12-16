@@ -108,6 +108,8 @@ fn a_sync_queued_review_starts_once_the_pr_stayed_quiet_and_activity_during_the_
         words.contains("· re-review queued · PR active · starts after "),
         "{words}"
     );
+    // The queued re-review is of the new commits, so the row doesn't say them again.
+    assert!(!words.contains("new commit"), "{words}");
     assert!(
         row["actions"]
             .as_array()
