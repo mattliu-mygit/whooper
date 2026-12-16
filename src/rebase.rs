@@ -9,8 +9,11 @@
 //!
 //! The PR's change at a head is git diff from the merge base of that head and the base the review would
 //! diff against, the base branch, or the parent PR's head a request of a stacked PR names, to the head;
-//! two such changes are the same when diff::own_change says so. A change that differs in any line gets a
-//! review as before.
+//! two such changes are the same when diff::context_changed_hunks finds no hunk that differs. A change whose added and removed lines
+//! are the same but whose unchanged lines around them differ in some hunks, as when the base edited code
+//! beside the PR's lines (diff::context_changed_hunks), carries forward too while no finding or added
+//! comment sits in those hunks, which rebased.json lists as beside; one that does gets a review, as does
+//! a change that differs in any added or removed line.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -183,12 +186,19 @@ pub(crate) fn delete_refs(clone: &Path, refs: impl IntoIterator<Item = String>) 
 /// Carries move's review forward to its new head, whose merge base is base and change patch: saves
 /// rebased.patch and rebased.json in the run folder, and marks the record at the new head done, carried
 /// from the run, under the PR folder's lock.
-fn carry(state: &Path, m: &Move, base: &str, patch: &str, by: &str) -> Result<()> {
+fn carry(
+    state: &Path,
+    m: &Move,
+    base: &str,
+    patch: &str,
+    by: &str,
+    beside: &[Value],
+) -> Result<()> {
     let ran = read_object(&m.run.join("run.json")).unwrap_or_default();
     let head = str_of(&m.item, "head_sha").unwrap_or_default();
     fsx::write_file(&m.run.join(REBASED_PATCH), patch, false)?;
     let rebased = json!({"head_sha": head, "reviewed_head": ran.get("head_sha"), "merge_base": base,
-                         "at": fsx::iso(&fsx::now()), "by": by});
+                         "at": fsx::iso(&fsx::now()), "by": by, "beside": beside});
     fsx::write_file(&m.run.join(REBASED), &(fsx::pretty(&rebased) + "\n"), false)?;
     let path = record_path(state, &m.item);
     let folder = path.parent().unwrap();
@@ -230,14 +240,58 @@ pub fn carry_forward(state: &Path, moves: &[Move], by: &str) -> Result<Vec<Optio
                 continue;
             };
             let reviewed = fsx::read_text(&moves[i].run.join("diff.patch")).unwrap_or_default();
-            let same = diff::own_change(&reviewed) == diff::own_change(&patch);
-            if same {
-                carry(state, &moves[i], &base, &patch, by)?;
+            let beside = carries(&moves[i].run, &reviewed, &patch);
+            if let Some(beside) = &beside {
+                carry(state, &moves[i], &base, &patch, by, beside)?;
             }
-            results[i] = Some(same);
+            results[i] = Some(beside.is_some());
         }
     }
     Ok(results)
+}
+
+/// Whether run's review, of the change reviewed, carries to the change patch at a new head: Some with
+/// each hunk whose unchanged lines the base changed, {path, line}, its first line at the new head, when
+/// the added and removed lines are the same and no finding or added comment sits in such a hunk; None
+/// when the review needs a new look.
+fn carries(run: &Path, reviewed: &str, patch: &str) -> Option<Vec<Value>> {
+    let changed = diff::context_changed_hunks(reviewed, patch)?;
+    let (old, new) = (diff::diff_files(reviewed), diff::diff_files(patch));
+    let findings = fsx::read_json(&run.join("findings.json")).unwrap_or_default();
+    let drafts = fsx::read_json(&run.join("drafts.json")).unwrap_or_default();
+    let comments = findings["findings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .chain(drafts["comments"].as_array().into_iter().flatten());
+    for c in comments {
+        let (path, side) = (
+            c["path"].as_str().unwrap_or_default(),
+            c["side"].as_str().unwrap_or("RIGHT"),
+        );
+        let hunk = diff::hunk_of(&old, path, side, c["line"].as_i64().unwrap_or(0));
+        let file = old
+            .iter()
+            .find(|f| f.path == path || f.old.as_deref() == Some(path));
+        if let (Some(hunk), Some(file)) = (hunk, file)
+            && changed.contains(&(file.path.clone(), hunk))
+        {
+            return None;
+        }
+    }
+    Some(
+        changed
+            .iter()
+            .map(|(path, hunk)| {
+                let line = new
+                    .iter()
+                    .find(|f| &f.path == path)
+                    .and_then(|f| f.hunks.get(*hunk))
+                    .map_or(0, |h| h[2]);
+                json!({"path": path, "line": line})
+            })
+            .collect(),
+    )
 }
 
 /// Where each finding and added comment of a carried-forward run sits at the head it carries to, by

@@ -2399,8 +2399,17 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
         .and_then(|r| r["head_sha"].as_str())
         .is_some_and(|h| review.get("pr_head_sha").and_then(Value::as_str) == Some(h));
     if group != "done" && !rerun && carried {
-        // A no-op rebase carried the review forward to the PR's newest head.
-        detail.push("rebased, no code change".into());
+        // A rebase carried the review forward to the PR's newest head: with no code change, or with
+        // the base's edits beside hunks no finding or comment is on (crate::rebase).
+        let beside = review["rebased"]["beside"].as_array().map_or(0, Vec::len);
+        detail.push(if beside == 0 {
+            "rebased, no code change".into()
+        } else {
+            format!(
+                "rebased, the base changed code beside {}",
+                fsx::plural(beside, "hunk", "hunks")
+            )
+        });
     } else if group != "done"
         && !rerun
         // A queued re-review is of the new commits, so its words say enough.

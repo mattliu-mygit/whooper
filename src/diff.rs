@@ -218,25 +218,78 @@ pub fn finding_in_diff(files: &[FileDiff], f: &Value) -> bool {
     )
 }
 
-/// The PR's own change in patch, without what a rebase moves: each file's lines but its index line and
-/// each hunk's @@ line, which count lines from the top of the file and quote the code above the hunk.
-/// A file whose diff shows no hunk, such as a binary file, keeps its index line, since only that line
-/// says its content changed. Two patches with the same own change list the same files, each with the
-/// same hunks of the same lines, so a line of one maps to the same line of the other (see remap_line).
-/// Unchanged lines around each change count: code that changed beside the PR's lines is a change to read.
-pub fn own_change(patch: &str) -> Vec<&str> {
-    let mut lines = Vec::new();
-    for part in file_parts(patch) {
+/// Whether new, a PR's change at another head, is old's own change but for the unchanged lines around
+/// its changes, as when a rebase brings the base's edits beside the PR's lines: the same files, each
+/// with the same hunks of the same length (a hunk's @@ line and a file's index line, which a rebase
+/// moves, aside), the same added and removed lines, and its unchanged lines where both have one. The (path, hunk index) of each hunk whose unchanged lines
+/// differ, empty when nothing does, or None when the change itself differs, so remap_line still finds
+/// each line of old in new.
+pub fn context_changed_hunks(old: &str, new: &str) -> Option<Vec<(String, usize)>> {
+    /// A file part's lines before its first hunk, but its index line, and each hunk's lines after its
+    /// @@ line.
+    fn split(part: &str) -> (Vec<&str>, Vec<Vec<&str>>) {
+        let (mut header, mut hunks): (Vec<&str>, Vec<Vec<&str>>) = (vec![], vec![]);
         let has_hunks = part.split('\n').any(|l| l.starts_with("@@ "));
         for line in part.split('\n') {
             if line.starts_with("@@ ") {
-                lines.push("@@");
+                hunks.push(vec![]);
+            } else if let Some(hunk) = hunks.last_mut() {
+                hunk.push(line);
             } else if !(has_hunks && line.starts_with("index ")) {
-                lines.push(line);
+                header.push(line);
+            }
+        }
+        (header, hunks)
+    }
+    let (old_parts, new_parts) = (file_parts(old), file_parts(new));
+    if old_parts.len() != new_parts.len() {
+        return None;
+    }
+    let mut changed = vec![];
+    for (a, b) in old_parts.iter().zip(&new_parts) {
+        let ((head_a, hunks_a), (head_b, hunks_b)) = (split(a), split(b));
+        if head_a != head_b || hunks_a.len() != hunks_b.len() {
+            return None;
+        }
+        let path = diff_files(a)
+            .first()
+            .map(|f| f.path.clone())
+            .unwrap_or_default();
+        for (n, (x, y)) in hunks_a.iter().zip(&hunks_b).enumerate() {
+            if x.len() != y.len() {
+                return None;
+            }
+            let mut beside = false;
+            for (l, m) in x.iter().zip(y) {
+                match (l.starts_with(' '), m.starts_with(' ')) {
+                    _ if l == m => {}
+                    (true, true) => beside = true,
+                    _ => return None,
+                }
+            }
+            if beside {
+                changed.push((path.clone(), n));
             }
         }
     }
-    lines
+    Some(changed)
+}
+
+/// The index of the hunk of path that line, on side RIGHT (the head) or LEFT (the merge base), sits in,
+/// in files, a change's files; None for a line outside every hunk.
+pub fn hunk_of(files: &[FileDiff], path: &str, side: &str, line: i64) -> Option<usize> {
+    let left = side == "LEFT";
+    let file = files.iter().find(|f| {
+        if left {
+            f.old.as_deref() == Some(path)
+        } else {
+            f.path == path
+        }
+    })?;
+    file.hunks.iter().position(|h| {
+        let (s, n) = if left { (h[0], h[1]) } else { (h[2], h[3]) };
+        n > 0 && s <= line && line < s + n
+    })
 }
 
 /// Where line, on side RIGHT (the head) or LEFT (the merge base) of path in the change old shows, sits
@@ -1261,6 +1314,32 @@ pub fn json_lines(output: &str) -> Vec<Value> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_change_whose_surrounding_lines_alone_differ_names_the_hunks_they_differ_in() {
+        let file = |second_context: &str, added: &str| {
+            format!(
+                "diff --git a/a.txt b/a.txt\nindex 1111111..2222222 100644\n--- a/a.txt\n+++ b/a.txt\n\
+                 @@ -3,3 +3,4 @@ x\n c\n-d\n+D\n+E\n e\n\
+                 @@ -20,3 +21,3 @@ y\n {second_context}\n-t\n+{added}\n u\n"
+            )
+        };
+        let reviewed = file("s", "T");
+        // The same change: nothing differs.
+        assert_eq!(context_changed_hunks(&reviewed, &reviewed), Some(vec![]));
+        // The base changed the line above the second hunk's change.
+        assert_eq!(
+            context_changed_hunks(&reviewed, &file("S", "T")),
+            Some(vec![("a.txt".to_string(), 1)])
+        );
+        // The PR's own lines changed: no carry.
+        assert_eq!(context_changed_hunks(&reviewed, &file("s", "T2")), None);
+        // Another hunk shape: no carry.
+        let fewer = reviewed
+            .replace(" e\n@@", "@@")
+            .replace("-3,3 +3,4", "-3,2 +3,3");
+        assert_eq!(context_changed_hunks(&reviewed, &fewer), None);
+    }
+
     /// A run's diff.patch with each kind of file git diff writes: a changed file with two hunks, an added
     /// file, a deleted file, a binary file, a pure rename, a path git quotes, and a path with a space,
     /// whose --- and +++ lines git ends with a tab.
@@ -2172,32 +2251,36 @@ mod tests {
         // blob names, but the same files and lines.
         let before = "diff --git a/a.go b/a.go\nindex 1111111..2222222 100644\n--- a/a.go\n+++ b/a.go\n@@ -3,4 +3,5 @@ func A()\n x\n y\n+z\n w\n-v\n+u\n";
         let after = "diff --git a/a.go b/a.go\nindex 3333333..4444444 100644\n--- a/a.go\n+++ b/a.go\n@@ -13,4 +13,5 @@ func B()\n x\n y\n+z\n w\n-v\n+u\n";
-        assert_eq!(own_change(before), own_change(after));
+        assert_eq!(context_changed_hunks(before, after), Some(vec![]));
         let (old, new) = (diff_files(before), diff_files(after));
         assert_eq!(remap_line(&old, &new, "a.go", "RIGHT", 5), Some(15));
         assert_eq!(remap_line(&old, &new, "a.go", "LEFT", 6), Some(16));
         // Outside every hunk, only the files could place the line.
         assert_eq!(remap_line(&old, &new, "a.go", "RIGHT", 40), None);
-        // One changed character, a changed line around the change, or a mode is another change.
+        // One changed character or a mode is another change; a changed line around the change names
+        // its hunk.
         for other in [
             after.replace("+u\n", "+U\n"),
-            after.replace(" w\n", " W\n"),
             after.replace(
                 "index 3333333..4444444 100644\n",
                 "old mode 100644\nnew mode 100755\nindex 3333333..4444444\n",
             ),
         ] {
-            assert_ne!(own_change(before), own_change(&other), "{other}");
+            assert_eq!(context_changed_hunks(before, &other), None, "{other}");
         }
+        assert_eq!(
+            context_changed_hunks(before, &after.replace(" w\n", " W\n")),
+            Some(vec![("a.go".to_string(), 0)])
+        );
         // A binary file's only sign of its content is its index line.
         let binary = |index: &str| {
             format!(
                 "diff --git a/l.png b/l.png\nindex {index} 100644\nBinary files a/l.png and b/l.png differ\n"
             )
         };
-        assert_ne!(
-            own_change(&binary("1111111..2222222")),
-            own_change(&binary("1111111..3333333"))
+        assert_eq!(
+            context_changed_hunks(&binary("1111111..2222222"), &binary("1111111..3333333")),
+            None
         );
     }
 

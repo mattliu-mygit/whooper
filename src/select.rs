@@ -273,7 +273,7 @@ fn carry_rebased(state: &Path, rechecks: &[Object], selection: &mut Selection) -
         selection.drops.push((
             item,
             format!(
-                "rebased with no code change; review {} still applies",
+                "rebased with no change to the PR's own lines; review {} still applies",
                 fsx::name_of(&m.run)
             ),
         ));

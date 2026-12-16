@@ -544,6 +544,9 @@ export interface Rebased {
   merge_base: string;
   at: string;
   by: "select" | "sync";
+  /** Each hunk whose unchanged lines the base changed, at its first line at the new head; no finding
+   * or added comment sits in one. Empty or left out when the rebase changed nothing. */
+  beside?: { path: string; line: number }[];
 }
 
 /** One edit of the posted review's message made from Whooper, from submit.json's message_edits:

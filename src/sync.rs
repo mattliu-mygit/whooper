@@ -750,7 +750,7 @@ const OUTCOMES: [(&str, &str); 10] = [
     ("closed", "closed"),
     ("reopened", "reopened and unskipped"),
     ("new_commits", "with new commits"),
-    ("rebased", "rebased with no code change"),
+    ("rebased", "rebased with no change to their own lines"),
     ("error", "couldn't be read"),
     ("open", "open"),
     ("not_asked", "known merged, not asked"),

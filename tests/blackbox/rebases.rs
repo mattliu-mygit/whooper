@@ -219,7 +219,7 @@ fn a_rebase_that_changes_no_code_starts_no_review_and_carries_the_review_to_the_
     assert_eq!(work, Vec::<Value>::new(), "{said}");
     assert!(
         said.contains(&format!(
-            "rebased with no code change; review {RUN_ID} still applies"
+            "rebased with no change to the PR's own lines; review {RUN_ID} still applies"
         )),
         "{said}"
     );
@@ -309,6 +309,53 @@ fn a_rebase_with_any_code_change_gets_a_review() {
     assert!(!detail.contains("rebased"), "{detail}");
 }
 
+/// PR 12 changes lines 3 and 15 of a.txt, two hunks, and its review asks about line `asked`; then main
+/// changes line 13, beside the second hunk, and the PR is rebased onto it. Returns the Rebases, the
+/// review run, and the head after the rebase.
+fn rebased_beside(asked: i64) -> (Rebases, PathBuf, String) {
+    let r = Rebases::new();
+    let changed = lines()
+        .replace("line 3\n", "line three\n")
+        .replace("line 15\n", "line fifteen\n");
+    let first = r.commit("pr-12", &[("a.txt", &changed)], "the PR");
+    let run = r.review(RUN_ID, &r.item(12, &first, "main"), "main", "a.txt", asked);
+    r.commit(
+        "main",
+        &[("a.txt", &lines().replace("line 13\n", "line thirteen\n"))],
+        "main edits beside the PR",
+    );
+    let main = r.git(&["rev-parse", "main"]);
+    let second = r.rebase("pr-12", &main, &format!("{first}~1"));
+    (r, run, second)
+}
+
+#[test]
+fn a_rebase_that_only_changes_code_beside_hunks_no_comment_is_on_carries_the_review() {
+    let (r, run, head) = rebased_beside(3);
+    r.poll(&[r.item(12, &head, "main")]);
+    let (work, said) = r.select();
+    assert_eq!(work, Vec::<Value>::new(), "{said}");
+    let rebased = read_json(&run.join("rebased.json"));
+    assert_eq!(rebased["head_sha"], head);
+    // The hunk whose surrounding lines the base changed, at the new head.
+    assert_eq!(rebased["beside"], json!([{"path": "a.txt", "line": 12}]));
+    let detail = r.item_of(RUN_ID)["detail"].as_str().unwrap().to_string();
+    assert!(
+        detail.ends_with(" · rebased, the base changed code beside 1 hunk"),
+        "{detail}"
+    );
+}
+
+#[test]
+fn a_rebase_that_changes_code_beside_a_hunk_a_comment_is_on_gets_a_review() {
+    let (r, run, head) = rebased_beside(15);
+    let item = r.item(12, &head, "main");
+    r.poll(std::slice::from_ref(&item));
+    let (work, said) = r.select();
+    assert_eq!(work, vec![item], "{said}");
+    assert!(!run.join("rebased.json").exists());
+}
+
 #[test]
 fn a_stacked_pr_rebased_onto_its_restacked_parent_carries_its_review() {
     let r = Rebases::new();
@@ -367,7 +414,10 @@ fn a_sync_that_finds_the_rebase_carries_the_review_and_a_later_sync_needs_no_git
         (&entry["outcome"], &entry["code_change"]),
         (&json!("rebased"), &json!(false))
     );
-    assert_eq!(synced["message"], "1 rebased with no code change");
+    assert_eq!(
+        synced["message"],
+        "1 rebased with no change to their own lines"
+    );
     assert_eq!(read_json(&run.join("rebased.json"))["by"], "sync");
     assert_eq!(r.record(12, &head).unwrap()["status"], "done");
     // A later sync reads the carried head from rebased.json, without git.

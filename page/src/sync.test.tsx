@@ -184,6 +184,18 @@ describe("Check now in the tab header", () => {
     expect(screen.queryByText("New commits since this review")).not.toBeInTheDocument();
   }, 30_000);
 
+  it("says on a carried review which hunks the base changed code beside", async () => {
+    const status = fixtures.status();
+    const run = "20310727T011502Z-107";
+    const rebased = { head_sha: "c83d20e7f6a1", reviewed_head: "f1abd4c90b2e", merge_base: "9e0d1c2b3a4f", at: "2031-07-26T19:00:00-07:00", by: "sync" as const,
+      beside: [{ path: "store/writer.go", line: 42 }] };
+    const reviews = status.reviews.map((review) => (review.run_id === run ? { ...review, new_commits: 3, rebased } : review));
+    renderWithFakeHost({ openOnReady: `/reviews/${run}`, status: { reviews } });
+    const note = (await screen.findByText(/^Rebased; the base changed code beside 1 hunk/)).closest("[role=note]");
+    expect(note).toHaveTextContent("(store/writer.go:42), where no finding or comment is");
+    expect(note).toHaveTextContent("this review of f1abd4c still applies at c83d20e, where Submit posts it.");
+  }, 30_000);
+
   it("says on a review that its base changed since it was queued", async () => {
     const run = "20310727T011502Z-107";
     const note = "Base changed since queued: #106 merged, now based on main";

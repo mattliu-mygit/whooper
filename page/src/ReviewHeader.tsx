@@ -350,8 +350,19 @@ export function ReviewHeader(props: {
             <Show when={rebased() && !props.modes}>
               <div class="w-banner" role="note">
                 <span>
-                  <strong>Rebased, no code change</strong> · this review of {shortSha(review().head_sha)} still applies at{" "}
-                  {shortSha(review().pr_head_sha)}, where Submit posts it.
+                  <Show
+                    when={rebased()?.beside?.length}
+                    fallback={<strong>Rebased, no code change</strong>}
+                  >
+                    {(count) => (
+                      <strong>
+                        Rebased; the base changed code beside {count()} {count() === 1 ? "hunk" : "hunks"} (
+                        {rebased()!.beside!.map((b) => `${b.path}:${b.line}`).join(", ")}), where no finding or comment is
+                      </strong>
+                    )}
+                  </Show>{" "}
+                  · this review of {shortSha(review().head_sha)} still applies at {shortSha(review().pr_head_sha)}, where Submit
+                  posts it.
                 </span>
               </div>
             </Show>
