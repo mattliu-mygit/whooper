@@ -210,6 +210,42 @@ fn a_rerun_of_a_review_that_still_cleans_up_waits_for_its_cleanup_then_runs() {
 }
 
 #[test]
+fn stop_ends_a_teardown_that_hangs_after_the_review_wrote_its_findings() {
+    let w = Whooper::new();
+    fake_prs(&w, &[12], 1, "true");
+    let tearing = w.root().join("tearing");
+    w.set_config(
+        "[repos.\"sample-org/plain-repo\"]\n",
+        "[repos.\"sample-org/plain-repo\"]\nteardown = \"teardown.sh\"\n",
+    );
+    // A teardown that hangs, as a docker compose down that never returns.
+    script(
+        &w.config.parent().unwrap().join("teardown.sh"),
+        &format!("touch '{}'; exec sleep 120", tearing.display()),
+    );
+    let log = w.root().join("log");
+    let _run = w.start(&["run"], &log);
+    wait_for("the teardown", || tearing.exists());
+    let id = fs::read_dir(w.state.join("runs"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .file_name()
+        .into_string()
+        .unwrap();
+    let started = std::time::Instant::now();
+    let out = w.ok(&["stop", &id]);
+    assert!(out.contains("stopped the teardown"), "{out}");
+    assert!(started.elapsed() < Duration::from_secs(60), "{out}");
+    let lock = w.state.join("locks/sample-org-plain-repo-12");
+    wait_for("the cleanup to end", || !lock.exists());
+    // The review itself had ended: it stays reviewed, not stopped.
+    let shown: Value = serde_json::from_str(&w.ok(&["show", &id])).unwrap();
+    assert_eq!(shown["outcome"], "reviewed", "{shown}");
+}
+
+#[test]
 fn a_rerun_while_every_slot_is_busy_starts_next_ahead_of_the_reviews_that_wait() {
     let w = Whooper::new();
     let agents = w.root().join("agents");

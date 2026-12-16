@@ -327,7 +327,7 @@ pub fn stop(state: &Path, run_id: &str) -> Result<String> {
     let item = read_object(&run.join("run.json")).unwrap_or_default();
     let name = named(run_id, &item);
     let Some(pid) = running_runs(state).get(run_id).copied() else {
-        return Ok(format!("{name} is not running"));
+        return stop_finishing(state, run_id, &name);
     };
     fs::write(run.join(STOPPED_BY_USER), "")?;
     unsafe { libc::kill(pid as i32, libc::SIGTERM) };
@@ -340,6 +340,36 @@ pub fn stop(state: &Path, run_id: &str) -> Result<String> {
     }
     Ok(format!(
         "stopped {name}; Whooper won't retry it on its own, and bin/whooper rerun {run_id} starts it again"
+    ))
+}
+
+/// Stop for a review that wrote its findings and only cleans up (status::FINISHING): a signal then
+/// stops only its teardown script, as one that hangs, and its cleanup goes on (review.rs's finish).
+/// The review stays as it ended, so no STOPPED_BY_USER. Waits up to STOP_WAIT for the cleanup.
+fn stop_finishing(state: &Path, run_id: &str, name: &str) -> Result<String> {
+    let lock = read_object(&run_dir(state, run_id, "whooper-stop")?.join("run.json"))
+        .map(|item| lock_path(state, &item))
+        .filter(|lock| {
+            lock.join(crate::status::FINISHING).exists()
+                && fs::read_to_string(lock.join("run_id")).is_ok_and(|r| r.trim() == run_id)
+        });
+    let Some((lock, pid)) =
+        lock.and_then(|lock| Some((lock.clone(), crate::lock::holder(&lock, "whooper-review")?)))
+    else {
+        return Ok(format!("{name} is not running"));
+    };
+    unsafe { libc::kill(pid as i32, libc::SIGTERM) };
+    let deadline = std::time::Instant::now() + STOP_WAIT;
+    while crate::lock::holder(&lock, "whooper-review") == Some(pid)
+        && std::time::Instant::now() < deadline
+    {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    if crate::lock::holder(&lock, "whooper-review") == Some(pid) {
+        fail!("whooper-stop: stopped {name}'s teardown, but it still cleans up after a minute");
+    }
+    Ok(format!(
+        "stopped the teardown of {name}, which had ended; its cleanup is done"
     ))
 }
 

@@ -154,6 +154,9 @@ fn similar_titles(a: &Value, b: &Value) -> bool {
     shared >= SHARED_WORDS && shared as f64 >= SHARED * x.len().min(y.len()) as f64
 }
 
+/// A test of whether a finding belongs to a group, given the group's finding and the finding.
+type Matches<'a> = dyn Fn(&Value, &Value) -> bool + 'a;
+
 /// Whether findings a and b are the same comment by code: the same place and the same kind, or nearby
 /// with titles that share words.
 pub fn same_finding(a: &Value, b: &Value) -> bool {
@@ -261,28 +264,31 @@ pub fn merge(same: &[(String, String)], sessions: &[Session]) -> Option<Merged> 
     }
     let mut groups: Vec<Group> = vec![];
     for s in &order {
-        for f in list(result(s), "findings") {
-            let f = prefixed(f, s.n);
-            // The strongest match first: a group at the finding's place and kind, then one the title
-            // rule matches, then one the judge called the same, so an exact duplicate never joins
-            // an earlier nearby comment whose title shares words with it.
-            let open = |g: &Group| !g.members.contains(&s.n);
-            let tests: [&dyn Fn(&Value) -> bool; 3] = [
-                &|g| same_place(g, &f) && g["kind"] == f["kind"],
-                &|g| same_finding(g, &f),
-                &|g| judged(g, &f),
-            ];
-            let at = tests
-                .iter()
-                .find_map(|test| groups.iter().position(|g| open(g) && test(&g.finding)));
-            match at.map(|i| &mut groups[i]) {
-                Some(g) => g.members.push(s.n),
-                None => groups.push(Group {
-                    finding: f,
-                    members: vec![s.n],
-                }),
-            }
+        // Each session's findings join the groups pass by pass, the strongest match first: at the
+        // finding's place and kind, then by the title rule, then as the judge answered. So an exact
+        // duplicate never loses its comment to a nearby finding whose title shares words with it,
+        // whatever order the session lists them in. A group takes one finding of each session.
+        let mut left: Vec<Value> = list(result(s), "findings")
+            .map(|f| prefixed(f, s.n))
+            .collect();
+        let exact = |g: &Value, f: &Value| same_place(g, f) && g["kind"] == f["kind"];
+        let passes: [&Matches<'_>; 3] = [&exact, &same_finding, &judged];
+        for test in passes {
+            left.retain(|f| {
+                let matches = |g: &Group| !g.members.contains(&s.n) && test(&g.finding, f);
+                match groups.iter_mut().find(|g| matches(g)) {
+                    Some(g) => {
+                        g.members.push(s.n);
+                        false
+                    }
+                    None => true,
+                }
+            });
         }
+        groups.extend(left.into_iter().map(|finding| Group {
+            finding,
+            members: vec![s.n],
+        }));
     }
     let mut dropped: Vec<(usize, Value, bool)> = order
         .iter()
@@ -731,6 +737,37 @@ mod tests {
             merged.record["findings"]["s1-f2"]["found_by"],
             json!([1, 2])
         );
+    }
+
+    #[test]
+    fn a_sessions_exact_duplicate_joins_its_comment_whatever_order_the_session_lists_it_in() {
+        let bug = |id: &str| {
+            finding(
+                id,
+                API,
+                10,
+                "caller_visible_bug",
+                "Cursor parse error returns status 500",
+            )
+        };
+        let question = finding(
+            "f1",
+            API,
+            15,
+            "question",
+            "Cursor parse error message wording",
+        );
+        // Session 1, with the most findings, is shown, so its findings make the groups.
+        let elsewhere = finding("f2", STORE, 40, "nit", "Name the limit");
+        let one = result("look_first", "r", vec![bug("f1"), elsewhere], vec![]);
+        let two = result("look_first", "r", vec![question, bug("f2")], vec![]);
+        let merged = merge(&[], &[session(1, one), session(2, two)]).unwrap();
+        assert_eq!(ids(&merged), ["s1-f1", "s1-f2", "s2-f1"]);
+        assert_eq!(
+            merged.record["findings"]["s1-f1"]["found_by"],
+            json!([1, 2])
+        );
+        assert_eq!(merged.record["findings"]["s2-f1"]["found_by"], json!([2]));
     }
 
     #[test]
