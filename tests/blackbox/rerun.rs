@@ -328,7 +328,7 @@ fn rerun_refuses_an_unknown_run_a_review_still_running_and_a_run_without_run_jso
             Some(1),
             String::new(),
             format!(
-                "whooper-rerun: cannot read {}/run.json, which names the PR to review again\n",
+                "whooper-rerun: {} has no run.json, which names the PR to review again, and no other run of PR 13 has one\n",
                 stopped.display()
             )
         )
@@ -653,4 +653,66 @@ fn a_rerun_of_a_review_that_waits_shows_until_a_round_leaves_it_waiting_again() 
         detail(&r.w),
         json!("example-repo#12 · waiting · Docker isn't running")
     );
+}
+
+#[test]
+fn a_review_that_stops_before_it_prepares_still_names_its_pr_and_offers_rerun() {
+    let w = Whooper::new();
+    let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
+    let work = read_json(&item);
+    // Without its clone the review stops at its first step, before it prepares anything.
+    fs::remove_dir_all(w.root().join("cache/whooper/repos/sample-org-plain-repo")).unwrap();
+    let out = w.run(&["review", item.to_str().unwrap()]);
+    assert_ne!(out.status.code(), Some(0));
+    let run = fs::read_dir(w.state.join("runs"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let ran = read_json(&run.join("run.json"));
+    for key in ["repo", "pr", "head_sha", "kind"] {
+        assert_eq!(ran[key], work[key], "{key}: {ran}");
+    }
+    let run_id = run.file_name().unwrap().to_str().unwrap().to_string();
+    let status = w.status();
+    let row = status["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["id"] == run_id.as_str())
+        .unwrap();
+    assert!(
+        row["actions"].as_array().unwrap().contains(&json!("retry")),
+        "{row}"
+    );
+}
+
+#[test]
+fn a_run_that_stopped_before_it_wrote_run_json_reruns_its_pr_from_another_run_of_it() {
+    let r = Rerun::new();
+    // PR 12's later run stopped before it wrote run.json, so only its run ID names the PR's number.
+    let cut = r.w.state.join("runs/20310727T020000Z-12");
+    fs::create_dir_all(&cut).unwrap();
+    fs::write(cut.join("failure.txt"), "the review was interrupted\n").unwrap();
+    fs::write(r.w.fakes.join("head"), "h2\n").unwrap();
+    let status = r.w.status();
+    let row = status["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["id"] == "20310727T020000Z-12")
+        .unwrap();
+    assert!(
+        row["actions"].as_array().unwrap().contains(&json!("retry")),
+        "{row}"
+    );
+    let (code, _, stderr) = text(&r.rerun(&["20310727T020000Z-12"]));
+    assert_eq!(code, Some(0), "{stderr}");
+    let listed = read_json(&r.w.state.join("rechecks/example-org-example-repo-12.json"));
+    assert_eq!(
+        (&listed["repo"], &listed["pr"], &listed["head_sha"]),
+        (&json!("example-org/example-repo"), &json!(12), &json!("h2"))
+    );
+    assert_eq!(read_json(&r.record("h2"))["status"], "retry");
 }

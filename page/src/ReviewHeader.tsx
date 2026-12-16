@@ -14,14 +14,15 @@ export function versionLabel(review: StatusReview, number: number): string {
   return [`Review ${number}`, shortSha(review.head_sha), shortDate(review.ended_at ?? review.started_at)].filter(Boolean).join(" · ");
 }
 
-/** Whether the open review offers Rerun review: the newest version, not running, not declined, and
- * with the repo and head whooper-rerun reads from run.json, which a review stopped before it wrote one
- * lacks. A review the agent declined offers Review anyway in its body instead. */
+/** Whether the open review offers Rerun review: the newest version of a PR's review, not running, not
+ * declined, and with its repo, which a review stopped before it wrote run.json takes from another run
+ * of its PR, as whooper-rerun does; the rerun reads the PR's head now. A review the agent declined
+ * offers Review anyway in its body instead. */
 export function rerunnable(store: PageStore): boolean {
   const review = store.entry();
   // A stalled review reruns too: whooper rerun stops it first.
   const idle = review?.outcome !== "running" || !!review?.progress?.stalled_since;
-  return !!review && !review.local && !store.earlier() && idle && !review.skipped && review.repo !== null && review.head_sha !== null;
+  return !!review && !review.local && !store.earlier() && idle && !review.skipped && review.repo !== null;
 }
 
 /** The pull request's page on GitHub: whooper-status's url, or for a review that has none, the

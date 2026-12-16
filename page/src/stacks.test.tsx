@@ -291,7 +291,7 @@ describe("stacks in the lists", () => {
     expect(elsewhere("removed")).toBeEmptyDOMElement();
     expect(details("removed").map((d) => d.split(" · ").slice(0, 2).join(" · "))).toEqual(["1 of 2 · example-org/widgets#11", "2 of 2 · example-org/widgets#12"]);
     click(screen.getByRole("button", { name: `Actions for the 2 PRs of stack ${REPO}#11 in Removed` }));
-    expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toEqual(["Restore all 2 to the list"]);
+    expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toEqual(["Restore all 2 to the list", "Rerun all 2"]);
   });
 });
 

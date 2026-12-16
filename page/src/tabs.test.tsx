@@ -167,6 +167,22 @@ describe("the page's tabs", () => {
     expect(host.calls("show-review")).toEqual([[RUN]]);
   });
 
+  it("reruns a removed review from Past reviews, which puts it back in the list", async () => {
+    const host = renderWithFakeHost({ openOnReady: "/" });
+    await list("Ready to approve");
+    await choose(TITLE, "Remove from the list");
+    await said("Removed “refactor(cache): separate the cache configuration” from the list.");
+    fireEvent.click(tab("Past reviews"));
+    const removed = await list("Removed");
+    fireEvent.click(within(removed).getByRole("button", { name: `Actions for ${TITLE}` }));
+    expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toEqual(["Open", "Select", "Restore to the list", "Rerun"]);
+    const rerun = screen.getByRole("menuitem", { name: "Rerun" });
+    await waitFor(() => expect(rerun).not.toHaveAttribute("data-disabled"), { timeout: 2_000 });
+    fireEvent.click(rerun);
+    await waitFor(() => expect(host.calls("retry")).toEqual([[RUN]]));
+    await waitFor(() => expect(within(removed).queryByRole("button", { name: CACHE })).not.toBeInTheDocument());
+  });
+
   it("skips a review from its row with Undo, removes it to Past reviews, which restores it, and reruns it", async () => {
     const host = renderWithFakeHost({ openOnReady: "/" });
     await list("Ready to approve");
@@ -476,7 +492,7 @@ describe("selecting rows to act on several reviews at once", () => {
     expect(headings()).toEqual(["Removed · 2"]);
     press("a", { metaKey: true });
     expect(bar()).toHaveTextContent("2 selected in Removed");
-    expect(barButtons()).toEqual(["Restore all 2 to the list", "Clear"]);
+    expect(barButtons()).toEqual(["Restore all 2 to the list", "Rerun all 2", "Clear"]);
     fireEvent.click(await barButton("Restore all 2 to the list"));
     await said(/^Restored 2 reviews to the list\.$/);
     await waitFor(() => expect(headings()).toEqual([]));

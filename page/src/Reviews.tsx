@@ -750,7 +750,8 @@ export function PastTab(props: { store: PageStore; filters: ListFilters; stackPa
       size: sizeWords(review),
       day: null,
       text: searchText(title, detail, review),
-      menu: ["restore"],
+      // Rerun review reruns a removed PR's review too, which puts it back in the list.
+      menu: !review.local && review.repo && review.outcome !== "running" && review.outcome !== "not_reviewed" ? ["restore", "retry"] : ["restore"],
       running: review.outcome === "running",
     };
   };

@@ -1842,10 +1842,10 @@ fn a_pr_lists_as_one_review_its_newest_run_and_its_earlier_failed_attempts_are_n
         assert_eq!(item_of(&status, run), None, "{}", Reviews::name(run));
     }
     assert_eq!(status["items"].as_array().unwrap().len(), 2);
-    // whooper-rerun reads the run's run.json, so the run without one offers no Rerun review, and its
-    // line, without the head it reviewed, says nothing of retries.
+    // The run without run.json offers Rerun review, which reruns its PR from the run that names it,
+    // and its line, without the head it reviewed, says nothing of retries.
     let item = item_of(&status, &cut).unwrap();
-    assert_eq!(item["actions"], json!(["skip", "remove"]));
+    assert_eq!(item["actions"], json!(["retry", "skip", "remove"]));
     assert_eq!(
         item["detail"],
         "example-repo#21 · The review stopped unexpectedly"

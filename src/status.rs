@@ -2341,11 +2341,12 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
     let mut actions = Vec::new();
     // Rerun review's action keeps its old name, retry: Prompting Time keeps the manifest it read
     // when it started, and drops a row action that manifest does not declare. whooper-rerun reads the
-    // run's run.json, which a run that stopped before writing it lacks, as its missing head shows.
+    // run's run.json, or for a run that stopped before writing it, another run of its PR's, which also
+    // gave it its repo (run_folders).
     // Review anyway queues the full review a Not reviewed row lacks, in place of a plain rerun.
     // A PR GitHub merged or closed before its review started has nothing to review or skip.
     let nothing = outcome == "not_reviewed";
-    if !running && !nothing && repo.is_some() && review["head_sha"].is_string() {
+    if !running && !nothing && repo.is_some() {
         actions.push(if group == "not-reviewed" {
             "review-anyway"
         } else {

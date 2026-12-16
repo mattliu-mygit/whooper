@@ -302,7 +302,12 @@ describe("the sections, one per status", () => {
     await list("Removed");
     expect(headings()).toEqual(["Removed · 64"]);
     expect(link("removed")).toHaveTextContent(/^Restore all 64 to the list$/);
-    expect(screen.queryByRole("button", { name: "Actions for Removed" })).not.toBeInTheDocument();
+    // Rerun, the section's other action, is in its ⋯ menu.
+    click(screen.getByRole("button", { name: "Actions for Removed" }));
+    expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toContain("Rerun all 64");
+    dom.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    flush();
+    await waitFor(() => expect(screen.queryAllByRole("menuitem")).toHaveLength(0));
     click(await enabled(() => link("removed")!));
     const ask = await screen.findByRole("alertdialog", { name: "Restore 64 reviews to the list?" });
     expect(ask).toHaveTextContent("They go back to Reviews, in their sections");

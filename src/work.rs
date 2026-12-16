@@ -384,12 +384,11 @@ impl Rerun {
 /// stops it. The caller asks whooper run to start it now (crate::round::start_now).
 pub fn rerun(state: &Path, run_id: &str, force_full: bool) -> Result<Rerun> {
     let run = run_dir(state, run_id, "whooper-rerun")?;
-    let Some(item) = read_object(&run.join("run.json"))
-        .filter(|i| i.contains_key("repo") && i.contains_key("pr"))
-    else {
+    let Some(item) = item_of(state, &run) else {
         fail!(
-            "whooper-rerun: cannot read {}, which names the PR to review again",
-            run.join("run.json").display()
+            "whooper-rerun: {} has no run.json, which names the PR to review again, and no other run of PR {} has one",
+            run.display(),
+            parse_run_id(&fsx::name_of(&run)).map_or(0, |(_, pr)| pr)
         )
     };
     let head_now = crate::gh::head(
@@ -440,6 +439,31 @@ pub fn rerun(state: &Path, run_id: &str, force_full: bool) -> Result<Rerun> {
         what,
         unmarked,
     })
+}
+
+/// The work item of run: its run.json's, or for a run that stopped before it wrote one, the run.json of
+/// the run of the same PR number nearest in time that has one, as whooper status gives such a run that
+/// run's repo (status::run_folders); a rerun reviews the PR's head now either way.
+fn item_of(state: &Path, run: &Path) -> Option<Object> {
+    let named = |path: &Path| {
+        read_object(&path.join("run.json"))
+            .filter(|i| i.contains_key("repo") && i.contains_key("pr"))
+    };
+    if let Some(item) = named(run) {
+        return Some(item);
+    }
+    let (started, pr) = parse_run_id(&fsx::name_of(run))?;
+    fsx::entries(&state.join("runs"))
+        .into_iter()
+        .filter_map(|other| {
+            let (at, number) = parse_run_id(&fsx::name_of(&other))?;
+            (number == pr)
+                .then(|| named(&other))
+                .flatten()
+                .map(|item| ((at.as_second() - started.as_second()).abs(), item))
+        })
+        .min_by_key(|(distance, _)| *distance)
+        .map(|(_, item)| item)
 }
 
 /// whooper start: starts now, whatever the [schedule] hours, the review the recheck list holds for each

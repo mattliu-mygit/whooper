@@ -611,11 +611,12 @@ before the review started · nothing to review` (or `Closed …`, also whooper-s
 `nothing_to_review`), needs no one, and offers only Remove; `reviewed` once the review left
 findings that fit `schemas/findings.json` and no `failure.txt`; and `failed` otherwise, as for a run
 directory Whooper cannot read. Only
-`run.json` names the repo, so a review whooper-review stopped before that file was whole, such as when
-its fetch failed or it was interrupted, and a review in its first seconds, before it writes the file,
-take the repo of the run of the same PR number nearest in time that names one, as one more run of that
-PR, and have a null repo when none does; the PR number and start come from the run ID. Such a review
-has a null `head_sha`, and offers no Rerun review, since whooper-rerun reads `run.json`. The title and author come from `github.json`,
+`run.json` names the repo. whooper-review writes it with the work item as it makes the run folder,
+then the whole of it once it prepared the review, so a review that stops early still names its PR and
+head. A run folder an older Whooper left without the file, or one in its first moment, takes the repo of
+the run of the same PR number nearest in time that names one, as one more run of that PR, and has a
+null repo when none does; the PR number and start come from the run ID. Such a review has a null
+`head_sha`, and still offers Rerun review, which reruns its PR from that other run. The title and author come from `github.json`,
 the PR conversation the review read, since `run.json` has neither, and are null when the review's
 GitHub fetch failed or the file cannot be read. A review needs you once it ends, reviewed or failed,
 until whooper-submit posts it, you skip it ([Skip a review](#skip-a-review)) or remove it
@@ -1430,7 +1431,9 @@ only whooper-rerun marks the head's record `retry`, and the review's start repla
 round that stops at a cause that stops every review before it starts the rerun leaves the review
 waiting at that cause again, and its line says so; the rerun stays on the list for the round after.
 whooper-rerun refuses a run ID that names no run directory, a review that is still running, and a run
-whose `run.json` it cannot read, since only that file names the PR's repo. Prompting Time runs it as
+without `run.json` when no other run of its PR number has one, since only that file names the PR's
+repo; with one, it reruns the PR that run names. Rerun review works on any review that isn't running,
+reviewed, failed, or skipped, and on a removed one in Past reviews, which it puts back in the list. Prompting Time runs it as
 the manifest's `retry` action, titled Rerun review, adding the run ID; a review's row menu there adds
 `--item` before it. `--item` given more than once queues each review
 ([Act on several reviews](#act-on-several-reviews)).

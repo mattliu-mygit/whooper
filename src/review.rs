@@ -1102,6 +1102,15 @@ impl Review {
             self.run = runs.join(&self.run_id);
         }
         let (run, work) = (self.run.clone(), self.work.clone());
+        // The work item first, so a review that stops before it prepares still names its PR and head,
+        // which Rerun review, Skip, and select read; the full run.json replaces it once prepared.
+        let mut ran = self.item.clone();
+        ran.insert("run_id".into(), json!(self.run_id));
+        ran.insert("agent".into(), json!(self.whooper.agent("review")));
+        fs::write(
+            run.join("run.json"),
+            fsx::pretty(&Value::Object(ran)) + "\n",
+        )?;
         fs::write(self.lock.join("run_id"), format!("{}\n", self.run_id))?;
         fs::create_dir_all(run.join("tmp"))?;
         self.has_run = true;
