@@ -122,9 +122,15 @@ fn of_clone(clone: &Path, tree: &Path) -> bool {
         && lines.next().flatten() == fs::canonicalize(clone.join(".git")).ok()
 }
 
+/// How long a checkout keeps a node_modules folder from when it was installed: a setup script that
+/// installs packages each review changes only what the lockfile changes, so an install can drift from
+/// it, as packages a lockfile no longer lists stay.
+const PACKAGES_KEPT: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
 /// Checks out commit in tree, a worktree of clone, discarding its changes, and removes every untracked
-/// and ignored file there, but its node_modules folders when keep_packages, as a setup script that
-/// installs them each time brings them up to date; false when git fails.
+/// and ignored file there, but, when keep_packages, its node_modules folders installed less than
+/// PACKAGES_KEPT ago, as a setup script that installs them each time brings them up to date; false
+/// when git fails.
 fn reset(tree: &Path, commit: &str, keep_packages: bool) -> bool {
     let ok = |command: &mut Command| {
         command
@@ -138,8 +144,20 @@ fn reset(tree: &Path, commit: &str, keep_packages: bool) -> bool {
     } else {
         &[]
     };
-    ok(git(tree).args(["checkout", "--quiet", "--force", "--detach", commit]))
-        && ok(git(tree).args(["clean", "--quiet", "-ffdx"]).args(keep))
+    let reset = ok(git(tree).args(["checkout", "--quiet", "--force", "--detach", commit]))
+        && ok(git(tree).args(["clean", "--quiet", "-ffdx"]).args(keep));
+    if reset && keep_packages {
+        let mut installs = vec![];
+        crate::clean::find_node_modules(tree, &mut installs);
+        for install in installs {
+            // By when it was made, which a new install after a drop sets anew.
+            let made = fs::metadata(&install).and_then(|m| m.created());
+            if made.is_ok_and(|t| t.elapsed().is_ok_and(|age| age > PACKAGES_KEPT)) {
+                let _ = fs::remove_dir_all(&install);
+            }
+        }
+    }
+    reset
 }
 
 /// Whether tree's worktree hides files or their changes, as a PR's own code may leave it for the next

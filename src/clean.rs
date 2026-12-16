@@ -433,7 +433,7 @@ pub fn trim_node_modules(cap: u64, remove: bool) -> Trim {
 }
 
 /// Adds each node_modules folder under folder to found, without looking inside one, or inside .git.
-fn find_node_modules(folder: &Path, found: &mut Vec<PathBuf>) {
+pub(crate) fn find_node_modules(folder: &Path, found: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(folder) else {
         return;
     };

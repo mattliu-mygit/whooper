@@ -3093,7 +3093,7 @@ folders, so go builds a review's code at paths an earlier review built at and re
 of the packages that did not change (see the Go build cache below), and git rewrites only the files
 that differ. The review that takes a folder checks out its commits over what is there, discarding
 changes, and removes every untracked and ignored file but, in a repo whose setup script runs,
-`node_modules` folders; a worktree git
+`node_modules` folders installed less than a day ago; a worktree git
 cannot reuse, such as one the clone no longer knows, is checked out anew. So is one an earlier PR's code left hiding files from a
 checkout: a sparse checkout, files marked skip-worktree, whose edits a forced checkout keeps, or
 files marked assume-unchanged, whose later edits git diff doesn't show. Checking for those takes under
@@ -3106,7 +3106,7 @@ review's install, such as `bun install --frozen-lockfile`, changes only what its
 Without a setup script, or with it left out, nothing would bring them up to date for the next
 commit, so they go too, as they do when a new Ask conversation takes a folder. A
 package a PR's lockfile no longer lists can stay installed meanwhile, so a test importing it could
-pass. At its end, a round (one whose poll failed too) deletes the `node_modules` folders of the least
+pass; an install over a day old, by when its folder was made, goes, so that drift lasts a day at most. At its end, a round (one whose poll failed too) deletes the `node_modules` folders of the least
 recently used checkout folders, by when a review last took each, once all of them hold more than
 `[review] node_modules_gb` (30 by default; set it in the config file), until they hold 3/4 of that;
 a folder a review holds keeps its packages, and so does an Ask conversation's folder, whose next ask

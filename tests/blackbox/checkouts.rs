@@ -154,6 +154,25 @@ fn a_checkout_folder_keeps_its_node_modules_folders_and_drops_every_other_file_a
     );
     assert!(checkout_folder(&w, 0).join("last-used").is_file());
 
+    // Packages installed over a day ago go too, as an install can drift from the lockfile meanwhile.
+    for folder in ["node_modules", "web/node_modules"] {
+        let out = std::process::Command::new("touch")
+            .args(["-t", "202001010000"])
+            .arg(head.join(folder))
+            .status()
+            .unwrap();
+        assert!(out.success());
+    }
+    w.fake_claude("true;");
+    review(&w, &item);
+    assert!(!head.join("node_modules").exists());
+    assert!(!head.join("web/node_modules").exists());
+    w.fake_claude(
+        "for f in node_modules/a/index.js; do mkdir -p \"$WHOOPER_HEAD/${f%/*}\"; echo x > \"$WHOOPER_HEAD/$f\"; done;",
+    );
+    review(&w, &item);
+    assert!(head.join("node_modules/a/index.js").exists());
+
     // Without a setup script nothing would bring them up to date, so the next review starts
     // without them.
     w.set_config(
