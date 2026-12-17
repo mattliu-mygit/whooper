@@ -27,7 +27,8 @@ use std::time::Duration;
 use eevee::error::Kind;
 use eevee::once::Transcript;
 use eevee::spec::{
-    Additions, Effort, ISOLATED_HOME_ENV, Level, Login, Placement, Profile, RunSpec, Settings,
+    Additions, Effort, ISOLATED_HOME_ENV, Level, Login, Placement, Profile, ProviderPlacement,
+    RunSpec, Settings,
 };
 use serde_json::Value;
 
@@ -36,6 +37,7 @@ use super::{Job, Start, answered, github};
 use crate::config::{ReviewLevel, Whooper};
 use crate::fsx::{self, Result};
 use crate::proc::{self, Ended};
+use crate::review::env_place::{BRIDGE_BROKE, Step};
 
 /// One job's run as eevee takes it, and where its transcript files go once it ends.
 pub(super) struct Once {
@@ -96,6 +98,30 @@ pub(super) fn schema(file: &Path) -> Result<Value> {
     Ok(serde_json::from_str(&fs::read_to_string(file)?)?)
 }
 
+/// once as an agent step on a provider runs it (src/review/env_place.rs): at level full, which the
+/// environment there bounds, with none of the user's settings, folders, or sessions, which exist only
+/// on this Mac, in an empty folder of the run's own, and with the tools that environment puts on its
+/// PATH rather than this Mac's.
+pub(super) fn on_provider(mut once: Once, s: &mut Start) -> Result<Once> {
+    once.profile.level = Level::Full;
+    once.profile.settings = Settings::None;
+    once.profile.folders.clear();
+    once.profile.keep_session = false;
+    once.allow_full_locally = false;
+    once.resume = None;
+    once.workdir = s.empty_folder()?;
+    s.path = None;
+    match &mut once.agent {
+        eevee::spec::Agent::Devin { options, .. } => options.sessions_dir = None,
+        eevee::spec::Agent::Codex { options, .. } => {
+            options.disabled_mcp_servers.clear();
+            options.skip_git_repo_check = true;
+        }
+        _ => {}
+    }
+    Ok(once)
+}
+
 /// The folder a run starts in: folder, else this command's.
 pub(super) fn workdir(folder: Option<&Path>) -> Result<PathBuf> {
     match folder {
@@ -114,13 +140,18 @@ pub(super) fn run(
     limit: Duration,
     broker: Option<&Broker>,
     watch: Option<&crate::watch::Watch>,
+    place: Option<&Step>,
 ) -> Result<Ran> {
     let transcripts = tempfile::tempdir()?;
     let raw_name = match once.agent {
         eevee::spec::Agent::Devin { .. } => "stdout.log",
         _ => "stream.jsonl",
     };
-    let spec = spec(s, &once, limit, broker, transcripts.path());
+    let spec = match place {
+        Some(step) => provider_spec(&once, limit, broker, transcripts.path(), step),
+        None => spec(s, &once, limit, broker, transcripts.path()),
+    };
+    let broke = AtomicBool::new(false);
     let cancel = Arc::new(AtomicBool::new(false));
     if let Some(watch) = watch {
         watch.started_agent(cancel.clone());
@@ -129,7 +160,8 @@ pub(super) fn run(
     let done = AtomicBool::new(false);
     let (sender, events) = mpsc::channel();
     let result = std::thread::scope(|scope| {
-        let (done, cancel, clock, once) = (&done, &cancel, &clock, &once);
+        let (done, cancel, clock, once, broke) = (&done, &cancel, &clock, &once, &broke);
+        let remote = place.is_some();
         let transcripts = transcripts.path();
         scope.spawn(move || {
             let mut linked = false;
@@ -138,8 +170,19 @@ pub(super) fn run(
                 if proc::stopping() {
                     cancel.store(true, Ordering::SeqCst);
                 }
+                // The watchdog sees nothing of an agent in a provider's environment, whose output
+                // comes back only once it ends, so the step counts as active while it runs; the
+                // review's time limit still ends it.
+                if remote && let Some(clock) = clock {
+                    clock.store(jiff::Timestamp::now().as_millisecond(), Ordering::SeqCst);
+                }
                 match events.recv_timeout(Duration::from_millis(20)) {
-                    Ok(_) => {
+                    Ok(event) => {
+                        if let eevee::events::Event::Status { text } = &event
+                            && text.starts_with(BRIDGE_BROKE)
+                        {
+                            broke.store(true, Ordering::SeqCst);
+                        }
                         if let Some(clock) = clock {
                             clock.store(jiff::Timestamp::now().as_millisecond(), Ordering::SeqCst);
                         }
@@ -158,9 +201,12 @@ pub(super) fn run(
             &spec,
             &once.prompt,
             cancel,
-            clock.is_some().then_some(&sender),
+            (clock.is_some() || remote).then_some(&sender),
         )
     });
+    if let (Ok(outcome), Some(step)) = (&result, place) {
+        step.take_outputs(&outcome.outputs)?;
+    }
     let (ended, answer, transcript) = match result {
         Ok(outcome) => (
             Ended::Exited(status(outcome.exit_code, outcome.signal)),
@@ -191,7 +237,67 @@ pub(super) fn run(
         }
     };
     settle(transcript.as_ref(), &once);
+    if broke.load(Ordering::SeqCst) {
+        crate::fail!(
+            "whooper-review: the bridge from the provider's environment to Whooper's GitHub reader broke while the review's agent ran, so its GitHub reads failed from then on; see {}",
+            once.stderr
+                .as_deref()
+                .map_or(String::from("the review's error output"), |p| p
+                    .display()
+                    .to_string())
+        )
+    }
     Ok(Ran { ended, answer })
+}
+
+/// The spec eevee runs once in on a provider, from step's snapshot, within limit, with broker
+/// reached through a bridge, and its transcript in a folder of its own in transcripts.
+fn provider_spec(
+    once: &Once,
+    limit: Duration,
+    broker: Option<&Broker>,
+    transcripts: &Path,
+    step: &Step,
+) -> RunSpec {
+    let mut env = step.env.clone();
+    env.insert(
+        super::broker::VAR.to_string(),
+        broker.map_or(String::new(), |b| Step::reader(b.pass())),
+    );
+    RunSpec {
+        agent: once.agent.clone(),
+        profile: once.profile.clone(),
+        workdir: once.workdir.clone(),
+        placement: Placement::Provider(ProviderPlacement {
+            provider: step.provider.clone(),
+            image: step.image.clone(),
+            labels: step.labels.clone(),
+            cpu: "4".into(),
+            memory: "8Gi".into(),
+            read_only: Vec::new(),
+            mounts: vec![step.mount()],
+            outputs: step.outputs(),
+            from_snapshot: step.snapshot.clone(),
+        }),
+        login: Login::Secret,
+        additions: Additions {
+            env,
+            hosts: step.hosts.clone(),
+            sockets: broker
+                .map(|b| step.bridge(b.socket()))
+                .into_iter()
+                .collect(),
+            ..Additions::default()
+        },
+        system_prompt: None,
+        answer_schema: once.answer_schema.clone(),
+        resume: None,
+        timeout: limit,
+        transcript_dir: transcripts.to_path_buf(),
+        allow_full_locally: false,
+        parent_env: None,
+        before: step.before(),
+    }
 }
 
 /// The spec eevee runs once in, within limit, with broker as its GitHub reader and its transcript
@@ -238,6 +344,7 @@ pub(super) fn spec(
         transcript_dir: transcripts.to_path_buf(),
         allow_full_locally: once.allow_full_locally,
         parent_env: None,
+        before: Vec::new(),
     }
 }
 

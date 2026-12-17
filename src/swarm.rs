@@ -223,6 +223,7 @@ pub fn swarm(args: &[String]) -> Result<()> {
         }
     }
     let run_id = run_id.ok_or_else(usage)?;
+    crate::config::local_only("swarm")?;
     let whooper = Whooper::load()?;
     let run = crate::status::run_dir(&whooper.state, &run_id, "whooper-swarm")?;
     let started = start(&whooper, &run, &run_id, &options)?;

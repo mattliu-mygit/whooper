@@ -134,6 +134,10 @@ pub fn ask(args: &[String]) -> Result<()> {
             "--capture starts a conversation with the capture's brief, so it takes no question, --swarm, --finding, --quote, --thread, --retry, --stop, --resume, or --queue",
         ));
     }
+    // Every form but a stop and a change to the queue runs an agent, which runs on this Mac only.
+    if stop.is_none() && queue.is_none() {
+        crate::config::local_only("ask")?;
+    }
     let swarm = match swarm {
         None => capture.map(|_| &crate::swarm::CAPTURE),
         Some(id) => {

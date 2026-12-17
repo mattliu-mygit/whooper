@@ -129,13 +129,16 @@ pub enum Job<'a> {
     /// A review: the prompt file, the run directory, the merge base's worktree, the review's work
     /// folder, which goes with its lock, where its ask-read script goes, and the folder of the
     /// approvals its agent waits on at review_level ask (src/approvals.rs), the review's own for each of
-    /// its sessions; it starts in the head's worktree.
+    /// its sessions; it starts in the head's worktree, or, on a provider, in an environment of its
+    /// own (once::on_provider).
     Review {
         prompt: &'a Path,
         run: &'a Path,
         base: &'a Path,
         work: &'a Path,
         approvals: &'a crate::approvals::Place,
+        /// On a provider, the environment the agent runs in (src/review/env_place.rs).
+        place: Option<&'a crate::review::env_place::Step>,
     },
     /// A judgment on the agent's poll model with no tools: the prompt file, the answer file, the prefix
     /// of its record files, and the JSON Schema its answer fits, as a poll's choice of Slack asks
@@ -329,11 +332,19 @@ pub fn run_watched(
         job,
         Job::Review { .. } | Job::Judge { .. } | Job::Ask { .. }
     ) {
-        let once = match agent {
+        let mut once = match agent {
             Agent::Claude => claude::once(&mut s, job, folder)?,
             Agent::Devin => devin::once(&mut s, job, folder)?,
             Agent::Codex => codex::once(&mut s, job, folder)?,
         };
+        let place = match *job {
+            Job::Review { place, .. } => place,
+            _ => None,
+        };
+        if let Some(step) = place {
+            once = once::on_provider(once, &mut s)?;
+            step.stage()?;
+        }
         if let Some(acp) = s.acp.take() {
             let mut server = acp.command(whooper);
             prepare(&s, &mut server);
@@ -352,6 +363,7 @@ pub fn run_watched(
         }
         // A review at review_level ask, or Codex's at full, runs as a session (session.rs).
         if let Job::Review { run, approvals, .. } = *job
+            && place.is_none()
             && session::needed(&once)
         {
             let ended = session::run(
@@ -367,7 +379,7 @@ pub fn run_watched(
             drop(broker);
             return Ok(ended);
         }
-        let ran = once::run(&s, agent_name, once, limit, broker.as_ref(), watch)?;
+        let ran = once::run(&s, agent_name, once, limit, broker.as_ref(), watch, place)?;
         drop(broker);
         let Ended::Exited(status) = ran.ended else {
             return Ok(ran.ended);
@@ -404,6 +416,22 @@ pub fn run_watched(
 fn reader(job: &Job) -> Option<broker::Broker> {
     let log = match job {
         Job::Judge { .. } => None,
+        // An agent on a provider reaches its broker through a bridge (src/review/env_place.rs).
+        Job::Review {
+            run,
+            place: Some(_),
+            ..
+        } => {
+            return match broker::Broker::start_bridged(run.join("github-reads.jsonl")) {
+                Ok(broker) => Some(broker),
+                Err(e) => {
+                    eprintln!(
+                        "whooper: could not start the agent's GitHub reader, so it reads no GitHub: {e}"
+                    );
+                    None
+                }
+            };
+        }
         Job::Review { run, .. } => Some(run.join("github-reads.jsonl")),
         Job::Resolve { prefix, .. } | Job::Ask { prefix, .. } | Job::Read { prefix, .. } => {
             Some(with_suffix(prefix, ".github-reads.jsonl"))

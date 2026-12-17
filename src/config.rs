@@ -1245,6 +1245,46 @@ pub struct Repo {
     pub clone: PathBuf,
     pub setup: Option<PathBuf>,
     pub teardown: Option<PathBuf>,
+    /// The environment file a review of the repo on a provider makes its environments by
+    /// (src/environment_file.rs), relative to the config's folder in the config.
+    pub environment: Option<PathBuf>,
+}
+
+/// Where a review runs when eevee's config (`~/.config/eevee/config.toml`, or `$EEVEE_CONFIG`)
+/// names a provider for `[whooper] review`: the provider, and the repo's environment file.
+pub struct ReviewPlace {
+    pub provider: eevee_sandbox::config::ProviderSpec,
+    pub environment: crate::environment_file::EnvironmentFile,
+}
+
+/// The provider eevee's config names for Whooper's job (review, ask, or swarm), or None when the
+/// job runs on this Mac.
+pub fn provider_for(job: &str) -> Result<Option<eevee_sandbox::config::ProviderSpec>> {
+    let config = eevee_sandbox::config::Config::load()
+        .map_err(|e| fsx::Exit::new(1, format!("whooper: eevee's config: {}", e.message)))?;
+    config
+        .provider_for("whooper", job)
+        .map_err(|e| fsx::Exit::new(1, format!("whooper: eevee's config: {}", e.message)))
+}
+
+/// Refuses job, an ask or a swarm, when eevee's config names a provider for it: those run on this
+/// Mac only for now.
+pub fn local_only(job: &str) -> Result<()> {
+    if let Some(provider) = provider_for(job)? {
+        fail!(
+            "whooper: eevee's config runs whooper's {job} on provider {}, but a {job} runs locally only for now; set [whooper] {job} = \"local\" in {}",
+            provider.name,
+            eevee_config_path().display()
+        )
+    }
+    Ok(())
+}
+
+/// The eevee config file Whooper reads, for messages.
+fn eevee_config_path() -> PathBuf {
+    eevee_sandbox::config::Config::load()
+        .map(|c| c.path().to_path_buf())
+        .unwrap_or_else(|_| PathBuf::from("~/.config/eevee/config.toml"))
 }
 
 impl Whooper {
@@ -1398,7 +1438,28 @@ impl Whooper {
             clone: repo_clone(repo),
             setup: script("setup"),
             teardown: script("teardown"),
+            environment: script("environment"),
         })
+    }
+
+    /// Where a review of repo runs: None on this Mac, else the provider eevee's config names for
+    /// `[whooper] review`, with the repo's environment file, which a review on a provider needs.
+    pub fn review_place(&self, name: &str, repo: &Repo) -> Result<Option<ReviewPlace>> {
+        let Some(provider) = provider_for("review")? else {
+            return Ok(None);
+        };
+        let Some(path) = &repo.environment else {
+            fail!(
+                "a review of {name} runs on provider {}, as [whooper] review says in {}, but [repos.\"{name}\"] environment names no environment file in {}; see README.md, Reviews on a provider",
+                provider.name,
+                eevee_config_path().display(),
+                config_path().display()
+            )
+        };
+        Ok(Some(ReviewPlace {
+            provider,
+            environment: crate::environment_file::read(path)?,
+        }))
     }
 }
 

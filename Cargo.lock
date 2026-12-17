@@ -278,7 +278,7 @@ dependencies = [
 [[package]]
 name = "eevee"
 version = "0.1.0"
-source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=16c67b5d1906554a922f0226df7542a675be82e7#16c67b5d1906554a922f0226df7542a675be82e7"
+source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=261e31324ef78cdf632efdc448552b450e3d3143#261e31324ef78cdf632efdc448552b450e3d3143"
 dependencies = [
  "base64",
  "eevee-sandbox",
@@ -293,12 +293,13 @@ dependencies = [
 [[package]]
 name = "eevee-sandbox"
 version = "0.1.0"
-source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=16c67b5d1906554a922f0226df7542a675be82e7#16c67b5d1906554a922f0226df7542a675be82e7"
+source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=261e31324ef78cdf632efdc448552b450e3d3143#261e31324ef78cdf632efdc448552b450e3d3143"
 dependencies = [
  "base64",
  "libc",
  "serde",
  "serde_json",
+ "tar",
  "toml",
 ]
 
@@ -1437,6 +1438,7 @@ dependencies = [
  "assert_cmd",
  "clap",
  "eevee",
+ "eevee-sandbox",
  "jiff",
  "jsonschema 0.63.2",
  "libc",
@@ -1445,6 +1447,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "signal-hook",
+ "tar",
  "tempfile",
  "toml_edit",
 ]

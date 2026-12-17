@@ -23,6 +23,7 @@ mod connections;
 mod description;
 mod details;
 mod diff;
+mod environment_file;
 mod examples;
 mod follow_up;
 mod fsx;
@@ -387,6 +388,14 @@ enum Command {
         #[arg(long = "dry-run", hide = true)]
         dry_run: bool,
     },
+    /// Starts a provider's command (`<command> serve`) in a session of its own and becomes it, so the
+    /// TERM a round or Prompting Time sends a review's group leaves the provider to delete the
+    /// review's environments (src/review/env_place.rs).
+    #[command(name = "provider-serve", hide = true)]
+    ProviderServe {
+        #[arg(allow_hyphen_values = true, num_args = 1.., trailing_var_arg = true, required = true)]
+        args: Vec<String>,
+    },
     /// Runs one of a review's steps on its run directory: connections, test-gaps, examples, or mutation.
     #[command(hide = true)]
     Step {
@@ -597,6 +606,13 @@ fn run(cli: Cli) -> Result<()> {
         Command::AskSetup { args } => return ask_workspace::ask_setup(&args),
         Command::Cleanup { args } => return cleanups::cleanup(&args),
         Command::AgentEnv { args } => return agent::github::agent_env(&args),
+        Command::ProviderServe { args } => {
+            use std::os::unix::process::CommandExt;
+            // SAFETY: setsid takes no arguments and touches no memory of ours.
+            unsafe { libc::setsid() };
+            let e = std::process::Command::new(&args[0]).args(&args[1..]).exec();
+            fail!("whooper-provider-serve: can't start {}: {e}", args[0])
+        }
         Command::RewritePlaces { args } => return rewrite::rewrite_places(&args),
         Command::Explain { args } => return rewrite::explain(&args),
         Command::ExplainCode { args } => return code_explain::explain_code(&args),

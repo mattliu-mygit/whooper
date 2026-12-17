@@ -21,6 +21,7 @@ mod config;
 mod connections;
 mod details;
 mod diffs;
+mod env_reviews;
 mod examples;
 mod explain;
 mod fetch;
