@@ -696,7 +696,7 @@ fn no_github_credential_in_whoopers_environment_reaches_an_asks_agent_on_any_cli
 printf '{{"type": "result", "subtype": "success", "result": "%s"}}\n' "$(cat "${{0%/*}}/answer")""#
             ),
             "devin" => format!(
-                r#"if [ "$1" = rm ]; then exit 0; fi
+                r#"if [ "$1" = rm ]; then env > '{saved}.forget'; exit 0; fi
 case " $* " in *" acp "*) env > '{saved}.acp'; exit 2 ;; esac
 while [ $# -gt 1 ]; do case "$1" in --prompt-file) prompt="$2" ;; --export) export="$2" ;; esac; shift; done
 env > '{saved}'
@@ -705,7 +705,7 @@ cp "${{0%/*}}/answer" "$to"
 echo '{{"session_id": "s", "steps": []}}' > "$export""#
             ),
             _ => format!(
-                r#"if [ "$1" = delete ]; then exit 0; fi
+                r#"if [ "$1" = delete ]; then env > '{saved}.forget'; exit 0; fi
 env > '{saved}'
 prev=
 for arg in "$@"; do [ "$prev" = -o ] && cp "${{0%/*}}/answer" "$arg"; prev="$arg"; done
@@ -727,6 +727,13 @@ echo '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_tokens":1}}}}
             let acp = a.w.root().join("env.acp");
             no_credentials(&acp);
             passed_through(&acp);
+        }
+        // Deleting the ask's session, which no conversation keeps, runs the CLI without them too.
+        if cli != "claude" {
+            let forget = a.w.root().join("env.forget");
+            assert!(forget.exists(), "{cli} deleted no session");
+            no_credentials(&forget);
+            passed_through(&forget);
         }
     }
 }

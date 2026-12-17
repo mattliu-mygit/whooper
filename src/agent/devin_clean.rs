@@ -237,13 +237,15 @@ pub fn clean(yes: bool) -> Result<()> {
     }
     let mut failed = vec![];
     for (s, _) in &go {
-        let removed = devin::cli()
+        let mut command = devin::cli();
+        command
             .args(["rm", &s.id, "--force"])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success());
+            .stderr(Stdio::null());
+        // Without GitHub credentials, as an agent's environment.
+        super::github::seal(&mut command, &whooper, None);
+        let removed = command.status().is_ok_and(|status| status.success());
         if !removed {
             failed.push(s.id.as_str());
         }

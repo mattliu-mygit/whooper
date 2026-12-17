@@ -494,10 +494,13 @@ impl std::ops::DerefMut for Holder {
 impl Drop for Whooper {
     /// Fails the test if it left a process running whose command line or environment names the
     /// throwaway folder, and kills it; then gives back write permission on the asks' read-only
-    /// checkouts, without which TempDir could not delete them.
+    /// checkouts, without which TempDir could not delete them. A test may end while background
+    /// commands it started still end on their own, as a swarm's asks do, so it waits for them up to
+    /// 15 seconds: 3 was too few for a swarm's asks on a loaded Mac. Only a test that leaves a process
+    /// waits that long.
     fn drop(&mut self) {
         let root = self.root();
-        let deadline = Instant::now() + Duration::from_secs(3);
+        let deadline = Instant::now() + Duration::from_secs(15);
         let mut left = running_in(&root);
         while !left.is_empty() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(100));

@@ -436,7 +436,7 @@ pub fn forget_session(whooper: &Whooper, agent: &str, id: &str) {
     match Agent::from_name(agent) {
         Some(Agent::Claude) => claude::forget(id),
         Some(Agent::Devin) => devin::forget(whooper, id),
-        Some(Agent::Codex) => codex::forget(id),
+        Some(Agent::Codex) => codex::forget(whooper, id),
         None => {}
     }
 }

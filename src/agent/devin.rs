@@ -498,11 +498,14 @@ pub(super) fn forget(whooper: &Whooper, id: &str) {
     if sessions(whooper) == Sessions::Keep {
         return;
     }
-    let _ = devin(whooper)
+    let mut command = devin(whooper);
+    command
         .args(["rm", id, "--force"])
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
+        .stderr(Stdio::null());
+    // The environment an agent gets, without GitHub credentials, which deleting a session needs none of.
+    super::github::seal(&mut command, whooper, None);
+    let _ = command.status();
 }
 
 /// What one message of an ask's ACP server says the agent did: a chunk of its reply's text, or a tool

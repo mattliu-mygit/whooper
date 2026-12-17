@@ -46,6 +46,7 @@ use eevee::spec::{CodexOptions, Level, Profile, Settings};
 
 use super::once::Once;
 use super::{ASK_TOOLS, Event, Job, Start, answered, file, home, stream, tools_path, with_suffix};
+use crate::config::Whooper;
 use crate::fsx::{self, Result};
 use crate::proc::Ended;
 
@@ -413,13 +414,16 @@ pub(super) fn session(prefix: &Path) -> Option<String> {
         .and_then(|l| l["thread_id"].as_str().map(str::to_string))
 }
 
-pub(super) fn forget(id: &str) {
-    let _ = Command::new("codex")
+pub(super) fn forget(whooper: &Whooper, id: &str) {
+    let mut command = Command::new("codex");
+    command
         .args(["delete", "--force", id])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
+        .stderr(Stdio::null());
+    // The environment an agent gets, without GitHub credentials, which deleting a session needs none of.
+    super::github::seal(&mut command, whooper, None);
+    let _ = command.status();
 }
 
 /// A shell command as the run wrote it, without the shell Codex runs it in: `cat calc.py` for
