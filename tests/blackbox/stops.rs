@@ -887,3 +887,32 @@ fn a_review_stopped_while_its_connections_step_runs_stops_the_step() {
         fs::read_to_string(w.root().join("log")).unwrap()
     );
 }
+
+#[test]
+fn a_command_a_reviews_agent_detached_ends_with_the_run() {
+    let w = Whooper::new();
+    let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
+    // The agent starts a sleeper in a session of its own, as a detached dev server runs, from a
+    // process that stays in the agent's process group, as a tool's shell does, then answers.
+    let pid_file = w.root().join("sleeper.pid");
+    let pid = pid_file.display();
+    w.fake_claude(&format!(
+        r#"/usr/bin/perl -MPOSIX -e 'my $p = fork() // die; if ($p) {{ sleep 300; exit 0 }} POSIX::setsid() or die; open(my $f, ">", "$ARGV[0].tmp") or die; print $f $$; close $f; rename("$ARGV[0].tmp", $ARGV[0]); exec "/bin/sleep", "300"' '{pid}' </dev/null >/dev/null 2>&1 &
+    while [ ! -f '{pid}' ]; do /bin/sleep 0.05; done;"#
+    ));
+    let out = w.run(&["review", item.to_str().unwrap()]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let sleeper = pid_in(&pid_file);
+    let ended = ends_within(sleeper, 5);
+    if !ended {
+        unsafe { libc::kill(sleeper, libc::SIGKILL) };
+    }
+    assert!(
+        ended,
+        "the agent's detached sleeper {sleeper} outlived the review"
+    );
+}

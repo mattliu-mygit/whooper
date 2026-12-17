@@ -13,7 +13,7 @@ path = "src/main.rs"
 [dependencies]
 clap = { version = "4", features = ["derive"] }
 # A git dependency pinned by rev; bump the rev to take a new eevee.
-eevee = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "76d09ea3f3933c8fa5c76c2b2b2ab48387d82702" }
+eevee = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "07a16cb93430b5de8ce71278830b8f84241a61e6" }
 jiff = "0.2"
 jsonschema = { version = "0.63", default-features = false }
 libc = "0.2"

@@ -606,3 +606,37 @@ fn rerun_of_a_stalled_review_stops_it_first_and_rerun_of_a_review_at_work_is_ref
         "stopped_by_user"
     );
 }
+
+#[test]
+fn a_reviews_transcript_and_stderr_grow_in_its_run_folder_while_it_runs() {
+    let w = Whooper::new();
+    let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
+    // The agent prints a line to each, and notes when it reads both back from the run folder, where
+    // the watchdog of a review with several sessions looks for growth.
+    w.fake_claude(
+        r#"echo '{"type":"system","subtype":"init"}'; echo working >&2;
+    i=0; until grep -q init "$WHOOPER_RUN/transcript.jsonl" 2>/dev/null && grep -q working "$WHOOPER_RUN/stderr.log" 2>/dev/null; do i=$((i+1)); [ $i -gt 200 ] && break; /bin/sleep 0.05; done;
+    [ $i -le 200 ] && echo seen > "${0%/*}/live";"#,
+    );
+    let out = w.run(&["review", item.to_str().unwrap()]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        w.fakes.join("live").exists(),
+        "the agent never read its output back"
+    );
+    // Once the run ends, they are the files, not links.
+    let run = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+    for name in ["transcript.jsonl", "stderr.log"] {
+        let meta = fs::symlink_metadata(run.join(name)).unwrap();
+        assert!(meta.file_type().is_file(), "{name}");
+    }
+    assert!(
+        fs::read_to_string(run.join("transcript.jsonl"))
+            .unwrap()
+            .contains("\"init\"")
+    );
+}

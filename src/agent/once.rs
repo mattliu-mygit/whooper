@@ -9,9 +9,10 @@
 //! environment, as every agent got before eevee, with the caller's variables, the job's tools on
 //! PATH, and the agents' GitHub access laid over it (github::additions), which also takes out every
 //! variable that hands gh or git a credential. A run in an isolated home (a Codex poll) gets all of
-//! it but the variables that say where the CLI keeps its files (ISOLATED_HOME_ENV), which eevee
-//! refuses there. eevee writes the CLI's output to a folder of the run's own, whose files go where
-//! Whooper's records keep them once the run ends.
+//! it but the variables that say where the CLI keeps its files (eevee's ISOLATED_HOME_ENV), which
+//! eevee refuses there. eevee writes the CLI's output to a temporary folder of the run's own. While
+//! the run goes, the files Whooper's records keep link to eevee's, so a watch of their folder sees
+//! them grow as the CLI's own files did before eevee; once it ends, eevee's files take their place.
 
 use std::fs;
 use std::io::Write;
@@ -23,26 +24,16 @@ use std::time::Duration;
 
 use eevee::error::Kind;
 use eevee::once::Transcript;
-use eevee::spec::{Additions, Effort, Login, Placement, Profile, RunSpec, Settings};
+use eevee::spec::{
+    Additions, Effort, ISOLATED_HOME_ENV, Login, Placement, Profile, RunSpec, Settings,
+};
 use serde_json::Value;
 
 use super::broker::Broker;
 use super::{Job, Start, answered, github};
 use crate::config::Whooper;
-use crate::fsx::Result;
+use crate::fsx::{self, Result};
 use crate::proc::{self, Ended};
-
-/// The variables eevee refuses in additions for a run in an isolated home, which it gives a HOME of
-/// its own: the run's CLI would find the user's files by them (eevee's spec::check_isolated_env).
-/// A Codex poll ran with them before eevee, and with the user's HOME; now it runs with the login
-/// alone.
-const ISOLATED_HOME_ENV: [&str; 5] = [
-    "HOME",
-    "CODEX_HOME",
-    "DEVIN_SESSIONS_DIR",
-    "XDG_CONFIG_HOME",
-    "XDG_DATA_HOME",
-];
 
 /// One job's run as eevee takes it, and where its transcript files go once it ends.
 pub(super) struct Once {
@@ -73,13 +64,15 @@ pub(super) struct Ran {
 /// The effort [agents.<agent>] effort names, medium by default, as eevee takes it.
 pub(super) fn effort(whooper: &Whooper, agent: &str) -> Result<Effort> {
     Ok(match whooper.effort(agent).as_str() {
+        // Codex's alone; eevee refuses it for Claude, naming it.
+        "minimal" => Effort::Minimal,
         "low" => Effort::Low,
         "medium" => Effort::Medium,
         "high" => Effort::High,
         "xhigh" => Effort::XHigh,
         "max" => Effort::Max,
         other => crate::fail!(
-            "whooper: [agents.{agent}] effort is {other}, but Whooper runs low, medium, high, xhigh, or max"
+            "whooper: [agents.{agent}] effort is {other}, but Whooper runs minimal (Codex only), low, medium, high, xhigh, or max"
         ),
     })
 }
@@ -120,11 +113,17 @@ pub(super) fn run(
     }
     github::additions(s.whooper, broker, &mut env);
     if once.profile.settings == Settings::None {
+        // A Codex poll ran with them before eevee, and with the user's HOME; now it runs with its
+        // login alone.
         for name in ISOLATED_HOME_ENV {
             env.remove(name);
         }
     }
     let transcripts = tempfile::tempdir()?;
+    let raw_name = match once.agent {
+        eevee::spec::Agent::Devin { .. } => "stdout.log",
+        _ => "stream.jsonl",
+    };
     let spec = RunSpec {
         agent: once.agent.clone(),
         profile: once.profile.clone(),
@@ -151,9 +150,12 @@ pub(super) fn run(
     let done = AtomicBool::new(false);
     let (sender, events) = mpsc::channel();
     let result = std::thread::scope(|scope| {
-        let (done, cancel, clock) = (&done, &cancel, &clock);
+        let (done, cancel, clock, once) = (&done, &cancel, &clock, &once);
+        let transcripts = transcripts.path();
         scope.spawn(move || {
+            let mut linked = false;
             while !done.load(Ordering::SeqCst) {
+                linked = linked || link_live(transcripts, raw_name, once);
                 if proc::stopping() {
                     cancel.store(true, Ordering::SeqCst);
                 }
@@ -170,14 +172,15 @@ pub(super) fn run(
                 }
             }
         });
-        let result = eevee::once::run_once(
+        // Set however run_once ends, a panic included, so the scope's thread ends and the scope
+        // returns.
+        let _done = SetOnDrop(done);
+        eevee::once::run_once(
             &spec,
             &once.prompt,
             cancel,
             clock.is_some().then_some(&sender),
-        );
-        done.store(true, Ordering::SeqCst);
-        result
+        )
     });
     let (ended, answer, transcript) = match result {
         Ok(outcome) => (
@@ -211,7 +214,40 @@ pub(super) fn run(
     if let Some(transcript) = transcript {
         keep(&transcript, &once);
     }
+    // A link keep didn't replace points into the folder that goes now.
+    for to in [once.raw.as_deref(), once.stderr.as_deref()]
+        .into_iter()
+        .flatten()
+    {
+        if fs::symlink_metadata(to).is_ok_and(|m| m.file_type().is_symlink()) {
+            let _ = fs::remove_file(to);
+        }
+    }
     Ok(Ran { ended, answer })
+}
+
+/// Sets its flag when dropped.
+struct SetOnDrop<'a>(&'a AtomicBool);
+
+impl Drop for SetOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+/// Links once's raw and stderr files to eevee's, raw_name and stderr.log, in the run folder eevee
+/// made in transcripts, once it has made one; whether it had.
+fn link_live(transcripts: &Path, raw_name: &str, once: &Once) -> bool {
+    let Some(folder) = fsx::entries(transcripts).into_iter().find(|p| p.is_dir()) else {
+        return false;
+    };
+    for (name, to) in [(raw_name, &once.raw), ("stderr.log", &once.stderr)] {
+        if let Some(to) = to {
+            let _ = fs::remove_file(to);
+            let _ = std::os::unix::fs::symlink(folder.join(name), to);
+        }
+    }
+    true
 }
 
 /// The exit code of a CLI that exited with code, or 128 plus the signal that ended it.

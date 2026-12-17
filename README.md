@@ -2840,12 +2840,15 @@ turned off for the run, and the run is not saved as a Codex session (`--ephemera
 
 Reviews and polls run their CLI through eevee, the shared library that runs coding-agent CLIs
 ([github.com/mattliu-mygit/rust-eevee](https://github.com/mattliu-mygit/rust-eevee)), which gives
-the CLI its prompt on stdin (Devin's in a file), keeps the CLI's output in a folder of the run's own
-until it ends and Whooper moves it into the run directory, and first checks the CLI's version: it
+the CLI its prompt on stdin (Devin's in a file), keeps the CLI's output in a temporary folder of the
+run's own, which the run directory's files link to while the run goes and which Whooper moves into
+the run directory once it ends, ends what the CLI started, detached commands included, whenever the run ends, and first checks
+the CLI's version: it
 refuses a Claude Code older than 2.1.314, a Codex older than 0.153.4, or a Devin older than
 3000.11.234. A review or a poll also fails as its agent would start, saying why, when
-`[agents.claude] effort` or `[agents.codex] effort` is not `low`, `medium`, `high`, `xhigh`, or
-`max` (Codex takes no `max`), or when `[agents.claude] budget_usd` is not a number.
+`[agents.claude] effort` or `[agents.codex] effort` is not `minimal`, `low`, `medium`, `high`,
+`xhigh`, or `max` (only Codex takes `minimal`, and Codex takes no `max`), or when
+`[agents.claude] budget_usd` is not a number.
 
 The run holds no GitHub login and reads GitHub through Whooper, and the repo's setup and teardown
 scripts and the steps, which run the PR's code, get no GitHub access at all

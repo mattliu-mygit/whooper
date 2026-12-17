@@ -533,9 +533,15 @@ fn a_review_in_a_stack_reads_its_other_prs_with_ask_read_on_any_ai_and_its_promp
     );
     checked_out("claude");
     let args = fs::read_to_string(w.fakes.join("claude-args")).unwrap();
+    // The run folder, the merge base's worktree, the checkouts, and the skills, as eevee passes
+    // them: one --add-dir with each.
     assert!(
         args.contains(&format!(
-            "\n{}\n{}\n--allowedTools\nBash(ask-read *)\nBash({} ask-read *)\n--disallowedTools\nmcp__claude_ai_Slack__*\n",
+            "\n--add-dir\n{}\n{}\n{}\n{}\n--allowedTools\nBash(ask-read *)\nBash({} ask-read *)\n--disallowedTools\nmcp__claude_ai_Slack__*\n",
+            run.display(),
+            w.root()
+                .join("cache/whooper/checkouts/sample-org-plain-repo/0/base")
+                .display(),
             trees.display(),
             w.home.join(".claude/skills").display(),
             whooper.display()
