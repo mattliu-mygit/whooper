@@ -219,8 +219,8 @@ fn the_claude_ask_run_runs_with_full_access() {
     let trees = a.w.root().join("cache/whooper/ask-trees");
     assert_eq!(args[add + 3], trees.display().to_string());
     // The session is kept, for the conversation's follow-ups; with no workspace to keep its ID in,
-    // none resumes it.
-    assert_eq!(args[add + 4], "--output-format");
+    // none resumes it. eevee puts --add-dir's folders last.
+    assert_eq!(args.len(), add + 4, "{args:?}");
     assert!(!args.contains(&"--no-session-persistence".to_string()));
     assert!(!args.contains(&"--resume".to_string()));
     assert!(trees.is_dir());
@@ -677,6 +677,60 @@ fn devin_sessions_delete_and_keep_use_the_users_store() {
     }
 }
 
+/// An ask's agent, on each CLI, gets none of the GitHub credentials Whooper's own environment holds,
+/// and the rest of that environment, as before eevee: Claude's and Codex's, and Devin's on its ACP
+/// server and with `devin -p`, which eevee runs when the server does not start.
+#[test]
+fn no_github_credential_in_whoopers_environment_reaches_an_asks_agent_on_any_cli() {
+    use crate::agent_github::{no_credentials, passed_through, with_credentials};
+    for cli in ["claude", "devin", "codex"] {
+        let a = Ask::new();
+        let mut ran = read_json(&a.run.join("run.json"));
+        ran["agent"] = json!(cli);
+        fs::write(a.run.join("run.json"), ran.to_string()).unwrap();
+        let env = a.w.root().join("env");
+        let saved = env.display().to_string();
+        let body = match cli {
+            "claude" => format!(
+                r#"env > '{saved}'
+printf '{{"type": "result", "subtype": "success", "result": "%s"}}\n' "$(cat "${{0%/*}}/answer")""#
+            ),
+            "devin" => format!(
+                r#"if [ "$1" = rm ]; then exit 0; fi
+case " $* " in *" acp "*) env > '{saved}.acp'; exit 2 ;; esac
+while [ $# -gt 1 ]; do case "$1" in --prompt-file) prompt="$2" ;; --export) export="$2" ;; esac; shift; done
+env > '{saved}'
+to=$(sed -n 's/^Write your answer to \(.*\) with your file-writing tool\.$/\1/p' "$prompt")
+cp "${{0%/*}}/answer" "$to"
+echo '{{"session_id": "s", "steps": []}}' > "$export""#
+            ),
+            _ => format!(
+                r#"if [ "$1" = delete ]; then exit 0; fi
+env > '{saved}'
+prev=
+for arg in "$@"; do [ "$prev" = -o ] && cp "${{0%/*}}/answer" "$arg"; prev="$arg"; done
+echo '{{"type":"thread.started","thread_id":"t"}}'
+echo '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_tokens":1}}}}'"#
+            ),
+        };
+        a.w.fake(cli, &body);
+        let out = with_credentials(&a.w, &["ask", RUN_ID, QUESTION]);
+        assert_eq!(
+            text(&out).1,
+            "They hide a change from the reader.\n",
+            "{cli}: {}",
+            text(&out).2
+        );
+        no_credentials(&env);
+        passed_through(&env);
+        if cli == "devin" {
+            let acp = a.w.root().join("env.acp");
+            no_credentials(&acp);
+            passed_through(&acp);
+        }
+    }
+}
+
 #[test]
 fn a_devin_ask_runs_devin_p_when_the_acp_server_does_not_start() {
     let a = Ask::new();
@@ -699,17 +753,15 @@ fn a_devin_ask_runs_devin_p_when_the_acp_server_does_not_start() {
     );
     assert_eq!(a.recorded("args.1")[2], "acp");
     // `devin -p` in smart mode, which writes its answer to answer.md in its own folder, as its
-    // prompt says, and exports its transcript.
+    // prompt says, and exports its transcript, which eevee runs with its prompt and export in a
+    // folder of eevee's, and which the ask's record then keeps (below).
     let args = a.recorded("args.2");
     let after = |flag: &str| args[args.iter().position(|a| a == flag).unwrap() + 1].clone();
     let prefix = a.run.join("asks/1");
     assert_eq!(after("--permission-mode"), "smart");
     assert_eq!(after("--model"), "devin-review-model");
-    assert_eq!(
-        after("--export"),
-        format!("{}.transcript.json", prefix.display())
-    );
-    assert_eq!(a.recorded("files.2"), ["bin", "prompt.md"]);
+    assert!(after("--export").ends_with("/export.json"), "{args:?}");
+    assert_eq!(a.recorded("files.2"), ["bin"]);
     let prompt = fs::read_to_string(a.w.fakes.join("prompt.2")).unwrap();
     let folder = a.recorded("cwd.2")[0]
         .rsplit('/')
@@ -1419,7 +1471,8 @@ case " $* " in
       shift
     done
     cp "$prompt" "$fakes/prompt.$n"
-    cp "$fakes/answer" "${{prompt%/*}}/answer.md"
+    to=$(sed -n 's/^Write your answer to \(.*\) with your file-writing tool\.$/\1/p' "$prompt")
+    cp "$fakes/answer" "$to"
     echo "{{\"session_id\": \"${{session:-devin-$n}}\", \"steps\": []}}" > "$export"
     exit 0 ;;
 esac
@@ -2743,10 +2796,10 @@ fn a_resumed_session_is_told_the_text_of_each_draft_the_user_changed_since_its_l
     assert!(section.len() < 6000, "{}", section.len());
 }
 
-/// A codex that records each call's arguments as args.<call> and its working directory as
-/// cwd.<call>, prints the thread.started event of the session it resumes, or of a new one,
-/// codex-<call>, and a step, and writes the file answer where -o says; codex delete --force records
-/// what it deletes.
+/// A codex that records each call's arguments as args.<call>, its prompt, which it reads on stdin, as
+/// prompt.<call>, and its working directory as cwd.<call>, prints the thread.started event of the
+/// session it resumes, or of a new one, codex-<call>, a step, and the turn's end, and writes the file
+/// answer where -o says; codex delete --force records what it deletes.
 fn session_codex(a: &Ask) {
     a.w.fake(
         "codex",
@@ -2755,23 +2808,26 @@ if [ "$1" = delete ]; then echo "$@" >> "$fakes/deleted"; exit 0; fi
 n=$(($(cat "$fakes/calls" 2>/dev/null || echo 0) + 1))
 echo "$n" > "$fakes/calls"
 printf '%s\n' "$@" > "$fakes/args.$n"
+cat > "$fakes/prompt.$n"
 pwd > "$fakes/cwd.$n"
-session= prev= out= rest=
+session= prev= out= last=
 for arg in "$@"; do
   if [ "$prev" = -o ]; then out="$arg"; fi
-  if [ "$rest" = 1 ] && [ "$2" = resume ] && [ -z "$session" ]; then session="$arg"; fi
-  if [ "$arg" = -- ]; then rest=1; fi
+  last="$prev"
   prev="$arg"
 done
+if [ "$2" = resume ]; then session="$last"; fi
 printf '{"type":"thread.started","thread_id":"%s"}\n' "${session:-codex-$n}"
 echo '{"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"/bin/zsh -lc '"'"'cat diff.patch'"'"'"}}'
-cp "$fakes/answer" "$out""#,
+cp "$fakes/answer" "$out"
+echo '{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}'"#,
     );
 }
 
-/// The session a codex call resumed: the argument after `--` of codex exec resume.
+/// The session a codex call resumed: the argument of codex exec resume before `-`, which says its
+/// prompt is on stdin.
 fn codex_resumed(args: &[String]) -> Option<String> {
-    (args[1] == "resume").then(|| args[args.iter().position(|a| a == "--").unwrap() + 1].clone())
+    (args[1] == "resume").then(|| args[args.len() - 2].clone())
 }
 
 #[test]
@@ -2797,7 +2853,7 @@ fn the_codex_ask_run_runs_with_full_access_and_its_conversation_resumes_one_sess
     );
     let args = a.recorded("args.1");
     assert_eq!(&args[..2], ["exec", "--json"]);
-    assert_eq!(model(&args, "-m"), "codex-ask-model");
+    assert_eq!(model(&args, "--model"), "codex-ask-model");
     // The workspace-write sandbox, as config, with no approvals and the network on.
     assert!(!args.contains(&"--dangerously-bypass-approvals-and-sandbox".to_string()));
     let configs: Vec<&String> = args
@@ -2828,8 +2884,11 @@ fn the_codex_ask_run_runs_with_full_access_and_its_conversation_resumes_one_sess
         fs::canonicalize(&a.recorded("cwd.1")[0]).unwrap(),
         fs::canonicalize(folder.join("head")).unwrap()
     );
-    let prompt_at = args.iter().position(|a| a == "--").unwrap() + 1;
-    assert!(a.prompt(1).starts_with(&args[prompt_at]));
+    assert_eq!(args.last().unwrap(), "-");
+    assert_eq!(
+        fs::read_to_string(a.w.fakes.join("prompt.1")).unwrap(),
+        a.prompt(1)
+    );
     assert_eq!(read_json(&a.run.join("asks/1.json"))["agent"], "codex");
     assert_eq!(
         read_json(&folder.join("ask.json"))["session"]["id"],
@@ -2843,7 +2902,7 @@ fn the_codex_ask_run_runs_with_full_access_and_its_conversation_resumes_one_sess
     );
     let args = a.recorded("args.2");
     assert_eq!(&args[..3], ["exec", "resume", "--json"]);
-    assert_eq!(model(&args, "-m"), "codex-ask-model");
+    assert_eq!(model(&args, "--model"), "codex-ask-model");
     assert_eq!(codex_resumed(&args), Some("codex-1".into()));
     // exec resume takes no --sandbox or --add-dir, so the sandbox goes in as config again.
     assert!(!args.contains(&"--add-dir".to_string()));

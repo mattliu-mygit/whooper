@@ -1,9 +1,10 @@
 //! Claude Code (`claude -p`): each job's arguments, its stream-json transcript, and its sessions.
 //!
 //! Every run prints stream-json to <prefix>.transcript.jsonl, or the run directory's transcript.jsonl
-//! for a review. A review and a poll run through eevee (super::once), and return their JSON as the
-//! result's structured output, which --json-schema checks; an ask, a Read run, and a resolution return
-//! their answer as the result's text.
+//! for a review. A review, a poll, and an ask run through eevee (super::once), which gives Claude the
+//! prompt on stdin. A review and a poll return their JSON as the result's structured output, which
+//! --json-schema checks; an ask, a Read run, and a resolution return their answer as the result's
+//! text.
 
 use std::fs;
 use std::path::Path;
@@ -24,7 +25,7 @@ use crate::proc::Ended;
 /// Every tool of Claude's Slack connector, which every run but an ask is denied, as Devin's are.
 const SLACK: &str = "mcp__claude_ai_Slack__*";
 
-/// A review's and a judgment's run, as eevee runs it (super::once).
+/// A review's, a judgment's, and an ask's run, as eevee runs it (super::once).
 pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<Once> {
     let whooper = s.whooper;
     let model = |key: &str| whooper.agent_required("claude", key);
@@ -85,6 +86,7 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
                 },
                 workdir: super::once::workdir(folder)?,
                 answer_schema: Some(super::once::schema(&s.schemas.join("findings.json"))?),
+                resume: None,
                 allow_full_locally: false,
                 prompt: fs::read_to_string(prompt)?,
                 raw: Some(run.join("transcript.jsonl")),
@@ -118,23 +120,13 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
             },
             workdir: super::once::workdir(folder)?,
             answer_schema: Some(super::once::schema(schema)?),
+            resume: None,
             allow_full_locally: false,
             prompt: fs::read_to_string(prompt)?,
             raw: Some(with_suffix(prefix, ".transcript.jsonl")),
             stderr: None,
             export: None,
         }),
-        _ => unreachable!("only a review and a judgment run through eevee"),
-    }
-}
-
-pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
-    let whooper = s.whooper;
-    let model = |key: &str| whooper.agent_required("claude", key);
-    let mut command = Command::new("claude");
-    command.args(["--effort", &whooper.effort("claude")]);
-    match *job {
-        Job::Review { .. } | Job::Judge { .. } => unreachable!("eevee runs these (once)"),
         Job::Ask {
             prompt,
             prefix,
@@ -148,7 +140,7 @@ pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
             // the PR's text, or a request a compromised page sends, cannot run anything it likes. The
             // user's settings, hooks, skills, and MCP servers load as in their own session, so the run
             // can still write to Slack when the classifier allows it, which the prompt tells it not to
-            // do unless the user asks; it holds no GitHub login (github::seal). It starts in its
+            // do unless the user asks; it holds no GitHub login (github::additions). It starts in its
             // workspace, the folder an ask holds (src/ask_workspace.rs), and the run directory, the
             // tools folder (tools_path), and the asks' read-only checkouts are added folders so it
             // knows of them. Auto memory stays off, as for every run, so an ask writes no notes for
@@ -157,38 +149,54 @@ pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
             s.path = Some(tools_path(&folder, s.env, &ASK_TOOLS)?);
             let trees = crate::ask_trees::dir();
             fs::create_dir_all(&trees)?;
-            command
-                .current_dir(workspace.map_or(folder.clone(), |w| w.join("head")))
-                .env("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1")
-                .arg("-p")
-                .arg(fs::read_to_string(prompt)?)
+            let mut folders = vec![run.to_path_buf(), folder.clone(), trees];
+            folders.extend(workspace.map(Path::to_path_buf));
+            Ok(Once {
                 // A resumed session runs on the model given here, so a follow-up also moves a session
-                // that started on another model to ask_model.
-                .args(["--model", &whooper.ask_model("claude")?])
-                .args(["--permission-mode", "auto", "--permission-prompts", "none"])
-                .arg("--add-dir")
-                .arg(run)
-                .arg(&folder)
-                .arg(&trees);
-            if let Some(workspace) = workspace {
-                command.arg(workspace);
-            }
-            // The session is kept, so the conversation's next ask resumes it with only its question,
-            // and the agent keeps what it read and the skills it loaded.
-            if let Some(id) = resume {
-                command.args(["--resume", id]);
-            }
-            // Partial messages put the answer in the transcript as it is written, which whooper ask
-            // copies to asks/<n>.partial.md for the page.
-            command
-                .args([
-                    "--output-format",
-                    "stream-json",
-                    "--include-partial-messages",
-                    "--verbose",
-                ])
-                .stdout(file(&with_suffix(prefix, ".transcript.jsonl"))?)
-                .stderr(file(&with_suffix(prefix, ".stderr.log"))?);
+                // that started on another model to ask_model. Partial messages put the answer in the
+                // transcript as it is written, which whooper ask copies to asks/<n>.partial.md for the
+                // page.
+                agent: eevee::spec::Agent::Claude {
+                    model: Some(whooper.ask_model("claude")?),
+                    options: ClaudeOptions {
+                        partial_messages: true,
+                        disable_auto_memory: true,
+                        ..ClaudeOptions::default()
+                    },
+                },
+                // The session is kept, so the conversation's next ask resumes it with only its
+                // question, and the agent keeps what it read and the skills it loaded.
+                profile: Profile {
+                    level: Level::Auto,
+                    settings: Settings::User,
+                    folders,
+                    network: true,
+                    web: true,
+                    effort,
+                    keep_session: true,
+                },
+                workdir: workspace.map_or(folder, |w| w.join("head")),
+                answer_schema: None,
+                resume: resume.map(str::to_string),
+                allow_full_locally: false,
+                prompt: fs::read_to_string(prompt)?,
+                raw: Some(with_suffix(prefix, ".transcript.jsonl")),
+                stderr: Some(with_suffix(prefix, ".stderr.log")),
+                export: None,
+            })
+        }
+        _ => unreachable!("only a review, a judgment, and an ask run through eevee"),
+    }
+}
+
+pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
+    let whooper = s.whooper;
+    let model = |key: &str| whooper.agent_required("claude", key);
+    let mut command = Command::new("claude");
+    command.args(["--effort", &whooper.effort("claude")]);
+    match *job {
+        Job::Review { .. } | Job::Judge { .. } | Job::Ask { .. } => {
+            unreachable!("eevee runs these (once)")
         }
         Job::Read {
             prompt,

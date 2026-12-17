@@ -1,8 +1,10 @@
-//! The jobs eevee runs (`eevee::once::run_once`): a review and a judgment on the poll model, which
-//! each adapter says as eevee takes a run (Once): the CLI with its model and options, what the run
-//! may do (a level, whose settings load, its folders, network, web, effort, and whether its session
-//! is kept), where it starts, the JSON Schema its answer fits, and its prompt, which eevee gives the
-//! CLI on stdin, or in a file for Devin.
+//! The jobs eevee runs (`eevee::once::run_once`): a review, a judgment on the poll model, and an ask
+//! (a Devin ask only when its ACP server does not start), which each adapter says as eevee takes a
+//! run (Once): the CLI with its model and options, what the run may do (a level, whose settings
+//! load, its folders, network, web, effort, and whether its session is kept), where it starts, the
+//! JSON Schema its answer fits, the session it resumes, and its prompt, which eevee gives the CLI on
+//! stdin, or in a file for Devin. While an ask runs, whooper ask reads its transcript as it grows,
+//! through the link below, for the answer so far and the steps (src/ask.rs).
 //!
 //! eevee runs the CLI in a process group of its own with a minimal environment: the platform's
 //! essentials, the CLI's login, and what Whooper adds. Whooper adds this process's whole
@@ -42,6 +44,8 @@ pub(super) struct Once {
     /// The folder the run starts in.
     pub workdir: PathBuf,
     pub answer_schema: Option<Value>,
+    /// The session an ask resumes, which its conversation's last ask ran in.
+    pub resume: Option<String>,
     /// Lets level full run on this Mac, as a Devin review does in Devin's dangerous mode.
     pub allow_full_locally: bool,
     pub prompt: String,
@@ -136,7 +140,7 @@ pub(super) fn run(
         },
         system_prompt: None,
         answer_schema: once.answer_schema.clone(),
-        resume: None,
+        resume: once.resume.clone(),
         timeout: limit,
         transcript_dir: transcripts.path().to_path_buf(),
         allow_full_locally: once.allow_full_locally,
@@ -282,10 +286,12 @@ fn move_to(from: &Path, to: Option<&Path>) {
     }
 }
 
-/// A judgment's answer, Codex's or Devin's, saved to its answer file once the run exited 0 with one.
-pub(super) fn judged(job: &Job, status: i32, answer: &str) -> Result<Ended> {
-    let Job::Judge { answer: file, .. } = *job else {
-        unreachable!("only a judgment answers this way");
+/// A judgment's or an ask's answer, Codex's or Devin's, saved to its answer file once the run exited
+/// 0 with one.
+pub(super) fn answered_with(job: &Job, status: i32, answer: &str) -> Result<Ended> {
+    let file = match *job {
+        Job::Judge { answer: file, .. } | Job::Ask { answer: file, .. } => file,
+        _ => unreachable!("only a judgment and an ask answer this way"),
     };
     if status != 0 {
         return Ok(Ended::Exited(status));

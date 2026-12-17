@@ -33,9 +33,11 @@
 //! - A request's resolution may only run gh pr list, gh pr view, and gh search prs, which read GitHub
 //!   through its broker, and writes nothing but its answer.
 //!
-//! A review and a judgment on the poll model run through eevee (once.rs), each adapter saying the job
-//! as eevee takes it: a level, whose settings load, and the CLI's own options. Every other job runs
-//! its CLI in a session of its own (proc::spawn). Either way a time limit or a stop ends the CLI with
+//! A review, a judgment on the poll model, and an ask run through eevee (once.rs), each adapter saying
+//! the job as eevee takes it: a level, whose settings load, and the CLI's own options; an ask also
+//! names the session it resumes. A Devin ask runs on Devin's ACP server instead (devin::converse), and
+//! through eevee only when the server does not start. Every other job, and Devin's ACP server, runs
+//! in a session of its own (proc::spawn). Either way a time limit or a stop ends the CLI with
 //! everything it started.
 
 pub mod broker;
@@ -214,8 +216,8 @@ struct Start<'a> {
     /// The PATH of a run that runs ask-read by its short name (tools_path), set after env, which may
     /// set a PATH of its own, as a repo's setup script may for a review.
     path: Option<OsString>,
-    /// An ask's turn on Devin's ACP server, which run drives instead of the command, which it runs
-    /// only when the server does not start (devin::converse).
+    /// An ask's turn on Devin's ACP server, which run drives instead of eevee's `devin -p` run,
+    /// which it runs only when the server does not start (devin::converse).
     acp: Option<devin::Acp>,
     started: Instant,
 }
@@ -294,36 +296,8 @@ pub fn run_watched(
         acp: None,
         started: Instant::now(),
     };
-    // A review and a judgment run through eevee (once.rs).
-    if matches!(job, Job::Review { .. } | Job::Judge { .. }) {
-        let once = match agent {
-            Agent::Claude => claude::once(&mut s, job, folder)?,
-            Agent::Devin => devin::once(&mut s, job, folder)?,
-            Agent::Codex => codex::once(&mut s, job, folder)?,
-        };
-        let broker = reader(job);
-        let ran = once::run(&s, agent_name, once, limit, broker.as_ref(), watch)?;
-        drop(broker);
-        let Ended::Exited(status) = ran.ended else {
-            return Ok(ran.ended);
-        };
-        return match (agent, job) {
-            (Agent::Claude, _) => claude::finish(&s, job, status),
-            (Agent::Codex | Agent::Devin, Job::Judge { .. }) => {
-                once::judged(job, status, &ran.answer)
-            }
-            (Agent::Codex, _) => codex::finish(&s, job, status),
-            (Agent::Devin, _) => devin::finish(&s, job, status),
-        };
-    }
-    let mut command = match agent {
-        Agent::Claude => claude::command(&mut s, job)?,
-        Agent::Devin => devin::command(&mut s, job)?,
-        Agent::Codex => codex::command(&mut s, job)?,
-    };
-    let acp = s.acp.take();
     let broker = reader(job);
-    let prepare = |command: &mut std::process::Command| {
+    let prepare = |s: &Start, command: &mut std::process::Command| {
         if let Some(folder) = folder {
             command.current_dir(folder);
         }
@@ -336,7 +310,6 @@ pub fn run_watched(
         github::seal(command, whooper, broker.as_ref());
         command.stdin(Stdio::null());
     };
-    prepare(&mut command);
     let spawn_and_wait = |command: &mut std::process::Command| match proc::spawn(command) {
         Ok(mut child) => {
             started(child.id());
@@ -347,21 +320,54 @@ pub fn run_watched(
             Ended::Exited(127)
         }
     };
-    let ended = match acp {
-        Some(acp) => {
+    // A review, a judgment, and an ask run through eevee (once.rs), but for a Devin ask whose ACP
+    // server starts.
+    if matches!(
+        job,
+        Job::Review { .. } | Job::Judge { .. } | Job::Ask { .. }
+    ) {
+        let once = match agent {
+            Agent::Claude => claude::once(&mut s, job, folder)?,
+            Agent::Devin => devin::once(&mut s, job, folder)?,
+            Agent::Codex => codex::once(&mut s, job, folder)?,
+        };
+        if let Some(acp) = s.acp.take() {
             let mut server = acp.command(whooper);
-            prepare(&mut server);
-            match devin::converse(&acp, server, limit, &started) {
-                Some(ended) => ended,
-                None => {
-                    eprintln!("whooper: devin acp did not start; running devin -p instead");
-                    let _ = fs::remove_file(&acp.transcript);
-                    spawn_and_wait(&mut command)
-                }
+            prepare(&s, &mut server);
+            if let Some(ended) = devin::converse(&acp, server, limit, &started) {
+                drop(broker);
+                let Ended::Exited(status) = ended else {
+                    return Ok(ended);
+                };
+                return devin::finish(&s, job, status);
             }
+            eprintln!("whooper: devin acp did not start; running devin -p instead");
+            // eevee refuses a run whose answer file is there already, as one a server that
+            // started and quit could leave; `devin -p` wrote over it before eevee.
+            let _ = fs::remove_file(&acp.transcript);
+            let _ = fs::remove_file(&acp.answer);
         }
-        None => spawn_and_wait(&mut command),
+        let ran = once::run(&s, agent_name, once, limit, broker.as_ref(), watch)?;
+        drop(broker);
+        let Ended::Exited(status) = ran.ended else {
+            return Ok(ran.ended);
+        };
+        return match (agent, job) {
+            (Agent::Claude, _) => claude::finish(&s, job, status),
+            (Agent::Codex | Agent::Devin, Job::Judge { .. } | Job::Ask { .. }) => {
+                once::answered_with(job, status, &ran.answer)
+            }
+            (Agent::Codex, _) => codex::finish(&s, job, status),
+            (Agent::Devin, _) => devin::finish(&s, job, status),
+        };
+    }
+    let mut command = match agent {
+        Agent::Claude => claude::command(&mut s, job)?,
+        Agent::Devin => devin::command(&mut s, job)?,
+        Agent::Codex => codex::command(&mut s, job)?,
     };
+    prepare(&s, &mut command);
+    let ended = spawn_and_wait(&mut command);
     drop(broker);
     let Ended::Exited(status) = ended else {
         return Ok(ended);

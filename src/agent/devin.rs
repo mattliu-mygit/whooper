@@ -164,7 +164,7 @@ fn session_store(whooper: &Whooper) -> (Option<PathBuf>, bool) {
     (dir, sessions(whooper) == Sessions::Keep)
 }
 
-/// A review's and a judgment's run, as eevee runs it (super::once).
+/// A review's, a judgment's, and an ask's `devin -p` run, as eevee runs it (super::once).
 pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<Once> {
     let model = |key: &str| s.whooper.agent_required("devin", key);
     let (sessions_dir, keep_session) = session_store(s.whooper);
@@ -201,6 +201,7 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
                 },
                 workdir: super::once::workdir(folder)?,
                 answer_schema: None,
+                resume: None,
                 allow_full_locally: true,
                 prompt: fs::read_to_string(prompt)?,
                 raw: Some(run.join("stdout.log")),
@@ -242,6 +243,7 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
                 },
                 workdir: s.empty_folder()?,
                 answer_schema: None,
+                resume: None,
                 allow_full_locally: false,
                 prompt: text,
                 raw: None,
@@ -249,7 +251,76 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
                 export: Some(with_suffix(prefix, ".transcript.json")),
             })
         }
-        _ => unreachable!("only a review and a judgment run through eevee"),
+        Job::Ask {
+            prompt,
+            prefix,
+            workspace,
+            resume,
+            ..
+        } => {
+            // Like the user's own session, but in smart mode on the ACP server and for `devin -p`:
+            // workspace edits run, a fast model runs any other call it judges safe, and the rest is
+            // refused, since no one answers a prompt; the user's config is as it is. It starts in
+            // its workspace (src/ask_workspace.rs). The ask runs on Devin's ACP server (converse,
+            // with s.acp), which says what it does as it goes, its config beside the ask's record
+            // because the CLI rewrites the file it is given. The `devin -p` run returned here, which
+            // eevee runs, and which writes its answer as a file in its own folder, outside the PR's
+            // code, runs only when the server does not start. Either keeps its session, for the
+            // conversation's next ask, as Claude's does.
+            let config_file = with_suffix(prefix, ".devin-config.json");
+            fsx::write_file(&config_file, &fsx::pretty(&config(false, &[])), false)?;
+            let folder = s.empty_folder()?;
+            let asked = fs::read_to_string(prompt)?;
+            s.path = Some(tools_path(&folder, s.env, &ASK_TOOLS)?);
+            let cwd = workspace.map_or(folder.clone(), |w| w.join("head"));
+            let model = s.whooper.ask_model("devin")?;
+            let answer = folder.join("answer.md");
+            s.acp = Some(Acp {
+                config: config_file,
+                model: model.clone(),
+                // A session an earlier ask ran with `devin -p` wrote its answers to a file.
+                prompt: format!(
+                    "{asked}\nGive your answer as the text of your last message, and write it to no file.\n"
+                ),
+                resume: resume.map(str::to_string),
+                cwd: cwd.clone(),
+                transcript: with_suffix(prefix, ".transcript.jsonl"),
+                stderr: with_suffix(prefix, ".stderr.log"),
+                answer: answer.clone(),
+            });
+            Ok(Once {
+                // With --resume, --model switches the resumed session to this model.
+                agent: eevee::spec::Agent::Devin {
+                    model: Some(model),
+                    options: DevinOptions {
+                        answer_file: Some(answer.clone()),
+                        sessions_dir,
+                        ..DevinOptions::default()
+                    },
+                },
+                profile: Profile {
+                    level: Level::Auto,
+                    settings: Settings::User,
+                    folders: Vec::new(),
+                    network: true,
+                    web: true,
+                    effort: None,
+                    keep_session: true,
+                },
+                workdir: cwd,
+                answer_schema: None,
+                resume: resume.map(str::to_string),
+                allow_full_locally: false,
+                prompt: format!(
+                    "{asked}\nWrite your answer to {} with your file-writing tool.\n",
+                    answer.display()
+                ),
+                raw: None,
+                stderr: Some(with_suffix(prefix, ".stderr.log")),
+                export: Some(with_suffix(prefix, ".transcript.json")),
+            })
+        }
+        _ => unreachable!("only a review, a judgment, and an ask run through eevee"),
     }
 }
 
@@ -284,68 +355,8 @@ pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
                 .stdout(Stdio::null())
                 .stderr(file(&with_suffix(prefix, ".stderr.log"))?);
         }
-        Job::Review { .. } | Job::Judge { .. } => unreachable!("eevee runs these (once)"),
-        Job::Ask {
-            prompt,
-            prefix,
-            workspace,
-            resume,
-            ..
-        } => {
-            // Like the user's own session, but in smart mode on the ACP server and for `devin -p`:
-            // workspace edits run, a fast model runs any other call it judges safe, and the rest is
-            // refused, since no one answers a prompt; the user's config is as it is. It
-            // starts in its workspace (src/ask_workspace.rs). The config goes beside the ask's record
-            // because the CLI rewrites the file it is given. The ask runs on Devin's ACP server
-            // (converse), which says what it does as it goes; the `devin -p` command, which writes
-            // its answer as a file in its own folder, outside the PR's code, runs only when the server
-            // does not start.
-            let config_file = with_suffix(prefix, ".devin-config.json");
-            fsx::write_file(&config_file, &fsx::pretty(&config(false, &[])), false)?;
-            let folder = s.empty_folder()?;
-            let asked = fs::read_to_string(prompt)?;
-            let text = format!(
-                "{asked}\nWrite your answer to {} with your file-writing tool.\n",
-                folder.join("answer.md").display()
-            );
-            fs::write(folder.join("prompt.md"), text)?;
-            s.path = Some(tools_path(&folder, s.env, &ASK_TOOLS)?);
-            let cwd = workspace.map_or(folder.clone(), |w| w.join("head"));
-            let model = s.whooper.ask_model("devin")?;
-            s.acp = Some(Acp {
-                config: config_file.clone(),
-                model: model.clone(),
-                // A session an earlier ask ran with `devin -p` wrote its answers to a file.
-                prompt: format!(
-                    "{asked}\nGive your answer as the text of your last message, and write it to no file.\n"
-                ),
-                resume: resume.map(str::to_string),
-                cwd: cwd.clone(),
-                transcript: with_suffix(prefix, ".transcript.jsonl"),
-                stderr: with_suffix(prefix, ".stderr.log"),
-                answer: folder.join("answer.md"),
-            });
-            command
-                .current_dir(&cwd)
-                .arg("-p")
-                .arg("--prompt-file")
-                .arg(folder.join("prompt.md"))
-                .arg("--config")
-                .arg(&config_file)
-                // With --resume, --model switches the resumed session to this model.
-                .args(["--model", &model]);
-            mode(
-                &mut command,
-                "smart",
-                &with_suffix(prefix, ".transcript.json"),
-            );
-            command
-                .stdout(Stdio::null())
-                .stderr(file(&with_suffix(prefix, ".stderr.log"))?);
-            // The session stays, for the conversation's next ask, as Claude's does.
-            if let Some(id) = resume {
-                command.args(["--resume", id]);
-            }
+        Job::Review { .. } | Job::Judge { .. } | Job::Ask { .. } => {
+            unreachable!("eevee runs these (once)")
         }
         Job::Read {
             prompt,
@@ -436,7 +447,9 @@ pub(super) fn finish(s: &Start, job: &Job, status: i32) -> Result<Ended> {
                 && fsx::read_text(&run.join("stderr.log")).is_some_and(|e| e.contains(GAVE_UP));
             Ok(Ended::Exited(if dropped { super::DROPPED } else { status }))
         }
-        Job::Judge { .. } => unreachable!("a judgment's answer comes from eevee (once::judged)"),
+        Job::Judge { .. } => {
+            unreachable!("a judgment's answer comes from eevee (once::answered_with)")
+        }
         Job::Ask { answer, prefix, .. }
         | Job::Read { answer, prefix, .. }
         | Job::Resolve { answer, prefix, .. } => {
@@ -559,7 +572,7 @@ pub(super) struct Acp {
     cwd: PathBuf,
     pub(super) transcript: PathBuf,
     stderr: PathBuf,
-    answer: PathBuf,
+    pub(super) answer: PathBuf,
 }
 
 /// How long the server may take to start and to create or load the session: it connects the user's

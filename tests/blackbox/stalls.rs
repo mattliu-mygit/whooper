@@ -92,7 +92,7 @@ fn stream_line(event: Value) -> String {
 
 /// A streaming claude in session s1 that writes "Half an answer" and then hangs, until the call
 /// numbered in fakes/answer-from, which writes the whole answer and its result. Each call saves its
-/// arguments as args.<call>.
+/// arguments as args.<call>, and its prompt, which it reads on stdin, as prompt.<call>.
 fn hanging_claude(w: &Whooper, answer_from: u32) {
     fs::write(w.fakes.join("answer-from"), answer_from.to_string()).unwrap();
     let start = stream_line(json!({"type": "message_start", "message": {"role": "assistant"}}));
@@ -108,6 +108,7 @@ fn hanging_claude(w: &Whooper, answer_from: u32) {
 n=$(($(cat "$fakes/calls" 2>/dev/null || echo 0) + 1))
 echo "$n" > "$fakes/calls"
 printf '%s\n' "$@" > "$fakes/args.$n"
+cat > "$fakes/prompt.$n"
 printf '%s\n' '{{"type":"system","subtype":"init","session_id":"s1"}}'
 {start}
 if [ "$n" -ge "$(cat "$fakes/answer-from")" ]; then
@@ -181,11 +182,8 @@ fn an_ask_that_stalls_offline_says_so_once_and_resumes_its_session_when_the_conn
     assert_eq!(calls(&w), 2);
     let args = args_of(&w, 2);
     assert!(args.windows(2).any(|a| a == ["--resume", "s1"]), "{args:?}");
-    assert!(
-        args.iter()
-            .any(|a| a.starts_with("Your last turn was cut off")),
-        "{args:?}"
-    );
+    let prompt = fs::read_to_string(w.fakes.join("prompt.2")).unwrap();
+    assert!(prompt.starts_with("Your last turn was cut off"), "{prompt}");
     let record = read_json(&folder.join("asks/1.json"));
     assert_eq!(
         (&record["status"], &record["answer"]),

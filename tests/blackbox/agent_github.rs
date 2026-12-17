@@ -456,7 +456,7 @@ fn a_read_that_prints_over_64_mb_fails_and_says_so() {
 
 /// Checks that the environment an agent saved in file, an `env` output, holds none of the user's
 /// GitHub credentials that Whooper's own environment held.
-fn no_credentials(file: &Path) {
+pub(crate) fn no_credentials(file: &Path) {
     let env = lines(file);
     assert!(!env.is_empty(), "{} is empty", file.display());
     for gone in [
@@ -480,7 +480,7 @@ fn no_credentials(file: &Path) {
 
 /// Checks that the environment an agent saved in file holds WHOOPER_TEST_PASSTHROUGH, an ordinary
 /// variable of Whooper's environment, which reaches every agent as before eevee.
-fn passed_through(file: &Path) {
+pub(crate) fn passed_through(file: &Path) {
     let env = lines(file);
     assert!(
         env.iter().any(|l| l == "WHOOPER_TEST_PASSTHROUGH=1"),
@@ -491,7 +491,7 @@ fn passed_through(file: &Path) {
 
 /// The command args runs with the user's GitHub credentials, and an ordinary variable, in Whooper's
 /// environment.
-fn with_credentials(w: &Whooper, args: &[&str]) -> Output {
+pub(crate) fn with_credentials(w: &Whooper, args: &[&str]) -> Output {
     w.command(args)
         .env("WHOOPER_TEST_PASSTHROUGH", "1")
         .env("GH_TOKEN", USER_TOKEN)

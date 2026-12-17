@@ -6,8 +6,8 @@
 //! item.completed for each message, shell command, file change, MCP tool call, and web search. A
 //! message comes whole, never word by word, so an answer shows message by message. Every job but a
 //! review answers with its last message, which -o writes to a file, and which becomes the job's
-//! answer once the run exits 0; a review writes findings.json and overview.json itself. A review and
-//! a poll run through eevee (super::once), which gives Codex the prompt on stdin.
+//! answer once the run exits 0; a review writes findings.json and overview.json itself. A review, a
+//! poll, and an ask run through eevee (super::once), which gives Codex the prompt on stdin.
 //!
 //! Codex has no rules that allow or deny one command by name, as Claude Code and Devin have. Its
 //! sandbox limits what every shell command may do instead, so each job gets the sandbox nearest to
@@ -27,7 +27,9 @@
 //! - A resolution gets the workspace-write sandbox in its empty folder with the network on, for gh's
 //!   reads through the broker, and none of the user's config. Nothing but its prompt keeps it to
 //!   gh's read commands.
-//! - An ask runs with every approval and the sandbox off, with the user's config as it is.
+//! - An ask runs in the workspace-write sandbox a review gets, in its workspace, with the user's
+//!   config as it is, and keeps its session, which the conversation's next ask resumes with
+//!   `codex exec resume`.
 //!
 //! A job runs on [agents.codex]'s model when it names one: poll_model for a poll, ask_model for an
 //! ask, first or resumed, and review_model for every other job and for a poll or ask whose key is
@@ -62,15 +64,11 @@ fn model(s: &Start, key: &str) -> Option<String> {
         .or_else(|| s.whooper.agent_setting("codex", "review_model"))
 }
 
-/// codex exec, or codex exec resume for an ask that resumes its session, with the model of
-/// [agents.codex] key, else of its review_model, when either names one.
-fn codex(s: &Start, key: &str, resume: Option<&str>) -> Command {
+/// codex exec, with the model of [agents.codex] key, else of its review_model, when either names
+/// one.
+fn codex(s: &Start, key: &str) -> Command {
     let mut command = Command::new("codex");
-    command.arg("exec");
-    if resume.is_some() {
-        command.arg("resume");
-    }
-    command.arg("--json");
+    command.args(["exec", "--json"]);
     if let Some(model) = model(s, key) {
         command.args(["-m", &model]);
     }
@@ -81,13 +79,9 @@ fn codex(s: &Start, key: &str, resume: Option<&str>) -> Command {
     command
 }
 
-/// The prompt, after `--` so a prompt that starts with "-" is not read as an option, and the session
-/// an ask resumes before it.
-fn prompt(command: &mut Command, resume: Option<&str>, text: &str) {
+/// The prompt, after `--` so a prompt that starts with "-" is not read as an option.
+fn prompt(command: &mut Command, text: &str) {
     command.arg("--");
-    if let Some(id) = resume {
-        command.arg(id);
-    }
     command.arg(text);
 }
 
@@ -135,7 +129,7 @@ fn git_common_dir(worktree: &Path) -> Option<PathBuf> {
     (out.status.success() && !dir.is_empty()).then(|| PathBuf::from(dir))
 }
 
-/// A review's and a judgment's run, as eevee runs it (super::once).
+/// A review's, a judgment's, and an ask's run, as eevee runs it (super::once).
 pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<Once> {
     let effort = Some(super::once::effort(s.whooper, "codex")?);
     match *job {
@@ -178,6 +172,7 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
                 },
                 workdir: super::once::workdir(folder)?,
                 answer_schema: None,
+                resume: None,
                 allow_full_locally: false,
                 prompt: fs::read_to_string(text)?,
                 raw: Some(run.join("transcript.jsonl")),
@@ -216,6 +211,7 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
                 },
                 workdir: s.empty_folder()?,
                 answer_schema: None,
+                resume: None,
                 allow_full_locally: false,
                 prompt: text,
                 raw: Some(with_suffix(prefix, ".transcript.jsonl")),
@@ -223,14 +219,74 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
                 export: None,
             })
         }
-        _ => unreachable!("only a review and a judgment run through eevee"),
+        Job::Ask {
+            prompt: text,
+            prefix,
+            run,
+            workspace,
+            resume,
+            ..
+        } => {
+            // Like the user's own session, but in the workspace-write sandbox a review gets, in its
+            // workspace (src/ask_workspace.rs): commands may write only in the workspace, the run
+            // directory, the ask's folder, the asks' read-only checkouts, the Go build cache, and the
+            // clone's .git, and may reach the network, with no approval asked for, so a command the
+            // sandbox blocks fails. Codex has no mode that judges each call, as Claude's auto and
+            // Devin's smart do. The session is kept, so the conversation's next ask resumes it with
+            // only its question (`codex exec resume`); eevee gives the sandbox and its folders as
+            // config, which both commands take.
+            let folder = s.empty_folder()?;
+            s.path = Some(tools_path(&folder, s.env, &ASK_TOOLS)?);
+            let trees = crate::ask_trees::dir();
+            fs::create_dir_all(&trees)?;
+            let mut writable: Vec<PathBuf> = vec![run.into(), folder.clone(), trees];
+            writable.extend(workspace.map(PathBuf::from));
+            writable.extend(
+                s.env
+                    .iter()
+                    .rev()
+                    .find(|(key, _)| key == "GOCACHE")
+                    .map(|(_, value)| PathBuf::from(value)),
+            );
+            writable.extend(workspace.and_then(|w| git_common_dir(&w.join("head"))));
+            Ok(Once {
+                agent: eevee::spec::Agent::Codex {
+                    model: model(s, "ask_model"),
+                    options: CodexOptions {
+                        skip_git_repo_check: true,
+                        ..CodexOptions::default()
+                    },
+                },
+                // With the user's config as it is, whose web search setting holds.
+                profile: Profile {
+                    level: Level::Auto,
+                    settings: Settings::User,
+                    folders: writable,
+                    network: true,
+                    web: true,
+                    effort,
+                    keep_session: true,
+                },
+                workdir: workspace.map_or(folder, |w| w.join("head")),
+                answer_schema: None,
+                resume: resume.map(str::to_string),
+                allow_full_locally: false,
+                prompt: fs::read_to_string(text)?,
+                raw: Some(with_suffix(prefix, ".transcript.jsonl")),
+                stderr: Some(with_suffix(prefix, ".stderr.log")),
+                export: None,
+            })
+        }
+        _ => unreachable!("only a review, a judgment, and an ask run through eevee"),
     }
 }
 
 pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
     let mut command;
     match *job {
-        Job::Review { .. } | Job::Judge { .. } => unreachable!("eevee runs these (once)"),
+        Job::Review { .. } | Job::Judge { .. } | Job::Ask { .. } => {
+            unreachable!("eevee runs these (once)")
+        }
         Job::Resolve {
             prompt: text,
             prefix,
@@ -241,7 +297,7 @@ pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
                 fs::read_to_string(text)?
             );
             let folder = s.empty_folder()?;
-            command = codex(s, "review_model", None);
+            command = codex(s, "review_model");
             command
                 .current_dir(&folder)
                 .args([
@@ -255,7 +311,7 @@ pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
                 .args(NETWORK)
                 .args(["-c", "web_search=\"disabled\"", "-o"])
                 .arg(folder.join("answer.md"));
-            prompt(&mut command, None, &text);
+            prompt(&mut command, &text);
             command
                 .stdout(file(&with_suffix(prefix, ".transcript.jsonl"))?)
                 .stderr(file(&with_suffix(prefix, ".stderr.log"))?);
@@ -279,7 +335,6 @@ pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
                 } else {
                     "review_model"
                 },
-                None,
             );
             command
                 .current_dir(&folder)
@@ -293,58 +348,7 @@ pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
                 .args(NO_APPROVALS)
                 .args(["-c", "web_search=\"live\"", "-o"])
                 .arg(folder.join("answer.md"));
-            prompt(&mut command, None, &text);
-            command
-                .stdout(file(&with_suffix(prefix, ".transcript.jsonl"))?)
-                .stderr(file(&with_suffix(prefix, ".stderr.log"))?);
-        }
-        Job::Ask {
-            prompt: text,
-            prefix,
-            run,
-            workspace,
-            resume,
-            ..
-        } => {
-            // Like the user's own session, but in the workspace-write sandbox a review gets, in its
-            // workspace (src/ask_workspace.rs): commands may write only in the workspace, the run
-            // directory, the ask's folder, the asks' read-only checkouts, the Go build cache, and the
-            // clone's .git, and may reach the network, with no approval asked for, so a command the
-            // sandbox blocks fails. Codex has no mode that judges each call, as Claude's auto and
-            // Devin's smart do. The session is kept, so the conversation's next ask resumes it with
-            // only its question; `codex exec resume` takes no --sandbox or --add-dir, so the sandbox
-            // and its folders go in as config, which both commands take.
-            let folder = s.empty_folder()?;
-            s.path = Some(tools_path(&folder, s.env, &ASK_TOOLS)?);
-            let trees = crate::ask_trees::dir();
-            fs::create_dir_all(&trees)?;
-            let mut writable: Vec<PathBuf> = vec![run.into(), folder.clone(), trees];
-            writable.extend(workspace.map(PathBuf::from));
-            writable.extend(
-                s.env
-                    .iter()
-                    .rev()
-                    .find(|(key, _)| key == "GOCACHE")
-                    .map(|(_, value)| PathBuf::from(value)),
-            );
-            writable.extend(workspace.and_then(|w| git_common_dir(&w.join("head"))));
-            command = codex(s, "ask_model", resume);
-            command
-                .current_dir(workspace.map_or(folder.clone(), |w| w.join("head")))
-                .args([
-                    "--skip-git-repo-check",
-                    "-c",
-                    "sandbox_mode=\"workspace-write\"",
-                ])
-                .args(NO_APPROVALS)
-                .args(NETWORK)
-                .arg("-c")
-                .arg(format!(
-                    "sandbox_workspace_write.writable_roots={}",
-                    json!(writable)
-                ));
-            command.arg("-o").arg(folder.join("answer.md"));
-            prompt(&mut command, resume, &fs::read_to_string(text)?);
+            prompt(&mut command, &text);
             command
                 .stdout(file(&with_suffix(prefix, ".transcript.jsonl"))?)
                 .stderr(file(&with_suffix(prefix, ".stderr.log"))?);
@@ -379,8 +383,10 @@ pub(super) fn finish(s: &Start, job: &Job, status: i32) -> Result<Ended> {
             );
             Ok(Ended::Exited(status))
         }
-        Job::Judge { .. } => unreachable!("a judgment's answer comes from eevee (once::judged)"),
-        Job::Ask { answer, .. } | Job::Read { answer, .. } | Job::Resolve { answer, .. } => {
+        Job::Judge { .. } | Job::Ask { .. } => {
+            unreachable!("a judgment's and an ask's answer come from eevee (once::answered_with)")
+        }
+        Job::Read { answer, .. } | Job::Resolve { answer, .. } => {
             if status != 0 {
                 return Ok(Ended::Exited(status));
             }
