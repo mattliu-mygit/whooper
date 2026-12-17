@@ -70,11 +70,10 @@ pub fn seal(command: &mut Command, whooper: &Whooper, broker: Option<&Broker>) {
     }
 }
 
-/// The variables an agent job's run that eevee starts adds to eevee's minimal environment for the
-/// agents' GitHub access, which seal gives a command: env, the job's own variables, without any that
+/// What seal does to a command, done to env, the variables an agent job's run that eevee starts adds
+/// to eevee's minimal environment (this process's, with the job's own over them): without any that
 /// hands gh or git a credential, with those seal sets laid over them. env's PATH and ZDOTDIR, else
 /// this process's, are the ones Whooper's gh goes ahead of and the user's zsh startup files are in.
-/// eevee's environment holds nothing else of this process's, so no credential there reaches the run.
 pub fn additions(whooper: &Whooper, broker: Option<&Broker>, env: &mut BTreeMap<String, String>) {
     for name in REMOVED {
         env.remove(name);

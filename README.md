@@ -2843,7 +2843,9 @@ Reviews and polls run their CLI through eevee, the shared library that runs codi
 the CLI its prompt on stdin (Devin's in a file), keeps the CLI's output in a folder of the run's own
 until it ends and Whooper moves it into the run directory, and first checks the CLI's version: it
 refuses a Claude Code older than 2.1.314, a Codex older than 0.153.4, or a Devin older than
-3000.11.234.
+3000.11.234. A review or a poll also fails as its agent would start, saying why, when
+`[agents.claude] effort` or `[agents.codex] effort` is not `low`, `medium`, `high`, `xhigh`, or
+`max` (Codex takes no `max`), or when `[agents.claude] budget_usd` is not a number.
 
 The run holds no GitHub login and reads GitHub through Whooper, and the repo's setup and teardown
 scripts and the steps, which run the PR's code, get no GitHub access at all
@@ -2989,12 +2991,10 @@ teardown scripts and its steps, since those run the PR's code. Whooper sets this
 (`src/agent/github.rs`):
 
 - `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, and `GITHUB_ENTERPRISE_TOKEN` are removed. A
-  review's and a poll's agent, which eevee runs, gets none of Whooper's environment but the
-  platform's essentials (`PATH`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR`, `TMP`, `TEMP`, `LANG`,
-  `LC_ALL`, and `LC_CTYPE`), the CLI's own login, and what Whooper adds: the review's own variables
-  (`WHOOPER_RUN` and the rest, and what the setup script adds), the variables below, and, for a run
-  with your settings, where Whooper's config and state are (`WHOOPER_CONFIG`, `WHOOPER_SETTINGS`,
-  and the `XDG_` folders), so the agent's `ask-read` and `gh` find this Whooper.
+  Every other variable of Whooper's environment reaches the agent, with the review's own variables
+  (`WHOOPER_RUN` and the rest, and what the setup script adds) and those below over it; a Codex
+  poll, which eevee runs in a home of its own holding only Codex's login, gets all of it but `HOME`,
+  `CODEX_HOME`, `DEVIN_SESSIONS_DIR`, `XDG_CONFIG_HOME`, and `XDG_DATA_HOME`.
 - `GH_CONFIG_DIR` is an empty folder gh can't write in, `~/.local/state/whooper/agent-github/gh`, so
   gh finds no account and so not your keychain login.
 - git reads Whooper's own config, `~/.local/state/whooper/agent-github/gitconfig`

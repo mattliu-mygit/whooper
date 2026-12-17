@@ -115,12 +115,16 @@ fn store(whooper: &Whooper) -> PathBuf {
     whooper.state.join("devin-sessions")
 }
 
+/// The variables Devin Desktop sets in its shells, which no devin Whooper runs gets (see the module's
+/// comment).
+pub(super) const DESKTOP_ENV: [&str; 2] = ["ACP_BACKEND", "WINDSURF_EXT_HOST_PID"];
+
 /// The devin command, signed in as the user and with the user's session store.
 pub(super) fn cli() -> Command {
     let mut command = Command::new("devin");
-    command
-        .env_remove("ACP_BACKEND")
-        .env_remove("WINDSURF_EXT_HOST_PID");
+    for name in DESKTOP_ENV {
+        command.env_remove(name);
+    }
     command
 }
 

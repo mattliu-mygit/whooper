@@ -5,13 +5,14 @@
 //! CLI on stdin, or in a file for Devin.
 //!
 //! eevee runs the CLI in a process group of its own with a minimal environment: the platform's
-//! essentials, the CLI's login, and what Whooper adds, which is the caller's variables, the job's
-//! tools on PATH, the agents' GitHub access (github::additions), and, for a run with the user's
-//! settings, where Whooper's config and state are (WHOOPER_ENV). Nothing else of this process's
-//! environment, such as the user's GitHub token, reaches the run. eevee writes the CLI's output to a
-//! folder of the run's own, whose files go where Whooper's records keep them once the run ends.
+//! essentials, the CLI's login, and what Whooper adds. Whooper adds this process's whole
+//! environment, as every agent got before eevee, with the caller's variables, the job's tools on
+//! PATH, and the agents' GitHub access laid over it (github::additions), which also takes out every
+//! variable that hands gh or git a credential. A run in an isolated home (a Codex poll) gets all of
+//! it but the variables that say where the CLI keeps its files (ISOLATED_HOME_ENV), which eevee
+//! refuses there. eevee writes the CLI's output to a folder of the run's own, whose files go where
+//! Whooper's records keep them once the run ends.
 
-use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -31,16 +32,15 @@ use crate::config::Whooper;
 use crate::fsx::Result;
 use crate::proc::{self, Ended};
 
-/// The variables that say where Whooper's config and state are and where the user keeps their XDG
-/// folders, which a run with the user's settings keeps from this process's environment, as every
-/// run did before eevee: the agent's ask-read and gh run whooper, which must find this Whooper's
-/// config and state, and the CLI its config, login, and sessions.
-const WHOOPER_ENV: [&str; 6] = [
-    "WHOOPER_CONFIG",
-    crate::config::OVERLAY,
+/// The variables eevee refuses in additions for a run in an isolated home, which it gives a HOME of
+/// its own: the run's CLI would find the user's files by them (eevee's spec::check_isolated_env).
+/// A Codex poll ran with them before eevee, and with the user's HOME; now it runs with the login
+/// alone.
+const ISOLATED_HOME_ENV: [&str; 5] = [
+    "HOME",
+    "CODEX_HOME",
+    "DEVIN_SESSIONS_DIR",
     "XDG_CONFIG_HOME",
-    "XDG_STATE_HOME",
-    "XDG_CACHE_HOME",
     "XDG_DATA_HOME",
 ];
 
@@ -108,20 +108,22 @@ pub(super) fn run(
     broker: Option<&Broker>,
     watch: Option<&crate::watch::Watch>,
 ) -> Result<Ran> {
-    let mut env: BTreeMap<String, String> = s.env.iter().cloned().collect();
+    let mut env = eevee::env::process_env();
+    if matches!(once.agent, eevee::spec::Agent::Devin { .. }) {
+        for name in super::devin::DESKTOP_ENV {
+            env.remove(name);
+        }
+    }
+    env.extend(s.env.iter().cloned());
     if let Some(path) = &s.path {
         env.insert("PATH".into(), path.to_string_lossy().into_owned());
     }
-    if once.profile.settings == Settings::User {
-        for key in WHOOPER_ENV {
-            if let Ok(value) = std::env::var(key)
-                && !value.is_empty()
-            {
-                env.entry(key.into()).or_insert(value);
-            }
+    github::additions(s.whooper, broker, &mut env);
+    if once.profile.settings == Settings::None {
+        for name in ISOLATED_HOME_ENV {
+            env.remove(name);
         }
     }
-    github::additions(s.whooper, broker, &mut env);
     let transcripts = tempfile::tempdir()?;
     let spec = RunSpec {
         agent: once.agent.clone(),

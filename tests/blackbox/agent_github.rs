@@ -478,9 +478,22 @@ fn no_credentials(file: &Path) {
     );
 }
 
-/// The command args runs with the user's GitHub credentials in Whooper's environment.
+/// Checks that the environment an agent saved in file holds WHOOPER_TEST_PASSTHROUGH, an ordinary
+/// variable of Whooper's environment, which reaches every agent as before eevee.
+fn passed_through(file: &Path) {
+    let env = lines(file);
+    assert!(
+        env.iter().any(|l| l == "WHOOPER_TEST_PASSTHROUGH=1"),
+        "{}: {env:?}",
+        file.display()
+    );
+}
+
+/// The command args runs with the user's GitHub credentials, and an ordinary variable, in Whooper's
+/// environment.
 fn with_credentials(w: &Whooper, args: &[&str]) -> Output {
     w.command(args)
+        .env("WHOOPER_TEST_PASSTHROUGH", "1")
         .env("GH_TOKEN", USER_TOKEN)
         .env("GITHUB_TOKEN", USER_TOKEN)
         .env("GH_ENTERPRISE_TOKEN", USER_TOKEN)
@@ -489,12 +502,8 @@ fn with_credentials(w: &Whooper, args: &[&str]) -> Output {
         .unwrap()
 }
 
-/// A review's agent, on each CLI eevee runs, gets none of the GitHub credentials Whooper's own
-/// environment holds: eevee's environment keeps only the platform's essentials and what Whooper adds.
-#[test]
-fn no_github_credential_in_whoopers_environment_reaches_a_reviews_agent_on_any_cli() {
-    let w = Whooper::new();
-    let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
+/// Fakes each CLI to save its environment in env-<cli> under the test's root and write findings.
+fn review_fakes(w: &Whooper) {
     let root = w.root();
     let findings = serde_json::json!({"status": "reviewed", "skip_reason": "", "findings": [],
         "approval": {"verdict": "approve_once_ci_passes", "reason": "Read the diff."}});
@@ -521,6 +530,12 @@ echo '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_tokens":1}}}}
             root.display()
         ),
     );
+}
+
+/// Runs a review of item on each CLI, with the user's GitHub credentials and an ordinary variable in
+/// Whooper's environment, and checks each agent's saved environment.
+fn review_on_each_cli(w: &Whooper, item: &Path, check: fn(&Path)) {
+    let root = w.root();
     let mut on = "claude";
     for cli in ["claude", "devin", "codex"] {
         w.set_config(
@@ -528,14 +543,33 @@ echo '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_tokens":1}}}}
             &format!("review = \"{cli}\""),
         );
         on = cli;
-        let out = with_credentials(&w, &["review", item.to_str().unwrap()]);
+        let out = with_credentials(w, &["review", item.to_str().unwrap()]);
         assert!(
             out.status.success(),
             "{cli}: {}",
             String::from_utf8_lossy(&out.stderr)
         );
-        no_credentials(&root.join(format!("env-{cli}")));
+        check(&root.join(format!("env-{cli}")));
     }
+}
+
+/// A review's agent, on each CLI eevee runs, gets none of the GitHub credentials Whooper's own
+/// environment holds.
+#[test]
+fn no_github_credential_in_whoopers_environment_reaches_a_reviews_agent_on_any_cli() {
+    let w = Whooper::new();
+    let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
+    review_fakes(&w);
+    review_on_each_cli(&w, &item, no_credentials);
+}
+
+/// A review's agent, on each CLI eevee runs, gets the rest of Whooper's environment, as before eevee.
+#[test]
+fn an_ordinary_variable_of_whoopers_environment_reaches_a_reviews_agent_on_any_cli() {
+    let w = Whooper::new();
+    let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
+    review_fakes(&w);
+    review_on_each_cli(&w, &item, passed_through);
 }
 
 /// A poll's agent, on each CLI eevee runs, gets none of the GitHub credentials Whooper's own
@@ -580,5 +614,8 @@ echo '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_tokens":1}}}}
             String::from_utf8_lossy(&out.stderr)
         );
         no_credentials(&env);
+        // The rest of Whooper's environment reaches it, as before eevee, the Codex poll's in its
+        // home of its own too.
+        passed_through(&env);
     }
 }
