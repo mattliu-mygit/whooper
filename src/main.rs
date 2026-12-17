@@ -3,6 +3,7 @@
 //! `whooper status`.
 
 mod agent;
+mod approvals;
 mod ask;
 mod ask_read;
 mod ask_trees;
@@ -324,6 +325,14 @@ enum Command {
         #[arg(allow_hyphen_values = true, num_args = 1.., trailing_var_arg = true, required = true)]
         args: Vec<String>,
     },
+    /// Answers an approval a review's agent waits on at [agents.<agent>] review_level ask, with one of
+    /// its options, as the review's page does: <run-id> <id> <option-id>. whooper status lists them
+    /// in the running review's progress. Posts nothing.
+    Approval {
+        run_id: String,
+        id: String,
+        option: String,
+    },
     /// Checks a review's overview.json, given it or its run directory, against the diff.patch beside
     /// it, as Whooper will once the review ends, and prints each part it would leave out or change;
     /// fails when it finds any. Reads only.
@@ -583,6 +592,9 @@ fn run(cli: Cli) -> Result<()> {
         Command::Explain { args } => return rewrite::explain(&args),
         Command::ExplainCode { args } => return code_explain::explain_code(&args),
         Command::CheckOverview { path } => return diff::check_command(&path),
+        Command::Approval { run_id, id, option } => {
+            return approvals::command(&config::state_dir(), &run_id, &id, &option);
+        }
         Command::Review { item, as_of, .. } => {
             proc::catch_signals();
             return review::review(&item, as_of.as_deref());

@@ -102,6 +102,7 @@
             "ask_model": { "title": "Model for Ask (optional; defaults to the review model)", "type": "string" },
             "swarm_model": { "title": "Model for swarm agents (optional; defaults to the model for Ask)", "type": "string" },
             "poll_model": { "title": "Poll model", "type": "string" },
+            "review_level": { "title": "What a review may do", "description": "auto (the default): Devin's smart mode, where a fast model runs the calls it judges safe and the rest are refused. ask: Devin asks you before each call its rules don't allow, on the review's page, and the review waits for your answer within its time limit. full: Devin's dangerous mode, which runs every call without asking, on this Mac.", "enum": ["auto", "ask", "full"] },
             "sessions": { "title": "Sessions", "description": "Where Whooper's Devin runs keep their sessions. separate (the default): in Whooper's own store, out of Devin Desktop's list. delete: in your store, each deleted once no run needs it. keep: in your store, never deleted.", "enum": ["separate", "delete", "keep"] }
           }
         },
@@ -115,7 +116,8 @@
             "ask_model": { "title": "Model for Ask (optional; defaults to the review model)", "type": "string" },
             "swarm_model": { "title": "Model for swarm agents (optional; defaults to the model for Ask)", "type": "string" },
             "poll_model": { "title": "Poll model", "description": "Left out, polls use the review model.", "type": "string" },
-            "effort": { "title": "Thinking level", "description": "Codex's model_reasoning_effort for every run. Left out, medium.", "enum": ["minimal", "low", "medium", "high", "xhigh"] }
+            "effort": { "title": "Thinking level", "description": "Codex's model_reasoning_effort for every run. Left out, medium.", "enum": ["minimal", "low", "medium", "high", "xhigh"] },
+            "review_level": { "title": "What a review may do", "description": "auto (the default): Codex's workspace-write sandbox, where what the sandbox blocks fails. ask: Codex asks you before anything but the reads it trusts, on the review's page, and the review waits for your answer within its time limit. full: no sandbox and no approvals, on this Mac.", "enum": ["auto", "ask", "full"] }
           }
         }
       }

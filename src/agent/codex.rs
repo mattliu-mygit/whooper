@@ -138,6 +138,7 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
             run,
             base,
             work: review_work,
+            ..
         } => {
             s.path = Some(tools_path(review_work, s.env, &["ask-read"])?);
             let trees = crate::ask_trees::dir();
@@ -151,6 +152,10 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
                     .map(|(_, value)| PathBuf::from(value)),
             );
             writable.extend(git_common_dir(base));
+            // [agents.codex] review_level: the workspace-write sandbox by default; ask, the same
+            // sandbox on Codex's app-server, which asks before anything but the reads it trusts, the
+            // review's page answering (session.rs); or full, no sandbox and no approvals.
+            let (level, allow_full_locally) = super::once::review_level(s.whooper, "codex");
             Ok(Once {
                 agent: eevee::spec::Agent::Codex {
                     model: model(s, "review_model"),
@@ -159,10 +164,9 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
                         ..CodexOptions::default()
                     },
                 },
-                // The workspace-write sandbox with the network on, with the user's config, whose
-                // web search setting holds.
+                // The network on, with the user's config, whose web search setting holds.
                 profile: Profile {
-                    level: Level::Auto,
+                    level,
                     settings: Settings::User,
                     folders: writable,
                     network: true,
@@ -173,7 +177,7 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
                 workdir: super::once::workdir(folder)?,
                 answer_schema: None,
                 resume: None,
-                allow_full_locally: false,
+                allow_full_locally,
                 prompt: fs::read_to_string(text)?,
                 raw: Some(run.join("transcript.jsonl")),
                 stderr: Some(run.join("stderr.log")),

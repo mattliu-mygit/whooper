@@ -39,6 +39,7 @@ mod rereviews;
 mod rerun;
 mod retries;
 mod review_decision;
+mod review_level;
 mod review_message;
 mod reviews;
 mod rewrite;

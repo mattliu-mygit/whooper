@@ -723,6 +723,7 @@ fn run_agent(
     watch: Option<&crate::watch::Watch>,
     deadline: std::time::Instant,
     overview: Option<&str>,
+    approvals: &Path,
 ) -> Result<Ended> {
     let folder = &seat.folder;
     if let Some(overview) = overview {
@@ -744,6 +745,7 @@ fn run_agent(
                 run: folder,
                 base: &seat.base,
                 work: &seat.work,
+                approvals,
             },
             left,
             Some(&seat.head),
@@ -1722,6 +1724,7 @@ impl Review {
 
         let minutes = self.whooper.limits.review;
         let deadline = std::time::Instant::now() + Duration::from_secs(minutes as u64 * 60);
+        let approvals = run.join(crate::approvals::DIR);
         let ends: Vec<Ended> = if seats.len() == 1 {
             if let Some(watch) = &self.watch {
                 watch.phase("agent", true);
@@ -1734,6 +1737,7 @@ impl Review {
                 self.watch.as_ref(),
                 deadline,
                 self.start_overview().as_deref(),
+                &approvals,
             )?]
         } else {
             // The sessions run at once. Each has a watchdog of its own, which restarts its agent alone;
@@ -1748,7 +1752,8 @@ impl Review {
                 );
                 watch.watch_files(files);
             }
-            let (whooper, agent_name) = (&self.whooper, agent_name.as_str());
+            let (whooper, agent_name, approvals) =
+                (&self.whooper, agent_name.as_str(), approvals.as_path());
             let watches: Vec<crate::watch::Setup> = seats
                 .iter()
                 .map(|s| self.watch_setup(s.folder.join(PROGRESS), false))
@@ -1762,8 +1767,15 @@ impl Review {
                             let watch = crate::watch::Watch::start(setup);
                             watch.watch_files(vec![seat.folder.clone(), seat.folder.join("tmp")]);
                             watch.phase("agent", true);
-                            let ended =
-                                run_agent(whooper, agent_name, seat, Some(&watch), deadline, None);
+                            let ended = run_agent(
+                                whooper,
+                                agent_name,
+                                seat,
+                                Some(&watch),
+                                deadline,
+                                None,
+                                approvals,
+                            );
                             if let Ok(e) = &ended {
                                 eprintln!(
                                     "whooper-review: session {} of the review ended: {e:?}",
@@ -2412,6 +2424,7 @@ impl Review {
             Some(&watch),
             deadline,
             None,
+            &self.run.join(crate::approvals::DIR),
         )?;
         let id = dispute.finding["id"].as_str().unwrap_or_default();
         let schema = crate::status::findings_schema()?;

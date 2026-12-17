@@ -27,13 +27,13 @@ use std::time::Duration;
 use eevee::error::Kind;
 use eevee::once::Transcript;
 use eevee::spec::{
-    Additions, Effort, ISOLATED_HOME_ENV, Login, Placement, Profile, RunSpec, Settings,
+    Additions, Effort, ISOLATED_HOME_ENV, Level, Login, Placement, Profile, RunSpec, Settings,
 };
 use serde_json::Value;
 
 use super::broker::Broker;
 use super::{Job, Start, answered, github};
-use crate::config::Whooper;
+use crate::config::{ReviewLevel, Whooper};
 use crate::fsx::{self, Result};
 use crate::proc::{self, Ended};
 
@@ -81,6 +81,16 @@ pub(super) fn effort(whooper: &Whooper, agent: &str) -> Result<Effort> {
     })
 }
 
+/// The level a review on agent runs at ([agents.<agent>] review_level), and whether eevee may run it
+/// at full on this Mac, which only that setting allows.
+pub(super) fn review_level(whooper: &Whooper, agent: &str) -> (Level, bool) {
+    match whooper.review_level(agent) {
+        ReviewLevel::Auto => (Level::Auto, false),
+        ReviewLevel::Ask => (Level::Ask, false),
+        ReviewLevel::Full => (Level::Full, true),
+    }
+}
+
 /// The JSON Schema in file.
 pub(super) fn schema(file: &Path) -> Result<Value> {
     Ok(serde_json::from_str(&fs::read_to_string(file)?)?)
@@ -105,47 +115,12 @@ pub(super) fn run(
     broker: Option<&Broker>,
     watch: Option<&crate::watch::Watch>,
 ) -> Result<Ran> {
-    let mut env = eevee::env::process_env();
-    if matches!(once.agent, eevee::spec::Agent::Devin { .. }) {
-        for name in super::devin::DESKTOP_ENV {
-            env.remove(name);
-        }
-    }
-    env.extend(s.env.iter().cloned());
-    if let Some(path) = &s.path {
-        env.insert("PATH".into(), path.to_string_lossy().into_owned());
-    }
-    github::additions(s.whooper, broker, &mut env);
-    if once.profile.settings == Settings::None {
-        // A Codex poll ran with them before eevee, and with the user's HOME; now it runs with its
-        // login alone.
-        for name in ISOLATED_HOME_ENV {
-            env.remove(name);
-        }
-    }
     let transcripts = tempfile::tempdir()?;
     let raw_name = match once.agent {
         eevee::spec::Agent::Devin { .. } => "stdout.log",
         _ => "stream.jsonl",
     };
-    let spec = RunSpec {
-        agent: once.agent.clone(),
-        profile: once.profile.clone(),
-        workdir: once.workdir.clone(),
-        placement: Placement::Local,
-        login: Login::Stored,
-        additions: Additions {
-            env,
-            ..Additions::default()
-        },
-        system_prompt: None,
-        answer_schema: once.answer_schema.clone(),
-        resume: once.resume.clone(),
-        timeout: limit,
-        transcript_dir: transcripts.path().to_path_buf(),
-        allow_full_locally: once.allow_full_locally,
-        parent_env: None,
-    };
+    let spec = spec(s, &once, limit, broker, transcripts.path());
     let cancel = Arc::new(AtomicBool::new(false));
     if let Some(watch) = watch {
         watch.started_agent(cancel.clone());
@@ -215,8 +190,61 @@ pub(super) fn run(
             (ended, String::new(), e.transcript.map(|t| *t))
         }
     };
+    settle(transcript.as_ref(), &once);
+    Ok(Ran { ended, answer })
+}
+
+/// The spec eevee runs once in, within limit, with broker as its GitHub reader and its transcript
+/// in a folder of its own in transcripts.
+pub(super) fn spec(
+    s: &Start,
+    once: &Once,
+    limit: Duration,
+    broker: Option<&Broker>,
+    transcripts: &Path,
+) -> RunSpec {
+    let mut env = eevee::env::process_env();
+    if matches!(once.agent, eevee::spec::Agent::Devin { .. }) {
+        for name in super::devin::DESKTOP_ENV {
+            env.remove(name);
+        }
+    }
+    env.extend(s.env.iter().cloned());
+    if let Some(path) = &s.path {
+        env.insert("PATH".into(), path.to_string_lossy().into_owned());
+    }
+    github::additions(s.whooper, broker, &mut env);
+    if once.profile.settings == Settings::None {
+        // A Codex poll ran with them before eevee, and with the user's HOME; now it runs with its
+        // login alone.
+        for name in ISOLATED_HOME_ENV {
+            env.remove(name);
+        }
+    }
+    RunSpec {
+        agent: once.agent.clone(),
+        profile: once.profile.clone(),
+        workdir: once.workdir.clone(),
+        placement: Placement::Local,
+        login: Login::Stored,
+        additions: Additions {
+            env,
+            ..Additions::default()
+        },
+        system_prompt: None,
+        answer_schema: once.answer_schema.clone(),
+        resume: once.resume.clone(),
+        timeout: limit,
+        transcript_dir: transcripts.to_path_buf(),
+        allow_full_locally: once.allow_full_locally,
+        parent_env: None,
+    }
+}
+
+/// Moves the run's transcript files where once says, and removes a link to one that didn't come.
+pub(super) fn settle(transcript: Option<&Transcript>, once: &Once) {
     if let Some(transcript) = transcript {
-        keep(&transcript, &once);
+        keep(transcript, once);
     }
     // A link keep didn't replace points into the folder that goes now.
     for to in [once.raw.as_deref(), once.stderr.as_deref()]
@@ -227,7 +255,6 @@ pub(super) fn run(
             let _ = fs::remove_file(to);
         }
     }
-    Ok(Ran { ended, answer })
 }
 
 /// Sets its flag when dropped.

@@ -1571,6 +1571,7 @@ notes = "notes.md"
                 swarm_timeout: None,
                 local: Default::default(),
                 review_skip: Vec::new(),
+                warnings: Vec::new(),
             },
             state: dir.join("state"),
             login: "sam-example".into(),

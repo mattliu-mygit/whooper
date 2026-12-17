@@ -1681,6 +1681,8 @@ export function createPageStore(link: HostLink) {
     retry: () => act("retry", [runId()]),
     /** Stop: stops the open review, which stalled, and which then nothing retries on its own. */
     stop: () => act("stop", [runId()]),
+    /** Answers approval id that the open review's agent waits on with one of its options. */
+    answerApproval: (id: string, option: string) => act("answer-approval", [runId(), id, option]),
     /** Start now: starts the re-review or follow-up queued for the open review's PR now. */
     startNow: () => act("start-now", [runId()]),
     /** Review anyway: queues a full review of the open review's PR, which the agent declined. */

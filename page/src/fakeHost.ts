@@ -1527,6 +1527,18 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         changed(["queue-order.json"]);
         return { pr: runId, queued: options.status.queued!.map(name), pulled: joins };
       }
+      case "answer-approval": {
+        // As whooper approval: the review's agent goes on, so the approval leaves its progress.
+        const [id, option] = rest;
+        const review = options.status?.reviews?.find((r) => r.run_id === runId);
+        const approval = review?.progress?.approvals?.find((a) => a.id === id);
+        if (!approval) throw new Error(`whooper approval: review ${runId} waits on no approval ${id}`);
+        const chosen = approval.options.find((o) => o.option_id === option);
+        if (!chosen) throw new Error(`whooper approval: approval ${id} has no option ${option}`);
+        review!.progress!.approvals = review!.progress!.approvals!.filter((a) => a.id !== id);
+        changed([`runs/${runId}/approvals`]);
+        return `Answered ${approval.title}: ${chosen.label}\n`;
+      }
       case "pause":
       case "resume":
         paused = action === "pause";

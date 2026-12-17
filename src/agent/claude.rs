@@ -36,6 +36,7 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
             run,
             base,
             work: review_work,
+            ..
         } => {
             s.path = Some(tools_path(review_work, s.env, &["ask-read"])?);
             // The run starts in the head's worktree, in auto mode with the user's own setup, and may

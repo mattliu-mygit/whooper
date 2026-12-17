@@ -1580,7 +1580,11 @@ impl<'a> Reader<'a> {
         let local = |at: &Value| at.as_i64().map(local_time);
         // What a running review's watchdog says: its step, the command it waits on, its last
         // activity, and whether it stalled (src/watch.rs).
-        let progress = crate::watch::read(&run.path.join(PROGRESS));
+        let mut progress = crate::watch::read(&run.path.join(PROGRESS));
+        // And the approvals its agent waits on at review_level ask (src/approvals.rs).
+        if running && progress.is_object() {
+            progress["approvals"] = json!(crate::approvals::waiting(&run.path));
+        }
         let mut record = json!({
             "run_id": fsx::name_of(&run.path),
             "repo": repo,
@@ -2328,13 +2332,19 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
         && review
             .get("progress")
             .is_some_and(|p| p["stalled_since"].is_string());
+    // Its agent waits on the user's approval (src/approvals.rs).
+    let asks_you = outcome == "running"
+        && review
+            .get("progress")
+            .and_then(|p| p["approvals"].as_array())
+            .is_some_and(|a| !a.is_empty());
     let dot = if rerun {
         if runs_now { "running" } else { "idle" }
     } else if !review["submitted"].is_null() || review["skipped_by_user"] == true {
         "idle"
     } else {
         match outcome {
-            "running" if stalled => "attention",
+            "running" if stalled || asks_you => "attention",
             "running" => "running",
             "waiting" => "idle",
             "failed" => "error",

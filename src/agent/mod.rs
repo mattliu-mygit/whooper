@@ -47,6 +47,7 @@ mod devin;
 mod devin_clean;
 pub mod github;
 mod once;
+mod session;
 
 pub use devin::SESSIONS as DEVIN_SESSIONS;
 pub use devin_clean::clean as clean_devin_sessions;
@@ -125,14 +126,16 @@ pub fn names() -> String {
 
 /// What a job runs, with its files.
 pub enum Job<'a> {
-    /// A review: the prompt file, the run directory, the merge base's worktree, and the review's work
-    /// folder, which goes with its lock, where its ask-read script goes; it starts in the head's
-    /// worktree.
+    /// A review: the prompt file, the run directory, the merge base's worktree, the review's work
+    /// folder, which goes with its lock, where its ask-read script goes, and the folder of the
+    /// approvals its agent waits on at review_level ask (src/approvals.rs), the review's own for each of
+    /// its sessions; it starts in the head's worktree.
     Review {
         prompt: &'a Path,
         run: &'a Path,
         base: &'a Path,
         work: &'a Path,
+        approvals: &'a Path,
     },
     /// A judgment on the agent's poll model with no tools: the prompt file, the answer file, the prefix
     /// of its record files, and the JSON Schema its answer fits, as a poll's choice of Slack asks
@@ -346,6 +349,23 @@ pub fn run_watched(
             // started and quit could leave; `devin -p` wrote over it before eevee.
             let _ = fs::remove_file(&acp.transcript);
             let _ = fs::remove_file(&acp.answer);
+        }
+        // A review at review_level ask, or Codex's at full, runs as a session (session.rs).
+        if let Job::Review { run, approvals, .. } = *job
+            && session::needed(&once)
+        {
+            let ended = session::run(
+                &s,
+                agent_name,
+                once,
+                run,
+                approvals,
+                limit,
+                broker.as_ref(),
+                watch,
+            )?;
+            drop(broker);
+            return Ok(ended);
         }
         let ran = once::run(&s, agent_name, once, limit, broker.as_ref(), watch)?;
         drop(broker);

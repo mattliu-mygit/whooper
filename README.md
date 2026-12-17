@@ -214,6 +214,25 @@ while reviews stay on `review_model`. A follow-up passes the model too, so a con
 started on another model moves to `ask_model`. Request lookups, rewriting places, and explaining a PR stay on
 `review_model`. In Prompting Time it is **Model for Ask** under each AI's models.
 
+`[agents.<ai>] review_level` says how much a review's agent may do without asking you (**What a
+review may do** in Prompting Time):
+
+- `"auto"`, the default: the AI's own safe mode. Claude Code runs in auto mode, Devin in smart mode,
+  and Codex in its `workspace-write` sandbox; what the mode doesn't allow is refused, since nobody
+  answers.
+- `"ask"`: the agent asks you before what its mode doesn't run on its own. Devin, in its
+  accept-edits mode, asks before each command its rules don't allow; Codex asks before anything but
+  the reads it trusts. Each request shows on the review's page with the AI's options, such as Yes,
+  Always, and No, and the queue's row says `Waiting on your approval since 3:42 PM · Run make test`.
+  The review waits for your answer, within `[review] timeout_minutes`, which keeps running.
+- `"full"`: everything allowed without asking, on this Mac: Devin's dangerous mode, or Codex with no
+  sandbox. Every command says `whooper: warning: [agents.<ai>] review_level is full ...` once, so the
+  setting isn't forgotten.
+
+Claude Code takes only `"auto"`: its review returns its findings as a structured answer, which only
+a one-shot run gives, and eevee runs a one-shot Claude only at auto on this Mac. Asks, polls, and the
+other jobs keep their own levels.
+
 To run one job on another AI, name it in `[jobs]`: `review`, `ask` (answers your questions about a
 review), `poll` (reads the Slack ask channel), or `rewrite_places` (which also runs `whooper explain`). The settings form shows these
 under **Advanced**, each "Same as above" until you pick one. A config from before `ai` keeps
@@ -932,6 +951,15 @@ the agent and starts it again from its prompt, at most twice per review, within 
 timeout_minutes`. While the Mac is offline the row says `Offline · will retry when back` and no
 restart is used. A `devin -p` that gives up on the connection (`send a message to continue
 retrying`) starts again the same way once online.
+
+A review at `review_level = "ask"` whose agent waits on your approval is not stalled: whooper-status
+adds each waiting request to its `progress` as `approvals` (each with its `id`, `title`, `detail`,
+`options`, and `asked_at`, from `approvals/<id>.json` in the run directory), its row says `Waiting
+on your approval since 3:42 PM · Run make test` with the dot of something to look at, and the
+review's header shows each request with one button per option. `bin/whooper approval <run-id> <id>
+<option-id>`, the buttons' action, answers it; the agent goes on, and the file goes. A multi-session
+review's own watchdog sees only its files, so it may still notify that the review stalled while a
+session waits on you.
 
 An ask works the same way with `[ask] stall_minutes` (5), in `asks/<n>.progress.json`, which
 whooper show gives as the ask's `progress`; it resumes its session, told its last turn was cut, and
@@ -2820,11 +2848,13 @@ Whooper's claude review run (`src/agent/claude.rs`) runs `claude -p`, which retu
 `log.md` and `overview.json` in the run directory, which `--add-dir` opens to its file edits, as it
 opens the merge base's worktree (the run starts in the head's), and
 reports the run's cost in dollars, capped by `[agents.claude] budget_usd` when the config sets one.
-Whooper's devin review run (`src/agent/devin.rs`) runs `devin -p` in `dangerous` permission mode, so no tool call waits for an
-approval; the run writes `findings.json` and `overview.json` itself, and the cost line is in ACUs,
+Whooper's devin review run (`src/agent/devin.rs`) runs `devin -p` in smart mode, where a fast model
+runs the calls it judges safe and the rest are refused, or in `dangerous` mode with `[agents.devin]
+review_level = "full"`; with `"ask"` it runs on Devin's ACP server instead, whose permission requests
+wait on the review's page (`src/agent/session.rs`). The run writes `findings.json` and `overview.json` itself, and the cost line is in ACUs,
 Devin's billing unit. Its config for the run, which eevee writes in a folder of the run's own, is
 your `~/.config/devin/config.json` plus Whooper's hook and deny rules for every Slack tool, which
-hold in that mode. The run keeps its session in Whooper's own session store ([`[agents.devin]
+hold at every level. The run keeps its session in Whooper's own session store ([`[agents.devin]
 sessions`](#choosing-the-ai)), and when it ends, eevee deletes it with `devin rm`;
 `transcript.json` keeps the conversation. An ask's session stays
 until its conversation ends ([Ask about a review](#ask-about-a-review)). Whooper's devin poll run (`src/agent/devin.rs`)
@@ -2836,7 +2866,11 @@ the Go build cache, and the clone's `.git`, where `ask-read pr` fetches, and rea
 sandbox keeps the head worktree's git folder read-only, so `git add` or `git stash` there fails. The
 run writes `findings.json` and `overview.json` itself; `transcript.jsonl` holds Codex's events, and
 the cost line counts tokens. MCP servers of `~/.codex/config.toml` whose names hold "slack" are
-turned off for the run, and the run is not saved as a Codex session (`--ephemeral`).
+turned off for the run, and the run is not saved as a Codex session (`--ephemeral`). With
+`[agents.codex] review_level = "ask"` or `"full"` the review runs on Codex's app-server instead,
+whose `transcript.jsonl` holds the app-server's messages: at `ask` in the same sandbox, asking on the
+review's page before anything but the reads Codex trusts; at `full` with no sandbox and no
+approvals.
 
 Reviews, polls, and asks run their CLI through eevee, the shared library that runs coding-agent CLIs
 ([github.com/mattliu-mygit/rust-eevee](https://github.com/mattliu-mygit/rust-eevee)), which gives

@@ -175,10 +175,13 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
             work: review_work,
             ..
         } => {
-            // Dangerous mode, which approves every call but those the deny rules name: every Slack
-            // tool. ask-read's allow rule says so for a mode that asks. The user's config is as it is
-            // otherwise.
+            // [agents.devin] review_level: smart mode by default, where a fast model runs the calls
+            // it judges safe and nobody approves the rest; ask, Devin's accept-edits mode on its ACP
+            // server, whose approvals wait on the review's page (session.rs); or dangerous mode, which
+            // approves every call but those the deny rules name. Every Slack tool is denied, and
+            // ask-read allowed, at each. The user's config is as it is otherwise.
             let model = model("review_model")?;
+            let (level, allow_full_locally) = super::once::review_level(s.whooper, "devin");
             s.path = Some(tools_path(review_work, s.env, &["ask-read"])?);
             Ok(Once {
                 agent: eevee::spec::Agent::Devin {
@@ -191,7 +194,7 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
                     },
                 },
                 profile: Profile {
-                    level: Level::Full,
+                    level,
                     settings: Settings::User,
                     folders: Vec::new(),
                     network: true,
@@ -202,7 +205,7 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
                 workdir: super::once::workdir(folder)?,
                 answer_schema: None,
                 resume: None,
-                allow_full_locally: true,
+                allow_full_locally,
                 prompt: fs::read_to_string(prompt)?,
                 raw: Some(run.join("stdout.log")),
                 stderr: Some(run.join("stderr.log")),
