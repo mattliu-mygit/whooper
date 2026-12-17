@@ -55,7 +55,7 @@ fn reviews_one_after_another_reuse_one_checkout_folder_and_find_only_their_own_c
     let args = fs::read_to_string(w.fakes.join("agent-args")).unwrap();
     assert!(
         args.contains(&format!(
-            "\n--add-dir\n{}\n--add-dir\n{}\n",
+            "\n--add-dir\n{}\n{}\n",
             run.display(),
             base.display()
         )),

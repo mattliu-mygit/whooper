@@ -594,7 +594,7 @@ fn an_ask_past_its_time_limit_is_stopped_and_saves_why_it_failed() {
     );
 }
 
-fn fake_github_and_slack(w: &Whooper, prs: &[Value], posts: Value, answer: Value) {
+pub(crate) fn fake_github_and_slack(w: &Whooper, prs: &[Value], posts: Value, answer: Value) {
     for p in prs {
         let name = p["url"]
             .as_str()
@@ -680,9 +680,11 @@ fn a_codex_poll_reads_only_its_prompt_in_the_read_only_sandbox_and_answers_with_
         "codex",
         r#"f="${0%/*}"
 printf '%s\n' "$@" > "$f/codex-args"
+cat > "$f/codex-stdin"
 prev=
 for arg in "$@"; do [ "$prev" = -o ] && cp "$f/last-message" "$arg"; prev="$arg"; done
-echo '{"type":"thread.started","thread_id":"t"}'"#,
+echo '{"type":"thread.started","thread_id":"t"}'
+echo '{"type":"turn.completed","usage":{"input_tokens":10,"output_tokens":2}}'"#,
     );
     w.ok(&["fetch"]);
     let path = w.ok(&["poll"]);
@@ -690,10 +692,12 @@ echo '{"type":"thread.started","thread_id":"t"}'"#,
     assert_eq!(items["items"][0]["pr"], 7);
     let args = fs::read_to_string(w.fakes.join("codex-args")).unwrap();
     assert!(
-        args.starts_with("exec\n--json\n-c\nmodel_reasoning_effort=\"medium\"\n--ephemeral\n--skip-git-repo-check\n--sandbox\nread-only\n--ignore-user-config\n--ignore-rules\n-c\napproval_policy=\"never\"\n-c\nweb_search=\"disabled\"\n-o\n"),
+        args.starts_with("exec\n--json\n-c\nmodel_reasoning_effort=\"medium\"\n--ignore-user-config\n--ignore-rules\n--ephemeral\n--skip-git-repo-check\n--sandbox\nread-only\n-c\napproval_policy=\"never\"\n-c\nweb_search=\"disabled\"\n-o\n"),
         "{args}"
     );
-    assert!(args.contains("Reply with only the JSON"), "{args}");
+    // The prompt goes on stdin.
+    let stdin = fs::read_to_string(w.fakes.join("codex-stdin")).unwrap();
+    assert!(stdin.contains("Reply with only the JSON"), "{stdin}");
 }
 
 #[test]

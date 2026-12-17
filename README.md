@@ -2822,10 +2822,10 @@ opens the merge base's worktree (the run starts in the head's), and
 reports the run's cost in dollars, capped by `[agents.claude] budget_usd` when the config sets one.
 Whooper's devin review run (`src/agent/devin.rs`) runs `devin -p` in `dangerous` permission mode, so no tool call waits for an
 approval; the run writes `findings.json` and `overview.json` itself, and the cost line is in ACUs,
-Devin's billing unit. Its config for the run, saved as `devin-config.json`, is your
-`~/.config/devin/config.json` plus Whooper's hook and deny rules for every Slack tool, which hold in
-that mode. The run keeps its session in Whooper's own session store ([`[agents.devin]
-sessions`](#choosing-the-ai)), and when it ends, the launcher deletes it with `devin rm`;
+Devin's billing unit. Its config for the run, which eevee writes in a folder of the run's own, is
+your `~/.config/devin/config.json` plus Whooper's hook and deny rules for every Slack tool, which
+hold in that mode. The run keeps its session in Whooper's own session store ([`[agents.devin]
+sessions`](#choosing-the-ai)), and when it ends, eevee deletes it with `devin rm`;
 `transcript.json` keeps the conversation. An ask's session stays
 until its conversation ends ([Ask about a review](#ask-about-a-review)). Whooper's devin poll run (`src/agent/devin.rs`)
 does the same for each poll.
@@ -2837,6 +2837,13 @@ sandbox keeps the head worktree's git folder read-only, so `git add` or `git sta
 run writes `findings.json` and `overview.json` itself; `transcript.jsonl` holds Codex's events, and
 the cost line counts tokens. MCP servers of `~/.codex/config.toml` whose names hold "slack" are
 turned off for the run, and the run is not saved as a Codex session (`--ephemeral`).
+
+Reviews and polls run their CLI through eevee, the shared library that runs coding-agent CLIs
+([github.com/mattliu-mygit/rust-eevee](https://github.com/mattliu-mygit/rust-eevee)), which gives
+the CLI its prompt on stdin (Devin's in a file), keeps the CLI's output in a folder of the run's own
+until it ends and Whooper moves it into the run directory, and first checks the CLI's version: it
+refuses a Claude Code older than 2.1.314, a Codex older than 0.153.4, or a Devin older than
+3000.11.234.
 
 The run holds no GitHub login and reads GitHub through Whooper, and the repo's setup and teardown
 scripts and the steps, which run the PR's code, get no GitHub access at all
@@ -2981,7 +2988,13 @@ request lookups, and the poll, with `ask-read` and `ask-setup`, and also a revie
 teardown scripts and its steps, since those run the PR's code. Whooper sets this up for each of them
 (`src/agent/github.rs`):
 
-- `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, and `GITHUB_ENTERPRISE_TOKEN` are removed.
+- `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, and `GITHUB_ENTERPRISE_TOKEN` are removed. A
+  review's and a poll's agent, which eevee runs, gets none of Whooper's environment but the
+  platform's essentials (`PATH`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR`, `TMP`, `TEMP`, `LANG`,
+  `LC_ALL`, and `LC_CTYPE`), the CLI's own login, and what Whooper adds: the review's own variables
+  (`WHOOPER_RUN` and the rest, and what the setup script adds), the variables below, and, for a run
+  with your settings, where Whooper's config and state are (`WHOOPER_CONFIG`, `WHOOPER_SETTINGS`,
+  and the `XDG_` folders), so the agent's `ask-read` and `gh` find this Whooper.
 - `GH_CONFIG_DIR` is an empty folder gh can't write in, `~/.local/state/whooper/agent-github/gh`, so
   gh finds no account and so not your keychain login.
 - git reads Whooper's own config, `~/.local/state/whooper/agent-github/gitconfig`

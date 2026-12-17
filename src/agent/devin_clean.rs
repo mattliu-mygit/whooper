@@ -1,8 +1,8 @@
 //! whooper clean --devin-sessions: the Devin sessions Whooper's runs left in the user's session store,
 //! which Devin Desktop lists. Runs kept theirs there before [agents.devin] sessions = "separate", the
 //! default, moved them to Whooper's own store (devin.rs), and with `delete` a run that is stopped or
-//! passes its limit still leaves its session there, since only a run that exits deletes its own
-//! (devin::finish).
+//! passes its limit before Devin exported its session still leaves it there, since only the session
+//! an export names is deleted (devin::finish, or eevee for a review or a poll).
 //!
 //! A session is Whooper's when Whooper's records name it, or when its first prompt starts as one of
 //! Whooper's prompts does (OPENINGS). The records: the session_id of each transcript `devin -p`

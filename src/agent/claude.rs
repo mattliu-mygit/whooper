@@ -1,8 +1,9 @@
 //! Claude Code (`claude -p`): each job's arguments, its stream-json transcript, and its sessions.
 //!
 //! Every run prints stream-json to <prefix>.transcript.jsonl, or the run directory's transcript.jsonl
-//! for a review. A review and a poll return their JSON as the result's structured output, which
-//! --json-schema checks; an ask, a Read run, and a resolution return their answer as the result's text.
+//! for a review. A review and a poll run through eevee (super::once), and return their JSON as the
+//! result's structured output, which --json-schema checks; an ask, a Read run, and a resolution return
+//! their answer as the result's text.
 
 use std::fs;
 use std::path::Path;
@@ -10,6 +11,9 @@ use std::process::Command;
 
 use serde_json::Value;
 
+use eevee::spec::{ClaudeOptions, Level, Profile, Settings};
+
+use super::once::Once;
 use super::{
     ASK_TOOLS, Event, GH_ASK_READS, GH_READS, Job, Start, answered, file, home, stream, tools_path,
     with_suffix,
@@ -20,11 +24,11 @@ use crate::proc::Ended;
 /// Every tool of Claude's Slack connector, which every run but an ask is denied, as Devin's are.
 const SLACK: &str = "mcp__claude_ai_Slack__*";
 
-pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
+/// A review's and a judgment's run, as eevee runs it (super::once).
+pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<Once> {
     let whooper = s.whooper;
     let model = |key: &str| whooper.agent_required("claude", key);
-    let mut command = Command::new("claude");
-    command.args(["--effort", &whooper.effort("claude")]);
+    let effort = Some(super::once::effort(whooper, "claude")?);
     match *job {
         Job::Review {
             prompt,
@@ -33,78 +37,104 @@ pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
             work: review_work,
         } => {
             s.path = Some(tools_path(review_work, s.env, &["ask-read"])?);
+            // The run starts in the head's worktree, in auto mode with the user's own setup, and may
+            // write there, in the run directory, and in the merge base's worktree, outside the run
+            // directory (src/checkouts.rs). It reads other PRs of the stack as an ask does: whooper
+            // ask-read, allowed by name, and the read-only checkouts ask-read pr makes
+            // (src/ask_trees.rs). The run's skills are links into the skills cache and [skills]
+            // local_dir; adding those folders lets a read of a skill pass however Claude Code resolves
+            // the link.
             let trees = crate::ask_trees::dir();
             fs::create_dir_all(&trees)?;
-            command
-                .env("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1")
-                .arg("-p")
-                .arg(fs::read_to_string(prompt)?)
-                .args(["--model", &model("review_model")?])
-                .args(["--permission-mode", "auto", "--permission-prompts", "none"]);
+            let mut folders = vec![run.to_path_buf(), base.to_path_buf(), trees];
+            folders.extend(crate::skill_source::roots(
+                &run.join(crate::skill_source::FOLDER),
+            ));
             // With no [agents.claude] budget_usd, the run has no spending limit.
-            if let Some(budget) = whooper.agent_setting("claude", "budget_usd") {
-                command.args(["--max-budget-usd", &budget]);
-            }
-            // The run starts in the head's worktree, and may write there, in the run directory, and in
-            // the merge base's worktree, outside the run directory (src/checkouts.rs). It reads other
-            // PRs of the stack as an ask does: whooper ask-read, allowed by name, and the read-only
-            // checkouts ask-read pr makes (src/ask_trees.rs).
-            command
-                .arg("--add-dir")
-                .arg(run)
-                .arg("--add-dir")
-                .arg(base)
-                .arg("--add-dir")
-                .arg(&trees);
-            // The run's skills are links into the skills cache and [skills] local_dir; adding those
-            // folders lets a read of a skill pass however Claude Code resolves the link.
-            for root in crate::skill_source::roots(&run.join(crate::skill_source::FOLDER)) {
-                command.arg("--add-dir").arg(root);
-            }
-            command
-                .args([
-                    "--allowedTools",
-                    "Bash(ask-read *)",
-                    &format!("Bash({} ask-read *)", fsx::me()?.display()),
-                ])
-                .args(["--disallowedTools", SLACK])
-                .arg("--json-schema")
-                .arg(fs::read_to_string(s.schemas.join("findings.json"))?)
-                .args([
-                    "--no-session-persistence",
-                    "--output-format",
-                    "stream-json",
-                    "--verbose",
-                ])
-                .stdout(file(&run.join("transcript.jsonl"))?)
-                .stderr(file(&run.join("stderr.log"))?);
+            let budget_usd = match whooper.agent_setting("claude", "budget_usd") {
+                Some(budget) => match budget.parse::<f64>() {
+                    Ok(budget) => Some(budget),
+                    Err(_) => crate::fail!(
+                        "whooper: [agents.claude] budget_usd is {budget}, which is no amount"
+                    ),
+                },
+                None => None,
+            };
+            Ok(Once {
+                agent: eevee::spec::Agent::Claude {
+                    model: Some(model("review_model")?),
+                    options: ClaudeOptions {
+                        allowed_tools: vec![
+                            "Bash(ask-read *)".into(),
+                            format!("Bash({} ask-read *)", fsx::me()?.display()),
+                        ],
+                        disallowed_tools: vec![SLACK.into()],
+                        budget_usd,
+                        disable_auto_memory: true,
+                        ..ClaudeOptions::default()
+                    },
+                },
+                profile: Profile {
+                    level: Level::Auto,
+                    settings: Settings::User,
+                    folders,
+                    network: true,
+                    web: true,
+                    effort,
+                    keep_session: false,
+                },
+                workdir: super::once::workdir(folder)?,
+                answer_schema: Some(super::once::schema(&s.schemas.join("findings.json"))?),
+                allow_full_locally: false,
+                prompt: fs::read_to_string(prompt)?,
+                raw: Some(run.join("transcript.jsonl")),
+                stderr: Some(run.join("stderr.log")),
+                export: None,
+            })
         }
         Job::Judge {
             prompt,
             prefix,
             schema,
             ..
-        } => {
-            command
-                .env("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1")
-                .env("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1")
-                .arg("-p")
-                .arg(fs::read_to_string(prompt)?)
-                .args(["--model", &model("poll_model")?])
-                .args([
-                    "--setting-sources",
-                    "user",
-                    "--strict-mcp-config",
-                    "--tools",
-                    "",
-                    "--disable-slash-commands",
-                    "--no-session-persistence",
-                    "--json-schema",
-                ])
-                .arg(fs::read_to_string(schema)?)
-                .args(["--output-format", "stream-json", "--verbose"])
-                .stdout(file(&with_suffix(prefix, ".transcript.jsonl"))?);
-        }
+        } => Ok(Once {
+            // No tools, and only the user's own settings, without CLAUDE.md or memory.
+            agent: eevee::spec::Agent::Claude {
+                model: Some(model("poll_model")?),
+                options: ClaudeOptions {
+                    disable_auto_memory: true,
+                    disable_project_instructions: true,
+                    ..ClaudeOptions::default()
+                },
+            },
+            profile: Profile {
+                level: Level::None,
+                settings: Settings::User,
+                folders: Vec::new(),
+                network: false,
+                web: false,
+                effort,
+                keep_session: false,
+            },
+            workdir: super::once::workdir(folder)?,
+            answer_schema: Some(super::once::schema(schema)?),
+            allow_full_locally: false,
+            prompt: fs::read_to_string(prompt)?,
+            raw: Some(with_suffix(prefix, ".transcript.jsonl")),
+            stderr: None,
+            export: None,
+        }),
+        _ => unreachable!("only a review and a judgment run through eevee"),
+    }
+}
+
+pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
+    let whooper = s.whooper;
+    let model = |key: &str| whooper.agent_required("claude", key);
+    let mut command = Command::new("claude");
+    command.args(["--effort", &whooper.effort("claude")]);
+    match *job {
+        Job::Review { .. } | Job::Judge { .. } => unreachable!("eevee runs these (once)"),
         Job::Ask {
             prompt,
             prefix,

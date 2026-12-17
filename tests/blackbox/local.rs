@@ -578,8 +578,8 @@ fn capture_runs_a_capture_agent_once_the_review_ends_and_lists_its_frames() {
     let capture = json!({"status": "captured", "summary": "The count goes up.", "frames": [
         {"title": "Count", "kind": "text", "base": "base/1.txt", "head": "head/1.txt", "how": "widgets count"}]});
     fs::write(w.fakes.join("capture.json"), capture.to_string()).unwrap();
-    script(
-        &w.fakes.join("claude"),
+    w.fake(
+        "claude",
         &format!(
             r#"case "$*" in
   *--json-schema*) ;;

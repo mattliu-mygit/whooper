@@ -33,7 +33,9 @@
 //! - A request's resolution may only run gh pr list, gh pr view, and gh search prs, which read GitHub
 //!   through its broker, and writes nothing but its answer.
 //!
-//! Each CLI runs in a session of its own (proc::spawn), so a time limit or a stop ends it with
+//! A review and a judgment on the poll model run through eevee (once.rs), each adapter saying the job
+//! as eevee takes it: a level, whose settings load, and the CLI's own options. Every other job runs
+//! its CLI in a session of its own (proc::spawn). Either way a time limit or a stop ends the CLI with
 //! everything it started.
 
 pub mod broker;
@@ -42,6 +44,7 @@ mod codex;
 mod devin;
 mod devin_clean;
 pub mod github;
+mod once;
 
 pub use devin::SESSIONS as DEVIN_SESSIONS;
 pub use devin_clean::clean as clean_devin_sessions;
@@ -291,30 +294,35 @@ pub fn run_watched(
         acp: None,
         started: Instant::now(),
     };
+    // A review and a judgment run through eevee (once.rs).
+    if matches!(job, Job::Review { .. } | Job::Judge { .. }) {
+        let once = match agent {
+            Agent::Claude => claude::once(&mut s, job, folder)?,
+            Agent::Devin => devin::once(&mut s, job, folder)?,
+            Agent::Codex => codex::once(&mut s, job, folder)?,
+        };
+        let broker = reader(job);
+        let ran = once::run(&s, agent_name, once, limit, broker.as_ref(), watch)?;
+        drop(broker);
+        let Ended::Exited(status) = ran.ended else {
+            return Ok(ran.ended);
+        };
+        return match (agent, job) {
+            (Agent::Claude, _) => claude::finish(&s, job, status),
+            (Agent::Codex | Agent::Devin, Job::Judge { .. }) => {
+                once::judged(job, status, &ran.answer)
+            }
+            (Agent::Codex, _) => codex::finish(&s, job, status),
+            (Agent::Devin, _) => devin::finish(&s, job, status),
+        };
+    }
     let mut command = match agent {
         Agent::Claude => claude::command(&mut s, job)?,
         Agent::Devin => devin::command(&mut s, job)?,
         Agent::Codex => codex::command(&mut s, job)?,
     };
     let acp = s.acp.take();
-    // The job's GitHub reader (broker.rs), which stops once the agent ends. A poll, whose prompt holds
-    // Slack posts, gets none.
-    let log = match job {
-        Job::Judge { .. } => None,
-        Job::Review { run, .. } => Some(run.join("github-reads.jsonl")),
-        Job::Resolve { prefix, .. } | Job::Ask { prefix, .. } | Job::Read { prefix, .. } => {
-            Some(with_suffix(prefix, ".github-reads.jsonl"))
-        }
-    };
-    let broker = log.and_then(|log| match broker::Broker::start(log) {
-        Ok(broker) => Some(broker),
-        Err(e) => {
-            eprintln!(
-                "whooper: could not start the agent's GitHub reader, so it reads no GitHub: {e}"
-            );
-            None
-        }
-    });
+    let broker = reader(job);
     let prepare = |command: &mut std::process::Command| {
         if let Some(folder) = folder {
             command.current_dir(folder);
@@ -363,6 +371,27 @@ pub fn run_watched(
         Agent::Devin => devin::finish(&s, job, status),
         Agent::Codex => codex::finish(&s, job, status),
     }
+}
+
+/// The job's GitHub reader (broker.rs), which stops once it is dropped as the agent ends. A poll,
+/// whose prompt holds Slack posts, gets none.
+fn reader(job: &Job) -> Option<broker::Broker> {
+    let log = match job {
+        Job::Judge { .. } => None,
+        Job::Review { run, .. } => Some(run.join("github-reads.jsonl")),
+        Job::Resolve { prefix, .. } | Job::Ask { prefix, .. } | Job::Read { prefix, .. } => {
+            Some(with_suffix(prefix, ".github-reads.jsonl"))
+        }
+    };
+    log.and_then(|log| match broker::Broker::start(log) {
+        Ok(broker) => Some(broker),
+        Err(e) => {
+            eprintln!(
+                "whooper: could not start the agent's GitHub reader, so it reads no GitHub: {e}"
+            );
+            None
+        }
+    })
 }
 
 /// The session an ask's run started or resumed, which the next ask of its conversation resumes. None

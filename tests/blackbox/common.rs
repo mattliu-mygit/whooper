@@ -107,6 +107,24 @@ pub fn script(path: &Path, body: &str) {
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
+/// What each agent CLI prints for --version, as the real one does, at the oldest version eevee runs,
+/// which reads it before every run.
+const VERSIONS: [(&str, &str); 3] = [
+    ("claude", "2.1.314 (Claude Code)"),
+    ("codex", "codex-cli 0.162.1"),
+    ("devin", "devin 3000.11.234 (0123abc)"),
+];
+
+/// body for the fake name: an agent CLI's answers --version first.
+fn stand_in(name: &str, body: &str) -> String {
+    match VERSIONS.iter().find(|(cli, _)| *cli == name) {
+        Some((_, version)) => {
+            format!("if [ \"$1\" = --version ]; then echo '{version}'; exit 0; fi\n{body}")
+        }
+        None => body.to_string(),
+    }
+}
+
 pub fn read_json(path: &Path) -> Value {
     serde_json::from_str(
         &fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display())),
@@ -120,7 +138,7 @@ impl Whooper {
         let root = fs::canonicalize(tmp.path()).unwrap();
         let fakes = root.join("bin");
         for name in ["gh", "slackdump", "devin", "claude", "curl"] {
-            script(&fakes.join(name), "exit 1");
+            script(&fakes.join(name), &stand_in(name, "exit 1"));
         }
         let config = root.join("config/config.toml");
         fs::create_dir_all(config.parent().unwrap()).unwrap();
@@ -220,7 +238,7 @@ impl Whooper {
     }
 
     pub fn fake(&self, name: &str, body: &str) {
-        script(&self.fakes.join(name), body);
+        script(&self.fakes.join(name), &stand_in(name, body));
     }
 
     /// Fakes a go that is Go local, such as 1.99.1, and finds the toolchains cached, such as go1.21.5,

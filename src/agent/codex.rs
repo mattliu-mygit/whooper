@@ -5,8 +5,9 @@
 //! transcript.jsonl for a review: thread.started with the session's ID, then item.started and
 //! item.completed for each message, shell command, file change, MCP tool call, and web search. A
 //! message comes whole, never word by word, so an answer shows message by message. Every job but a
-//! review writes its last message to answer.<md|json> in its empty folder with -o, which becomes the
-//! job's answer once the run exits 0; a review writes findings.json and overview.json itself.
+//! review answers with its last message, which -o writes to a file, and which becomes the job's
+//! answer once the run exits 0; a review writes findings.json and overview.json itself. A review and
+//! a poll run through eevee (super::once), which gives Codex the prompt on stdin.
 //!
 //! Codex has no rules that allow or deny one command by name, as Claude Code and Devin have. Its
 //! sandbox limits what every shell command may do instead, so each job gets the sandbox nearest to
@@ -39,6 +40,9 @@ use std::process::{Command, Stdio};
 
 use serde_json::{Value, json};
 
+use eevee::spec::{CodexOptions, Level, Profile, Settings};
+
+use super::once::Once;
 use super::{ASK_TOOLS, Event, Job, Start, answered, file, home, stream, tools_path, with_suffix};
 use crate::fsx::{self, Result};
 use crate::proc::Ended;
@@ -51,6 +55,13 @@ const NO_USER_CONFIG: [&str; 2] = ["--ignore-user-config", "--ignore-rules"];
 /// workspace-write's setting that lets commands reach the network.
 const NETWORK: [&str; 2] = ["-c", "sandbox_workspace_write.network_access=true"];
 
+/// The model of [agents.codex] key, else of its review_model, when either names one.
+fn model(s: &Start, key: &str) -> Option<String> {
+    s.whooper
+        .agent_setting("codex", key)
+        .or_else(|| s.whooper.agent_setting("codex", "review_model"))
+}
+
 /// codex exec, or codex exec resume for an ask that resumes its session, with the model of
 /// [agents.codex] key, else of its review_model, when either names one.
 fn codex(s: &Start, key: &str, resume: Option<&str>) -> Command {
@@ -60,11 +71,7 @@ fn codex(s: &Start, key: &str, resume: Option<&str>) -> Command {
         command.arg("resume");
     }
     command.arg("--json");
-    let model = s
-        .whooper
-        .agent_setting("codex", key)
-        .or_else(|| s.whooper.agent_setting("codex", "review_model"));
-    if let Some(model) = model {
+    if let Some(model) = model(s, key) {
         command.args(["-m", &model]);
     }
     command.args([
@@ -91,8 +98,8 @@ fn codex_home() -> PathBuf {
         .unwrap_or_else(|| home().join(".codex"))
 }
 
-/// The settings that turn off each MCP server of the user's Codex config whose name holds "slack".
-/// A name with other characters than letters, digits, - and _ stays on.
+/// Each MCP server of the user's Codex config whose name holds "slack", which a review turns off. A
+/// name with other characters than letters, digits, - and _ stays on.
 fn no_slack() -> Vec<String> {
     let text = fsx::read_text(&codex_home().join("config.toml")).unwrap_or_default();
     let Ok(config) = text.parse::<toml_edit::DocumentMut>() else {
@@ -111,7 +118,7 @@ fn no_slack() -> Vec<String> {
             name.chars()
                 .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
         })
-        .flat_map(|name| ["-c".into(), format!("mcp_servers.{name}.enabled=false")])
+        .map(str::to_string)
         .collect()
 }
 
@@ -128,8 +135,9 @@ fn git_common_dir(worktree: &Path) -> Option<PathBuf> {
     (out.status.success() && !dir.is_empty()).then(|| PathBuf::from(dir))
 }
 
-pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
-    let mut command;
+/// A review's and a judgment's run, as eevee runs it (super::once).
+pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<Once> {
+    let effort = Some(super::once::effort(s.whooper, "codex")?);
     match *job {
         Job::Review {
             prompt: text,
@@ -140,12 +148,6 @@ pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
             s.path = Some(tools_path(review_work, s.env, &["ask-read"])?);
             let trees = crate::ask_trees::dir();
             fs::create_dir_all(&trees)?;
-            command = codex(s, "review_model", None);
-            command
-                .args(["--ephemeral", "--sandbox", "workspace-write"])
-                .args(NO_APPROVALS)
-                .args(NETWORK)
-                .args(no_slack());
             let mut writable: Vec<PathBuf> = vec![run.into(), base.into(), trees];
             writable.extend(
                 s.env
@@ -155,13 +157,33 @@ pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
                     .map(|(_, value)| PathBuf::from(value)),
             );
             writable.extend(git_common_dir(base));
-            for folder in writable {
-                command.arg("--add-dir").arg(folder);
-            }
-            prompt(&mut command, None, &fs::read_to_string(text)?);
-            command
-                .stdout(file(&run.join("transcript.jsonl"))?)
-                .stderr(file(&run.join("stderr.log"))?);
+            Ok(Once {
+                agent: eevee::spec::Agent::Codex {
+                    model: model(s, "review_model"),
+                    options: CodexOptions {
+                        disabled_mcp_servers: no_slack(),
+                        ..CodexOptions::default()
+                    },
+                },
+                // The workspace-write sandbox with the network on, with the user's config, whose
+                // web search setting holds.
+                profile: Profile {
+                    level: Level::Auto,
+                    settings: Settings::User,
+                    folders: writable,
+                    network: true,
+                    web: true,
+                    effort,
+                    keep_session: false,
+                },
+                workdir: super::once::workdir(folder)?,
+                answer_schema: None,
+                allow_full_locally: false,
+                prompt: fs::read_to_string(text)?,
+                raw: Some(run.join("transcript.jsonl")),
+                stderr: Some(run.join("stderr.log")),
+                export: None,
+            })
         }
         Job::Judge {
             prompt: text,
@@ -174,25 +196,41 @@ pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
                 fs::read_to_string(text)?,
                 fs::read_to_string(schema)?
             );
-            let folder = s.empty_folder()?;
-            command = codex(s, "poll_model", None);
-            command
-                .current_dir(&folder)
-                .args([
-                    "--ephemeral",
-                    "--skip-git-repo-check",
-                    "--sandbox",
-                    "read-only",
-                ])
-                .args(NO_USER_CONFIG)
-                .args(NO_APPROVALS)
-                .args(["-c", "web_search=\"disabled\"", "-o"])
-                .arg(folder.join("answer.json"));
-            prompt(&mut command, None, &text);
-            command
-                .stdout(file(&with_suffix(prefix, ".transcript.jsonl"))?)
-                .stderr(file(&with_suffix(prefix, ".stderr.log"))?);
+            Ok(Once {
+                agent: eevee::spec::Agent::Codex {
+                    model: model(s, "poll_model"),
+                    options: CodexOptions {
+                        skip_git_repo_check: true,
+                        ..CodexOptions::default()
+                    },
+                },
+                // The read-only sandbox, none of the user's config, and no web search.
+                profile: Profile {
+                    level: Level::ReadOnly,
+                    settings: Settings::None,
+                    folders: Vec::new(),
+                    network: false,
+                    web: false,
+                    effort,
+                    keep_session: false,
+                },
+                workdir: s.empty_folder()?,
+                answer_schema: None,
+                allow_full_locally: false,
+                prompt: text,
+                raw: Some(with_suffix(prefix, ".transcript.jsonl")),
+                stderr: Some(with_suffix(prefix, ".stderr.log")),
+                export: None,
+            })
         }
+        _ => unreachable!("only a review and a judgment run through eevee"),
+    }
+}
+
+pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
+    let mut command;
+    match *job {
+        Job::Review { .. } | Job::Judge { .. } => unreachable!("eevee runs these (once)"),
         Job::Resolve {
             prompt: text,
             prefix,
@@ -341,19 +379,12 @@ pub(super) fn finish(s: &Start, job: &Job, status: i32) -> Result<Ended> {
             );
             Ok(Ended::Exited(status))
         }
-        Job::Judge { answer, .. }
-        | Job::Ask { answer, .. }
-        | Job::Read { answer, .. }
-        | Job::Resolve { answer, .. } => {
+        Job::Judge { .. } => unreachable!("a judgment's answer comes from eevee (once::judged)"),
+        Job::Ask { answer, .. } | Job::Read { answer, .. } | Job::Resolve { answer, .. } => {
             if status != 0 {
                 return Ok(Ended::Exited(status));
             }
-            let name = if matches!(job, Job::Judge { .. }) {
-                "answer.json"
-            } else {
-                "answer.md"
-            };
-            let written = s.work.as_ref().map(|work| work.path().join(name));
+            let written = s.work.as_ref().map(|work| work.path().join("answer.md"));
             let ok = written.is_some_and(|written| {
                 fsx::read_text(&written).is_some_and(|t| !t.trim().is_empty())
                     && fs::rename(&written, answer).is_ok()
