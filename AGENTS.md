@@ -37,3 +37,8 @@ it is marked `confirm: true` and takes `--print` and `--expect`, as `submit` doe
 dialog shows the review, what the agent asks to run, and the chosen option, and runs only that
 request. An approval is the very decision `ask` level exists for, so a page alone, such as one a
 compromised npm package took over, must never be able to grant one. Keep it confirmed.
+
+The approval files live in Whooper's state (`<state>/approvals/<run-id>/`), never in the run folder
+or any other folder a review's agent may write, under 128-bit random ids, and the session sends only
+an answer that matches the request it holds in memory (`src/approvals.rs`). Keep them there: an agent
+that could write an answer file could approve itself.

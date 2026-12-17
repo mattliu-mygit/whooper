@@ -334,7 +334,8 @@ enum Command {
         run_id: String,
         id: String,
         option: String,
-        /// Writes the request to approval-request.json and prints its fingerprint; answers nothing.
+        /// Writes what the confirmation shows to the approval's request file in Whooper's state and
+        /// prints its fingerprint; answers nothing.
         #[arg(long)]
         print: bool,
         /// Answers only when the request rebuilt now has this fingerprint.

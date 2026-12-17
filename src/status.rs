@@ -1583,7 +1583,13 @@ impl<'a> Reader<'a> {
         let mut progress = crate::watch::read(&run.path.join(PROGRESS));
         // And the approvals its agent waits on at review_level ask (src/approvals.rs).
         if running && progress.is_object() {
-            progress["approvals"] = json!(crate::approvals::waiting(&run.path));
+            let state = run
+                .path
+                .parent()
+                .and_then(Path::parent)
+                .unwrap_or(&run.path);
+            progress["approvals"] =
+                json!(crate::approvals::waiting(state, &fsx::name_of(&run.path)));
         }
         let mut record = json!({
             "run_id": fsx::name_of(&run.path),

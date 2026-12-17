@@ -3,9 +3,13 @@
 //! provider. It runs as an eevee Session with one turn: Devin's ACP server (`devin acp`) or Codex's
 //! app-server, at the same level and with the same profile and options its one-shot run would have.
 //!
-//! Each approval the agent asks for waits in the review's approvals folder (src/approvals.rs), which
-//! whooper status shows on the review's page and in the queue, until the user answers it there; the
-//! answer goes to the agent through Turn::respond. A question is cancelled: a review's prompt asks
+//! Each approval the agent asks for waits in Whooper's state (src/approvals.rs), which whooper status
+//! shows on the review's page and in the queue, until the user answers it there and Prompting Time
+//! confirms the answer. The session keeps each request in memory and sends an answer through
+//! Turn::respond only when it names one of that request's options and the fingerprint of that request
+//! with it, so an answer the agent planted, or one confirmed for a request rewritten since the session
+//! wrote it, approves nothing. Once the turn is interrupted, by a stop or the watchdog, no answer is
+//! read, and eevee cancels what still waits. A question is cancelled: a review's prompt asks
 //! none. The time limit keeps running while an approval waits, since eevee ends the turn at the spec's
 //! timeout. Waiting on the user counts as the agent's activity, so the watchdog doesn't restart it
 //! as stalled. A review of several sessions also has a watchdog of its own, which sees only its
@@ -17,7 +21,7 @@
 
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
@@ -30,10 +34,6 @@ use super::broker::Broker;
 use super::once::Once;
 use crate::fsx::Result;
 use crate::proc::{self, Ended};
-
-/// The number of the last approval this process saved: each approval's id, unique among the sessions
-/// a review runs at once.
-static LAST_APPROVAL: AtomicU64 = AtomicU64::new(0);
 
 /// How often the session's events and the user's answers are read.
 const LOOK: Duration = Duration::from_millis(50);
@@ -48,8 +48,8 @@ pub(super) fn needed(once: &Once) -> bool {
     }
 }
 
-/// Runs the review once says in a session within limit, with run its run folder and approvals the
-/// folder its approvals wait in, telling watch it started and when it shows activity. A signal that
+/// Runs the review once says in a session within limit, with run its run folder and approvals where
+/// its approvals wait, telling watch it started and when it shows activity. A signal that
 /// stops this command, or the watchdog, interrupts it.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run(
@@ -57,7 +57,7 @@ pub(super) fn run(
     name: &str,
     mut once: Once,
     run: &Path,
-    approvals: &Path,
+    approvals: &crate::approvals::Place,
     limit: Duration,
     broker: Option<&Broker>,
     watch: Option<&crate::watch::Watch>,
@@ -110,7 +110,7 @@ pub(super) fn run(
 fn turn(
     session: &Session,
     prompt: &str,
-    approvals: &Path,
+    place: &crate::approvals::Place,
     cancel: &AtomicBool,
     active: &dyn Fn(),
     name: &str,
@@ -119,8 +119,9 @@ fn turn(
         Ok(turn) => turn,
         Err(e) => return ended_by(name, &e, cancel),
     };
-    // The approvals that wait: Whooper's id, and eevee's request id.
-    let mut waiting: Vec<(String, String)> = Vec::new();
+    let approvals = place.folder.as_path();
+    // The approvals that wait: Whooper's id, eevee's request id, and the request the session showed.
+    let mut waiting: Vec<(String, String, serde_json::Value)> = Vec::new();
     let mut interrupted = false;
     loop {
         match turn.events().recv_timeout(LOOK) {
@@ -134,16 +135,20 @@ fn turn(
                         options,
                         ..
                     } => {
-                        let id = (LAST_APPROVAL.fetch_add(1, Ordering::SeqCst) + 1).to_string();
                         eprintln!("whooper-review: the agent waits on your approval: {title}");
-                        match crate::approvals::ask(
-                            approvals,
-                            &id,
-                            &title,
-                            detail.as_deref(),
-                            &options,
-                        ) {
-                            Ok(()) => waiting.push((id, request_id)),
+                        let asked = crate::approvals::new_id().and_then(|id| {
+                            let request = crate::approvals::request(
+                                place,
+                                &id,
+                                &title,
+                                detail.as_deref(),
+                                &options,
+                            );
+                            crate::approvals::ask(approvals, &request)?;
+                            Ok((id, request))
+                        });
+                        match asked {
+                            Ok((id, request)) => waiting.push((id, request_id, request)),
                             Err(e) => {
                                 eprintln!(
                                     "whooper-review: could not save the approval, so it is cancelled: {}",
@@ -167,24 +172,39 @@ fn turn(
             // Waiting on the user is no stall.
             active();
         }
-        waiting.retain(|(id, request)| {
-            let Some(option) = crate::approvals::answer(approvals, id) else {
-                return true;
-            };
-            match turn.respond(request, Answer::Option(option.clone())) {
-                Ok(()) => eprintln!("whooper-review: you answered approval {id}: {option}"),
-                Err(e) => eprintln!("whooper-review: approval {id} took no answer: {e}"),
-            }
-            crate::approvals::done(approvals, id);
-            false
-        });
+        if !interrupted {
+            waiting.retain(|(id, request_id, request)| {
+                let Some((option, fingerprint)) = crate::approvals::take_answer(approvals, id)
+                else {
+                    return true;
+                };
+                // Only an answer to the request the session holds, with one of its options.
+                let ours = crate::approvals::shown(request, &option)
+                    .is_some_and(|(_, shown)| shown == fingerprint);
+                if !ours {
+                    eprintln!(
+                        "whooper-review: ignored an answer to approval {id} that is not the request it asked; it waits for yours"
+                    );
+                    if let Err(e) = crate::approvals::ask(approvals, request) {
+                        eprintln!("whooper-review: could not write approval {id} back: {}", e.message);
+                    }
+                    return true;
+                }
+                match turn.respond(request_id, Answer::Option(option.clone())) {
+                    Ok(()) => eprintln!("whooper-review: you answered approval {id}: {option}"),
+                    Err(e) => eprintln!("whooper-review: approval {id} took no answer: {e}"),
+                }
+                crate::approvals::done(approvals, id);
+                false
+            });
+        }
         if !interrupted && (proc::stopping() || cancel.load(Ordering::SeqCst)) {
             interrupted = true;
             let _ = turn.interrupt();
         }
     }
     // The turn ended, which cancelled what still waited.
-    for (id, _) in &waiting {
+    for (id, _, _) in &waiting {
         crate::approvals::done(approvals, id);
     }
     match turn.wait() {

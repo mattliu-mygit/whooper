@@ -135,7 +135,7 @@ pub enum Job<'a> {
         run: &'a Path,
         base: &'a Path,
         work: &'a Path,
-        approvals: &'a Path,
+        approvals: &'a crate::approvals::Place,
     },
     /// A judgment on the agent's poll model with no tools: the prompt file, the answer file, the prefix
     /// of its record files, and the JSON Schema its answer fits, as a poll's choice of Slack asks

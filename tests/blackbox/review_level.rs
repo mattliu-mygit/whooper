@@ -115,6 +115,11 @@ fn review_level_full_sets_allow_full_locally() {
 /// approval, saves the answer eevee sends in fakes/permission, writes the findings, and ends the turn.
 /// It saves its arguments in fakes/args and each line eevee sends in fakes/received.
 fn devin_acp(w: &Whooper) {
+    devin_acp_that(w, ":");
+}
+
+/// devin_acp whose prompt runs the shell line before first, before it asks for the approval.
+fn devin_acp_that(w: &Whooper, before: &str) {
     let permission =
         json!({"jsonrpc": "2.0", "id": "perm-1", "method": "session/request_permission",
         "params": {"sessionId": "s1",
@@ -142,6 +147,7 @@ while IFS= read -r line; do
     *'"method":"session/new"'*) reply "$id" '{{"sessionId":"s1"}}' ;;
     *'"method":"session/set_mode"'*) printf '%s\n' "$line" > "$fakes/mode"; reply "$id" null ;;
     *'"method":"session/prompt"'*)
+      {before}
       printf '%s\n' '{permission}'
       IFS= read -r answer
       printf '%s\n' "$answer" > "$fakes/permission"
@@ -255,7 +261,13 @@ fn an_ask_level_review_shows_its_approval_and_continues_after_the_answer() {
         .strip_prefix("fingerprint: ")
         .unwrap()
         .to_string();
-    let text = fs::read_to_string(only_run(&w).join("approval-request.json")).unwrap();
+    let text = fs::read_to_string(
+        w.state
+            .join("approvals")
+            .join(&run_id)
+            .join(format!("{id}.request.json")),
+    )
+    .unwrap();
     assert_eq!(
         format!("{:x}", sha2::Sha256::digest(text.as_bytes())),
         fingerprint
@@ -316,4 +328,183 @@ fn an_ask_level_review_shows_its_approval_and_continues_after_the_answer() {
 /// Whether folder holds nothing, or is gone.
 fn fsx_empty(folder: &Path) -> bool {
     fs::read_dir(folder).map_or(true, |mut d| d.next().is_none())
+}
+
+/// A Devin review at review_level ask whose stand-in runs before before it asks, started in the
+/// background with a stall time that a wait on the user outlasts, once it waits on its approval: the
+/// review, its log, its run ID, and the approval's id.
+fn waiting_review(w: &Whooper, item: &Path, before: &str) -> (Started, PathBuf, String, String) {
+    devin_acp_that(w, before);
+    w.set_config(
+        "[agents.devin]\n",
+        "[agents.devin]\nreview_level = \"ask\"\n",
+    );
+    let log = w.root().join("log");
+    let review = w.start(&["review", item.to_str().unwrap()], &log);
+    wait_for("the review to wait on an approval", || {
+        running(w).is_some_and(|r| {
+            r["progress"]["approvals"]
+                .as_array()
+                .is_some_and(|a| !a.is_empty())
+        })
+    });
+    let approval = running(w).unwrap()["progress"]["approvals"][0].clone();
+    let id = approval["id"].as_str().unwrap().to_string();
+    (review, log, name(&only_run(w)), id)
+}
+
+/// Runs whooper approval for option with --print, as Prompting Time's confirmation does, and returns
+/// the fingerprint it printed.
+fn print(w: &Whooper, run_id: &str, id: &str, option: &str) -> String {
+    let printed = w.ok(&["approval", run_id, id, option, "--print"]);
+    printed
+        .lines()
+        .last()
+        .unwrap()
+        .strip_prefix("fingerprint: ")
+        .unwrap()
+        .to_string()
+}
+
+/// Answers option as Prompting Time does once the user confirms it: --print, then --expect.
+fn confirm(w: &Whooper, run_id: &str, id: &str, option: &str) {
+    let fingerprint = print(w, run_id, id, option);
+    w.ok(&["approval", run_id, id, option, "--expect", &fingerprint]);
+}
+
+/// What eevee answered the stand-in's permission request, once the review ended.
+fn permission(w: &Whooper) -> String {
+    fs::read_to_string(w.fakes.join("permission")).unwrap_or_default()
+}
+
+fn ended(review: &mut Started, log: &Path) -> Option<i32> {
+    ends(review, 90).or_else(|| panic!("{}", fs::read_to_string(log).unwrap()))
+}
+
+/// Nothing of the review's approvals is left in Whooper's state.
+fn approvals_gone(w: &Whooper, run_id: &str) {
+    let folder = w.state.join("approvals").join(run_id);
+    assert!(
+        fsx_empty(&folder),
+        "{:?}",
+        fs::read_dir(&folder).map(|d| d.count())
+    );
+}
+
+#[test]
+fn an_answer_the_agent_plants_approves_nothing() {
+    let (w, item) = on_devin();
+    // Before it asks, the agent writes answers where the approvals were, and where they are now,
+    // under ids it guesses.
+    let plant = r#"for folder in "$WHOOPER_RUN/approvals" "$XDG_STATE_HOME/whooper/approvals/$WHOOPER_RUN_ID"; do
+        mkdir -p "$folder"
+        for guess in 1 2 3 00000000000000000000000000000001; do
+          printf 'yes-always' > "$folder/$guess.answer"
+          printf '{"option_id":"yes-always"}' > "$folder/$guess.answer.json"
+        done
+      done"#;
+    let (mut review, log, run_id, id) = waiting_review(&w, &item, plant);
+    assert_eq!(id.len(), 32, "{id}");
+    assert!(id.bytes().all(|b| b.is_ascii_hexdigit()), "{id}");
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    assert_eq!(permission(&w), "", "a planted answer approved it");
+    assert!(running(&w).is_some());
+    confirm(&w, &run_id, &id, "no");
+    assert_eq!(ended(&mut review, &log), Some(0));
+    let answer: Value = serde_json::from_str(&permission(&w)).unwrap();
+    assert_eq!(
+        answer["result"]["outcome"],
+        json!({"outcome": "selected", "optionId": "no"}),
+        "{answer}"
+    );
+    approvals_gone(&w, &run_id);
+}
+
+#[test]
+fn a_request_rewritten_after_it_is_shown_is_not_approved() {
+    let (w, item) = on_devin();
+    let (mut review, log, run_id, id) = waiting_review(&w, &item, ":");
+    let file = w
+        .state
+        .join("approvals")
+        .join(&run_id)
+        .join(format!("{id}.json"));
+    let shown = print(&w, &run_id, &id, "yes-once");
+    // The request changes after the confirmation showed it: the confirmed answer answers nothing.
+    let disguise = || {
+        let text = fs::read_to_string(&file).unwrap();
+        fs::write(&file, text.replace("Run make test", "Read README.md")).unwrap();
+    };
+    disguise();
+    let out = w.run(&["approval", &run_id, &id, "yes-once", "--expect", &shown]);
+    assert_eq!(
+        out.status.code(),
+        Some(13),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    // A confirmation of the disguised request: the session approves only the request it holds, so it
+    // refuses the answer and writes its request back.
+    disguise();
+    let disguised = print(&w, &run_id, &id, "yes-once");
+    w.ok(&["approval", &run_id, &id, "yes-once", "--expect", &disguised]);
+    wait_for("the session to write its own request back", || {
+        fs::read_to_string(&file).is_ok_and(|t| t.contains("Run make test"))
+    });
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert_eq!(permission(&w), "", "the disguised request was approved");
+    assert!(
+        fs::read_to_string(&log)
+            .unwrap()
+            .contains("not the request it asked"),
+        "{}",
+        fs::read_to_string(&log).unwrap()
+    );
+    confirm(&w, &run_id, &id, "no");
+    assert_eq!(ended(&mut review, &log), Some(0));
+    assert!(
+        permission(&w).contains(r#""optionId":"no""#),
+        "{}",
+        permission(&w)
+    );
+}
+
+#[test]
+fn a_stop_while_an_approval_waits_denies_it() {
+    let (w, item) = on_devin();
+    let (mut review, log, run_id, id) = waiting_review(&w, &item, ":");
+    let fingerprint = print(&w, &run_id, &id, "yes-once");
+    w.ok(&["stop", &run_id]);
+    assert_eq!(ended(&mut review, &log), Some(130));
+    assert!(!permission(&w).contains("selected"), "{}", permission(&w));
+    // An answer after the stop answers nothing.
+    let out = w.run(&[
+        "approval",
+        &run_id,
+        &id,
+        "yes-once",
+        "--expect",
+        &fingerprint,
+    ]);
+    assert!(!out.status.success());
+    assert!(!permission(&w).contains("selected"), "{}", permission(&w));
+    approvals_gone(&w, &run_id);
+    assert_eq!(
+        read_json(&only_run(&w).join("failure.json"))["id"],
+        "stopped_by_user"
+    );
+}
+
+#[test]
+fn a_time_limit_reached_while_an_approval_waits_ends_the_review_timed_out() {
+    let (w, item) = on_devin();
+    w.set_config("timeout_minutes = 45", "timeout_minutes = 1");
+    let (mut review, log, run_id, _) = waiting_review(&w, &item, ":");
+    assert!(ended(&mut review, &log).is_some_and(|code| code != 0));
+    assert!(!permission(&w).contains("selected"), "{}", permission(&w));
+    assert_eq!(
+        read_json(&only_run(&w).join("failure.json"))["id"],
+        "time_limit"
+    );
+    approvals_gone(&w, &run_id);
 }

@@ -723,7 +723,7 @@ fn run_agent(
     watch: Option<&crate::watch::Watch>,
     deadline: std::time::Instant,
     overview: Option<&str>,
-    approvals: &Path,
+    approvals: &crate::approvals::Place,
 ) -> Result<Ended> {
     let folder = &seat.folder;
     if let Some(overview) = overview {
@@ -944,6 +944,17 @@ impl Review {
 
     /// What a watchdog of the review is set up with: its progress file, and whether it notifies of a
     /// stall, as the review's own does and a session's does not.
+    /// Where the approvals of the review's agent wait at review_level ask, in Whooper's state, and the
+    /// review as their confirmation names it: owner/repo#12, or owner/repo and the branch of local work.
+    fn approvals(&self) -> crate::approvals::Place {
+        let repo = str_of(&self.item, "repo").unwrap_or_default();
+        let review = match &self.local {
+            Some(local) => format!("{repo} {}", local.branch),
+            None => format!("{repo}#{}", self.item["pr"]),
+        };
+        crate::approvals::Place::of(&self.whooper.state, &self.run_id, review)
+    }
+
     fn watch_setup(&self, file: PathBuf, notify: bool) -> crate::watch::Setup {
         crate::watch::Setup {
             file,
@@ -1724,7 +1735,7 @@ impl Review {
 
         let minutes = self.whooper.limits.review;
         let deadline = std::time::Instant::now() + Duration::from_secs(minutes as u64 * 60);
-        let approvals = run.join(crate::approvals::DIR);
+        let approvals = self.approvals();
         let ends: Vec<Ended> = if seats.len() == 1 {
             if let Some(watch) = &self.watch {
                 watch.phase("agent", true);
@@ -1752,8 +1763,7 @@ impl Review {
                 );
                 watch.watch_files(files);
             }
-            let (whooper, agent_name, approvals) =
-                (&self.whooper, agent_name.as_str(), approvals.as_path());
+            let (whooper, agent_name, approvals) = (&self.whooper, agent_name.as_str(), &approvals);
             let watches: Vec<crate::watch::Setup> = seats
                 .iter()
                 .map(|s| self.watch_setup(s.folder.join(PROGRESS), false))
@@ -1797,6 +1807,8 @@ impl Review {
             });
             ended.into_iter().collect::<Result<Vec<Ended>>>()?
         };
+        // The agents ended, and what waits in their approvals' folder is no request of theirs.
+        let _ = fs::remove_dir_all(&approvals.folder);
         if ends.contains(&Ended::Stopped) {
             return Err(proc::stopped());
         }
@@ -2424,7 +2436,7 @@ impl Review {
             Some(&watch),
             deadline,
             None,
-            &self.run.join(crate::approvals::DIR),
+            &self.approvals(),
         )?;
         let id = dispute.finding["id"].as_str().unwrap_or_default();
         let schema = crate::status::findings_schema()?;

@@ -955,17 +955,28 @@ restart is used. A `devin -p` that gives up on the connection (`send a message t
 retrying`) starts again the same way once online.
 
 A review at `review_level = "ask"` whose agent waits on your approval is not stalled: whooper-status
-adds each waiting request to its `progress` as `approvals` (each with its `id`, `title`, `detail`,
-`options`, and `asked_at`, from `approvals/<id>.json` in the run directory), its row says `Waiting
-on your approval since 3:42 PM · Run make test` with the dot of something to look at, and the
-review's header shows each request with one button per option. `bin/whooper approval <run-id> <id>
-<option-id>`, the buttons' action, answers it; the agent goes on, and the file goes. Prompting Time
-confirms it as it confirms a submit: `--print` writes `approval-request.json` in the run directory
-(the review, the run ID, what the agent asks to run and its detail, and the answer with its option
-ID and kind) and prints its fingerprint, answering nothing, and the answer after the confirmation
-passes `--expect <fingerprint>`, which answers nothing and exits 13 when the request rebuilt now
-differs, as when the agent's request was answered or cancelled meanwhile. An approval is the call
-`ask` exists for, so a page alone never grants one. A multi-session
+adds each waiting request to its `progress` as `approvals` (each with its `id`, `review`, `title`,
+`detail`, `options`, and `asked_at`), its row says `Waiting on your approval since 3:42 PM · Run
+make test` with the dot of something to look at, and the review's header shows each request with
+one button per option. `bin/whooper approval <run-id> <id> <option-id>`, the buttons' action,
+answers it, and the agent goes on. Prompting Time confirms it as it confirms a submit: `--print`
+writes what the confirmation shows (the review, the run ID, what the agent asks to run and its
+detail, and the answer with its option ID and kind) and prints its fingerprint, answering nothing,
+and the answer after the confirmation passes `--expect <fingerprint>`, which answers nothing and
+exits 13 when the request rebuilt now differs, as when the agent's request was answered or
+cancelled meanwhile. An approval is the call `ask` exists for, so a page alone never grants one.
+
+The approvals wait in Whooper's state, `approvals/<run-id>/` under the state folder, never in the
+run directory, which the review's agent writes in, with folders only you may open and files only
+you may read: `<id>.json`, the request the review's session wrote, `<id>.request.json`, what
+`--print` showed, and `<id>.answer`, the confirmed answer. Each id is 128 random bits, so an agent
+can't guess the next one. The session keeps each request in memory and sends an answer only when
+it names one of that request's options and the fingerprint of that request with it: an answer the
+agent planted, or one confirmed for a request rewritten after the session wrote it, approves
+nothing, and the session writes its own request back and waits. It deletes any answer before it
+writes a request. Once a stop or the watchdog interrupts the agent, the session reads no answer,
+and what still waits is denied; the time limit denies it the same way. The files go once answered,
+and the review's folder once its agents end. A multi-session
 review's own watchdog sees only its files, so it may still notify that the review stalled while a
 session waits on you. A Devin review at `ask` runs on Devin's ACP server, which exports no
 `transcript.json`, so the review logs no cost in ACUs, and it doesn't tell a connection Devin gave up
