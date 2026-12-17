@@ -1,9 +1,10 @@
 import { fireEvent as dom, screen, waitFor, within } from "@testing-library/dom";
+import { leafFields } from "solid-ditto";
 import { flush } from "solid-js";
 import { describe, expect, it } from "vitest";
 import * as fixtures from "./fixtures";
 import { appliesWhen } from "./Settings";
-import { boundsProblem } from "./settingsForm";
+import { boundsProblem, FIELDS } from "./settingsForm";
 import { renderWithFakeHost } from "./test/connect";
 
 // Solid applies updates in a microtask, so each event is followed by flush() to see its effect.
@@ -16,6 +17,8 @@ const fireEvent = {
 const field = (name: string | RegExp, group?: string) =>
   (group ? within(screen.getByRole("group", { name: group })) : screen).getByLabelText(name) as HTMLInputElement;
 const save = () => screen.getByRole("button", { name: "Save" });
+const search = (query: string) => fireEvent.input(screen.getByRole("searchbox", { name: "Search settings" }), query);
+const TOTAL = leafFields(FIELDS).length;
 
 async function openSettings(settings?: Record<string, unknown>) {
   const host = renderWithFakeHost({ openOnReady: "/", settings });
@@ -156,6 +159,51 @@ describe("the Settings tab", () => {
     fireEvent.click(screen.getByRole("button", { name: "Revert" }));
     expect(field("Stop an answer after")).toHaveValue(10);
     expect(save()).toBeDisabled();
+  });
+
+  it("searching shows only matching settings with a count", async () => {
+    await openSettings();
+    search("timeout");
+    const input = field("Stop a review after");
+    search("review timeout");
+    // The same input, not a new one: a narrower search keeps the fields it still shows drawn.
+    expect(field("Stop a review after")).toBe(input);
+    // [ask] timeout_minutes matches too: its description says it answers a question about a review.
+    expect(field("Stop an answer after")).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Days" })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Poll every")).not.toBeInTheDocument();
+    expect(screen.getByText(`2 of ${TOTAL} settings`)).toBeInTheDocument();
+    expect([...screen.getByRole("group", { name: "Review runs" }).querySelectorAll("legend mark")].map((mark) => mark.textContent)).toEqual(["Review"]);
+  });
+
+  it("an edit hidden by the search is still saved", async () => {
+    const host = await openSettings();
+    search("timeout");
+    fireEvent.input(field("Stop a review after"), "50");
+    expect(screen.queryByText(/hidden by the search/)).not.toBeInTheDocument();
+    search("days");
+    expect(screen.queryByLabelText("Stop a review after")).not.toBeInTheDocument();
+    expect(screen.getByText("1 changed setting is hidden by the search.")).toBeInTheDocument();
+    // Enter in the box doesn't press Save.
+    expect(dom.keyDown(screen.getByRole("searchbox", { name: "Search settings" }), { key: "Enter" })).toBe(false);
+    expect(host.calls("save-settings")).toEqual([]);
+    fireEvent.click(save());
+    await screen.findByText(/^Saved\./);
+    expect(host.calls("save-settings")).toEqual([[JSON.stringify({ review: { timeout_minutes: 50 } })]]);
+  });
+
+  it("no match offers Clear", async () => {
+    await openSettings();
+    search("zzz");
+    expect(screen.getByText(/^No settings match “zzz”\.\s*$/)).toBeInTheDocument();
+    expect(screen.queryByLabelText("Poll every")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    expect(screen.getByRole("searchbox", { name: "Search settings" })).toHaveValue("");
+    expect(screen.queryByText(/No settings match/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/ of \d+ settings$/)).not.toBeInTheDocument();
+    expect(field("Poll every")).toHaveValue(15);
+    expect(screen.getByRole("group", { name: "Days" })).toBeInTheDocument();
+    expect(field("Stop a review after")).toHaveValue(60);
   });
 
   it("words when each kind of change applies", () => {

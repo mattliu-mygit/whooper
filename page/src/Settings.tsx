@@ -1,5 +1,23 @@
 import { createMemo, createSignal, createUniqueId, For, onSettled, Show } from "solid-js";
-import { Button, Checkbox, fieldKey, formValue, NumberField, Select, Textarea, TextField, valueAt, type FormValue, type LeafField, type SettingField } from "solid-ditto";
+import {
+  Button,
+  Checkbox,
+  fieldKey,
+  formValue,
+  Highlight,
+  leafFields,
+  NumberField,
+  searchSettingFields,
+  Select,
+  SettingsSearch,
+  SettingsSearchNotes,
+  Textarea,
+  TextField,
+  valueAt,
+  type FormValue,
+  type LeafField,
+  type SettingField,
+} from "solid-ditto";
 import { FIELDS, problems, toSave, type Settings } from "./settingsForm";
 import type { PageStore } from "./store";
 import { TabHeader } from "./TabHeader";
@@ -40,6 +58,9 @@ export function appliesWhen(changes: Settings, nextRound: string | null): string
  * Each field shows why its value would be refused as it changes, and Save sends only the changed
  * settings once none is refused. whooper-settings set checks them again and refuses with its reason.
  * After a save, the tab says when the change applies.
+ * The search box above the fields shows only the settings that match, as VS Code's settings editor
+ * does. Searching only hides fields: edits to hidden ones stay in the draft and Save sends them, and
+ * a line says how many the search hides.
  */
 export function SettingsTab(props: { store: PageStore }) {
   const store = props.store;
@@ -49,6 +70,7 @@ export function SettingsTab(props: { store: PageStore }) {
   const [saving, setSaving] = createSignal(false);
   const [refusal, setRefusal] = createSignal<string | null>(null);
   const [note, setNote] = createSignal<string | null>(null);
+  const [query, setQuery] = createSignal("");
   let disposed = false;
 
   const value = (field: LeafField) => draft()[fieldKey(field)] ?? formValue(field, valueAt(saved(), field.path));
@@ -56,6 +78,14 @@ export function SettingsTab(props: { store: PageStore }) {
   const changes = createMemo(() => (saved() ? toSave(saved()!, draft()) : {}));
   const dirty = () => Object.keys(changes()).length > 0;
   const refused = () => Object.keys(errors()).length > 0;
+  const found = createMemo(() => searchSettingFields(FIELDS, query()));
+  const shown = createMemo(() => new Set(leafFields(found().fields).map(fieldKey)));
+  // Edits the search hides; a draft value equal to the saved one is no change, so it isn't counted.
+  const hiddenEdits = () => {
+    const settings = saved();
+    if (!settings) return 0;
+    return Object.entries(draft()).filter(([key, value]) => !shown().has(key) && Object.keys(toSave(settings, { [key]: value })).length > 0).length;
+  };
 
   async function load() {
     setLoadError(null);
@@ -118,7 +148,12 @@ export function SettingsTab(props: { store: PageStore }) {
             </Show>
           }
         >
-          <For each={FIELDS}>{(field) => <FieldView field={field} value={value} errors={errors()} onChange={change} disabled={saving()} />}</For>
+          {/* Enter in the box only searches; in a form it would otherwise press Save. */}
+          <div class="w-settings-search" onKeyDown={(event) => event.key === "Enter" && event.target instanceof HTMLInputElement && event.target.type === "search" && event.preventDefault()}>
+            <SettingsSearch value={query()} onInput={setQuery} count={found().count} total={found().total} />
+            <SettingsSearchNotes query={query()} count={found().count} hiddenEdits={hiddenEdits()} onClear={() => setQuery("")} />
+          </div>
+          <FieldList fields={found().fields} words={found().words} value={value} errors={errors()} onChange={change} disabled={saving()} />
           <div class="w-save-bar">
             <div class="w-save-text">
               <Show
@@ -155,8 +190,34 @@ export function SettingsTab(props: { store: PageStore }) {
   );
 }
 
-/** One field with why its value would be refused, or a group of fields as a fieldset with its title as the legend. */
-function FieldView(props: { field: SettingField; value: (field: LeafField) => FormValue; errors: Record<string, string>; onChange(field: LeafField, value: FormValue): void; disabled: boolean }) {
+interface FieldProps {
+  /** The search's words, which each title and description that takes markup marks. */
+  words: readonly string[];
+  value: (field: LeafField) => FormValue;
+  errors: Record<string, string>;
+  onChange(field: LeafField, value: FormValue): void;
+  disabled: boolean;
+}
+
+/**
+ * Fields in order, keyed by path: the search draws each group it prunes as a new object, and keying
+ * by path keeps a field drawn, with its focus and caret, as the query changes around it.
+ */
+function FieldList(props: FieldProps & { fields: readonly SettingField[] }) {
+  return (
+    <For each={props.fields} keyed={(field) => field.path.join(".")}>
+      {(field) => <FieldView field={field()} words={props.words} value={props.value} errors={props.errors} onChange={props.onChange} disabled={props.disabled} />}
+    </For>
+  );
+}
+
+/**
+ * One field with why its value would be refused, or a group of fields as a fieldset with its title as
+ * the legend. A path keeps its kind, so the kind is read once; a group's fields change with the search.
+ * The search's words are marked where the control takes markup: legends, checkbox labels, and the
+ * list's label and hint. TextField, NumberField, and Select take their label and hint as text.
+ */
+function FieldView(props: FieldProps & { field: SettingField }) {
   const field = props.field;
   const hint = field.description ?? undefined;
   const error = () => (field.kind === "group" ? undefined : props.errors[fieldKey(field)]);
@@ -164,11 +225,17 @@ function FieldView(props: { field: SettingField; value: (field: LeafField) => Fo
     case "group":
       return (
         <fieldset class="w-settings-group">
-          <legend>{field.title}</legend>
+          <legend>
+            <Highlight text={field.title} words={props.words} />
+          </legend>
           <Show when={hint}>
-            <p class="w-hint">{hint}</p>
+            {(text) => (
+              <p class="w-hint">
+                <Highlight text={text()} words={props.words} />
+              </p>
+            )}
           </Show>
-          <For each={field.fields}>{(child) => <FieldView field={child} value={props.value} errors={props.errors} onChange={props.onChange} disabled={props.disabled} />}</For>
+          <FieldList fields={props.field.kind === "group" ? props.field.fields : []} words={props.words} value={props.value} errors={props.errors} onChange={props.onChange} disabled={props.disabled} />
         </fieldset>
       );
     case "integer":
@@ -203,7 +270,9 @@ function FieldView(props: { field: SettingField; value: (field: LeafField) => Fo
     case "choices":
       return (
         <fieldset class="w-settings-choices" aria-invalid={error() ? "true" : undefined}>
-          <legend>{field.title}</legend>
+          <legend>
+            <Highlight text={field.title} words={props.words} />
+          </legend>
           <div class="w-settings-choice-row">
             <For each={field.options}>
               {(option) => (
@@ -220,7 +289,11 @@ function FieldView(props: { field: SettingField; value: (field: LeafField) => Fo
             </For>
           </div>
           <Show when={hint}>
-            <p class="w-hint">{hint}</p>
+            {(text) => (
+              <p class="w-hint">
+                <Highlight text={text()} words={props.words} />
+              </p>
+            )}
           </Show>
           <Show when={error()}>{(text) => <p class="w-error">{text()}</p>}</Show>
         </fieldset>
@@ -228,9 +301,18 @@ function FieldView(props: { field: SettingField; value: (field: LeafField) => Fo
     case "switch":
       return (
         <div class="w-settings-switch">
-          <Checkbox label={field.title} checked={props.value(field) === true} disabled={props.disabled} onChange={(event) => props.onChange(field, event.currentTarget.checked)} />
+          <Checkbox
+            label={<Highlight text={field.title} words={props.words} />}
+            checked={props.value(field) === true}
+            disabled={props.disabled}
+            onChange={(event) => props.onChange(field, event.currentTarget.checked)}
+          />
           <Show when={hint}>
-            <p class="w-hint">{hint}</p>
+            {(text) => (
+              <p class="w-hint">
+                <Highlight text={text()} words={props.words} />
+              </p>
+            )}
           </Show>
         </div>
       );
@@ -239,7 +321,7 @@ function FieldView(props: { field: SettingField; value: (field: LeafField) => Fo
       return (
         <div class="w-settings-list">
           <label class="w-settings-label" for={id}>
-            {field.title}
+            <Highlight text={field.title} words={props.words} />
           </label>
           <Textarea
             id={id}
@@ -252,7 +334,15 @@ function FieldView(props: { field: SettingField; value: (field: LeafField) => Fo
             onInput={(event) => props.onChange(field, event.currentTarget.value)}
           />
           <p id={`${id}-hint`} class="w-hint">
-            One per line.{hint ? ` ${hint}` : ""}
+            One per line.
+            <Show when={hint}>
+              {(text) => (
+                <>
+                  {" "}
+                  <Highlight text={text()} words={props.words} />
+                </>
+              )}
+            </Show>
           </p>
         </div>
       );

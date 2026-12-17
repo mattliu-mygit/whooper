@@ -13,8 +13,8 @@
 // underline, pick, and open for ⌘F, that the walkthrough's decision bar folds and opens with Hide
 // and d, that the Diff keeps its dense rows, that the Ask panel's Jump to latest
 // covers none of the conversation, that small quiet text and every draft comment's text
-// keep 4.5:1 or more on their backgrounds in both themes, and that a left-out draft comment's
-// background differs from an included one's, and that a review waiting in Reviewing's queue drags
+// keep 4.5:1 or more on their backgrounds in both themes, the settings search's count and the
+// words it marks included, and that a left-out draft comment's background differs from an included one's, and that a review waiting in Reviewing's queue drags
 // by its handle and moves with Alt+↑, and the next round's drags up into the running round's. Run
 // `npx playwright install webkit` once, then `npm run check:webkit`.
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
@@ -613,8 +613,12 @@ async function main() {
       await shaded.frame.locator(".w-file-counts").first().waitFor();
       const diff = await contrasts(shaded);
       await shaded.tab.goto(`${origin}/host/index.html?route=/settings&theme=${theme}`);
-      await shaded.frame.locator(".pt-field-hint").first().waitFor();
+      // A search, so the count and the words it marks in muted hints are measured too.
+      await shaded.frame.getByRole("searchbox", { name: "Search settings" }).fill("review");
+      await shaded.frame.locator(".w-hint mark").first().waitFor();
       const settings = await contrasts(shaded);
+      if (!settings.quiet.some((text) => text.what.startsWith("mark.")) || !settings.quiet.some((text) => text.what.includes("pt-settings-search-count")))
+        throw new Error(`The ${theme} Settings measured no search count or marked word in --s-text-muted.`);
       await shaded.tab.close();
       const quiet = [...walkthrough.quiet, ...diff.quiet, ...settings.quiet];
       if (walkthrough.quiet.length < 10 || diff.quiet.length < 10 || settings.quiet.length === 0)

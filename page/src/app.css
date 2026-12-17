@@ -1410,7 +1410,12 @@ ul {
   box-shadow: inset 2px 0 0 var(--s-border-interactive);
 }
 
-/* Settings: one fieldset per table of config.toml, then the bar that saves them. */
+/* Settings: the search box and its notes, one fieldset per table of config.toml, then the bar that saves them. */
+.w-settings-search {
+  display: grid;
+  gap: var(--s-space-8);
+}
+
 .w-settings-group,
 .w-settings-choices {
   display: grid;
