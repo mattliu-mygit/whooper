@@ -75,6 +75,10 @@ export interface FakeHostOptions {
    * request whooper review-message comment --print wrote, and returns whether the user confirmed.
    * Without it every comment is cancelled. */
   confirmComment?: (text: string) => boolean | Promise<boolean>;
+  /** Prompting Time's confirmation of an answer to an approval a review's agent waits on
+   * (answer-approval): gets the text it would show for the request whooper approval --print wrote, and
+   * returns whether the user confirmed. Without it every answer is cancelled. */
+  confirmApproval?: (text: string) => boolean | Promise<boolean>;
   /** Prompting Time's confirmation of an approval or a withdrawal of one (approve-review,
    * withdraw-approval): gets the text it would show for the request whooper review-decision --print
    * wrote, and returns whether the user confirmed. Without it every change is cancelled. */
@@ -1528,14 +1532,28 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         return { pr: runId, queued: options.status.queued!.map(name), pulled: joins };
       }
       case "answer-approval": {
-        // As whooper approval: the review's agent goes on, so the approval leaves its progress.
+        if (args.some((arg) => arg.startsWith("--print") || arg.startsWith("--expect")))
+          throw new Error("answer-approval asks to confirm first, so Prompting Time adds --print and --expect itself.");
+        // As whooper approval: Prompting Time confirms the request --print wrote, and then the review's
+        // agent goes on, so the approval leaves its progress.
         const [id, option] = rest;
         const review = options.status?.reviews?.find((r) => r.run_id === runId);
         const approval = review?.progress?.approvals?.find((a) => a.id === id);
-        if (!approval) throw new Error(`whooper approval: review ${runId} waits on no approval ${id}`);
+        if (!approval) throw new CallError(`whooper approval: nothing answered: review ${runId} waits on no approval ${id}`, { stage: "preview", exit_code: 1 });
         const chosen = approval.options.find((o) => o.option_id === option);
-        if (!chosen) throw new Error(`whooper approval: approval ${id} has no option ${option}`);
-        review!.progress!.approvals = review!.progress!.approvals!.filter((a) => a.id !== id);
+        if (!chosen) throw new CallError(`whooper approval: nothing answered: approval ${id} has no option ${option}`, { stage: "preview", exit_code: 1 });
+        const request = {
+          review: `${review!.repo}#${review!.pr}`,
+          run_id: runId,
+          agent_asks: approval.title,
+          detail: approval.detail,
+          answer: chosen.label,
+          option_id: option,
+          kind: chosen.kind,
+        };
+        if (!(await options.confirmApproval?.(JSON.stringify(request, null, 2)))) throw new CallError("Nothing ran: the confirmation was cancelled.", { stage: "cancelled" });
+        const answered = { ...review!, progress: { ...review!.progress!, approvals: review!.progress!.approvals!.filter((a) => a.id !== id) } };
+        options.status = { ...options.status, reviews: options.status!.reviews!.map((r) => (r.run_id === runId ? answered : r)) };
         changed([`runs/${runId}/approvals`]);
         return `Answered ${approval.title}: ${chosen.label}\n`;
       }

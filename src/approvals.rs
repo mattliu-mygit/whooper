@@ -1,7 +1,7 @@
 //! The approvals a review's agent waits on at [agents.<agent>] review_level ask (src/agent/session.rs),
 //! one file each in the review's run folder, approvals/<id>.json, which whooper status lists in the
 //! running review's progress for the queue and the review's page. whooper approval <run-id> <id>
-//! <option-id>, the page's answer, writes approvals/<id>.answer, which the review reads, sends to the
+//! <option-id>, the page's answer once Prompting Time confirmed it (command), writes approvals/<id>.answer, which the review reads, sends to the
 //! agent, and then deletes both files. The id is a number the review's process counts up, so the
 //! sessions of a review with several never share one.
 
@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use crate::fail;
-use crate::fsx::{self, Result};
+use crate::fsx::{self, Exit, Result};
 
 /// The folder in a review's run folder that holds its waiting approvals.
 pub const DIR: &str = "approvals";
@@ -70,39 +70,82 @@ pub fn waiting(run: &Path) -> Vec<Value> {
     found.into_iter().map(|(_, v)| v).collect()
 }
 
-/// whooper approval <run-id> <id> <option-id>: answers approval id that review run-id's agent waits
-/// on with one of its options. Refuses an approval the review does not wait on, and an option the
-/// approval does not offer.
-pub fn command(state: &Path, run_id: &str, id: &str, option: &str) -> Result<()> {
-    let run = crate::status::run_dir(state, run_id, "whooper approval")?;
+/// The file whooper approval --print writes its request to, in the run folder, whose SHA-256 is the
+/// fingerprint Prompting Time's confirmation shows it by.
+const REQUEST_FILE: &str = "approval-request.json";
+
+/// whooper approval <run-id> <id> <option-id> [--print | --expect <sha256>]: answers approval id that
+/// review run-id's agent waits on with one of its options. Refuses an approval the review does not
+/// wait on, and an option the approval does not offer. Prompting Time confirms it as it confirms a
+/// submit, since an approval is what lets the agent run the call: --print writes the request (the
+/// review, what the agent asks to do, and the answer) to REQUEST_FILE, prints its fingerprint, and
+/// answers nothing; with --expect, a request rebuilt now whose fingerprint differs answers nothing
+/// and exits CHANGED_EXIT.
+pub fn command(
+    state: &Path,
+    run_id: &str,
+    id: &str,
+    option: &str,
+    print: bool,
+    expect: Option<&str>,
+) -> Result<()> {
+    let command = "whooper approval";
+    let run = crate::status::run_dir(state, run_id, command)?;
     let folder = run.join(DIR);
     let record = id
         .parse::<u64>()
         .ok()
         .and_then(|_| fsx::read_json(&request(&folder, id)));
     let Some(record) = record else {
-        fail!("whooper approval: review {run_id} waits on no approval {id}")
+        fail!("{command}: nothing answered: review {run_id} waits on no approval {id}")
     };
-    let options: Vec<&str> = record["options"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|o| o["option_id"].as_str())
-        .collect();
-    if !options.contains(&option) {
+    let options = record["options"].as_array().cloned().unwrap_or_default();
+    let Some(chosen) = options.iter().find(|o| o["option_id"] == option) else {
+        let ids: Vec<&str> = options
+            .iter()
+            .filter_map(|o| o["option_id"].as_str())
+            .collect();
         fail!(
-            "whooper approval: approval {id} has no option {option}; it has {}",
-            options.join(", ")
+            "{command}: nothing answered: approval {id} has no option {option}; it has {}",
+            ids.join(", ")
         )
+    };
+    let ran = fsx::read_json(&run.join("run.json")).unwrap_or_default();
+    let review = match (ran["repo"].as_str(), ran["pr"].as_i64()) {
+        (Some(repo), Some(pr)) => format!("{repo}#{pr}"),
+        _ => run_id.to_string(),
+    };
+    let label = chosen["label"].as_str().unwrap_or(option);
+    let asked = json!({
+        "review": review,
+        "run_id": run_id,
+        "agent_asks": record["title"],
+        "detail": record["detail"],
+        "answer": label,
+        "option_id": option,
+        "kind": chosen["kind"],
+    });
+    let printed = fsx::pretty(&asked);
+    let fingerprint = crate::review_message::digest(&printed);
+    if let Some(expect) = expect.filter(|e| *e != fingerprint) {
+        return Err(Exit::new(
+            crate::submit::CHANGED_EXIT,
+            format!(
+                "{command}: nothing answered: the request changed since --print showed it, so its fingerprint is now {fingerprint}, not {expect}. Run with --print to show it again."
+            ),
+        ));
+    }
+    let request_file = run.join(REQUEST_FILE);
+    fsx::write_file(&request_file, &printed, false)?;
+    if print {
+        println!(
+            "printed the request to {}; nothing answered",
+            request_file.display()
+        );
+        println!("fingerprint: {fingerprint}");
+        return Ok(());
     }
     fsx::write_file(&answer_file(&folder, id), option, false)?;
-    let label = record["options"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|o| o["option_id"] == option)
-        .and_then(|o| o["label"].as_str())
-        .unwrap_or(option);
     println!(
         "Answered {}: {label}",
         record["title"].as_str().unwrap_or("the approval")

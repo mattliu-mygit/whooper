@@ -7,6 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
+use sha2::Digest;
 
 use crate::common::*;
 
@@ -243,7 +244,54 @@ fn an_ask_level_review_shows_its_approval_and_continues_after_the_answer() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    w.ok(&["approval", &run_id, id, "yes-once"]);
+    // Prompting Time confirms an approval as it does a submit: --print saves the request, which says
+    // the review, what the agent asks to run, and the answer, and answers nothing; --expect answers
+    // only the request whose fingerprint the confirmation showed.
+    let printed = w.ok(&["approval", &run_id, id, "yes-once", "--print"]);
+    let fingerprint = printed
+        .lines()
+        .last()
+        .unwrap()
+        .strip_prefix("fingerprint: ")
+        .unwrap()
+        .to_string();
+    let text = fs::read_to_string(only_run(&w).join("approval-request.json")).unwrap();
+    assert_eq!(
+        format!("{:x}", sha2::Sha256::digest(text.as_bytes())),
+        fingerprint
+    );
+    let request: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+        request,
+        json!({"review": "sample-org/plain-repo#12", "run_id": run_id,
+               "agent_asks": "Run make test", "detail": "make test",
+               "answer": "Yes", "option_id": "yes-once", "kind": "allow_once"}),
+        "{request}"
+    );
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert!(!w.fakes.join("permission").exists(), "--print answered");
+    assert!(running(&w).is_some());
+    // A request that is not the one the confirmation showed answers nothing.
+    let out = w.run(&["approval", &run_id, id, "yes-once", "--expect", "0000"]);
+    assert_eq!(
+        out.status.code(),
+        Some(13),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("nothing answered"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    w.ok(&[
+        "approval",
+        &run_id,
+        id,
+        "yes-once",
+        "--expect",
+        &fingerprint,
+    ]);
     assert_eq!(
         ends(&mut review, 30),
         Some(0),

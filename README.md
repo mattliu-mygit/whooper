@@ -224,7 +224,9 @@ review may do** in Prompting Time):
   accept-edits mode, asks before each command its rules don't allow; Codex asks before anything but
   the reads it trusts. Each request shows on the review's page with the AI's options, such as Yes,
   Always, and No, and the queue's row says `Waiting on your approval since 3:42 PM · Run make test`.
-  The review waits for your answer, within `[review] timeout_minutes`, which keeps running.
+  Prompting Time confirms your answer before the agent gets it, showing the review, what the agent
+  asks to run, and the option you chose. The review waits for your answer, within `[review]
+  timeout_minutes`, which keeps running.
 - `"full"`: everything allowed without asking, on this Mac: Devin's dangerous mode, or Codex with no
   sandbox. Every command says `whooper: warning: [agents.<ai>] review_level is full ...` once, so the
   setting isn't forgotten.
@@ -957,9 +959,19 @@ adds each waiting request to its `progress` as `approvals` (each with its `id`, 
 `options`, and `asked_at`, from `approvals/<id>.json` in the run directory), its row says `Waiting
 on your approval since 3:42 PM · Run make test` with the dot of something to look at, and the
 review's header shows each request with one button per option. `bin/whooper approval <run-id> <id>
-<option-id>`, the buttons' action, answers it; the agent goes on, and the file goes. A multi-session
+<option-id>`, the buttons' action, answers it; the agent goes on, and the file goes. Prompting Time
+confirms it as it confirms a submit: `--print` writes `approval-request.json` in the run directory
+(the review, the run ID, what the agent asks to run and its detail, and the answer with its option
+ID and kind) and prints its fingerprint, answering nothing, and the answer after the confirmation
+passes `--expect <fingerprint>`, which answers nothing and exits 13 when the request rebuilt now
+differs, as when the agent's request was answered or cancelled meanwhile. An approval is the call
+`ask` exists for, so a page alone never grants one. A multi-session
 review's own watchdog sees only its files, so it may still notify that the review stalled while a
-session waits on you.
+session waits on you. A Devin review at `ask` runs on Devin's ACP server, which exports no
+`transcript.json`, so the review logs no cost in ACUs, and it doesn't tell a connection Devin gave up
+on (which `devin -p` reports and Whooper restarts once online) from any other failed turn. A stop, or
+`[review] timeout_minutes`, reached while eevee opens the session takes effect once eevee's setup
+returns, which waits up to 180 seconds for each of Devin's or Codex's answers.
 
 An ask works the same way with `[ask] stall_minutes` (5), in `asks/<n>.progress.json`, which
 whooper show gives as the ask's `progress`; it resumes its session, told its last turn was cut, and

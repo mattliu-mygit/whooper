@@ -65,13 +65,37 @@ describe("a review that waits on an approval", () => {
     expect(row().querySelector(".w-row-detail")!.textContent).toBe("widgets#133 · @ana · Waiting on your approval · Run make test · 3 min");
   }, 30_000);
 
-  it("shows the request and its options in the review's header, and an option answers it", async () => {
+  it("shows the request and its options in the review's header, and an option answers it once Prompting Time confirms it", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: NOW });
-    const host = openReview(NAME_RUN, {}, { status: waitingStatus() });
+    const confirmApproval = vi.fn().mockResolvedValue(true);
+    const host = openReview(NAME_RUN, {}, { status: waitingStatus(), confirmApproval });
     const banner = await screen.findByRole("alert", { name: "The agent asks: Run make test" }, SLOW);
     expect(banner).toHaveTextContent("make test");
     expect(within(banner).getByRole("button", { name: "No" })).toBeInTheDocument();
     fireEvent.click(within(banner).getByRole("button", { name: "Yes" }));
     await waitFor(() => expect(host.calls("answer-approval")).toEqual([[NAME_RUN, "1", "yes-once"]]));
+    // The confirmation shows the review, what the agent asks to run, and the answer.
+    await waitFor(() => expect(confirmApproval).toHaveBeenCalledTimes(1));
+    expect(JSON.parse(confirmApproval.mock.calls[0][0] as string)).toEqual({
+      review: "example-org/widgets#133",
+      run_id: NAME_RUN,
+      agent_asks: "Run make test",
+      detail: "make test",
+      answer: "Yes",
+      option_id: "yes-once",
+      kind: "allow_once",
+    });
+    await waitFor(() => expect(screen.queryByRole("alert", { name: "The agent asks: Run make test" })).toBeNull());
+  }, 30_000);
+
+  it("answers nothing when the confirmation is cancelled, and the request stays", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+    const confirmApproval = vi.fn().mockResolvedValue(false);
+    openReview(NAME_RUN, {}, { status: waitingStatus(), confirmApproval });
+    const banner = await screen.findByRole("alert", { name: "The agent asks: Run make test" }, SLOW);
+    fireEvent.click(within(banner).getByRole("button", { name: "Yes" }));
+    await waitFor(() => expect(confirmApproval).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText(/Nothing ran: the confirmation was cancelled\./)).toBeInTheDocument();
+    expect(screen.getByRole("alert", { name: "The agent asks: Run make test" })).toBeInTheDocument();
   }, 30_000);
 });
