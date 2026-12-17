@@ -475,18 +475,16 @@ fn counts(folder: &Path) -> Vec<usize> {
 }
 
 #[test]
-fn a_round_runs_at_most_2_reviews_at_once_while_the_users_own_request_is_next() {
+fn a_round_runs_parallel_reviews_at_once_when_each_is_one_you_asked_for() {
     let w = Whooper::new();
     let agents = w.root().join("agents");
-    let head = fake_prs(&w, &[12, 13, 14, 15], 3, &counted(&agents, 1.5));
-    // GitHub requests only #15; #12, #13, and #14 are the user's own requests on the recheck list.
-    fs::write(
-        w.fakes.join("requested"),
-        "https://github.com/sample-org/plain-repo/pull/15\n",
-    )
-    .unwrap();
+    let gate = w.root().join("gate");
+    let prs = [12, 13, 14, 15, 16];
+    let head = fake_prs(&w, &prs, 5, &gated(&agents, &gate));
+    // GitHub requests none; every PR is the user's own request on the recheck list.
+    fs::write(w.fakes.join("requested"), "").unwrap();
     fs::create_dir_all(w.state.join("rechecks")).unwrap();
-    for n in [12, 13, 14] {
+    for n in prs {
         let mut item = work_item("sample-org/plain-repo", n, &head);
         item["source"] = json!("request");
         fs::write(
@@ -496,29 +494,25 @@ fn a_round_runs_at_most_2_reviews_at_once_while_the_users_own_request_is_next() 
         )
         .unwrap();
     }
-    let out = w.run(&["round"]);
-    let text =
-        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
-    assert!(out.status.success(), "{text}");
+    let log = w.root().join("log");
+    let mut round = w.start(&["round"], &log);
+    wait_for("five reviews to run", || {
+        fs::read_dir(agents.join("running")).map_or(0, |d| d.count()) == 5
+            || round.0.try_wait().unwrap().is_some()
+    });
+    fs::write(&gate, "").unwrap();
     assert_eq!(
-        started_reviews(&text),
-        [12, 13, 14, 15].map(|n| format!("sample-org/plain-repo#{n}")),
-        "{text}"
+        ends(&mut round, 60),
+        Some(0),
+        "{}",
+        fs::read_to_string(&log).unwrap()
     );
-    // #14 waited for one of the first two to end; the GitHub request then ran beside them.
-    let counts = counts(&agents);
-    assert_eq!(counts.len(), 4, "{text}");
-    assert!(counts[..3].iter().all(|&c| c <= 2), "{counts:?} {text}");
-    assert!(
-        text.contains(
-            "--- sample-org/plain-repo#14 waits until fewer than 2 reviews run: you asked for this review"
-        ),
-        "{text}"
-    );
-    assert!(!text.contains("#15 waits"), "{text}");
+    let text = fs::read_to_string(&log).unwrap();
+    assert_eq!(counts(&agents).iter().max(), Some(&5), "{text}");
+    assert!(!text.contains("waits until fewer than"), "{text}");
     assert_eq!(
         outcomes(&w).iter().filter(|(_, o)| o == "reviewed").count(),
-        4,
+        5,
         "{text}"
     );
 }
@@ -527,18 +521,55 @@ fn a_round_runs_at_most_2_reviews_at_once_while_the_users_own_request_is_next() 
 fn a_round_runs_at_most_2_reviews_at_once_while_the_load_average_is_above_busy_load_per_cpu() {
     let w = Whooper::new();
     let agents = w.root().join("agents");
-    fake_prs(&w, &[12, 13, 14], 3, &counted(&agents, 1.0));
+    let gate = w.root().join("gate");
+    fake_prs(&w, &[12, 13, 14], 3, &gated(&agents, &gate));
     // A limit of 0 a core: any load holds the round to 2.
     w.set_config("busy_load_per_cpu = 1000\n", "busy_load_per_cpu = 0\n");
-    let out = w.run(&["round"]);
-    let text =
-        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
-    assert!(out.status.success(), "{text}");
+    let log = w.root().join("log");
+    let mut round = w.start(&["round"], &log);
+    // While two run, round.json says why the third waits, and its queued row says so.
+    let mut held = Value::Null;
+    wait_for("the round to hold the third review", || {
+        let status = w.status();
+        let found = status["queued"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|q| q["pr"] == 14);
+        if found && !status["round"]["held"].is_null() {
+            held = status;
+            return true;
+        }
+        round.0.try_wait().unwrap().is_some()
+    });
+    let why = held["round"]["held"].as_str().unwrap_or_default();
+    assert!(why.starts_with("the Mac is busy (load "), "{held}");
+    let row = held["queued"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|q| q["pr"] == 14)
+        .unwrap();
+    assert_eq!(
+        row["words"],
+        json!(format!("first review · starts next · held: {why}")),
+        "{held}"
+    );
+    fs::write(&gate, "").unwrap();
+    assert_eq!(
+        ends(&mut round, 60),
+        Some(0),
+        "{}",
+        fs::read_to_string(&log).unwrap()
+    );
+    let text = fs::read_to_string(&log).unwrap();
     let counts = counts(&agents);
     assert_eq!(counts.len(), 3, "{text}");
     assert!(counts.iter().all(|&c| c <= 2), "{counts:?} {text}");
     assert!(
-        text.contains("--- sample-org/plain-repo#14 waits until fewer than 2 reviews run: the 1-minute load average is "),
+        text.contains(
+            "--- sample-org/plain-repo#14 waits until fewer than 2 reviews run: the Mac is busy (load "
+        ),
         "{text}"
     );
     // A limit that is not a number, 0 or more, is refused.

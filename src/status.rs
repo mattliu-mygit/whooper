@@ -891,6 +891,8 @@ struct Queued {
     ahead: usize,
     starts_at: Option<i64>,
     can_start: bool,
+    /// Why the running round holds its queue at fewer reviews than [review] parallel (round.json's held).
+    held: Option<String>,
     run_id: Option<String>,
     title: Value,
     author: Value,
@@ -923,7 +925,7 @@ impl Queued {
             "start": self.start,
             "ahead": self.ahead,
             "starts_at": self.starts_at.map(local_time),
-            "words": waiting_words(self.kind, false, self.start, self.ahead, self.starts_at),
+            "words": waiting_words(self.kind, false, self.start, self.ahead, self.starts_at, self.held.as_deref()),
             "can_start": self.can_start && self.run_id.is_some(),
         })
     }
@@ -1193,6 +1195,12 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// Why the running round holds its queue at fewer reviews than [review] parallel, as round.json's
+    /// held says, such as "the Mac is busy (load 29.5)".
+    fn held(&self) -> Option<&str> {
+        self.round.as_ref()?["held"].as_str()
+    }
+
     /// Where the running round's queue holds repo's PR pr: how many PRs wait ahead of it, as
     /// round.json lists them.
     fn round_place(&self, repo: &str, pr: i64) -> Option<usize> {
@@ -1344,6 +1352,7 @@ impl<'a> Reader<'a> {
                 ahead,
                 starts_at,
                 can_start,
+                held: self.held().map(String::from),
                 run_id: run.map(|r| fsx::name_of(&r.path)),
                 title: field("title"),
                 author: field("author"),
@@ -1386,7 +1395,14 @@ impl<'a> Reader<'a> {
             return None;
         }
         let (noun, _) = crate::round::noun(listed);
-        let words = waiting_words(noun, true, queued.start, queued.ahead, queued.starts_at);
+        let words = waiting_words(
+            noun,
+            true,
+            queued.start,
+            queued.ahead,
+            queued.starts_at,
+            self.held(),
+        );
         Some(json!({
             "kind": noun,
             "head_sha": listed.get("head_sha"),
@@ -1449,7 +1465,7 @@ impl<'a> Reader<'a> {
                 "runs_now": self.runs_now(repo, pr),
                 "start": start,
                 "ahead": ahead,
-                "words": start_words("Review", start, ahead),
+                "words": start_words("Review", start, ahead, self.held()),
                 "stack_words": crate::request::stack_words(&item),
             }));
         }
@@ -1642,7 +1658,7 @@ impl<'a> Reader<'a> {
                 } else {
                     "Rerun"
                 };
-                start_words(word, s, ahead)
+                start_words(word, s, ahead, self.held())
             }),
             "stack_words": request
                 .as_ref()
@@ -2107,9 +2123,9 @@ pub fn short_time(iso: &str, now: &Zoned) -> String {
 
 /// How a row words a review the user queued, from how it starts (Reader::user_start): "Rerun
 /// starting…", "Rerun queued · 2 ahead", "Rerun queued · Whooper is paused", or "Rerun queued ·
-/// Whooper isn't running", with word in place of Rerun.
-pub fn start_words(word: &str, start: &str, ahead: usize) -> String {
-    waiting_words(word, true, start, ahead, None)
+/// Whooper isn't running", with word in place of Rerun; held as waiting_words says.
+pub fn start_words(word: &str, start: &str, ahead: usize, held: Option<&str>) -> String {
+    waiting_words(word, true, start, ahead, None, held)
 }
 
 /// How a row words a review that waits to start, named word, from how it starts (Reader::starts):
@@ -2118,17 +2134,20 @@ pub fn start_words(word: &str, start: &str, ahead: usize) -> String {
 /// review finishes, "2 ahead" behind 2 others, "Whooper is paused", "Whooper isn't running", "PR
 /// active · starts after 3:47 PM" while it waits for its PR to settle (src/settle.rs), or "starts at
 /// 10:00" for starts_at, or "starts next round" when that is unknown. A queued review's own row says "follow-up · starts at 10:00"; a review's row, for its PR's
-/// next review, "re-review queued · starts at 10:00".
+/// next review, "re-review queued · starts at 10:00". One that waits in the running round's queue
+/// while the round holds it, held, says why: "follow-up · starts next · held: the Mac is busy (load 29.5)".
 fn waiting_words(
     word: &str,
     queued: bool,
     start: &str,
     ahead: usize,
     starts_at: Option<i64>,
+    held: Option<&str>,
 ) -> String {
+    let held = held.map_or_else(String::new, |why| format!(" · held: {why}"));
     let how = match start {
-        "waits" if ahead > 0 => format!("{ahead} ahead"),
-        "waits" => "starts next".into(),
+        "waits" if ahead > 0 => format!("{ahead} ahead{held}"),
+        "waits" => format!("starts next{held}"),
         "paused" => "Whooper is paused".into(),
         "stopped" => "Whooper isn't running".into(),
         "settles" => format!(
@@ -2697,6 +2716,8 @@ pub fn read_status(state: &Path, repos: &Object) -> Result<Value> {
             // that may start now (src/round.rs); null for a round from before steps.
             "step": record.as_ref().map_or(Value::Null, |r| r["step"].clone()),
             "reviewing": reviewing_now(record.as_ref()),
+            // Why the round holds its queue at fewer reviews than [review] parallel, else null.
+            "held": record.as_ref().map_or(Value::Null, |r| r["held"].clone()),
         },
         "queued": reader.queue.iter().map(Queued::to_json).collect::<Vec<_>>(),
         "last_round": last_round,
@@ -3594,7 +3615,7 @@ mod tests {
                             "cause": cause("setup_failed"), "rerun_queued_at": queued_at});
         let starts = |start: &str, ahead: usize| {
             json!({"rerun_start": start, "rerun_ahead": ahead,
-                   "rerun_words": start_words("Rerun", start, ahead)})
+                   "rerun_words": start_words("Rerun", start, ahead, None)})
         };
         for (fields, group, dot, detail) in [
             (

@@ -166,23 +166,17 @@ fn finishing(state: &Path, item: &Object) -> bool {
     lock.join(status::FINISHING).exists() && lock::holder(&lock, "whooper-review").is_some()
 }
 
-/// How many reviews a round runs at once while the user's own request or a busy Mac holds it lower.
+/// How many reviews a round runs at once while a busy Mac holds it lower.
 const LIGHT_PARALLEL: usize = 2;
 
-/// How many reviews may run while item waits to start, with why when that is fewer than [review]
-/// parallel: at most LIGHT_PARALLEL when the user asked for item's review (crate::select::asked_by_user),
-/// so it shares the Mac with fewer reviews and ends sooner, or when the 1-minute load average is above
-/// [review] busy_load_per_cpu times the CPU cores, since then reviews running at once slow each other
-/// down, and the connections step's language servers run out of time.
-fn parallel_for(whooper: &Whooper, state: &Path, item: &Object) -> (usize, Option<String>) {
+/// How many reviews may run now, with why when that is fewer than [review] parallel: at most
+/// LIGHT_PARALLEL when the 1-minute load average is above [review] busy_load_per_cpu times the CPU
+/// cores, since then reviews running at once slow each other down, and the connections step's
+/// language servers run out of time.
+fn parallel_for(whooper: &Whooper) -> (usize, Option<String>) {
     let parallel = whooper.limits.parallel;
     if parallel <= LIGHT_PARALLEL {
         return (parallel, None);
-    }
-    let status = read_object(&work::record_path(state, item));
-    let status = status.as_ref().and_then(|r| str_of(r, "status"));
-    if crate::select::asked_by_user(item, status) {
-        return (LIGHT_PARALLEL, Some("you asked for this review".into()));
     }
     let mut load = [0.0f64; 1];
     let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
@@ -190,10 +184,7 @@ fn parallel_for(whooper: &Whooper, state: &Path, item: &Object) -> (usize, Optio
     if unsafe { libc::getloadavg(load.as_mut_ptr(), 1) } == 1 && load[0] > busy {
         return (
             LIGHT_PARALLEL,
-            Some(format!(
-                "the 1-minute load average is {:.1}, above {busy:.1} for {cpus} CPU cores",
-                load[0]
-            )),
+            Some(format!("the Mac is busy (load {:.1})", load[0])),
         );
     }
     (parallel, None)
@@ -974,10 +965,16 @@ pub fn round(user: bool) -> Result<()> {
                         let item = selected_items.remove(later);
                         selected_items.insert(next, item);
                     }
-                    let (limit, why) = parallel_for(&whooper, &state, &selected_items[next]);
+                    let (limit, why) = parallel_for(&whooper);
                     // How many reviews may start now, the next one among them.
                     let free = limit.saturating_sub(running.len());
                     if running.len() >= limit {
+                        // round.json's held says why the queue waits, which its rows show.
+                        let now = json!(why);
+                        if record.get("held").unwrap_or(&Value::Null) != &now {
+                            record.insert("held".into(), now);
+                            save(&record_path, &Value::Object(record.clone()))?;
+                        }
                         if let Some(why) = why.filter(|_| held != Some(next)) {
                             let item = &selected_items[next];
                             println!(
@@ -1124,6 +1121,7 @@ pub fn round(user: bool) -> Result<()> {
                     );
                 }
                 running.insert(index, pr);
+                record.remove("held");
                 note(&mut record, &selected_items, next, &running);
                 save(&record_path, &Value::Object(record.clone()))?;
             }
