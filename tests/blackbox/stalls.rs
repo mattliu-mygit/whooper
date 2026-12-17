@@ -181,7 +181,7 @@ fn an_ask_that_stalls_offline_says_so_once_and_resumes_its_session_when_the_conn
     );
     assert_eq!(calls(&w), 2);
     let args = args_of(&w, 2);
-    assert!(args.windows(2).any(|a| a == ["--resume", "s1"]), "{args:?}");
+    assert!(args.iter().any(|a| a == "--resume=s1"), "{args:?}");
     let prompt = fs::read_to_string(w.fakes.join("prompt.2")).unwrap();
     assert!(prompt.starts_with("Your last turn was cut off"), "{prompt}");
     let record = read_json(&folder.join("asks/1.json"));
@@ -272,7 +272,7 @@ fn retry_on_an_answer_that_runs_resumes_its_session_at_once_without_using_a_reco
         "{}",
         fs::read_to_string(&log).unwrap()
     );
-    assert!(args_of(&w, 2).windows(2).any(|a| a == ["--resume", "s1"]));
+    assert!(args_of(&w, 2).iter().any(|a| a == "--resume=s1"));
     // An answer that is not being answered cannot resume.
     let out = run(&w, &["ask", RUN_ID, "--resume", "1"]);
     assert!(!out.status.success());

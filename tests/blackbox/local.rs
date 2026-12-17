@@ -206,7 +206,7 @@ fn options_leave_out_uncommitted_work_and_set_the_reviews_model_and_skills() {
     let diff = fs::read_to_string(run.join("diff.patch")).unwrap();
     assert!(diff.contains("+two") && !diff.contains("+sting"), "{diff}");
     let args = fs::read_to_string(w.fakes.join("args")).unwrap();
-    assert!(args.contains("\n--model\nlocal-model\n"), "{args}");
+    assert!(args.contains("\n--model=local-model\n"), "{args}");
     let ran = read_json(&run.join("run.json"));
     assert_eq!(ran["review_skills"], json!(["frontend-review"]));
     assert_eq!(ran["local"]["skip"], json!(["gaps", "mutation"]));

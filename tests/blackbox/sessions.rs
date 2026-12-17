@@ -407,7 +407,7 @@ fn the_poll_model_decides_whether_near_comments_the_rules_leave_apart_are_the_sa
     );
     // It ran on the poll model, with the pair in its prompt, which stays with the review.
     let args = fs::read_to_string(w.fakes.join("judge-args")).unwrap();
-    assert!(args.contains("\npoll-model\n"), "{args}");
+    assert!(args.contains("\n--model=poll-model\n"), "{args}");
     let prompt = fs::read_to_string(run.join("sessions/same-findings.prompt.md")).unwrap();
     assert!(
         prompt.contains("app.py line 14 (RIGHT), kind `other`"),
