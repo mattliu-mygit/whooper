@@ -192,6 +192,30 @@ fn no_follow_up_for_a_rebase_an_approval_a_parked_pr_or_a_merged_pr() {
     }
 }
 
+#[test]
+fn a_review_posted_after_pushing_fixes_follows_up_from_the_pushed_head() {
+    // whooper submit --with-fixes pushed the second head and posted the review there.
+    let (r, run, first, second) = changed_pr();
+    posted(&run, &first, "COMMENT");
+    let mut submit = read_json(&run.join("submit.json"));
+    submit["fixes"] =
+        json!({"head": second, "commits": [{"sha": "abc", "subject": "Fix", "comment": "1"}]});
+    fs::write(run.join("submit.json"), submit.to_string()).unwrap();
+    on_github(&r, "OPEN", &second);
+    let synced = sync(&r);
+    assert_eq!(listed(&r), None, "{synced}");
+
+    // The author's change after it gets one, from the pushed head.
+    let third = r.commit(
+        "pr-12",
+        &[("a.txt", &lines().replace("line 15\n", "line 15c\n"))],
+        "again",
+    );
+    on_github(&r, "OPEN", &third);
+    assert_eq!(sync(&r)["prs"][0]["follow_up_queued"], true);
+    assert_eq!(listed(&r).unwrap()["follow_up"]["head_sha"], second);
+}
+
 /// GitHub's conversation of PR 12: the user's review 7 with its comment on line 16, which alice
 /// answered in a reply of her own, and a comment of another reviewer that is no thread of the user's.
 pub(crate) fn conversation() -> Value {

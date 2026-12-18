@@ -53,7 +53,14 @@ pub fn decision(submit: &Object) -> &str {
 pub fn decision_head(submit: &Object) -> Option<&str> {
     newest_change(submit)
         .and_then(|c| c["commit_id"].as_str())
-        .or(submit.get("request").and_then(|r| r["commit_id"].as_str()))
+        .or(posted_commit(submit))
+}
+
+/// The commit submit posted the review on: the head its push of the fixes made, else the request's,
+/// the head the review read, which the request keeps, as its fingerprint names it.
+fn posted_commit(submit: &Object) -> Option<&str> {
+    let fixes = submit.get("fixes").and_then(|f| f["head"].as_str());
+    fixes.or(submit.get("request").and_then(|r| r["commit_id"].as_str()))
 }
 
 /// When the user last decided: the newest change's time, else when GitHub says submit posted the
@@ -69,10 +76,7 @@ pub fn decided_at(submit: &Object) -> Option<Timestamp> {
 
 /// The commit the review submit posted was on.
 fn reviewed_commit(submit: &Object) -> &str {
-    submit
-        .get("request")
-        .and_then(|r| r["commit_id"].as_str())
-        .unwrap_or_default()
+    posted_commit(submit).unwrap_or_default()
 }
 
 /// The review that holds the approval, as (review ID, URL), for a decision of APPROVE: the newest
@@ -316,6 +320,10 @@ mod tests {
         assert_eq!(decision(&posted), "COMMENT");
         assert_eq!(decision_head(&posted), Some("h1"));
         assert_eq!(decided_at(&posted), fsx::parse_time("2031-07-27T01:00:00Z"));
+        // Posted at the head the push of the fixes made.
+        let pushed = submit(json!({"request": {"event": "COMMENT", "commit_id": "h1"},
+                                   "fixes": {"head": "h1f", "commits": []}}));
+        assert_eq!(decision_head(&pushed), Some("h1f"));
         let changed = submit(json!({"request": {"event": "COMMENT", "commit_id": "h1"},
             "decision_changes": [
                 {"at": "2031-07-27T02:00:00+00:00", "to": "APPROVE", "commit_id": "h2"},

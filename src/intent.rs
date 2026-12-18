@@ -3,7 +3,7 @@
 //! is one file per PR, intent.json in the PR's folder of records under prs/; whooper status and select
 //! read it through crate::decide::hold.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -193,7 +193,9 @@ fn migrate_skips(state: &Path) -> Result<()> {
 /// Turns the removal marks of an older Whooper into intents, once per state folder, after
 /// migrate_skips: a PR whose newest run the user removed is removed at that run's head, and a PR whose
 /// review the user took off the queue is removed at the head of its newest unqueued record, as of the
-/// mark's time, unless the PR has an intent already, such as parked, which holds at every head. Every
+/// mark's time, unless the PR has an intent already, such as parked, which holds at every head, or that
+/// head is the one its newest run reviewed: the old unqueue held back a review at a new head but never
+/// hid the one shown, such as after a rerun at the same head taken off the queue. Every
 /// removal mark of a PR's run and every unqueued record is then deleted; local work, which has no PR,
 /// keeps its removal mark (crate::status::LOCAL_REMOVED). A state folder with no runs and no records has
 /// nothing to migrate and is left as it is.
@@ -202,7 +204,14 @@ fn migrate_removals(state: &Path) -> Result<()> {
     if ran(state, MIGRATED_REMOVALS) || !state.join("runs").is_dir() && !prs.is_dir() {
         return Ok(());
     }
+    let mut shown = HashMap::new();
     for (run, pr, newest) in runs_newest_first(state) {
+        if let Some((repo, pr, Some(head))) = pr.as_ref().filter(|_| newest) {
+            shown.insert(
+                crate::status::records_folder(state, repo, *pr),
+                head.clone(),
+            );
+        }
         let mark = run.join(crate::status::LOCAL_REMOVED);
         let Some((repo, pr, head)) = pr.filter(|_| {
             mark.exists() && crate::status::parse_run_id(&fsx::name_of(&run)).is_some()
@@ -223,15 +232,15 @@ fn migrate_removals(state: &Path) -> Result<()> {
                     && read_object(p).is_some_and(|r| str_of(&r, "status") == Some(UNQUEUED))
             })
             .collect();
-        let newest = unqueued.iter().max_by_key(|p| written_at(p));
         let intent = folder.join(FILE);
-        if let Some(newest) = newest.filter(|_| !intent.exists()) {
-            let head = fsx::name_of(newest);
-            let head = head.split('.').next().unwrap_or_default().to_string();
-            let removed = Intent::Removed {
-                head,
-                at: written_at(newest),
-            };
+        let newest = unqueued.iter().max_by_key(|p| written_at(p)).map(|p| {
+            let name = fsx::name_of(p);
+            let head = name.split('.').next().unwrap_or_default().to_string();
+            (head, written_at(p))
+        });
+        let held = |(head, _): &(String, i64)| !intent.exists() && shown.get(&folder) != Some(head);
+        if let Some((head, at)) = newest.filter(held) {
+            let removed = Intent::Removed { head, at };
             fsx::write_file(&intent, &fsx::pretty(&removed.to_json()), false)?;
         }
         for record in unqueued {
@@ -338,7 +347,15 @@ mod tests {
         let local = state.join("runs").join("20310801T100000Z-local");
         fs::create_dir_all(&local).unwrap();
         fs::write(local.join(crate::status::LOCAL_REMOVED), "").unwrap();
-        // Taken off the queue at h2 after h1: removed at h2; its records go.
+        // Taken off the queue at h2 after h1, newer than the h1 its newest run reviewed: removed at h2;
+        // its records go.
+        run(state, "20310801T100000Z-15", "o/r", 15, None);
+        let ran = json!({"repo": "o/r", "pr": 15, "head_sha": "h1"});
+        fs::write(
+            state.join("runs/20310801T100000Z-15/run.json"),
+            ran.to_string(),
+        )
+        .unwrap();
         let records = crate::status::records_folder(state, "o/r", 15);
         fs::create_dir_all(&records).unwrap();
         let unqueued = r#"{"status": "unqueued", "failures": 0}"#;
@@ -356,6 +373,18 @@ mod tests {
             r#"{"status": "done"}"#,
         )
         .unwrap();
+        // Rerun at the head its newest run reviewed, then taken off the queue: nothing, as the old
+        // unqueue hid no review; its record goes.
+        run(state, "20310801T100000Z-16", "o/r", 16, None);
+        let ran = json!({"repo": "o/r", "pr": 16, "head_sha": "h16"});
+        fs::write(
+            state.join("runs/20310801T100000Z-16/run.json"),
+            ran.to_string(),
+        )
+        .unwrap();
+        let rerun = crate::status::records_folder(state, "o/r", 16);
+        fs::create_dir_all(&rerun).unwrap();
+        fs::write(rerun.join("h16.re_review.json"), unqueued).unwrap();
         migrate(state).unwrap();
         let head = |pr| match read(state, "o/r", pr) {
             Some(Intent::Removed { head, .. }) => Some(head),
@@ -365,6 +394,8 @@ mod tests {
         assert_eq!(read(state, "o/r", 13), None);
         assert!(parked(state, "o/r", 14));
         assert_eq!(head(15), Some("h2".into()));
+        assert_eq!(read(state, "o/r", 16), None);
+        assert!(fsx::entries(&rerun).is_empty());
         for run in [newest, earlier, both] {
             assert!(!run.join(crate::status::LOCAL_REMOVED).exists());
         }
@@ -377,7 +408,7 @@ mod tests {
             ["h0.first_review.json", FILE]
         );
         // It runs once, after v1 ran on its own (an older Whooper): a mark that comes back is left.
-        let again = removed("20310801T120000Z-16", 16, "h16");
+        let again = removed("20310801T120000Z-17", 17, "h17");
         migrate(state).unwrap();
         assert!(again.join(crate::status::LOCAL_REMOVED).exists());
     }

@@ -71,8 +71,10 @@ function refusalOf(e: unknown, review: Review, fixed: string[]): Refusal | null 
       override: null,
     };
   // The page asks before an approval of a run that is not safe to approve, so this refusal comes only
-  // when the run's drafts changed elsewhere, such as with bin/whooper draft, after the page read them.
-  if (code === NOT_SAFE) return notSafe(review, fixed);
+  // when the run's drafts changed elsewhere, such as with bin/whooper draft, after the page read them,
+  // or with fixes committed. A fix whose finding whooper-submit still names ("  finding 2 is a
+  // caller_visible_bug: ...") addresses nothing, as when it won't push to a fork that blocks pushes.
+  if (code === NOT_SAFE) return notSafe(review, fixed.filter((id) => !stderr.includes(`finding ${id} is a `)));
   return code === MENTIONS.code ? mentionsRefusal(stderr) : null;
 }
 
@@ -175,7 +177,8 @@ export function createDecision(store: PageStore) {
    * first, so the confirmation shows it. Submit review sends no flags; each override button adds its
    * flag to those the user added before. An approval of a run that is not safe to approve, without
    * --approve-anyway, asks the user first and calls nothing. With fixes committed, whooper-submit
-   * judges that itself, counting the fixed comments as addressed, and refuses with exit 11.
+   * judges that itself, counting the fixed comments as addressed when the fixes will push, and refuses
+   * with exit 11.
    */
   async function submit(flag?: string) {
     const next = flag ? [...flags(), flag] : [];

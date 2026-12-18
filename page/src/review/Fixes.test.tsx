@@ -107,6 +107,24 @@ describe("fixes", () => {
     await waitFor(() => expect(shown[0]).toMatch(/pushes 1 fix commit to \S+ branch pr-\d+, then posts the review at the new head/), SLOW);
   }, 30_000);
 
+  it("Approve with fixes committed on a fork that blocks pushes names the finding the fix would address", async () => {
+    const shown: string[] = [];
+    const bug = findings();
+    bug.findings[0].kind = "caller_visible_bug";
+    const fixes: Fixes = { jobs: [{ id: 1, ask: 3, status: "done", problem: null }], comments: { "1": fixed } };
+    const wontPush = "the PR's branch is in the fork fork-owner/repo, whose author doesn't let maintainers push to it";
+    const host = openReview(RUN, { findings: bug, fixes }, { confirmSubmit: (text) => (shown.push(text), true), wontPush });
+    await walkthrough();
+    fireEvent.click(screen.getByRole("button", { name: /^Decide / }));
+    const bar = screen.getByRole("group", { name: "Your decision" });
+    fireEvent.click(within(bar).getByRole("radio", { name: "Approve with fixes committed" }));
+    await waitFor(() => expect(within(bar).getByRole("radio", { name: "Approve with fixes committed" })).toBeChecked(), SLOW);
+    fireEvent.click(await enabled(() => within(screen.getByRole("group", { name: "Your decision" })).getByRole("button", { name: "Submit review" })));
+    await waitFor(() => expect(host.refusals).toEqual([11]), SLOW);
+    expect(shown).toEqual([]);
+    expect(await screen.findByText(/Whooper flagged a bug on this PR: The delay overflows/, {}, SLOW)).toBeInTheDocument();
+  }, 30_000);
+
   it("leaving the only fix out takes the choices with fixes committed away", async () => {
     const fixes: Fixes = { jobs: [{ id: 1, ask: 3, status: "done", problem: null }], comments: { "1": fixed } };
     openReview(RUN, { findings: findings(), fixes });

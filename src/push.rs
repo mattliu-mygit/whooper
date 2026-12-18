@@ -6,6 +6,7 @@
 //! posts with its comment instead: as a suggestion GitHub can apply when it changes one range of lines
 //! the PR's diff shows, else as the patch in a code block.
 
+use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -37,7 +38,16 @@ fn url(repo: &str) -> String {
 /// which belong to the user's own commits, and no prompt for a login; what it printed, or its error
 /// output and output.
 fn git(folder: &Path, args: &[&str]) -> std::result::Result<String, String> {
-    let out = Command::new("git")
+    git_fed(folder, args, None)
+}
+
+/// git as git runs it, with input, when given, on its standard input.
+fn git_fed(
+    folder: &Path,
+    args: &[&str],
+    input: Option<&str>,
+) -> std::result::Result<String, String> {
+    let mut child = Command::new("git")
         .arg("-C")
         .arg(folder)
         .args(["-c", "core.hooksPath=/dev/null"])
@@ -46,9 +56,18 @@ fn git(folder: &Path, args: &[&str]) -> std::result::Result<String, String> {
         .env_remove("GIT_WORK_TREE")
         .env_remove("GIT_INDEX_FILE")
         .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(Stdio::null())
-        .output()
+        .stdin(input.map_or_else(Stdio::null, |_| Stdio::piped()))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|e| e.to_string())?;
+    // git am reads all its input before it prints anything, so writing it first cannot block on output.
+    if let (Some(text), Some(mut stdin)) = (input, child.stdin.take()) {
+        stdin
+            .write_all(text.as_bytes())
+            .map_err(|e| e.to_string())?;
+    }
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
     let printed = String::from_utf8_lossy(&out.stdout).into_owned();
     if out.status.success() {
         Ok(printed)
@@ -75,12 +94,15 @@ impl Drop for Worktree<'_> {
 
 /// Replays patches, in order, onto commit head in a worktree of clone, each as its own commit with its
 /// message and the user's git identity as author and committer, and pushes them to branch of repo on
-/// GitHub without force, all under the clone's write flock. Fails, pushing nothing, when a patch does
-/// not apply or git has no identity for the user.
+/// GitHub without force, all under the clone's write flock. Each patch is its file in the run folder,
+/// which names it in errors, and the text the submit's fingerprint hashed, which git am reads on its
+/// standard input: anything that can write the run folder or the temporary folder, such as an ask's
+/// agent, could change a file after the hash. Fails, pushing nothing, when a patch does not apply or
+/// git has no identity for the user.
 pub fn push(
     clone: &Path,
     head: &str,
-    patches: &[&Path],
+    patches: &[(&Path, &str)],
     repo: &str,
     branch: &str,
 ) -> Result<Pushed> {
@@ -119,10 +141,10 @@ pub fn push(
         ],
     )
     .map_err(|why| die("couldn't check out the PR's head", why))?;
-    for patch in patches {
-        git(tree, &["am", "--quiet", &patch.display().to_string()]).map_err(|why| {
+    for (file, text) in patches {
+        git_fed(tree, &["am", "--quiet"], Some(text)).map_err(|why| {
             die(
-                &format!("{} does not apply on the PR's head", patch.display()),
+                &format!("{} does not apply on the PR's head", file.display()),
                 why,
             )
         })?;

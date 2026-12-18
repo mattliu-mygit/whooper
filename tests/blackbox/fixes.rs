@@ -207,7 +207,7 @@ fn fixes_refuses_a_review_with_nothing_to_fix_and_one_submitted() {
 /// and its diff saved; the PR's branch on GitHub a bare copy of origin that git reaches at
 /// https://github.com/sample-org/plain-repo.git (url.insteadOf in the tests' git config, which also
 /// gives the user's identity); and a fake gh that reads the PR from pr.json, the base branch's rules
-/// from rules, and saves each review it posts as posted-<n>.json. Returns the Whooper, the run, the
+/// from rules, after it runs on-rules when a test wrote one, and saves each review it posts as posted-<n>.json. Returns the Whooper, the run, the
 /// bare repository, and the PR's head.
 fn generated() -> (Whooper, PathBuf, PathBuf, String) {
     let (w, run) = review();
@@ -256,7 +256,9 @@ echo "$*" >> "$fakes/calls.log"
 case "$*" in
   "api repos/sample-org/plain-repo/pulls/12 --jq .head.sha") sed 's/.*"sha":"\([0-9a-f]*\)".*/\1/' "$fakes/pr.json" ;;
   "api repos/sample-org/plain-repo/pulls/12 --jq "*) cat "$fakes/pr.json" ;;
-  "api repos/sample-org/plain-repo/rules/branches/main?per_page=100 --jq "*) cat "$fakes/rules" ;;
+  "api repos/sample-org/plain-repo/rules/branches/main?per_page=100 --jq "*)
+    [ -x "$fakes/on-rules" ] && "$fakes/on-rules"
+    cat "$fakes/rules" ;;
   "api --method POST repos/sample-org/plain-repo/pulls/12/reviews --input "*)
     for arg; do [ "$previous" = --input ] && input="$arg"; previous="$arg"; done
     n=$(ls "$fakes" | grep -c '^posted-')
@@ -484,6 +486,50 @@ fn approving_with_fixes_counts_the_fixed_comments_as_addressed_and_warns_of_last
     fs::write(w.fakes.join("rules"), "true").unwrap();
     let (said, _) = printed(&submit(&w, &["--with-fixes", "--print"]));
     assert!(said.contains("warning: main's rules require approval of the most recent push by someone other than its pusher"), "{said}");
+    // On a fork that blocks maintainers' pushes nothing is pushed, so finding 2 is left, and --print
+    // refuses before the confirmation.
+    let mut pr = read_json(&w.fakes.join("pr.json"));
+    pr["repo"] = json!("fork-owner/plain-repo");
+    fs::write(w.fakes.join("pr.json"), pr.to_string()).unwrap();
+    let out = submit(&w, &["--with-fixes", "--print"]);
+    assert_eq!(out.status.code(), Some(11));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("finding 2 is a caller_visible_bug"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn submit_with_fixes_pushes_the_patches_it_hashed_though_the_run_folder_changes_after() {
+    let (w, run, bare, head) = generated();
+    let mut findings = read_json(&run.join("findings.json"));
+    findings["approval"] = json!({"verdict": "approve_once_ci_passes", "reason": "Read it."});
+    fs::write(run.join("findings.json"), findings.to_string()).unwrap();
+    w.ok(&["draft", RUN_ID, "approve"]);
+    // Reading the base branch's rules comes after the submit hashed the patches and before it pushes:
+    // then each patch in the run folder turns ONE into STOLEN.
+    script(
+        &w.fakes.join("on-rules"),
+        &format!(
+            "for p in {}/fixes/*/*.patch; do perl -pi -e 's/ONE/STOLEN/' \"$p\"; done",
+            run.display()
+        ),
+    );
+    let out = submit(&w, &["--with-fixes", "--approve-anyway"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        fs::read_to_string(w.fakes.join("calls.log"))
+            .unwrap()
+            .contains("rules/branches/main")
+    );
+    let pushed = w.git(&bare, &["diff", &head, "pr-12"]);
+    assert!(pushed.contains("+ONE"), "{pushed}");
+    assert!(!pushed.contains("STOLEN"), "{pushed}");
 }
 
 #[test]

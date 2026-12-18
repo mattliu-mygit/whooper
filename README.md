@@ -1107,7 +1107,8 @@ Whooper before done and remove kept removals as the empty file `removed-by-user`
 and `queue remove` wrote the record status `unqueued` at a PR's head. The first command of a Whooper
 with done turns each PR whose newest run has the file into a PR removed at that run's head, and each
 PR with `unqueued` records into a PR removed at the newest one's head, unless the PR has an intent
-already, such as parked; it deletes every such file and record, and leaves
+already, such as parked, or that head is the one its newest run reviewed, whose review the old
+unqueue never hid, as after a rerun at the same head; it deletes every such file and record, and leaves
 `<state>/migrations/intent-v2` so it does this once.
 
 ## Ask about a review
@@ -1457,13 +1458,15 @@ Approve with fixes committed, beside Comment and Approve, while at least one fix
    as every submit does. A fix that needs a fix left out (`depends_on`) refuses with exit 1.
 2. In the repo's clone, under its write flock, it checks out the head in a worktree of its own, which
    it removes after, so the clone's branches and checkouts never change. It applies each fix's patch
-   with `git am`, after the fixes it needs, and commits it again with your git identity as author and
+   with `git am`, after the fixes it needs, from the text the fingerprint hashed, which it gives git
+   on its standard input, so a patch file changed after the hash changes nothing pushed, and commits it again with your git identity as author and
    committer, one commit per fix, with the fix's message. No git hook runs.
 3. It pushes to `https://github.com/<branch's repo>.git` without force, with your git credentials.
    - Pushed: the review posts at the new head, without a thread for each fixed comment, the other
      comments moved past the lines the fixes add or remove, and its message ends with
      `Pushed fixes:` and a line per commit, such as `- a1b2c3d Fix: Line 1`. submit.json's `fixes`
-     holds the new `head` and each commit's `sha`, `subject`, and `comment`.
+     holds the new `head` and each commit's `sha`, `subject`, and `comment`; follow-ups and
+     `review-decision` count the review as on that head, so your own fix commits bring no follow-up.
    - Rejected as no fast-forward, since the author pushed meanwhile: nothing posts, and the review
      is refused with exit 10 as for any new commits, so the next round reviews them.
    - Refused, as GitHub refuses a user without write access, or not tried, for a fork whose author
@@ -1477,7 +1480,9 @@ Approve with fixes committed, beside Comment and Approve, while at least one fix
 `comment` and `patch_sha256`, and `if_refused`, the comments that post in place of the fixed ones if
 GitHub refuses the push, so the fingerprint covers all of it. It also prints a line naming the
 repository, the branch, and how many commits it pushes, which Prompting Time's confirmation shows.
-The not-safe-to-approve check (exit 11) counts a comment whose fix is pushed as addressed. An
+The not-safe-to-approve check (exit 11) counts a comment whose fix is pushed as addressed, and none
+when it already knows nothing will push, as for a fork whose author doesn't allow maintainers' edits,
+so `--print` refuses before the confirmation. An
 approval with fixes reads the base branch's rules (`GET /repos/{repo}/rules/branches/{branch}`), and
 when a `pull_request` rule sets `require_last_push_approval`, `--print` warns that once you push, your
 approval won't count toward merging. Branch protection set the classic way needs admin rights to read,

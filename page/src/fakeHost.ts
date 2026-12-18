@@ -69,6 +69,9 @@ export interface FakeHostOptions {
    * --print wrote, and returns whether the user confirmed. Without it every submit is cancelled. A
    * request whooper-submit --print refuses never reaches it. */
   confirmSubmit?: (text: string) => boolean | Promise<boolean>;
+  /** Why whooper-submit --with-fixes won't push the fixes at all, as for a fork whose author doesn't
+   * let maintainers push to it; then the fixed comments address nothing. Without it the fixes push. */
+  wontPush?: string;
   /** Prompting Time's confirmation of an edit of the posted review's message: gets the text it would
    * show for the request whooper review-message edit --print wrote, and returns whether the user
    * confirmed. Without it every edit is cancelled. */
@@ -899,7 +902,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       );
     const message =
       choices.event === "APPROVE" && !choices.message.trim() ? (comments.length > 0 ? PRE_APPROVAL : "") : choices.message;
-    const unsafe = concerns(findings, choices, fixed);
+    const unsafe = concerns(findings, choices, options.wontPush ? [] : fixed);
     if (choices.event === "APPROVE" && unsafe.length > 0 && !flags.includes("--approve-anyway"))
       return {
         refused: 11,
@@ -920,7 +923,11 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       ...(threadReplies.length > 0 ? { replies: threadReplies } : {}),
       ...(fixed.length > 0 ? { fixes: { repo, branch: `pr-${pr}`, commits: fixed.map((comment) => ({ comment })) } } : {}),
     };
-    const pushes = fixed.length > 0 ? [`pushes ${fixed.length} fix commit${fixed.length === 1 ? "" : "s"} to ${repo} branch pr-${pr}, then posts the review at the new head`] : [];
+    const count = `${fixed.length} fix commit${fixed.length === 1 ? "" : "s"}`;
+    const push = options.wontPush
+      ? `won't push the ${count}: ${options.wontPush}; each fix posts with its comment instead, as a suggestion when it can be one`
+      : `pushes ${count} to ${repo} branch pr-${pr}, then posts the review at the new head`;
+    const pushes = fixed.length > 0 ? [push] : [];
     return { text: [`Submit this review to ${repo}#${pr}?`, ...pushes, JSON.stringify(request, null, 2)].join("\n"), request };
   }
 

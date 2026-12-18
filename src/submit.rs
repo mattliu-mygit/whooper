@@ -1166,8 +1166,21 @@ pub fn submit(state: &Path, run_id: &str, flags: &SubmitFlags) -> Result<()> {
             PRE_APPROVAL.into()
         };
     }
+    // Why the fixes won't push at all, when GitHub's read of the PR tells; then they address nothing.
+    let wont_push = target.as_ref().and_then(|t| match t["repo"].as_str() {
+        None => Some("GitHub no longer has the repository of the PR's branch".to_string()),
+        Some(to) if to != repo && t["maintainer_can_modify"] != true => Some(format!(
+            "the PR's branch is in the fork {to}, whose author doesn't let maintainers push to it"
+        )),
+        Some(_) => None,
+    });
     if event == "APPROVE" && !flags.approve_anyway {
-        let concerns = concerns(&run, &result, &drafts, &addressed);
+        let addressed = if wont_push.is_some() {
+            &[][..]
+        } else {
+            &addressed
+        };
+        let concerns = concerns(&run, &result, &drafts, addressed);
         if !concerns.is_empty() {
             let listed: String = concerns.iter().map(|c| format!("  {c}\n")).collect();
             return Err(refuse(
@@ -1250,9 +1263,10 @@ pub fn submit(state: &Path, run_id: &str, flags: &SubmitFlags) -> Result<()> {
     }
     // The push the fingerprint names too: where to, each fix's patch, and the comments that post in
     // place of the fixed ones' when GitHub refuses it; and what --print says of it, for the
-    // confirmation, with why it won't push at all, when GitHub's read of the PR tells.
+    // confirmation, with why it won't push at all.
     let mut said = vec![];
-    let mut wont_push = None;
+    // Each fix's patch as hashed, which is what the push applies.
+    let mut patches = vec![];
     if let Some(t) = &target {
         let files =
             crate::diff::diff_files(&fsx::read_text(&run.join("diff.patch")).unwrap_or_default());
@@ -1266,17 +1280,11 @@ pub fn submit(state: &Path, run_id: &str, flags: &SubmitFlags) -> Result<()> {
             if let Some((f, body)) = fixed.iter().find(|(f, _)| f["id"] == fix.comment.as_str()) {
                 instead.push(crate::push::fallback(f, body, &patch, &files, suggest));
             }
+            patches.push(patch);
         }
         let (to, branch) = (t["repo"].as_str(), t["branch"].as_str().unwrap_or_default());
         request["fixes"] =
             json!({"repo": to, "branch": branch, "commits": commits, "if_refused": instead});
-        wont_push = match to {
-            None => Some("GitHub no longer has the repository of the PR's branch".to_string()),
-            Some(to) if to != repo && t["maintainer_can_modify"] != true => Some(format!(
-                "the PR's branch is in the fork {to}, whose author doesn't let maintainers push to it"
-            )),
-            Some(_) => None,
-        };
         let count = fsx::plural(fixes.len(), "fix commit", "fix commits");
         said.push(match (&wont_push, to) {
             (Some(why), _) => format!(
@@ -1349,7 +1357,11 @@ pub fn submit(state: &Path, run_id: &str, flags: &SubmitFlags) -> Result<()> {
         let outcome = match wont_push {
             Some(why) => Pushed::Refused(why),
             None => {
-                let patches: Vec<&Path> = fixes.iter().map(|f| f.patch.as_path()).collect();
+                let patches: Vec<_> = fixes
+                    .iter()
+                    .zip(&patches)
+                    .map(|(f, text)| (f.patch.as_path(), text.as_str()))
+                    .collect();
                 crate::push::push(&clone, head, &patches, to, branch).inspect_err(|_| {
                     let _ = unclaim();
                 })?
