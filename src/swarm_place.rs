@@ -135,10 +135,10 @@ impl Drop for Agent {
     fn drop(&mut self) {
         if let Some(place) = self.place.take() {
             place.reap_if_stopping();
+            place.end_agent();
             release(&self.run, std::process::id() as i64, |id| {
                 delete_snapshot(place.provider(), id)
             });
-            place.end_agent();
         }
     }
 }
@@ -243,8 +243,8 @@ pub fn start(
     });
     drop(held);
     if let Err(e) = made {
-        release(run, me, |id| delete_snapshot(place.provider(), id));
         place.end_agent();
+        release(run, me, |id| delete_snapshot(place.provider(), id));
         return Err(reworded(e));
     }
     env_place::note_ran(run, &name, "swarm", "provider");
@@ -417,10 +417,13 @@ pub fn keep_for_swarm(run: &Path, name: &str, snapshot: &SnapshotId, path: &str)
 
 /// Releases the snapshot whooper review-local, process me, held for its swarm (keep_for_swarm), once
 /// the swarm's agents ended, deleting it on the provider eevee's config names for swarms when no
-/// agent uses it.
+/// agent uses it, if that is still the one run.json names; else it stays for whooper clean.
 pub fn release_held(run: &Path, me: i64) {
+    let recorded = place_of(run);
     let provider = match crate::config::provider_for("swarm") {
-        Ok(Some(spec)) => env_place::spawn(&spec).ok(),
+        Ok(Some(spec)) if recorded["provider"] == spec.name.as_str() => {
+            env_place::spawn(&spec).ok()
+        }
         _ => None,
     };
     release(run, me, |id| {
