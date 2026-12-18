@@ -158,6 +158,8 @@ interface Row {
   local?: boolean;
   /** For a review that waits to start, its PR, owner/repo#12, which Take off the queue names. */
   queuedPr?: string;
+  /** Its PR, owner/repo#12, which says where a drag moved it; none for local work. */
+  pr?: string;
   /** A running review's progress, and the words of its detail that the page replaces with what the
    * progress says now, "Agent · 12 min · last activity 20 s ago". */
   progress?: { words: string; value: Progress };
@@ -473,6 +475,23 @@ const ORDER = Object.keys(ACTIONS) as RowAction[];
  * beside its ⋯ menu, which holds the rest. Ready to approve and Needs a look have none. */
 const LINKED: Record<string, RowAction> = { failed: "retry", "not-reviewed": "anyway", reviewing: "park", waiting: "park", parked: "remove", done: "remove", local: "remove", removed: "restore" };
 
+/** What a drag of a row from one section to another runs, by where the row is, Reviewing's split into
+ * its running and its queued rows, and the section it is dropped on: Reviewing's queue reruns it, Parked
+ * parks it, and Ready to approve, Needs a look, and Done take it out of the queue, unpark it, or mark it
+ * done. Which of Ready to approve and Needs a look a review lands in comes from its review, not the
+ * drop. A drop the table, or the row's ⋯ menu, has no action for does nothing. */
+const MOVES: Record<string, Partial<Record<string, RowAction>>> = {
+  ready: { parked: "park", reviewing: "retry", done: "done" },
+  look: { parked: "park", reviewing: "retry", done: "done" },
+  queued: { parked: "park", ready: "unqueue", look: "unqueue", done: "unqueue" },
+  parked: { reviewing: "retry", ready: "unpark", look: "unpark", done: "done" },
+  done: { parked: "park", reviewing: "retry" },
+  running: { parked: "park" },
+  failed: { parked: "park", reviewing: "retry" },
+  "not-reviewed": { parked: "park", reviewing: "anyway" },
+  waiting: { parked: "park", reviewing: "retry" },
+};
+
 /** An action's label for the `fit` of `total` reviews it runs on: its plain label for one review,
  * "Rerun all 7" when it fits each of them, else "Rerun 5 of 7". */
 function countedLabel(action: RowAction, fit: number, total: number): string {
@@ -582,6 +601,7 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters; stac
       menu,
       running: review.outcome === "running",
       local: !!review.local,
+      pr: review.local || !review.repo ? undefined : `${review.repo}#${review.pr}`,
       progress: review.progress && item.progress_words ? { words: item.progress_words, value: review.progress } : undefined,
     };
   };
@@ -627,9 +647,11 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters; stac
         size: sizeWords(request),
         day: null,
         text: `${title} ${detail}`,
+        // No Park: with no review of its own, a parked request would show in no section.
         menu: ["unqueue"],
         running: false,
         queuedPr: `${request.repo}#${request.pr}`,
+        pr: `${request.repo}#${request.pr}`,
       },
     };
   };
@@ -654,9 +676,11 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters; stac
         size: null,
         day: null,
         text: `${title} ${detail} ${name}`,
-        menu: queued.can_start && queued.run_id ? ["start", "unqueue"] : ["unqueue"],
+        // Park parks its PR, whose newest review then shows in Parked.
+        menu: [...(queued.can_start && queued.run_id ? ["start" as const] : []), "unqueue", ...(queued.run_id ? ["park" as const] : [])],
         running: false,
         queuedPr: name,
+        pr: name,
         queue: queued.when ? { pr: name, when: queued.when } : undefined,
       },
     };
@@ -680,7 +704,8 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters; stac
       const waiting = new Map(queue.map((q) => [`${q.repo}#${q.pr}`, q.when]));
       for (const entry of own) {
         const when = waiting.get(entry.pr);
-        if (when && !entry.row.running) entry.row = { ...entry.row, queue: { pr: entry.pr, when } };
+        if (when && !entry.row.running)
+          entry.row = { ...entry.row, queue: { pr: entry.pr, when }, queuedPr: entry.pr, menu: entry.row.menu.includes("unqueue") ? entry.row.menu : [...entry.row.menu, "unqueue"] };
       }
       const shown = new Set(own.map(({ pr }) => pr));
       const queued = queue
@@ -963,7 +988,15 @@ export function leftWords(action: RowAction, left: Named[]): string {
  * Alt+↓, or by Move to top, up, and down in its ⋯ menu. The list shows the move at once
  * (PageStore.moveQueued); a move that fails puts the row back, and a line under the list's says
  * "Failed:" and why, or, when Whooper held a later round's review out of the running round, its row
- * says "Can't start this round:" and why. The reviews that run have no handle.
+ * says "Can't start this round:" and why. The reviews that run don't move in the queue.
+ *
+ * A row also drags to another section, by the same handle, which each row that can move has: Parked
+ * parks it, Reviewing's queue reruns it, Done marks it done, and Ready to approve or Needs a look
+ * unparks it or takes it off the queue (MOVES). While it drags, the sections it can go to show, the
+ * empty ones too, and the one under the pointer has a line around it; a section it can't go to shows
+ * none. Letting go runs the action as its ⋯ menu would, and the line says where the row landed,
+ * "Moved #12 back to Needs a look", with Undo for a park or a mark as done. Escape leaves it. The
+ * keyboard moves a row by the same actions in its ⋯ menu.
  */
 function RowList(props: {
   store: PageStore;
@@ -982,10 +1015,12 @@ function RowList(props: {
     body?.querySelector<HTMLButtonElement>(
       id.startsWith("stack:") ? `[data-group="${CSS.escape(id)}"] .w-stack-open` : `[data-row="${CSS.escape(id)}"] .w-row-open`,
     ) ?? null;
+  // The sections a drag can drop its row on, which show while it drags, the empty ones too.
+  const [targets, setTargets] = createSignal<ReadonlySet<string>>(new Set());
   const sections = createMemo(() => {
     const listed = store.state.listed;
     return groupStacks(
-      props.sections.filter((section) => section.rows.length > 0),
+      props.sections.filter((section) => section.rows.length > 0 || targets().has(section.id)),
       (id) => (listed ? wholeStack(listed, props.list, id) : null),
     );
   });
@@ -1190,8 +1225,10 @@ function RowList(props: {
   /** Runs action on rows, in as few calls as Prompting Time's limits allow: says at once that it runs,
    * and how far it got while more calls follow, then what it did, with Undo for a
    * park or a removal, which rows of `left` it did not run on and why, and which calls failed and why;
-   * the rows it worked on leave the selection. Runs nothing while another action runs or is held. */
-  async function apply(rows: Row[], action: RowAction, left: Row[] = []) {
+   * the rows it worked on leave the selection; `said`, read once the lists are read again, words what
+   * it did in place of the action's own words, as a drag says where its row landed. Runs nothing while
+   * another action runs or is held. */
+  async function apply(rows: Row[], action: RowAction, left: Row[] = [], said?: () => string | undefined) {
     if (action === "rewrite") return rewrite(rows, left);
     if (store.heldNow() || feedback.busy()) return;
     const { command, flags, done, undo, pending, row } = ACTIONS[action];
@@ -1226,7 +1263,7 @@ function RowList(props: {
       const ids = new Set(worked.map((r) => r.id));
       setChecked(new Set([...checked()].filter((id) => !(ids.has(id) && before.has(id)))));
       anchor = null;
-      const did = worked.length > 0 ? done(whatOf(worked), outcomes.filter((outcome) => outcome.error === undefined)) : "";
+      const did = worked.length > 0 ? (said?.() ?? done(whatOf(worked), outcomes.filter((outcome) => outcome.error === undefined))) : "";
       return {
         text: [did, leftWords(action, left)].filter(Boolean).join(" "),
         follow: undo && worked.length > 0 ? { label: "Undo", run: () => void apply(worked, undo) } : undefined,
@@ -1400,36 +1437,67 @@ function RowList(props: {
     const { spots, at } = spotsOf(section, row);
     void moveTo(row, spots[event.key === "ArrowUp" ? at - 1 : at + 2]);
   }
-  // The row a drag moves, and where the drop line shows: before or after an entry, by its key.
+  // The row a drag moves, and where the drop line shows: before or after an entry, by its key, or
+  // around a section the row moves to, by section:<id>.
   const [dragging, setDragging] = createSignal<string | null>(null);
-  const [drop, setDrop] = createSignal<{ key: string; side: "before" | "after" } | null>(null);
+  const [drop, setDrop] = createSignal<{ key: string; side: "before" | "after" | "into" } | null>(null);
   const dropOn = (key: string) => (drop()?.key === key ? drop()!.side : undefined);
+  /** The action a drag of row, in section from, onto section to runs (MOVES), when its ⋯ menu offers it. */
+  const moveOf = (row: Row, from: string, to: string): RowAction | undefined => {
+    const action = MOVES[from === "reviewing" ? (row.running ? "running" : "queued") : from]?.[to];
+    return action && row.menu.includes(action) ? action : undefined;
+  };
+  /** The sections of the list row, in section from, can move to. */
+  const movesOf = (row: Row, from: string) => props.sections.filter((section) => section.id !== from && moveOf(row, from, section.id)).map((section) => section.id);
+  /** Where a drag left a review, once the lists are read again: "Moved #12 back to Needs a look", or
+   * undefined when its PR has no review in the list, as a request taken off the queue. */
+  const landedWords = (row: Row, action: RowAction) => {
+    const review = store.state.listed?.reviews.find((r) => r.item && `${r.repo}#${r.pr}` === row.pr);
+    const title = GROUPS.find((group) => group.id === review?.item?.group)?.title;
+    return title && `Moved #${review!.pr} ${action === "unpark" || action === "unqueue" ? "back " : ""}to ${title}.`;
+  };
   /**
-   * Drags row by its handle, with pointer events, which WebKit in Prompting Time delivers to a page in
-   * its sandbox where HTML drag and drop is unreliable: while the pointer moves, a line shows at the
-   * spot (spotsOf) nearest the pointer, each spot at the top or bottom edge of its entry; letting go
-   * moves the row there, and Escape or a cancelled pointer leaves it.
+   * Drags row, of section from, by its handle, with pointer events, which WebKit in Prompting Time
+   * delivers to a page in its sandbox where HTML drag and drop is unreliable. The sections it can move
+   * to (movesOf) show, empty or not; over one, a line goes around it, and letting go runs the move's
+   * action (MOVES), with what apply says and the Undo it offers, where the row landed in place of the
+   * action's words. Elsewhere, a row that waits in the queue shows a line at the spot (spotsOf) nearest
+   * the pointer, each spot at the top or bottom edge of its entry, and letting go moves it there.
+   * Escape or a cancelled pointer leaves it.
    */
-  function startDrag(event: PointerEvent, section: ShownSection, row: Row) {
-    if (event.button !== 0 || !row.queue) return;
+  function startDrag(event: PointerEvent, from: string, row: Row) {
+    const section = sections().find((s) => s.id === from);
+    // While an action runs or holds the buttons, a row moves to no other section, as its menu is held.
+    const into = store.heldNow() || feedback.busy() ? [] : movesOf(row, from);
+    if (event.button !== 0 || !section || (!row.queue && into.length === 0)) return;
     event.preventDefault();
-    const { spots } = spotsOf(section, row);
+    const { spots } = row.queue ? spotsOf(section, row) : { spots: [] };
     const elementOf = (key: string) =>
       body?.querySelector<HTMLElement>(key.startsWith("stack:") ? `[data-group="${CSS.escape(key)}"]` : `[data-row="${CSS.escape(key)}"]`);
     const placed = spots.flatMap((spot) => {
       const element = elementOf(spot.line.key);
       return element ? [{ spot, element }] : [];
     });
-    let chosen: Spot | undefined;
+    let chosen: Spot | string | undefined;
+    setTargets(new Set(into));
     setDragging(row.id);
     const move = (e: PointerEvent) => {
+      // The sections show from the drag's start on, so each move measures them where they are now.
+      const over = [...(body?.querySelectorAll<HTMLElement>("[data-section]") ?? [])].find((element) => {
+        const box = element.getBoundingClientRect();
+        return e.clientY >= box.top && e.clientY < box.bottom;
+      })?.dataset.section;
+      chosen = over && into.includes(over) ? over : undefined;
+      setDrop(chosen ? { key: `section:${over}`, side: "into" } : null);
+      // Over another section, the row moves there or nowhere; it reorders only in its own.
+      if (over && over !== from) return;
       let nearest = Infinity;
       for (const { spot, element } of placed) {
         const box = element.getBoundingClientRect();
         const distance = Math.abs((spot.line.side === "before" ? box.top : box.bottom) - e.clientY);
         if (distance < nearest) [nearest, chosen] = [distance, spot];
       }
-      setDrop(chosen?.to ? chosen.line : null);
+      setDrop(typeof chosen === "object" && chosen.to ? chosen.line : null);
     };
     const end = (commit: boolean) => {
       document.removeEventListener("pointermove", move);
@@ -1438,7 +1506,11 @@ function RowList(props: {
       document.removeEventListener("keydown", escape, true);
       setDragging(null);
       setDrop(null);
-      if (commit) void moveTo(row, chosen);
+      setTargets(new Set<string>());
+      if (!commit) return;
+      if (typeof chosen === "object") void moveTo(row, chosen);
+      const action = typeof chosen === "string" && moveOf(row, from, chosen);
+      if (action) void apply([row], action, [], () => landedWords(row, action));
     };
     const up = () => end(true);
     const cancel = () => end(false);
@@ -1466,8 +1538,9 @@ function RowList(props: {
    * stack's group, the line starts with its place in the stack, "2 of 4", and leaves out the author
    * when the group's header names it (byline). A row that waits in
    * Reviewing's queue, outside any stack's group (section given), also has a handle that drags it to
-   * another place in its round, and Alt+↑ and Alt+↓ move it. */
-  const RowItem = (p: { row: Row; place?: string; byline?: boolean; section?: ShownSection }) => (
+   * another place in its round, and Alt+↑ and Alt+↓ move it. A row that can move to another section of
+   * the list, from its own (from), has the handle too, which drags it there. */
+  const RowItem = (p: { row: Row; from: string; place?: string; byline?: boolean; section?: ShownSection }) => (
     <li
       class="w-row"
       data-row={p.row.id}
@@ -1498,14 +1571,18 @@ function RowList(props: {
           )}
         </Show>
       </button>
-      <Show when={p.section && p.row.queue}>
+      {/* A handle that only moves the row to another section is the pointer's alone: the keyboard and
+          a screen reader move it by the same actions in its ⋯ menu. */}
+      <Show when={(p.section && p.row.queue) || movesOf(p.row, p.from).length > 0}>
         <button
           type="button"
           class="pt-icon-button w-drag"
-          aria-label={`Reorder ${p.row.title}`}
-          aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+          aria-label={p.section && p.row.queue ? `Reorder ${p.row.title}` : undefined}
+          aria-hidden={p.section && p.row.queue ? undefined : "true"}
+          tabindex={p.section && p.row.queue ? undefined : -1}
+          aria-keyshortcuts={p.section && p.row.queue ? "Alt+ArrowUp Alt+ArrowDown" : undefined}
           onFocus={() => view.setSelected(p.row.id)}
-          onPointerDown={(e) => startDrag(e, p.section!, p.row)}
+          onPointerDown={(e) => startDrag(e, p.from, p.row)}
         >
           <GripIcon />
         </button>
@@ -1650,7 +1727,7 @@ function RowList(props: {
               {(row) => (
                 <>
                   <Show when={p.group.gaps.get(row().id)}>{(between) => <GapItem group={p.group} between={between()} />}</Show>
-                  <RowItem row={row()} place={`${row().stack!.position} of ${p.group.size}`} byline={!!p.group.author} />
+                  <RowItem row={row()} from={p.group.section} place={`${row().stack!.position} of ${p.group.size}`} byline={!!p.group.author} />
                 </>
               )}
             </For>
@@ -1692,7 +1769,7 @@ function RowList(props: {
           {/* Keyed by section and by run, so a new read of the reviews keeps an open ⋯ menu open. */}
           <For each={sections()} keyed={(section) => section.id}>
             {(section) => (
-              <section class="w-section" data-section={section().id}>
+              <section class="w-section" data-section={section().id} data-drop={dropOn(`section:${section().id}`)}>
                 <div class="w-section-head">
                   <input
                     type="checkbox"
@@ -1745,7 +1822,7 @@ function RowList(props: {
                                 : "Queued · they start in this order"}
                             </li>
                           </Show>
-                          <Show when={entry().group} fallback={<RowItem row={entry().row!} section={section()} />}>
+                          <Show when={entry().group} fallback={<RowItem row={entry().row!} from={section().id} section={section()} />}>
                             {(group) => <StackItem group={group()} />}
                           </Show>
                         </>
