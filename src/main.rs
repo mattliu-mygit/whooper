@@ -413,10 +413,14 @@ enum Command {
         /// stopped goes too.
         #[arg(long, hide = true)]
         after: Option<i32>,
-        /// With --run, deletes only what that swarm agent's ask made (src/swarm_place.rs), and the
-        /// swarm's snapshot once no other agent uses it.
+        /// With --run, deletes only what that ask made on its provider (src/ask_place.rs,
+        /// src/swarm_place.rs), and takes it out of the users of the run's snapshot.
         #[arg(long, hide = true)]
         ask: Option<u64>,
+        /// With --run, deletes only the run's setup snapshot, as Remove has it do, leaving an ask that
+        /// runs from it to end on its own.
+        #[arg(long, hide = true)]
+        snapshot: bool,
     },
     /// Fetches the file contents of the last [cache] history_days days of each repo's default branch
     /// into its clone, in batches, and drops the contents a clone fetched once it takes more than
@@ -639,8 +643,9 @@ fn run(cli: Cli) -> Result<()> {
             run: Some(run),
             after,
             ask,
+            snapshot,
             ..
-        } => return clean::reap(&run, after, ask),
+        } => return clean::reap(&run, after, ask, snapshot),
         Command::Clean {
             yes,
             devin_sessions: true,

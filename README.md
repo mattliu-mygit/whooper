@@ -1199,8 +1199,8 @@ it saves `{"state": "removed", "head": <commit>, "at": <Unix seconds>}` as the P
 whooper-status still lists the review, with `hold` `"removed"`, `removed_by_user` true, and
 `needs_you` false, and whooper-show gives `removed_by_user` true. The run's files and the records
 stay, but for the setup snapshot a review on a provider keeps for its asks: Remove starts `whooper
-clean --run <run-id>`, which deletes it on the provider, so asks about the review run on this Mac
-from then on, even after an undo. `bin/whooper remove <run-id> --undo` deletes the file.
+clean --run <run-id> --snapshot`, which deletes it on the provider, leaving an ask that runs from it
+to end on its own, so asks about the review run on this Mac from then on, even after an undo. `bin/whooper remove <run-id> --undo` deletes the file.
 
 `bin/whooper remove owner/repo#12` takes the PR off at the head of its review that waits to start, as
 whooper-status lists it under `queued`, such as a review you requested that has no run yet, or else at

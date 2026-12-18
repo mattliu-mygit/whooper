@@ -89,8 +89,8 @@ pub fn for_repo(whooper: &Whooper, repo: &str, agent: &str) -> Result<Option<Rev
     Ok(Some(chosen))
 }
 
-/// The prompt's workspace section for a swarm agent on provider name, in place of the section of an
-/// ask's checkout folder (ask_workspace::prompt_section); start says the environment file has a
+/// The prompt's workspace section for a swarm agent or another ask on provider name, in place of the
+/// section of an ask's checkout folder (ask_workspace::prompt_section); start says the environment file has a
 /// start command.
 pub fn prompt_section(name: &str, start: bool, setup_log: &str) -> String {
     let services = match start {
@@ -100,7 +100,7 @@ pub fn prompt_section(name: &str, start: bool, setup_log: &str) -> String {
         false => "",
     };
     format!(
-        "\n## Your workspace\n\nYou run in an environment of your own on provider {name}, not on Whooper's Mac, so none of the user's settings, MCP servers, or sessions load. Your working directory, `{}`, is a checkout of the PR's head, and `{}` one of its merge base, after the repository's setup ran there: build, run the tests, add a test, break a line to see a test fail, and run scripts.{services} What the setup printed is in `{}/{setup_log}`. `ask-setup` and `ask-read pr` are not there; use `ask-read git` to read other commits. The review's record is in `{}`. Whooper deletes the environment once you answer, so put each test you wrote in your answer.\n",
+        "\n## Your workspace\n\nYou run in an environment of your own on provider {name}, not on Whooper's Mac, so none of the user's settings, MCP servers, or sessions load. Your working directory, `{}`, is a checkout of the PR's head, and `{}` one of its merge base, after the repository's setup ran there: build, run the tests, add a test, break a line to see a test fail, and run scripts.{services} What the setup printed is in `{}/{setup_log}`. `ask-setup` and `ask-read pr` are not there; use `ask-read git` to read other commits. The review's record is in `{}`. Whooper deletes the environment once you answer. What you change in the two checkouts carries to the conversation's next message, but builds and the services the start command runs don't, so put each test you wrote in your answer too.\n",
         env_place::HEAD_AT,
         env_place::BASE_AT,
         env_place::RUN_AT,
