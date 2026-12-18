@@ -10,9 +10,9 @@ export function createNarrowFold(minRem: number) {
   const [narrow, setNarrow] = createSignal(false);
   const [opened, setOpened] = createSignal(false);
   let box: HTMLElement | undefined;
+  let observer: ResizeObserver | undefined;
   onSettled(() => {
-    if (!box) return;
-    const observer = new ResizeObserver((entries) => {
+    observer = new ResizeObserver((entries) => {
       const width = entries[entries.length - 1]?.contentRect.width ?? 0;
       // A hidden view, such as the walkthrough while a view shows in full, measures 0; keep its fold.
       if (width === 0) return;
@@ -20,8 +20,9 @@ export function createNarrowFold(minRem: number) {
       setNarrow(now);
       if (!now) setOpened(false);
     });
-    observer.observe(box);
-    return () => observer.disconnect();
+    // A view shown later, as the page's frame once Prompting Time opens a route, is observed once its ref runs.
+    if (box) observer.observe(box);
+    return () => observer?.disconnect();
   });
   return {
     /** Whether to show the rail in place of the list, before any fold the user chose. */
@@ -34,7 +35,9 @@ export function createNarrowFold(minRem: number) {
     /** The user folded the list again. */
     close: () => setOpened(false),
     observe: (element: HTMLElement) => {
+      if (box && box !== element) observer?.unobserve(box);
       box = element;
+      observer?.observe(element);
     },
   };
 }

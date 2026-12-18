@@ -16,7 +16,9 @@
 // keep 4.5:1 or more on their backgrounds in both themes, the settings search's count and the
 // words it marks included, and that a left-out draft comment's background differs from an included one's, and that a review waiting in Reviewing's queue drags
 // by its handle and moves with Alt+↑, and the next round's drags up into the running round's, and
-// that an approval's command and answers wrap inside its banner in a narrow pane. Run
+// that an approval's command and answers wrap inside its banner in a narrow pane, and that in a
+// 480-pixel pane the tabs fold so the list's buttons stay inside it, the Ask panel covers the
+// review, and the Diff is unified. Run
 // `npx playwright install webkit` once, then `npm run check:webkit`.
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { createServer } from "node:http";
@@ -662,6 +664,34 @@ async function main() {
       }
       const least = (list) => Math.min(...list.map((item) => item.contrast)).toFixed(2);
       console.log(`ok: in the ${theme} theme ${quiet.length} texts in --s-text-muted are at least ${least(quiet)}:1 on their backgrounds, draft comments at least ${least(cards)}:1, and left-out ones have their own background`);
+    }
+
+    // In a pane as narrow as Prompting Time's plugin pane often is, the tabs fold to the rail on a
+    // list too, so the header's buttons and each row's ⋯ stay inside the pane; the Ask panel covers
+    // the review rather than squeezing it to a strip; and the Diff shows one column of code.
+    {
+      const pane = await open({ width: 480, height: 700 });
+      await pane.tab.goto(`${origin}/host/index.html`);
+      await pane.frame.getByText(REVIEW.title).first().waitFor();
+      await pane.frame.getByRole("button", { name: /^Whooper/, expanded: false }).waitFor();
+      const outside = await pane.pageFrame().evaluate(() =>
+        [...document.querySelectorAll(".w-tab-header button, [aria-label^='Actions for']")]
+          .filter((button) => button.getBoundingClientRect().right > document.documentElement.clientWidth + 0.5)
+          .map((button) => button.getAttribute("aria-label") ?? button.textContent),
+      );
+      if (outside.length > 0) throw new Error(`In a 480-pixel pane ${outside.length} of the list's buttons end past its right edge, such as ${outside.slice(0, 3).join(", ")}.`);
+      await pane.tab.goto(`${origin}/host/index.html?review=${WALKTHROUGH_RUN}`);
+      await pane.frame.locator(".ask-rail").click();
+      const ask = pane.frame.getByRole("complementary", { name: "Ask about this PR" });
+      await ask.waitFor();
+      const [panel, body] = await Promise.all([ask.boundingBox(), pane.frame.locator(".w-page-body").boundingBox()]);
+      if (Math.abs(panel.x - body.x) > 1 || Math.abs(panel.width - body.width) > 1)
+        throw new Error(`In a 480-pixel pane the Ask panel spans ${panel.x}–${panel.x + panel.width} of the review's ${body.x}–${body.x + body.width}, not all of it.`);
+      await pane.frame.getByRole("button", { name: "Fold the Ask panel" }).click();
+      await pane.frame.getByRole("button", { name: "Diff", exact: true }).click();
+      await pane.frame.getByRole("group", { name: "Diff layout" }).getByRole("button", { name: "Unified", pressed: true }).waitFor();
+      await pane.tab.close();
+      console.log("ok: in a 480-pixel pane the list's buttons stay inside it, the Ask panel covers the review, and the Diff is unified");
     }
   } finally {
     await browser.close();

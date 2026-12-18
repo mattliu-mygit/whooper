@@ -58,7 +58,7 @@ describe("fixes", () => {
     await walkthrough();
     fireEvent.click(screen.getByRole("button", { name: /^Decide / }));
     fireEvent.click(within(await fixesLine()).getByRole("button", { name: "Generate fixes" }));
-    expect(await within(await fixesLine()).findByText(/Started fixing 1 comment; its conversation is ask \d+ in the Ask panel\./, {}, SLOW)).toBeInTheDocument();
+    expect(await within(await fixesLine()).findByText("Started fixing 1 comment; follow it as Fixes in the Ask panel.", {}, SLOW)).toBeInTheDocument();
     expect(host.calls("fixes")).toEqual([[RUN, "--json"]]);
     await waitFor(async () => expect(await fixesLine()).toHaveTextContent("An agent is fixing the included comments…"), SLOW);
     expect(within(await fixesLine()).queryByRole("button", { name: /Generate/ })).toBeNull();

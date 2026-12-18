@@ -48,7 +48,7 @@ describe("the change, played", () => {
     expect(found).toHaveTextContent(`${NAME}An agent can run the change at the merge base and at the head and show both, with red boxes on what differs.`);
     expect(within(found).queryByRole("button", { name: "Play the change" })).toBeNull();
     fireEvent.click(within(found).getByRole("button", { name: "Capture the change" }));
-    expect(await within(line()!).findByText(/Started a capture agent; its conversation is ask \d+ in the Ask panel\./, {}, SLOW)).toBeInTheDocument();
+    expect(await within(line()!).findByText("Started a capture agent; follow it as Change capture in the Ask panel.", {}, SLOW)).toBeInTheDocument();
     expect(host.calls("capture")).toEqual([[NAME_RUN, "--json"]]);
     await waitFor(() => expect(line()).toHaveTextContent("An agent is running the change at the merge base and at the head…"), SLOW);
     expect(within(line()!).queryByRole("button", { name: /Capture/ })).toBeNull();

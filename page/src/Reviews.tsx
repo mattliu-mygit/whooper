@@ -1773,7 +1773,7 @@ function RowList(props: {
         <FeedbackLine feedback={rewrites} held={busy()} />
         <LineView line={moveLine()} held={busy()} />
       </div>
-      <Show when={sections().length > 0} fallback={<p class="w-empty">{props.empty}</p>}>
+      <Show when={sections().length > 0} fallback={<p class="w-empty w-list-empty">{props.empty}</p>}>
         <div
           class="w-sections"
           ref={(element: HTMLDivElement) => {

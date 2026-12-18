@@ -558,6 +558,20 @@ ul {
   white-space: nowrap;
 }
 
+/* Local work's line names its checkout's path, which can outrun the pane, so it shrinks first, and
+   the branch keeps up to 60% of the row. */
+.w-review-title .w-local-title {
+  flex: none;
+  max-inline-size: 60%;
+}
+
+.w-review-title .w-local-meta {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .w-pr-link {
   font-size: var(--s-size-xs);
   white-space: nowrap;
@@ -855,10 +869,17 @@ ul {
   border-block-end: var(--s-border-thin) var(--s-border-style) var(--s-border-muted);
 }
 
+/* In a narrow pane the sync line and the buttons wrap to a second line, each phrase kept whole,
+   rather than stacking one word per line beside them. */
 .w-tab-header-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--s-space-12);
+  gap: var(--s-space-8) var(--s-space-12);
+}
+
+.w-tab-header-bar > .w-tab-words {
+  white-space: nowrap;
 }
 
 .w-tab-header h1 {
@@ -892,6 +913,11 @@ ul {
 .w-tab-hint,
 .w-empty {
   color: var(--s-text-secondary);
+}
+
+/* A list's Show the last 7 days, or No reviews match, lines up with the count above it. */
+.w-list-empty {
+  padding-inline: calc(var(--s-space-12) + var(--s-border-thin));
 }
 
 .w-toolbar {
@@ -1228,11 +1254,12 @@ ul {
 }
 
 /* The keys, at the end of the bar before Clear, take only the room the count and the actions leave,
-   cut short at the end when that is too little, so they never wrap the bar to a second line; Esc,
-   which the selection needs most, comes first. */
+   cut short at the end when that is too little; Esc, which the selection needs most, comes first.
+   With less room than "Esc clears", as in a narrow pane where the actions wrap anyway, they wrap
+   to the next line with Clear rather than shrink to "E…". */
 .w-bulk-keys {
   flex: 1 1 0;
-  min-inline-size: 0;
+  min-inline-size: 6rem;
   overflow: hidden;
   color: var(--s-text-muted);
   text-align: end;
@@ -1515,9 +1542,11 @@ ul {
   font-weight: var(--s-input-label-weight);
 }
 
+/* Stuck to the pane's bottom edge, over the tab body's bottom padding, so no field shows under it, as
+   the list's top line sticks over the top padding. */
 .w-save-bar {
   position: sticky;
-  inset-block-end: 0;
+  inset-block-end: calc(-1 * var(--s-space-32));
   display: flex;
   align-items: center;
   gap: var(--s-space-8);
@@ -1597,7 +1626,9 @@ ul {
   font-size: var(--s-size-sm);
 }
 
-.w-failed {
+/* Only the line's "Failed:": a review's failed, waiting, or running card shares the class for its
+   layout and keeps the text's color. */
+.w-failed-line > .w-failed {
   color: var(--s-error);
   font-weight: inherit;
 }

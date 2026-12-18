@@ -1166,6 +1166,19 @@ export function devinApproval(): Approval {
   };
 }
 
+/** The fixture's reviews with NAME_RUN's as a review of local work (whooper review-local) on branch
+ * search-v2 of a long checkout path, with uncommitted changes, which lists in Your local work. */
+export function localReviews(): Pick<WhooperStatus, "reviews" | "items"> {
+  const base = status();
+  const local = { path: "/Users/sam/src/example-org/widgets-worktrees/search-v2-with-a-long-name", branch: "search-v2", snapshot: true };
+  return {
+    reviews: base.reviews.map((r) => (r.run_id === NAME_RUN ? { ...r, pr: null, url: null, title: "search-v2 · local work", needs_you: false, local } : r)),
+    items: base.items.map((i) =>
+      i.id === NAME_RUN ? { ...i, group: "local", title: "search-v2 · local work", detail: "example-org/widgets · needs a look · 2 comments", actions: ["remove"] } : i,
+    ),
+  };
+}
+
 /** The fixture's reviews with NAME_RUN's review running and its agent waiting on approval. */
 export function approvalReviews(approval: Approval = devinApproval(), now = new Date()): Pick<WhooperStatus, "reviews" | "items"> {
   const base = status();

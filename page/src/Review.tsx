@@ -48,7 +48,9 @@ export function ReviewScreen(props: { store: PageStore; top?: JSX.Element; openA
   const read = createSameMemo(() => readPatch(review().patch));
   const files = () => read().files;
   const findings = () => draftFindings(review());
-  const [layout, setLayout] = createSignal<"split" | "unified">("split");
+  // The layout the user picked, else unified while the pane is too narrow for two columns of code.
+  const [picked, setLayout] = createSignal<"split" | "unified" | null>(null);
+  const layout = () => picked() ?? (fit.narrow() ? "unified" : "split");
   const [chosen, setChosen] = createSignal<string | null>(openAt?.path ?? null);
   const showLines = (lines: DiffLines) => {
     setChosen(lines.path);

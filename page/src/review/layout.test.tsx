@@ -294,6 +294,27 @@ describe("the outline beside a narrow review", () => {
     expect(screen.getByRole("navigation", { name: "Changed files" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Fold the changed files" })).toBeNull();
   }, 30_000);
+
+  // Two columns of code side by side left each about 20 characters in a narrow pane.
+  it("shows the Diff unified below 48rem until the user picks a layout, and split above it", async () => {
+    openReview(RETRY_RUN);
+    fireEvent.click(await screen.findByRole("button", { name: "Diff" }, SLOW));
+    const files = await screen.findByRole("navigation", { name: "Changed files" }, SLOW);
+    const review = files.closest(".w-review")!;
+    const pressed = () => within(screen.getByRole("group", { name: "Diff layout" })).getByRole("button", { pressed: true }).textContent;
+    expect(pressed()).toBe("Split");
+    resize(review, 500);
+    expect(pressed()).toBe("Unified");
+    resize(review, 1000);
+    expect(pressed()).toBe("Split");
+    // A layout the user picked stays, whatever the width.
+    resize(review, 500);
+    fireEvent.click(screen.getByRole("button", { name: "Split" }));
+    expect(pressed()).toBe("Split");
+    resize(review, 1000);
+    resize(review, 500);
+    expect(pressed()).toBe("Split");
+  }, 30_000);
 });
 
 // Section titles once matched the prose's size with nothing between sections, so they ran together.

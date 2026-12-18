@@ -6,12 +6,10 @@ import { askStatus, type Shown, type StatusReview } from "./protocol";
 import type { PageStore } from "./store";
 import { answerMarkdown, shortSha, startedText, startOf, startWords, waitingText } from "./text";
 
-/** The PR as a heading names it: its title, or <owner>/<repo>#<number> without one; local work, which
- * has no PR, as its branch does in the header, "search-v2 · local work". */
-function prTitle(shown: Shown): string {
-  const run = shown.run;
-  if (run?.local) return shown.title ?? `${run.local.branch} · local work`;
-  return shown.title ?? (run ? `${run.repo}#${run.pr}` : shown.run_id);
+/** The PR's title above the card, only for a review without run.json: the header's title row names
+ * the PR, its repo, and its author from run.json, so the column would repeat them. */
+function ColumnTitle(props: { shown: Shown }) {
+  return <Show when={!props.shown.run && props.shown.title}>{(title) => <h1>{title()}</h1>}</Show>;
 }
 
 /** What a running review reviews: the PR, owner/repo#123, or "your local work on search-v2". */
@@ -75,18 +73,8 @@ export function FailedReview(props: { store: PageStore; shown: Shown }) {
   }
 
   return (
-    <section class="w-column" aria-labelledby="failed-review-title">
-      <header>
-        <h1 id="failed-review-title">{prTitle(props.shown)}</h1>
-        <Show when={props.shown.run}>
-          {(run) => (
-            <p class="w-meta">
-              {run().repo}#{run().pr}
-              {props.shown.author ? ` · ${props.shown.author}` : ""}
-            </p>
-          )}
-        </Show>
-      </header>
+    <section class="w-column">
+      <ColumnTitle shown={props.shown} />
       {/* Tinted red like the verdict banner a finished review opens on: failed, or blocked by a cause. */}
       <section class="w-card w-failed verdict-banner" data-tone="error" aria-labelledby="failed-review-heading">
         <Show when={rerun()}>
@@ -199,18 +187,8 @@ export function NotReviewed(props: { store: PageStore; shown: Shown }) {
     });
   };
   return (
-    <section class="w-column" aria-labelledby="not-reviewed-title">
-      <header>
-        <h1 id="not-reviewed-title">{prTitle(props.shown)}</h1>
-        <Show when={props.shown.run}>
-          {(run) => (
-            <p class="w-meta">
-              {run().repo}#{run().pr}
-              {props.shown.author ? ` · ${props.shown.author}` : ""}
-            </p>
-          )}
-        </Show>
-      </header>
+    <section class="w-column">
+      <ColumnTitle shown={props.shown} />
       <section class="w-card w-failed verdict-banner" data-tone="attention" aria-labelledby="not-reviewed-heading">
         <Show when={queued()}>
           {(rerun) => (
@@ -245,18 +223,8 @@ export function NotReviewed(props: { store: PageStore; shown: Shown }) {
  */
 export function NothingToReview(props: { shown: Shown }) {
   return (
-    <section class="w-column" aria-labelledby="nothing-to-review-title">
-      <header>
-        <h1 id="nothing-to-review-title">{prTitle(props.shown)}</h1>
-        <Show when={props.shown.run}>
-          {(run) => (
-            <p class="w-meta">
-              {run().repo}#{run().pr}
-              {props.shown.author ? ` · ${props.shown.author}` : ""}
-            </p>
-          )}
-        </Show>
-      </header>
+    <section class="w-column">
+      <ColumnTitle shown={props.shown} />
       <section class="w-card w-failed" aria-labelledby="nothing-to-review-heading">
         <h2 id="nothing-to-review-heading">
           <StatusDot status="idle" />
@@ -271,8 +239,8 @@ export function NothingToReview(props: { shown: Shown }) {
 /** The review that runs: its findings open here once it finishes. */
 export function RunningReview(props: { shown: Shown }) {
   return (
-    <section class="w-column" aria-labelledby="running-review-heading">
-      <h1>{prTitle(props.shown)}</h1>
+    <section class="w-column">
+      <ColumnTitle shown={props.shown} />
       <section class="w-card w-failed">
         <h2 id="running-review-heading">
           <StatusDot status="running" />

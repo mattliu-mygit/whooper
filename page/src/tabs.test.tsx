@@ -1,6 +1,6 @@
 import { fireEvent as dom, screen, waitFor, within } from "@testing-library/dom";
 import { flush } from "solid-js";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { matches } from "./Reviews";
 import { status } from "./fixtures";
 import { HOLD_MS } from "./store";
@@ -569,4 +569,59 @@ describe("the Cleanups tab", () => {
     fireEvent.click(within(item).getByRole("button", { name: "Clean up" }));
     expect(await within(item).findByText(/exited 3; see the log/)).toBeInTheDocument();
   });
+});
+
+// Prompting Time's plugin pane is often narrow, and the tabs beside a list once took half of it, so
+// the header's Check now and the rows' menus fell off its edge. Below 48rem the tabs fold to the
+// rail on every route, a click unfolds them, and each route opened folds them again.
+describe("the tabs in a narrow page", () => {
+  type Observed = { callback: ResizeObserverCallback; elements: Element[] };
+  let observers: Observed[] = [];
+  const original = globalThis.ResizeObserver;
+  beforeEach(() => {
+    observers = [];
+    globalThis.ResizeObserver = class {
+      #observed: Observed;
+      constructor(callback: ResizeObserverCallback) {
+        this.#observed = { callback, elements: [] };
+        observers.push(this.#observed);
+      }
+      observe(element: Element) {
+        this.#observed.elements.push(element);
+      }
+      unobserve(element: Element) {
+        this.#observed.elements = this.#observed.elements.filter((other) => other !== element);
+      }
+      disconnect() {
+        this.#observed.elements = [];
+      }
+    } as unknown as typeof ResizeObserver;
+  });
+  afterEach(() => {
+    globalThis.ResizeObserver = original;
+  });
+  /** Says `element` is now `width` pixels wide to whatever observes it. */
+  const resize = (element: Element, width: number) => {
+    for (const observed of observers)
+      if (observed.elements.includes(element))
+        observed.callback([{ target: element, contentRect: { width } } as unknown as ResizeObserverEntry], {} as ResizeObserver);
+    flush();
+  };
+
+  it("folds the tabs to the rail on a list's route, unfolds them on a click, and folds them again on the next route", async () => {
+    renderWithFakeHost({ openOnReady: "/" });
+    expect(await screen.findByRole("heading", { name: "Reviews" })).toBeInTheDocument();
+    const app = document.querySelector(".w-app")!;
+    expect(tab("Reviews")).toBeInTheDocument();
+    resize(app, 500);
+    expect(screen.queryByRole("navigation", { name: "Whooper" })).toBeNull();
+    fireEvent.click(rail());
+    fireEvent.click(tab("Past reviews"));
+    expect(await screen.findByRole("heading", { name: "Past reviews" })).toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "Whooper" })).toBeNull();
+    expect(rail()).toBeInTheDocument();
+    resize(app, 1000);
+    expect(tab("Past reviews")).toHaveAttribute("aria-current", "page");
+    expect(screen.queryByRole("button", { name: /^Whooper/, expanded: false })).toBeNull();
+  }, 30_000);
 });

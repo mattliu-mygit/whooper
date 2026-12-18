@@ -30,7 +30,8 @@ export function FixesLine(props: { store: PageStore }) {
   const start = () =>
     void feedback.run("Starting a fix agent…", async () => {
       const started = await props.store.startFixes();
-      return { text: `Started fixing ${plural(started.comments, "comment")}; its conversation is ask ${started.ask} in the Ask panel.` };
+      // The panel lists the conversation as "Fixes" (OWN_AGENTS in Ask.tsx), not by its number.
+      return { text: `Started fixing ${plural(started.comments, "comment")}; follow it as Fixes in the Ask panel.` };
     });
   return (
     <Show when={!props.store.locked() || last()}>
