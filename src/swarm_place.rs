@@ -47,6 +47,9 @@ const LOCK: &str = ".swarm-snapshot.lock";
 /// The keys of run.json's place that say who uses the snapshot, and the image's PATH its setup saw.
 const USERS: &str = "snapshot_users";
 const PATH: &str = "snapshot_path";
+/// The key of run.json's place that keeps why the swarm's last setup failed, and when, in Unix
+/// milliseconds, so the agents that waited for it fail with its error rather than run it again.
+const SETUP_FAILED: &str = "swarm_setup_failed";
 /// How long a release waits for the flock, a stop notwithstanding; a release that can't get it
 /// leaves its process ID, which counts as gone once the process is.
 const RELEASE_WAIT: Duration = Duration::from_secs(30);
@@ -94,7 +97,7 @@ pub fn for_repo(whooper: &Whooper, repo: &str, agent: &str) -> Result<Option<Rev
 /// The prompt's workspace section for a swarm agent on provider name, in place of the section of an
 /// ask's checkout folder (ask_workspace::prompt_section); start says the environment file has a
 /// start command.
-pub fn prompt_section(name: &str, start: bool) -> String {
+pub fn prompt_section(name: &str, start: bool, setup_log: &str) -> String {
     let services = match start {
         true => {
             " The environment's start command ran before you started, so the services the repository's tests need are up."
@@ -102,9 +105,10 @@ pub fn prompt_section(name: &str, start: bool) -> String {
         false => "",
     };
     format!(
-        "\n## Your workspace\n\nYou run in an environment of your own on provider {name}, not on Whooper's Mac, so none of the user's settings, MCP servers, or sessions load. Your working directory, `{}`, is a checkout of the PR's head, and `{}` one of its merge base, after the repository's setup ran there: build, run the tests, add a test, break a line to see a test fail, and run scripts.{services} `ask-setup` and `ask-read pr` are not there; use `ask-read git` to read other commits. The review's record is in `{}`. Whooper deletes the environment once you answer, so put each test you wrote in your answer.\n",
+        "\n## Your workspace\n\nYou run in an environment of your own on provider {name}, not on Whooper's Mac, so none of the user's settings, MCP servers, or sessions load. Your working directory, `{}`, is a checkout of the PR's head, and `{}` one of its merge base, after the repository's setup ran there: build, run the tests, add a test, break a line to see a test fail, and run scripts.{services} What the setup printed is in `{}/{setup_log}`. `ask-setup` and `ask-read pr` are not there; use `ask-read git` to read other commits. The review's record is in `{}`. Whooper deletes the environment once you answer, so put each test you wrote in your answer.\n",
         env_place::HEAD_AT,
         env_place::BASE_AT,
+        env_place::RUN_AT,
         env_place::RUN_AT
     )
 }
@@ -123,6 +127,8 @@ pub struct Agent {
     pub step: Step,
     pub provider: String,
     pub start: bool,
+    /// The file in the run directory that keeps what the snapshot's setup printed.
+    pub setup_log: &'static str,
 }
 
 impl Drop for Agent {
@@ -152,8 +158,16 @@ pub fn start(
     let name = chosen.provider.name.clone();
     let start = chosen.environment.start.is_some();
     let run_id = fsx::name_of(run);
+    let asked_at = jiff::Timestamp::now().as_millisecond();
     let held = lock_until(run, deadline)?;
     let recorded = place_of(run);
+    // A setup that failed while this agent waited for it failed for this agent too.
+    if let Some(error) = recorded[SETUP_FAILED]["error"]
+        .as_str()
+        .filter(|_| recorded[SETUP_FAILED]["at"].as_i64() >= Some(asked_at))
+    {
+        crate::fail!("whooper-swarm: the swarm's setup failed in another agent's ask: {error}")
+    }
     // run.json keeps one provider's records: another's that still has something to delete stays
     // for whooper clean, under that provider's name, rather than be lost.
     if let Some(other) = recorded["provider"].as_str().filter(|p| *p != name)
@@ -188,16 +202,45 @@ pub fn start(
             list.push(json!(me));
         }
     })?;
-    let made = match (recorded["snapshot"].as_str(), recorded["provider"] == name) {
-        (Some(id), true) => {
-            place.use_snapshot(
-                SnapshotId(id.to_string()),
-                recorded[PATH].as_str().unwrap_or_default().to_string(),
-            );
+    let made = match (
+        recorded["snapshot"].as_str(),
+        recorded[PATH].as_str(),
+        recorded["provider"] == name,
+    ) {
+        (Some(id), Some(path), true) => {
+            place.use_snapshot(SnapshotId(id.to_string()), path.to_string());
             Ok(())
         }
+        // A snapshot recorded without the image's PATH is one a review, or a swarm's setup, left as
+        // it was killed or its delete failed: whooper clean's, which this swarm deletes for its own.
+        (Some(id), None, true) => match delete_snapshot(place.provider(), &SnapshotId(id.into())) {
+            true => {
+                env_place::set_snapshot(run, &name, None)?;
+                make_snapshot(whooper, &mut place, run)
+            }
+            false => Err(Exit::new(
+                1,
+                format!(
+                    "whooper-swarm: run.json records a snapshot, {id}, that an earlier review or swarm left, which the provider couldn't delete; run whooper clean --yes, then start the swarm again"
+                ),
+            )),
+        },
         _ => make_snapshot(whooper, &mut place, run),
     };
+    // A stop or a provider with no room is no failure of the setup's, which the next agent tries.
+    let _ = env_place::update_place(run, &name, |p| match &made {
+        Ok(()) => {
+            p.remove(SETUP_FAILED);
+        }
+        Err(e) if e.code == proc::stopped().code || e.code == env_place::QUOTA => {}
+        Err(e) => {
+            p.insert(
+                SETUP_FAILED.into(),
+                json!({"error": e.message.trim_start_matches("whooper-review: ").trim_start_matches("whooper-swarm: "),
+                       "at": jiff::Timestamp::now().as_millisecond()}),
+            );
+        }
+    });
     drop(held);
     if let Err(e) = made {
         release(run, me, |id| delete_snapshot(place.provider(), id));
@@ -207,7 +250,12 @@ pub fn start(
     env_place::note_ran(run, &name, "swarm", "provider");
     let skills = crate::skills::of_run(&whooper.values, run);
     let step = place.swarm_step(&skills);
+    let setup_log = match run.join(env_place::SWARM_SETUP_LOG).is_file() {
+        true => env_place::SWARM_SETUP_LOG,
+        false => "setup.log",
+    };
     Ok(Agent {
+        setup_log,
         place: Some(place),
         run: run.to_path_buf(),
         step,

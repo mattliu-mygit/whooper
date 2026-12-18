@@ -3517,7 +3517,10 @@ A swarm's agents start from one setup snapshot. A local review on the same provi
 `review-local --swarm` starts the swarm hands its snapshot over rather than delete it; any other
 swarm, as one the page starts, or `review-local --swarm` while reviews run on this Mac, makes its
 own, as a review does, in a setup environment of the first agent's, while its other agents wait for
-it. `run.json`'s `place` records the snapshot and the processes that use it, and `ran` records
+it; what that setup prints goes to `swarm-setup.log`, beside the review's `setup.log`, which the
+prompt names. When that setup fails, the agents that waited for it fail with its error rather than
+run it again; a later swarm tries again. A snapshot `run.json` still records from a review that
+was killed, or whose delete failed, is deleted, and the swarm makes its own. `run.json`'s `place` records the snapshot and the processes that use it, and `ran` records
 `"swarm": "provider"` (and `"swarm setup"` when the swarm made its own); each agent takes itself
 out as it ends, and the last one deletes the snapshot. The setup and the agent share the agent's
 time limit. A stop of an agent's ask starts `whooper clean --run <run-id> --ask <n>` in a session
