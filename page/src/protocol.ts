@@ -430,6 +430,12 @@ export interface QueuedRequest {
   stack: ListStack | null;
   /** Its place in the stack the request read, such as "2 of 4 in stack", or null outside a stack. */
   stack_words: string | null;
+  /** Its section: reviewing, or parked while the user parked its PR, which shows no other row then.
+   * An older Whooper leaves it out, and lists no parked request. */
+  group?: "reviewing" | "parked";
+  /** What its row offers, as status format 2 names them: park and unqueue in Reviewing, retry in
+   * Parked, where park --undo unparks it. An older Whooper leaves them out. */
+  actions?: string[];
 }
 
 /** One PR of `bin/whooper request`: what GitHub says of it, its place in its stack, bottom first, and

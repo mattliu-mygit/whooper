@@ -166,7 +166,8 @@ interface Row {
   /** The PR on GitHub, which the row opens instead of a route: a review whooper request queued that
    * has no review of its own yet, or a queued review. */
   url?: string;
-  /** The run its actions name, when that is not its id: a queued review's PR's newest review. */
+  /** The run its actions name, when that is not its id: a queued review's PR's newest review, or a
+   * request's PR, owner/repo#12, which has no review yet. */
   runId?: string;
   /** For a review that waits to start in Reviewing, its PR, owner/repo#123, which a move in the queue
    * names, and which round starts it, which a move keeps (QueuedReview's when). */
@@ -490,6 +491,8 @@ const MOVES: Record<string, Partial<Record<string, RowAction>>> = {
   failed: { parked: "park", reviewing: "retry" },
   "not-reviewed": { parked: "park", reviewing: "anyway" },
   waiting: { parked: "park", reviewing: "retry" },
+  // A parked request with no review: unparked, it goes back to the queue, not to Ready or Needs a look.
+  "parked request": { reviewing: "retry" },
 };
 
 /** An action's label for the `fit` of `total` reviews it runs on: its plain label for one review,
@@ -619,8 +622,9 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters; stac
   const recent = derive(() => found(current().filter((review) => inSpan(store, review))));
   const older = derive(() => found(current().filter((review) => !inSpan(store, review))));
   // The reviews whooper request queued for PRs with no review yet, in Reviewing: "Review starting… ·
-  // 2 of 4 in stack", each opening its PR on GitHub; two or more of one stack show as its group.
-  const requestRow = (request: QueuedRequest): { at: number; pr: string; row: Row } => {
+  // 2 of 4 in stack", or in Parked once the user parks one, each opening its PR on GitHub; two or more
+  // of one stack show as its group.
+  const requestRow = (request: QueuedRequest): { at: number; pr: string; group: string; row: Row } => {
     const title = request.title ?? `${request.repo}#${request.pr}`;
     const detail = [
       `${request.repo.split("/").pop()}#${request.pr}`,
@@ -633,9 +637,18 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters; stac
     ]
       .filter(Boolean)
       .join(" · ");
+    const group = request.group ?? "reviewing";
+    const actions = request.actions ?? ["unqueue"];
+    // Park, unpark, and rerun name its PR, as it has no run; a parked one shows in Parked.
+    const menu: RowAction[] = [];
+    if (actions.includes("park")) menu.push("park");
+    else if (group === "parked") menu.push("unpark");
+    if (actions.includes("unqueue")) menu.push("unqueue");
+    if (actions.includes("retry")) menu.push("retry");
     return {
       at: request.queued_at ? Date.parse(request.queued_at) : 0,
       pr: `${request.repo}#${request.pr}`,
+      group,
       row: {
         id: `request:${request.repo}#${request.pr}`,
         stack: request.stack,
@@ -647,11 +660,11 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters; stac
         size: sizeWords(request),
         day: null,
         text: `${title} ${detail}`,
-        // No Park: with no review of its own, a parked request would show in no section.
-        menu: ["unqueue"],
+        menu,
         running: false,
         queuedPr: `${request.repo}#${request.pr}`,
         pr: `${request.repo}#${request.pr}`,
+        runId: `${request.repo}#${request.pr}`,
       },
     };
   };
@@ -695,7 +708,7 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters; stac
         ...listed
           .filter((review) => review.item.group === group.id)
           .map((review) => ({ at: Date.parse(review.item.updated_at), pr: `${review.repo}#${review.pr}`, row: rowOf(review) })),
-        ...(group.id === "reviewing" ? requests : []),
+        ...requests.filter((request) => request.group === group.id),
       ];
       if (group.id !== "reviewing") {
         return { id: group.id, title: group.title, dot: GROUP_DOTS[group.id] ?? "idle", rows: own.sort((a, b) => b.at - a.at).map(({ row }) => row) };
@@ -1444,7 +1457,8 @@ function RowList(props: {
   const dropOn = (key: string) => (drop()?.key === key ? drop()!.side : undefined);
   /** The action a drag of row, in section from, onto section to runs (MOVES), when its ⋯ menu offers it. */
   const moveOf = (row: Row, from: string, to: string): RowAction | undefined => {
-    const action = MOVES[from === "reviewing" ? (row.running ? "running" : "queued") : from]?.[to];
+    const at = from === "reviewing" ? (row.running ? "running" : "queued") : from === "parked" && row.id.startsWith("request:") ? "parked request" : from;
+    const action = MOVES[at]?.[to];
     return action && row.menu.includes(action) ? action : undefined;
   };
   /** The sections of the list row, in section from, can move to. */

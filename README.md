@@ -591,9 +591,10 @@ While a row drags, the sections it can go to show, empty ones too, and the one u
 line around it. Which of Ready to approve and Needs a look a review lands in comes from its review, not
 from the drop, so the list's line says where it landed, such as `Moved #12 back to Needs a look`, with
 Undo for a park or a mark as done; Esc ends the drag where it began. A review a request queued for a PR
-with no review yet doesn't drag to Parked: with no review of its own, a parked PR would show in no
-section. `park` on a waiting row names the PR's newest review, which then shows in Parked. The keyboard moves a
-row by the same commands in its ⋯ menu.
+with no review yet parks by the PR, `owner/repo#12`, and its row moves to Parked, where Undo or Unpark
+sends `park owner/repo#12 --undo`; from there it drags only to Reviewing, which reruns it, since
+unparked it goes back to the queue. `park` on another waiting row names the PR's newest review, which
+then shows in Parked. The keyboard moves a row by the same commands in its ⋯ menu.
 
 `bin/whooper unqueue owner/repo#12` takes PR 12's waiting review off the queue, a review you
 requested or one a sync or a poll queued: the PR leaves the recheck list, with an ask to start it now,
@@ -1652,7 +1653,9 @@ round that stops at a cause that stops every review before it starts the rerun l
 waiting at that cause again, and its line says so; the rerun stays on the list for the round after.
 whooper-rerun refuses a run ID that names no run directory, a review that is still running, and a run
 without `run.json` when no other run of its PR number has one, since only that file names the PR's
-repo; with one, it reruns the PR that run names. Rerun review works on any review that isn't running,
+repo; with one, it reruns the PR that run names. `owner/repo#12` for a PR with no run reruns the
+item a request put on the recheck list, as for a request you parked before it ran, and is refused
+without one. Rerun review works on any review that isn't running,
 reviewed, failed, or parked, and on a removed one in Past reviews, which it puts back in the list;
 it unparks a parked PR first and says so, as `unparked owner/repo#12, and started …`. Prompting Time runs it as
 the manifest's `retry` action, titled Rerun review, adding the run ID; a review's row menu there adds
@@ -1869,8 +1872,12 @@ Until the review starts, whooper-reviews lists a queued PR that has no review in
 reviewed or with its newest review removed, under `requests`: `repo`, `pr`, `title`, `author`, `additions`,
 `deletions`, and `changed_files` (the PR's size as GitHub gave it to the request, null for a request
 queued by an older Whooper), `url`, `head_sha`, `queued_at`, `runs_now`, `stack` (see [Stacks in the
-lists](#stacks-in-the-lists)), and `stack_words`, such as `2 of 4 in stack`, its place in the stack
-the request read. A queued PR that has a review shows on that review's row instead, as a rerun does, with
+lists](#stacks-in-the-lists)), `stack_words`, such as `2 of 4 in stack`, its place in the stack
+the request read, `group`, and `actions`. `group` is `reviewing`, whose row offers `park` and
+`unqueue`, or `parked` once you park the PR, which no other row then shows, whose row offers `retry`
+and is unparked by `park --undo`. For example, `bin/whooper park owner/repo#12` on a request for #12
+moves its row to Parked, with `words` `parked`; `bin/whooper park owner/repo#12 --undo` puts it back
+in the queue, and `bin/whooper rerun owner/repo#12` unparks it and queues it at the PR's head now. A queued PR that has a review shows on that review's row instead, as a rerun does, with
 `rerun_requested` true, and its line says `Queued · next round · 2 of 4 in stack` or `Queued · runs
 now`. Prompting Time runs it as the manifest's `request` action.
 

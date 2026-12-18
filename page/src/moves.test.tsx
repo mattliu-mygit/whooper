@@ -148,6 +148,51 @@ describe("moving reviews between sections", () => {
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Moved #101 back to Ready to approve."));
   });
 
+  it("parks a request with no review by its PR, keeps it in Parked, and Undo or a drop on the queue brings it back", async () => {
+    const host = await open();
+    dom.click(await screen.findByRole("button", { name: "Request a review" }));
+    flush();
+    const box = screen.getByRole("region", { name: "Request a review" });
+    dom.input(within(box).getByRole("textbox", { name: "Pull requests to review" }), { target: { value: "#302" } });
+    flush();
+    dom.click(within(box).getByRole("button", { name: "Find" }));
+    flush();
+    dom.click(await within(box).findByRole("button", { name: "Queue 3 reviews" }));
+    flush();
+    const request = `request:${PR(302)}`;
+    await waitFor(() => expect(within(sectionOf("reviewing")).getByText("Write ledger rows from the ingest worker")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Request a review" })).toBeEnabled());
+
+    drag(request, "parked")();
+    await waitFor(() => expect(host.calls("park")).toEqual([[PR(302)]]));
+    await waitFor(() => expect(sectionOf("parked").querySelector(`[data-row="${request}"]`)).not.toBeNull());
+    expect(rowOf(request)).toHaveTextContent("parked");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Undo" })).toBeEnabled());
+    dom.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(host.calls("park")).toEqual([[PR(302)], [PR(302), "--undo"]]));
+    await waitFor(() => expect(sectionOf("reviewing").querySelector(`[data-row="${request}"]`)).not.toBeNull());
+
+    // Parked again, its ⋯ menu unparks it or reruns it, and it moves only back into the queue, where
+    // a drop reruns it.
+    const free = () => waitFor(() => expect(within(sectionOf("parked")).getByRole("button", { name: /from the list$/ })).toBeEnabled());
+    await free();
+    drag(request, "parked")();
+    await waitFor(() => expect(sectionOf("parked").querySelector(`[data-row="${request}"]`)).not.toBeNull());
+    await free();
+    dom.click(within(rowOf(request)).getByRole("button", { name: /^Actions for / }));
+    flush();
+    expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toEqual(["Open", "Select", "Unpark", "Rerun"]);
+    dom.keyDown(document.activeElement!, { key: "Escape" });
+    flush();
+    const release = drag(request, "look");
+    expect(document.querySelector("[data-drop]")).toBeNull();
+    release();
+    drag(request, "reviewing")();
+    await waitFor(() => expect(host.calls("retry")).toEqual([[PR(302)]]));
+    await waitFor(() => expect(sectionOf("reviewing").querySelector(`[data-row="${request}"]`)).not.toBeNull());
+    expect(host.calls("park")).toEqual([[PR(302)], [PR(302), "--undo"], [PR(302)]]);
+  });
+
   it("moves a row by the same actions from its ⋯ menu", async () => {
     const host = await open();
     dom.click(within(rowOf(`queued:${PR(107)}`)).getByRole("button", { name: "Actions for PR 107 re-review" }));

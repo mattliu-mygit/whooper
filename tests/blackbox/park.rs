@@ -42,3 +42,55 @@ fn a_parked_review_stays_parked_across_new_commits_and_unparked_its_new_head_is_
     assert_eq!(work.len(), 1, "{said}");
     assert_eq!(work[0]["head_sha"], json!(second));
 }
+
+#[test]
+fn a_parked_request_with_no_review_shows_in_parked_until_unparked_or_rerun() {
+    use crate::common::{Whooper, head_of};
+    let w = Whooper::new();
+    crate::request::four(&w);
+    crate::request::request(&w, &["#102", "--queue"]);
+    let pr = "example-org/example-repo#102";
+    let request = |w: &Whooper| {
+        let listed: Value = serde_json::from_str(&w.ok(&["reviews"])).unwrap();
+        let found = listed["requests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["pr"] == 102)
+            .cloned()
+            .unwrap_or(Value::Null);
+        (found["group"].clone(), found["actions"].clone())
+    };
+    assert_eq!(
+        request(&w),
+        (json!("reviewing"), json!(["park", "unqueue"]))
+    );
+
+    // Parked, it shows in Parked, which reruns it or unparks it, as its group says.
+    w.ok(&["park", pr]);
+    assert_eq!(request(&w), (json!("parked"), json!(["retry"])));
+    w.ok(&["park", pr, "--undo"]);
+    assert_eq!(
+        request(&w),
+        (json!("reviewing"), json!(["park", "unqueue"]))
+    );
+
+    // A rerun of the parked request unparks it and queues it at the PR's head now.
+    w.ok(&["park", pr]);
+    w.fake(
+        "gh",
+        &format!(
+            "[ \"$*\" = 'api repos/example-org/example-repo/pulls/102 --jq .head.sha' ] && echo {}",
+            head_of(102)
+        ),
+    );
+    let said = w.ok(&["rerun", pr]);
+    assert!(
+        said.starts_with(&format!("unparked {pr}, and queued another review of {pr}")),
+        "{said}"
+    );
+    assert_eq!(
+        request(&w),
+        (json!("reviewing"), json!(["park", "unqueue"]))
+    );
+}

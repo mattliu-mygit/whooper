@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 const REPO: &str = "example-org/example-repo";
 
 /// A stack of four: 101 on main, 102 on 101's branch, 103 on 102's, 104 on 103's; and 99, merged.
-fn four(w: &Whooper) {
+pub fn four(w: &Whooper) {
     fake_github(w);
     github(
         w,
@@ -32,7 +32,7 @@ fn four(w: &Whooper) {
     );
 }
 
-fn request(w: &Whooper, args: &[&str]) -> Value {
+pub fn request(w: &Whooper, args: &[&str]) -> Value {
     let mut all = vec!["request"];
     all.extend_from_slice(args);
     serde_json::from_str(&w.ok(&all)).unwrap()

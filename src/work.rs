@@ -532,22 +532,35 @@ impl Rerun {
 /// review (src/rereview.rs), and its prompt tells the agent the user asked for a full review, which it
 /// may not skip; without it, a rerun asks for none. A review that still runs is refused, unless its
 /// watchdog says it stalled: that one stops first, as whooper stop stops it. The caller asks whooper
-/// run to start it now (crate::round::start_now).
+/// run to start it now (crate::round::start_now). A request with no run yet, one the user parked,
+/// reruns from its item on the recheck list.
 pub fn rerun(state: &Path, r: &str, full: bool) -> Result<Rerun> {
     let pr = PrRef::resolve(state, r, "whooper-rerun")?;
-    let run_id = pr.run("whooper-rerun", "rerun; whooper request queues one")?;
-    let run = run_dir(state, run_id, "whooper-rerun")?;
+    // A request the user parked before its review ran has no run, and reruns its item on the list.
+    let listed = read_object(&recheck_path(state, &pr.key()))
+        .filter(|i| pr.run.is_none() && str_of(i, "source") == Some("request"));
+    let run = match &listed {
+        Some(_) => None,
+        None => {
+            let run_id = pr.run("whooper-rerun", "rerun; whooper request queues one")?;
+            Some((run_id, run_dir(state, run_id, "whooper-rerun")?))
+        }
+    };
     // resolve read it, or for owner/repo#12 newest_run, which only takes a run with one.
-    let item = item_of(state, &run).unwrap_or_default();
+    let item = listed
+        .or_else(|| run.as_ref().and_then(|(_, run)| item_of(state, run)))
+        .unwrap_or_default();
     let head_now = crate::gh::head(
         str_of(&item, "repo").unwrap_or_default(),
         &item["pr"].to_string(),
     )?;
     // A stalled review stops first, as whooper stop stops it, and is then rerun.
-    if running_runs(state).contains_key(run_id) && stalled(&run) {
-        stop(state, run_id)?;
-    } else {
-        run_to_change(state, run_id, "whooper-rerun", "rerun")?;
+    if let Some((run_id, run)) = &run {
+        if running_runs(state).contains_key(*run_id) && stalled(run) {
+            stop(state, run_id)?;
+        } else {
+            run_to_change(state, run_id, "whooper-rerun", "rerun")?;
+        }
     }
     let mut at_head = item.clone();
     // The parent's head a request reviewed against holds only at the head it was asked at.

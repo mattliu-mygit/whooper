@@ -1407,12 +1407,14 @@ impl<'a> Reader<'a> {
 
     /// The reviews whooper request queued whose PR's lists show no review to carry them: a PR Whooper
     /// never reviewed, or whose newest review the user removed, and which the user did not take off
-    /// the list or otherwise hold back at the request's head. Each is the recheck list's item while
+    /// the list or mark done or removed at the request's head. Each is the recheck list's item while
     /// its record still says retry, which a review's start replaces, as {repo, pr, title, author,
     /// additions, deletions, changed_files, url, head_sha, queued_at, runs_now, start, ahead, words,
-    /// stack, stack_words}, the PR's size as GitHub gave it when whooper request read it, None for a
-    /// request queued before; start and ahead say how it starts (user_start), and words say so as its
-    /// row does, "Review starting…".
+    /// stack, stack_words, group, actions}, the PR's size as GitHub gave it when whooper request read
+    /// it, None for a request queued before; start and ahead say how it starts (user_start), and words
+    /// say so as its row does, "Review starting…". group is reviewing, or parked while the user parked
+    /// the PR, which no other row then shows: a parked one offers retry, and park --undo unparks it; one
+    /// in Reviewing offers park and unqueue.
     fn requests(&self) -> Vec<Value> {
         let mut out = vec![];
         for path in fsx::entries(&self.state.join("rechecks"))
@@ -1431,14 +1433,23 @@ impl<'a> Reader<'a> {
                 continue;
             }
             let head = str_of(&item, "head_sha").unwrap_or_default();
-            if crate::decide::hold_at(self.state, repo, pr, head) != crate::decide::Hold::None
-                || crate::work::newest_run(self.state, repo, pr).is_some_and(|(run, _)| {
-                    crate::decide::hold_of_run(self.state, &run) != crate::decide::Hold::Removed
-                })
-            {
+            let parked = match crate::decide::hold_at(self.state, repo, pr, head) {
+                crate::decide::Hold::None => false,
+                crate::decide::Hold::Parked => true,
+                _ => continue,
+            };
+            if crate::work::newest_run(self.state, repo, pr).is_some_and(|(run, _)| {
+                crate::decide::hold_of_run(self.state, &run) != crate::decide::Hold::Removed
+            }) {
                 continue;
             }
             let (start, ahead) = self.user_start(repo, pr);
+            let (group, actions, words) = if parked {
+                ("parked", json!(["retry"]), "parked".to_string())
+            } else {
+                let words = start_words("Review", start, ahead, self.held());
+                ("reviewing", json!(["park", "unqueue"]), words)
+            };
             let me = item["stack"]["prs"]
                 .as_array()
                 .into_iter()
@@ -1460,8 +1471,10 @@ impl<'a> Reader<'a> {
                 "runs_now": self.runs_now(repo, pr),
                 "start": start,
                 "ahead": ahead,
-                "words": start_words("Review", start, ahead, self.held()),
+                "words": words,
                 "stack_words": crate::request::stack_words(&item),
+                "group": group,
+                "actions": actions,
             }));
         }
         out.sort_by(|a, b| {

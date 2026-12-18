@@ -576,9 +576,11 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     const inStacks = new Set(Object.values(options.stacks ?? {}).flatMap((stacks) => Object.values(stacks).flatMap((stack) => stack.prs.map((p) => `${p.repo}#${p.pr}`))));
     return {
       since,
+      // As whooper reviews lists them: a parked one in Parked, which reruns it or unparks it.
       requests: [...requested.values()].map((r) => {
         const { start, ahead } = userStart();
-        return { ...r, runs_now: roundStep !== null, start, ahead, words: startWords("Review", start, ahead) };
+        if (parked.has(prOf(r))) return { ...r, runs_now: false, start, ahead, words: "parked", group: "parked" as const, actions: ["retry"] };
+        return { ...r, runs_now: roundStep !== null, start, ahead, words: startWords("Review", start, ahead), group: "reviewing" as const, actions: ["park", "unqueue"] };
       }),
       queued: all.queued ?? [],
       reviews: all.reviews.flatMap((review) => {
@@ -1038,6 +1040,15 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         return how.word === "started" ? `started ${what}` : `queued ${what}${how.tail}`;
       }
       default: {
+        // A request with no review yet, by its PR: a rerun unparks it, and it stays queued.
+        const request = requested.get(runId);
+        if (request && action === "retry") {
+          const was = parked.delete(runId);
+          changed([`rechecks/${request.repo.replace("/", "-")}-${request.pr}.json`]);
+          const how = startedLine();
+          const what = `another review of ${runId} at ${request.head_sha}`;
+          return `${was ? `unparked ${runId}, and ` : ""}${how.word === "started" ? `started ${what}` : `queued ${what}${how.tail}`}`;
+        }
         // retry, and review-anyway, which is whooper rerun --full.
         const r = runOf(runId, "whooper-rerun");
         const forced = action === "review-anyway";
