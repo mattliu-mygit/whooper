@@ -54,6 +54,15 @@ function notSafe(review: Review, fixed: string[] = []): Refusal {
   };
 }
 
+/** Whether an approval with fixes committed is safe, as whooper-submit --with-fixes judges it
+ * (concerns in src/submit.rs): the review read the whole change, each flagged comment has a fix that
+ * pushes, and its verdict approves or rests on findings every one of which, but nits, the push fixes. */
+function safeWithFixes(review: Review, fixed: string[]): boolean {
+  const concerns = [...review.findings.findings, ...countedDrafts(review)].filter((f) => isConcern(f.kind));
+  const verdict = review.findings.approval.verdict === "approve_once_ci_passes" || review.findings.findings.some((f) => f.kind !== "nit");
+  return review.findings.status !== "skipped" && verdict && concerns.every((f) => fixed.includes(f.id));
+}
+
 /** The refusal a submit's error is, or null for any other failure, which shows as an error. Prompting
  * Time's confirmation shows whooper-submit's refusal itself, and once the user closes it, the page
  * shows it again here with the button that lets it through. */
@@ -176,9 +185,9 @@ export function createDecision(store: PageStore) {
    * error, with whooper-submit's exit code when it refused. The message the box holds is saved
    * first, so the confirmation shows it. Submit review sends no flags; each override button adds its
    * flag to those the user added before. An approval of a run that is not safe to approve, without
-   * --approve-anyway, asks the user first and calls nothing. With fixes committed, whooper-submit
-   * judges that itself, counting the fixed comments as addressed when the fixes will push, and refuses
-   * with exit 11.
+   * --approve-anyway, asks the user first and calls nothing; with fixes committed, the fixed comments
+   * count as addressed (safeWithFixes). whooper-submit judges it again, and refuses with exit 11 when
+   * the fixes won't push, as to a fork that blocks pushes.
    */
   async function submit(flag?: string) {
     const next = flag ? [...flags(), flag] : [];
@@ -186,8 +195,9 @@ export function createDecision(store: PageStore) {
     setRefusal(null);
     const review = store.state.review!;
     const pushed = withFixes() ? fixed() : [];
-    if (event() === "APPROVE" && !withFixes() && !safeToApprove(store.state.shown, review) && !next.includes(APPROVE_ANYWAY.flag)) {
-      setRefusal(notSafe(review));
+    const safe = withFixes() ? safeWithFixes(review, pushed) : safeToApprove(store.state.shown, review);
+    if (event() === "APPROVE" && !safe && !next.includes(APPROVE_ANYWAY.flag)) {
+      setRefusal(notSafe(review, pushed));
       return;
     }
     await run(async () => {
