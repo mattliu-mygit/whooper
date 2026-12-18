@@ -1262,10 +1262,10 @@ fn run_ask(
     // on a provider comes back as an archive, with what the agent changed in the checkouts, whenever
     // its CLI ended (src/ask_place.rs).
     drop(remote);
-    let mut stale = false;
+    let mut notes = Vec::new();
     match &carried {
         Some((conversation, carry)) => {
-            stale = conversation.keep(
+            notes = conversation.keep(
                 carry,
                 agent,
                 crate::agent::ask_session(agent, prefix),
@@ -1305,10 +1305,8 @@ fn run_ask(
             prefix.display()
         )));
     }
-    Ok(match stale {
-        true => format!("{}\n\n{}", crate::ask_place::STALE, text.trim()),
-        false => text.trim().to_string(),
-    })
+    notes.push(text.trim().to_string());
+    Ok(notes.join("\n\n"))
 }
 
 /// Where an ask ran: the provider, or with None this Mac, and why on this Mac when its conversation

@@ -20,8 +20,10 @@ use crate::env_reviews::{OnProvider, environment, reviewed};
 
 /// A claude that reviews as env_reviews' agent does and answers each ask with what it found: how
 /// many turns its session store held, the session it resumed, a.txt in the folder it runs in, and
-/// whether new.txt is there. A prompt with EDIT appends a line to a.txt and adds new.txt; one with
-/// SLOW waits 2 seconds first, one with WAIT 8; one with SLEEP writes its pid and sleeps. Each ask keeps its
+/// whether new.txt is there. A prompt with EDIT appends a line to a.txt and adds new.txt; with
+/// NESTED, it leaves a git repository with no commit in nested/; with BIG, 36 MB of random bytes in
+/// big.bin. One with SLOW waits 2 seconds first, one with WAIT 8; one with SLEEP writes its pid and
+/// sleeps. Each ask keeps its
 /// arguments, prompt, and working folder in <fakes>/asks/<pid>/.
 fn asker(w: &Whooper) {
     w.fake_claude("");
@@ -41,6 +43,8 @@ fn asker(w: &Whooper) {
      turns=0; [ -f "$store/s1.jsonl" ] && turns=$(wc -l < "$store/s1.jsonl" | tr -d ' ')
      mkdir -p "$store"; echo turn >> "$store/s1.jsonl"
      case "$prompt" in *EDIT*) echo edited >> a.txt; echo new > new.txt ;; esac
+     case "$prompt" in *NESTED*) mkdir -p nested && git -C nested init -q ;; esac
+     case "$prompt" in *BIG*) head -c 36000000 /dev/urandom > big.bin ;; esac
      a=$(tr '\n' ' ' < a.txt | sed 's/ *$//'); new=no; [ -f new.txt ] && new=yes
      echo '{"type":"system","subtype":"init","session_id":"s1"}'
      printf '{"type":"result","subtype":"success","result":"turns %s, resumed %s, a.txt %s, new.txt %s"}\n' "$turns" "$resumed" "$a" "$new" ;;
@@ -202,6 +206,32 @@ fn a_stale_workspace_patch_starts_clean_and_says_so() {
         answer.ends_with("turns 1, resumed s1, a.txt 2, new.txt no"),
         "{answer}"
     );
+}
+
+#[test]
+fn edits_that_cant_carry_keep_the_answer_and_say_so() {
+    let (p, run) = provider_review();
+    for (question, why) in [
+        (
+            "EDIT, and NESTED.",
+            "git couldn't record the edits in the head checkout",
+        ),
+        ("EDIT, and BIG.", "over the 32 MiB Whooper carries"),
+    ] {
+        let first = answered(&ask(&p, &run, question, None));
+        let answer = first["answer"].as_str().unwrap();
+        assert!(
+            answer.starts_with("This message's edits to the checkouts don't carry to the conversation's next message, which starts from the PR's head: "),
+            "{answer}"
+        );
+        assert!(answer.contains(why), "{answer}");
+        assert!(answer.ends_with("a.txt 2 edited, new.txt yes"), "{answer}");
+        let n = first["id"].as_u64().unwrap();
+        assert!(!run.join(format!("asks/{n}.workspace.tar.gz")).exists());
+        // The next message resumes the session from the PR's head.
+        let next = answered(&ask(&p, &run, "And now?", Some(n)));
+        assert_eq!(next["answer"], "turns 1, resumed s1, a.txt 2, new.txt no");
+    }
 }
 
 #[test]
