@@ -1584,8 +1584,8 @@ comment with a fix, its status and reason, and for a fixed one its diff with an 
 ### Submit with the fixes committed
 
 `bin/whooper submit <run-id> --with-fixes` pushes the fixes you included, of comments you included,
-to the PR's branch, then posts the review. The page offers it as Comment with fixes committed and
-Approve with fixes committed, beside Comment and Approve, while at least one fix is included.
+to the PR's branch, then posts the review. The page offers it as a Commit N fixes box beside Comment
+and Approve, while at least one fix is included.
 
 1. It reads the PR's head, branch, the repository that holds the branch, and whether a fork's author
    lets maintainers push, in one GitHub read, and refuses new commits since the review with exit 10,
@@ -2460,8 +2460,8 @@ share. A click on the name of any function the file defines lists where it is de
 links to those lines, and tints them; Esc clears it. Submit review
 on an approval of a run Whooper judges not safe to approve (whooper-show's `safe_to_approve`, which
 matches whooper-submit's exit 11) asks first, before Prompting Time's confirmation, whose only way
-past a refusal is Close: "Whooper flagged a question on this PR: <its title>. Approve anyway, or post
-as a comment?" Approve anyway submits with `--approve-anyway`, and Prompting Time confirms that
+past a refusal is Close: "Whooper flagged a question on this PR: <its title>", with Approve anyway and
+Post as comment in place of Submit review until the choice changes. Approve anyway submits with `--approve-anyway`, and Prompting Time confirms that
 submit; Post as comment makes the review a comment with whooper-draft and submits it. When
 whooper-submit still refuses an approval with exit 11, as when the drafts changed outside the page,
 the bar asks the same. When posting would notify someone the review @-mentions (exit 12), the bar

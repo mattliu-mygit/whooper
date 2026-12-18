@@ -19,12 +19,12 @@ const WITH_FIXES = "--with-fixes";
 const OUTSIDE_DIFF = 14;
 
 /** A submit whooper-submit refused, or would refuse, for a reason the page knows: why, in words, the
- * comments it named, what the page asks after them, the flag and button that let it through, if one
- * does, and whether Post as comment is offered instead. */
+ * comments it named, what the page advises after them, the flag and button that let it through, if one
+ * does, and whether Post as comment is offered instead. The buttons ask what to do, so no line does. */
 interface Refusal {
   why: string;
   named: string[];
-  ask?: string;
+  hint?: string;
   override: { flag: string; label: string } | null;
   comment?: boolean;
 }
@@ -48,7 +48,6 @@ function notSafe(review: Review, fixed: string[] = []): Refusal {
   return {
     why: sentences.join(" "),
     named: flagged.length > 1 ? flagged.map((f) => f.title) : [],
-    ask: "Approve anyway, or post as a comment?",
     override: APPROVE_ANYWAY,
     comment: true,
   };
@@ -101,7 +100,7 @@ function mentionsRefusal(stderr: string): Refusal {
   return {
     why: "Posting would notify these people or teams on GitHub:",
     named,
-    ask: "If one isn't a person or team, such as a package name, put it in backticks in its comment, and GitHub won't notify anyone. Or post anyway.",
+    hint: "If one isn't a person or team, such as a package name, put it in backticks in its comment, and GitHub won't notify anyone.",
     override: MENTIONS,
   };
 }
@@ -150,14 +149,15 @@ export function createDecision(store: PageStore) {
   // and no message.
   const nothing = () => comments() === 0 && !message().trim();
 
-  /** Runs work, shows its error, if any, and resolves with whether it succeeded. */
+  /** Runs work, shows its error, if any, and resolves with whether it succeeded. A cancelled
+   * confirmation is the user's own choice, so it shows nothing. */
   async function attempt(work: () => Promise<unknown>): Promise<boolean> {
     try {
       await work();
       setError("");
       return true;
     } catch (e) {
-      setError((e as Error).message);
+      setError(e instanceof CallError && e.failure.stage === "cancelled" ? "" : (e as Error).message);
       return false;
     }
   }
@@ -172,9 +172,10 @@ export function createDecision(store: PageStore) {
     }
   }
 
-  /** Makes the review an approval or a comment with whooper-draft, with fixes committed or not, and
-   * resolves with whether it did. The last submit's refusal goes, since it was of the other choice. */
-  async function choose(next: "APPROVE" | "COMMENT", fixes = false): Promise<boolean> {
+  /** Makes the review an approval or a comment with whooper-draft, with fixes committed or not (as
+   * chosen so far, by default), and resolves with whether it did. The last submit's refusal goes,
+   * since it was of the other choice. */
+  async function choose(next: "APPROVE" | "COMMENT", fixes = fixesChosen()): Promise<boolean> {
     setRefusal(null);
     setFixesChosen(fixes);
     setPendingEvent(next);
@@ -240,8 +241,16 @@ export function createDecision(store: PageStore) {
     event,
     /** Whether the review goes with its included fixes committed (whooper-submit --with-fixes). */
     withFixes,
-    /** Whether the bars offer the choices with fixes committed: at least one fix is included. */
+    /** Whether the bars offer Commit N fixes: at least one fix is included. */
     fixable: () => fixed().length > 0,
+    /** The checkbox that commits the included fixes: "Commit 2 fixes". */
+    fixesLabel: () => `Commit ${fixed().length} fix${fixed().length === 1 ? "" : "es"}`,
+    /** Commits the included fixes with the submit, or not; the last submit's refusal goes, as on
+     * choose, since it was of the other choice. */
+    commitFixes(on: boolean) {
+      setRefusal(null);
+      setFixesChosen(on);
+    },
     message,
     busy,
     error,
@@ -253,6 +262,9 @@ export function createDecision(store: PageStore) {
     /** Whether Post as comment would post nothing, since the review includes no comment and has no message. */
     nothingToComment: nothing,
     refusal: () => (store.locked() ? null : refusal()),
+    /** Whether the refusal offers a button past it (Approve anyway, Post as comment, Post anyway),
+     * which then stands in for Submit review. */
+    offersWayPast: () => Boolean(!store.locked() && (refusal()?.override || refusal()?.comment)),
     choose,
     /** Shows the box's text as the user types it. */
     typeMessage: (text: string) => setTyped(text),
@@ -285,7 +297,7 @@ export function SubmitRefusal(props: { store: PageStore; decision: Decision; cla
                 <For each={refusal().named}>{(name) => <li>{name}</li>}</For>
               </ul>
             </Show>
-            <Show when={refusal().ask}>{(ask) => <> {ask()}</>}</Show>
+            <Show when={refusal().hint}>{(hint) => <> {hint()}</>}</Show>
           </div>
           <Show when={refusal().override}>
             {(override) => (
