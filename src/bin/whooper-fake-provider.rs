@@ -71,7 +71,7 @@ fn recorded(log: &Path) -> std::io::Result<ExitCode> {
             let mut stdout = std::io::stdout();
             for line in BufReader::new(from_child).lines() {
                 let Ok(line) = line else { break };
-                let _ = writeln!(file.lock().unwrap(), "< {line}");
+                record(&file, '<', &line);
                 if writeln!(stdout, "{line}")
                     .and_then(|()| stdout.flush())
                     .is_err()
@@ -87,7 +87,7 @@ fn recorded(log: &Path) -> std::io::Result<ExitCode> {
     };
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { break };
-        let _ = writeln!(file.lock().unwrap(), "> {line}");
+        record(&file, '>', &line);
         let method = serde_json::from_str::<serde_json::Value>(&line)
             .ok()
             .and_then(|m| m["method"].as_str().map(str::to_string));
@@ -117,4 +117,13 @@ fn recorded(log: &Path) -> std::io::Result<ExitCode> {
     } else {
         ExitCode::FAILURE
     })
+}
+
+/// Appends `<way> <line>` to the log in one write, so the lines of two providers that share the log,
+/// such as a review's and the cleanup a stop starts beside it, never interleave.
+fn record(file: &Mutex<std::fs::File>, way: char, line: &str) {
+    let _ = file
+        .lock()
+        .unwrap()
+        .write_all(format!("{way} {line}\n").as_bytes());
 }
