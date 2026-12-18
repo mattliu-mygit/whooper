@@ -1000,7 +1000,8 @@ export interface FixJob {
 
 /** The newest fix of one comment, as the fix agent listed it in fixes.json (schemas/fixes.json), with
  * what Whooper found: its patch, whether it applies alone on the head, the fixes it depends on, whether
- * the comment's text changed since (stale), and whether it goes with the review (included). */
+ * the comment's text changed since (stale), and whether submitting with fixes committed pushes it
+ * (included). */
 export interface Fix {
   comment: string;
   status: "fixed" | "declined" | "doesnt_hold";

@@ -262,8 +262,9 @@ pub fn dropped_comments(result: &Value) -> (Vec<Value>, Vec<Value>) {
 /// has no thread, path, or line: it posts as a comment in the PR's conversation, opened with quote, the
 /// message it answers. After them come the retractions Whooper drafts itself, retract-<item> such as
 /// retract-r1-c2, of kind retraction, "Retracting this: " and the evidence, one for each comment with a
-/// GitHub ID and no reply above that the follow-up's overview says was wrong itself
-/// (follow_up::retracted), with its thread's node ID, thread_id, which whooper submit resolves.
+/// GitHub ID and no reply above that the follow-up's overview, or for a settled one an earlier
+/// follow-up's, says was wrong itself (follow_up::retracted), with its thread's node ID, thread_id,
+/// which whooper submit resolves.
 pub fn thread_replies(run: &Path, result: &Value) -> (Vec<Value>, Vec<Value>) {
     let problem = |at: String, reason: String| json!({"action": "couldn't read", "item": "thread reply", "at": at, "title": null, "reason": reason});
     let (mut kept, mut problems) = (Vec::<Value>::new(), vec![]);

@@ -244,3 +244,69 @@ fn a_follow_up_after_round_2_checks_round_1s_open_comment_and_settles_its_fixed_
     let detail = r.item_of(&run_id)["detail"].as_str().unwrap().to_string();
     assert!(detail.contains(" · follow-up · 1 of 3 open · "), "{detail}");
 }
+
+/// The retractions whooper show drafts for run, as (ID, body).
+fn retractions(r: &Rebases, run: &Path) -> Vec<(Value, Value)> {
+    let id = run.file_name().unwrap().to_str().unwrap();
+    let shown: Value = serde_json::from_str(&r.w.ok(&["show", id])).unwrap();
+    shown["findings"]["thread_replies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|t| t["kind"] == "retraction")
+        .map(|t| (t["id"].clone(), t["body"].clone()))
+        .collect()
+}
+
+#[test]
+fn a_comment_found_wrong_keeps_its_retraction_until_a_submitted_follow_up_offered_it() {
+    let r = Rebases::new();
+    let changed = lines().replace("line 15\n", "line fifteen\nline 15b\n");
+    let first = r.commit("pr-12", &[("a.txt", &changed)], "the PR");
+    let run = r.review(RUN_ID, &r.item(12, &first, "main"), "main", "a.txt", 16);
+    posted(&run, &first, "COMMENT");
+    judged_round_1(&r, &first);
+    let push = |n: usize| r.commit("pr-12", &[("c.txt", &format!("{n}\n"))], "touch c.txt");
+    let second = push(2);
+    // The follow-up finds round 2's comment on a.txt was wrong, and the user doesn't submit it.
+    let follow = follow_up_of_round_2(&r, &second, &first);
+    let entry = |id: &str, status: &str| json!({"id": id, "summary": "s", "status": status, "evidence": "a.txt is right."});
+    write_overview(
+        &follow,
+        vec![
+            entry("r1-c1", "open"),
+            entry("r1-c2", "open"),
+            entry("r2-c1", "doesnt_hold"),
+        ],
+    );
+    let retraction = vec![(
+        json!("retract-r2-c1"),
+        json!("Retracting this: a.txt is right."),
+    )];
+    assert_eq!(retractions(&r, &follow), retraction);
+
+    // After a push that leaves a.txt alone, the comment is settled, and the next follow-up drafts the
+    // retraction again, with the evidence of the one that found it.
+    let third = push(3);
+    let again = follow_up_of_round_2(&r, &third, &second);
+    assert!(items_of(&again)[2].1);
+    assert_eq!(retractions(&r, &again), retraction);
+
+    // Once the user submits a follow-up that offered it, posted or left out, no later one drafts it.
+    // This one posts only its replies, so it is no review GitHub lists.
+    let submitted = json!({"status": "posted", "request": {"commit_id": third, "event": "COMMENT", "body": "",
+        "comments": [], "replies": []}, "response": null, "replies": []});
+    fs::write(again.join("submit.json"), submitted.to_string()).unwrap();
+    let fourth = push(4);
+    let last = follow_up_of_round_2(&r, &fourth, &third);
+    assert!(items_of(&last)[2].1);
+    assert_eq!(retractions(&r, &last), vec![]);
+    fs::remove_file(again.join("submit.json")).unwrap();
+    assert_eq!(retractions(&r, &last), retraction);
+
+    // Nor once its thread is resolved.
+    let mut saved = read_json(&last.join("follow-up.json"));
+    saved["items"][2]["resolved"] = json!(true);
+    fs::write(last.join("follow-up.json"), saved.to_string()).unwrap();
+    assert_eq!(retractions(&r, &last), vec![]);
+}

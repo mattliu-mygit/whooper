@@ -571,8 +571,29 @@ up reaching into the running round's queue the same way. The list shows the move
 `queue-move`; when it fails, the row goes back and the list's line says `Failed:` and why, or, when
 something held a later round's review out of the running round, the row says why in place of its
 detail line, such as `Can't start this round: outside review hours (10:00–18:00)`, until the next move.
-A stack's group keeps its PRs together, bottom first: its rows have no handle, and a row can move before
-or after the group.
+A stack's group keeps its PRs together, bottom first: its rows don't move in the queue, and a row can
+move before or after the group.
+
+The same handle drags a row from one section of the page to another, which runs the command its ⋯
+menu runs for that move; a drop with no command shows no line and does nothing:
+
+| From \ To | Parked | Reviewing (the queue) | Ready to approve / Needs a look | Done |
+| --- | --- | --- | --- | --- |
+| Ready to approve / Needs a look | `park` | `rerun` | — | `done` |
+| Reviewing, waiting to start | `park` | moves in the queue | `unqueue` | `unqueue` |
+| Parked | — | `rerun` | `park --undo` | `done` |
+| Done | `park` | `rerun` | — | — |
+| Reviewing, running | `park` | — | — | — |
+| Review failed, Waiting | `park` | `rerun` | — | — |
+| Not reviewed | `park` | `rerun --full` | — | — |
+
+While a row drags, the sections it can go to show, empty ones too, and the one under the pointer has a
+line around it. Which of Ready to approve and Needs a look a review lands in comes from its review, not
+from the drop, so the list's line says where it landed, such as `Moved #12 back to Needs a look`, with
+Undo for a park or a mark as done; Esc ends the drag where it began. A review a request queued for a PR
+with no review yet doesn't drag to Parked: with no review of its own, a parked PR would show in no
+section. `park` on a waiting row names the PR's newest review, which then shows in Parked. The keyboard moves a
+row by the same commands in its ⋯ menu.
 
 `bin/whooper unqueue owner/repo#12` takes PR 12's waiting review off the queue, a review you
 requested or one a sync or a poll queued: the PR leaves the recheck list, with an ask to start it now,
@@ -781,7 +802,7 @@ its message. Prompting Time, Whooper's agent, and a terminal all change them wit
 ```sh
 bin/whooper draft <run-id>                                  # prints the drafts
 bin/whooper draft <run-id> include 2                        # or leave-out 2
-bin/whooper draft <run-id> leave-out-fix 2                  # or include-fix 2: whether 2's fix goes with the review
+bin/whooper draft <run-id> leave-out-fix 2                  # or include-fix 2: whether submit --with-fixes pushes 2's fix
 bin/whooper draft <run-id> text 2 '**question:** Why ...?'  # replaces finding 2's draft, label included
 bin/whooper draft <run-id> add src/api.go RIGHT 42 'Why sleep here?'  # adds your comment on a diff line
 bin/whooper draft <run-id> add src/api.go RIGHT 42 '...' --from-ask 3  # adds ask 3's answer there
@@ -2613,7 +2634,10 @@ threads' `id` the run's GitHub read asks for). whooper-submit names it in the re
 thread with GraphQL's `resolveReviewThread`. A resolve that fails after the reply posted is not
 retried: whooper-submit fails with `posted the retraction of your round 1 comment c2, but resolving
 its thread failed; resolve it on GitHub by hand`, and `submit.json`'s `unresolved` says why. A left-out
-or discarded retraction posts nothing, and the thread stays open.
+or discarded retraction posts nothing, and the thread stays open. A comment found wrong is settled
+while nothing changes, so a later follow-up does not judge it again; it drafts the retraction again,
+with the evidence of the follow-up that found it, until you submit a follow-up that drafted it,
+whether you posted the retraction or left it out, or GitHub shows the thread resolved.
 
 Each round's message is checked too, when it says anything, as item `r<n>-m`, with its link on
 GitHub and its replies: the comments in the PR's conversation

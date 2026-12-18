@@ -390,12 +390,15 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
   const decisionChanges = new Map<string, DecisionChange[]>();
   /** The runs whose submit claimed submit.json and posts. */
   const posting = new Set<string>();
-  // The reviews the status starts with parked or removed stay so until the page undoes it. The fake
-  // parks a run, where Whooper parks the run's PR.
+  // The reviews the status starts with parked, done, or removed stay so until the page undoes it. As
+  // Whooper's intent.json, a park and a mark as done hold the PR, owner/repo#12, whichever of its runs
+  // was named; the fake marks a removal on the run.
   const start = { ...fixtures.status(), ...options.status }.reviews;
-  const parked = new Set(start.filter((review) => review.hold === "parked").map((review) => review.run_id));
-  /** The runs whose PRs the page marked done at the run's head (whooper done). */
-  const done = new Set(start.filter((review) => review.hold === "done").map((review) => review.run_id));
+  const prOf = (review: { repo: string | null; pr: number | null }) => `${review.repo}#${review.pr}`;
+  /** The PRs the page parked (whooper park). */
+  const parked = new Set(start.filter((review) => review.hold === "parked").map(prOf));
+  /** The PRs the page marked done (whooper done), which the fake holds at every head. */
+  const done = new Set(start.filter((review) => review.hold === "done").map(prOf));
   const removed = new Set(start.filter((review) => review.removed_by_user).map((review) => review.run_id));
   /** The runs whose PRs the fake check's sync found merged. */
   const merged = new Set<string>();
@@ -596,7 +599,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     const base: WhooperStatus = { ...fixtures.status(), ...structuredClone(options.status) };
     if (base.cleanups) base.cleanups = base.cleanups.filter((c) => !cleaned.has(c.id));
     for (const review of base.reviews) {
-      review.hold = parked.has(review.run_id) ? "parked" : done.has(review.run_id) ? "done" : null;
+      review.hold = parked.has(prOf(review)) ? "parked" : done.has(prOf(review)) ? "done" : null;
       if (merged.has(review.run_id)) review.pr_state = "merged";
       review.removed_by_user = removed.has(review.run_id);
       if (submitted.has(review.run_id)) review.submitted = { event: decisionChanges.get(review.run_id)?.at(-1)?.to ?? draftsOf(review.run_id).event, at: "2031-07-27T15:40:00-07:00" };
@@ -626,7 +629,8 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     }
     // A queued review the page started words how it starts, as Reader::queue does: "follow-up
     // starting…", or "follow-up · 1 ahead".
-    base.queued = base.queued?.map((queued) => {
+    // As select does, a parked PR's review waits for no round.
+    base.queued = base.queued?.filter((queued) => !parked.has(prOf(queued))).map((queued) => {
       if (!queued.run_id || !startsAsked.has(queued.run_id)) return queued;
       const { start, ahead } = userStart();
       const words = startWords(queued.kind, start, ahead).replace(`${queued.kind} queued · `, `${queued.kind} · `);
@@ -657,7 +661,9 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       item.actions = item.actions?.filter((action) => action !== "start-now");
     }
     for (const item of base.items) {
-      const standing = parked.has(item.id) ? "parked" : merged.has(item.id) ? "merged" : submitted.has(item.id) ? "submitted" : done.has(item.id) ? "done" : null;
+      const review = base.reviews.find((r) => r.run_id === item.id);
+      const hold = review?.hold;
+      const standing = hold === "parked" ? "parked" : merged.has(item.id) ? "merged" : submitted.has(item.id) ? "submitted" : hold === "done" ? "done" : null;
       if (!standing) continue;
       item.group = standing === "parked" ? "parked" : "done";
       item.dot = "idle";
@@ -708,7 +714,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
           : null,
       cause: r.cause,
       head_sha: r.head_sha,
-      hold: parked.has(runId) ? "parked" : null,
+      hold: parked.has(prOf(r)) ? "parked" : null,
       removed_by_user: removed.has(runId),
       overview: null,
       overview_problems: [],
@@ -918,38 +924,38 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     return { text: [`Submit this review to ${repo}#${pr}?`, ...pushes, JSON.stringify(request, null, 2)].join("\n"), request };
   }
 
-  /** Parks or unparks a run's PR as whooper park does, and prints what it did. It stops a review that
-   * runs; the fake has no review to stop. */
-  function park(runId: string, ...flags: string[]): string {
-    const r = runOf(runId, "whooper-park");
-    const name = `${r.repo}#${r.pr}`;
+  /** Parks or unparks the PR of a run, or of owner/repo#12, as whooper park does, and prints what it
+   * did. It stops a review that runs; the fake has no review to stop. */
+  function park(ref: string, ...flags: string[]): string {
+    const named = /^([^/#\s]+\/[^/#\s]+)#(\d+)$/.exec(ref);
+    const r = named ? { repo: named[1], pr: Number(named[2]) } : runOf(ref, "whooper-park");
+    const name = prOf(r);
     const intent = `prs/${r.repo.replace("/", "-")}-${r.pr}/intent.json`;
     if (flags.includes("--undo")) {
-      if (!parked.delete(runId)) return `${name} is not parked`;
+      if (!parked.delete(name)) return `${name} is not parked`;
       changed([intent]);
       return `unparked ${name}; the next round reviews it when there is work`;
     }
-    if (parked.has(runId)) return `${name} is already parked`;
-    done.delete(runId);
-    parked.add(runId);
+    if (parked.has(name)) return `${name} is already parked`;
+    done.delete(name);
+    parked.add(name);
     changed([intent]);
-    return `parked ${name}; Whooper starts no review of it until bin/whooper park ${runId} --undo`;
+    return `parked ${name}; Whooper starts no review of it until bin/whooper park ${ref} --undo`;
   }
 
-  /** Marks the run's PR done at its head, or unmarks it, as whooper done does, and prints what it did.
-   * The fake marks a run, where Whooper marks the run's PR. */
+  /** Marks the run's PR done, or unmarks it, as whooper done does, and prints what it did. */
   function markDone(runId: string, ...flags: string[]): string {
     const r = runOf(runId, "whooper-done");
-    const name = `${r.repo}#${r.pr}`;
+    const name = prOf(r);
     const intent = `prs/${r.repo.replace("/", "-")}-${r.pr}/intent.json`;
     if (flags.includes("--undo")) {
-      if (!done.delete(runId)) return `${name} is not marked done`;
+      if (!done.delete(name)) return `${name} is not marked done`;
       changed([intent]);
       return `unmarked ${name} as done; its review is back in the section it had`;
     }
     if (r.outcome === "running") throw new Error("whooper-done: the review is still running; mark it done once it ends");
-    parked.delete(runId);
-    done.add(runId);
+    parked.delete(name);
+    done.add(name);
     changed([intent]);
     return `marked ${name} done; new commits bring a re-review, and bin/whooper done ${runId} --undo unmarks it`;
   }
@@ -1029,7 +1035,8 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         const r = runOf(runId, "whooper-rerun");
         const forced = action === "review-anyway";
         removed.delete(runId);
-        parked.delete(runId);
+        parked.delete(prOf(r));
+        done.delete(prOf(r));
         reruns.set(runId, { at: "2031-07-27T15:40:00-07:00", forced });
         changed([`rechecks/${r.repo.replace("/", "-")}-${r.pr}.json`]);
         const what = `${forced ? "a full review" : "another review"} of ${r.repo}#${r.pr} at ${r.head_sha}`;
