@@ -718,8 +718,10 @@ describe("a review's walkthrough", () => {
     fireEvent.click(await enabled(() => within(bar).getByRole("button", { name: "Submit review" })));
     // The page asks itself, before Prompting Time's confirmation, which could only show the refusal.
     const anyway = await within(bar).findByRole("button", { name: "Approve anyway" });
-    expect(bar).toHaveTextContent("Whooper flagged a question on this PR: The delay overflows Approve anyway, or post as a comment?");
+    expect(within(bar).getByText(/^Whooper flagged a question on this PR: The delay overflows$/)).toBeInTheDocument();
     expect(within(bar).getByRole("button", { name: "Post as comment" })).toBeInTheDocument();
+    // The refusal's buttons ask what to do, in place of Submit review.
+    expect(within(bar).queryByRole("button", { name: "Submit review" })).not.toBeInTheDocument();
     expect(host.calls("submit")).toEqual([]);
     expect(confirmSubmit).not.toHaveBeenCalled();
     fireEvent.click(await enabled(() => anyway));

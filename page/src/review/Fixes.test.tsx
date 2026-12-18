@@ -114,28 +114,44 @@ describe("fixes", () => {
     const found = await card();
     expect(found).toHaveTextContent("No fix: needs a schema change");
     expect(within(found).queryByRole("checkbox", { name: "Include fix" })).toBeNull();
-    // With no fix included, the decision offers no choice with fixes committed.
+    // With no fix included, the decision offers no Commit fixes box.
     fireEvent.click(screen.getByRole("button", { name: /^Decide / }));
     expect(screen.getByRole("radio", { name: "Comment" })).toBeInTheDocument();
-    expect(screen.queryByRole("radio", { name: "Comment with fixes committed" })).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: /^Commit / })).toBeNull();
+    // The line counts only what the agent made, and offers Generate fixes again as a link.
+    const line = await fixesLine();
+    expect(line.querySelector(".w-hint")).toHaveTextContent(/^Fixes: 1 declined$/);
+    expect(within(line).getByRole("button", { name: "Generate fixes again" })).toHaveClass("w-link");
   }, 30_000);
 
-  it("Comment with fixes committed submits with --with-fixes, and the confirmation names the push", async () => {
+  it("says Fixes: none made when the agent made no fix", async () => {
+    openReview(RUN, { findings: findings(), fixes: { jobs: [{ id: 1, ask: 3, status: "done", problem: null }], comments: {} } });
+    await walkthrough();
+    fireEvent.click(screen.getByRole("button", { name: /^Decide / }));
+    expect((await fixesLine()).querySelector(".w-hint")).toHaveTextContent(/^Fixes: none made$/);
+  }, 30_000);
+
+  it("Comment with Commit 1 fix submits with --with-fixes, and the confirmation names the push", async () => {
     const shown: string[] = [];
     const fixes: Fixes = { jobs: [{ id: 1, ask: 3, status: "done", problem: null }], comments: { "1": fixed } };
     const host = openReview(RUN, { findings: findings(), fixes }, { confirmSubmit: (text) => (shown.push(text), true) });
     await walkthrough();
     fireEvent.click(screen.getByRole("button", { name: /^Decide / }));
     const bar = screen.getByRole("group", { name: "Your decision" });
-    expect(within(bar).getByRole("radio", { name: "Approve with fixes committed" })).not.toBeChecked();
-    fireEvent.click(within(bar).getByRole("radio", { name: "Comment with fixes committed" }));
-    await waitFor(() => expect(within(bar).getByRole("radio", { name: "Comment with fixes committed" })).toBeChecked(), SLOW);
+    // Two radios and one box, not a radio for each with fixes committed.
+    expect(within(bar).getAllByRole("radio")).toHaveLength(2);
+    expect(within(bar).getByText(/^Fixes: 1 fixed$/)).toBeInTheDocument();
+    expect(within(bar).getByRole("checkbox", { name: "Commit 1 fix" })).not.toBeChecked();
+    fireEvent.click(within(bar).getByRole("checkbox", { name: "Commit 1 fix" }));
+    fireEvent.click(within(bar).getByRole("radio", { name: "Comment" }));
+    await waitFor(() => expect(within(bar).getByRole("radio", { name: "Comment" })).toBeChecked(), SLOW);
+    expect(within(bar).getByRole("checkbox", { name: "Commit 1 fix" })).toBeChecked();
     fireEvent.click(await enabled(() => within(screen.getByRole("group", { name: "Your decision" })).getByRole("button", { name: "Submit review" })));
     await waitFor(() => expect(host.calls("submit")).toEqual([[RUN, "--with-fixes"]]), SLOW);
     await waitFor(() => expect(shown[0]).toMatch(/pushes 1 fix commit to \S+ branch pr-\d+, then posts the review at the new head/), SLOW);
   }, 30_000);
 
-  it("Approve with fixes committed on a fork that blocks pushes names the finding the fix would address", async () => {
+  it("Approve with Commit 1 fix on a fork that blocks pushes names the finding the fix would address", async () => {
     const shown: string[] = [];
     const bug = findings();
     bug.findings[0].kind = "caller_visible_bug";
@@ -145,15 +161,17 @@ describe("fixes", () => {
     await walkthrough();
     fireEvent.click(screen.getByRole("button", { name: /^Decide / }));
     const bar = screen.getByRole("group", { name: "Your decision" });
-    fireEvent.click(within(bar).getByRole("radio", { name: "Approve with fixes committed" }));
-    await waitFor(() => expect(within(bar).getByRole("radio", { name: "Approve with fixes committed" })).toBeChecked(), SLOW);
+    fireEvent.click(within(bar).getByRole("radio", { name: "Approve" }));
+    fireEvent.click(within(bar).getByRole("checkbox", { name: "Commit 1 fix" }));
+    await waitFor(() => expect(within(bar).getByRole("radio", { name: "Approve" })).toBeChecked(), SLOW);
+    expect(within(bar).getByRole("checkbox", { name: "Commit 1 fix" })).toBeChecked();
     fireEvent.click(await enabled(() => within(screen.getByRole("group", { name: "Your decision" })).getByRole("button", { name: "Submit review" })));
     await waitFor(() => expect(host.refusals).toEqual([11]), SLOW);
     expect(shown).toEqual([]);
     expect(await screen.findByText(/Whooper flagged a bug on this PR: The delay overflows/, {}, SLOW)).toBeInTheDocument();
   }, 30_000);
 
-  it("Approve with fixes committed asks to approve anyway when a comment the fixes don't address is left, and Approve anyway sends both flags", async () => {
+  it("Approve with Commit 1 fix asks to approve anyway when a comment the fixes don't address is left, and Approve anyway sends both flags", async () => {
     const shown: string[] = [];
     const open = findings();
     open.approval = { verdict: "look_first", reason: "Ask why it retries forever." };
@@ -163,8 +181,12 @@ describe("fixes", () => {
     await walkthrough();
     fireEvent.click(screen.getByRole("button", { name: /^Decide / }));
     const bar = () => screen.getByRole("group", { name: "Your decision" });
-    fireEvent.click(within(bar()).getByRole("radio", { name: "Approve with fixes committed" }));
-    await waitFor(() => expect(within(bar()).getByRole("radio", { name: "Approve with fixes committed" })).toBeChecked(), SLOW);
+    fireEvent.click(within(bar()).getByRole("radio", { name: "Approve" }));
+    await waitFor(() => expect(within(bar()).getByRole("radio", { name: "Approve" })).toBeChecked(), SLOW);
+    fireEvent.click(within(bar()).getByRole("checkbox", { name: "Commit 1 fix" }));
+    // Choosing Approve keeps the box checked, as choosing the box keeps Approve.
+    await waitFor(() => expect(within(bar()).getByRole("checkbox", { name: "Commit 1 fix" })).toBeChecked(), SLOW);
+    expect(within(bar()).getByRole("radio", { name: "Approve" })).toBeChecked();
     fireEvent.click(await enabled(() => within(bar()).getByRole("button", { name: "Submit review" })));
     // The page asks first, so Prompting Time's confirmation, whose only way past is Close, never shows.
     expect(await screen.findByText(/Whooper flagged a question on this PR: Why retry forever\?/, {}, SLOW)).toBeInTheDocument();
@@ -174,12 +196,12 @@ describe("fixes", () => {
     expect(shown).toHaveLength(1);
   }, 30_000);
 
-  it("leaving the only fix out takes the choices with fixes committed away", async () => {
+  it("leaving the only fix out takes the Commit fixes box away", async () => {
     const fixes: Fixes = { jobs: [{ id: 1, ask: 3, status: "done", problem: null }], comments: { "1": fixed } };
     openReview(RUN, { findings: findings(), fixes });
     await walkthrough();
     fireEvent.click(within(await card()).getByRole("checkbox", { name: "Include fix" }));
     fireEvent.click(screen.getByRole("button", { name: /^Decide / }));
-    await waitFor(() => expect(screen.queryByRole("radio", { name: "Approve with fixes committed" })).toBeNull(), SLOW);
+    await waitFor(() => expect(screen.queryByRole("checkbox", { name: /^Commit / })).toBeNull(), SLOW);
   }, 30_000);
 });

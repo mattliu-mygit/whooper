@@ -166,7 +166,7 @@ describe("a candidate comment the review left out", () => {
     expect(within(bar).getByRole("radio", { name: "Approve" })).toBeChecked();
     fireEvent.click(await enabled(() => within(bar).getByRole("button", { name: "Submit review" })));
     expect(await within(bar).findByText(/Whooper flagged a question on this PR: Five attempts could be a setting/)).toBeInTheDocument();
-    expect(within(bar).getByText(/Approve anyway, or post as a comment\?/)).toBeInTheDocument();
+    expect(within(bar).getByRole("button", { name: "Approve anyway" })).toBeInTheDocument();
     expect(host.calls("submit")).toEqual([]);
     // Left out again, it argues for nothing.
     host.changeFromElsewhere(RUN, "leave-out", "d1");

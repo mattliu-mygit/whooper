@@ -13,8 +13,11 @@ function jobText(job: FixJob, fixes: Fix[]): string {
   // The panel lists the conversation as "Fixes" (OWN_AGENTS in Ask.tsx), not by its number.
   if (job.status === "fixing") return "Fixing the included comments… Follow it as Fixes in the Ask panel.";
   if (job.status === "failed") return `The fix agent failed: ${job.problem ?? "it stopped."}`;
-  const count = (status: Fix["status"]) => fixes.filter((f) => f.status === status).length;
-  return `Fixes: ${count("fixed")} fixed, ${count("declined")} declined, ${count("doesnt_hold")} don't hold. Each shows under its comment.`;
+  const counts = Object.entries({ fixed: "fixed", declined: "declined", doesnt_hold: "don't hold" })
+    .map(([status, word]) => [fixes.filter((f) => f.status === status).length, word] as const)
+    .filter(([count]) => count > 0)
+    .map(([count, word]) => `${count} ${word}`);
+  return `Fixes: ${counts.join(" · ") || "none made"}`;
 }
 
 /**
@@ -38,9 +41,18 @@ export function FixesLine(props: { store: PageStore }) {
       <div class="w-fixes-line" role="group" aria-label="Fixes">
         <Show when={last()}>{(job) => <span class="w-hint">{jobText(job(), Object.values(fixes().comments))}</span>}</Show>
         <Show when={!props.store.locked() && last()?.status !== "fixing"}>
-          <Button disabled={feedback.pending()} onClick={start}>
-            {last() ? "Generate fixes again" : "Generate fixes"}
-          </Button>
+          <Show
+            when={last()}
+            fallback={
+              <Button disabled={feedback.pending()} onClick={start}>
+                Generate fixes
+              </Button>
+            }
+          >
+            <button type="button" class="w-link" disabled={feedback.pending()} onClick={start}>
+              Generate fixes again
+            </button>
+          </Show>
         </Show>
         <FeedbackLine feedback={feedback} held={false} />
       </div>
@@ -66,7 +78,7 @@ export function FixUnder(props: { store: PageStore; findingId: string }) {
     setPending(next);
     await feedback.run(next ? "Including the fix…" : "Leaving the fix out…", async () => {
       await props.store.changeDraft({ op: next ? "include-fix" : "leave-out-fix", finding: props.findingId });
-      return { text: next ? "The fix is included; a choice with fixes committed pushes it." : "The fix stays out." };
+      return { text: next ? "The fix is included; Commit fixes pushes it." : "The fix stays out." };
     });
     setPending(null);
   }

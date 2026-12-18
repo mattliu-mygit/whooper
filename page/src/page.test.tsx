@@ -255,9 +255,13 @@ describe("Whooper's page with the fake host", () => {
     await thread("config_test.go:18");
     const bar = screen.getByRole("region", { name: "Submit review" });
     fireEvent.click(within(bar).getByRole("button", { name: "Submit review" }));
-    expect(await within(bar).findByRole("alert")).toHaveTextContent("Nothing ran: the confirmation was cancelled.");
+    // A cancelled confirmation is the user's own choice, so the bar says nothing of it.
+    await waitFor(() => expect(confirmSubmit).toHaveBeenCalledTimes(1));
+    const submit = await enabled(() => within(bar).getByRole("button", { name: "Submit review" }));
+    expect(within(bar.parentElement!).queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByText(/confirmation was cancelled/)).not.toBeInTheDocument();
 
-    fireEvent.click(await enabled(() => within(bar).getByRole("button", { name: "Submit review" })));
+    fireEvent.click(submit);
     expect(await approved("example-org/widgets#101")).toBeInTheDocument();
     // The page passes the run ID alone; Prompting Time adds --print and --expect for its confirmation.
     expect(host.calls("submit")).toEqual([[RUN], [RUN]]);
@@ -299,7 +303,9 @@ describe("Whooper's page with the fake host", () => {
     // The bar names each handle and where it is, and says how to keep one from notifying anyone.
     expect(await within(bar).findByText(/Posting would notify these people or teams on GitHub:/)).toBeInTheDocument();
     expect(within(bar).getByRole("listitem")).toHaveTextContent(/^@sam in the comment on internal\/cacheconfig\/config_test\.go:18$/);
-    expect(within(bar).getByText(/put it in backticks in its comment, and GitHub won't notify anyone\. Or post anyway\./)).toBeInTheDocument();
+    expect(within(bar).getByText(/put it in backticks in its comment, and GitHub won't notify anyone\.$/)).toBeInTheDocument();
+    // Post anyway stands in for Submit review while the refusal shows.
+    expect(within(bar).queryByRole("button", { name: "Submit review" })).not.toBeInTheDocument();
     // The refusal is not repeated as an error.
     expect(within(bar).queryByRole("alert")).not.toBeInTheDocument();
     expect(within(bar).queryByRole("button", { name: "Approve anyway" })).not.toBeInTheDocument();
@@ -324,7 +330,10 @@ describe("Whooper's page with the fake host", () => {
     await waitFor(() => expect(changes(host)).toContainEqual([newest, "message", "Thanks @jordan"]));
 
     fireEvent.click(within(bar).getByRole("button", { name: "Submit review" }));
-    expect(await within(bar).findByText(/Approve anyway, or post as a comment\?/)).toBeInTheDocument();
+    expect(await within(bar).findByText(/Whooper flagged /)).toBeInTheDocument();
+    // The buttons ask what to do, in place of Submit review and of a question line.
+    expect(within(bar).queryByText(/Approve anyway, or post as a comment\?/)).not.toBeInTheDocument();
+    expect(within(bar).queryByRole("button", { name: "Submit review" })).not.toBeInTheDocument();
     expect(host.calls("submit")).toEqual([]);
     fireEvent.click(await enabled(() => within(bar).getByRole("button", { name: "Approve anyway" })));
     fireEvent.click(await enabled(() => within(bar).getByRole("button", { name: "Post anyway" })));
@@ -340,12 +349,15 @@ describe("Whooper's page with the fake host", () => {
     fireEvent.click(within(bar).getByRole("radio", { name: "Approve" }));
     await waitFor(() => expect(within(bar).getByRole("radio", { name: "Approve" })).toBeChecked());
     fireEvent.click(await enabled(() => within(bar).getByRole("button", { name: "Submit review" })));
-    expect(await within(bar).findByText(/Approve anyway, or post as a comment\?/)).toBeInTheDocument();
+    expect(await within(bar).findByText(/Whooper flagged /)).toBeInTheDocument();
+    expect(within(bar).queryByRole("button", { name: "Submit review" })).not.toBeInTheDocument();
 
     fireEvent.click(await enabled(() => within(bar).getByRole("radio", { name: "Comment" })));
     await waitFor(() => expect(within(bar).getByRole("radio", { name: "Comment" })).toBeChecked());
-    expect(within(bar).queryByText(/Approve anyway, or post as a comment\?/)).not.toBeInTheDocument();
+    expect(within(bar).queryByText(/Whooper flagged /)).not.toBeInTheDocument();
     expect(within(bar).queryByRole("button", { name: "Approve anyway" })).not.toBeInTheDocument();
+    // Submit review comes back with the choice.
+    await enabled(() => within(bar).getByRole("button", { name: "Submit review" }));
     expect(host.calls("submit")).toEqual([]);
   }, 30_000);
 
