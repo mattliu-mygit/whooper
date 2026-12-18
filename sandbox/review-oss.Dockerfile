@@ -1,9 +1,10 @@
 # The image Whooper's reviews of Matt's public Rust repos (mattliu-mygit/whooper, Golem,
 # prompting-time, and rust-eevee) run in on an execution provider: the environment files' `image`
-# (README.md, "Reviews on a provider"). Debian bookworm with Node 22, which brings git, a full perl,
-# python3, and a C toolchain; zsh, which Whooper's tests start; Devin's CLI; Rust stable, and 1.98.1
-# for Prompting Time's rust-toolchain.toml, each with clippy and rustfmt; pnpm for Prompting Time;
-# and the GTK and WebKitGTK libraries Prompting Time's Tauri crate builds against on Linux.
+# (README.md, "Reviews on a provider"). Debian bookworm with Node 22, which brings a full perl,
+# python3, and a C toolchain; a newer git, Go, and zsh, which Whooper's tests need; Devin's CLI;
+# Rust stable, and 1.98.1 for Prompting Time's rust-toolchain.toml, each with clippy and rustfmt;
+# pnpm for Prompting Time; and the GTK and WebKitGTK libraries Prompting Time's Tauri crate builds
+# against on Linux.
 #
 # A provider's commands may not get the image's own environment, PATH included, so every tool is
 # in /usr/local/bin, and the Rust tools there set what the image's ENV sets when it is missing:
@@ -22,11 +23,29 @@ RUN rustup component add clippy rustfmt \
  && rustup toolchain install 1.98.1 --profile minimal --component clippy,rustfmt \
  && rm -rf /usr/local/rustup/downloads /usr/local/rustup/tmp
 
+# Git 2.56.0, built from source: Whooper needs 2.48 or later (git rev-list --missing=print-info, git
+# backfill), and bookworm's is 2.39. Its build needs Rust, so it starts from the Rust image.
+FROM rust:1-bookworm AS git
+
+ARG GIT_VERSION=2.56.0
+ARG GIT_SHA256=26c56c296b38c0695b26fa95f475f1d01704d2d38e73465ca30b0b2f5dc789d3
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends libcurl4-openssl-dev libexpat1-dev zlib1g-dev libssl-dev \
+ && curl -fsSL -o /tmp/git.tar.xz "https://www.kernel.org/pub/software/scm/git/git-${GIT_VERSION}.tar.xz" \
+ && echo "${GIT_SHA256}  /tmp/git.tar.xz" | sha256sum -c - \
+ && mkdir /tmp/git && tar -xJf /tmp/git.tar.xz -C /tmp/git --strip-components=1 \
+ && make -C /tmp/git -j"$(nproc)" prefix=/usr/local NO_TCLTK=1 NO_GETTEXT=1 all \
+ && make -C /tmp/git prefix=/usr/local NO_TCLTK=1 NO_GETTEXT=1 DESTDIR=/out install
+
 FROM node:22-bookworm
 
 # The npm package carries Devin's Linux binaries; it is the version Golem's images pin.
 ARG DEVIN_VERSION=3000.11.234
 ARG PNPM_VERSION=11.19.0
+# Go, which Whooper's tests run (its test-gaps and examples steps test Go code).
+ARG GO_VERSION=1.27.5
+ARG GO_SHA256=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
@@ -42,7 +61,15 @@ ENV HOME=/root \
     npm_config_cache=/workspace/.npm \
     pnpm_config_store_dir=/workspace/.pnpm-store \
     PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 \
+    GOTOOLCHAIN=local \
     PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+COPY --from=git /out/usr/local /usr/local
+
+RUN curl -fsSL -o /tmp/go.tar.gz "https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz" \
+ && echo "${GO_SHA256}  /tmp/go.tar.gz" | sha256sum -c - \
+ && tar -xzf /tmp/go.tar.gz -C /usr/local && rm /tmp/go.tar.gz \
+ && ln -s /usr/local/go/bin/go /usr/local/go/bin/gofmt /usr/local/bin/
 
 COPY --from=rust /usr/local/rustup /usr/local/rustup
 COPY --from=rust /usr/local/cargo/bin /usr/local/cargo/bin
@@ -69,7 +96,7 @@ RUN npm install -g --no-audit --no-fund "devin@${DEVIN_VERSION}" "pnpm@${PNPM_VE
  && printf 'cache=/workspace/.npm\nupdate-notifier=false\n' > /usr/local/etc/npmrc \
  && git config --system --add safe.directory '*' \
  && mkdir -p /workspace \
- && for tool in devin node npm npx pnpm git perl sh python3 cargo rustc rustfmt cargo-clippy; do \
+ && for tool in devin node npm npx pnpm git go perl sh python3 zsh cargo rustc rustfmt cargo-clippy; do \
       found="$(env -i /bin/sh -c "command -v $tool")"; \
       case "$found" in /usr/local/bin/*|/usr/bin/*|/bin/*) ;; *) echo "no $tool on the default PATH" >&2; exit 1 ;; esac; \
     done \
@@ -81,6 +108,7 @@ RUN npm install -g --no-audit --no-fund "devin@${DEVIN_VERSION}" "pnpm@${PNPM_VE
       > /tmp/hyphen-check/tests/bin.rs \
  && env -i /bin/sh -c 'cd /tmp/hyphen-check && cargo test -q --offline && cargo clippy -q --offline --all-targets' \
  && rm -rf /tmp/hyphen-check \
+ && env -i /bin/sh -c 'git --version && go version' \
  && env -i /bin/sh -c 'export PATH; devin --version && pnpm --version && node --version && npm config get cache' \
  && perl -MFcntl -MFile::Temp -MPOSIX -e 1 \
  && rm -rf /workspace/.cargo /workspace/.npm
