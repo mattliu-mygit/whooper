@@ -234,7 +234,7 @@ fn a_re_review_reviews_only_what_changed_since_the_earlier_review() {
 fn a_re_review_reads_the_whole_pr_when_it_cannot_build_on_the_earlier_review() {
     type Setup = fn(&Path, &mut Value);
     let gone = "f".repeat(40);
-    let cases: [(&str, Setup, Option<&str>); 5] = [
+    let cases: [(&str, Setup, Option<&str>); 6] = [
         (
             "you asked for a full review",
             |_, item| item["force_full"] = json!(true),
@@ -263,6 +263,8 @@ fn a_re_review_reads_the_whole_pr_when_it_cannot_build_on_the_earlier_review() {
             |run, _| fs::remove_dir_all(run).unwrap(),
             None,
         ),
+        // A review the user removed: its findings aren't carried, so nothing would cover the rest.
+        ("no earlier review to build on", |run, _| remove(run), None),
         (
             "the earlier review read this same head",
             |run, item| item["head_sha"] = read_json(&run.join("run.json"))["head_sha"].clone(),

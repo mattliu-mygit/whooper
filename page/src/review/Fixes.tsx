@@ -64,7 +64,7 @@ export function FixUnder(props: { store: PageStore; findingId: string }) {
     setPending(next);
     await feedback.run(next ? "Including the fix…" : "Leaving the fix out…", async () => {
       await props.store.changeDraft({ op: next ? "include-fix" : "leave-out-fix", finding: props.findingId });
-      return { text: next ? "The fix goes with the review." : "The fix stays out." };
+      return { text: next ? "The fix is included; a choice with fixes committed pushes it." : "The fix stays out." };
     });
     setPending(null);
   }

@@ -36,7 +36,8 @@
 //! thread_replies), which whooper submit posts as a reply there, whatever its round. For a comment the
 //! agent finds was wrong itself (doesnt_hold), Whooper drafts a retraction from the evidence
 //! (submit::thread_replies), which whooper submit posts in its thread before it resolves the thread
-//! by the GraphQL node ID saved with the item.
+//! by the GraphQL node ID saved with the item. Later follow-ups draft it again while the comment
+//! stays settled, until the user submits one that drafted it (retracted).
 //!
 //! A message's replies are the comments in the PR's conversation after its review, by someone other
 //! than the user and no bot, and the agent may say it asks nothing (no_ask), which leaves it out of the
@@ -1129,20 +1130,63 @@ fn message_asks_nothing(run: &Path) -> bool {
 }
 
 /// The comments of run, a follow-up, that its kept overview says were wrong themselves (doesnt_hold),
-/// each with the evidence, in the overview's order; a settled one's earlier follow-up drafted its
-/// retraction. Empty for a review that is no follow-up or says none.
+/// each with the evidence, in the overview's order, then the settled ones an earlier follow-up found
+/// so, with its evidence, until a follow-up that offered their retraction is submitted (offered), as
+/// the user posted it or left it out then, or GitHub shows their thread resolved. Empty for a review
+/// that is no follow-up or says none.
 pub fn retracted(run: &Path) -> Vec<(Value, String)> {
-    let Some((items, entries)) = judged_items(run) else {
+    let Some(saved) = read(run) else {
         return vec![];
     };
-    entries
+    // A follow-up whose overview says nothing of its items still carries the settled ones.
+    let (items, entries) = judged_items(run).unwrap_or_else(|| (items(&saved), vec![]));
+    let judged = entries
         .iter()
         .filter(|e| e["status"] == "doesnt_hold")
         .filter_map(|e| {
             let item = items.iter().find(|i| i["id"] == e["id"])?;
             Some((item.clone(), e["evidence"].as_str()?.to_string()))
+        });
+    let settled = items.iter().filter(|i| {
+        i["settled"] == true
+            && i["earlier"]["status"] == "doesnt_hold"
+            && i["resolved"] != true
+            && !entries.iter().any(|e| e["id"] == i["id"])
+            && !offered(run, i)
+    });
+    let settled =
+        settled.filter_map(|i| Some((i.clone(), i["earlier"]["evidence"].as_str()?.to_string())));
+    judged.chain(settled).collect()
+}
+
+/// Whether a follow-up of run's PR other than run, which the user submitted or is submitting, offered
+/// the retraction of item, settled at an earlier follow-up's doesnt_hold: that follow-up, or one that
+/// settled item at the same judgment and so drafted it again.
+fn offered(run: &Path, item: &Value) -> bool {
+    let by = &item["earlier"]["run_id"];
+    let ran = read_object(&run.join("run.json")).unwrap_or_default();
+    let (Some(state), Some(repo), Some(pr)) = (
+        run.parent().and_then(Path::parent),
+        str_of(&ran, "repo"),
+        ran.get("pr").and_then(Value::as_i64),
+    ) else {
+        return false;
+    };
+    runs_of(state, repo, pr)
+        .iter()
+        .filter(|other| {
+            fsx::name_of(other) != fsx::name_of(run) && other.join("submit.json").exists()
         })
-        .collect()
+        .any(|other| {
+            *by == fsx::name_of(other)
+                || read(other).is_some_and(|saved| {
+                    items(&saved).iter().any(|i| {
+                        i["github_id"] == item["github_id"]
+                            && i["settled"] == true
+                            && i["earlier"]["run_id"] == *by
+                    })
+                })
+        })
 }
 
 /// What the overview Whooper keeps (diff::read_overview) says of a follow-up's items, every round's:

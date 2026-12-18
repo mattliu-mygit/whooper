@@ -26,8 +26,9 @@ pub struct Earlier {
 
 /// The review item's review builds on, other than own, the run being made: for a follow-up, the PR's
 /// newest review when sync queued it, at the head the follow-up's diff starts at; else the PR's newest
-/// run whose review finished with findings that fit, at the head it applies to (rebase::applies_to).
-/// None when the PR has no such review.
+/// run whose review finished with findings that fit, at the head it applies to (rebase::applies_to),
+/// leaving out a run the user removed, as carried::source does, since its findings aren't carried and
+/// so would cover none of the PR. None when the PR has no such review.
 pub fn earlier_review(state: &Path, item: &Object, own: &str) -> Option<Earlier> {
     let schema = crate::status::findings_schema().ok()?;
     let finished = |run: &Path| {
@@ -54,6 +55,9 @@ pub fn earlier_review(state: &Path, item: &Object, own: &str) -> Option<Earlier>
         else {
             continue;
         };
+        if crate::decide::hold_of_run(state, &run) == crate::decide::Hold::Removed {
+            continue;
+        }
         if let Some(whole) = finished(&run) {
             return Some(Earlier {
                 head: crate::rebase::applies_to(&run, &ran)?,

@@ -802,7 +802,7 @@ its message. Prompting Time, Whooper's agent, and a terminal all change them wit
 ```sh
 bin/whooper draft <run-id>                                  # prints the drafts
 bin/whooper draft <run-id> include 2                        # or leave-out 2
-bin/whooper draft <run-id> leave-out-fix 2                  # or include-fix 2: whether 2's fix goes with the review
+bin/whooper draft <run-id> leave-out-fix 2                  # or include-fix 2: whether submit --with-fixes pushes 2's fix
 bin/whooper draft <run-id> text 2 '**question:** Why ...?'  # replaces finding 2's draft, label included
 bin/whooper draft <run-id> add src/api.go RIGHT 42 'Why sleep here?'  # adds your comment on a diff line
 bin/whooper draft <run-id> add src/api.go RIGHT 42 '...' --from-ask 3  # adds ask 3's answer there
@@ -2634,7 +2634,10 @@ threads' `id` the run's GitHub read asks for). whooper-submit names it in the re
 thread with GraphQL's `resolveReviewThread`. A resolve that fails after the reply posted is not
 retried: whooper-submit fails with `posted the retraction of your round 1 comment c2, but resolving
 its thread failed; resolve it on GitHub by hand`, and `submit.json`'s `unresolved` says why. A left-out
-or discarded retraction posts nothing, and the thread stays open.
+or discarded retraction posts nothing, and the thread stays open. A comment found wrong is settled
+while nothing changes, so a later follow-up does not judge it again; it drafts the retraction again,
+with the evidence of the follow-up that found it, until you submit a follow-up that drafted it,
+whether you posted the retraction or left it out, or GitHub shows the thread resolved.
 
 Each round's message is checked too, when it says anything, as item `r<n>-m`, with its link on
 GitHub and its replies: the comments in the PR's conversation
