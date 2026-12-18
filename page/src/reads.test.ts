@@ -45,10 +45,10 @@ describe("the page's reads", () => {
     await vi.advanceTimersByTimeAsync(5000);
     expect(reads(host)).toEqual([1, 1, 1, 0]);
 
-    // Ten seconds of changes, 40 events, while a skip, the drafts, and a pause change from a terminal.
+    // Ten seconds of changes, 40 events, while a park, the drafts, and a pause change from a terminal.
     const burst = host.burst(RUNNING, 40);
     await vi.advanceTimersByTimeAsync(5000);
-    await host.fromTerminal("skip", [SKIPPED]);
+    await host.fromTerminal("park", [SKIPPED]);
     host.changeFromElsewhere(NAME_RUN, "text", "1", "first words");
     await vi.advanceTimersByTimeAsync(4900);
     host.changeFromElsewhere(NAME_RUN, "text", "1", "the latest words");
@@ -69,7 +69,7 @@ describe("the page's reads", () => {
     expect(shown).toBeLessThanOrEqual(1 + 4);
     expect(drafts).toBeLessThanOrEqual(2);
     expect(store.state.status?.paused).toBe(true);
-    expect(store.state.listed?.reviews.find((review) => review.run_id === SKIPPED)?.skipped_by_user).toBe(true);
+    expect(store.state.listed?.reviews.find((review) => review.run_id === SKIPPED)?.hold).toBe("parked");
     expect(store.state.review?.drafts.findings["1"].text).toBe("the latest words");
   });
 
@@ -101,9 +101,9 @@ describe("the page's reads", () => {
     for (let i = 0; i < 10; i++) store.open(`/reviews/${i === 9 ? NAME_RUN : `20310727T03000${i}Z-30${i}`}`);
     await vi.advanceTimersByTimeAsync(0);
     expect(host.mostInFlight()).toBe(READS_AT_ONCE);
-    const skipped = store.skip();
+    const skipped = store.park();
     await vi.advanceTimersByTimeAsync(0);
-    expect(host.calls("skip")).toEqual([[NAME_RUN]]);
+    expect(host.calls("park")).toEqual([[NAME_RUN]]);
     expect(host.mostInFlight()).toBe(READS_AT_ONCE + 1);
     await skipped;
     await vi.advanceTimersByTimeAsync(20_000);

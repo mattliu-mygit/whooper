@@ -136,8 +136,8 @@ fn a_failed_review_a_slack_ask_brought_in_is_retried_until_it_failed_3_times_at_
 }
 
 #[test]
-fn a_skipped_or_removed_failed_review_is_not_retried() {
-    for command in ["skip", "remove"] {
+fn a_failed_review_parked_or_removed_is_not_retried() {
+    for command in ["park", "remove"] {
         let mut a = Asked::new();
         let run = a.review_fails(&a.ask.clone());
         a.w.ok(&[command, &run_id(&run)]);
@@ -146,8 +146,8 @@ fn a_skipped_or_removed_failed_review_is_not_retried() {
         assert_eq!(review["retry"]["next_round"], false, "{command}");
         let (work, err) = a.select();
         assert_eq!(work, Vec::<Value>::new(), "{command}");
-        let why = if command == "skip" {
-            "skipped by the user"
+        let why = if command == "park" {
+            "parked by you"
         } else {
             "removed by the user"
         };
@@ -156,18 +156,19 @@ fn a_skipped_or_removed_failed_review_is_not_retried() {
 }
 
 #[test]
-fn a_review_skipped_while_it_runs_does_not_go_on_the_recheck_list() {
+fn a_review_parked_while_it_runs_does_not_go_on_the_recheck_list() {
     let a = Asked::new();
-    // The fake claude marks the review skipped, as whooper skip does before its TERM, and fails.
+    // The fake claude parks the PR, as whooper park does before its TERM, and fails.
+    let folder = a.w.state.join("prs/sample-org-plain-repo-12");
     a.w.fake(
         "claude",
         &format!(
-            "for run in '{}'/*/; do touch \"$run/skipped-by-user\"; done; exit 1",
-            a.w.state.join("runs").display()
+            "mkdir -p '{0}' && echo '{{\"state\": \"parked\", \"at\": 1}}' > '{0}/intent.json'; exit 1",
+            folder.display()
         ),
     );
-    let run = a.review_fails(&a.ask.clone());
-    assert!(run.join("skipped-by-user").exists());
+    a.review_fails(&a.ask.clone());
+    assert_eq!(a.w.intent("sample-org/plain-repo", 12)["state"], "parked");
     assert!(!a.listed());
 }
 

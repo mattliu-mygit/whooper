@@ -16,7 +16,7 @@ export function newestAtCause(store: PageStore, cause: string) {
     return (
       !review.removed_by_user &&
       review.submitted === null &&
-      !review.skipped_by_user &&
+      review.hold === null &&
       (review.outcome === "waiting" || review.outcome === "failed") &&
       review.cause?.id === cause
     );

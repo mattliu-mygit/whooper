@@ -98,8 +98,8 @@
 //                              confirmation: posts the text as a comment on the PR, in place of a
 //                              message for a review submitted without one
 //   stop <run-id>              bin/whooper stop: stops a stalled review, which nothing retries
-//   skip <run-id> [--undo], remove <run-id> [--undo], retry <run-id>
-//                              bin/whooper-skip, bin/whooper-remove, bin/whooper-rerun (retry is
+//   park <run-id> [--undo], remove <run-id> [--undo], retry <run-id>
+//                              bin/whooper park, bin/whooper-remove, bin/whooper-rerun (retry is
 //                              Rerun's action, under its name from before the rename), which queue a
 //                              review and ask whooper run to start it now, and print how it starts:
 //                              "started …", or "queued …; it starts when a review finishes (2 ahead)",
@@ -205,9 +205,8 @@ export interface WhooperStatus {
     cause: Cause | null;
     head_sha: string | null;
     pr_head_sha: string | null;
-    skipped_by_user: boolean;
-    /** The word a sync wrote in its skip, merged or closed, or null for the user's own skip. */
-    skip_reason?: string | null;
+    /** "parked" while the user parked the review's PR (whooper park), else null. */
+    hold: "parked" | null;
     removed_by_user: boolean;
     /** The PR's state as the last sync read it, or null. */
     pr_state?: "open" | "merged" | "closed" | null;
@@ -529,7 +528,7 @@ export interface SyncResult {
   started_at: string;
   ended_at: string;
   result: "done" | "partial" | "failed";
-  /** Such as "82 merged and skipped, 2 closed, 1 with new commits", or why it failed. */
+  /** Such as "82 merged, 2 closed, 1 with new commits", or why it failed. */
   message: string;
   asked: number;
   calls: number;
@@ -543,7 +542,7 @@ export interface SyncResult {
   start?: { words: string | null };
 }
 
-/** What skip, remove, and retry print given --item for several reviews: each one's line, or why it refused. */
+/** What park, remove, and retry print given --item for several reviews: each one's line, or why it refused. */
 export interface BatchResults {
   format: 1;
   results: ({ item: string; result: string } | { item: string; error: string })[];
@@ -687,7 +686,8 @@ export interface Shown {
   /** rebased.json, with where each finding and added comment sits at the new head by ID, or null for
    * one whose line has no place there; null when no rebase carried the review. */
   rebased?: (Rebased & { lines: Record<string, { path: string; side: "LEFT" | "RIGHT"; line: number } | null> }) | null;
-  skipped_by_user: boolean;
+  /** "parked" while the user parked the review's PR (whooper park), else null. */
+  hold: "parked" | null;
   removed_by_user: boolean;
   overview: Overview | null;
   /** Each part of overview.json Whooper left out or trimmed; left out by an older Whooper. */

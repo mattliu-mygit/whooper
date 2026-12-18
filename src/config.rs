@@ -722,11 +722,9 @@ fn local_settings(values: &Object) -> Result<LocalSettings> {
     })
 }
 
-/// The config's [sync]: how often whooper run syncs, 0 for only at the start of each round, and
-/// whether a sync skips the review of a PR closed without merging.
+/// The config's [sync]: how often whooper run syncs, 0 for only at the start of each round.
 pub struct SyncSettings {
     pub interval_minutes: i64,
-    pub skip_closed: bool,
     /// How many minutes a PR stays quiet before a re-review or follow-up a sync queued starts; 0 starts
     /// it at once (src/settle.rs).
     pub settle_minutes: i64,
@@ -749,12 +747,6 @@ pub fn read_sync(values: &Object) -> Result<SyncSettings> {
             config_path().display()
         )
     };
-    let Some(skip_closed) = sync.get("skip_closed").map_or(Some(true), Value::as_bool) else {
-        fail!(
-            "whooper: [sync] skip_closed takes true or false; see {}",
-            config_path().display()
-        )
-    };
     let settle = match sync.get("settle_minutes") {
         None => Some(SETTLE_MINUTES),
         given => whole(given),
@@ -772,7 +764,6 @@ pub fn read_sync(values: &Object) -> Result<SyncSettings> {
         .to_string();
     Ok(SyncSettings {
         interval_minutes,
-        skip_closed,
         settle_minutes,
         bots: review_bots(values),
         login,
@@ -1088,7 +1079,7 @@ pub fn read_settings(values: &Object) -> Result<Value> {
     );
     with(
         "sync",
-        json!({"interval_minutes": SYNC_INTERVAL_MINUTES, "skip_closed": true, "settle_minutes": SETTLE_MINUTES})
+        json!({"interval_minutes": SYNC_INTERVAL_MINUTES, "settle_minutes": SETTLE_MINUTES})
             .as_object()
             .cloned()
             .unwrap(),

@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 use crate::config::repo_clone;
 use crate::diff;
 use crate::fsx::{self, Object, Result, read_object, str_of};
-use crate::status::{SKIPPED_BY_USER, findings_schema, read_review, running_runs};
+use crate::status::{findings_schema, read_review, running_runs};
 use crate::work::{newest_run, record_path};
 
 /// The file in a run folder that says the run's review carries forward to a newer head of its PR.
@@ -51,10 +51,10 @@ pub fn applies_to(run: &Path, ran: &Object) -> Option<String> {
 }
 
 /// The move from item's PR's newest review to item's head, when a carry could keep that review: the
-/// review finished with findings that fit, of item's kind, at another head than item's, which it was not
-/// carried to already, has its diff.patch, and the user did not skip it. None too when the user asked
-/// for this review, with a rerun or a request, which marks the record at item's head retry, or asked
-/// for a full review.
+/// review finished with findings that fit, of item's kind, at another head than item's, which it
+/// was not carried to already, has its diff.patch, and the user did not park its PR. None too when
+/// the user asked for this review, with a rerun or a request, which marks the record at item's head
+/// retry, or asked for a full review.
 pub fn candidate(state: &Path, item: &Object) -> Option<Move> {
     let head = str_of(item, "head_sha").filter(|h| is_sha(h))?;
     if item.get("force_full") == Some(&json!(true))
@@ -63,14 +63,14 @@ pub fn candidate(state: &Path, item: &Object) -> Option<Move> {
     {
         return None;
     }
-    let (run, ran) = newest_run(
-        state,
+    let (repo, pr) = (
         str_of(item, "repo")?,
         item.get("pr").and_then(Value::as_i64)?,
-    )?;
+    );
+    let (run, ran) = newest_run(state, repo, pr)?;
     if ran.get("kind") != item.get("kind")
         || applies_to(&run, &ran).as_deref() == Some(head)
-        || run.join(SKIPPED_BY_USER).exists()
+        || crate::intent::parked(state, repo, pr)
         || !run.join("diff.patch").is_file()
         || read_review(&run, &running_runs(state), &findings_schema().ok()?).outcome != "reviewed"
     {

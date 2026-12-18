@@ -29,9 +29,9 @@ function review(pr: number, when: Date, fields: Partial<StatusReview> = {}, item
     { run_id: runId, repo: "example-org/widgets", pr, title, author: "alex", url: `https://github.com/example-org/widgets/pull/${pr}`,
       started_at: when.toISOString(), ended_at: ended, outcome: "reviewed", verdict: "look_first", skipped: false, findings: 1,
       safe_to_approve: false, submitted: null, needs_you: true, cause: null, head_sha: "1111111", pr_head_sha: "1111111",
-      skipped_by_user: false, removed_by_user: false, ...fields },
+      hold: null, removed_by_user: false, ...fields },
     { id: runId, group: "look", title, detail: `widgets#${pr} · @alex · 1 finding`, dot: "attention", project: null, updated_at: ended,
-      route: `/reviews/${runId}`, actions: ["retry", "skip", "remove"], ...item },
+      route: `/reviews/${runId}`, actions: ["retry", "park", "remove"], ...item },
   ];
 }
 
@@ -44,12 +44,12 @@ const failed = (pr: number) =>
   review(pr, morning(pr), { outcome: "failed", verdict: null }, { group: "failed", dot: "error", detail: `widgets#${pr} · @alex · The review ran past its time limit` });
 const running = (pr: number) =>
   review(pr, morning(pr), { outcome: "running", ended_at: null, needs_you: false, verdict: null },
-    { group: "reviewing", dot: "running", actions: ["skip"], detail: `widgets#${pr} · @alex · reviewing since 8:00 AM` });
+    { group: "reviewing", dot: "running", actions: ["park"], detail: `widgets#${pr} · @alex · reviewing since 8:00 AM` });
 const queued = (pr: number) =>
   review(pr, morning(pr), { outcome: "waiting", ended_at: null, needs_you: false, verdict: null },
     { group: "reviewing", dot: "idle", detail: `widgets#${pr} · @alex · waiting for the next round` });
-const done = (pr: number) =>
-  review(pr, morning(pr), { skipped_by_user: true, needs_you: false }, { group: "done", dot: "idle", actions: ["retry", "remove"], detail: `widgets#${pr} · @alex · skipped` });
+const parked = (pr: number) =>
+  review(pr, morning(pr), { hold: "parked", needs_you: false }, { group: "parked", dot: "idle", actions: ["retry", "remove"], detail: `widgets#${pr} · @alex · parked` });
 
 /** count reviews of one kind, PR numbers from first up. */
 const many = (kind: (pr: number) => [StatusReview, StatusItem], first: number, count: number) => Array.from({ length: count }, (_, i) => kind(first + i));
@@ -137,7 +137,7 @@ describe("the span the lists show, and their counts", () => {
   it("shows today's reviews first, counts the older ones that still wait on you, and widens to 7 days, 30 days, or all time", async () => {
     const waits = review(41, at(24, 10));
     const old = review(42, at(20, 9), { outcome: "failed", verdict: null }, { group: "failed", dot: "error", detail: "widgets#42 · @alex · The review ran past its time limit" });
-    const skipped = review(43, at(23, 10), { skipped_by_user: true, needs_you: false }, { group: "done", dot: "idle", actions: ["retry", "remove"] });
+    const skipped = review(43, at(23, 10), { hold: "parked", needs_you: false }, { group: "parked", dot: "idle", actions: ["retry", "remove"] });
     const host = renderWithFakeHost({ openOnReady: "/", status: statusOf(...today(3), waits, old, skipped) });
     await list("Needs a look");
     expect(host.calls("reviews")).toEqual([["--since", new Date(2031, 6, 27).toISOString()]]);
@@ -161,7 +161,7 @@ describe("the span the lists show, and their counts", () => {
     await waitFor(() => expect(line()).toHaveTextContent("5 reviews from the last 7 days"));
     expect(host.calls("reviews").at(-1)).toEqual(["--since", new Date(2031, 6, 21).toISOString()]);
     expect(line()).toHaveTextContent("· 1 older one still waits on you");
-    expect(headings()).toEqual(["Needs a look · 4", "Done · 1"]);
+    expect(headings()).toEqual(["Needs a look · 4", "Parked · 1"]);
     await pickSpan("Last 7 days", "Last 30 days");
     await waitFor(() => expect(line()).toHaveTextContent(/^6 reviews from the last 30 days$/));
     await pickSpan("Last 30 days", "All time");
@@ -174,10 +174,10 @@ describe("the span the lists show, and their counts", () => {
   });
 
   it("offers a wider span when today has nothing, and says nothing matches a search", async () => {
-    const host = renderWithFakeHost({ openOnReady: "/", status: statusOf(review(51, at(25, 10), { skipped_by_user: true, needs_you: false }, { group: "done", dot: "idle" })) });
+    const host = renderWithFakeHost({ openOnReady: "/", status: statusOf(review(51, at(25, 10), { hold: "parked", needs_you: false }, { group: "parked", dot: "idle" })) });
     await screen.findByText("No reviews from today");
     click(screen.getByRole("button", { name: "Show the last 7 days" }));
-    expect(rows(await list("Done"))).toHaveLength(1);
+    expect(rows(await list("Parked"))).toHaveLength(1);
     expect(host.calls("reviews").at(-1)).toEqual(["--since", new Date(2031, 6, 21).toISOString()]);
     dom.input(screen.getByRole("searchbox", { name: "Search reviews" }), { target: { value: "nothing like this" } });
     flush();
@@ -192,11 +192,11 @@ describe("the sections, one per status", () => {
   it("puts each review in its group's section, those that wait on you first and each newest first, counts them, and folds one on a click", async () => {
     renderWithFakeHost({
       openOnReady: "/",
-      status: statusOf(done(1), running(2), look(3), failed(4), ready(5), queued(6), look(7), done(8), ready(9), look(10)),
+      status: statusOf(parked(1), running(2), look(3), failed(4), ready(5), queued(6), look(7), parked(8), ready(9), look(10)),
     });
     await list("Ready to approve");
     // No review waits on a cause that stops every review, so Waiting has no section.
-    expect(headings()).toEqual(["Ready to approve · 2", "Needs a look · 3", "Review failed · 1", "Reviewing · 1 · 1 queued", "Done · 2"]);
+    expect(headings()).toEqual(["Ready to approve · 2", "Needs a look · 3", "Review failed · 1", "Reviewing · 1 · 1 queued", "Parked · 2"]);
     expect(titles(section("ready"))).toEqual(["Change number 9", "Change number 5"]);
     expect(titles(section("look"))).toEqual(["Change number 10", "Change number 7", "Change number 3"]);
     // Reviewing lists the review that runs first, then the one that waits to start.
@@ -216,29 +216,29 @@ describe("the sections, one per status", () => {
   });
 
   it("pages each section on its own: 10 rows, then Show 50 more, or as many as are left, until all show, or Show all, starting over at 10 for a new search", async () => {
-    renderWithFakeHost({ openOnReady: "/", status: statusOf(...many(ready, 1, 3), ...many(look, 100, 14), ...many(done, 200, 120)) });
+    renderWithFakeHost({ openOnReady: "/", status: statusOf(...many(ready, 1, 3), ...many(look, 100, 14), ...many(parked, 200, 120)) });
     const looks = await list("Needs a look");
-    const dones = await list("Done");
+    const dones = await list("Parked");
     const more = (name: string) => within(section(name)).queryAllByRole("button", { name: /^Show / }).map((b) => b.textContent);
     expect([rows(await list("Ready to approve")), rows(looks), rows(dones)].map((r) => r.length)).toEqual([3, 10, 10]);
     // The line counts every review, those past each section's first 10 among them.
     expect(line()).toHaveTextContent(/^137 reviews from today$/);
-    expect(headings()).toEqual(["Ready to approve · 3", "Needs a look · 14", "Done · 120"]);
+    expect(headings()).toEqual(["Ready to approve · 3", "Needs a look · 14", "Parked · 120"]);
     expect(more("ready")).toEqual([]);
     // Show N more says how many it adds: 50, or what is left when that is fewer. Show all comes only
     // while it shows more than Show N more would.
     expect(more("look")).toEqual(["Show 4 more"]);
-    expect(more("done")).toEqual(["Show 50 more", "Show all 120"]);
+    expect(more("parked")).toEqual(["Show 50 more", "Show all 120"]);
 
-    click(within(section("done")).getByRole("button", { name: "Show 50 more" }));
+    click(within(section("parked")).getByRole("button", { name: "Show 50 more" }));
     expect([rows(looks), rows(dones)].map((r) => r.length)).toEqual([10, 60]);
-    expect(more("done")).toEqual(["Show 50 more", "Show all 120"]);
-    click(within(section("done")).getByRole("button", { name: "Show 50 more" }));
+    expect(more("parked")).toEqual(["Show 50 more", "Show all 120"]);
+    click(within(section("parked")).getByRole("button", { name: "Show 50 more" }));
     expect(rows(dones)).toHaveLength(110);
-    expect(more("done")).toEqual(["Show 10 more"]);
-    click(within(section("done")).getByRole("button", { name: "Show 10 more" }));
+    expect(more("parked")).toEqual(["Show 10 more"]);
+    click(within(section("parked")).getByRole("button", { name: "Show 10 more" }));
     expect(rows(dones)).toHaveLength(120);
-    expect(more("done")).toEqual([]);
+    expect(more("parked")).toEqual([]);
     click(within(section("look")).getByRole("button", { name: "Show 4 more" }));
     expect([rows(looks), rows(dones)].map((r) => r.length)).toEqual([14, 120]);
     expect(more("look")).toEqual([]);
@@ -246,28 +246,28 @@ describe("the sections, one per status", () => {
     dom.input(screen.getByRole("searchbox", { name: "Search reviews" }), { target: { value: "Change" } });
     flush();
     expect([rows(looks), rows(dones)].map((r) => r.length)).toEqual([10, 10]);
-    click(within(section("done")).getByRole("button", { name: "Show all 120" }));
+    click(within(section("parked")).getByRole("button", { name: "Show all 120" }));
     expect(rows(dones)).toHaveLength(120);
-    expect(more("done")).toEqual([]);
+    expect(more("parked")).toEqual([]);
   });
 
   it("selects every review of a section with its checkbox, those on later pages too, and unselects them with it", async () => {
-    renderWithFakeHost({ openOnReady: "/", status: statusOf(...many(look, 100, 2), ...many(done, 200, 120)) });
-    const dones = await list("Done");
-    const all = screen.getByRole("checkbox", { name: "Select all 120 in Done" });
+    renderWithFakeHost({ openOnReady: "/", status: statusOf(...many(look, 100, 2), ...many(parked, 200, 120)) });
+    const dones = await list("Parked");
+    const all = screen.getByRole("checkbox", { name: "Select all 120 in Parked" });
     click(all);
-    expect(bar()).toHaveTextContent("120 selected in Done");
+    expect(bar()).toHaveTextContent("120 selected in Parked");
     expect(all).toBeChecked();
     // Unselecting one leaves the section's checkbox half checked; a click then selects every review again.
     click(within(dones).getAllByRole("checkbox")[0]);
-    expect(bar()).toHaveTextContent("119 selected in Done");
+    expect(bar()).toHaveTextContent("119 selected in Parked");
     expect(all).not.toBeChecked();
     expect((all as HTMLInputElement).indeterminate).toBe(true);
     click(all);
-    expect(bar()).toHaveTextContent("120 selected in Done");
+    expect(bar()).toHaveTextContent("120 selected in Parked");
     expect((all as HTMLInputElement).indeterminate).toBe(false);
     // The rows past the first 10 were selected too.
-    click(within(section("done")).getByRole("button", { name: "Show all 120" }));
+    click(within(section("parked")).getByRole("button", { name: "Show all 120" }));
     expect(within(dones).getAllByRole("checkbox").filter((box) => (box as HTMLInputElement).checked)).toHaveLength(120);
     // Another section's checkbox adds its reviews.
     click(screen.getByRole("checkbox", { name: "Select all 2 in Needs a look" }));
@@ -286,13 +286,13 @@ describe("the sections, one per status", () => {
       if (menu.length > 0) await closeMenu();
       return { link: link(id)?.textContent ?? null, menu };
     };
-    expect(await offers("ready", "Ready to approve")).toEqual({ link: null, menu: ["Skip all 6", "Remove all 6 from the list", "Rerun all 6"] });
-    expect(await offers("look", "Needs a look")).toEqual({ link: null, menu: ["Skip all 9", "Remove all 9 from the list", "Rerun all 9"] });
-    expect(await offers("failed", "Review failed")).toEqual({ link: "Rerun all 4", menu: ["Skip all 4", "Remove all 4 from the list"] });
-    // Two of Reviewing's three still run, which only Skip fits.
-    expect(await offers("reviewing", "Reviewing")).toEqual({ link: "Skip all 3", menu: ["Remove 1 of 3 from the list", "Rerun 1 of 3"] });
-    expect(await offers("waiting", "Waiting")).toEqual({ link: "Skip all 3", menu: ["Remove all 3 from the list", "Rerun all 3"] });
-    expect(await offers("done", "Done")).toEqual({ link: "Remove all 64 from the list", menu: ["Skip 8 of 64", "Undo skip for 16 of 64", "Rerun all 64"] });
+    expect(await offers("ready", "Ready to approve")).toEqual({ link: null, menu: ["Park all 6", "Remove all 6 from the list", "Rerun all 6"] });
+    expect(await offers("look", "Needs a look")).toEqual({ link: null, menu: ["Park all 9", "Remove all 9 from the list", "Rerun all 9"] });
+    expect(await offers("failed", "Review failed")).toEqual({ link: "Rerun all 4", menu: ["Park all 4", "Remove all 4 from the list"] });
+    // Two of Reviewing's three still run, which only Park fits.
+    expect(await offers("reviewing", "Reviewing")).toEqual({ link: "Park all 3", menu: ["Remove 1 of 3 from the list", "Rerun 1 of 3"] });
+    expect(await offers("waiting", "Waiting")).toEqual({ link: "Park all 3", menu: ["Remove all 3 from the list", "Rerun all 3"] });
+    expect(await offers("done", "Done")).toEqual({ link: "Remove all 64 from the list", menu: ["Park 24 of 64", "Rerun all 64"] });
 
     // Past reviews' Removed restores them all from its link, which is its only action, so it has no ⋯ menu.
     click(link("done")!);
@@ -317,12 +317,12 @@ describe("the sections, one per status", () => {
   }, 30_000);
 
   it("asks before a section's link runs on more than one review, saying how many and what it does, and runs the menu's actions as before, leaving the selection elsewhere alone", async () => {
-    const host = renderWithFakeHost({ openOnReady: "/", status: statusOf(look(1), ...many(failed, 10, 3), running(20), queued(21), ...many(done, 200, 120)) });
+    const host = renderWithFakeHost({ openOnReady: "/", status: statusOf(look(1), ...many(failed, 10, 3), running(20), queued(21), ...many(parked, 200, 120)) });
     await list("Review failed");
     click(rowBox("Change number 1"));
     expect(bar()).toHaveTextContent("1 selected in Needs a look");
 
-    // A running review fits Skip alone, so the menu's Remove runs on the other review only, without asking first.
+    // A running review fits Park alone, so the menu's Remove runs on the other review only, without asking first.
     expect(await sectionMenu("Reviewing")).toEqual(["Remove 1 of 2 from the list", "Rerun 1 of 2"]);
     await choose("Remove 1 of 2 from the list");
     await said("Removed “Change number 21” from the list. Left “Change number 20” alone: still running.");
@@ -347,10 +347,10 @@ describe("the sections, one per status", () => {
     await waitFor(() => expect(headings()).not.toContain("Review failed · 3"));
     expect(headings()).toContain("Reviewing · 1 · 3 queued");
 
-    // Done's reviews were skipped, so its menu undoes the skips; its link removes them all, after asking, with Undo.
-    expect(await sectionMenu("Done")).toEqual(["Undo skip for all 120", "Rerun all 120"]);
+    // Parked's reviews are parked, so its menu unparks them; its link removes them all, after asking, with Undo.
+    expect(await sectionMenu("Parked")).toEqual(["Unpark all 120", "Rerun all 120"]);
     await closeMenu();
-    click(await enabled(() => link("done")!));
+    click(await enabled(() => link("parked")!));
     const remove = await screen.findByRole("alertdialog", { name: "Remove 120 reviews from the list?" });
     expect(remove).toHaveTextContent("They move to Past reviews, where Restore puts them back");
     click(within(remove).getByRole("button", { name: "Remove 120 reviews" }));
@@ -358,12 +358,12 @@ describe("the sections, one per status", () => {
     // Prompting Time passes at most 64 arguments to one call, so the 120 go in calls of 32, 32, 32, and 24.
     expect(host.calls("remove").slice(1).map((args) => args.length)).toEqual([64, 64, 64, 48]);
     expect(new Set(host.calls("remove").slice(1).flat()).size).toBe(121);
-    await waitFor(() => expect(headings()).not.toContain("Done · 120"));
+    await waitFor(() => expect(headings()).not.toContain("Parked · 120"));
     // The review selected before stays selected through every section's action.
     expect(bar()).toHaveTextContent("1 selected in Needs a look");
 
     click(await enabled(() => within(screen.getByRole("status")).getByRole("button", { name: "Undo" })));
-    await waitFor(() => expect(headings()).toContain("Done · 120"));
+    await waitFor(() => expect(headings()).toContain("Parked · 120"));
     // With --undo after each call's runs, 31 fit in a call.
     const undos = host.calls("remove").slice(5);
     expect(undos.map((args) => args.length)).toEqual([63, 63, 63, 55]);
@@ -371,10 +371,10 @@ describe("the sections, one per status", () => {
     expect(host.limited).toEqual([]);
   });
 
-  it("says in a link's question which reviews it leaves alone, keeps Undo for a skip from a link, and runs a link on one review at once", async () => {
+  it("says in a link's question which reviews it leaves alone, keeps Undo for a park from a link, and runs a link on one review at once", async () => {
     // whooper-status offers no Rerun for a run whose run.json it can't read.
-    const unreadable = review(10, morning(10), { outcome: "failed", verdict: null }, { group: "failed", dot: "error", actions: ["skip", "remove"] });
-    const host = renderWithFakeHost({ openOnReady: "/", status: statusOf(unreadable, failed(11), failed(12), ...many(queued, 20, 3), done(30)) });
+    const unreadable = review(10, morning(10), { outcome: "failed", verdict: null }, { group: "failed", dot: "error", actions: ["park", "remove"] });
+    const host = renderWithFakeHost({ openOnReady: "/", status: statusOf(unreadable, failed(11), failed(12), ...many(queued, 20, 3), parked(30)) });
     await list("Review failed");
     expect(link("failed")).toHaveTextContent(/^Rerun 2 of 3$/);
     click(link("failed")!);
@@ -385,21 +385,21 @@ describe("the sections, one per status", () => {
     expect(host.calls("retry")).toEqual([["--item", expect.stringMatching(/Z-12$/), "--item", expect.stringMatching(/Z-11$/)]]);
 
     // The two reruns wait in Reviewing beside the three reviews that wait for the next round.
-    await waitFor(() => expect(headings()).toEqual(["Review failed · 1", "Reviewing · 5 queued", "Done · 1"]));
+    await waitFor(() => expect(headings()).toEqual(["Review failed · 1", "Reviewing · 5 queued", "Parked · 1"]));
     click(await enabled(() => link("reviewing")!));
-    const skip = await screen.findByRole("alertdialog", { name: "Skip 5 reviews?" });
-    expect(skip).toHaveTextContent("They move to Done with nothing posted to GitHub, a review that still runs stops");
-    click(within(skip).getByRole("button", { name: "Skip 5 reviews" }));
-    await said(/^Skipped 5 reviews\.Undo$/);
-    await waitFor(() => expect(headings()).toEqual(["Review failed · 1", "Done · 6"]));
+    const skip = await screen.findByRole("alertdialog", { name: "Park 5 reviews?" });
+    expect(skip).toHaveTextContent("They move to Parked with nothing posted to GitHub, a review that still runs stops");
+    click(within(skip).getByRole("button", { name: "Park 5 reviews" }));
+    await said(/^Parked 5 reviews\.Undo$/);
+    await waitFor(() => expect(headings()).toEqual(["Review failed · 1", "Parked · 6"]));
     click(await enabled(() => within(screen.getByRole("status")).getByRole("button", { name: "Undo" })));
-    await waitFor(() => expect(headings()).toEqual(["Review failed · 1", "Reviewing · 5 queued", "Done · 1"]));
+    await waitFor(() => expect(headings()).toEqual(["Review failed · 1", "Reviewing · 5 queued", "Parked · 1"]));
     const queuedRuns = ["--item", expect.stringMatching(/Z-12$/), "--item", expect.stringMatching(/Z-11$/), "--item", expect.stringMatching(/Z-22$/), "--item", expect.stringMatching(/Z-21$/), "--item", expect.stringMatching(/Z-20$/)];
-    expect(host.calls("skip")).toEqual([queuedRuns, [...queuedRuns, "--undo"]]);
+    expect(host.calls("park")).toEqual([queuedRuns, [...queuedRuns, "--undo"]]);
 
     // A link on one review says its plain label, and runs without asking.
-    expect(link("done")).toHaveTextContent(/^Remove from the list$/);
-    click(await enabled(() => link("done")!));
+    expect(link("parked")).toHaveTextContent(/^Remove from the list$/);
+    click(await enabled(() => link("parked")!));
     await said(/^Removed “Change number 30” from the list\.Undo$/);
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(host.calls("remove")).toEqual([[expect.stringMatching(/Z-30$/)]]);
@@ -416,7 +416,7 @@ describe("the sections, one per status", () => {
     press("x");
     for (const title of ["Change number 3", "Change number 4", "Change number 90"]) click(rowBox(title));
     expect(bar()).toHaveTextContent("4 selected in 3 sections");
-    expect(barButtons()).toEqual(["Skip all 4", "Remove 3 of 4 from the list", "Rerun 3 of 4", "Clear"]);
+    expect(barButtons()).toEqual(["Park all 4", "Remove 3 of 4 from the list", "Rerun 3 of 4", "Clear"]);
 
     click(await enabled(() => within(bar()!).getByRole("button", { name: "Rerun 3 of 4" })));
     await said("Queued 2 reruns; they start as slots free. Left “Change number 90” alone: still running.");
@@ -433,7 +433,7 @@ describe("the sections, one per status", () => {
 
     // A removal of more than one says in its confirmation which selected review stays.
     click(rowBox("Change number 1"));
-    expect(barButtons()).toEqual(["Skip all 3", "Remove 2 of 3 from the list", "Rerun 2 of 3", "Clear"]);
+    expect(barButtons()).toEqual(["Park all 3", "Remove 2 of 3 from the list", "Rerun 2 of 3", "Clear"]);
     click(await enabled(() => within(bar()!).getByRole("button", { name: "Remove 2 of 3 from the list" })));
     const ask = await screen.findByRole("alertdialog", { name: "Remove 2 reviews from the list?" });
     expect(ask).toHaveTextContent("1 other review stays, since Remove from the list doesn't apply to it.");
@@ -447,7 +447,7 @@ describe("the sections, one per status", () => {
   it("rewrites the places of the selected reviews that have old ones on a line of its own, leaving the other actions free while it runs", async () => {
     let finish!: () => void;
     const finished = new Promise<void>((resolve) => (finish = resolve));
-    const old = (pr: number) => review(pr, morning(pr), {}, { actions: ["retry", "skip", "remove", "rewrite-places"] });
+    const old = (pr: number) => review(pr, morning(pr), {}, { actions: ["retry", "park", "remove", "rewrite-places"] });
     const host = renderWithFakeHost({
       openOnReady: "/",
       status: statusOf(ready(1), old(3), old(4)),
@@ -456,14 +456,14 @@ describe("the sections, one per status", () => {
     });
     await list("Needs a look");
     for (const title of ["Change number 1", "Change number 3", "Change number 4"]) click(rowBox(title));
-    expect(barButtons()).toEqual(["Skip all 3", "Remove all 3 from the list", "Rerun all 3", "Rewrite places of 2 of 3", "Clear"]);
+    expect(barButtons()).toEqual(["Park all 3", "Remove all 3 from the list", "Rerun all 3", "Rewrite places of 2 of 3", "Clear"]);
 
     click(await enabled(() => within(bar()!).getByRole("button", { name: "Rewrite places of 2 of 3" })));
     await waitFor(() => expect(host.calls("rewrite-places")).toEqual([["--item", expect.stringMatching(/Z-4$/), "--item", expect.stringMatching(/Z-3$/)]]));
     await waitFor(() => expect(screen.getByText("Rewriting the places of 2 reviews, a few at a time…")).toBeInTheDocument());
     expect(section("look")).toHaveTextContent("rewriting places…");
     // The rewrite takes minutes: the other actions stay free, and only another rewrite waits.
-    await enabled(() => within(bar()!).getByRole("button", { name: "Skip all 3" }));
+    await enabled(() => within(bar()!).getByRole("button", { name: "Park all 3" }));
     expect(within(bar()!).getByRole("button", { name: "Rewrite places of 2 of 3" })).toBeDisabled();
 
     finish();
@@ -474,7 +474,7 @@ describe("the sections, one per status", () => {
     expect(section("look")).not.toHaveTextContent("rewriting places…");
   });
 
-  it("selects one review from its ⋯ menu, and skips one without asking first", async () => {
+  it("selects one review from its ⋯ menu, and parks one without asking first", async () => {
     const host = renderWithFakeHost({ openOnReady: "/", status: statusOf(...today(3)) });
     await list("Needs a look");
     click(screen.getByRole("button", { name: "Actions for Change number 2" }));
@@ -482,21 +482,21 @@ describe("the sections, one per status", () => {
     await waitFor(() => expect(screen.getByRole("menu")).toBeVisible());
     click(select);
     await waitFor(() => expect(bar()).toHaveTextContent("1 selected in Needs a look"));
-    click(await enabled(() => within(bar()!).getByRole("button", { name: "Skip" })));
-    await said("Skipped “Change number 2”.");
+    click(await enabled(() => within(bar()!).getByRole("button", { name: "Park" })));
+    await said("Parked “Change number 2”.");
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
-    expect(host.calls("skip")).toEqual([[expect.stringMatching(/Z-2$/)]]);
+    expect(host.calls("park")).toEqual([[expect.stringMatching(/Z-2$/)]]);
   });
 
   it("moves with j and k across the sections, past a folded one, toggles with x, selects all shown with ⌘A, clears with Escape, and opens with Enter", async () => {
-    const host = renderWithFakeHost({ openOnReady: "/", status: statusOf(ready(1), ready(2), look(3), look(4), ...many(done, 10, 60)) });
+    const host = renderWithFakeHost({ openOnReady: "/", status: statusOf(ready(1), ready(2), look(3), look(4), ...many(parked, 10, 60)) });
     await list("Ready to approve");
     const selected = () => document.querySelector("[data-selected] .w-row-title")?.textContent;
     click(screen.getByRole("button", { name: "Needs a look · 2" }));
     press("j");
     press("j");
     expect(selected()).toBe("Change number 1");
-    // The next row is Done's first, past folded Needs a look.
+    // The next row is Parked's first, past folded Needs a look.
     press("j");
     expect(selected()).toBe("Change number 69");
     press("k");
@@ -511,12 +511,12 @@ describe("the sections, one per status", () => {
     expect(bar()).toHaveTextContent("1 selected in Ready to approve");
     press("x");
     expect(bar()).toBeNull();
-    // k from the first row goes around to Done's 10th, the last row shown.
+    // k from the first row goes around to Parked's 10th, the last row shown.
     press("k");
     press("k");
     expect(selected()).toBe("Change number 60");
 
-    // ⌘A selects every row shown: not the folded section's, nor Done's past its first 10.
+    // ⌘A selects every row shown: not the folded section's, nor Parked's past its first 10.
     press("a", { metaKey: true });
     expect(bar()).toHaveTextContent("12 selected in 2 sections");
     press("Escape");
@@ -532,14 +532,14 @@ describe("the sections, one per status", () => {
     try {
       renderWithFakeHost({
         openOnReady: "/",
-        status: statusOf(...many(look, 1, 2), ...many(failed, 10, 3), ...many(done, 200, 60)),
-        refuse: (action, [run]) => (action === "skip" && run.endsWith("Z-11") ? "whooper-skip: no run directory names this run" : null),
+        status: statusOf(...many(look, 1, 2), ...many(failed, 10, 3), ...many(parked, 200, 60)),
+        refuse: (action, [run]) => (action === "park" && run.endsWith("Z-11") ? "whooper-park: no run directory names this run" : null),
       });
       await list("Review failed");
       click(screen.getByRole("checkbox", { name: "Select all 3 in Review failed" }));
-      click(await enabled(() => within(bar()!).getByRole("button", { name: "Skip all 3" })));
-      await said(/^Skipped 2 reviews\.Undo$/);
-      expect(screen.getByRole("alert")).toHaveTextContent("“Change number 11”: whooper-skip: no run directory names this run");
+      click(await enabled(() => within(bar()!).getByRole("button", { name: "Park all 3" })));
+      await said(/^Parked 2 reviews\.Undo$/);
+      expect(screen.getByRole("alert")).toHaveTextContent("“Change number 11”: whooper-park: no run directory names this run");
       // One block sticks at the top of the tab's body: the line, which now holds the review that failed,
       // the notice with its Undo, and why it failed. The rows scroll under it.
       const stuck = stuckIn(screen.getByRole("status"));

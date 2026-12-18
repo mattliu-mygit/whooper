@@ -34,7 +34,7 @@ const ITEMS: Record<Kind, Partial<StatusItem>> = {
   ready: { group: "ready", dot: "success" },
   look: { group: "look", dot: "attention" },
   failed: { group: "failed", dot: "error" },
-  reviewing: { group: "reviewing", dot: "running", actions: ["skip"] },
+  reviewing: { group: "reviewing", dot: "running", actions: ["park"] },
 };
 
 /** A review of PR pr in group kind that started `minute` minutes past 8 this morning, so a later
@@ -48,11 +48,11 @@ function review(pr: number, kind: Kind, minute: number, fields: Partial<StatusRe
     started_at: when.toISOString(), ended_at: kind === "reviewing" ? null : when.toISOString(),
     outcome: kind === "reviewing" ? "running" : kind === "failed" ? "failed" : "reviewed", verdict: null, skipped: false, findings: 1,
     safe_to_approve: kind === "ready", submitted: null, needs_you: kind !== "reviewing", cause: null, head_sha: "1111111", pr_head_sha: "1111111",
-    skipped_by_user: false, removed_by_user: false, stack: null, ...fields,
+    hold: null, removed_by_user: false, stack: null, ...fields,
   };
   if (r.removed_by_user) return [r, null];
   return [r, { id: runId, title, detail: `widgets#${pr} · @alex`, project: null, updated_at: when.toISOString(), route: `/reviews/${runId}`,
-    actions: ["retry", "skip", "remove"], dot: "idle", group: "look", ...ITEMS[kind] }];
+    actions: ["retry", "park", "remove"], dot: "idle", group: "look", ...ITEMS[kind] }];
 }
 
 function statusOf(...pairs: [StatusReview, StatusItem | null][]): Partial<WhooperStatus> {
@@ -195,7 +195,7 @@ describe("stacks in the lists", () => {
 
     click(screen.getByRole("button", { name: `Actions for the 2 PRs of stack ${REPO}#11 in Reviewing` }));
     const items = await screen.findAllByRole("menuitem");
-    expect(items.map((item) => item.textContent)).toEqual(["Skip all 2", "Select whole stack"]);
+    expect(items.map((item) => item.textContent)).toEqual(["Park all 2", "Select whole stack"]);
     click(items[1]);
     await waitFor(() => expect(bar()).toHaveTextContent("5 selected in 3 sections"));
     expect(screen.getByRole("checkbox", { name: "Select Change number 20" })).not.toBeChecked();
@@ -206,7 +206,7 @@ describe("stacks in the lists", () => {
     await opened();
     click(screen.getByRole("button", { name: `Actions for the 2 PRs of stack ${REPO}#11 in Needs a look` }));
     const items = await screen.findAllByRole("menuitem");
-    expect(items.map((item) => item.textContent)).toEqual(["Skip all 2", "Remove all 2 from the list", "Rerun all 2", "Select whole stack"]);
+    expect(items.map((item) => item.textContent)).toEqual(["Park all 2", "Remove all 2 from the list", "Rerun all 2", "Select whole stack"]);
     const rerun = items[2];
     await waitFor(() => expect(rerun).not.toHaveAttribute("data-disabled"));
     click(rerun);

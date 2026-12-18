@@ -73,7 +73,7 @@ describe("instant feedback on actions", () => {
     expect(await screen.findByRole("status")).toHaveTextContent(`Starting a rerun of “${TITLE}”…`);
     expect(ready.querySelector(`[data-row="${RUN}"] .w-row-detail`)).toHaveTextContent(/ · starting rerun…$/);
     click(screen.getByRole("button", { name: `Actions for ${TITLE}` }));
-    expect(await screen.findByRole("menuitem", { name: "Skip" })).toHaveAttribute("data-disabled");
+    expect(await screen.findByRole("menuitem", { name: "Park" })).toHaveAttribute("data-disabled");
 
     held.open();
     await said(`Started a rerun of “${TITLE}”.`);
@@ -178,27 +178,27 @@ describe("instant feedback on actions", () => {
     const held = gate();
     const host = renderWithFakeHost({
       openOnReady: `/reviews/${RUN}`,
-      wait: (action) => (action === "skip" ? held.promise : undefined),
-      refuse: (action) => (action === "skip" ? "whooper-skip: the review's state folder is read-only" : null),
+      wait: (action) => (action === "park" ? held.promise : undefined),
+      refuse: (action) => (action === "park" ? "whooper-park: the review's state folder is read-only" : null),
     });
     const skip = await waitFor(() => {
-      const button = screen.getByRole("button", { name: "Skip" });
+      const button = screen.getByRole("button", { name: "Park" });
       expect(button).toBeEnabled();
       return button;
     });
     dom.click(skip);
     dom.click(skip);
     flush();
-    expect(screen.getByRole("status")).toHaveTextContent("Skipping this review…");
+    expect(screen.getByRole("status")).toHaveTextContent("Parking this pull request…");
     expect(skip).toBeDisabled();
     expect(screen.getByRole("button", { name: "Rerun review" })).toBeDisabled();
 
     held.open();
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("Failed: whooper-skip: the review's state folder is read-only");
+    expect(alert).toHaveTextContent("Failed: whooper-park: the review's state folder is read-only");
     expect(alert.querySelector(".w-failed")).toHaveTextContent(/^Failed:$/);
-    expect(screen.queryByText("Skipping this review…")).not.toBeInTheDocument();
-    expect(host.calls("skip")).toEqual([[RUN]]);
+    expect(screen.queryByText("Parking this pull request…")).not.toBeInTheDocument();
+    expect(host.calls("park")).toEqual([[RUN]]);
   });
 
   it("says Pause at once and then that it paused", async () => {

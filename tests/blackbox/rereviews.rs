@@ -1,6 +1,6 @@
 //! Black-box tests of re-reviews: when the author pushes commits that change a PR's code after a review
-//! the user has not posted, skipped, or removed, whooper sync puts a review of the new head on the
-//! recheck list, once per head. The PRs live in a local origin (rebases::Rebases), and the helpers
+//! the user has not posted or removed, of a PR they did not park, whooper sync puts a review of the
+//! new head on the recheck list, once per head. The PRs live in a local origin (rebases::Rebases), and the helpers
 //! come from follow_ups.rs, whose follow-ups cover the reviews the user posted as a comment.
 
 use std::fs;
@@ -114,7 +114,7 @@ fn a_review_requested_before_requests_could_run_once_keeps_its_re_reviews() {
 }
 
 #[test]
-fn no_re_review_for_a_rebase_a_posted_skipped_or_removed_review_a_merged_pr_or_a_listed_pr() {
+fn no_re_review_for_a_rebase_a_posted_or_removed_review_a_parked_or_merged_pr_or_a_listed_pr() {
     // A rebase that changes no code.
     let (r, _run, head) = crate::rebases::rebased_pr();
     on_github(&r, "OPEN", &head);
@@ -126,9 +126,7 @@ fn no_re_review_for_a_rebase_a_posted_skipped_or_removed_review_a_merged_pr_or_a
         ("an approval", "OPEN", |_, run, first, _| {
             posted(run, first, "APPROVE")
         }),
-        ("a review the user skipped", "OPEN", |_, run, _, _| {
-            fs::write(run.join("skipped-by-user"), "").unwrap()
-        }),
+        ("a PR the user parked", "OPEN", |_, run, _, _| park(run)),
         ("a review the user removed", "OPEN", |_, run, _, _| {
             fs::write(run.join("removed-by-user"), "").unwrap()
         }),

@@ -76,9 +76,9 @@ describe("the page store", () => {
     send({ type: "open", route: "/reviews/r1" });
     expect(held()).toBe(false);
 
-    const skipped = store.skip();
+    const skipped = store.park();
     expect(held()).toBe(true);
-    send({ type: "result", reply_to: lastCall("skip"), json: "marked r1 as skipped\n" });
+    send({ type: "result", reply_to: lastCall("park"), json: "parked o/r#1\n" });
     await skipped;
     expect(held()).toBe(true);
 
@@ -137,11 +137,11 @@ describe("the page store", () => {
     vi.advanceTimersByTime(HOLD_MS);
     expect(held()).toBe(false);
     // One run goes by its ID alone, and a refusal fails it with the command's words.
-    const one = store.actOn("skip", ["r3"]);
-    expect(calls("skip")).toEqual([["r3"]]);
-    send({ type: "error", reply_to: lastCall("skip"), message: "whooper-skip: no run r3 in the state folder's runs" });
+    const one = store.actOn("park", ["r3"]);
+    expect(calls("park")).toEqual([["r3"]]);
+    send({ type: "error", reply_to: lastCall("park"), message: "whooper-park: no run r3 in the state folder's runs" });
     await answerReads(2);
-    expect(await one).toEqual([{ id: "r3", error: "whooper-skip: no run r3 in the state folder's runs" }]);
+    expect(await one).toEqual([{ id: "r3", error: "whooper-park: no run r3 in the state folder's runs" }]);
   });
 
   it("runs an action on more runs than one call's 64 arguments hold in calls one after another, saying how far it got, and fails only a failed call's runs", async () => {
@@ -196,10 +196,10 @@ describe("the page store", () => {
     const asked = store.ask("Why?");
     expect(held()).toBe(false);
 
-    // Skip runs and ends while the ask still runs, and holds the buttons HOLD_MS after its reply.
-    const skipped = store.skip();
+    // Park runs and ends while the ask still runs, and holds the buttons HOLD_MS after its reply.
+    const skipped = store.park();
     expect(held()).toBe(true);
-    send({ type: "result", reply_to: lastCall("skip"), json: "marked r1 as skipped\n" });
+    send({ type: "result", reply_to: lastCall("park"), json: "parked o/r#1\n" });
     await skipped;
     vi.advanceTimersByTime(HOLD_MS);
     expect(held()).toBe(false);

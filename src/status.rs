@@ -29,8 +29,6 @@ pub const ROUND_DAYS: i64 = 15;
 const ROUND_RESULTS: [&str; 4] = ["done", "poll_failed", "interrupted", "skipped"];
 /// Status format 2 lists at most this many items.
 const STATUS_ITEMS: usize = 50;
-/// The empty file whooper-skip leaves in the folder of a run the user marked skipped.
-pub const SKIPPED_BY_USER: &str = "skipped-by-user";
 /// The empty file whooper-stop leaves in the folder of a running review it stops, so the review says
 /// the user stopped it and nothing retries it on its own.
 pub const STOPPED_BY_USER: &str = "stopped-by-user";
@@ -105,7 +103,7 @@ pub fn is_run_id(run_id: &str) -> bool {
     parse_run_id(run_id).is_some() || parse_local_run_id(run_id).is_some()
 }
 
-/// The folder of the review run run_id under the state folder, for command, such as whooper-skip:
+/// The folder of the review run run_id under the state folder, for command, such as whooper-park:
 /// refuses a run ID that names no run folder, so a path such as ../x reads nothing outside runs/.
 pub fn run_dir(state: &Path, run_id: &str, command: &str) -> Result<PathBuf> {
     let run = state.join("runs").join(run_id);
@@ -270,7 +268,6 @@ pub struct Review {
     pub findings: Option<Value>,
     pub posted: Option<Object>,
     pub cause: Value,
-    pub skipped: bool,
     pub removed: bool,
     pub safe: bool,
 }
@@ -311,7 +308,6 @@ pub fn read_review(run: &Path, running: &HashMap<String, i64>, schema: &Value) -
         findings,
         posted,
         cause: read_cause(run, outcome),
-        skipped: run.join(SKIPPED_BY_USER).exists(),
         removed: run.join(REMOVED_BY_USER).exists(),
         safe,
     }
@@ -332,7 +328,6 @@ const SUMMARY_FILES: &[&str] = &[
     "diff.patch",
     "overview.json",
     "overview.invalid.json",
-    SKIPPED_BY_USER,
     REMOVED_BY_USER,
     NOT_REVIEWED,
     crate::rebase::REBASED,
@@ -374,9 +369,7 @@ fn summarize(run: &Path, schema: &Value) -> Value {
         "safe": review.safe,
         "posted": review.posted.as_ref().map(|s| json!({"event": crate::review_decision::decision(s), "at": modified_unix(&run.join("submit.json"))})),
         "cause": review.cause,
-        "skipped": review.skipped,
         "removed": review.removed,
-        "skip_reason": fsx::read_text(&run.join(SKIPPED_BY_USER)).map(|t| t.trim().to_string()).filter(|t| !t.is_empty()),
         "title": title,
         "author": author,
         "additions": additions,
@@ -610,8 +603,8 @@ fn pr_head(polled: &Heads, recorded: &Value, repo: &str, pr: i64) -> Value {
         .unwrap_or(Value::Null)
 }
 
-/// The folder of repo's PR pr's records under prs/.
-fn records_folder(state: &Path, repo: &str, pr: i64) -> PathBuf {
+/// The folder of repo's PR pr's records under prs/, which holds its intent too (crate::intent).
+pub fn records_folder(state: &Path, repo: &str, pr: i64) -> PathBuf {
     state
         .join("prs")
         .join(format!("{}-{pr}", repo.replace('/', "-")))
@@ -619,7 +612,7 @@ fn records_folder(state: &Path, repo: &str, pr: i64) -> PathBuf {
 
 /// The record files of a PR's folder under prs/, those recorded_heads reads.
 fn is_record(name: &str) -> bool {
-    Path::new(name).extension().is_some_and(|e| e == "json")
+    Path::new(name).extension().is_some_and(|e| e == "json") && name != crate::intent::FILE
 }
 
 /// The heads a PR's records name, from their file names, each dated by the record's started_at in
@@ -805,7 +798,7 @@ fn local_run_folders(state: &Path) -> Result<Vec<RunFolder>> {
 
 /// The newest local review of each repo and branch whose run started at or after since, newest first,
 /// as the lists show them: a review's record without the PR's parts, with its local table, which puts
-/// it in the lists' group of local work (review_group).
+/// it in the lists' group of local work (crate::decide::section).
 fn local_reviews(state: &Path, reader: &Reader, since: Option<Timestamp>) -> Result<Vec<Object>> {
     let mut seen = HashSet::new();
     let mut reviews = Vec::new();
@@ -1475,17 +1468,18 @@ impl<'a> Reader<'a> {
         out
     }
 
-    /// Whether a later round reviews the PR of a run that failed on its own, without a rerun, and at
-    /// which head, as select decides: the next poll lists the PR again while a GitHub review request
-    /// names the user (poll/github.json), and a review that fails puts its work item on the recheck list
-    /// unless the list holds the PR, where it stays until a review at its head is done or fails
-    /// MAX_FAILURES times, whatever brought the PR in, a Slack ask too. Either gets through while the
-    /// record at its head has failed fewer than MAX_FAILURES times. held says select drops the PR's
-    /// items anyway: the user skipped or removed the review, or GitHub merged or closed the PR, by the
-    /// last sync or the fetch's look at the recheck list. The value is retry: next_round, head_sha, the
-    /// head the next review takes, or the run's own when none comes, failures, how many reviews failed
-    /// at that head, and max_failures. A record that still says running belongs to a review that ended
-    /// without writing how, which select counts as one more failure.
+    /// Whether a later round reviews the PR of a run that failed on its own, without a rerun, and
+    /// at which head, as select decides: the next poll lists the PR again while a GitHub review
+    /// request names the user (poll/github.json), and a review that fails puts its work item on the
+    /// recheck list unless the list holds the PR, where it stays until a review at its head is done
+    /// or fails MAX_FAILURES times, whatever brought the PR in, a Slack ask too. Either gets
+    /// through while the record at its head has failed fewer than MAX_FAILURES times. held says
+    /// select drops the PR's items anyway: the user parked the PR or removed the review, or GitHub
+    /// merged or closed the PR, by the last sync or the fetch's look at the recheck list. The value
+    /// is retry: next_round, head_sha, the head the next review takes, or the run's own when none
+    /// comes, failures, how many reviews failed at that head, and max_failures. A record that still
+    /// says running belongs to a review that ended without writing how, which select counts as one
+    /// more failure.
     fn retry(&self, item: &Object, held: bool) -> Option<Value> {
         // A local review has no PR, and no round retries it.
         let key = (
@@ -1536,7 +1530,13 @@ impl<'a> Reader<'a> {
         };
         let item = summary.get("item").and_then(Value::as_object);
         let posted = summary.get("posted").filter(|p| !p.is_null());
-        let skipped = summary["skipped"] == true;
+        let hold = match &run.repo {
+            Some(repo) => {
+                crate::decide::hold(crate::intent::read(self.state, repo, run.pr).as_ref())
+            }
+            None => crate::decide::Hold::None,
+        };
+        let parked = hold == crate::decide::Hold::Parked;
         let removed = summary["removed"] == true;
         let not_reviewed = ended_review("not_reviewed_reason");
         let repo = run.repo.clone();
@@ -1577,9 +1577,10 @@ impl<'a> Reader<'a> {
             .and_then(|e| e.get("state"))
             .cloned()
             .unwrap_or(Value::Null);
-        let held = skipped
+        let closed = matches!(pr_state.as_str(), Some("merged" | "closed"));
+        let held = parked
             || removed
-            || matches!(pr_state.as_str(), Some("merged" | "closed"))
+            || closed
             || repo.as_ref().is_some_and(|r| {
                 self.closed
                     .contains(&format!("https://github.com/{r}/pull/{pr}"))
@@ -1590,8 +1591,9 @@ impl<'a> Reader<'a> {
             && rerun_at.is_none()
             && !matches!(outcome, "running" | "waiting" | "not_reviewed")
             && posted.is_none()
-            && !skipped
+            && !parked
             && !removed
+            && !closed
             && not_reviewed.is_null();
         let local = |at: &Value| at.as_i64().map(local_time);
         // What a running review's watchdog says: its step, the command it waits on, its last
@@ -1631,8 +1633,7 @@ impl<'a> Reader<'a> {
             "cause": ended_review("cause"),
             "head_sha": head,
             "pr_head_sha": repo.as_ref().map(|r| self.pr_head(r, pr)).unwrap_or(Value::Null),
-            "skipped_by_user": skipped,
-            "skip_reason": summary["skip_reason"],
+            "hold": hold.to_json(),
             "removed_by_user": removed,
             "pr_state": pr_state,
             "new_commits": new_commits,
@@ -1806,7 +1807,7 @@ pub fn list_reviews(
             continue;
         }
         let mut review = reader.record(run, false);
-        let item = review_group(&review).map(|group| review_item(&review, group, &now));
+        let item = crate::decide::section(&review).map(|group| review_item(&review, group, &now));
         let in_window = since.is_none_or(|s| run.started >= s);
         let waits = item
             .as_ref()
@@ -1875,7 +1876,8 @@ pub fn list_reviews(
                     .filter(|run| !listed_prs.contains(&pr_of(run)))
                 {
                     let mut review = reader.record(run, false);
-                    let item = review_group(&review).map(|group| review_item(&review, group, &now));
+                    let item = crate::decide::section(&review)
+                        .map(|group| review_item(&review, group, &now));
                     review.insert("item".into(), item.unwrap_or(Value::Null));
                     review.insert("stack".into(), Value::Null);
                     stack_reviews.push(review);
@@ -1886,7 +1888,7 @@ pub fn list_reviews(
     }
     let mut reviews: Vec<Object> = listed.into_iter().map(|(r, _)| r).collect();
     for mut review in local_reviews(state, &reader, since)? {
-        let item = review_group(&review).map(|group| review_item(&review, group, &now));
+        let item = crate::decide::section(&review).map(|group| review_item(&review, group, &now));
         review.insert("item".into(), item.unwrap_or(Value::Null));
         review.insert("stack".into(), Value::Null);
         reviews.push(review);
@@ -2035,7 +2037,7 @@ fn github_review(
 /// What stops every review: while the newest review that ended or waits stopped at a cause whose
 /// scope is all, that cause; since, when the first of the reviews just before it at the same cause
 /// ended, or started for one that waits; and waiting, how many PRs' newest review waits, leaving out
-/// those the user removed or skipped. None otherwise.
+/// those the user removed or parked. None otherwise.
 fn read_blocked(reviews: &[Object]) -> Value {
     let ended: Vec<&Object> = reviews
         .iter()
@@ -2061,7 +2063,7 @@ fn read_blocked(reviews: &[Object]) -> Value {
         if !newest.contains(&key)
             && review["outcome"] == "waiting"
             && review["removed_by_user"] == false
-            && review["skipped_by_user"] == false
+            && review.get("hold").is_none_or(Value::is_null)
         {
             waiting += 1;
         }
@@ -2163,66 +2165,6 @@ fn waiting_words(
     format!("{word}{} · {how}", if queued { " queued" } else { "" })
 }
 
-/// Whether whooper-rerun queued another review of the review's PR that has not started.
-fn rerun_queued(review: &Object) -> bool {
-    review
-        .get("rerun_queued_at")
-        .is_some_and(|at| !at.is_null())
-}
-
-/// The status group of a PR's newest review: None once the user removed it; done once the user
-/// skipped it; reviewing while a rerun the user queued waits for its round, since the next review is
-/// on its way as for one that waits, and the run it reruns no longer needs the user; done when GitHub
-/// merged or closed the PR before the review started, which left nothing to review; not-reviewed
-/// when the review agent declined to review the PR, until the user skips or submits it; ready or look
-/// while it waits on the user's decision; done once the user is finished with it; reviewing while it
-/// runs or waits without a cause that stops every review; waiting while it waits or failed at such a
-/// cause; and failed when it failed at a cause of its own PR's.
-fn review_group(review: &Object) -> Option<&'static str> {
-    if review["removed_by_user"] == true {
-        return None;
-    }
-    // Local work is in a group of its own, which waits on no one: no one submits it.
-    if review.get("local").is_some_and(|l| !l.is_null()) {
-        return Some("local");
-    }
-    if review["skipped_by_user"] != true && rerun_queued(review) {
-        return Some("reviewing");
-    }
-    if review["outcome"] == "not_reviewed" {
-        return Some("done");
-    }
-    let reviewed = review["outcome"] == "reviewed";
-    if reviewed
-        && review["skipped"] == true
-        && review["submitted"].is_null()
-        && review["skipped_by_user"] != true
-    {
-        return Some("not-reviewed");
-    }
-    let finished = !review["submitted"].is_null()
-        || review["skipped_by_user"] == true
-        || reviewed && review["needs_you"] == false;
-    if reviewed && review["needs_you"] == true && !finished {
-        return Some(if review["safe_to_approve"] == true {
-            "ready"
-        } else {
-            "look"
-        });
-    }
-    if finished {
-        return Some("done");
-    }
-    if review["outcome"] == "running" {
-        return Some("reviewing");
-    }
-    let blocking = review["cause"]["scope"] == "all";
-    if review["outcome"] == "waiting" {
-        return Some(if blocking { "waiting" } else { "reviewing" });
-    }
-    Some(if blocking { "waiting" } else { "failed" })
-}
-
 /// The URLs of the PRs whooper-fetch's look at the recheck list (poll/recheck-prs.json) found merged or
 /// closed, which select drops from the list.
 fn closed_on_github(state: &Path) -> HashSet<String> {
@@ -2268,7 +2210,7 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
     let outcome = review["outcome"].as_str().unwrap_or_default();
     // A queued rerun's line replaces what the run it reruns says, such as why it failed, which
     // whooper-show still gives as the previous attempt.
-    let rerun = group == "reviewing" && rerun_queued(review);
+    let rerun = group == "reviewing" && crate::decide::rerun_queued(review);
     let progress_words = (outcome == "running" && !rerun)
         .then(|| crate::watch::words(review.get("progress").unwrap_or(&Value::Null), now))
         .flatten();
@@ -2307,12 +2249,14 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
         .filter(|_| outcome == "not_reviewed")
     {
         words.to_string()
-    } else if review["skipped_by_user"] == true {
-        review
-            .get("skip_reason")
-            .and_then(Value::as_str)
-            .unwrap_or("skipped")
-            .into()
+    } else if group == "parked" {
+        "parked".into()
+    } else if let Some(state) = review
+        .get("pr_state")
+        .and_then(Value::as_str)
+        .filter(|s| matches!(*s, "merged" | "closed") && outcome != "running")
+    {
+        state.into()
     } else if let Some(words) = &progress_words {
         words.clone()
     } else if outcome == "running" {
@@ -2365,7 +2309,7 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
             .is_some_and(|a| !a.is_empty());
     let dot = if rerun {
         if runs_now { "running" } else { "idle" }
-    } else if !review["submitted"].is_null() || review["skipped_by_user"] == true {
+    } else if !review["submitted"].is_null() || matches!(group, "parked" | "done") {
         "idle"
     } else {
         match outcome {
@@ -2387,7 +2331,7 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
     // run's run.json, or for a run that stopped before writing it, another run of its PR's, which also
     // gave it its repo (run_folders).
     // Review anyway queues the full review a Not reviewed row lacks, in place of a plain rerun.
-    // A PR GitHub merged or closed before its review started has nothing to review or skip.
+    // A PR GitHub merged or closed before its review started has nothing to review or park.
     let nothing = outcome == "not_reviewed";
     if !running && !nothing && repo.is_some() {
         actions.push(if group == "not-reviewed" {
@@ -2400,8 +2344,8 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
     if stalled {
         actions.extend(["stop", "retry"]);
     }
-    if review["submitted"].is_null() && review["skipped_by_user"] == false && !nothing {
-        actions.push("skip");
+    if review["submitted"].is_null() && group != "parked" && !nothing && repo.is_some() {
+        actions.push("park");
     }
     if !running {
         actions.push("remove");
@@ -2596,7 +2540,7 @@ fn status_v2(status: &Object, now: &Zoned) -> Object {
         if !seen.insert((review["repo"].to_string(), review["pr"].to_string(), local)) {
             continue;
         }
-        if let Some(group) = review_group(review) {
+        if let Some(group) = crate::decide::section(review) {
             items.push((review, review_item(review, group, now)));
         }
     }
@@ -2631,7 +2575,7 @@ fn status_v2(status: &Object, now: &Zoned) -> Object {
     };
     // Stable sorts keep equal keys in order, so each part stays newest first.
     ordered.sort_by_key(|item| std::cmp::Reverse(time(item)));
-    ordered.sort_by_key(|item| item["group"] == "done");
+    ordered.sort_by_key(|item| matches!(item["group"].as_str(), Some("parked" | "done")));
     let truncated = ordered.len() > STATUS_ITEMS;
     ordered.truncate(STATUS_ITEMS);
     json!({
@@ -3188,6 +3132,10 @@ pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
             Value::Null
         }
     };
+    let intent = repo
+        .as_deref()
+        .and_then(|r| crate::intent::read(state, r, pr));
+    let hold = crate::decide::hold(intent.as_ref());
     let mut shown = json!({
         "run_id": run_id,
         "run": item,
@@ -3207,7 +3155,7 @@ pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
         "cause": review.cause,
         "head_sha": head,
         "rebased": rebased_at_head(&run, findings.as_ref(), drafts.as_ref()),
-        "skipped_by_user": review.skipped,
+        "hold": hold.to_json(),
         "removed_by_user": review.removed,
         "overview": overview,
         "overview_problems": problems,
@@ -3455,7 +3403,7 @@ mod tests {
             "title": "T", "author": null, "url": null, "started_at": at(minutes_ago), "ended_at": at(minutes_ago - 1),
             "outcome": "reviewed", "verdict": "look_first", "skipped": false, "findings": 0, "safe_to_approve": false,
             "submitted": null, "needs_you": true, "cause": null, "head_sha": "h1", "pr_head_sha": null,
-            "skipped_by_user": false, "removed_by_user": false});
+            "hold": null, "removed_by_user": false});
         for (k, v) in fields.as_object().unwrap() {
             r[k] = v.clone();
         }
@@ -3492,16 +3440,25 @@ mod tests {
                 "ready",
                 "success",
             ),
-            // A review the user skipped is done, even one that failed.
+            // A review of a PR the user parked is parked, even one that failed.
             (
-                json!({"skipped_by_user": true, "needs_you": false}),
-                "done",
+                json!({"hold": "parked", "needs_you": false}),
+                "parked",
                 "idle",
             ),
             (
                 with_fields(
                     failed.clone(),
-                    json!({"skipped_by_user": true, "needs_you": false}),
+                    json!({"hold": "parked", "needs_you": false}),
+                ),
+                "parked",
+                "idle",
+            ),
+            // A review of a PR GitHub merged is done, even one that failed.
+            (
+                with_fields(
+                    failed.clone(),
+                    json!({"pr_state": "merged", "needs_you": false}),
                 ),
                 "done",
                 "idle",
@@ -3534,21 +3491,21 @@ mod tests {
                 "idle",
             ),
             (running.clone(), "reviewing", "running"),
-            // A review the agent declined waits on no one, until the user skips or submits it.
+            // A review the agent declined waits on no one, until the user parks or submits it.
             (
                 json!({"skipped": true, "needs_you": false}),
                 "not-reviewed",
                 "idle",
             ),
             (
-                json!({"skipped": true, "needs_you": false, "skipped_by_user": true}),
-                "done",
+                json!({"skipped": true, "needs_you": false, "hold": "parked"}),
+                "parked",
                 "idle",
             ),
-            // skip stopped the review.
+            // park stopped the review.
             (
-                with_fields(running.clone(), json!({"skipped_by_user": true})),
-                "done",
+                with_fields(running.clone(), json!({"hold": "parked"})),
+                "parked",
                 "idle",
             ),
         ] {
@@ -3563,30 +3520,30 @@ mod tests {
     }
 
     #[test]
-    fn a_review_that_runs_offers_only_skip_which_stops_it() {
+    fn a_review_that_runs_offers_only_park_which_stops_it() {
         let running =
             json!({"outcome": "running", "verdict": null, "needs_you": false, "ended_at": null});
         for (fields, actions) in [
-            (running.clone(), json!(["skip"])),
-            (json!({}), json!(["retry", "skip", "remove"])),
+            (running.clone(), json!(["park"])),
+            (json!({}), json!(["retry", "park", "remove"])),
             // Review anyway takes Rerun's place for a review the agent declined.
             (
                 json!({"skipped": true, "needs_you": false}),
-                json!(["review-anyway", "skip", "remove"]),
+                json!(["review-anyway", "park", "remove"]),
             ),
             (
-                json!({"skipped_by_user": true, "needs_you": false}),
+                json!({"hold": "parked", "needs_you": false}),
                 json!(["retry", "remove"]),
             ),
             (
-                with_fields(running.clone(), json!({"skipped_by_user": true})),
+                with_fields(running.clone(), json!({"hold": "parked"})),
                 json!([]),
             ),
             // Places from before does, risk, and check offer their rewrite, until the review is
             // submitted.
             (
                 json!({"old_places": true}),
-                json!(["retry", "skip", "remove", "rewrite-places"]),
+                json!(["retry", "park", "remove", "rewrite-places"]),
             ),
             (
                 json!({"old_places": true, "submitted": {"event": "COMMENT", "at": "x"}, "needs_you": false}),
@@ -3668,12 +3625,12 @@ mod tests {
                 "error",
                 "example-repo#12 · @alice · The repo's setup script failed",
             ),
-            // A skip after the rerun holds it back, so the review is done.
+            // A park after the rerun holds it back.
             (
-                with_fields(failed.clone(), json!({"skipped_by_user": true})),
-                "done",
+                with_fields(failed.clone(), json!({"hold": "parked"})),
+                "parked",
                 "idle",
-                "example-repo#12 · @alice · skipped",
+                "example-repo#12 · @alice · parked",
             ),
         ] {
             let status = v2(vec![v2_review(5, 12, fields.clone())], json!({}));
@@ -3690,7 +3647,7 @@ mod tests {
 
     #[test]
     fn status_lists_the_current_items_before_the_finished_ones_and_at_most_50() {
-        let done = v2_review(1, 1, json!({"skipped_by_user": true, "needs_you": false}));
+        let done = v2_review(1, 1, json!({"hold": "parked", "needs_you": false}));
         let current: Vec<Value> = (0..50)
             .map(|i| v2_review(10 + i, 100 + i, json!({})))
             .collect();

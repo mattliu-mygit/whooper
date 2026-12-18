@@ -1,5 +1,5 @@
 //! Black-box tests of the commands that read and change local state: status, show, pause, resume,
-//! settings, draft, submit, rerun, skip, remove, and select.
+//! settings, draft, submit, rerun, park, remove, and select.
 
 use std::fs;
 
@@ -126,7 +126,7 @@ fn submit_refuses_a_mention_and_new_commits() {
 }
 
 #[test]
-fn skip_and_remove_mark_a_run_until_undone() {
+fn park_and_remove_mark_a_pr_and_a_run_until_undone() {
     let w = Whooper::new();
     let id = "20310727T010246Z-12";
     let run = w.finished_run(
@@ -135,10 +135,10 @@ fn skip_and_remove_mark_a_run_until_undone() {
         12,
         findings(vec![], "look_first"),
     );
-    w.ok(&["skip", "--item", id]);
-    assert!(run.join("skipped-by-user").exists());
-    w.ok(&["skip", id, "--undo"]);
-    assert!(!run.join("skipped-by-user").exists());
+    w.ok(&["park", "--item", id]);
+    assert_eq!(w.intent("sample-org/plain-repo", 12)["state"], "parked");
+    w.ok(&["park", id, "--undo"]);
+    assert!(w.intent("sample-org/plain-repo", 12).is_null());
     w.ok(&["remove", id]);
     assert!(run.join("removed-by-user").exists());
     w.ok(&["remove", id, "--undo"]);
@@ -313,6 +313,7 @@ fn the_manifest_declares_the_groups_and_row_actions_whooper_status_uses() {
             ("not-reviewed", false),
             ("reviewing", false),
             ("waiting", false),
+            ("parked", false),
             ("done", false),
             ("local", false)
         ]

@@ -289,10 +289,10 @@ function groupStacks(sections: Section[], whole: (id: string) => StackPr[] | nul
   });
 }
 
-export type RowAction = "skip" | "unskip" | "stop" | "remove" | "restore" | "retry" | "anyway" | "start" | "unqueue" | "rewrite";
+export type RowAction = "park" | "unpark" | "stop" | "remove" | "restore" | "retry" | "anyway" | "start" | "unqueue" | "rewrite";
 
 /** What each row action calls, and how its notice words what it did: `what` is the review's quoted
- * title, or "3 reviews". Skip and Remove offer Undo, which is Undo skip and Restore. `counted` puts how
+ * title, or "3 reviews". Park and Remove offer Undo, which is Unpark and Restore. `counted` puts how
  * many it acts on into its label, as countedLabel words it. When the page asks before it runs on
  * several reviews, the question is `counted`'s, "Rerun 4 reviews?", under it `asks` says what it does,
  * and the button is `verb` and the count, "Rerun 4 reviews". */
@@ -305,7 +305,7 @@ export const ACTIONS: Record<
     asks: string;
     /** What `asks` says instead when every review it runs on is of local work, which has no PR. */
     asksLocal?: string;
-    command: "skip" | "stop" | "remove" | "retry" | "review-anyway" | "start-now" | "queue-remove" | "rewrite-places";
+    command: "park" | "stop" | "remove" | "retry" | "review-anyway" | "start-now" | "queue-remove" | "rewrite-places";
     flags: string[];
     done(what: string, outcomes: Outcome[]): string;
     /** What the list's line says the moment the action is pressed, for `what` of `count` reviews. */
@@ -315,28 +315,28 @@ export const ACTIONS: Record<
     undo?: RowAction;
   }
 > = {
-  skip: {
-    label: "Skip",
-    counted: (count) => `Skip ${count}`,
-    verb: "Skip",
-    asks: "They move to Done with nothing posted to GitHub, a review that still runs stops, and Whooper reviews their pull requests again only after Undo skip or a Rerun.",
-    command: "skip",
+  park: {
+    label: "Park",
+    counted: (count) => `Park ${count}`,
+    verb: "Park",
+    asks: "They move to Parked with nothing posted to GitHub, a review that still runs stops, and Whooper reviews their pull requests again only after Unpark or a Rerun, whatever new commits or requests come in.",
+    command: "park",
     flags: [],
-    done: (what) => `Skipped ${what}.`,
-    pending: (what) => `Skipping ${what}…`,
-    row: "skipping…",
-    undo: "unskip",
+    done: (what) => `Parked ${what}.`,
+    pending: (what) => `Parking ${what}…`,
+    row: "parking…",
+    undo: "unpark",
   },
-  unskip: {
-    label: "Undo skip",
-    counted: (count) => `Undo skip for ${count}`,
-    verb: "Undo skip for",
-    asks: "They go back to the sections they were in before the skip, and Whooper reviews their pull requests again when new commits or requests come in.",
-    command: "skip",
+  unpark: {
+    label: "Unpark",
+    counted: (count) => `Unpark ${count}`,
+    verb: "Unpark",
+    asks: "They go back to the sections they were in before the park, and Whooper reviews their pull requests again when new commits or requests come in.",
+    command: "park",
     flags: ["--undo"],
-    done: (what, outcomes) => `${what} ${outcomes.length === 1 ? "is" : "are"} no longer skipped.`,
-    pending: (what) => `Undoing skip for ${what}…`,
-    row: "undoing skip…",
+    done: (what, outcomes) => `${what} ${outcomes.length === 1 ? "is" : "are"} no longer parked.`,
+    pending: (what) => `Unparking ${what}…`,
+    row: "unparking…",
   },
   // Stop, for a review that stalled: whooper stop stops it, and nothing retries it on its own.
   stop: {
@@ -445,7 +445,7 @@ const ORDER = Object.keys(ACTIONS) as RowAction[];
 
 /** The action a section's header shows as a link, with how many reviews it runs on, "Rerun all 4",
  * beside its ⋯ menu, which holds the rest. Ready to approve and Needs a look have none. */
-const LINKED: Record<string, RowAction> = { failed: "retry", "not-reviewed": "anyway", reviewing: "skip", waiting: "skip", done: "remove", local: "remove", removed: "restore" };
+const LINKED: Record<string, RowAction> = { failed: "retry", "not-reviewed": "anyway", reviewing: "park", waiting: "park", parked: "remove", done: "remove", local: "remove", removed: "restore" };
 
 /** An action's label for the `fit` of `total` reviews it runs on: its plain label for one review,
  * "Rerun all 7" when it fits each of them, else "Rerun 5 of 7". */
@@ -521,8 +521,8 @@ function Nothing(props: { store: PageStore; filters: ListFilters; filtered: bool
  * days, or All time, in one section per group of status format 2, those that wait on the user first,
  * each newest first, with a search by title, repo, PR number, or author. The reviews from before the
  * span that still wait on the user fold to one line that counts them, which Show them opens into their
- * sections, so the span leaves none out unsaid. Each row opens its review, and its ⋯ menu skips it or
- * undoes the skip, removes it from the list, or reruns it, as a section's link and menu do for all of
+ * sections, so the span leaves none out unsaid. Each row opens its review, and its ⋯ menu parks it or
+ * unparks it, removes it from the list, or reruns it, as a section's link and menu do for all of
  * its reviews and the bar for the reviews the user selects. Removed reviews move to Past reviews, which
  * restores them.
  */
@@ -533,8 +533,8 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters; stac
     const item = review.item;
     const actions = item.actions ?? [];
     const menu: RowAction[] = [];
-    if (actions.includes("skip")) menu.push("skip");
-    else if (review.skipped_by_user) menu.push("unskip");
+    if (actions.includes("park")) menu.push("park");
+    else if (review.hold === "parked") menu.push("unpark");
     if (actions.includes("stop")) menu.push("stop");
     if (actions.includes("remove")) menu.push("remove");
     if (actions.includes("retry")) menu.push("retry");
@@ -887,14 +887,14 @@ export function leftWords(action: RowAction, left: Named[]): string {
  * A list's sections, in the order given, leaving out each with no rows. Each has a header: a checkbox
  * that selects every review of the section an action fits, those past the rows shown among them; the
  * section's dot, name, and count, which a click folds or unfolds; the section's LINKED action as a link
- * that runs on all of its reviews it fits, "Rerun all 4" or "Skip 2 of 3", asking first when that is
+ * that runs on all of its reviews it fits, "Rerun all 4" or "Park 2 of 3", asking first when that is
  * more than one, since one click runs it and Rerun has no Undo; and a ⋯ menu with each other action
  * that fits at least one of its reviews, which runs on all it fits, "Remove 2 of 5 from the list". Each
  * section shows its first 10 rows, then Show 50 more, which shows the next 50, or as many as are left,
  * "Show 4 more", until all show, and Show all while more than 50 are left. Above the sections, one line
  * says how many reviews the list has, `summary`, and under it, the moment an action is pressed, what
  * it is doing, "Queuing 4 reruns…", while the rows it runs on say so in their detail line and every
- * action control waits, then what it did, with Undo for a skip or a removal, and why any of it failed. The line and those stay in view while the list
+ * action control waits, then what it did, with Undo for a park or a removal, and why any of it failed. The line and those stay in view while the list
  * scrolls, so they show wherever in the list the action ran.
  *
  * The reviews of one stack of pull requests show, in each section, as one group of the stack's
@@ -1141,7 +1141,7 @@ function RowList(props: {
     return () => document.removeEventListener("keydown", keys);
   });
   // The list's line under the count: what the last action is doing, then what it did, with Undo for
-  // a skip or a removal, and why any of it failed. The rows it runs on say so in their detail line.
+  // a park or a removal, and why any of it failed. The rows it runs on say so in their detail line.
   const feedback = createFeedback();
   const [acting, setActing] = createSignal<{ ids: ReadonlySet<string>; words: string } | null>(null);
   // A running review's progress counts on by the second while the list stays open (progressWords).
@@ -1161,7 +1161,7 @@ function RowList(props: {
 
   /** Runs action on rows, in as few calls as Prompting Time's limits allow: says at once that it runs,
    * and how far it got while more calls follow, then what it did, with Undo for a
-   * skip or a removal, which rows of `left` it did not run on and why, and which calls failed and why;
+   * park or a removal, which rows of `left` it did not run on and why, and which calls failed and why;
    * the rows it worked on leave the selection. Runs nothing while another action runs or is held. */
   async function apply(rows: Row[], action: RowAction, left: Row[] = []) {
     if (action === "rewrite") return rewrite(rows, left);

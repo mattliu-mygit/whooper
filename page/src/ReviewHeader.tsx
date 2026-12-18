@@ -101,7 +101,7 @@ function TitleRow(props: { store: PageStore; entry: StatusReview | null; onOpen(
  * The open review's header, which Prompting Time drew itself before page protocol 2: its version and
  * the commit it reviewed, then the PR's title (TitleRow), its place in its stack, "Stack · 2 of 5",
  * which opens the stack's panel, the PR's other versions (an earlier one only shows, since only the newest
- * can be submitted), Skip with Undo, which also stops a review that runs, Remove, Rerun review, and
+ * can be submitted), Park with Undo, which also stops a review that runs, Remove, Rerun review, and
  * banners for a removed review, an earlier version, new commits since the review, or a rebase that changed no code, and
  * the re-review or follow-up queued for the PR, with when it starts and Start now. Each button
  * runs the manifest's action for the run. Under the bar, a line says at once what the pressed button
@@ -171,12 +171,12 @@ export function ReviewHeader(props: {
         const problem = () => review().outcome === "failed" || review().outcome === "waiting";
         const removed = () => !earlier() && review().removed_by_user;
         const canRerun = () => rerunnable(store);
-        // whooper-skip stops a review that runs, and Whooper starts no new review of the PR until Undo.
-        // A PR GitHub merged or closed before its review started left nothing to skip.
-        // Local work has no PR for Skip, Stop, or Rerun review to act on: review-local reviews it again.
+        // whooper park stops a review that runs, and Whooper starts no new review of the PR until Undo.
+        // A PR GitHub merged or closed before its review started left nothing to park.
+        // Local work has no PR for Park, Stop, or Rerun review to act on: review-local reviews it again.
         // Remove only hides it from the lists, as for a PR's review.
         const local = () => !!review().local;
-        const canSkip = () => !local() && !earlier() && !removed() && review().submitted === null && review().outcome !== "not_reviewed";
+        const canPark = () => !local() && !earlier() && !removed() && review().submitted === null && review().outcome !== "not_reviewed";
         const canRemove = () => !earlier() && !running() && !removed();
         const newCommits = () =>
           !earlier() && !running() && review().head_sha !== null && review().pr_head_sha !== null && review().head_sha !== review().pr_head_sha;
@@ -242,17 +242,17 @@ export function ReviewHeader(props: {
                   {review().progress ? progressWords(review().progress!, clock()) : `Reviewing… started ${shortDate(review().started_at)}`}
                 </span>
               </Show>
-              <Show when={canSkip()}>
-                <Show when={review().skipped_by_user} fallback={
-                    <Button disabled={busy()} onClick={() => run("Skipping this review…", () => store.skip(), () => ({ text: "Skipped this review." }))}>
-                      Skip
+              <Show when={canPark()}>
+                <Show when={review().hold === "parked"} fallback={
+                    <Button disabled={busy()} onClick={() => run("Parking this pull request…", () => store.park(), () => ({ text: "Parked this pull request." }))}>
+                      Park
                     </Button>
                   }
                 >
-                  <span class="w-hint">Skipped</span>
+                  <span class="w-hint">Parked</span>
                   <Button
                     disabled={busy()}
-                    onClick={() => run("Undoing the skip…", () => store.skip(true), () => ({ text: "This review is no longer skipped." }))}
+                    onClick={() => run("Unparking…", () => store.park(true), () => ({ text: "This pull request is no longer parked." }))}
                   >
                     Undo
                   </Button>

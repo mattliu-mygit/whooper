@@ -1,5 +1,5 @@
 //! Black-box tests of the reviews whooper status lists and whooper show prints, read from review runs
-//! of example-org/example-repo in a throwaway state folder, with times in Los Angeles, and of skip and
+//! of example-org/example-repo in a throwaway state folder, with times in Los Angeles, and of park and
 //! remove, which mark them.
 
 use std::fs;
@@ -212,7 +212,7 @@ impl Reviews {
             "url": format!("https://github.com/example-org/example-repo/pull/{pr}"), "started_at": local(start),
             "ended_at": local(start + 20 * MIN), "outcome": "reviewed", "verdict": "look_first", "skipped": false,
             "findings": 0, "safe_to_approve": false, "submitted": null, "needs_you": true, "cause": null,
-            "head_sha": "h1", "pr_head_sha": null, "skipped_by_user": false, "skip_reason": null,
+            "head_sha": "h1", "pr_head_sha": null, "hold": null,
             "removed_by_user": false, "pr_state": null, "new_commits": null, "rebased": null, "follow_up": null, "old_places": false,
             "rerun_queued_at": null, "rerun_runs_now": false, "rerun_requested": false, "rerun_forced": false,
             "rerun_start": null, "rerun_ahead": null, "rerun_words": null,
@@ -399,14 +399,14 @@ fn status_lists_each_prs_newest_review_as_an_item_of_status_format_2() {
     .collect();
     assert_eq!(ids, want);
     let items = status["items"].as_array().unwrap();
-    assert_eq!(items[0]["actions"], json!(["skip"]));
+    assert_eq!(items[0]["actions"], json!(["park"]));
     assert_eq!(items[1]["title"], "example-org/example-repo#16");
     assert_eq!(
         items[1]["detail"],
         "example-repo#16 · waiting · Docker isn't running"
     );
     assert_eq!(items[2]["detail"], "example-repo#12 · @alice · 1 finding");
-    assert_eq!(items[2]["actions"], json!(["retry", "skip", "remove"]));
+    assert_eq!(items[2]["actions"], json!(["retry", "park", "remove"]));
     assert_eq!(
         items[2]["route"],
         format!("/reviews/{}", Reviews::name(&ready))
@@ -792,7 +792,7 @@ fn whooper_is_blocked_by_a_failure_that_stops_every_review_until_a_review_does_n
         r.status()["blocked"],
         blocked("docker_unavailable", &since, 2)
     );
-    // A removed or skipped review no longer counts as waiting.
+    // A removed or parked review no longer counts as waiting.
     let _ = &waits;
     // A review that stops at a cause of its PR's own got past the setup script.
     r.stopped(6 * HOUR, 16, "time_limit");
@@ -807,7 +807,7 @@ fn whooper_is_blocked_by_a_failure_that_stops_every_review_until_a_review_does_n
 }
 
 #[test]
-fn a_removed_or_skipped_review_that_waits_no_longer_counts_as_waiting() {
+fn a_removed_or_parked_review_that_waits_no_longer_counts_as_waiting() {
     let r = Reviews::new();
     let failed = r.stopped(2 * HOUR, 12, "docker_unavailable");
     let waits = [
@@ -826,7 +826,7 @@ fn a_removed_or_skipped_review_that_waits_no_longer_counts_as_waiting() {
     blocked["waiting"] = json!(1);
     assert_eq!(r.status()["blocked"], blocked);
     assert!(
-        r.command(&["skip", &Reviews::name(&waits[1])])
+        r.command(&["park", &Reviews::name(&waits[1])])
             .status
             .success()
     );
@@ -990,7 +990,7 @@ fn show_prints_a_finished_review() {
             "outcome": "reviewed", "nothing_to_review": null, "findings": findings_json("look_first", findings, ""),
             "safe_to_approve": false, "drafts": {"event": "COMMENT", "message": "", "findings": {"1": {"included": true}}},
             "diff": DIFF, "failure": null, "failure_log": null, "asks": [], "ask_queue": {}, "submitted": null, "cause": null, "head_sha": "h1",
-            "rebased": null, "skipped_by_user": false, "removed_by_user": false, "overview": null, "overview_problems": [],
+            "rebased": null, "hold": null, "removed_by_user": false, "overview": null, "overview_problems": [],
             "overview_dropped": null, "dropped_problems": [], "commits_since_review": null, "since_impact": null, "co_change": [], "connections": null, "test_gaps": null, "examples": null, "places_patch": null, "places_rewrite": null, "explain": null, "code_explains": [],
             "description": "", "description_html": null, "description_images": [], "pr_details": null, "stack": null, "follow_up": null, "sessions": null})
     );
@@ -1030,7 +1030,7 @@ fn show_prints_a_review_that_failed_stopped_early_or_still_runs() {
         with(
             json!({"run_id": Reviews::name(&failed), "run": read_json(&failed.join("run.json")),
         "title": TITLE, "author": "alice", "outcome": "failed", "diff": DIFF, "failure": reason,
-        "cause": cause("time_limit"), "head_sha": "h1", "skipped_by_user": false, "removed_by_user": false})
+        "cause": cause("time_limit"), "head_sha": "h1", "hold": null, "removed_by_user": false})
         )
     );
     // A Devin review that wrote findings that fit before its time limit has them and drafts, though it failed.
@@ -1060,7 +1060,7 @@ fn show_prints_a_review_that_failed_stopped_early_or_still_runs() {
         with(
             json!({"run_id": Reviews::name(&stopped), "run": null, "title": null,
         "author": null, "outcome": "failed", "diff": null, "failure": "the review stopped at an unexpected error\n",
-        "cause": cause("unknown"), "head_sha": null, "skipped_by_user": false, "removed_by_user": false,
+        "cause": cause("unknown"), "head_sha": null, "hold": null, "removed_by_user": false,
         "description": null})
         )
     );
@@ -1079,7 +1079,7 @@ fn show_prints_a_review_that_failed_stopped_early_or_still_runs() {
         with(
             json!({"run_id": Reviews::name(&running), "run": read_json(&running.join("run.json")),
         "title": TITLE, "author": "alice", "outcome": "running", "diff": DIFF, "failure": null, "cause": null,
-        "head_sha": "h1", "skipped_by_user": false, "removed_by_user": false})
+        "head_sha": "h1", "hold": null, "removed_by_user": false})
         )
     );
 }
@@ -1304,58 +1304,49 @@ fn show_lists_the_asks_in_number_order() {
 }
 
 #[test]
-fn skipping_a_review_marks_it_done_without_submitting_it_until_undone() {
+fn parking_a_review_moves_its_pr_to_parked_without_submitting_it_until_unparked() {
     let r = Reviews::new();
     let run = r.run(HOUR, 12);
     r.finish(&run, "look_first", vec![bug()], "");
     let id = Reviews::name(&run);
-    let name = format!("{id} (example-org/example-repo#12)");
-    let undo = format!(
-        "Whooper starts no other review of the PR until bin/whooper skip {id} --undo unmarks it"
-    );
+    let pr = "example-org/example-repo#12";
+    let undo = format!("Whooper starts no review of it until bin/whooper park {id} --undo");
     assert_eq!(
-        text(&r.command(&["skip", &id])),
-        (
-            Some(0),
-            format!("marked {name} as skipped, without submitting it; {undo}\n"),
-            String::new()
-        )
+        text(&r.command(&["park", &id])),
+        (Some(0), format!("parked {pr}; {undo}\n"), String::new())
     );
     assert_eq!(
         r.reviews(),
         json!([r.review(
             &run,
-            json!({"findings": 1, "skipped_by_user": true, "needs_you": false})
+            json!({"findings": 1, "hold": "parked", "needs_you": false})
         )])
     );
-    assert_eq!(r.shown(&run)["skipped_by_user"], true);
+    assert_eq!(r.shown(&run)["hold"], "parked");
     assert!(!run.join("submit.json").exists() && !run.join("drafts.json").exists());
     assert_eq!(
-        text(&r.command(&["skip", &id])).1,
-        format!("{name} is already marked as skipped\n")
+        text(&r.command(&["park", &id])).1,
+        format!("{pr} is already parked\n")
     );
+    let unparked = format!("unparked {pr}; the next round reviews it when there is work\n");
     assert_eq!(
-        text(&r.command(&["skip", &id, "--undo"])),
-        (
-            Some(0),
-            format!("unmarked {name} as skipped\n"),
-            String::new()
-        )
+        text(&r.command(&["park", &id, "--undo"])),
+        (Some(0), unparked.clone(), String::new())
     );
     assert_eq!(r.reviews(), json!([r.review(&run, json!({"findings": 1}))]));
     assert_eq!(
-        text(&r.command(&["skip", "--undo", &id])).1,
-        format!("{name} is not marked as skipped\n")
+        text(&r.command(&["park", "--undo", &id])).1,
+        format!("{pr} is not parked\n")
     );
     assert_eq!(
-        text(&r.command(&["skip", "--item", &id])).1,
-        format!("marked {name} as skipped, without submitting it; {undo}\n")
+        text(&r.command(&["park", "--item", &id])).1,
+        format!("parked {pr}; {undo}\n")
     );
     assert_eq!(
-        text(&r.command(&["skip", "--item", &id, "--undo"])).1,
-        format!("unmarked {name} as skipped\n")
+        text(&r.command(&["park", "--item", &id, "--undo"])).1,
+        unparked
     );
-    // A review stopped before it wrote run.json, which names the PR, can be skipped too.
+    // A review stopped before it wrote run.json, which names the PR, has no PR to park.
     let stopped = r.make_run(2 * HOUR, 13, false, "");
     r.write(
         &stopped,
@@ -1364,27 +1355,31 @@ fn skipping_a_review_marks_it_done_without_submitting_it_until_undone() {
         1,
     );
     let sid = Reviews::name(&stopped);
-    assert_eq!(
-        text(&r.command(&["skip", &sid])).1,
-        format!(
-            "marked {sid} as skipped, without submitting it; bin/whooper skip {sid} --undo unmarks it\n"
-        )
+    let out = text(&r.command(&["park", &sid]));
+    assert_eq!(out.0, Some(1));
+    assert!(
+        out.2
+            .contains("has no run.json, which names the PR to park"),
+        "{}",
+        out.2
     );
-    let marks: Vec<Value> = r
-        .reviews()
+    let actions: Vec<Value> = r.status()["items"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|v| json!([v["run_id"], v["skipped_by_user"], v["needs_you"]]))
+        .map(|i| json!([i["id"], i["actions"]]))
         .collect();
     assert_eq!(
-        marks,
-        vec![json!([id, false, true]), json!([sid, true, false])]
+        actions,
+        vec![
+            json!([id, ["retry", "park", "remove"]]),
+            json!([sid, ["remove"]])
+        ]
     );
 }
 
 #[test]
-fn skipping_a_review_still_running_stops_its_review() {
+fn parking_a_review_still_running_stops_its_review() {
     let r = Reviews::new();
     let run = r.run(5 * MIN, 12);
     r.fetched(&run);
@@ -1408,26 +1403,26 @@ fn skipping_a_review_still_running_stops_its_review() {
         std::thread::sleep(Duration::from_millis(50));
     }
     r.hold(&run, Some(review.id()));
-    let then = format!(
-        "Whooper starts no other review of the PR until bin/whooper skip {id} --undo unmarks it"
-    );
     assert_eq!(
-        text(&r.command(&["skip", &id])),
+        text(&r.command(&["park", &id])),
         (
             Some(0),
             format!(
-                "marked {id} (example-org/example-repo#12) as skipped, without submitting it, and stopped its review; {then}\n"
+                "parked example-org/example-repo#12, and stopped its review; Whooper starts no review of it until bin/whooper park {id} --undo\n"
             ),
             String::new()
         )
     );
     assert_eq!(review.wait().unwrap().code(), Some(130));
     assert_eq!(fs::read_to_string(term).unwrap(), "TERM\n");
-    assert!(run.join("skipped-by-user").exists());
+    assert_eq!(
+        r.w.intent("example-org/example-repo", 12)["state"],
+        "parked"
+    );
 }
 
 #[test]
-fn skip_refuses_an_unknown_run_and_signals_no_other_program() {
+fn park_refuses_an_unknown_run_and_signals_no_other_program() {
     let r = Reviews::new();
     let run = r.run(5 * MIN, 12);
     r.fetched(&run);
@@ -1440,29 +1435,29 @@ fn skip_refuses_an_unknown_run_and_signals_no_other_program() {
         format!("../runs/{id}"),
     ] {
         assert_eq!(
-            text(&r.command(&["skip", &bad])),
+            text(&r.command(&["park", &bad])),
             (
                 Some(1),
                 String::new(),
-                format!("whooper-skip: no run {bad} in {}\n", runs.display())
+                format!("whooper-park: no run {bad} in {}\n", runs.display())
             )
         );
     }
-    // The lock names the run and a process that is no whooper review: the mark goes on, and it gets no signal.
+    // The lock names the run and a process that is no whooper review: the PR is parked, and the process
+    // gets no signal.
     let mut other = std::process::Command::new("sleep")
         .arg("30")
         .spawn()
         .unwrap();
     r.hold(&run, Some(other.id()));
-    let name = format!("{id} (example-org/example-repo#12)");
-    let then = format!(
-        "Whooper starts no other review of the PR until bin/whooper skip {id} --undo unmarks it"
-    );
+    let pr = "example-org/example-repo#12";
     assert_eq!(
-        text(&r.command(&["skip", &id])),
+        text(&r.command(&["park", &id])),
         (
             Some(0),
-            format!("marked {name} as skipped, without submitting it; {then}\n"),
+            format!(
+                "parked {pr}; Whooper starts no review of it until bin/whooper park {id} --undo\n"
+            ),
             String::new()
         )
     );
@@ -1470,8 +1465,8 @@ fn skip_refuses_an_unknown_run_and_signals_no_other_program() {
     other.kill().unwrap();
     other.wait().unwrap();
     assert_eq!(
-        text(&r.command(&["skip", &id, "--undo"])).1,
-        format!("unmarked {name} as skipped\n")
+        text(&r.command(&["park", &id, "--undo"])).1,
+        format!("unparked {pr}; the next round reviews it when there is work\n")
     );
     for args in [
         vec![],
@@ -1481,19 +1476,19 @@ fn skip_refuses_an_unknown_run_and_signals_no_other_program() {
         vec!["--item", &id, &id],
         vec![&id, "--item", &id],
     ] {
-        let mut all = vec!["skip"];
+        let mut all = vec!["park"];
         all.extend(args.iter().map(|s| -> &str { s }));
         assert_eq!(
             text(&r.command(&all)),
             (
                 Some(1),
                 String::new(),
-                "usage: whooper skip (<run-id> | --item <run-id>...) [--undo]\n".into()
+                "usage: whooper park (<run-id> | --item <run-id>...) [--undo]\n".into()
             ),
             "{all:?}"
         );
     }
-    assert!(!run.join("skipped-by-user").exists());
+    assert!(r.w.intent("example-org/example-repo", 12).is_null());
 }
 
 #[test]
@@ -1674,7 +1669,7 @@ fn reviews_lists_each_prs_newest_review_since_a_time_and_each_older_one_that_sti
     r.finish(&newest, "look_first", vec![], "");
     let replaced = r.run(3 * HOUR, 3);
     r.finish(&replaced, "look_first", vec![], "");
-    // Before it: PR 1's review, which waits on the user; PR 2's, which the user skipped; and PR 5's
+    // Before it: PR 1's review, which waits on the user; PR 2's, which the user parked; and PR 5's
     // newest, which waits, over an earlier one that would wait too had nothing replaced it.
     let waits = r.run(26 * HOUR, 1);
     r.finish(&waits, "look_first", vec![bug()], "");
@@ -1683,7 +1678,7 @@ fn reviews_lists_each_prs_newest_review_since_a_time_and_each_older_one_that_sti
     let waits_too = r.stopped(30 * HOUR, 5, "time_limit");
     let older = r.run(40 * HOUR, 5);
     r.finish(&older, "approve_once_ci_passes", vec![], "");
-    for (args, run) in [(["remove"], &removed), (["skip"], &skipped)] {
+    for (args, run) in [(["remove"], &removed), (["park"], &skipped)] {
         let out = r.command(&[args[0], &Reviews::name(run)]);
         assert!(out.status.success());
     }
@@ -1718,7 +1713,7 @@ fn reviews_lists_each_prs_newest_review_since_a_time_and_each_older_one_that_sti
         .find(|i| i["id"] == first["run_id"])
         .unwrap();
     assert_eq!(&first["item"], item);
-    // Without --since, each PR's newest review: the skipped review is done, and replaced runs stay out.
+    // Without --since, each PR's newest review: the parked review is parked, and replaced runs stay out.
     let all = r.listed(&[]);
     assert!(all["since"].is_null());
     assert_eq!(
@@ -1727,7 +1722,7 @@ fn reviews_lists_each_prs_newest_review_since_a_time_and_each_older_one_that_sti
             json!([Reviews::name(&removed), null]),
             json!([Reviews::name(&newest), "look"]),
             json!([Reviews::name(&waits), "look"]),
-            json!([Reviews::name(&skipped), "done"]),
+            json!([Reviews::name(&skipped), "parked"]),
             json!([Reviews::name(&waits_too), "failed"]),
         ]
     );
@@ -1845,7 +1840,7 @@ fn a_pr_lists_as_one_review_its_newest_run_and_its_earlier_failed_attempts_are_n
     // The run without run.json offers Rerun review, which reruns its PR from the run that names it,
     // and its line, without the head it reviewed, says nothing of retries.
     let item = item_of(&status, &cut).unwrap();
-    assert_eq!(item["actions"], json!(["retry", "skip", "remove"]));
+    assert_eq!(item["actions"], json!(["retry", "park", "remove"]));
     assert_eq!(
         item["detail"],
         "example-repo#21 · The review stopped unexpectedly"
@@ -1940,7 +1935,7 @@ fn a_failed_reviews_line_says_whether_a_later_round_retries_it() {
     for run in [&once, &thrice, &asked, &moved, &killed] {
         assert_eq!(
             item_of(&status, run).unwrap()["actions"],
-            json!(["retry", "skip", "remove"])
+            json!(["retry", "park", "remove"])
         );
     }
 }
@@ -1965,7 +1960,7 @@ fn reviews_lists_every_review_of_the_window_where_status_stops_at_50() {
 }
 
 #[test]
-fn skip_and_remove_act_on_each_item_given_and_report_each_run() {
+fn park_and_remove_act_on_each_item_given_and_report_each_run() {
     let r = Reviews::new();
     let first = r.run(HOUR, 12);
     r.finish(&first, "look_first", vec![bug()], "");
@@ -2012,22 +2007,22 @@ fn skip_and_remove_act_on_each_item_given_and_report_each_run() {
         ])
     );
     assert_eq!(
-        text(&r.command(&["skip", "--item", &a])),
+        text(&r.command(&["park", "--item", &a])),
         (
             Some(0),
             format!(
-                "marked {a} (example-org/example-repo#12) as skipped, without submitting it; Whooper starts no other review of the PR until bin/whooper skip {a} --undo unmarks it\n"
+                "parked example-org/example-repo#12; Whooper starts no review of it until bin/whooper park {a} --undo\n"
             ),
             String::new()
         )
     );
-    let skipped: Value =
-        serde_json::from_str(&r.w.ok(&["skip", "--undo", "--item", &a, "--item", &b])).unwrap();
+    let unparked: Value =
+        serde_json::from_str(&r.w.ok(&["park", "--undo", "--item", &a, "--item", &b])).unwrap();
     assert_eq!(
-        skipped["results"],
+        unparked["results"],
         json!([
-            {"item": a, "result": format!("unmarked {a} (example-org/example-repo#12) as skipped")},
-            {"item": b, "result": format!("{b} (example-org/example-repo#13) is not marked as skipped")},
+            {"item": a, "result": "unparked example-org/example-repo#12; the next round reviews it when there is work"},
+            {"item": b, "result": "example-org/example-repo#13 is not parked"},
         ])
     );
     // Even when every run refuses, the results say why, and the command succeeds.

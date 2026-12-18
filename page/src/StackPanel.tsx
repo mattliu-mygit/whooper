@@ -111,7 +111,7 @@ function reviewMember(review: ListedReview, own: boolean, list: StackList, posit
     size_words: sizeWords(review),
     reason: review.not_reviewed_reason || review.verdict_reason || review.cause?.summary || null,
     drafts: reviewed ? plural(review.findings, "draft comment") : null,
-    selectable: own && (list === "past" || actions.length > 0 || review.skipped_by_user),
+    selectable: own && (list === "past" || actions.length > 0 || review.hold === "parked"),
     rerun: own && actions.includes("retry"),
     running: review.outcome === "running",
     own,

@@ -56,7 +56,7 @@ Whooper reads GitHub for them, read-only.
   Swarm starts agents that each try to break a change from one angle.
 - 🎬 **Shows what a change does.** Capture runs the change at its base and its head, as screenshots
   or outputs, and the page plays them before and after with red boxes on what differs.
-- 🗂️ **Keeps a queue you can steer.** Request a review by link, rerun one, skip or remove one, and
+- 🗂️ **Keeps a queue you can steer.** Request a review by link, rerun one, park or remove one, and
   see why a review failed, with one cause such as "Docker isn't running" for every review it stops.
 
 <table>
@@ -269,7 +269,7 @@ steps below: a sync ([Sync with GitHub](#sync-with-github)), fetch, poll, and se
 `[schedule]` sets when: a round starts `interval_minutes` after the last one ended, the first at
 once, but only between `start` and `end` on the listed `days`, and otherwise whooper-run waits for
 the next start. The defaults are 15 minutes, 10:00 to 18:00, Monday to Friday. When a review
-finishes or fails, unless you skipped it ([Skip a review](#skip-a-review)), whooper-round runs
+finishes or fails, unless you parked its PR ([Park a review](#park-a-review)), whooper-round runs
 `[schedule] notify`, if the config names one, as
 `<notify> <title> <message>`. When a review stops at a cause that stops every review, such as a
 setup script that cannot reach Docker ([See reviews](#see-reviews)), the round starts none of its
@@ -462,12 +462,14 @@ Whooper's reviews in before: Ready to approve, Needs a look, and Review failed, 
 then Not reviewed, which holds the reviews the review agent declined (`findings.json` says `status`
 `skipped`), whose line gives the agent's `skip_reason` on one line and which wait on no one, Reviewing,
 which also holds the reviews whose rerun waits for its round, Waiting, which holds the reviews a cause
-that stops every review stopped, and Done. A Not reviewed review's row action is review-anyway
+that stops every review stopped, Parked, which holds the reviews of the PRs you parked ([Park a
+review](#park-a-review)), and Done, which also holds the reviews of PRs GitHub merged or closed, by
+the last sync, whose line ends `merged` or `closed`. A Not reviewed review's row action is review-anyway
 ([Rerun a review](#rerun-a-review)) in place of retry, and whooper-status gives the review
 `not_reviewed_reason`, the agent's reason, and `needs_you` false.
 For example, a review that ended with an `approve_once_ci_passes` verdict and one nit is in group
 `ready` with a green dot, the line `example-repo#12 · @alice · 1 finding`, the route
-`/reviews/<run-id>`, where Whooper's page shows it, and the row actions retry (Rerun review), skip,
+`/reviews/<run-id>`, where Whooper's page shows it, and the row actions retry (Rerun review), park,
 and remove.
 Prompting Time draws Whooper's row and its menu bar from `agent`, lists the blockers and the items of
 the groups that wait on you in its Needs you inbox, and reaches every item through Whooper's page and
@@ -487,7 +489,7 @@ version menu. So a PR whose review failed at 3:02 PM, was interrupted at 3:20 PM
 3:31 PM lists once, as the 3:31 PM review, and no longer shows in Review failed. Each review has the
 fields whooper-status gives it and `item`, its status format 2 item, or null once you removed it. For
 example, with `--since` this morning, a review of #12 that ended yesterday with a finding and still
-waits on you is listed after today's, in group `look`, while yesterday's skipped review of #13 is not. It prints `since` as it read it, in local time. It reads
+waits on you is listed after today's, in group `look`, while yesterday's parked review of #13 is not. It prints `since` as it read it, in local time. It reads
 files only, as whooper-status does. Prompting Time runs it as the manifest's `reviews` action.
 
 ### Reviews that start soon
@@ -554,7 +556,7 @@ queue move: owner/repo#14 can't start this round:` and why: `Whooper is paused`;
 (10:00–18:00)` or `outside review days (mon, tue, wed, thu, fri)`, while the round is a scheduled one
 (a round whooper run started for reviews you asked for runs whatever the hours, as Start now does); or a PR below
 it in its stack that waits for a later round, since a stack's PRs start bottom first. A review the
-queue lists at all is not skipped, removed, merged, or closed, as whooper-status leaves those out. While
+queue lists at all is not parked, removed, merged, or closed, as whooper-status leaves those out. While
 no round runs, no review is in the running round's queue, so a move only orders. A move never takes a
 review out of the running round: one moved past the round's last stays the round's last, since Whooper
 has no way to hold a review the round already took for a later round.
@@ -645,8 +647,8 @@ null repo when none does; the PR number and start come from the run ID. Such a r
 `head_sha`, and still offers Rerun review, which reruns its PR from that other run. The title and author come from `github.json`,
 the PR conversation the review read, since `run.json` has neither, and are null when the review's
 GitHub fetch failed or the file cannot be read. A review needs you once it ends, reviewed or failed,
-until whooper-submit posts it, you skip it ([Skip a review](#skip-a-review)) or remove it
-([Remove a review](#remove-a-review)), or a newer review of the same PR starts, which supersedes it,
+until whooper-submit posts it, you park its PR ([Park a review](#park-a-review)) or remove it
+([Remove a review](#remove-a-review)), GitHub merges or closes the PR, or a newer review of the same PR starts, which supersedes it,
 even one that waits; a review that waits needs no one. A
 `submit.json` that still says `posting` does not count as posted, since its review may or may not be
 on GitHub; whooper-submit then asks you to check the PR. The verdict, the findings, and the drafts
@@ -999,24 +1001,31 @@ that wrote its findings and only cleans up stops the teardown script, as one tha
 for the cleanup; the review stays as it ended. `rerun` of such a review queues the new review,
 which waits for that cleanup.
 
-## Skip a review
+## Park a review
 
-`bin/whooper skip <run-id>` marks a review done without submitting it, and prints what it did: it
-leaves the empty file `skipped-by-user` in the run directory, so whooper-status lists the review with
-`skipped_by_user` true and `needs_you` false, and whooper-show gives `skipped_by_user` true.
-`bin/whooper skip <run-id> --undo` deletes the file. It also stops reviewing the PR. A review that
-is still running stops as `kill` stops it ([Stop it](#stop-it)): whooper-review saves `the review
-was interrupted`, and whooper-round sends no notice for it. While the run is its PR's newest,
-whooper-select starts no other review of the PR, whatever asks for one, such as new commits or a new
-Slack ask, until `--undo` or `bin/whooper rerun`; a recheck-list item for the PR stays on the list
-meanwhile. For example, after you skip the review of #12 at head `abc1234`, the author pushes
-`def5678`, and every round drops #12 until you undo the skip, after which the next round reviews
-`def5678`. Nothing else changes: nothing posts to GitHub, and the drafts and records stay, so a
-skipped review that finished can still be submitted. It refuses a run ID that names no run
-directory. Prompting Time runs it as the manifest's `skip` action, adding the run ID, and `--undo`
-after it to undo; a review's row menu there adds `--item` before the run ID, which works too.
-`--item` given more than once skips each review, as [Act on several reviews](#act-on-several-reviews)
-says.
+`bin/whooper park <run-id>` parks the PR of the review: the review moves to Parked, no longer needs
+you, and Whooper starts no review of the PR at any head, whatever asks for one, such as new commits,
+a new GitHub request, or a new Slack ask, until `--undo` or `bin/whooper rerun`. It prints what it
+did. It saves `{"state": "parked", "at": <Unix seconds>}` as `intent.json` in the PR's folder under
+`<state>/prs/`, so whooper-status gives each of the PR's reviews `hold` `"parked"` and `needs_you`
+false, and whooper-show gives `hold` `"parked"`. `bin/whooper park <run-id> --undo` deletes the file.
+A review of the PR that is still running stops as `kill` stops it ([Stop it](#stop-it)):
+whooper-review saves `the review was interrupted`, and whooper-round sends no notice for it and does
+not retry it. A recheck-list item for the PR stays on the list meanwhile. For example, after you park
+#12 reviewed at head `abc1234`, the author pushes `def5678`, and every round drops #12 until you
+unpark it, after which the review is back in Needs a look and the next round reviews `def5678`.
+Nothing else changes: nothing posts to GitHub, and the drafts and records stay, so a parked review
+that finished can still be submitted. A rerun unparks the PR. It refuses a run ID that names no run
+directory, and a run without `run.json` when no other run of its PR number has one, since only that
+file names the PR's repo. Prompting Time runs it as the
+manifest's `park` action, adding the run ID, and `--undo` after it to undo; a review's row menu
+there adds `--item` before the run ID, which works too. `--item` given more than once parks each
+review's PR, as [Act on several reviews](#act-on-several-reviews) says.
+
+Whooper before park had skip, which left the empty file `skipped-by-user` in a run directory, and a
+sync left one with `merged` or `closed` in it. The first command of a Whooper with park turns each
+PR whose newest run has an empty one into a parked PR, deletes every such file, and leaves
+`<state>/migrations/intent-v1` so it does this once.
 
 ## Remove a review
 
@@ -1161,7 +1170,7 @@ whooper-ask refuses a review that is still running, and says so: one whose whoop
 PR's lock with the run's ID in it. A lock whose process is gone, as after a `kill -9`, or whose
 process ID now belongs to a program other than whooper-review, does not count, so a review killed
 that way can be asked about. whooper-status, whooper-submit, whooper-rerun, whooper-remove, and
-whooper-skip tell a review that is still running the same way.
+whooper park tell a review that is still running the same way.
 
 whooper-ask saves each ask in the run directory as `asks/<n>.json`, numbered in order from 1. It
 writes the record before the agent starts, with `status` `asking` and `pid`, its own process ID,
@@ -1503,7 +1512,8 @@ waiting at that cause again, and its line says so; the rerun stays on the list f
 whooper-rerun refuses a run ID that names no run directory, a review that is still running, and a run
 without `run.json` when no other run of its PR number has one, since only that file names the PR's
 repo; with one, it reruns the PR that run names. Rerun review works on any review that isn't running,
-reviewed, failed, or skipped, and on a removed one in Past reviews, which it puts back in the list. Prompting Time runs it as
+reviewed, failed, or parked, and on a removed one in Past reviews, which it puts back in the list;
+it unparks a parked PR first and says so, as `unparked owner/repo#12, and started …`. Prompting Time runs it as
 the manifest's `retry` action, titled Rerun review, adding the run ID; a review's row menu there adds
 `--item` before it. `--item` given more than once queues each review
 ([Act on several reviews](#act-on-several-reviews)).
@@ -1525,7 +1535,7 @@ Without a rerun, a review that fails is retried on its own, whatever brought its
 too: whooper-review puts its work item on the recheck list unless the list holds the PR already, and
 the list keeps it until a review at its head is done or has failed 3 times there, so each later round
 reviews it again until then. While a GitHub review request names you, the next poll lists the PR as
-well, at the head it has now. A review you skip, even while it runs, or remove is not retried, and
+well, at the head it has now. A review whose PR you park, even while it runs, or that you remove is not retried, and
 select drops the item of a PR GitHub merged or closed. Right before reviews start, whooper-round asks
 GitHub, in one read of the PRs whose reviews start now (10 seconds at most), whether each PR is still
 open: a merged or closed PR's review does not start, its round's log says so, with no failure and no
@@ -1561,7 +1571,7 @@ PR again on its own; `head_sha`, the head that review takes, or the review's own
 `failures`, how many reviews failed at that head, counting a record left saying running; and
 `max_failures`, 3. A review in Review failed says it on its line after why it failed: `retries next
 round (1 of 3)`, `retries next round at the new head`, `failed 3 times at this head`, or, for a review
-you skipped or removed or a PR GitHub merged or closed, `won't retry on its own`; Rerun review in the
+you parked or removed or a PR GitHub merged or closed, `won't retry on its own`; Rerun review in the
 row's ⋯ menu tries it again.
 
 ## Review your local work
@@ -1590,7 +1600,7 @@ process, beside the round's reviews and outside `[review] parallel`. It reads no
 has no `github.json`, PR details, or stack, and its prompt says the work is local, with the branch,
 the checkout, and its commits since the merge base, the snapshot last. It writes no PR record. On the
 page its row and header name the branch and the checkout, and it is read-only: no decision, Submit,
-Skip, Rerun review, draft edits, Ask question box, Swarm, or Capture, since what they start would not
+Park, Rerun review, draft edits, Ask question box, Swarm, or Capture, since what they start would not
 reach the agent; the Ask panel shows the swarm's and the capture's conversations. Once it ends, Remove
 on its row or in its header takes it off the list, as for a PR's review, and Restore in Past reviews
 puts it back.
@@ -1678,7 +1688,8 @@ the text names their first PR. For example, `bin/whooper request '#103'` on the 
 
 `resolved_by` says whether the text's references or the agent named the PRs. A PR is `queueable`
 unless GitHub merged or closed it, the config has no `[repos."<owner>/<repo>"]` table for it, you
-skipped its newest review ([Skip a review](#skip-a-review)), or a review of its head runs now; its
+parked it ([Park a review](#park-a-review)), with the note `you parked it; unpark it to review it
+again`, or a review of its head runs now; its
 `notes` say which, and also `reviewed at this head` (its record at the head is done), `already
 queued`, and `draft`. `selected` is what `--queue` queues without `--pick`: each queueable PR not
 reviewed at its head and not already queued.
@@ -1740,12 +1751,9 @@ newest review is still the same and holds its PR details, is not asked about aga
 mostly ask about the open PRs; a merged PR's review without details is asked about once more for
 them. It then:
 
-- skips the review of a merged PR, as whooper-skip does, with `merged` in its `skipped-by-user`
-  file, so the review leaves the reviews that wait on you, moves to Done, and its row says merged.
-  `bin/whooper skip <run-id> --undo`, the page's Undo skip, undoes it, and no later sync skips that
-  review again;
-- does the same for a PR closed without merging, with `closed`, while `[sync] skip_closed` is true,
-  the default, and undoes that skip if the PR reopens;
+- saves the state of a merged or closed PR, which whooper-status reads, so its review leaves the
+  reviews that wait on you, moves to Done, and its row says merged or closed. It writes nothing in
+  the run directory. A PR that reopens gets its review back where it was;
 - for an open PR with commits after the reviewed head, records how many, which whooper-status
   gives the review as `new_commits` and its item's line as `3 new commits since review`. It starts
   no review: Rerun does, as before. When the PR's change at the new head is the one the review read,
@@ -1753,7 +1761,7 @@ them. It then:
   ([No-op rebases](#no-op-rebases)), with the outcome `rebased`. When the change differs and
   the newest review you posted of the PR is a comment, it puts a follow-up of the new head on the
   recheck list for the next round ([Follow-up reviews](#follow-up-reviews)); else, when you have
-  not posted, skipped, or removed the PR's newest review, a re-review of the new head
+  not posted or removed the PR's newest review, nor parked the PR, a re-review of the new head
   ([Re-reviews](#re-reviews)). Either way it saves what the new commits change of the review
   ([What new commits change](#what-new-commits-change));
 - saves each PR it read's description, with its images, labels, branches, reviewers, and CI checks
@@ -1770,13 +1778,12 @@ It leaves alone a review that is still running or that whooper-submit posted. It
 your gh login and changes nothing there. It prints what it saved in `<state>/sync/last.json`:
 `started_at` and `ended_at`; `result`, `done`, `partial` when some PRs could not be read, or
 `failed` when none could, as when gh is signed out or GitHub's rate limit is used up, which also
-exits 1 with the reason; `message`, such as `82 merged and skipped, 2 closed, 1 with new commits`,
+exits 1 with the reason; `message`, such as `82 merged, 2 closed, 1 with new commits`,
 with `, 1 follow-up queued` and `, 2 re-reviews queued` after it when it queued them;
 `asked`, how many PRs it asked about; `calls`, its GitHub reads; `counts` per outcome; `rate_limit`,
 GitHub's GraphQL limit after the last read, with the points the sync cost; `errors`; and `prs`, one
 entry per PR with its `state`, `head_sha`, `reviewed_head`, `new_commits`, `outcome`
-(`skipped_merged`, `skipped_closed`, `merged` or `closed` when it left the review alone,
-`reopened`, `new_commits`, `rebased`, `open`, `error`, or `not_asked`), `code_change`, for a PR with
+(`merged`, `closed`, `new_commits`, `rebased`, `open`, `error`, or `not_asked`), `code_change`, for a PR with
 new commits, whether its change differs from the reviewed one (true), is the same (false), or git could
 not tell (null), `follow_up_queued`, true when this sync put a follow-up of the PR on the recheck
 list, `new_replies`, how many new replies the PR's threads of your posted comment have
@@ -1826,11 +1833,10 @@ Every round starts with a sync, and `bin/whooper run` also syncs every `[sync] i
 --no-start` processes of its own, which start none of the reviews they queue, so it takes a `restart` request at once, stopping the sync, which saved nothing,
 and the restarted whooper-run syncs again. A sync that fails logs a line and the round or loop goes
 on. A sync holds the flock on `<state>/sync` while it runs, and whooper-select
-holds it too, so two syncs never run at once, and a sync never skips a review while a round selects
+holds it too, so two syncs never run at once, and a sync never queues a review while a round selects
 its work. whooper-status gives `sync`: `last`, what the last sync saved without its `prs` and
 `branches`, or null,
-and `to_ask`, how many PRs a sync would ask about now. Each review also has `skip_reason`, the word a
-sync wrote in its skip, or null, and `pr_state`, the PR's state as the last sync read it, or null.
+and `to_ask`, how many PRs a sync would ask about now. Each review also has `pr_state`, the PR's state as the last sync read it, or null.
 Prompting Time runs it as the manifest's `sync` action; the page runs only `sync --run`, and Check
 now's round syncs first ([Check now](#check-now)).
 
@@ -1839,7 +1845,7 @@ now's round syncs first ([Check now](#check-now)).
 A sync you run, `bin/whooper sync`, ends by starting the recheck list's items that
 a round would start now, whatever the `[schedule]` hours: the re-reviews and follow-ups this sync or an
 earlier one queued for new commits, and the rest, such as failed reviews' retries. It selects them as
-a round's select does, without a poll, so the list's holds stay: no item of a review you skipped, none
+a round's select does, without a poll, so the list's holds stay: no item of a PR you parked, none
 that asks again for a review you removed, and none of a PR whose reviews failed 3 times at that head. For each it writes `<state>/start-now/<owner>-<repo>-<pr>.json`,
 with the item's head, kind, and when you asked, then writes `<state>/run-now` and waits up to 3 seconds,
 as Rerun does ([Reviews you ask for start now](#reviews-you-ask-for-start-now)). `bin/whooper round
@@ -2000,8 +2006,8 @@ restart of Prompting Time to offer it.
 
 ## Act on several reviews
 
-`bin/whooper skip`, `remove`, and `rerun` take `--item <run-id>` more than once, with `--undo` for
-skip and remove, and act on each run in turn, by each one's own rules: remove still refuses a review
+`bin/whooper park`, `remove`, and `rerun` take `--item <run-id>` more than once, with `--undo` for
+park and remove, and act on each run in turn, by each one's own rules: remove still refuses a review
 that is still running, and rerun reads each PR's head with gh. Each run named twice counts once. One
 run prints its line, as the run ID alone does; several print JSON, each run's line as `result` or why
 it refused as `error`, and exit 0, since the results say which refused:
@@ -2044,7 +2050,7 @@ and agent row, such as `Paused` or `Running · next poll 3:45 PM`, then four tab
 Reviews, at `/`, which Prompting Time opens when you click Whooper's name, lists the newest review of
 each pull request that started today, from whooper-reviews ([See reviews](#see-reviews)), in one section
 per group status format 2 puts them in, in this order: Ready to approve, Needs a look, and Review failed,
-which wait on you, then Not reviewed, Reviewing, Waiting, and Done, each newest first, under a line that counts them
+which wait on you, then Not reviewed, Reviewing, Waiting, Parked, and Done, each newest first, under a line that counts them
 all, such as `73 reviews from today`, with a search by title, repo, PR number, or author. A group with
 no review has no section. A menu beside the search widens both lists to the last 7 days, the last 30
 days, or all time. Older reviews that still wait on you fold to one line that counts them, such as `3
@@ -2053,13 +2059,13 @@ each with the day it ran. A section's header has the group's dot, name, and coun
 · 12`, which a click folds to that line and another unfolds; a checkbox that selects all of its reviews,
 those past the rows shown too; a link with the section's most useful action, which runs on all of its
 reviews it fits and asks first, with how many, such as `Rerun 4 reviews?`, when that is more than one:
-`Rerun all 4` on Review failed, `Review anyway all 2` on Not reviewed, `Skip all 3` on Reviewing and on Waiting, `Remove all 64 from the list`
-on Done, and none on Ready to approve and Needs a look; and a ⋯ menu with each other action that fits at
+`Rerun all 4` on Review failed, `Review anyway all 2` on Not reviewed, `Park all 3` on Reviewing and on Waiting, `Remove all 64 from the list`
+on Parked and Done, and none on Ready to approve and Needs a look; and a ⋯ menu with each other action that fits at
 least one of them, which runs on all it fits, such as `Remove 2 of 3 from the list`. Each section shows
 10 rows, then Show 50 more, which shows the next 50, or as many as are left, such as `Show 4 more`, each
 time until all show, and Show all while more than 50 are left. Its tab counts every review waiting on
 you, however old, and its header says the same. Each row opens its review, and its ⋯ menu opens it,
-selects it, skips it or undoes the skip, removes it from the list, with Undo, or reruns it, or for a Not
+selects it, parks it or unparks it, removes it from the list, with Undo, or reruns it, or for a Not
 reviewed review, whose line is the agent's reason, reviews it anyway, which starts a full review and says
 `Started a full review of “…”` or `Queued 2 full reviews; they start as slots free.`. A rerun says the
 same way `Started 2 reruns.`, `Queued 2 reruns; they start as slots free.`, or, while Whooper is
@@ -2103,7 +2109,7 @@ action that fits at least one of them, with how many it fits, such as `Rerun 5 o
 that line or a section's link or menu, runs with one call for all the reviews it fits
 ([Act on several reviews](#act-on-several-reviews)), and says what it did and which it left alone and
 why, such as `Removed 8 reviews from the list. Left “…” alone: still running.`; Remove on more than
-one asks first, with how many. Skip and Remove offer Undo. What an action did, with its Undo, and why
+one asks first, with how many. Park and Remove offer Undo. What an action did, with its Undo, and why
 any of it failed show under the line, and stay at the top with it while the list scrolls, so they show
 wherever in the list you acted. The reviews an action worked on leave the selection, and those whose
 call failed, or that it left alone, stay selected, the failed ones beside why. While a review shows,
@@ -2127,7 +2133,7 @@ round started, such as `2 reviews started, 1 queued until its PR settles`, or `F
 to the list, which keeps the list's search and folded sections, then its header, with its versions, then the PR's
 title as the review's heading, which stays in view while the walkthrough or the Diff scrolls, with the PR as
 `owner/repo#123`, which a click opens on GitHub in your browser (Prompting Time opens it, since the manifest's
-`page.open_urls` lists `https://github.com`; the page's frame can open no link itself), its author, and its size beside it; Skip, which also stops a review
+`page.open_urls` lists `https://github.com`; the page's frame can open no link itself), its author, and its size beside it; Park, which also stops a review
 that runs, and Undo, Remove and Restore, Rerun review, and a banner for new commits since the
 review, which says what they change of it once Whooper worked that out ([What new commits
 change](#what-new-commits-change)): "The new commits change the lines of 1 of 3 included comments.",
@@ -2175,7 +2181,7 @@ and offers Post anyway, which submits again with `--allow-mentions`; Prompting T
 submit too. The page tells the refusals apart by the exit code Prompting Time passes back. When an included comment sits on a line
 outside the PR's diff (exit 14), no flag helps: the bar says "Some included comments sit on lines
 outside this PR's change. Leave them out or make the point in the review's message." and names each
-such comment as whooper-submit does. After you press an action button (Skip,
+such comment as whooper-submit does. After you press an action button (Park,
 Remove, Rerun review, Pause, Resume, Submit review, the refusal buttons, or Ask), the page disables
 the action buttons until 600 ms after the action's reply, and 600 ms more when Prompting Time opens
 another item in that time, so a second click can't act on the item Prompting Time moved on to.
@@ -2261,7 +2267,7 @@ It is a Solid 2.0 app built on Ditto, Prompting Time's shared UI library,
 in `page/src/protocol.ts`: it says `ready`, Prompting Time sends `open` with the route the user
 opened, `/`, or the route of an item or blocker, `/reviews/<run-id>` or `/causes/<cause-id>` ([See
 reviews](#see-reviews)); `/past`, `/causes`, and `/settings` the page opens itself. The page reads and changes everything with `call`s of the manifest's
-actions, such as `status`, `show-review`, `draft`, `ask`, `skip`, `retry`, `get-settings`,
+actions, such as `status`, `show-review`, `draft`, `ask`, `park`, `retry`, `get-settings`,
 `save-settings`, and `submit`, which
 Prompting Time confirms before `whooper-submit` posts. When files in the state folder change,
 Prompting Time sends `changed` with their paths, and the page reads the status again, and the open
@@ -2369,7 +2375,7 @@ retries; then Slack asks. Within each group the order stays as the poll and the 
 A review you have not posted goes stale when the author changes the code: when whooper-sync finds
 that an open PR has new commits since its newest review, that the PR's own change at the new head
 differs from the one that review read (the comparison of [No-op rebases](#no-op-rebases)), and that
-you have not posted, skipped, or removed that review, it puts the review's work item on the recheck
+you have not posted or removed that review, nor parked the PR, it puts the review's work item on the recheck
 list at the new head, with the same kind and source, the PR's base branch now, and the reason "New
 commits changed the code since this PR's last review, which you have not posted, so this run reviews
 the PR again." The next round reviews it, inside the `[schedule]` hours and not while paused, as for
@@ -2400,7 +2406,7 @@ and not while paused, as it does the rest of the list. A rebase
 or a merge of the base branch that changes none of the PR's code gets no follow-up, nor does a PR
 whose newest posted review is an approval, such as one you posted after the comment (the newest
 decision counts: an approval you withdrew from Whooper is no approval, and one made from Whooper is
-an approval; see [Change the decision](#change-the-decision)), a PR none of whose reviews you posted, a posted review or newest review you skipped, a merged or closed PR, or a
+an approval; see [Change the decision](#change-the-decision)), a PR none of whose reviews you posted, a PR you parked, a merged or closed PR, or a
 head that already has a follow-up's record, listed or done. The list keeps another item of the PR,
 whose review comes anyway; a follow-up of an older head gives way to the new one. For example, you
 comment on line 16 of #12 at head `abc1234`; the author pushes `def5678`, which changes that line;
@@ -2501,7 +2507,7 @@ same head. Once the PR's newest follow-up judged your review's message to ask no
 conversation comments alone queue none, since they have nothing to answer; replies in your threads
 and code changes still do. The prompt of a follow-up lists your own conversation comments since the
 review apart from the others', so its agent doesn't ask again what you already asked. The holds of
-any follow-up apply: a skipped review, a later posted approval, a PR that is
+any follow-up apply: a parked PR, a later posted approval, a PR that is
 not open, and the `[schedule]` hours; Check now, or a sync you run, starts it at once. A code
 change and new replies at once queue one follow-up, which checks both. The sync's entry for the PR
 says `new_replies`. For example, you post a comment on #12; alice replies "15 is the SLO"; the next
@@ -2627,7 +2633,7 @@ naming the new head, and `rebased.patch`, the change there; the record at the ne
 to the PR's own lines; review <run-id> still applies`, and takes the PR off the recheck list. The findings and
 drafts stay, their lines counted in `diff.patch` as the page shows them, and whooper-submit posts them
 on the new head. A change that differs in any added or removed line, a head the user asked to review with Rerun,
-Review anyway, or `request --queue`, and a review that failed, runs, waits, or that you skipped get a
+Review anyway, or `request --queue`, and a review that failed, runs, waits, or whose PR you parked get a
 review as before, as does any item when git cannot tell, as when the fetch fails, which select and
 sync say on their error output. For example, PR #12 changes line 15 of `a.txt`; main gains 5 lines at
 the top of `a.txt`, and the author rebases: the poll lists #12 at its new head, select starts nothing,
@@ -3476,13 +3482,17 @@ the recheck list while the commands above write to it.
   PR that `poll/recheck-prs.json` says is merged or closed, an item in a repo the
   config has no `[repos."<owner>/<repo>"]` table for, an item whose record is done, has failed 3
   times, or is running while a live whooper-review holds the PR's lock, an item that asks again for a review you removed
-  ([Remove a review](#remove-a-review)), and any item of a PR whose newest review you skipped
-  ([Skip a review](#skip-a-review)). Of these, only a merged or closed PR, and the missing table drop
-  an item whose record says retry. A record that cannot be read counts as none.
+  ([Remove a review](#remove-a-review)), and any item of a PR you parked
+  ([Park a review](#park-a-review)). Of these, only a parked PR, a merged or closed PR, and the
+  missing table drop an item whose record says retry. A record that cannot be read counts as none.
+- `prs/<owner>-<repo>-<pr>/intent.json`: what you decided about the PR, `{"state": "parked", "at":
+  <Unix seconds>}` while you parked it ([Park a review](#park-a-review)).
+- `migrations/intent-v1`: says the first command of a Whooper with park turned the old
+  `skipped-by-user` files into intents ([Park a review](#park-a-review)).
 - `rechecks/<owner>-<repo>-<pr>.json`: the recheck list: a PR whose head whooper-review or
   whooper-submit found moved since its review, as the work item for the new head, or whose review
   you asked for again with whooper-rerun, as the run's work item at the head the PR has now, or whose
-  review waits for the next round or failed, unless you skipped it, as its work item, with the kind,
+  review waits for the next round or failed, unless you parked its PR, as its work item, with the kind,
   source, and Slack ask it had. A later mark of the PR replaces it, except that of a failed review,
   which leaves an item already listed for the PR. whooper-select deletes it once the newest poll
   lists the PR for a first review, which then comes with the head the PR has now, once GitHub reports the PR merged or
@@ -3586,8 +3596,7 @@ the recheck list while the commands above write to it.
   `asks/` holds whooper-ask's asks and answers, `<n>.json`, each beside its run's `<n>.prompt.md`,
   transcript (`<n>.transcript.jsonl`, or `<n>.transcript.json` when a Devin ask fell back to
   `devin -p`), and `<n>.stderr.log`, and for Devin `<n>.devin-config.json`.
-  `skipped-by-user` is the empty file whooper-skip leaves when you skip the review, and
-  `removed-by-user` the one whooper-remove leaves when you remove it. `rebased.json` and
+  `removed-by-user` is the empty file whooper-remove leaves when you remove it. `rebased.json` and
   `rebased.patch` say a rebase that changed no code carried the review forward to a newer head
   ([No-op rebases](#no-op-rebases)). A follow-up's run holds `follow-up.json`, the comments it
   checks, and `follow-up.patch`, what changed since you commented ([Follow-up reviews](#follow-up-reviews)).

@@ -140,8 +140,7 @@ fn a_round_starts_no_review_of_a_pr_github_closed() {
 }
 
 #[test]
-fn a_queued_review_of_a_merged_pr_leaves_the_recheck_list_and_its_last_review_is_skipped_as_merged()
-{
+fn a_queued_review_of_a_merged_pr_leaves_the_recheck_list_and_its_last_review_is_done() {
     let w = Whooper::new();
     let head = fake_prs(&w, &[12], 1, "");
     fake_states(&w);
@@ -177,7 +176,7 @@ fn a_queued_review_of_a_merged_pr_leaves_the_recheck_list_and_its_last_review_is
     assert_eq!(runs(&w), [earlier]);
     assert!(!listed.exists());
     assert_eq!(notifications(&w), Vec::<String>::new());
-    // The PR's sync entry says merged, and its earlier review is skipped as merged, as a sync does.
+    // The PR's sync entry says merged, as a sync's does, which puts its earlier review in Done.
     let synced = read_json(&w.state.join("sync/last.json"));
     let entry = synced["prs"]
         .as_array()
@@ -188,11 +187,26 @@ fn a_queued_review_of_a_merged_pr_leaves_the_recheck_list_and_its_last_review_is
         .unwrap();
     assert_eq!(
         (&entry["state"], &entry["outcome"], &entry["run_id"]),
-        (&json!("merged"), &json!("skipped_merged"), &json!(earlier))
+        (&json!("merged"), &json!("merged"), &json!(earlier))
     );
+    let status = w.status();
+    let row = status["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["id"] == earlier)
+        .cloned()
+        .unwrap();
     assert_eq!(
-        fs::read_to_string(w.state.join("runs").join(earlier).join("skipped-by-user")).unwrap(),
-        "merged\n"
+        (&row["group"], &row["detail"]),
+        (&json!("done"), &json!("plain-repo#12 · merged"))
+    );
+    assert!(
+        !w.state
+            .join("runs")
+            .join(earlier)
+            .join("skipped-by-user")
+            .exists()
     );
 }
 

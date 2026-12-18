@@ -49,7 +49,6 @@ use std::process::{Command, Stdio};
 use serde_json::{Value, json};
 
 use crate::fsx::{self, Object, Result, read_object, str_of};
-use crate::status::SKIPPED_BY_USER;
 
 /// A follow-up's kind of work, which its records are named by: <head>.follow_up.json.
 pub const KIND: &str = "follow_up";
@@ -101,11 +100,11 @@ fn newest_posted(state: &Path, repo: &str, pr: i64) -> Option<PathBuf> {
         .map(|(_, run)| run)
 }
 
-/// The review a follow-up of newest's PR checks: the newest review the user posted of the PR, when it is
-/// a comment, with the head it was posted on, and the head newest, the PR's newest review, applies to,
-/// where a follow-up's diff starts. None when the newest posted review is an approval, or the user
-/// skipped it or newest; removing either does not count, since sync hands over no newest run the user
-/// removed but a posted comment.
+/// The review a follow-up of newest's PR checks: the newest review the user posted of the PR, when
+/// it is a comment, with the head it was posted on, and the head newest, the PR's newest review,
+/// applies to, where a follow-up's diff starts. None when the newest posted review is an approval,
+/// or the user parked the PR; removing either review does not count, since sync hands over no
+/// newest run the user removed but a posted comment.
 struct Posted {
     repo: String,
     pr: i64,
@@ -123,8 +122,7 @@ fn posted_comment(state: &Path, newest: &Path) -> Option<Posted> {
     let run = newest_posted(state, repo, pr)?;
     let head = commented_head(&run)?;
     let since = crate::rebase::applies_to(newest, &ran)?;
-    let skipped = |run: &Path| run.join(SKIPPED_BY_USER).exists();
-    if skipped(&run) || skipped(newest) {
+    if crate::intent::parked(state, repo, pr) {
         return None;
     }
     Some(Posted {

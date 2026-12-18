@@ -1,20 +1,20 @@
 //! whooper sync: reads, for the newest review of each PR in the lists, whether GitHub has merged or
 //! closed the PR and whether it has new commits since the review, with a few batched GraphQL reads.
-//! It skips the review of a merged PR, and of a closed one when [sync] skip_closed is on, as
-//! whooper-skip does but with the reason in the mark, so Undo skip undoes it. It posts nothing. When
-//! the commits since the PR's newest review change the PR's code, not a rebase that changes none, it
-//! puts a review of the new head on the recheck list for the next round: a
-//! follow-up when the newest review the user posted of the PR is a comment (src/follow_up.rs), else a
-//! re-review when the user has not posted, skipped, or removed the newest review (queue_rereview). A
-//! PR whose newest review the user removed is read only when they posted that review as a comment in
-//! the last REMOVED_COMMENT_DAYS days: removing a posted review means done for now, and the author's
-//! next code change still gets a follow-up. It saves what it found in
+//! The PR's state it saves puts the review of a merged or closed PR in Done
+//! (crate::decide::section); it marks nothing in the run's folder. It posts nothing. When the
+//! commits since the PR's newest review change the PR's code, not a rebase that changes none, it
+//! puts a review of the new head on the recheck list for the next round: a follow-up when the
+//! newest review the user posted of the PR is a comment (src/follow_up.rs), else a re-review when
+//! the user has not posted or removed the newest review, nor parked the PR (queue_rereview). A PR
+//! whose newest review the user removed is read only when they posted that review as a comment in
+//! the last REMOVED_COMMENT_DAYS days: removing a posted review means done for now, and the
+//! author's next code change still gets a follow-up. It saves what it found in
 //! <state>/sync/last.json, which whooper-status reads, with each PR's base and head branches, from
-//! which whooper-status finds the stacks among the lists' PRs.
-//! The same reads bring each PR's details for the review page's PR tab, its description, labels, and
-//! reviewers, which it saves in the newest review's run folder (src/details.rs). The list of CI checks
-//! takes GitHub far longer to answer, so a second set of smaller reads asks for it only for the PRs
-//! whose head or checks' state changed since the list saved, or whose checks still run.
+//! which whooper-status finds the stacks among the lists' PRs. The same reads bring each PR's
+//! details for the review page's PR tab, its description, labels, and reviewers, which it saves in
+//! the newest review's run folder (src/details.rs). The list of CI checks takes GitHub far longer
+//! to answer, so a second set of smaller reads asks for it only for the PRs whose head or checks'
+//! state changed since the list saved, or whose checks still run.
 //!
 //! GitHub fails a read it works on for more than about 10 seconds with HTTP 504, so a read GitHub
 //! times out on is read again in two halves, down to one PR, until the sync has read for READ_SECONDS.
@@ -26,7 +26,7 @@
 //! (crate::follow_up::new_replies), with no code change too.
 //!
 //! A sync holds an exclusive flock on <state>/sync while it runs, and whooper-select holds it too, so
-//! no two syncs run at once and a sync never marks a review while a round selects its work.
+//! no two syncs run at once and a sync never queues a review while a round selects its work.
 
 use std::collections::{HashMap, VecDeque};
 use std::fs;
@@ -41,7 +41,7 @@ use serde_json::{Value, json};
 use crate::base_change::{BaseNow, Merged};
 use crate::config::SyncSettings;
 use crate::fsx::{self, Object, Result, read_object, str_of};
-use crate::status::{REMOVED_BY_USER, SKIPPED_BY_USER, parse_run_id, running_runs};
+use crate::status::{REMOVED_BY_USER, parse_run_id};
 
 /// PRs a GraphQL read asks about at once, without their checks' lists: on 2026-12-01, 25 of example-org/widgets's
 /// PRs took GitHub about 3 seconds and 50 about 4.5, against its limit of about 10. Each PR asks for
@@ -118,6 +118,7 @@ struct Target {
 /// beside them each PR that has a run, by <owner>/<repo>#<pr>, those the user removed too.
 fn targets(state: &Path) -> (Vec<Target>, std::collections::HashSet<String>) {
     targets_of(
+        state,
         fsx::entries(&state.join("runs"))
             .into_iter()
             .rev()
@@ -132,6 +133,7 @@ fn targets(state: &Path) -> (Vec<Target>, std::collections::HashSet<String>) {
 /// targets from the run folders, newest first, each with its run.json and whether the user removed
 /// it, as whooper status already read them.
 fn targets_of(
+    state: &Path,
     runs: impl Iterator<Item = (PathBuf, Option<Object>, bool)>,
 ) -> (Vec<Target>, std::collections::HashSet<String>) {
     let mut seen = std::collections::HashSet::new();
@@ -148,7 +150,9 @@ fn targets_of(
         let Some(repo) = str_of(&item, "repo").map(String::from) else {
             continue;
         };
-        if !seen.insert(key(&repo, pr)) || (removed && !follows_removed(&run, now)) {
+        if !seen.insert(key(&repo, pr))
+            || (removed && !follows_removed(state, &repo, pr, &run, now))
+        {
             continue;
         }
         found.push(Target {
@@ -163,14 +167,14 @@ fn targets_of(
     (found, seen)
 }
 
-/// Whether a sync reads the PR of run, its newest review, which the user removed: they posted it with
-/// whooper submit as a comment, not an approval, REMOVED_COMMENT_DAYS days ago or less, and did not
-/// skip it. Removing a posted comment means done for now, not never again, so the author's next code
-/// change gets a follow-up (crate::follow_up::queue); a review the user removed without posting stays
-/// unread, which holds back its re-reviews.
-fn follows_removed(run: &Path, now: SystemTime) -> bool {
+/// Whether a sync reads the PR of run, its newest review, which the user removed: they posted it
+/// with whooper submit as a comment, not an approval, REMOVED_COMMENT_DAYS days ago or less, and
+/// did not park the PR. Removing a posted comment means done for now, not never again, so the
+/// author's next code change gets a follow-up (crate::follow_up::queue); a review the user removed
+/// without posting stays unread, which holds back its re-reviews.
+fn follows_removed(state: &Path, repo: &str, pr: i64, run: &Path, now: SystemTime) -> bool {
     let window = Duration::from_secs(REMOVED_COMMENT_DAYS * 24 * 60 * 60);
-    !run.join(SKIPPED_BY_USER).exists()
+    !crate::intent::parked(state, repo, pr)
         && crate::follow_up::commented_head(run).is_some()
         && fs::metadata(run.join("submit.json"))
             .and_then(|m| m.modified())
@@ -201,7 +205,7 @@ fn previous(state: &Path) -> HashMap<String, Object> {
 }
 
 /// Whether the last sync found the PR merged with this same newest run, whose folder holds the PR's
-/// details: merging is final, so a sync does not ask again, and an Undo skip of it stays undone. A
+/// details: merging is final, so a sync does not ask again. A
 /// merged PR's review with no details yet is asked about once more, so it shows its description too.
 fn known_merged(entry: Option<&Object>, target: &Target) -> bool {
     entry.is_some_and(|e| {
@@ -213,7 +217,7 @@ fn known_merged(entry: Option<&Object>, target: &Target) -> bool {
 /// folders as targets_of takes them.
 pub fn to_ask(state: &Path, runs: impl Iterator<Item = (PathBuf, Option<Object>, bool)>) -> usize {
     let previous = previous(state);
-    targets_of(runs)
+    targets_of(state, runs)
         .0
         .iter()
         .filter(|t| !known_merged(previous.get(&key(&t.repo, t.pr)), t))
@@ -578,59 +582,25 @@ fn new_commits(found: &Found, reviewed: Option<&str>) -> Option<usize> {
     Some(found.commits.len() - at - 1)
 }
 
-/// What a sync does with one PR's newest review, given what GitHub said, and the entry it saves.
-fn apply(
-    target: &Target,
-    found: &Found,
-    before: Option<&Object>,
-    settings: &SyncSettings,
-    running: &HashMap<String, i64>,
-) -> Result<Object> {
-    let mark = target.run.join(SKIPPED_BY_USER);
-    let reason = fsx::read_text(&mark).map(|t| t.trim().to_string());
-    // The run this or an earlier sync skipped, so an Undo skip of it is not skipped again.
-    let mut skipped_run = before
-        .filter(|b| str_of(b, "run_id") == Some(&target.run_id))
-        .and_then(|b| str_of(b, "skipped_run"))
-        .map(String::from);
-    let posted = read_object(&target.run.join("submit.json"))
-        .is_some_and(|s| str_of(&s, "status") == Some("posted"));
-    let can_skip = reason.is_none()
-        && !posted
-        && !running.contains_key(&target.run_id)
-        && skipped_run.as_deref() != Some(&target.run_id);
+/// The entry a sync saves for one PR's newest review, given what GitHub said.
+fn apply(target: &Target, found: &Found) -> Object {
     let count = new_commits(found, target.head.as_deref());
     let moved = target.head.as_deref() != Some(&found.head);
     let outcome = match found.state.as_str() {
-        "merged" if can_skip => "skipped_merged",
-        "closed" if can_skip && settings.skip_closed => "skipped_closed",
         "merged" => "merged",
         "closed" => "closed",
-        // A PR that reopened gets back the review a sync skipped when it closed.
-        _ if reason.as_deref() == Some("closed") => "reopened",
         _ if moved => "new_commits",
         _ => "open",
     };
-    match outcome {
-        "skipped_merged" | "skipped_closed" => {
-            fs::write(&mark, format!("{}\n", found.state))?;
-            skipped_run = Some(target.run_id.clone());
-        }
-        "reopened" => {
-            fs::remove_file(&mark)?;
-            skipped_run = None;
-        }
-        _ => {}
-    }
-    Ok(json!({
+    json!({
         "repo": target.repo, "pr": target.pr, "run_id": target.run_id, "asked": true,
         "state": found.state, "head_sha": found.head, "reviewed_head": target.head,
         "new_commits": if found.state == "open" { json!(count) } else { Value::Null },
-        "outcome": outcome, "error": null, "skipped_run": skipped_run,
+        "outcome": outcome, "error": null,
     })
     .as_object()
     .cloned()
-    .unwrap())
+    .unwrap()
 }
 
 /// For each open PR whose head moved since its newest review, at prs[i], whether its change at the new
@@ -696,16 +666,16 @@ fn check_rebases(
 const REREVIEW_REASON: &str = "New commits changed the code since this PR's last review, which you have not posted, so this run reviews the PR again.";
 
 /// For a PR whose new commits change its code (the caller checked), puts a re-review on the recheck
-/// list: the newest review's work item, of the same kind, at found's head and against the base branch
-/// the PR has now. None when the user posted that review, as a follow-up (crate::follow_up) or nothing
-/// comes after a posted comment or approval; when they skipped it (sync reads no PR whose newest review
-/// they removed without posting it); when it is a follow-up, which follow_up::queue covers; or when
-/// whooper request queued it without --rereview, as an agent asks for one review of its own PR, and
-/// asks again when it wants another: its rereview is false (crate::request::REREVIEW). At most
-/// one per head: none once a record at the new head and kind exists, as after a review there, or when
-/// the list holds the PR at that head or for another kind of work, such as a follow-up
-/// (work::list_new_head). Select then holds it as any listed item: no round starts outside the
-/// schedule's hours or while paused. Returns whether it listed one.
+/// list: the newest review's work item, of the same kind, at found's head and against the base
+/// branch the PR has now. None when the user posted that review, as a follow-up (crate::follow_up)
+/// or nothing comes after a posted comment or approval; when they parked the PR (sync reads no PR
+/// whose newest review they removed without posting it); when it is a follow-up, which
+/// follow_up::queue covers; or when whooper request queued it without --rereview, as an agent asks
+/// for one review of its own PR, and asks again when it wants another: its rereview is false
+/// (crate::request::REREVIEW). At most one per head: none once a record at the new head and kind
+/// exists, as after a review there, or when the list holds the PR at that head or for another kind
+/// of work, such as a follow-up (work::list_new_head). Select then holds it as any listed item: no
+/// round starts outside the schedule's hours or while paused. Returns whether it listed one.
 fn queue_rereview(state: &Path, target: &Target, found: &Found) -> Result<bool> {
     let Some(mut item) = read_object(&target.run.join("run.json")) else {
         return Ok(false);
@@ -716,7 +686,7 @@ fn queue_rereview(state: &Path, target: &Target, found: &Found) -> Result<bool> 
     let asked_once = crate::request::runs_once(&item);
     if posted
         || asked_once
-        || target.run.join(SKIPPED_BY_USER).exists()
+        || crate::intent::parked(state, &target.repo, target.pr)
         || kind.is_none_or(|k| k == crate::follow_up::KIND)
     {
         return Ok(false);
@@ -739,16 +709,13 @@ fn queue_rereview(state: &Path, target: &Target, found: &Found) -> Result<bool> 
 fn failed_entry(target: &Target, why: &str) -> Value {
     json!({"repo": target.repo, "pr": target.pr, "run_id": target.run_id, "asked": true,
            "state": null, "head_sha": null, "reviewed_head": target.head, "new_commits": null,
-           "outcome": "error", "error": why, "skipped_run": null})
+           "outcome": "error", "error": why})
 }
 
 /// The outcomes a sync counts, in the order its message names them.
-const OUTCOMES: [(&str, &str); 10] = [
-    ("skipped_merged", "merged and skipped"),
-    ("skipped_closed", "closed and skipped"),
+const OUTCOMES: [(&str, &str); 7] = [
     ("merged", "merged"),
     ("closed", "closed"),
-    ("reopened", "reopened and unskipped"),
     ("new_commits", "with new commits"),
     ("rebased", "rebased with no change to their own lines"),
     ("error", "couldn't be read"),
@@ -756,7 +723,7 @@ const OUTCOMES: [(&str, &str); 10] = [
     ("not_asked", "known merged, not asked"),
 ];
 
-/// The sync's one-line summary, such as "82 merged and skipped, 2 closed, 1 with new commits": each
+/// The sync's one-line summary, such as "82 merged, 2 closed, 1 with new commits": each
 /// outcome but open and not asked, or "nothing changed" with how many are open.
 fn message(counts: &Object) -> String {
     let n = |k: &str| counts.get(k).and_then(Value::as_u64).unwrap_or(0);
@@ -1057,13 +1024,7 @@ pub fn check_one(state: &Path, settings: &SyncSettings, run_id: &str) -> Result<
         return not_checked("a sync runs now, which saves what it finds");
     };
     let before = previous(state);
-    let entry = apply(
-        target,
-        &found,
-        before.get(&key(&target.repo, target.pr)),
-        settings,
-        &running_runs(state),
-    )?;
+    let entry = apply(target, &found);
     let branch = json!({"state": found.state, "base_ref": found.base_ref,
                         "head_ref": found.head_ref, "fork": found.fork});
     let mut prs = vec![Value::Object(entry)];
@@ -1172,7 +1133,7 @@ fn base_now(repo: &Value, pr: &Value, asked: &Asked, found: &Found) -> BaseNow {
 /// answered for: its state, head, and base (crate::base_change), and its activity where asked, without
 /// the user's and settings.bots' (crate::settle::activity). A read that failed returns why, so the
 /// caller starts the reviews as before. Each merged or closed PR with a review in the lists is saved in
-/// last.json as check_one saves it, which marks its newest review skipped as a sync would, unless a
+/// last.json as check_one saves it, which puts its newest review in Done as a sync would, unless a
 /// sync holds the sync lock, since that sync saves it.
 pub fn look(
     state: &Path,
@@ -1214,7 +1175,7 @@ pub fn look(
         }
     }
     if !closed.is_empty()
-        && let Err(e) = save_closed(state, settings, &closed)
+        && let Err(e) = save_closed(state, &closed)
     {
         eprintln!(
             "whooper: couldn't save what GitHub said of the merged or closed PRs: {}",
@@ -1225,31 +1186,19 @@ pub fn look(
 }
 
 /// Saves each merged or closed PR of look with a review in the lists in last.json, as check_one
-/// does: apply marks the PR's newest review, and its entry and branches replace the PR's. It saves
+/// does: its entry (apply) and branches replace the PR's. It saves
 /// nothing while a sync or select holds the sync lock.
-fn save_closed(
-    state: &Path,
-    settings: &SyncSettings,
-    closed: &[(String, i64, Found)],
-) -> Result<()> {
+fn save_closed(state: &Path, closed: &[(String, i64, Found)]) -> Result<()> {
     fs::create_dir_all(folder(state))?;
     let Some(_held) = crate::lock::try_exclusive(&folder(state))? else {
         return Ok(());
     };
     let (all, _) = targets(state);
-    let before = previous(state);
-    let running = running_runs(state);
     for (repo, pr, found) in closed {
         let Some(target) = all.iter().find(|t| t.repo == *repo && t.pr == *pr) else {
             continue;
         };
-        let mut entry = Value::Object(apply(
-            target,
-            found,
-            before.get(&key(repo, *pr)),
-            settings,
-            &running,
-        )?);
+        let mut entry = Value::Object(apply(target, found));
         entry["checked_at"] = json!(fsx::iso(&fsx::now()));
         let branch = json!({"state": found.state, "base_ref": found.base_ref,
                             "head_ref": found.head_ref, "fork": found.fork});
@@ -1258,13 +1207,12 @@ fn save_closed(
     Ok(())
 }
 
-/// whooper sync: reads the PRs, marks their reviews, saves last.json, and returns what it saves. It
-/// fails, after saving, when every read failed.
+/// whooper sync: reads the PRs, queues their reviews, saves last.json, and returns what it saves.
+/// It fails, after saving, when every read failed.
 pub fn sync(state: &Path, settings: &SyncSettings) -> Result<Value> {
     let _held = lock(state)?;
     let started = fsx::now();
     let before = previous(state);
-    let running = running_runs(state);
     let (all, with_runs) = targets(state);
     // Each PR's branches, as this sync read them, else as an earlier one did, while the PR has a run:
     // a merged PR a sync no longer asks about, one the user removed, and one whose read failed keep
@@ -1327,13 +1275,7 @@ pub fn sync(state: &Path, settings: &SyncSettings) -> Result<Value> {
             json!({"state": found.state, "base_ref": found.base_ref,
                    "head_ref": found.head_ref, "fork": found.fork}),
         );
-        let entry = apply(
-            target,
-            &found,
-            before.get(&key(&target.repo, target.pr)),
-            settings,
-            &running,
-        )?;
+        let entry = apply(target, &found);
         let i = prs.len();
         if found.state == "open" {
             open_now.push((i, target, found.clone()));
@@ -1518,7 +1460,7 @@ fn start_queued(whooper: &crate::config::Whooper) -> Result<Value> {
     }))
 }
 
-/// The line whooper-round and whooper-run log for a sync, such as "sync: 2 merged and skipped (1
+/// The line whooper-round and whooper-run log for a sync, such as "sync: 2 merged (1
 /// GitHub read)".
 pub fn log_line(saved: &Value) -> String {
     let message = saved["message"].as_str().unwrap_or_default();

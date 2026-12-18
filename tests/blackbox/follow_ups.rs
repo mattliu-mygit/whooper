@@ -149,7 +149,7 @@ fn a_posted_comment_the_user_removed_gets_follow_ups_for_30_days() {
 }
 
 #[test]
-fn no_follow_up_for_a_rebase_an_approval_a_skipped_review_or_a_merged_pr() {
+fn no_follow_up_for_a_rebase_an_approval_a_parked_pr_or_a_merged_pr() {
     // A rebase that changes no code.
     let (r, run, head) = crate::rebases::rebased_pr();
     let first = read_json(&run.join("run.json"))["head_sha"]
@@ -171,16 +171,16 @@ fn no_follow_up_for_a_rebase_an_approval_a_skipped_review_or_a_merged_pr() {
             posted(run, first, "APPROVE");
             fs::write(run.join("removed-by-user"), "").unwrap();
         }),
-        ("a review the user skipped", "OPEN", |run, first| {
+        ("a PR the user parked", "OPEN", |run, first| {
             posted(run, first, "COMMENT");
-            fs::write(run.join("skipped-by-user"), "").unwrap();
+            park(run);
         }),
         (
-            "a review the user skipped and removed",
+            "a PR the user parked, its review removed",
             "OPEN",
             |run, first| {
                 posted(run, first, "COMMENT");
-                fs::write(run.join("skipped-by-user"), "").unwrap();
+                park(run);
                 fs::write(run.join("removed-by-user"), "").unwrap();
             },
         ),
@@ -535,7 +535,7 @@ esac"#,
 }
 
 #[test]
-fn no_chained_follow_up_after_a_later_approval_a_skip_or_removing_the_unposted_follow_up() {
+fn no_chained_follow_up_after_a_later_approval_a_park_or_removing_the_unposted_follow_up() {
     let (r, _, follow, _, second, third) = chained_pr();
     posted(&follow, &second, "APPROVE");
     on_github(&r, "OPEN", &third);
@@ -543,14 +543,14 @@ fn no_chained_follow_up_after_a_later_approval_a_skip_or_removing_the_unposted_f
     assert_eq!(synced["prs"][0]["code_change"], true, "{synced}");
     assert_eq!(listed(&r), None, "{synced}");
 
-    // Skipping the unposted follow-up also stops them; removing the posted review does not.
+    // Parking the PR also stops them; removing the posted review does not.
     let (r, run, follow, ..) = chained_pr();
     let third = r.git(&["rev-parse", "pr-12"]);
     on_github(&r, "OPEN", &third);
-    fs::write(follow.join("skipped-by-user"), "").unwrap();
+    park(&follow);
     assert_eq!(sync(&r)["prs"][0]["follow_up_queued"], Value::Null);
     assert_eq!(listed(&r), None);
-    fs::remove_file(follow.join("skipped-by-user")).unwrap();
+    unpark(&follow);
     fs::write(run.join("removed-by-user"), "").unwrap();
     assert_eq!(sync(&r)["prs"][0]["follow_up_queued"], true);
     r.poll(&[]);

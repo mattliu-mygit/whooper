@@ -219,16 +219,19 @@ describe("Check now in the tab header", () => {
     expect(screen.getByRole("button", { name: "Check now" })).toBeInTheDocument();
   });
 
-  it("edits the two sync settings in the Settings tab", async () => {
+  it("edits the sync settings in the Settings tab", async () => {
     const host = renderWithFakeHost({ openOnReady: "/settings" });
     const form = await screen.findByRole("form", { name: "Whooper settings" });
     const group = await within(form).findByRole("group", { name: "Sync with GitHub" });
-    await waitFor(() => expect(within(group).getByLabelText(/^Sync every/)).toHaveValue(15));
-    const closed = within(group).getByLabelText("Skip reviews of closed pull requests");
-    expect(closed).toBeChecked();
-    fireEvent.click(closed);
+    const every = await waitFor(() => {
+      const field = within(group).getByLabelText(/^Sync every/);
+      expect(field).toHaveValue(15);
+      return field;
+    });
+    dom.input(every, { target: { value: "30" } });
+    flush();
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(host.calls("save-settings")).toEqual([[JSON.stringify({ sync: { skip_closed: false } })]]));
+    await waitFor(() => expect(host.calls("save-settings")).toEqual([[JSON.stringify({ sync: { interval_minutes: 30 } })]]));
   });
 
   it("words how long ago the last sync ran", () => {

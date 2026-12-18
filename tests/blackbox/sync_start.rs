@@ -236,12 +236,12 @@ fn a_pause_holds_the_reviews_a_sync_starts_until_resume() {
 }
 
 #[test]
-fn a_sync_starts_no_queued_review_that_a_skip_holds() {
-    // The user skipped the review: select holds every item of the PR.
+fn a_sync_starts_no_queued_review_that_a_park_holds() {
+    // The user parked the PR: select holds every item of it.
     let w = Whooper::new();
     let (id, _) = queued_rereview(&w);
     let (_run, _log) = waiting_run(&w);
-    w.ok(&["skip", &id]);
+    w.ok(&["park", &id]);
     let synced = sync(&w);
     assert_eq!(synced["start"], json!({"reviews": [], "words": null}));
     assert!(!w.state.join(MARK).exists());

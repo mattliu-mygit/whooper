@@ -472,6 +472,46 @@ impl Whooper {
         .unwrap();
         run
     }
+
+    /// The intent whooper park left for repo's PR pr, {"state": "parked", "at": ...}, or null.
+    pub fn intent(&self, repo: &str, pr: i64) -> Value {
+        let path = self
+            .state
+            .join("prs")
+            .join(format!("{}-{pr}", repo.replace('/', "-")))
+            .join("intent.json");
+        if path.exists() {
+            read_json(&path)
+        } else {
+            Value::Null
+        }
+    }
+}
+
+/// The intent file of the PR of the run folder run, as whooper park writes it.
+fn intent_of(run: &Path) -> PathBuf {
+    let item = read_json(&run.join("run.json"));
+    let state = run.parent().unwrap().parent().unwrap();
+    state
+        .join("prs")
+        .join(format!(
+            "{}-{}",
+            item["repo"].as_str().unwrap().replace('/', "-"),
+            item["pr"]
+        ))
+        .join("intent.json")
+}
+
+/// Parks the PR of the run folder run, as whooper park does.
+pub fn park(run: &Path) {
+    let path = intent_of(run);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, r#"{"state": "parked", "at": 1}"#).unwrap();
+}
+
+/// Unparks the PR of the run folder run, as whooper park --undo does.
+pub fn unpark(run: &Path) {
+    fs::remove_file(intent_of(run)).unwrap();
 }
 
 /// A stand-in for a live copy of a Whooper command, from Whooper::holder, which is killed when the test

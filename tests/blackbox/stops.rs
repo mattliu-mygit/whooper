@@ -1,6 +1,6 @@
 //! Black-box tests of how Whooper's commands stop: an interrupted review, a setup or teardown script
 //! that ignores TERM, what a stopped review leaves behind, a stop of whooper run before Prompting
-//! Time's SIGKILL, a second signal, a round stopped during a review, a skip while a round runs the
+//! Time's SIGKILL, a second signal, a round stopped during a review, a park while a round runs the
 //! review, and a failed command's fixed reason.
 
 use std::fs;
@@ -490,7 +490,7 @@ fn a_round_stopped_during_a_review_reports_that_review_as_interrupted() {
 }
 
 #[test]
-fn skipping_a_review_a_round_runs_stops_it_quietly_and_holds_back_its_pr_until_undone() {
+fn parking_a_review_a_round_runs_stops_it_quietly_and_holds_back_its_pr_until_unparked() {
     let w = Whooper::new();
     let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
     let agent = w.root().join("agent.pid");
@@ -504,8 +504,8 @@ fn skipping_a_review_a_round_runs_stops_it_quietly_and_holds_back_its_pr_until_u
     wait_for("the review run to start", || agent.exists());
     let run = only_run(&w);
     let id = run.file_name().unwrap().to_str().unwrap();
-    let skipped = w.ok(&["skip", id]);
-    assert!(skipped.contains("stopped its review"), "{skipped}");
+    let parked = w.ok(&["park", id]);
+    assert!(parked.contains("stopped its review"), "{parked}");
     // The round goes on, and sends no notice of a review the user stopped.
     assert_eq!(
         ends(&mut round, 60),
@@ -515,7 +515,7 @@ fn skipping_a_review_a_round_runs_stops_it_quietly_and_holds_back_its_pr_until_u
     );
     let out = fs::read_to_string(&log).unwrap();
     assert!(
-        out.contains("review of sample-org/plain-repo#12 stopped: skipped by the user\n"),
+        out.contains("review of sample-org/plain-repo#12 stopped: parked by the user\n"),
         "{out}"
     );
     assert!(!w.root().join("notifications.log").exists());
@@ -526,21 +526,17 @@ fn skipping_a_review_a_round_runs_stops_it_quietly_and_holds_back_its_pr_until_u
     let status = w.status();
     let review = &status["reviews"][0];
     assert_eq!(
-        (
-            &review["outcome"],
-            &review["skipped_by_user"],
-            &review["needs_you"]
-        ),
-        (&json!("failed"), &json!(true), &json!(false))
+        (&review["outcome"], &review["hold"], &review["needs_you"]),
+        (&json!("failed"), &json!("parked"), &json!(false))
     );
-    // The poll still lists the PR, and select drops it until the skip is undone.
+    // The poll still lists the PR, and select drops it until the PR is unparked.
     let out = w.run(&["select"]);
     assert_eq!(String::from_utf8_lossy(&out.stdout), "");
     assert!(
         String::from_utf8_lossy(&out.stderr)
-            .contains("dropped sample-org/plain-repo#12 first_review: skipped by the user")
+            .contains("dropped sample-org/plain-repo#12 first_review: parked by you")
     );
-    w.ok(&["skip", id, "--undo"]);
+    w.ok(&["park", id, "--undo"]);
     let selected = w.ok(&["select"]);
     let prs: Vec<i64> = selected
         .lines()

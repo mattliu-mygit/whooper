@@ -431,7 +431,7 @@ fn a_review_says_its_step_and_the_command_its_setup_waits_on_and_a_stall_offers_
     );
     let row = status_item(&status).unwrap();
     assert_eq!(row["dot"], "attention", "{row}");
-    assert_eq!(row["actions"], json!(["stop", "retry", "skip"]), "{row}");
+    assert_eq!(row["actions"], json!(["stop", "retry", "park"]), "{row}");
     let words = row["progress_words"].as_str().unwrap();
     assert!(
         words.starts_with("No progress since ") && words.ends_with(" · waiting on sleep 30"),

@@ -3,7 +3,7 @@
 //! A round syncs (src/sync.rs), fetches, polls, and selects, then reviews the selected items, up to
 //! [review] parallel at once, or fewer (parallel_for), starting them in the order select chose them,
 //! or the order the user set (src/queue_order.rs), which it reads again before each start, and runs [schedule] notify
-//! as <notify> <title> <message> when a review finishes or fails, unless whooper skip stopped it; a
+//! as <notify> <title> <message> when a review finishes or fails, unless whooper park stopped it; a
 //! finished follow-up (src/follow_up.rs) says so, with how many of the user's comments were addressed.
 //! When a review stops at a cause that stops every review, such as a setup script that cannot reach Docker,
 //! the round starts none of its remaining reviews: each waits, with that cause, and goes on the recheck
@@ -1239,10 +1239,11 @@ pub fn round(user: bool) -> Result<()> {
                     "reviewed"
                 }
                 Ended::Exited(_)
-                    if !run.as_os_str().is_empty()
-                        && run.join(status::SKIPPED_BY_USER).exists() =>
+                    if pr.rsplit_once('#').is_some_and(|(repo, n)| {
+                        crate::intent::parked(&state, repo, n.parse().unwrap_or(0))
+                    }) =>
                 {
-                    println!("review of {pr} stopped: skipped by the user");
+                    println!("review of {pr} stopped: parked by the user");
                     "failed"
                 }
                 Ended::Exited(_) => {

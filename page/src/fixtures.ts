@@ -908,8 +908,8 @@ export function reviewRecords(): RunRecord[] {
   ];
 }
 
-/** A review the user neither skipped nor removed. */
-const UNMARKED = { skipped_by_user: false, removed_by_user: false };
+/** A review whose PR the user neither parked nor removed. */
+const UNMARKED = { hold: null, removed_by_user: false };
 
 /** Why the review agent declined each Not reviewed review, by PR, as an older review prompt let it
  * decline an untagged team ask that was not small. */
@@ -947,7 +947,7 @@ export function notReviewed(): { records: RunRecord[]; reviews: StatusReview[]; 
     })),
     items: prs.map((p) => ({
       id: runId(p.pr), group: "not-reviewed", title: p.title, detail: `billing#${p.pr} · @${p.author} · ${DECLINED[p.pr]}`, dot: "idle" as const,
-      project: null, updated_at: p.ended, route: `/reviews/${runId(p.pr)}`, actions: ["review-anyway", "skip", "remove"],
+      project: null, updated_at: p.ended, route: `/reviews/${runId(p.pr)}`, actions: ["review-anyway", "park", "remove"],
     })),
   };
 }
@@ -973,7 +973,7 @@ export function status(): WhooperStatus {
     sync: {
       last: { format: 1, started_at: "2031-07-27T15:15:01-07:00", ended_at: "2031-07-27T15:15:03-07:00", result: "done",
         message: "1 with new commits", asked: 7, calls: 1,
-        counts: { skipped_merged: 0, skipped_closed: 0, merged: 0, closed: 0, reopened: 0, new_commits: 1, error: 0, open: 6, not_asked: 0 },
+        counts: { merged: 0, closed: 0, new_commits: 1, error: 0, open: 6, not_asked: 0 },
         rate_limit: { limit: 5000, remaining: 4990, reset_at: "2031-07-27T16:00:00-07:00", cost: 1 }, errors: [] },
       to_ask: 7,
     },
@@ -1044,33 +1044,33 @@ export function status(): WhooperStatus {
     items: [
       { id: NAME_RUN, group: "ready", title: "feat(projects): check names before they name a bucket",
         detail: "widgets#133 · @morgan · 1 finding", dot: "success", project: null,
-        updated_at: "2031-07-26T19:24:12-07:00", route: `/reviews/${NAME_RUN}`, actions: ["retry", "skip", "remove"] },
+        updated_at: "2031-07-26T19:24:12-07:00", route: `/reviews/${NAME_RUN}`, actions: ["retry", "park", "remove"] },
       { id: RETRY_RUN, group: "ready", title: "feat(upload): retry uploads with a policy",
         detail: "widgets#131 · @sam · 1 finding", dot: "success", project: null,
-        updated_at: "2031-07-26T19:12:30-07:00", route: `/reviews/${RETRY_RUN}`, actions: ["retry", "skip", "remove"] },
+        updated_at: "2031-07-26T19:12:30-07:00", route: `/reviews/${RETRY_RUN}`, actions: ["retry", "park", "remove"] },
       { id: "20310727T014000Z-120", group: "reviewing", title: "feat(api): page the orders list",
         detail: "widgets#120 · @casey · reviewing since Jul 26", dot: "running", project: null,
-        updated_at: "2031-07-26T18:40:00-07:00", route: "/reviews/20310727T014000Z-120", actions: ["skip"] },
+        updated_at: "2031-07-26T18:40:00-07:00", route: "/reviews/20310727T014000Z-120", actions: ["park"] },
       { id: "20310727T011502Z-107", group: "look", title: "fix(store): make writers honor version constraints",
         detail: "widgets#107 · @jordan · 2 findings · 3 new commits since review", dot: "attention", project: null,
-        updated_at: "2031-07-26T18:31:27-07:00", route: "/reviews/20310727T011502Z-107", actions: ["retry", "skip", "remove"] },
+        updated_at: "2031-07-26T18:31:27-07:00", route: "/reviews/20310727T011502Z-107", actions: ["retry", "park", "remove"] },
       { id: "20310727T013000Z-115", group: "waiting", title: "example-org/widgets#115",
         detail: "widgets#115 · waiting · Docker isn't running", dot: "idle", project: null,
-        updated_at: "2031-07-26T18:30:00-07:00", route: "/reviews/20310727T013000Z-115", actions: ["retry", "skip", "remove"] },
+        updated_at: "2031-07-26T18:30:00-07:00", route: "/reviews/20310727T013000Z-115", actions: ["retry", "park", "remove"] },
       { id: "20310727T010246Z-101", group: "ready", title: "refactor(cache): separate the cache configuration",
         detail: "widgets#101 · @alex · 2 findings", dot: "success", project: null,
-        updated_at: "2031-07-26T18:14:58-07:00", route: "/reviews/20310727T010246Z-101", actions: ["retry", "skip", "remove"] },
+        updated_at: "2031-07-26T18:14:58-07:00", route: "/reviews/20310727T010246Z-101", actions: ["retry", "park", "remove"] },
       { id: "20310727T005510Z-109", group: "failed", title: "keep only shared types in domain",
         detail: "gadgets#109 · @riley · The review agent left no usable findings", dot: "error", project: null,
-        updated_at: "2031-07-26T18:02:31-07:00", route: "/reviews/20310727T005510Z-109", actions: ["retry", "skip", "remove"] },
+        updated_at: "2031-07-26T18:02:31-07:00", route: "/reviews/20310727T005510Z-109", actions: ["retry", "park", "remove"] },
     ],
     truncated: false,
   };
 }
 
 /** How each kind of review in manyReviews stands in status format 2: its group, its dot, and its
- * outcome. Reviewing holds a running review and a queued one; Done, the submitted, the skipped, and one
- * a newer push made moot. */
+ * outcome. Reviewing holds a running review and a queued one; Done, the submitted, a merged PR's, and
+ * one a newer push made moot. */
 const STANDINGS = {
   ready: { group: "ready", dot: "success", outcome: "reviewed" },
   look: { group: "look", dot: "attention", outcome: "reviewed" },
@@ -1080,7 +1080,7 @@ const STANDINGS = {
   waiting: { group: "waiting", dot: "idle", outcome: "waiting" },
   approved: { group: "done", dot: "idle", outcome: "reviewed" },
   commented: { group: "done", dot: "idle", outcome: "reviewed" },
-  skipped: { group: "done", dot: "idle", outcome: "reviewed" },
+  merged: { group: "done", dot: "idle", outcome: "reviewed" },
   unsubmitted: { group: "done", dot: "idle", outcome: "reviewed" },
 } satisfies Record<string, { group: string; dot: Dot; outcome: StatusReview["outcome"] }>;
 type Standing = keyof typeof STANDINGS;
@@ -1149,7 +1149,7 @@ export function queuedReviews(): Pick<WhooperStatus, "reviews" | "items" | "queu
 }
 
 export function manyReviews(now = new Date()): Pick<WhooperStatus, "reviews" | "items"> {
-  const done: Standing[] = ["approved", "commented", "skipped", "approved", "unsubmitted", "skipped", "approved", "commented"];
+  const done: Standing[] = ["approved", "commented", "merged", "approved", "unsubmitted", "merged", "approved", "commented"];
   const standings: Standing[] = [
     ...Array<Standing>(6).fill("ready"),
     ...Array<Standing>(9).fill("look"),
@@ -1188,17 +1188,17 @@ export function manyReviews(now = new Date()): Pick<WhooperStatus, "reviews" | "
       waiting: "waiting · Docker isn't running",
       approved: `approved ${clock(ended!)}`,
       commented: `commented ${clock(ended!)}`,
-      skipped: "skipped",
+      merged: "merged",
       unsubmitted: "not submitted",
     };
     return [
       { run_id: runId, repo, pr, title, author, url: `https://github.com/${repo}/pull/${pr}`, started_at: started.toISOString(), ended_at: ended, outcome,
         verdict: outcome !== "reviewed" ? null : standing === "ready" || standing === "approved" ? "approve_once_ci_passes" : "look_first", skipped: false,
         findings, safe_to_approve: standing === "ready", submitted, needs_you: group === "ready" || group === "look" || group === "failed", cause,
-        head_sha: "3c9e5a1f7b20", pr_head_sha: "3c9e5a1f7b20", skipped_by_user: standing === "skipped", removed_by_user: false },
+        head_sha: "3c9e5a1f7b20", pr_head_sha: "3c9e5a1f7b20", hold: null, pr_state: standing === "merged" ? "merged" : "open", removed_by_user: false },
       { id: runId, group, title, detail: `${repo.split("/")[1]}#${pr} · @${author} · ${words[standing]}`, dot, project: null,
         updated_at: ended ?? started.toISOString(), route: `/reviews/${runId}`,
-        actions: outcome === "running" ? ["skip"] : submitted || standing === "skipped" ? ["retry", "remove"] : ["retry", "skip", "remove"] },
+        actions: outcome === "running" ? ["park"] : submitted ? ["retry", "remove"] : ["retry", "park", "remove"] },
     ];
   });
   // Newest first, as whooper-status lists them.
@@ -1283,7 +1283,7 @@ export function settings(): Record<string, unknown> {
     },
     review: { timeout_minutes: 60, parallel: 3, skills: ["code-review"] },
     ask: { timeout_minutes: 10 },
-    sync: { interval_minutes: 15, skip_closed: true },
+    sync: { interval_minutes: 15 },
     runs_on: { review: "claude", ask: "claude", poll: "claude", rewrite_places: "claude", swarm: "claude" },
   };
 }

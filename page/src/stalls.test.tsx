@@ -41,7 +41,7 @@ function runningStatus(p: Progress, words: string): Partial<WhooperStatus> {
     items: base.items.map((item) =>
       item.id === NAME_RUN
         ? { ...item, group: "reviewing", dot: stalled ? "attention" : "running", detail: `widgets#133 · @ana · ${words}`, progress_words: words,
-            actions: stalled ? ["stop", "retry", "skip"] : ["skip"] }
+            actions: stalled ? ["stop", "retry", "park"] : ["park"] }
         : item,
     ),
   };

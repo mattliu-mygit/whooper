@@ -183,19 +183,19 @@ describe("the page's tabs", () => {
     await waitFor(() => expect(within(removed).queryByRole("button", { name: CACHE })).not.toBeInTheDocument());
   });
 
-  it("skips a review from its row with Undo, removes it to Past reviews, which restores it, and reruns it", async () => {
+  it("parks a review from its row with Undo, removes it to Past reviews, which restores it, and reruns it", async () => {
     const host = renderWithFakeHost({ openOnReady: "/" });
     await list("Ready to approve");
     fireEvent.click(screen.getByRole("button", { name: `Actions for ${TITLE}` }));
-    expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toEqual(["Open", "Select", "Skip", "Remove from the list", "Rerun"]);
-    fireEvent.click(screen.getByRole("menuitem", { name: "Skip" }));
-    await said("Skipped “refactor(cache): separate the cache configuration”.");
-    // A skipped review is done, so it moves to Done.
-    await waitFor(() => expect(within(screen.getByRole("list", { name: "Done" })).getByRole("button", { name: CACHE })).toBeInTheDocument());
+    expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toEqual(["Open", "Select", "Park", "Remove from the list", "Rerun"]);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Park" }));
+    await said("Parked “refactor(cache): separate the cache configuration”.");
+    // A parked review moves to Parked.
+    await waitFor(() => expect(within(screen.getByRole("list", { name: "Parked" })).getByRole("button", { name: CACHE })).toBeInTheDocument());
     await waitFor(() => expect(within(screen.getByRole("status")).getByRole("button", { name: "Undo" })).toBeEnabled(), { timeout: 2_000 });
     fireEvent.click(within(screen.getByRole("status")).getByRole("button", { name: "Undo" }));
     await waitFor(() => expect(within(screen.getByRole("list", { name: "Ready to approve" })).getByRole("button", { name: CACHE })).toBeInTheDocument());
-    expect(host.calls("skip")).toEqual([[RUN], [RUN, "--undo"]]);
+    expect(host.calls("park")).toEqual([[RUN], [RUN, "--undo"]]);
 
     await choose(TITLE, "Remove from the list");
     await said("Removed “refactor(cache): separate the cache configuration” from the list.");
@@ -220,11 +220,11 @@ describe("the page's tabs", () => {
     expect(host.calls("show-review")).toEqual([[RUN]]);
   }, 30_000);
 
-  it("offers only the row actions whooper-status lists for the review, such as Skip alone while it runs", async () => {
+  it("offers only the row actions whooper-status lists for the review, such as Park alone while it runs", async () => {
     renderWithFakeHost({ openOnReady: "/" });
     await list("Reviewing");
     fireEvent.click(screen.getByRole("button", { name: /^Actions for feat\(api\)/ }));
-    expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toEqual(["Open", "Select", "Skip"]);
+    expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toEqual(["Open", "Select", "Park"]);
   });
 
   it("pauses and resumes Whooper, and polls now, from any tab's header", async () => {
@@ -332,7 +332,7 @@ describe("the page's tabs", () => {
     host.open(`/reviews/${EARLIER}`);
     await screen.findByText(/Review 1 of 2, read-only/, undefined, { timeout: 15_000 });
     expect(rail()).toBeInTheDocument();
-    // Skip each review that waits on you, from a list.
+    // Park each review that waits on you, from a list.
     host.open("/");
     for (const title of await waitFor(() => {
       const waiting = ["Ready to approve", "Needs a look", "Review failed"].flatMap((name) => titlesIn(screen.getByRole("list", { name })));
@@ -340,9 +340,9 @@ describe("the page's tabs", () => {
       return waiting as string[];
     }))
     {
-      await choose(title, "Skip");
-      // Each skip holds the row actions for HOLD_MS after its reply.
-      await screen.findByText(`Skipped “${title}”.`);
+      await choose(title, "Park");
+      // Each park holds the row actions for HOLD_MS after its reply.
+      await screen.findByText(`Parked “${title}”.`);
       await new Promise((resolve) => setTimeout(resolve, HOLD_MS + 50));
     }
     await waitFor(() => expect(tab("Reviews")).toHaveTextContent(/^Reviews$/));
@@ -409,7 +409,7 @@ describe("selecting rows to act on several reviews at once", () => {
       expect(box(0)).toBeChecked();
       expect(boxes(reviews).every((b) => shown(b))).toBe(true);
       expect(bar()).toHaveTextContent("1 selected in Ready to approve");
-      expect(barButtons()).toEqual(["Skip", "Remove from the list", "Rerun", "Clear"]);
+      expect(barButtons()).toEqual(["Park", "Remove from the list", "Rerun", "Clear"]);
 
       // Shift and a click checks every row of its section from the last one checked to it, and unchecks the same way.
       shiftClick(box(2));
@@ -424,12 +424,12 @@ describe("selecting rows to act on several reviews at once", () => {
       expect(bar()).toHaveTextContent("2 selected in 2 sections");
       fireEvent.click(box(3));
 
-      // A running review offers only Skip; the bar offers each action that fits any checked row, with how many it fits.
+      // A running review offers only Park; the bar offers each action that fits any checked row, with how many it fits.
       fireEvent.click(box(5));
       expect(box(5).closest("ul")).toHaveAttribute("aria-label", "Reviewing");
-      expect(barButtons()).toEqual(["Skip all 2", "Remove 1 of 2 from the list", "Rerun 1 of 2", "Clear"]);
+      expect(barButtons()).toEqual(["Park all 2", "Remove 1 of 2 from the list", "Rerun 1 of 2", "Clear"]);
       fireEvent.click(box(0));
-      expect(barButtons()).toEqual(["Skip", "Clear"]);
+      expect(barButtons()).toEqual(["Park", "Clear"]);
       // A click selects the row it checks or unchecks, and x then checks it again.
       fireEvent.click(box(5));
       expect(bar()).toBeNull();
@@ -461,7 +461,7 @@ describe("selecting rows to act on several reviews at once", () => {
     }
   });
 
-  it("skips the selected reviews with one call, with Undo, removes them to Past reviews, which restores them, and reruns them", async () => {
+  it("parks the selected reviews with one call, with Undo, removes them to Past reviews, which restores them, and reruns them", async () => {
     const host = renderWithFakeHost({ openOnReady: "/" });
     const reviews = await sections();
     const [first, second] = runs(reviews);
@@ -469,14 +469,14 @@ describe("selecting rows to act on several reviews at once", () => {
       for (const id of ids) fireEvent.click(reviews.querySelector(`[data-row="${id}"] .w-row-check`)!);
     };
     select(first, second);
-    fireEvent.click(await barButton("Skip all 2"));
-    await said("Skipped 2 reviews.");
-    expect(host.calls("skip")).toEqual([["--item", first, "--item", second]]);
+    fireEvent.click(await barButton("Park all 2"));
+    await said("Parked 2 reviews.");
+    expect(host.calls("park")).toEqual([["--item", first, "--item", second]]);
     expect(bar()).toBeNull();
-    await waitFor(() => expect(runsIn("Done")).toEqual([first, second]));
+    await waitFor(() => expect(runsIn("Parked")).toEqual([first, second]));
     fireEvent.click(await enabledIn(() => within(screen.getByRole("status")).getByRole("button", { name: "Undo" })));
-    await waitFor(() => expect(runsIn("Done")).toEqual([]));
-    expect(host.calls("skip").slice(1)).toEqual([["--item", first, "--item", second, "--undo"]]);
+    await waitFor(() => expect(runsIn("Parked")).toEqual([]));
+    expect(host.calls("park").slice(1)).toEqual([["--item", first, "--item", second, "--undo"]]);
 
     select(first, second);
     fireEvent.click(await barButton("Remove all 2 from the list"));

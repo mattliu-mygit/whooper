@@ -1279,7 +1279,7 @@ export function createPageStore(link: HostLink) {
    * one after another, such as 32, 32, and 18 for "Remove all 82"; after each call but the last,
    * progress hears how many runs it has acted on of how many. */
   async function actOn(
-    action: "skip" | "stop" | "remove" | "retry" | "review-anyway" | "start-now" | "queue-remove",
+    action: "park" | "stop" | "remove" | "retry" | "review-anyway" | "start-now" | "queue-remove",
     ids: readonly string[],
     flags: string[] = [],
     progress?: (done: number, total: number) => void,
@@ -1675,8 +1675,8 @@ export function createPageStore(link: HostLink) {
         { ms: OPEN_FILE_WAIT_MS, message: "Prompting Time didn't answer. It may be older than Whooper's page: quit and reopen Prompting Time after updating it." },
       );
     },
-    /** Skip, Remove, and Rerun review, whose action keeps its old name, retry, act on the open review. */
-    skip: (undo = false) => act("skip", [runId(), ...(undo ? ["--undo"] : [])]),
+    /** Park, Remove, and Rerun review, whose action keeps its old name, retry, act on the open review. */
+    park: (undo = false) => act("park", [runId(), ...(undo ? ["--undo"] : [])]),
     remove: (undo = false) => act("remove", [runId(), ...(undo ? ["--undo"] : [])]),
     retry: () => act("retry", [runId()]),
     /** Stop: stops the open review, which stalled, and which then nothing retries on its own. */

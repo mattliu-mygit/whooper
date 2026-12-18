@@ -51,7 +51,7 @@ import { commentLabel, startWords } from "./text";
 // commands would: drafts change by whooper-draft's rules and refusals, a submit builds
 // whooper-submit's request and asks confirmSubmit first, or is refused as whooper-submit refuses a
 // comment outside the diff, an unsafe approval, or an @-mention, an ask answers at once, settings
-// save by whooper-settings set's checks and refusals, and skip, remove, retry, pause, and resume
+// save by whooper-settings set's checks and refusals, and park, remove, retry, pause, and resume
 // change what status, reviews, and show-review print, after which it says which files changed;
 // given --item for several reviews, they act on each and print each one's result, as Whooper does.
 // It refuses an action the manifest does not declare, as Prompting Time does, answers a call past
@@ -113,7 +113,7 @@ export interface FakeHostOptions {
   status?: Partial<WhooperStatus>;
   /** What whooper-settings get prints, in place of the fixture's settings. */
   settings?: Record<string, unknown>;
-  /** The runs whose PRs the fake check's sync finds merged, which it skips with the reason merged. */
+  /** The runs whose PRs the fake check's sync finds merged, which puts their reviews in Done. */
   syncMerged?: string[];
   /** What whooper check prints once its round started the reviews that may start; "Nothing new to
    * review" without it. */
@@ -123,7 +123,7 @@ export interface FakeHostOptions {
    * earlier review. Without it, every check reads no PR. */
   checkHead?: (runId: string) => Partial<Shown> | null;
   /** The error a call of action with args fails with instead of running, as whooper-rerun's when gh
-   * can't reach GitHub; null runs it. For skip, remove, and retry it is asked for each run, with the
+   * can't reach GitHub; null runs it. For park, remove, and retry it is asked for each run, with the
    * run ID first, as for a call that names one run. */
   refuse?: (action: string, args: string[]) => string | null;
   /** What a call of action with args waits for before it runs, as a slow command keeps the page
@@ -386,12 +386,13 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
   const decisionChanges = new Map<string, DecisionChange[]>();
   /** The runs whose submit claimed submit.json and posts. */
   const posting = new Set<string>();
-  // The reviews the status starts with marked as skipped or removed stay so until the page undoes it.
+  // The reviews the status starts with parked or removed stay so until the page undoes it. The fake
+  // parks a run, where Whooper parks the run's PR.
   const start = { ...fixtures.status(), ...options.status }.reviews;
-  const skipped = new Set(start.filter((review) => review.skipped_by_user).map((review) => review.run_id));
+  const parked = new Set(start.filter((review) => review.hold === "parked").map((review) => review.run_id));
   const removed = new Set(start.filter((review) => review.removed_by_user).map((review) => review.run_id));
-  /** The reason a sync wrote in each run's skip, which Undo skip deletes with the skip. */
-  const skipReasons = new Map<string, string>();
+  /** The runs whose PRs the fake check's sync found merged. */
+  const merged = new Set<string>();
   /** When the page reran each run, whose review the fake never starts, so the rerun stays queued, and
    * whether Review anyway queued it as a full review. */
   const reruns = new Map<string, { at: string; forced: boolean }>();
@@ -520,7 +521,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     return found;
   }
 
-  /** What skip, remove, and retry read of a run: its record, or for a review a test's status lists
+  /** What park, remove, and retry read of a run: its record, or for a review a test's status lists
    * without one, what the status says of it. */
   function runOf(runId: string, command: string): { repo: string; pr: number; head_sha: string; outcome: Shown["outcome"] } {
     const found = records.get(runId);
@@ -589,20 +590,20 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     const base: WhooperStatus = { ...fixtures.status(), ...structuredClone(options.status) };
     if (base.cleanups) base.cleanups = base.cleanups.filter((c) => !cleaned.has(c.id));
     for (const review of base.reviews) {
-      review.skipped_by_user = skipped.has(review.run_id);
-      if (skipReasons.has(review.run_id)) review.skip_reason = skipReasons.get(review.run_id);
+      review.hold = parked.has(review.run_id) ? "parked" : null;
+      if (merged.has(review.run_id)) review.pr_state = "merged";
       review.removed_by_user = removed.has(review.run_id);
       if (submitted.has(review.run_id)) review.submitted = { event: decisionChanges.get(review.run_id)?.at(-1)?.to ?? draftsOf(review.run_id).event, at: "2031-07-27T15:40:00-07:00" };
-      if (review.skipped_by_user || review.removed_by_user || review.submitted) review.needs_you = false;
+      if (review.hold || review.removed_by_user || review.submitted || merged.has(review.run_id)) review.needs_you = false;
       // A review whooper stop stopped fails, as stopped by the user, with no progress.
       if (stopped.has(review.run_id)) {
         review.outcome = "failed";
         review.progress = null;
         review.cause = { id: "stopped_by_user", summary: "You stopped the review", scope: "pr" };
       }
-      // The fake runs no review, so a rerun stays queued, starting as userStart says. A skip after it
+      // The fake runs no review, so a rerun stays queued, starting as userStart says. A park after it
       // holds it back.
-      const rerun = review.skipped_by_user ? undefined : reruns.get(review.run_id);
+      const rerun = review.hold ? undefined : reruns.get(review.run_id);
       review.rerun_queued_at = rerun?.at ?? null;
       review.rerun_forced = rerun?.forced ?? false;
       review.rerun_runs_now = false;
@@ -625,8 +626,8 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       const words = startWords(queued.kind, start, ahead).replace(`${queued.kind} queued · `, `${queued.kind} · `);
       return { ...queued, start, ahead, starts_at: null, words, can_start: false };
     });
-    // In status format 2, a removed review leaves the items, and a skipped or submitted one is done,
-    // with no dot, and can't be skipped again.
+    // In status format 2, a removed review leaves the items, a parked one is parked, and a submitted
+    // one or a merged PR's is done, each with no dot, and a parked one can't be parked again.
     base.items = base.items.filter((item) => !removed.has(item.id));
     // As review_item words it, a queued rerun moves its review to Reviewing, and its line keeps the
     // repo's name and the author but says the rerun in place of what the review said.
@@ -649,15 +650,16 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       item.detail = (item.detail ?? "").replace(before.words, review.next_review.words);
       item.actions = item.actions?.filter((action) => action !== "start-now");
     }
-    for (const item of base.items)
-      if (skipped.has(item.id) || submitted.has(item.id)) {
-        item.group = "done";
-        item.dot = "idle";
-        item.actions = item.actions?.filter((action) => action !== "skip");
-        // As review_item words it, a sync's skip shows its reason, such as merged, in place of the standing.
-        const reason = skipReasons.get(item.id);
-        if (reason && item.detail) item.detail = [...item.detail.split(" · ").slice(0, -1), reason].join(" · ");
-      }
+    for (const item of base.items) {
+      const standing = parked.has(item.id) ? "parked" : merged.has(item.id) ? "merged" : submitted.has(item.id) ? "submitted" : null;
+      if (!standing) continue;
+      item.group = standing === "parked" ? "parked" : "done";
+      item.dot = "idle";
+      if (standing === "parked") item.actions = item.actions?.filter((action) => action !== "park");
+      if (standing === "submitted") item.actions = item.actions?.filter((action) => action !== "park");
+      // As review_item words it, a parked review and a merged PR's say so in place of the standing.
+      if (standing !== "submitted" && item.detail) item.detail = [...item.detail.split(" · ").slice(0, -1), standing].join(" · ");
+    }
     if (lastSync) base.sync = lastSync;
     if (roundStep) base.round = { ...base.round, running: true, step: roundStep };
     // As status_v2 in lib/whooper.py words it, a cause that stops every review outranks a pause.
@@ -699,7 +701,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
           : null,
       cause: r.cause,
       head_sha: r.head_sha,
-      skipped_by_user: skipped.has(runId),
+      hold: parked.has(runId) ? "parked" : null,
       removed_by_user: removed.has(runId),
       overview: null,
       overview_problems: [],
@@ -897,16 +899,31 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     return { text: [`Submit this review to ${repo}#${pr}?`, JSON.stringify(request, null, 2)].join("\n"), request };
   }
 
-  /** Marks or unmarks a run as whooper-skip and whooper-remove do, and prints what it did. */
+  /** Parks or unparks a run's PR as whooper park does, and prints what it did. It stops a review that
+   * runs; the fake has no review to stop. */
+  function park(runId: string, ...flags: string[]): string {
+    const r = runOf(runId, "whooper-park");
+    const name = `${r.repo}#${r.pr}`;
+    const intent = `prs/${r.repo.replace("/", "-")}-${r.pr}/intent.json`;
+    if (flags.includes("--undo")) {
+      if (!parked.delete(runId)) return `${name} is not parked`;
+      changed([intent]);
+      return `unparked ${name}; the next round reviews it when there is work`;
+    }
+    if (parked.has(runId)) return `${name} is already parked`;
+    parked.add(runId);
+    changed([intent]);
+    return `parked ${name}; Whooper starts no review of it until bin/whooper park ${runId} --undo`;
+  }
+
+  /** Marks or unmarks a run as whooper-remove does, and prints what it did. */
   function mark(marks: Set<string>, command: string, word: string, runId: string, ...flags: string[]): string {
     const r = runOf(runId, command);
-    // whooper-skip stops a review that runs; the fake has no review to stop.
-    if (r.outcome === "running" && command !== "whooper-skip")
+    if (r.outcome === "running")
       throw new Error(`${command}: the review is still running; ${command.slice(8)} it once it ends`);
     const name = `${runId} (${r.repo}#${r.pr})`;
     if (flags.includes("--undo")) {
       if (!marks.delete(runId)) return `${name} is not marked as ${word}`;
-      if (word === "skipped") skipReasons.delete(runId);
       changed([`runs/${runId}/${word}-by-user`]);
       return `unmarked ${name} as ${word}`;
     }
@@ -932,13 +949,13 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     });
   }
 
-  /** skip, remove, or retry on one run, as a call that names it alone. */
+  /** park, remove, or retry on one run, as a call that names it alone. */
   function actOnRun(action: string, runId: string, flags: string[]): string {
     const refusal = options.refuse?.(action, [runId, ...flags]);
     if (refusal) throw new Error(refusal);
     switch (action) {
-      case "skip":
-        return mark(skipped, "whooper-skip", "skipped", runId, ...flags);
+      case "park":
+        return park(runId, ...flags);
       case "remove":
         return mark(removed, "whooper-remove", "removed", runId, ...flags);
       case "stop":
@@ -972,6 +989,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         const r = runOf(runId, "whooper-rerun");
         const forced = action === "review-anyway";
         removed.delete(runId);
+        parked.delete(runId);
         reruns.set(runId, { at: "2031-07-27T15:40:00-07:00", forced });
         changed([`rechecks/${r.repo.replace("/", "-")}-${r.pr}.json`]);
         const what = `${forced ? "a full review" : "another review"} of ${r.repo}#${r.pr} at ${r.head_sha}`;
@@ -981,7 +999,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     }
   }
 
-  /** skip, remove, or retry as Whooper runs them: on the one run ID, printing its line, or on each
+  /** park, remove, or retry as Whooper runs them: on the one run ID, printing its line, or on each
    * --item, printing each run's line or refusal. */
   function actOnRuns(action: string, args: string[]): string | BatchResults {
     const items = args.flatMap((arg, i) => (args[i - 1] === "--item" ? [arg] : []));
@@ -1258,8 +1276,8 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
 
   /** As whooper check: the round it asks for syncs, fetches, polls, and starts reviews, each step in
    * whooper-status's round.step as it reaches it, after what options.wait waits for with the step as
-   * its argument, then prints what it started (options.checked). Its sync skips the merged PRs'
-   * reviews, as whooper-sync does. */
+   * its argument, then prints what it started (options.checked). Its sync puts the merged PRs'
+   * reviews in Done, as whooper-sync does. */
   async function check(): Promise<string> {
     const refusal = options.refuse?.("check", []);
     if (refusal) throw new Error(refusal);
@@ -1279,14 +1297,11 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     return `${options.checked ?? "Nothing new to review"}\n`;
   }
 
-  /** As the round's sync: skips the merged PRs' reviews that are not skipped yet, and saves what it did
-   * as the last sync. */
+  /** As the round's sync: finds the merged PRs not found merged yet, which puts their reviews in Done,
+   * and saves what it did as the last sync. */
   function sync() {
-    const merged = (options.syncMerged ?? []).filter((id) => !skipped.has(id));
-    for (const id of merged) {
-      skipped.add(id);
-      skipReasons.set(id, "merged");
-    }
+    const found = (options.syncMerged ?? []).filter((id) => !merged.has(id));
+    for (const id of found) merged.add(id);
     const asked = { ...fixtures.status(), ...options.status }.sync?.to_ask ?? 0;
     const now = new Date().toISOString();
     lastSync = {
@@ -1295,16 +1310,16 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         started_at: now,
         ended_at: now,
         result: "done",
-        message: merged.length > 0 ? `${merged.length} merged and skipped` : `nothing changed; ${asked} open PRs`,
+        message: found.length > 0 ? `${found.length} merged` : `nothing changed; ${asked} open PRs`,
         asked,
         calls: 1,
-        counts: { skipped_merged: merged.length, open: asked - merged.length },
+        counts: { merged: found.length, open: asked - found.length },
         rate_limit: null,
         errors: [],
       },
-      to_ask: asked - merged.length,
+      to_ask: asked - found.length,
     };
-    changed(["sync/last.json", ...merged.map((id) => `runs/${id}/skipped-by-user`)]);
+    changed(["sync/last.json"]);
   }
 
   async function run(action: string, args: string[]): Promise<unknown> {
@@ -1317,7 +1332,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     if (action === "explain-code") return explainCode(args);
     if (action === "check") return check();
     await options.wait?.(action, args);
-    if (action === "skip" || action === "stop" || action === "remove" || action === "retry" || action === "review-anyway" || action === "start-now" || action === "queue-remove")
+    if (action === "park" || action === "stop" || action === "remove" || action === "retry" || action === "review-anyway" || action === "start-now" || action === "queue-remove")
       return actOnRuns(action, args);
     const refusal = options.refuse?.(action, args);
     if (refusal) throw new Error(refusal);
@@ -1758,7 +1773,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       });
     },
     /** Runs one of the manifest's actions as Whooper from a terminal would, past the page, such as a
-     * skip, which then says which files changed. */
+     * park, which then says which files changed. */
     fromTerminal: (action: string, args: string[]) => run(action, args),
     /** Saves ask `id` answered, as a whooper ask the page started before it went away and came back
      * does when its answer comes, and says the ask's file changed. */

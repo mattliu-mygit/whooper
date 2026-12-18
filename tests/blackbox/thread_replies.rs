@@ -167,13 +167,11 @@ fn the_users_own_replies_bots_and_replies_the_newest_review_saw_queue_nothing() 
 }
 
 #[test]
-fn no_reply_follow_up_after_an_approval_a_skip_or_for_a_pr_that_is_not_open() {
+fn no_reply_follow_up_after_an_approval_a_park_or_for_a_pr_that_is_not_open() {
     type Setup = fn(&Rebases, &std::path::Path, &str);
     let cases: [(&str, Setup); 4] = [
         ("an approval", |_, run, head| posted(run, head, "APPROVE")),
-        ("a review the user skipped", |_, run, _| {
-            fs::write(run.join("skipped-by-user"), "").unwrap()
-        }),
+        ("a PR the user parked", |_, run, _| park(run)),
         ("a merged PR", |r, _, head| on_github(r, "MERGED", head)),
         ("a closed PR", |r, _, head| on_github(r, "CLOSED", head)),
     ];

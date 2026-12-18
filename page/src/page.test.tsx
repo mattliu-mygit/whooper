@@ -449,20 +449,20 @@ describe("Whooper's page with the fake host", () => {
     expect(again.closest("[data-annotation-slot]")).not.toBe(slot);
   }, 30_000);
 
-  it("skips and removes the review from its header, and undoes either", async () => {
+  it("parks and removes the review from its header, and undoes either", async () => {
     const host = renderWithFakeHost(OPEN);
     await thread("config_test.go:18");
-    fireEvent.click(await screen.findByRole("button", { name: "Skip" }));
-    expect(await screen.findByText("Skipped")).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "Park" }));
+    expect(await screen.findByText("Parked")).toBeInTheDocument();
     fireEvent.click(await enabled(() => screen.getByRole("button", { name: "Undo" })));
-    expect(await screen.findByRole("button", { name: "Skip" })).toBeInTheDocument();
-    expect(host.calls("skip")).toEqual([[RUN], [RUN, "--undo"]]);
+    expect(await screen.findByRole("button", { name: "Park" })).toBeInTheDocument();
+    expect(host.calls("park")).toEqual([[RUN], [RUN, "--undo"]]);
 
     fireEvent.click(await enabled(() => screen.getByRole("button", { name: "Remove" })));
     const banner = await screen.findByRole("note");
     expect(banner).toHaveTextContent("Removed from your lists");
-    // A removed review can't be skipped or removed again, only restored.
-    expect(screen.queryByRole("button", { name: "Skip" })).not.toBeInTheDocument();
+    // A removed review can't be parked or removed again, only restored.
+    expect(screen.queryByRole("button", { name: "Park" })).not.toBeInTheDocument();
     fireEvent.click(await enabled(() => within(banner).getByRole("button", { name: "Restore" })));
     await waitFor(() => expect(screen.queryByRole("note")).not.toBeInTheDocument());
     expect(host.calls("remove")).toEqual([[RUN], [RUN, "--undo"]]);
@@ -471,12 +471,12 @@ describe("Whooper's page with the fake host", () => {
   it("holds the action buttons after an action, also on the review Prompting Time opens next", async () => {
     const host = renderWithFakeHost(OPEN);
     await thread("config_test.go:18");
-    fireEvent.click(await screen.findByRole("button", { name: "Skip" }));
-    expect(await screen.findByText("Skipped")).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "Park" }));
+    expect(await screen.findByText("Parked")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Undo" })).toBeDisabled();
     expect(within(screen.getByRole("region", { name: "Submit review" })).getByRole("button", { name: "Submit review" })).toBeDisabled();
-    // Prompting Time opens the next review under Needs you, since the skip moved this one to Done, and
-    // a second click meant for Skip must not rerun it.
+    // Prompting Time opens the next review under Needs you, since the park moved this one to Parked, and
+    // a second click meant for Park must not rerun it.
     host.open("/reviews/20310727T005510Z-109");
     const rerun = await screen.findByRole("button", { name: "Rerun review" });
     expect(rerun).toBeDisabled();
@@ -485,13 +485,13 @@ describe("Whooper's page with the fake host", () => {
     expect(host.calls("retry")).toEqual([]);
   });
 
-  it("skips a review that still runs, which stops it", async () => {
+  it("parks a review that still runs, which stops it", async () => {
     const running = "20310727T014000Z-120";
     const host = renderWithFakeHost({ openOnReady: `/reviews/${running}` });
     expect(await screen.findByRole("heading", { name: "Reviewing…" })).toBeInTheDocument();
-    fireEvent.click(await screen.findByRole("button", { name: "Skip" }));
-    expect(await screen.findByText("Skipped")).toBeInTheDocument();
-    expect(host.calls("skip")).toEqual([[running]]);
+    fireEvent.click(await screen.findByRole("button", { name: "Park" }));
+    expect(await screen.findByText("Parked")).toBeInTheDocument();
+    expect(host.calls("park")).toEqual([[running]]);
     // Remove still waits for the review to end.
     expect(screen.queryByRole("button", { name: "Remove" })).not.toBeInTheDocument();
   });
@@ -632,7 +632,7 @@ describe("Whooper's page with the fake host", () => {
   it("shows an earlier version read-only, and new commits since the newest", async () => {
     renderWithFakeHost({ openOnReady: "/reviews/20310726T120000Z-107" });
     const note = await screen.findByText(/Review 1 of 2, read-only/);
-    expect(screen.queryByRole("button", { name: "Skip" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Park" })).not.toBeInTheDocument();
     expect(await within(screen.getByRole("region", { name: "Submit review" })).findByRole("button", { name: "Submit review" })).toBeDisabled();
     fireEvent.click(within(note.closest("[role=note]") as HTMLElement).getByRole("button", { name: "Open review 2" }));
     const commits = (await screen.findByText("New commits since this review")).closest("[role=note]");

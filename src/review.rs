@@ -70,7 +70,7 @@ use serde_json::{Value, json};
 use crate::config::{self, Whooper};
 use crate::fsx::{self, Exit, Object, Result, read_object, str_of};
 use crate::proc::{self, Ended};
-use crate::status::{NOT_REVIEWED, PROGRESS, SKIPPED_BY_USER, STOPPED_BY_USER, failure_cause};
+use crate::status::{NOT_REVIEWED, PROGRESS, STOPPED_BY_USER, failure_cause};
 use crate::work::{list_failed, mark_new_commits, write_record};
 use crate::{agent, checkouts, lock, prompt};
 
@@ -2149,9 +2149,14 @@ impl Review {
             if this.local.is_none() {
                 let _ = write_record(&this.whooper.state, &this.item, "failed");
             }
-            // A review the user skipped or stopped is not retried; any other goes on the recheck list.
-            if this.local.is_none() && !this.run.join(SKIPPED_BY_USER).exists() && !stopped_by_user
-            {
+            // A review the user parked or stopped is not retried; any other goes on the recheck
+            // list.
+            let parked = crate::intent::parked(
+                &this.whooper.state,
+                str_of(&this.item, "repo").unwrap_or_default(),
+                this.item["pr"].as_i64().unwrap_or(0),
+            );
+            if this.local.is_none() && !parked && !stopped_by_user {
                 let _ = list_failed(&this.whooper.state, &this.item);
             }
             this.finish();

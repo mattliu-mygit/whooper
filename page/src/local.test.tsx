@@ -69,7 +69,7 @@ describe("a review of local work", () => {
     expect(await screen.findByRole("menuitem", { name: "Restore to the list" })).toBeInTheDocument();
   }, 30_000);
 
-  it("is headed by its branch and checkout and offers Remove but no decision, Submit, Skip, or Rerun", async () => {
+  it("is headed by its branch and checkout and offers Remove but no decision, Submit, Park, or Rerun", async () => {
     const run = record();
     renderWithFakeHost({
       openOnReady: `/reviews/${NAME_RUN}`,
@@ -82,7 +82,7 @@ describe("a review of local work", () => {
     expect(screen.getByText(/^Local work in \/Users\/sam\/widgets · example-org\/widgets · with uncommitted changes/)).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /example-org\/widgets#/ })).toBeNull();
     await waitFor(() => expect(screen.queryByRole("button", { name: /^Decide/ })).toBeNull());
-    for (const name of ["Skip", "Rerun review"]) expect(screen.queryByRole("button", { name })).toBeNull();
+    for (const name of ["Park", "Rerun review"]) expect(screen.queryByRole("button", { name })).toBeNull();
     expect(screen.getByRole("button", { name: "Remove" })).toBeEnabled();
     expect(screen.queryByRole("region", { name: "Submit review" })).toBeNull();
     // The Ask panel shows the agent's conversations, with no question box or Swarm, and no capture starts here.

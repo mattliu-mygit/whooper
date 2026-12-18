@@ -25,9 +25,9 @@ function review(pr: number, fields: Partial<StatusReview> = {}, item: Partial<St
     { run_id: runId, repo: "example-org/widgets", pr, title, author: "alex", url: `https://github.com/example-org/widgets/pull/${pr}`,
       started_at: when.toISOString(), ended_at: ended, outcome: "reviewed", verdict: "look_first", skipped: false, findings: 1,
       safe_to_approve: false, submitted: null, needs_you: true, cause: null, head_sha: "1111111", pr_head_sha: "1111111",
-      skipped_by_user: false, removed_by_user: false, ...fields },
+      hold: null, removed_by_user: false, ...fields },
     { id: runId, group: "look", title, detail: `widgets#${pr} · @alex · 1 finding`, dot: "attention", project: null, updated_at: ended,
-      route: `/reviews/${runId}`, actions: ["retry", "skip", "remove"], ...item },
+      route: `/reviews/${runId}`, actions: ["retry", "park", "remove"], ...item },
   ];
 }
 const look = (pr: number) => review(pr);
@@ -35,10 +35,10 @@ const failed = (pr: number) =>
   review(pr, { outcome: "failed", verdict: null }, { group: "failed", dot: "error", detail: `widgets#${pr} · @alex · The review ran past its time limit` });
 const declined = (pr: number) =>
   review(pr, { skipped: true, findings: 0, needs_you: false, not_reviewed_reason: REASON },
-    { group: "not-reviewed", dot: "idle", detail: `widgets#${pr} · @alex · ${REASON}`, actions: ["review-anyway", "skip", "remove"] });
+    { group: "not-reviewed", dot: "idle", detail: `widgets#${pr} · @alex · ${REASON}`, actions: ["review-anyway", "park", "remove"] });
 const running = (pr: number) =>
   review(pr, { outcome: "running", ended_at: null, needs_you: false, verdict: null },
-    { group: "reviewing", dot: "running", actions: ["skip"], detail: `widgets#${pr} · @alex · reviewing since 8:00 AM` });
+    { group: "reviewing", dot: "running", actions: ["park"], detail: `widgets#${pr} · @alex · reviewing since 8:00 AM` });
 
 function statusOf(...pairs: [StatusReview, StatusItem][]): Partial<WhooperStatus> {
   const sorted = [...pairs].sort((a, b) => Date.parse(b[0].started_at) - Date.parse(a[0].started_at));

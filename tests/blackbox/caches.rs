@@ -72,7 +72,7 @@ fn rewrite_in_place(path: &Path, text: &str) {
 }
 
 /// Review runs of each kind whooper status tells apart: reviewed, failed, waiting, not reviewed,
-/// skipped, removed, submitted, carried forward, and running, each of its own PR, with a record of
+/// parked, removed, submitted, carried forward, and running, each of its own PR, with a record of
 /// one PR's newer head under prs/.
 fn runs(w: &Whooper) -> Vec<PathBuf> {
     let nit = findings(vec![finding("1", "include")], "approve_once_ci_passes");
@@ -82,7 +82,7 @@ fn runs(w: &Whooper) -> Vec<PathBuf> {
         "failed",
         "waiting",
         "not-reviewed",
-        "skipped",
+        "parked",
         "removed",
         "submitted",
         "rebased",
@@ -124,7 +124,7 @@ fn runs(w: &Whooper) -> Vec<PathBuf> {
                 .to_string(),
             )
             .unwrap(),
-            "skipped" => fs::write(run.join("skipped-by-user"), "merged\n").unwrap(),
+            "parked" => park(&run),
             "removed" => fs::write(run.join("removed-by-user"), "").unwrap(),
             "submitted" => fs::write(
                 run.join("submit.json"),
@@ -299,11 +299,6 @@ fn a_change_to_any_file_a_run_summary_comes_from_shows_at_once_even_at_the_same_
         },
         "needs_you",
         json!(false),
-    );
-    check(
-        &|| fs::write(run.join("skipped-by-user"), "closed\n").unwrap(),
-        "skip_reason",
-        json!("closed"),
     );
     check(
         &|| fs::write(run.join("removed-by-user"), "").unwrap(),

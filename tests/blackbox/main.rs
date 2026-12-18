@@ -32,6 +32,7 @@ mod local;
 mod locks;
 mod not_reviewed;
 mod parallel;
+mod park;
 mod queue_order;
 mod queued;
 mod rebases;

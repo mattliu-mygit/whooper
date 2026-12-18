@@ -149,7 +149,7 @@ fn outcome(saved: &Value, pr: i64) -> Value {
 }
 
 #[test]
-fn a_sync_skips_merged_and_closed_prs_reviews_flags_new_commits_and_undo_skip_sticks() {
+fn a_sync_puts_merged_and_closed_prs_reviews_in_done_without_a_mark_and_flags_new_commits() {
     let s = Sync::new([11, 12, 13, 14]);
     let new = |c: &str| format!("{c:0>40}");
     s.reply(
@@ -177,28 +177,27 @@ fn a_sync_skips_merged_and_closed_prs_reviews_flags_new_commits_and_undo_skip_st
     assert_eq!(saved["result"], "done");
     assert_eq!(saved["calls"], 1);
     assert_eq!(saved["asked"], 4);
-    assert_eq!(
-        saved["message"],
-        "1 merged and skipped, 1 closed and skipped, 1 with new commits"
-    );
+    assert_eq!(saved["message"], "1 merged, 1 closed, 1 with new commits");
     assert_eq!(saved["counts"]["open"], 1);
     assert_eq!(
         saved["rate_limit"],
         json!({"limit": 5000, "remaining": 4900, "reset_at": "2031-07-27T02:00:00Z", "cost": 1})
     );
     assert_eq!(outcome(&saved, 13)["new_commits"], 2);
-    assert_eq!(s.mark(11).as_deref(), Some("merged\n"));
-    assert_eq!(s.mark(12).as_deref(), Some("closed\n"));
-    assert_eq!(s.mark(13), None);
+    for pr in [11, 12, 13] {
+        assert_eq!(s.mark(pr), None);
+    }
     assert!(s.w.state.join("sync/last.json").exists());
 
     // The lists show the merged PR's review as done, with the word merged, and the open PR's new commits.
     let merged = s.review(11);
     assert_eq!(merged["needs_you"], false);
-    assert_eq!(merged["skip_reason"], "merged");
     assert_eq!(merged["pr_state"], "merged");
     assert_eq!(s.item(11)["group"], "done");
     assert!(s.item(11)["detail"].as_str().unwrap().ends_with("· merged"));
+    assert_eq!(s.review(12)["needs_you"], false);
+    assert_eq!(s.item(12)["group"], "done");
+    assert!(s.item(12)["detail"].as_str().unwrap().ends_with("· closed"));
     let moved = s.review(13);
     assert_eq!(moved["needs_you"], true);
     assert_eq!(moved["new_commits"], 2);
@@ -217,9 +216,7 @@ fn a_sync_skips_merged_and_closed_prs_reviews_flags_new_commits_and_undo_skip_st
     // A merged PR is not asked about again.
     assert_eq!(status["sync"]["to_ask"], 3);
 
-    // Undo skip stays undone: the merged PR is not asked again, and the closed one is not skipped again.
-    s.w.ok(&["skip", &run_id(11), "--undo"]);
-    s.w.ok(&["skip", &run_id(12), "--undo"]);
+    // The merged PR is not asked again, and the closed one stays done.
     s.reply(
         2,
         &[
@@ -235,29 +232,21 @@ fn a_sync_skips_merged_and_closed_prs_reviews_flags_new_commits_and_undo_skip_st
     assert_eq!(outcome(&again, 11)["outcome"], "not_asked");
     assert_eq!(outcome(&again, 12)["outcome"], "closed");
     assert_eq!(again["message"], "1 closed, 1 with new commits");
-    assert_eq!(s.mark(11), None);
-    assert_eq!(s.mark(12), None);
-    assert_eq!(s.review(11)["needs_you"], true);
+    assert_eq!(s.item(11)["group"], "done");
+    assert_eq!(s.item(12)["group"], "done");
 }
 
 #[test]
-fn a_closed_pr_that_reopens_gets_its_review_back_and_skip_closed_off_leaves_closed_prs_alone() {
+fn a_closed_pr_that_reopens_gets_its_review_back() {
     let s = Sync::new([12]);
     s.reply(1, &[("CLOSED", reviewed(), vec![reviewed()])], 4900);
     s.sync();
-    assert_eq!(s.mark(12).as_deref(), Some("closed\n"));
+    assert_eq!(s.item(12)["group"], "done");
     s.reply(2, &[open()], 4900);
     let saved = s.sync();
-    assert_eq!(outcome(&saved, 12)["outcome"], "reopened");
-    assert_eq!(s.mark(12), None);
-
-    let s = Sync::new([12]);
-    s.w.set_config("[repos.", "[sync]\nskip_closed = false\n\n[repos.");
-    s.reply(1, &[("CLOSED", reviewed(), vec![reviewed()])], 4900);
-    let saved = s.sync();
-    assert_eq!(outcome(&saved, 12)["outcome"], "closed");
-    assert_eq!(s.mark(12), None);
-    assert_eq!(s.review(12)["pr_state"], "closed");
+    assert_eq!(outcome(&saved, 12)["outcome"], "open");
+    assert_eq!(s.item(12)["group"], "look");
+    assert_eq!(s.review(12)["needs_you"], true);
 }
 
 #[test]
@@ -632,20 +621,13 @@ fn the_sync_settings_have_defaults_and_refuse_a_negative_interval() {
     let got: Value = serde_json::from_str(&w.ok(&["settings", "get"])).unwrap();
     assert_eq!(
         got["sync"],
-        json!({"interval_minutes": 15, "skip_closed": true, "settle_minutes": 5})
+        json!({"interval_minutes": 15, "settle_minutes": 5})
     );
     let out = w.run(&["settings", "set", r#"{"sync": {"settle_minutes": -1}}"#]);
     assert_eq!(out.status.code(), Some(1));
-    w.ok(&[
-        "settings",
-        "set",
-        r#"{"sync": {"skip_closed": false, "interval_minutes": 0}}"#,
-    ]);
+    w.ok(&["settings", "set", r#"{"sync": {"interval_minutes": 0}}"#]);
     let text = fs::read_to_string(&w.config).unwrap();
-    assert!(
-        text.contains("[sync]\nskip_closed = false\ninterval_minutes = 0"),
-        "{text}"
-    );
+    assert!(text.contains("[sync]\ninterval_minutes = 0"), "{text}");
     let out = w.run(&["settings", "set", r#"{"sync": {"interval_minutes": -1}}"#]);
     assert_eq!(out.status.code(), Some(1));
     w.set_config("interval_minutes = 0", "interval_minutes = 2.5");

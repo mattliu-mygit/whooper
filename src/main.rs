@@ -20,6 +20,7 @@ mod cleanups;
 mod code_explain;
 mod config;
 mod connections;
+mod decide;
 mod description;
 mod details;
 mod diff;
@@ -30,6 +31,7 @@ mod fsx;
 mod gaps;
 mod gh;
 mod gh_reads;
+mod intent;
 mod local;
 mod lock;
 mod poll;
@@ -157,8 +159,9 @@ enum Command {
         item: Vec<String>,
         run_id: Option<String>,
     },
-    /// Marks reviews skipped, or with --undo unmarks them.
-    Skip {
+    /// Parks the reviews' PRs, stopping a review that runs, so Whooper reviews none of them until
+    /// --undo unparks them or a rerun.
+    Park {
         #[arg(long = "item")]
         item: Vec<String>,
         run_id: Option<String>,
@@ -522,7 +525,7 @@ enum QueueAction {
     },
 }
 
-/// The runs rerun, start, skip, or remove acts on: the one run ID, or each --item once, in order.
+/// The runs rerun, start, park, or remove acts on: the one run ID, or each --item once, in order.
 fn runs_of(mut items: Vec<String>, run_id: Option<String>, command: &str) -> Result<Vec<String>> {
     match run_id {
         Some(id) if items.is_empty() => Ok(vec![id]),
@@ -565,6 +568,7 @@ fn print_each(runs: &[String], done: Vec<Result<String>>) -> Result<()> {
 }
 
 fn run(cli: Cli) -> Result<()> {
+    intent::migrate(&config::state_dir())?;
     match cli.command {
         Command::Settings { args } => {
             let config = config::load()?;
@@ -894,9 +898,9 @@ fn run(cli: Cli) -> Result<()> {
                 Command::Stop { item, run_id } => each(&runs_of(item, run_id, "stop")?, |run| {
                     work::stop(&state, run)
                 })?,
-                Command::Skip { item, run_id, undo } => {
-                    each(&runs_of(item, run_id, "skip")?, |run| {
-                        work::skip(&state, run, undo)
+                Command::Park { item, run_id, undo } => {
+                    each(&runs_of(item, run_id, "park")?, |run| {
+                        work::park(&state, run, undo)
                     })?
                 }
                 Command::Remove { item, run_id, undo } => {
@@ -971,7 +975,7 @@ fn usage(command: &str) -> Option<&'static str> {
         }
         "rerun" | "retry" => "usage: whooper rerun (<run-id> | --item <run-id>...) [--force-full]",
         "stop" => "usage: whooper stop (<run-id> | --item <run-id>...)",
-        "skip" => "usage: whooper skip (<run-id> | --item <run-id>...) [--undo]",
+        "park" => "usage: whooper park (<run-id> | --item <run-id>...) [--undo]",
         "remove" => "usage: whooper remove (<run-id> | --item <run-id>...) [--undo]",
         "queue" => {
             "usage: whooper queue move <owner/repo#123> (--before <owner/repo#123> | --after <owner/repo#123> | --top | --bottom) [--json] | remove (<owner/repo#123> | --item <owner/repo#123>...)"

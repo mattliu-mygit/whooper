@@ -327,7 +327,7 @@ fn a_description_goes_to_codex_in_its_own_folder_with_the_network_and_none_of_th
 fn queue_puts_each_chosen_pr_on_the_recheck_list_with_its_place_in_the_stack() {
     let w = Whooper::new();
     four(&w);
-    // 101 was reviewed at its head, and 104's newest review was skipped.
+    // 101 was reviewed at its head, and the user parked 104.
     let done = w
         .state
         .join("prs/example-org-example-repo-101")
@@ -344,7 +344,7 @@ fn queue_puts_each_chosen_pr_on_the_recheck_list_with_its_place_in_the_stack() {
         104,
         findings(vec![], "look_first"),
     );
-    fs::write(skipped.join("skipped-by-user"), "").unwrap();
+    park(&skipped);
 
     let preview = request(&w, &["#102"]);
     let first = pr_of(&preview, 101);
@@ -355,6 +355,10 @@ fn queue_puts_each_chosen_pr_on_the_recheck_list_with_its_place_in_the_stack() {
     );
     assert_eq!(first["notes"], json!(["reviewed at this head"]));
     assert_eq!(pr_of(&preview, 104)["queueable"], false);
+    assert_eq!(
+        pr_of(&preview, 104)["notes"],
+        json!(["you parked it; unpark it to review it again"])
+    );
 
     let out = request(&w, &["#102", "--queue"]);
     assert_eq!(out["queued"], 2);
@@ -417,7 +421,7 @@ fn queue_puts_each_chosen_pr_on_the_recheck_list_with_its_place_in_the_stack() {
         ),
         (json!(102), json!(2), json!(3))
     );
-    // Their place among the PRs the lists show, before any sync: 102, 103, and 104's skipped review,
+    // Their place among the PRs the lists show, before any sync: 102, 103, and 104's parked review,
     // from the stack the request read, as the page groups them; 101 has no review in the lists.
     assert_eq!(requests[0]["stack"]["position"], 1);
     assert_eq!(requests[0]["stack"]["size"], 3);

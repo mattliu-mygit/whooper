@@ -22,8 +22,7 @@ use serde_json::{Value, json};
 use crate::config::{Whooper, table};
 use crate::fsx::{self, Exit, Object, Result, read_object, str_of};
 use crate::proc::{self, Ended};
-use crate::status::SKIPPED_BY_USER;
-use crate::work::{list_again, newest_run, record_path, write_record};
+use crate::work::{list_again, record_path, write_record};
 
 /// A gh call that takes longer is stopped, as a sync's is.
 const GH_SECONDS: u64 = 60;
@@ -932,12 +931,8 @@ pub fn request(
                 queueable = false;
             }
             let item = work_key(pr);
-            let newest = newest_run(state, &pr.repo, pr.number);
-            if newest
-                .as_ref()
-                .is_some_and(|(run, _)| run.join(SKIPPED_BY_USER).exists())
-            {
-                pr_notes.push("you skipped its review; Undo skip to review it again".into());
+            if crate::intent::parked(state, &pr.repo, pr.number) {
+                pr_notes.push("you parked it; unpark it to review it again".into());
                 queueable = false;
             }
             let record = read_object(&record_path(state, &item));

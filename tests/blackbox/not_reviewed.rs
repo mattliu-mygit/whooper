@@ -67,15 +67,15 @@ fn a_review_the_agent_skipped_is_not_reviewed_with_its_reason_and_waits_on_no_on
             &json!(
                 "example-repo#12 · This untagged team ask is not small or mechanical: it rewrites the publisher."
             ),
-            &json!(["review-anyway", "skip", "remove"]),
+            &json!(["review-anyway", "park", "remove"]),
         )
     );
     // Not waiting on you: whooper reviews leaves it out once it is older than the span.
     let listed: Value = serde_json::from_str(&w.ok(&["reviews", "--since", "2099-01-01"])).unwrap();
     assert_eq!(listed["reviews"], json!([]));
-    // A skip moves it to Done, as for any review.
-    w.ok(&["skip", &id]);
-    assert_eq!(item_of(&read_status(&w), &id)["group"], "done");
+    // A park moves it to Parked, as for any review.
+    w.ok(&["park", &id]);
+    assert_eq!(item_of(&read_status(&w), &id)["group"], "parked");
 }
 
 /// A declined review of sample-org/plain-repo#12 at the PR's head, with gh reporting that head.

@@ -9,7 +9,7 @@ use serde_json::Value;
 use crate::fail;
 use crate::fsx::{self, Object, Result, read_object, str_of};
 use crate::lock;
-use crate::status::{REMOVED_BY_USER, SKIPPED_BY_USER};
+use crate::status::REMOVED_BY_USER;
 use crate::work::{MAX_FAILURES, newest_run, recheck_path, record_path, write_record};
 
 /// Whether item asks again for a review the user removed: the newest run of its PR is marked removed,
@@ -59,9 +59,10 @@ pub struct Selection {
 /// SIGKILL: it becomes failed, with one more failure. A record that says retry, which whooper rerun
 /// writes, lets its item through whatever earlier reviews did.
 ///
-/// While the newest run of the PR is marked removed, an item that asks for the same review again is
-/// dropped, unless its record says retry; while it is marked skipped, every item of the PR is, and a
-/// recheck-list item stays listed, so the review comes back once the user undoes the skip.
+/// While the user parked the PR (crate::decide::hold), every item of the PR is dropped, and a
+/// recheck-list item stays listed, so the review comes back once the user unparks it. While the
+/// newest run of the PR is marked removed, an item that asks for the same review again is dropped,
+/// unless its record says retry.
 ///
 /// A recheck-list item no longer waits once the poll lists its PR, since the poll carries the head the PR has now, once its record is done or has failed
 /// MAX_FAILURES times, once its PR is merged or closed (closed maps such PRs' URLs to their state, from
@@ -138,10 +139,15 @@ pub fn select_work(
             .unwrap_or(0);
         let repo = str_of(item, "repo").unwrap_or("");
         let url = format!("https://github.com/{repo}/pull/{}", item["pr"]);
+        let hold = crate::decide::hold(
+            crate::intent::read(state, repo, item["pr"].as_i64().unwrap_or(0)).as_ref(),
+        );
         let mut reason = None;
         if let Some(state_on_github) = closed.get(&url).filter(|_| from_list) {
             reason = Some(format!("{} on GitHub", state_on_github.to_lowercase()));
             finished.push(item.clone());
+        } else if hold == crate::decide::Hold::Parked {
+            reason = Some("parked by you".into());
         } else if !repos.contains_key(repo) {
             reason = Some(format!("the config has no [repos.\"{repo}\"] table"));
         } else if status == Some("running") {
@@ -173,10 +179,6 @@ pub fn select_work(
             if from_list {
                 finished.push(item.clone());
             }
-        } else if newest_run(state, repo, item["pr"].as_i64().unwrap_or(0))
-            .is_some_and(|(run, _)| run.join(SKIPPED_BY_USER).exists())
-        {
-            reason = Some("skipped by the user".into());
         }
         match reason {
             Some(reason) => drops.push((item.clone(), reason)),
@@ -317,7 +319,8 @@ fn select_from(
     keep: impl Fn(&Object) -> bool,
     repos: &Object,
 ) -> Result<Selection> {
-    // A sync marks reviews skipped, which decides what this selects, so the two never overlap.
+    // A sync queues reviews and carries reviews forward, which decides what this selects, so the
+    // two never overlap.
     let _sync = crate::sync::lock(state)?;
     let closed = closed_prs(state);
     let list = state.join("rechecks");
@@ -493,7 +496,7 @@ mod tests {
             );
         }
 
-        /// Makes the run run_id of item, marked removed or skipped by the user as remove and skip mark it.
+        /// Makes the run run_id of item, marked removed by the user as remove marks it.
         fn make_run(&self, run_id: &str, item: &Object, mark: Option<&str>) -> PathBuf {
             let run = self.path().join("runs").join(run_id);
             fs::create_dir_all(&run).unwrap();
@@ -877,10 +880,18 @@ mod tests {
     }
 
     #[test]
-    fn a_skipped_review_holds_back_every_review_of_its_pr_until_undone() {
+    fn a_parked_pr_holds_back_every_review_of_it_until_unparked() {
         let state = State::new();
         let listed = listed_again();
-        let skipped = state.make_run("20310801T150000Z-12", &listed, Some(SKIPPED_BY_USER));
+        state.make_run("20310801T150000Z-12", &listed, None);
+        let (repo, pr) = ("example-org/example-repo", 12);
+        crate::intent::write(
+            state.path(),
+            repo,
+            pr,
+            &crate::intent::Intent::Parked { at: 1 },
+        )
+        .unwrap();
         let standing = with(&item(), json!({"source": "github_request"}));
         let mut new_ask = listed.clone();
         new_ask["slack"]["ts"] = json!("1943198437.000200");
@@ -893,31 +904,26 @@ mod tests {
         ] {
             assert_eq!(
                 got(state.select(std::slice::from_ref(&polled), &[])),
-                (vec![], dropped(&polled, "skipped by the user"), vec![])
+                (vec![], dropped(&polled, "parked by you"), vec![])
             );
         }
-        // The recheck list's item for the PR stays on the list for after the undo.
+        // The recheck list's item for the PR stays on the list for after the unpark.
         assert_eq!(
             got(state.select(&[], std::slice::from_ref(&listed))),
-            (vec![], dropped(&listed, "skipped by the user"), vec![])
+            (vec![], dropped(&listed, "parked by you"), vec![])
         );
+        // A record that says retry does not get past it: whooper rerun unparks the PR first.
         state.record("head3.first_review.json", "retry", 0);
         assert_eq!(
             got(state.select(std::slice::from_ref(&standing), &[])),
-            (vec![standing.clone()], vec![], vec![])
+            (vec![], dropped(&standing, "parked by you"), vec![])
         );
         state.record("head3.first_review.json", "failed", 1);
-        // Undone, as skip --undo leaves it, the run holds nothing back.
-        fs::remove_file(skipped.join(SKIPPED_BY_USER)).unwrap();
+        // Unparked, as park --undo leaves it, nothing is held back.
+        crate::intent::clear(state.path(), repo, pr).unwrap();
         assert_eq!(
             got(state.select(&[], std::slice::from_ref(&listed))),
             (vec![listed.clone()], vec![], vec![])
-        );
-        // Only the PR's newest run counts: a skip of an earlier review holds nothing back.
-        state.make_run("20310801T140000Z-12", &listed, Some(SKIPPED_BY_USER));
-        assert_eq!(
-            got(state.select(std::slice::from_ref(&standing), &[])),
-            (vec![standing], vec![], vec![])
         );
     }
 
