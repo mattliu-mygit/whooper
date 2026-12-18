@@ -21,7 +21,7 @@ use crate::env_reviews::{OnProvider, environment, reviewed};
 /// A claude that reviews as env_reviews' agent does and answers each ask with what it found: how
 /// many turns its session store held, the session it resumed, a.txt in the folder it runs in, and
 /// whether new.txt is there. A prompt with EDIT appends a line to a.txt and adds new.txt; one with
-/// SLOW waits 2 seconds first; one with SLEEP writes its pid and sleeps. Each ask keeps its
+/// SLOW waits 2 seconds first, one with WAIT 8; one with SLEEP writes its pid and sleeps. Each ask keeps its
 /// arguments, prompt, and working folder in <fakes>/asks/<pid>/.
 fn asker(w: &Whooper) {
     w.fake_claude("");
@@ -37,6 +37,7 @@ fn asker(w: &Whooper) {
      for a in "$@"; do case "$a" in --resume=*) resumed=${a#--resume=} ;; esac; done
      case "$prompt" in *SLEEP*) echo $$ > "${0%/*}/asleep.pid"; sleep 600 ;; esac
      case "$prompt" in *SLOW*) sleep 2 ;; esac
+     case "$prompt" in *WAIT*) sleep 8 ;; esac
      turns=0; [ -f "$store/s1.jsonl" ] && turns=$(wc -l < "$store/s1.jsonl" | tr -d ' ')
      mkdir -p "$store"; echo turn >> "$store/s1.jsonl"
      case "$prompt" in *EDIT*) echo edited >> a.txt; echo new > new.txt ;; esac
@@ -424,6 +425,28 @@ fn remove_deletes_the_snapshot() {
             .get("snapshot")
             .is_none()
     });
+}
+
+#[test]
+fn remove_during_an_ask_leaves_the_ask_to_answer() {
+    let (p, run) = provider_review();
+    let id = run_id(&run);
+    let asking = p
+        .whooper(&["ask", &id, "WAIT for it.", "--json"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    wait_for("the ask's environment", || !p.left().0.is_empty());
+    let out = p.whooper(&["remove", &id]).output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let out = asking.wait_with_output().unwrap();
+    answered(&out);
+    wait_for("the snapshot to go", || p.left() == (vec![], vec![]));
 }
 
 #[test]

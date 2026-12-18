@@ -418,9 +418,18 @@ pub fn check_level(agent: &str, level: ReviewLevel, name: &str, job: &str) -> Re
 /// Starts whooper clean --run run_id in a session of its own, whose parent is gone once it starts, so
 /// stop_tree, which finds what to stop through parent process IDs, never reaches it: it deletes the
 /// run's environments and snapshot within REAP_LIMIT, after this review, which pid is, ends; with
-/// ask, only that swarm agent's environments, and the swarm's snapshot once no other agent uses it.
-/// What it prints goes to run's REAPER_LOG.
+/// ask, only that ask's environments. What it prints goes to run's REAPER_LOG.
 pub fn spawn_reaper(run_id: &str, run: &Path, ask: Option<u64>) {
+    let mut args = vec!["--after".to_string(), std::process::id().to_string()];
+    args.extend(
+        ask.iter()
+            .flat_map(|n| ["--ask".to_string(), n.to_string()]),
+    );
+    spawn_clean(run_id, run, &args);
+}
+
+/// Starts whooper clean --run run_id with args, as spawn_reaper says.
+fn spawn_clean(run_id: &str, run: &Path, args: &[String]) {
     let Ok(me) = fsx::me() else {
         return;
     };
@@ -433,12 +442,8 @@ pub fn spawn_reaper(run_id: &str, run: &Path, ask: Option<u64>) {
         ])
         .arg(run.join(REAPER_LOG))
         .arg(me)
-        .args(["clean", "--run", run_id, "--after"])
-        .arg(std::process::id().to_string())
-        .args(
-            ask.iter()
-                .flat_map(|n| ["--ask".to_string(), n.to_string()]),
-        )
+        .args(["clean", "--run", run_id])
+        .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -452,14 +457,15 @@ pub fn spawn_reaper(run_id: &str, run: &Path, ask: Option<u64>) {
     }
 }
 
-/// Starts whooper clean --run run_id, as spawn_reaper does, when the run whose run directory is run
-/// keeps a setup snapshot on a provider, as Remove has it do: the snapshot goes, and asks about the
-/// review run on this Mac from then on.
+/// Starts whooper clean --run run_id --snapshot, as spawn_reaper starts its clean, when the run
+/// whose run directory is run keeps a setup snapshot on a provider, as Remove has it do: the snapshot
+/// goes, and asks about the review run on this Mac from then on. An ask that runs there meanwhile
+/// keeps its environment, which it deletes as it ends.
 pub fn delete_snapshot_later(run_id: &str, run: &Path) {
     let kept =
         fsx::read_json(&run.join("run.json")).is_some_and(|ran| ran["place"][SNAPSHOT].is_string());
     if kept {
-        spawn_reaper(run_id, run, None);
+        spawn_clean(run_id, run, &["--snapshot".to_string()]);
     }
 }
 

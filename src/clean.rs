@@ -664,8 +664,8 @@ fn leftovers_on(
 /// provider starts, it deletes only the environments of that ask's, and in its last pass takes the
 /// ask, after, out of the users of the run's snapshot, which stays (src/swarm_place.rs). The provider
 /// is the one run.json's place names, else the one eevee's config names for reviews, or swarms for
-/// --ask.
-pub fn reap(run_id: &str, after: Option<i32>, ask: Option<u64>) -> Result<()> {
+/// --ask. With --snapshot, as Remove starts it, it deletes only the snapshot, in one pass.
+pub fn reap(run_id: &str, after: Option<i32>, ask: Option<u64>, snapshot_only: bool) -> Result<()> {
     use crate::review::env_place::{self, REAP_LIMIT};
     use eevee_sandbox::types::SnapshotId;
     use std::sync::Arc;
@@ -690,7 +690,12 @@ pub fn reap(run_id: &str, after: Option<i32>, ask: Option<u64>) -> Result<()> {
     }
     let pass = || {
         let mut deleting = Vec::new();
-        match provider.list(&labels) {
+        // Remove's clean leaves the environments of asks that run from the snapshot.
+        let listed = match snapshot_only {
+            true => Ok(Vec::new()),
+            false => provider.list(&labels),
+        };
+        match listed {
             Ok(listed) => {
                 for env in listed {
                     let (provider, run, name) = (provider.clone(), run.clone(), spec.name.clone());
@@ -737,6 +742,9 @@ pub fn reap(run_id: &str, after: Option<i32>, ask: Option<u64>) -> Result<()> {
         }
     };
     pass();
+    if snapshot_only {
+        return Ok(());
+    }
     let waited = std::time::Instant::now() + Duration::from_secs(10);
     if let Some(pid) = after {
         // SAFETY: kill with signal 0 only asks whether the process exists.
