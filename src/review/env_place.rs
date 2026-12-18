@@ -1091,8 +1091,9 @@ impl Place {
 
     /// Ends a swarm agent's use of the provider: deletes what of its own the provider still lists, as
     /// an environment eevee's delete left going when a stop ended it. The swarm's snapshot stays for
-    /// its other agents (swarm_place::release).
-    pub fn end_agent(self) {
+    /// its other agents (swarm_place::release), which comes after this, so no environment from the
+    /// snapshot still runs as it goes.
+    pub fn end_agent(&self) {
         self.ended.store(true, Ordering::SeqCst);
         let mut labels = run_labels(&self.owner, &self.run_id);
         labels.insert("job".into(), "swarm".into());
