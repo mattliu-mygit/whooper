@@ -41,6 +41,15 @@ macro_rules! fail {
 
 pub type Object = Map<String, Value>;
 
+/// Says what an action does now, such as "Committing fix 2 of 4", to Prompting Time, which shows it in
+/// the action's confirmation while the action runs: the file $PROMPTING_TIME_PROGRESS names, written
+/// whole (write_file). Nothing without the variable, or when the write fails.
+pub fn progress(text: &str) {
+    if let Some(path) = std::env::var_os("PROMPTING_TIME_PROGRESS") {
+        let _ = write_file(Path::new(&path), text, false);
+    }
+}
+
 /// Writes text to path through a temporary file beside it, which then replaces it, so a failure leaves
 /// the old file whole and a program watching the folder, such as Prompting Time, never reads half a
 /// file. A file that already exists keeps its mode. With exclusive, the write fails with

@@ -1616,6 +1616,10 @@ Approve with fixes committed, beside Comment and Approve, while at least one fix
 `comment` and `patch_sha256`, and `if_refused`, the comments that post in place of the fixed ones if
 GitHub refuses the push, so the fingerprint covers all of it. It also prints a line naming the
 repository, the branch, and how many commits it pushes, which Prompting Time's confirmation shows.
+While it runs, submit writes each step, such as `Committing fix 2 of 4`, `Pushing to <repo> branch
+<branch>`, and `Posting the review`, to the file `$PROMPTING_TIME_PROGRESS` names, which Prompting
+Time's confirmation shows in place of Sending….
+
 The not-safe-to-approve check (exit 11) counts a comment whose fix is pushed as addressed, and a
 look-first verdict as lifted once every finding but nits has a fix that pushes; it counts none
 when it already knows nothing will push, as for a fork whose author doesn't allow maintainers' edits,

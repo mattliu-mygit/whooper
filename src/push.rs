@@ -116,6 +116,7 @@ pub fn push(
     }
     let _held = crate::lock::clone_write(&clone.join(".git"))?;
     if git(clone, &["cat-file", "-e", &format!("{head}^{{commit}}")]).is_err() {
+        crate::fsx::progress("Fetching the PR's head");
         git(
             clone,
             &["fetch", "--quiet", "--no-write-fetch-head", "origin", head],
@@ -129,7 +130,8 @@ pub fn push(
     let in_index = |args: &[&str], input: Option<&str>| git_fed(clone, args, input, Some(&index));
     in_index(&["read-tree", head], None).map_err(|why| die("couldn't read the PR's head", why))?;
     let mut new = head.to_string();
-    for (file, text) in patches {
+    for (i, (file, text)) in patches.iter().enumerate() {
+        crate::fsx::progress(&format!("Committing fix {} of {}", i + 1, patches.len()));
         let applies = |why| {
             die(
                 &format!("{} does not apply on the PR's head", file.display()),
@@ -170,6 +172,7 @@ pub fn push(
         .to_string();
     }
     let refspec = format!("{new}:refs/heads/{branch}");
+    crate::fsx::progress(&format!("Pushing to {repo} branch {branch}"));
     if let Err(why) = git(clone, &["push", "--quiet", &url(repo), &refspec]) {
         return if why.contains("[rejected]")
             || why.contains("non-fast-forward")

@@ -1501,6 +1501,7 @@ pub fn submit(state: &Path, run_id: &str, flags: &SubmitFlags) -> Result<()> {
         }
     }
     let response = if posts_review {
+        fsx::progress("Posting the review");
         match gh::post_review(&repo, &pr, &review) {
             Ok(response) => response,
             Err(printed) if !pushed["head"].is_null() => {
@@ -1528,7 +1529,8 @@ pub fn submit(state: &Path, run_id: &str, flags: &SubmitFlags) -> Result<()> {
     let mut posted_replies = vec![];
     let mut failed = None;
     let mut unresolved = vec![];
-    for (r, body) in &replies {
+    for (i, (r, body)) in replies.iter().enumerate() {
+        fsx::progress(&format!("Posting reply {} of {}", i + 1, replies.len()));
         let answer = match r["comment"].as_str() {
             Some(id) if is_message(id) => gh::post_issue_comment(&repo, &pr, body),
             _ => gh::post_reply(
