@@ -20,8 +20,8 @@ path = "src/bin/whooper-fake-provider.rs"
 clap = { version = "4", features = ["derive"] }
 # A git dependency pinned by rev; bump the rev to take a new eevee. Feature `fake` builds the fake
 # provider into the whooper-fake-provider test binary; bins can't use dev-dependencies.
-eevee = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "261e31324ef78cdf632efdc448552b450e3d3143" }
-eevee-sandbox = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "261e31324ef78cdf632efdc448552b450e3d3143", features = ["fake"] }
+eevee = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "c21dd10305476d5e5237ddbf9f8ae74509699784" }
+eevee-sandbox = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "c21dd10305476d5e5237ddbf9f8ae74509699784", features = ["fake"] }
 jiff = "0.2"
 jsonschema = { version = "0.63", default-features = false }
 libc = "0.2"

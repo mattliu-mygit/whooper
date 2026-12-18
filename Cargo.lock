@@ -278,7 +278,7 @@ dependencies = [
 [[package]]
 name = "eevee"
 version = "0.1.0"
-source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=261e31324ef78cdf632efdc448552b450e3d3143#261e31324ef78cdf632efdc448552b450e3d3143"
+source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=c21dd10305476d5e5237ddbf9f8ae74509699784#c21dd10305476d5e5237ddbf9f8ae74509699784"
 dependencies = [
  "base64",
  "eevee-sandbox",
@@ -293,14 +293,16 @@ dependencies = [
 [[package]]
 name = "eevee-sandbox"
 version = "0.1.0"
-source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=261e31324ef78cdf632efdc448552b450e3d3143#261e31324ef78cdf632efdc448552b450e3d3143"
+source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=c21dd10305476d5e5237ddbf9f8ae74509699784#c21dd10305476d5e5237ddbf9f8ae74509699784"
 dependencies = [
  "base64",
+ "jsonschema 0.65.0",
  "libc",
  "serde",
  "serde_json",
  "tar",
  "toml",
+ "toml_edit",
 ]
 
 [[package]]
