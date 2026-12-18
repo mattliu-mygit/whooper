@@ -780,6 +780,7 @@ its message. Prompting Time, Whooper's agent, and a terminal all change them wit
 ```sh
 bin/whooper draft <run-id>                                  # prints the drafts
 bin/whooper draft <run-id> include 2                        # or leave-out 2
+bin/whooper draft <run-id> leave-out-fix 2                  # or include-fix 2: whether 2's fix goes with the review
 bin/whooper draft <run-id> text 2 '**question:** Why ...?'  # replaces finding 2's draft, label included
 bin/whooper draft <run-id> add src/api.go RIGHT 42 'Why sleep here?'  # adds your comment on a diff line
 bin/whooper draft <run-id> add src/api.go RIGHT 42 '...' --from-ask 3  # adds ask 3's answer there
@@ -1348,6 +1349,50 @@ Pause holds a side, Before and After show one, a checkbox hides the boxes, and j
 frames. The capture's conversation is in the Ask panel as "Swarm · Change capture". Views turns the
 line off. For your own work, `bin/whooper review-local --capture --wait` runs a capture once the review
 ends and returns its frames ([Review your local work](#review-your-local-work)).
+
+## Fix the comments (fixes)
+
+`bin/whooper fixes <run-id> [--json]` starts an agent that makes a fix for each draft comment you
+included that has no fix yet, so a comment with one clear answer can carry its change. A question has
+no fix and is never sent. It is an ask, `bin/whooper ask <run-id> --fixes <n>`, on the swarm's AI and
+model, in a swarm checkout of its own at the review's head with the merge base beside it, in the
+same mode as every ask (Claude's auto mode, Devin's smart mode, or Codex's workspace-write sandbox).
+Its time limit is `[fixes] timeout_minutes`, 30 when left out, at most 60. For each comment, its brief
+asks it to:
+
+1. Confirm the comment holds at the head, else record `doesnt_hold` with the evidence.
+2. Fix only nits, bug fixes, and removing redundant code; never delete a feature or make a design
+   decision (a schema, a table, an API's shape, reworking a large part of the PR); fix only when the
+   fix changes just the code the comment is about and its tests, and adds no new file, public API,
+   dependency, or migration. Otherwise record `declined` with why, such as "needs a schema change".
+3. Make the smallest fix, with a test for a bug, run the nearest tests, and commit only that change
+   as `Fix: <title>`, one commit per comment.
+
+It writes `.whooper-fixes/fixes.json` in its working directory last, as `schemas/fixes.json` says:
+one entry per comment, `comment`, `status` (`fixed`, `declined`, or `doesnt_hold`), `reason`,
+`commit`, and `tests_run`. The command writes the comments it sends in `fixes/<n>/comments.json` in
+the run folder and returns once the ask started. When the ask ends, Whooper drops each entry that
+breaks the schema or names a comment it was not asked about, saves each fixed entry's commit as a
+patch (`git format-patch`) in `fixes/<n>/`, refusing a commit that is not on top of the review's
+head, and checks in a throwaway index whether the patch applies alone on the head. A patch that
+doesn't names the earlier fixes it needs in `depends_on`. It writes what it found in
+`fixes/<n>/result.json`. It refuses a submitted review, one whose fix agent still runs, and one with
+no included comment to fix. Nothing is pushed or posted.
+
+Running it again asks the same conversation, which keeps its checkout and commits while it holds its
+folder, about the comments with no current fix: new ones, declined ones, and those whose text you
+changed since their fix. A follow-up you ask in the fix conversation, such as "make 2's fix keep the
+old name", collects its fixes.json again into the newest generation.
+
+`whooper show <run-id>` lists them as `fixes`: `jobs`, each generation's `id`, `ask`, `status`
+(`fixing`, `done`, or `failed` with `problem`), and `dropped`; and `comments`, by comment ID, the
+newest fix of each, with `status`, `reason`, `commit`, `tests_run`, `patch` (its text),
+`applies_alone`, `depends_on`, `stale` (your comment's text changed since), and `included`: your
+choice (`whooper draft <run-id> include-fix|leave-out-fix <id>`, saved as `fix_included` in
+drafts.json), else whether it is fixed, current, and applies alone.
+
+**On the page.** The decision bars offer Generate fixes, and say while the agent runs. Under each
+comment with a fix, its status and reason, and for a fixed one its diff with an Include fix box.
 
 ## Explain a PR in plain words
 

@@ -28,7 +28,7 @@ pub const OUTSIDE_DIFF_EXIT: i32 = 14;
 const VETTED: &str = "AI comment (vetted)";
 /// The message of an approval the user left without one, when it includes comments.
 const PRE_APPROVAL: &str = "Pre-approving to unblock";
-pub const DRAFT_USAGE: &str = "usage: whooper draft <run-id> [include <id> | leave-out <id> | text <id> <text> | add <path> <LEFT|RIGHT> <line> <text> [--from-ask <ask-id> | --from-place <place-id>] | remove <id> | dismiss <place-id> | approve | comment | message <text>]";
+pub const DRAFT_USAGE: &str = "usage: whooper draft <run-id> [include <id> | leave-out <id> | include-fix <id> | leave-out-fix <id> | text <id> <text> | add <path> <LEFT|RIGHT> <line> <text> [--from-ask <ask-id> | --from-place <place-id>] | remove <id> | dismiss <place-id> | approve | comment | message <text>]";
 
 /// The @-handles in text that GitHub may turn into mentions, such as @alice or the team
 /// @example-org/reviewers. A handle preceded by a word character, a dot, an @, or a slash, as in an
@@ -399,8 +399,8 @@ fn starting_choices(run: &Path, result: &Value) -> Value {
 /// Each draft comment of a review under drafts, by ID, in the order whooper-submit posts them
 /// (review_comments): where it goes, as path:line, whether drafts include it, and its text, the user's
 /// edit or else the finding's draft, the candidate's body, or the added comment's text, without the
-/// label whooper-submit adds to a text that opens with none. result is the review's findings.json; a
-/// candidate the user discarded is not among them.
+/// label whooper-submit adds to a text that opens with none, and that label, such as nit or question.
+/// result is the review's findings.json; a candidate the user discarded is not among them.
 pub fn draft_comments(result: &Value, drafts: &Value) -> Object {
     let dropped = dropped_comments(result).0;
     let findings = result["findings"].as_array().into_iter().flatten();
@@ -416,8 +416,8 @@ pub fn draft_comments(result: &Value, drafts: &Value) -> Object {
                 .or(f["body"].as_str())
                 .or(f["text"].as_str())
                 .unwrap_or_default();
-            let comment =
-                json!({"at": spot(f), "included": choice["included"] == true, "text": text});
+            let label = label_of(text).unwrap_or_else(|| kind_label(&f["kind"]).into());
+            let comment = json!({"at": spot(f), "included": choice["included"] == true, "text": text, "label": label});
             Some((id.to_string(), comment))
         })
         .collect()
@@ -594,7 +594,8 @@ fn change_drafts(run: &Path, change: &str, args: &[String]) -> Result<Value> {
     }
     let args = &args[..];
     let takes = match change {
-        "include" | "leave-out" | "message" | "remove" | "dismiss" => 1,
+        "include" | "leave-out" | "include-fix" | "leave-out-fix" | "message" | "remove"
+        | "dismiss" => 1,
         "text" => 2,
         "add" => 4,
         "approve" | "comment" => 0,
@@ -652,7 +653,7 @@ fn change_drafts(run: &Path, change: &str, args: &[String]) -> Result<Value> {
                 None => drafts["dismissed"] = json!([place]),
             }
         }
-        "include" | "leave-out" | "text" => {
+        "include" | "leave-out" | "include-fix" | "leave-out-fix" | "text" => {
             if !ids.contains(&args[0]) {
                 let listed = if ids.is_empty() {
                     "none".to_string()
@@ -672,6 +673,9 @@ fn change_drafts(run: &Path, change: &str, args: &[String]) -> Result<Value> {
                 .or_insert_with(|| json!({"included": false}));
             if change == "text" {
                 choice["text"] = json!(args[1]);
+            } else if let Some(fix) = change.strip_suffix("-fix") {
+                // Whether submit --with-fixes pushes the comment's fix (src/fixes.rs).
+                choice["fix_included"] = json!(fix == "include");
             } else {
                 choice["included"] = json!(change == "include");
             }

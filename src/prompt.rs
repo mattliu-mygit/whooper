@@ -1569,6 +1569,7 @@ notes = "notes.md"
                 swarm_agents: 4,
                 swarm_angles: Vec::new(),
                 swarm_timeout: None,
+                fixes_timeout: config::FIXES_TIMEOUT_MINUTES,
                 local: Default::default(),
                 review_skip: Vec::new(),
                 warnings: Vec::new(),

@@ -26,6 +26,7 @@ mod details;
 mod diff;
 mod environment_file;
 mod examples;
+mod fixes;
 mod follow_up;
 mod fsx;
 mod gaps;
@@ -106,7 +107,7 @@ enum Command {
     /// Reads the review's PR description, labels, branches, reviewers, and CI checks from GitHub
     /// now, saves them in its run folder, and prints them as JSON. Posts nothing.
     Details { run_id: String },
-    /// Prints a review's drafts, or changes them: include, leave-out, text, add, remove, approve, comment, message.
+    /// Prints a review's drafts, or changes them: include, leave-out, include-fix, leave-out-fix, text, add, remove, approve, comment, message.
     Draft {
         #[arg(allow_hyphen_values = true, num_args = 0..)]
         args: Vec<String>,
@@ -260,6 +261,13 @@ enum Command {
     /// [--timeout MIN] [--json], on the swarm's AI and model unless they say. Returns once its ask has
     /// started; posts nothing.
     Capture {
+        #[arg(allow_hyphen_values = true, num_args = 0..)]
+        args: Vec<String>,
+    },
+    /// Starts an agent that fixes the review's included comments that have no fix yet, one commit per
+    /// comment, which Whooper saves as patches under their comments: <run-id> [--json]. Returns once
+    /// its ask has started; posts and pushes nothing.
+    Fixes {
         #[arg(allow_hyphen_values = true, num_args = 0..)]
         args: Vec<String>,
     },
@@ -605,6 +613,7 @@ fn run(cli: Cli) -> Result<()> {
         Command::Ask { args } => return ask::ask(&args),
         Command::Swarm { args } => return swarm::swarm(&args),
         Command::Capture { args } => return capture::capture(&args),
+        Command::Fixes { args } => return fixes::fixes(&args),
         Command::ReviewLocal { args } => return local::review_local(&args),
         Command::AskRead { args } => return ask_read::ask_read(&args),
         Command::AskSetup { args } => return ask_workspace::ask_setup(&args),

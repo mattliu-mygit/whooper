@@ -679,6 +679,8 @@ export interface Shown {
   /** The agents' captures of what the change does (whooper capture), oldest first; an older Whooper
    * leaves it out. */
   captures?: Capture[];
+  /** The fixes made for the review's comments (whooper fixes); an older Whooper leaves it out. */
+  fixes?: Fixes;
   /** submit.json once whooper-submit posted. */
   submitted: Submitted | null;
   cause: Cause | null;
@@ -962,6 +964,47 @@ export interface CaptureStarted {
   ask: number;
 }
 
+/** What whooper fixes --json prints: the generation it started, its ask, and how many comments it fixes. */
+export interface FixesStarted {
+  run_id: string;
+  fixes: number;
+  ask: number;
+  comments: number;
+}
+
+/** One run of the fix agent (whooper fixes): fixing until Whooper read its fixes.json, then done, or
+ * failed with why; dropped lists the entries Whooper dropped and why. */
+export interface FixJob {
+  id: number;
+  ask: number;
+  status: "fixing" | "done" | "failed";
+  problem: string | null;
+  dropped?: string[] | null;
+}
+
+/** The newest fix of one comment, as the fix agent listed it in fixes.json (schemas/fixes.json), with
+ * what Whooper found: its patch, whether it applies alone on the head, the fixes it depends on, whether
+ * the comment's text changed since (stale), and whether it goes with the review (included). */
+export interface Fix {
+  comment: string;
+  status: "fixed" | "declined" | "doesnt_hold";
+  reason: string;
+  commit: string | null;
+  tests_run?: string[];
+  patch: string | null;
+  applies_alone: boolean | null;
+  depends_on: string[] | null;
+  stale: boolean;
+  included: boolean;
+  generation: number;
+}
+
+/** A review's fixes: each run of the fix agent, oldest first, and the newest fix of each comment by ID. */
+export interface Fixes {
+  jobs: FixJob[];
+  comments: Record<string, Fix>;
+}
+
 /** A red box around a region that differs, in a screenshot's pixels. */
 export interface CaptureBox {
   x: number;
@@ -1090,7 +1133,7 @@ export interface Drafts {
   event: "APPROVE" | "COMMENT";
   message: string;
   /** Per finding or added comment ID. */
-  findings: Record<string, { included: boolean; text?: string }>;
+  findings: Record<string, { included: boolean; text?: string; fix_included?: boolean }>;
   /** The comments added on lines of the diff, `whooper draft add`, as you-1, you-2, and so on, in
    * the order added; absent before the first. */
   comments?: AddedComment[];
@@ -1397,6 +1440,8 @@ export interface Review {
   examples: Examples | null;
   /** The agents' captures of what the change does, oldest first (Shown's captures). */
   captures: Capture[];
+  /** The fixes made for the review's comments (Shown's fixes). */
+  fixes: Fixes;
   /** places.patch, which shows each place's lines with 3 lines around them; null for a review from
    * before whooper-review saved it, whose places show from `patch`. */
   places_patch: string | null;
@@ -1502,7 +1547,7 @@ export interface PlacesRewrite {
 /** One whooper-draft change: include <id>, leave-out <id>, text <id> <text>, add <path> <side> <line>
  * <text> [--from-ask <ask>], remove <id>, approve, comment, or message <text>. */
 export type DraftChange =
-  | { op: "include" | "leave-out"; finding: string }
+  | { op: "include" | "leave-out" | "include-fix" | "leave-out-fix"; finding: string }
   | { op: "text"; finding: string; text: string }
   | { op: "add"; path: string; side: "LEFT" | "RIGHT"; line: number; text: string; fromAsk?: number; fromPlace?: string }
   | { op: "remove"; finding: string }

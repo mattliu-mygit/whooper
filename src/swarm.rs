@@ -62,6 +62,13 @@ pub const CAPTURE: Angle = Angle {
     focus: "",
 };
 
+/// A fix agent (whooper fixes), which runs as a capture's does, labeled with this title.
+pub const FIXES: Angle = Angle {
+    id: "fixes",
+    title: "Fixes",
+    focus: "",
+};
+
 /// How many agents a swarm starts when the command does not say.
 pub const DEFAULT_AGENTS: usize = 4;
 

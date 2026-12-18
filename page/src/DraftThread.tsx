@@ -5,6 +5,7 @@ import { addedComment, draftFindings, droppedComment, whyLeftOut, type PageStore
 import { ChangedTag, changedSince } from "./SinceImpact";
 import { commentLabel, kindLabel, TITLE } from "./text";
 import { disputeText, foundByText, sessionEntry } from "./sessions";
+import { FixUnder } from "./review/Fixes";
 
 /** The event a draft card opens its editor on, which the Comment box sends to a card on its line. */
 export const EDIT_DRAFT = "whooper-edit-draft";
@@ -40,6 +41,8 @@ const LONG_LINES = 12;
  * In a review with several sessions of its agent, the meta says which found it ("found by both",
  * "found by 1 of 2"), and "disputed" when another session left it out at its place; an included
  * disputed comment says under the meta why that session left it out and what the check found.
+ * Under a comment the fix agent handled (whooper fixes), FixUnder says what it did, and for a fix its
+ * diff and Include fix box.
  * The card opens its editor on EDIT_DRAFT, as the Comment box's "Edit it
  * instead" sends it, and the box focuses a card it added through its data-draft-id and its Edit button's data-draft-edit.
  */
@@ -297,6 +300,10 @@ export function DraftThread(props: { store: PageStore; findingId: string }) {
               <div class="w-thread-body">
                 <Markdown content={text()} />
               </div>
+            </Show>
+            {/* The comment's fix (whooper fixes), with its diff and Include fix box. */}
+            <Show when={!folded() && !editing()}>
+              <FixUnder store={store} findingId={props.findingId} />
             </Show>
             <Show when={changedElsewhere()}>
               <p class="w-hint" role="status">

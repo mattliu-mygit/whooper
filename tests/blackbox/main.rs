@@ -25,6 +25,7 @@ mod env_reviews;
 mod examples;
 mod explain;
 mod fetch;
+mod fixes;
 mod follow_ups;
 mod gaps;
 mod lines;

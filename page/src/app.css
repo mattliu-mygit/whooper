@@ -2104,3 +2104,18 @@ ul {
   display: grid;
   gap: var(--s-space-4);
 }
+
+/* A comment's fix (review/Fixes.tsx): its status line, Include fix box, and diff under the comment. */
+.w-fix {
+  margin-top: var(--s-space-2);
+}
+.w-fix-include {
+  display: block;
+  margin-bottom: var(--s-space-1);
+}
+.w-fixes-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-space-2);
+}

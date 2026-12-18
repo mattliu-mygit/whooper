@@ -18,6 +18,8 @@ import {
   type Capture,
   type CaptureSide,
   type CaptureStarted,
+  type Fixes,
+  type FixesStarted,
   type FindingsResult,
   type HostMessage,
   type HostUpdate,
@@ -351,6 +353,8 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
   const asks = new Map<string, Ask[]>();
   /** Each run's captures since whooper capture started one, which replace those options.shown gives. */
   const captures = new Map<string, Capture[]>();
+  /** Each run's fixes since whooper fixes started a job, which replace those options.shown gives. */
+  const fixes = new Map<string, Fixes>();
   /** Each run's Ask queues once the page saved one, as whooper ask --queue keeps asks/queue.json. */
   const queues = new Map<string, Record<string, string[]>>();
   // whooper rewrite-places's records by run, and the overviews it rewrote.
@@ -717,6 +721,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       ...structuredClone(options.shown?.[runId]),
       ...(asks.has(runId) ? { asks: structuredClone(asks.get(runId)!) } : {}),
       ...(captures.has(runId) ? { captures: structuredClone(captures.get(runId)!) } : {}),
+      ...fixesShown(runId),
       ...(queues.has(runId) ? { ask_queue: structuredClone(queues.get(runId)!) } : {}),
       ...(rewritten.has(runId) ? { overview: structuredClone(rewritten.get(runId)!) } : {}),
       ...(rewrites.has(runId) ? { places_rewrite: structuredClone(rewrites.get(runId)!) } : {}),
@@ -753,7 +758,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     const current = draftsOf(runId);
     if (op === undefined) return structuredClone(current);
     if (submitted.has(runId)) throw new Error(`whooper-draft: ${runId} was already submitted; see its submit.json`);
-    if (op === "include" || op === "leave-out" || op === "text") {
+    if (op === "include" || op === "leave-out" || op === "include-fix" || op === "leave-out-fix" || op === "text") {
       const [finding, text] = rest;
       if (op === "text" && !text?.trim()) throw new Error("whooper-draft: the text is empty; to drop the comment, leave the finding out");
       const result = findingsOf(runId, "whooper-draft");
@@ -766,6 +771,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       if (!ids.includes(finding)) throw new Error(`whooper-draft: the run has no finding ${finding}; its findings are ${ids.join(", ") || "none"}`);
       const choice = (current.findings[finding] ??= { included: false });
       if (op === "text") choice.text = text;
+      else if (op.endsWith("-fix")) choice.fix_included = op === "include-fix";
       else choice.included = op === "include";
     } else if (op === "remove") {
       const [id] = rest;
@@ -1137,6 +1143,31 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     return started;
   }
 
+  /** A run's fixes as whooper show lists them, each fix included as the drafts choose, else as given. */
+  function fixesShown(runId: string): { fixes?: Fixes } {
+    const given = fixes.get(runId) ?? options.shown?.[runId]?.fixes;
+    if (!given) return {};
+    const shown = structuredClone(given);
+    const choices = drafts.get(runId)?.findings ?? {};
+    for (const [id, fix] of Object.entries(shown.comments)) fix.included = choices[id]?.fix_included ?? fix.included;
+    return { fixes: shown };
+  }
+
+  /** whooper fixes: starts a fix agent, an ask labeled Fixes that runs on, and a job that says
+   * fixing; prints what it started (--json). */
+  async function startFixes(args: string[]): Promise<FixesStarted> {
+    const refusal = options.refuse?.("fixes", args);
+    if (refusal) throw new CallError(refusal);
+    const [runId] = args;
+    const ask = Math.max(0, ...asksOf(runId).map((a) => a.id)) + 1;
+    const before = fixes.get(runId) ?? structuredClone(options.shown?.[runId]?.fixes ?? { jobs: [], comments: {} });
+    const id = Math.max(0, ...before.jobs.map((j) => j.id)) + 1;
+    asks.set(runId, [...asksOf(runId), { id: ask, thread: ask, question: "Fixes: make the fix for each review comment below.", finding: null, status: "asking", swarm: { angle: "fixes", title: "Fixes" } }]);
+    fixes.set(runId, { ...before, jobs: [...before.jobs, { id, ask, status: "fixing", problem: null }] });
+    changed([`runs/${runId}/asks/${ask}.json`, `runs/${runId}/fixes/${id}`]);
+    return { run_id: runId, fixes: id, ask, comments: 1 };
+  }
+
   /** whooper capture: starts a capture agent, an ask labeled Change capture that runs on, and a
    * capture that says capturing; prints what it started (--json). */
   async function capture(args: string[]): Promise<CaptureStarted> {
@@ -1327,6 +1358,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     if (action === "ask") return ask(args);
     if (action === "swarm") return swarm(args);
     if (action === "capture") return capture(args);
+    if (action === "fixes") return startFixes(args);
     if (action === "rewrite-places") return rewritePlaces(args);
     if (action === "explain") return explain(args);
     if (action === "explain-code") return explainCode(args);

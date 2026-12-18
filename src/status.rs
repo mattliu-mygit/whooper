@@ -3188,6 +3188,8 @@ pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
     // Past serde_json's json! limit of keys in one object: the agents' captures of what the change
     // does, with Whooper's red boxes (src/capture.rs).
     shown["captures"] = crate::capture::read_all(&run);
+    // The fixes made for the review's comments, with their patches (src/fixes.rs).
+    shown["fixes"] = crate::fixes::read_all(&run);
     Ok(shown)
 }
 

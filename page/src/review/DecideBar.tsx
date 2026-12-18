@@ -5,6 +5,7 @@ import { overlayOpen, typing } from "../keys";
 import { draftFindings, threadReplies, type PageStore } from "../store";
 import { plural } from "../text";
 import { MessageMarkers } from "./answerDrafts";
+import { FixesLine } from "./Fixes";
 
 /**
  * The review's decision in the walkthrough: Comment or Approve, which whooper-draft saves at once, the
@@ -86,6 +87,7 @@ export function DecideBar(props: { store: PageStore; active: boolean; open: bool
           onChange={() => decision.saveMessage()}
         />
         <MessageMarkers store={store} />
+        <FixesLine store={store} />
         <span class="decide-spacer" />
         <Show when={store.state.draftsSaid}>
           {(text) => (

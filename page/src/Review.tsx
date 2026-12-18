@@ -18,6 +18,7 @@ import { provideHidden } from "./review/find";
 import { OverviewProblems } from "./review/OverviewProblems";
 import { ExplainRow, ExplainScope } from "./review/CodeExplain";
 import { draftText, drawnLines } from "./review/findText";
+import { FixesLine } from "./review/Fixes";
 import { TITLE, verdictText } from "./text";
 
 /** Lines of a file the Diff opens at, scrolled into view and highlighted, such as a place to look's;
@@ -398,6 +399,7 @@ function SubmitBar(props: { store: PageStore }) {
         </Button>
         <SubmitRefusal store={store} decision={decision} class="w-submit-line" />
         <MessageMarkers store={store} />
+        <FixesLine store={store} />
       </Show>
       <Show when={store.state.submitted}>{(text) => <p class="w-hint w-submit-line">Submitted. Whooper says: {text()}</p>}</Show>
       <Show when={store.state.draftsSaid}>

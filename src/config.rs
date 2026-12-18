@@ -28,6 +28,8 @@ pub const ASK_TIMEOUT_MINUTES: i64 = 30;
 /// each starts in a session of its own, so the agent would keep running. This limit keeps each one
 /// stopping its agent itself first, with 30 minutes left for its checkout, stack reads, and cleanup.
 pub const MAX_ASK_MINUTES: f64 = 60.0;
+/// A fix agent's time limit (whooper fixes) when the config's [fixes] leaves out timeout_minutes.
+pub const FIXES_TIMEOUT_MINUTES: f64 = 30.0;
 /// How long a review, and an ask, may show no activity before its watchdog calls it stalled
 /// (src/watch.rs), when the config's [review] or [ask] leaves out stall_minutes. An ask's is shorter:
 /// the user waits on it, and Devin gives up a silent stream after 4 minutes on its own.
@@ -281,6 +283,8 @@ pub struct Limits {
     pub swarm_agents: usize,
     pub swarm_angles: Vec<String>,
     pub swarm_timeout: Option<f64>,
+    /// [fixes] timeout_minutes: a fix agent's time limit (src/fixes.rs).
+    pub fixes_timeout: f64,
     /// [local]: what whooper review-local does unless its options say otherwise.
     pub local: LocalSettings,
     /// [review] skip: the steps of STEPS a review of a PR leaves out.
@@ -588,19 +592,24 @@ pub fn check(values: &Object) -> Result<Limits> {
             config_path().display()
         )
     };
-    let swarm_timeout = match swarm.get("timeout_minutes") {
-        None => None,
+    let minutes = |section: &str| match table(values, section).get("timeout_minutes") {
+        None => Ok(None),
         Some(v) => match v
             .as_f64()
             .filter(|&n| v.is_number() && n > 0.0 && n <= MAX_ASK_MINUTES)
         {
-            Some(n) => Some(n),
-            None => fail!(
-                "whooper: [swarm] timeout_minutes takes a number of minutes above 0, at most {MAX_ASK_MINUTES}; see {}",
-                config_path().display()
-            ),
+            Some(n) => Ok(Some(n)),
+            None => Err(fsx::Exit::new(
+                1,
+                format!(
+                    "whooper: [{section}] timeout_minutes takes a number of minutes above 0, at most {MAX_ASK_MINUTES}; see {}",
+                    config_path().display()
+                ),
+            )),
         },
     };
+    let swarm_timeout = minutes("swarm")?;
+    let fixes_timeout = minutes("fixes")?.unwrap_or(FIXES_TIMEOUT_MINUTES);
     let local = local_settings(values)?;
     let warnings = review_levels(values)?;
     let review_skip = steps("review", table(values, "review").get("skip"), &REVIEW_SKIP)?;
@@ -627,6 +636,7 @@ pub fn check(values: &Object) -> Result<Limits> {
         swarm_agents: swarm_agents as usize,
         swarm_angles,
         swarm_timeout,
+        fixes_timeout,
         local,
         review_skip,
         busy_load_per_cpu,
@@ -2141,6 +2151,7 @@ mod tests {
                 swarm_agents: 4,
                 swarm_angles: Vec::new(),
                 swarm_timeout: None,
+                fixes_timeout: FIXES_TIMEOUT_MINUTES,
                 local: Default::default(),
                 review_skip: Vec::new(),
                 warnings: Vec::new(),
@@ -2178,6 +2189,7 @@ mod tests {
                 swarm_agents: 4,
                 swarm_angles: Vec::new(),
                 swarm_timeout: None,
+                fixes_timeout: FIXES_TIMEOUT_MINUTES,
                 local: Default::default(),
                 review_skip: Vec::new(),
                 warnings: Vec::new(),

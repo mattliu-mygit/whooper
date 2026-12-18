@@ -13,6 +13,7 @@ import {
   type SwarmStarted,
   type CaptureSide,
   type CaptureStarted,
+  type FixesStarted,
   type Drafts,
   type DroppedComment,
   type FileLines,
@@ -193,6 +194,7 @@ function mergedReview(shown: Shown): Review | null {
     test_gaps: shown.test_gaps,
     examples: shown.examples,
     captures: shown.captures ?? [],
+    fixes: shown.fixes ?? { jobs: [], comments: {} },
     places_patch: shown.places_patch ?? null,
     places_rewrite: shown.places_rewrite ?? null,
     explain: shown.explain ?? null,
@@ -931,6 +933,18 @@ export function createPageStore(link: HostLink) {
     }
   }
 
+  /** Starts whooper fixes on the open review, an agent that fixes the included comments with no fix
+   * yet, then reads the review again, so the fix job and its conversation show; resolves with what it
+   * started. */
+  async function startFixes(): Promise<FixesStarted> {
+    const id = runId();
+    try {
+      return (await call("fixes", [id, "--json"])) as FixesStarted;
+    } finally {
+      if (openRun() === id) await readReview(id);
+    }
+  }
+
   /** Starts whooper capture on the open review, an agent that shows what the change does by running
    * it, then reads the review again, so the capture and its conversation show; resolves with what it
    * started. */
@@ -1507,6 +1521,7 @@ export function createPageStore(link: HostLink) {
     stopAsk,
     startSwarm,
     startCapture,
+    startFixes,
     /** One side of a capture's frame of the open review, a screenshot as a data URL or an output's text. */
     captureSide: async (capture: number, frame: number, side: "base" | "head") =>
       (await readCall("show-review", [runId(), "--capture", String(capture), String(frame), side])) as CaptureSide,
