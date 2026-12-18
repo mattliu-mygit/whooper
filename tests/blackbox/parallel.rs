@@ -45,7 +45,7 @@ pub(crate) fn fake_prs(w: &Whooper, prs: &[i64], parallel: usize, review: &str) 
     fs::write(w.fakes.join("head"), format!("{head}\n")).unwrap();
     w.fake("gh", &format!("case \"$*\" in\n  \"search prs user-review-requested:sam-example --owner sample-org\"*) cat \"${{0%/*}}/requested\" ;;\n  \"search prs \"*) ;;\n{GH_PULL_REQUESTS}  \"api graphql -f query=\"*\"defaultBranchRef {{ name }} pullRequest\"*) if [ -f \"${{0%/*}}/look.json\" ]; then cat \"${{0%/*}}/look.json\"; else cat \"${{0%/*}}/graphql.json\"; fi ;;\n  \"api graphql \"*) cat \"${{0%/*}}/graphql.json\" ;;\n  \"api repos/sample-org/plain-repo/pulls/\"*) cat \"${{0%/*}}/head\" ;;\n  *) exit 1 ;;\nesac"));
     fs::write(w.fakes.join("dump.json"), r#"{"messages": []}"#).unwrap();
-    w.fake("slackdump", "while [ $# -gt 1 ]; do [ \"$1\" = -o ] && out=\"$2\"; shift; done\nmkdir -p \"$out\" && cp \"${0%/*}/dump.json\" \"$out/$1.json\"");
+    w.fake("slackdump", FAKE_SLACKDUMP);
     fs::write(
         w.fakes.join("answer.json"),
         json!({"type": "result", "subtype": "success", "structured_output": {"asks": [], "not_asks": []}})
