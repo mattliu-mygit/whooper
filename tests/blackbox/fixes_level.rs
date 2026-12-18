@@ -236,4 +236,23 @@ fn a_fix_agent_at_fixes_level_full_runs_in_bypass_mode_and_the_config_warns() {
     assert!(modes(&w).contains(r#""modeId":"bypass""#), "{}", modes(&w));
     assert_eq!(fixes(&w)["comments"]["1"]["status"], "fixed");
     assert!(!w.state.join("approvals").exists());
+    // A follow-up in the fix conversation runs at fixes_level too.
+    let out = w.run(&[
+        "ask",
+        RUN_ID,
+        "Keep the old name.",
+        "--thread",
+        &ask.to_string(),
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        modes(&w).matches(r#""modeId":"bypass""#).count(),
+        2,
+        "{}",
+        modes(&w)
+    );
 }

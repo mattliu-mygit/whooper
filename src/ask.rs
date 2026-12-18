@@ -513,11 +513,14 @@ pub fn ask(args: &[String]) -> Result<()> {
     let steps = asks.join(format!("{n}.steps.txt"));
     let question = record["question"].as_str().unwrap_or_default().to_string();
     let thread = record["thread"].as_u64().unwrap_or(n);
+    let first = read_ask(&asks.join(format!("{thread}.json")));
     // A swarm's conversations work in the swarm's folders, its follow-ups and retries too.
-    let pool = match read_ask(&asks.join(format!("{thread}.json"))) {
+    let pool = match &first {
         Some(root) if !root["swarm"].is_null() => crate::ask_workspace::Pool::Swarm,
         _ => crate::ask_workspace::Pool::Ask,
     };
+    // A fix agent's conversation runs at fixes_level, its follow-ups too, which ask it to change a fix.
+    let fix = record["fixes"].is_u64() || first.as_ref().is_some_and(|r| r["fixes"].is_u64());
     let mut workspace = None;
     let outcome = run_ask(
         &whooper,
@@ -532,7 +535,7 @@ pub fn ask(args: &[String]) -> Result<()> {
             finding: record["finding"].as_str(),
             answer: &answer,
             pool,
-            fix: record["fixes"].is_u64(),
+            fix,
         },
         &mut workspace,
     );
