@@ -48,6 +48,10 @@ poll_model = "claude-sonnet-5-5-low"
 # out of Devin Desktop's list; "delete" in yours, each deleted once no run needs it; "keep" in yours,
 # never deleted.
 # sessions = "separate"
+# Commands a review at review_level "auto" runs without asking you, added to Whooper's defaults
+# (README.md, "What a Devin review runs without asking"); review_allow_replace = true replaces them.
+# review_allow = ["Exec(docker compose ps)"]
+# review_allow_replace = false
 
 # Codex needs no models here: left out, it uses the model of ~/.codex/config.toml, or for polls,
 # request lookups, and rewriting places, which load none of that config, Codex's default model.

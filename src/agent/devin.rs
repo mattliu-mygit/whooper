@@ -46,6 +46,96 @@ pub(super) const GAVE_UP: &str = "send a message to continue retrying";
 /// Every tool of the two Slack servers Devin can load.
 const SLACK: [&str; 2] = ["mcp__slack-remote__*", "mcp__slack__*"];
 
+/// The commands a Devin review at auto runs without asking, unless [agents.devin]
+/// review_allow_replace drops them, in Devin's permission syntax: `Exec(<prefix>)` allows each
+/// command that starts with the prefix's words. README.md (Choosing the AI) lists them with why each
+/// group is safe to allow. Network tools, installs, git writes, and writes outside the review's
+/// folders still ask.
+pub const REVIEW_ALLOW: [&str; 46] = [
+    // Reading and searching.
+    "Exec(cat)",
+    "Exec(head)",
+    "Exec(tail)",
+    "Exec(sed -n)",
+    "Exec(rg)",
+    "Exec(grep)",
+    "Exec(ls)",
+    "Exec(find)",
+    "Exec(wc)",
+    "Exec(jq)",
+    "Exec(diff)",
+    "Exec(sort)",
+    "Exec(uniq)",
+    "Exec(tree)",
+    "Exec(file)",
+    "Exec(stat)",
+    "Exec(pwd)",
+    "Exec(echo)",
+    // git's reads.
+    "Exec(git status)",
+    "Exec(git diff)",
+    "Exec(git log)",
+    "Exec(git show)",
+    "Exec(git blame)",
+    "Exec(git remote)",
+    "Exec(git rev-parse)",
+    "Exec(git branch)",
+    "Exec(git ls-files)",
+    "Exec(git grep)",
+    "Exec(git merge-base)",
+    "Exec(git cat-file)",
+    // Whooper's gh, which reads GitHub through Whooper (github::seal); ask-read is allowed at every
+    // level (review_allow).
+    "Exec(gh)",
+    // Builds and tests in the checkout, which run the PR's code.
+    "Exec(go build)",
+    "Exec(go test)",
+    "Exec(go vet)",
+    "Exec(cargo build)",
+    "Exec(cargo test)",
+    "Exec(cargo check)",
+    "Exec(cargo clippy)",
+    "Exec(npm test)",
+    "Exec(npm run)",
+    "Exec(npx vitest)",
+    "Exec(pnpm test)",
+    "Exec(pnpm run)",
+    "Exec(python -m pytest)",
+    "Exec(pytest)",
+    "Exec(make test)",
+];
+
+/// The rules a Devin review at level allows without asking, added to the user's own: `ask-read`,
+/// Whooper's reader of the stack's other PRs, at every level; and at auto (smart mode), whose calls
+/// smart mode won't run on its own wait on the user, REVIEW_ALLOW, writes in the head's checkout
+/// and the run folder (its findings, notes, and TMPDIR), and reads of those, the merge base's
+/// checkout, the asks' checkouts that ask-read pr fetches, and Whooper's schemas, unless
+/// [agents.devin] review_allow_replace drops them; then the rules [agents.devin] review_allow adds.
+/// At ask the user chose to be asked, and at full nothing asks.
+fn review_allow(
+    whooper: &Whooper,
+    level: Level,
+    head: &Path,
+    run: &Path,
+    read: &[&Path],
+) -> Vec<String> {
+    let mut allow = vec!["Exec(ask-read)".to_string()];
+    if level != Level::Auto {
+        return allow;
+    }
+    if !whooper.agent_flag("devin", "review_allow_replace") {
+        allow.extend(REVIEW_ALLOW.map(String::from));
+        for folder in [head, run] {
+            allow.push(format!("Write({}/**)", folder.display()));
+        }
+        for folder in [head, run].iter().chain(read) {
+            allow.push(format!("Read({}/**)", folder.display()));
+        }
+    }
+    allow.extend(whooper.agent_list("devin", "review_allow"));
+    allow
+}
+
 /// The user's Devin config, ~/.config/devin/config.json, as an object, with changes.
 fn config(allow_none: bool, deny: &[&str]) -> Value {
     let user = fsx::read_json(&home().join(".config/devin/config.json"));
@@ -172,6 +262,7 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
         Job::Review {
             prompt,
             run,
+            base,
             work: review_work,
             ..
         } => {
@@ -179,15 +270,19 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
             // it judges safe; ask, Devin's accept-edits mode; both on its ACP server, where the calls
             // the mode won't run on its own wait on the review's page (session.rs); or dangerous mode,
             // which approves every call but those the deny rules name. Every Slack tool is denied, and
-            // ask-read allowed, at each. The user's config is as it is otherwise.
+            // ask-read allowed, at each; at auto, the reads, builds, and writes a review routinely
+            // makes are allowed too (review_allow). The user's config is as it is otherwise.
             let model = model("review_model")?;
             let (level, allow_full_locally) = super::once::review_level(s.whooper, "devin");
             s.path = Some(tools_path(review_work, s.env, &["ask-read"])?);
+            let workdir = super::once::workdir(folder)?;
+            let trees = crate::ask_trees::dir();
+            let allow = review_allow(s.whooper, level, &workdir, run, &[base, &trees, &s.schemas]);
             Ok(Once {
                 agent: eevee::spec::Agent::Devin {
                     model: Some(model),
                     options: DevinOptions {
-                        allow: vec!["Exec(ask-read)".into()],
+                        allow,
                         deny: SLACK.map(String::from).to_vec(),
                         sessions_dir,
                         ..DevinOptions::default()
@@ -202,7 +297,7 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
                     effort: None,
                     keep_session,
                 },
-                workdir: super::once::workdir(folder)?,
+                workdir,
                 answer_schema: None,
                 resume: None,
                 allow_full_locally,

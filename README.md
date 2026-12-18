@@ -221,7 +221,9 @@ review may do** in Prompting Time):
   `workspace-write` sandbox; what the mode doesn't allow is refused, since nobody answers. Devin runs
   in smart mode on its ACP server (`devin acp`), where a fast model runs the calls it judges safe,
   and each call smart mode won't run on its own waits on the review's page for your answer, as at
-  `"ask"`: `devin -p` would reject the first such call and end the review without findings.
+  `"ask"`: `devin -p` would reject the first such call and end the review without findings. The
+  commands a review routinely runs are allowed by rule, so they never wait on you ([What a Devin
+  review runs without asking](#what-a-devin-review-runs-without-asking)).
 - `"ask"`: the agent asks you before what its mode doesn't run on its own. Devin, in its
   accept-edits mode, asks before each command its rules don't allow; Codex asks before anything but
   the reads it trusts. Each request shows on the review's page with **Approve** (the call runs
@@ -234,6 +236,53 @@ review may do** in Prompting Time):
 - `"full"`: everything allowed without asking, on this Mac: Devin's dangerous mode, or Codex with no
   sandbox. Every command says `whooper: warning: [agents.<ai>] review_level is full ...` once, so the
   setting isn't forgotten.
+
+### What a Devin review runs without asking
+
+At `review_level = "auto"`, a Devin review's config allows these by rule, in Devin's permission
+syntax, so they run without a fast model's judgment and never wait on you. `Exec(git log)` allows
+every command that starts with the words `git log`, whatever follows.
+
+- **Reading and searching**: `cat`, `head`, `tail`, `sed -n`, `rg`, `grep`, `ls`, `find`, `wc`,
+  `jq`, `diff`, `sort`, `uniq`, `tree`, `file`, `stat`, `pwd`, `echo`.
+- **git's reads**: `git status`, `diff`, `log`, `show`, `blame`, `remote`, `rev-parse`, `branch`,
+  `ls-files`, `grep`, `merge-base`, `cat-file`. None of them reaches GitHub; `git fetch`, `git
+  push`, and the other git commands still ask.
+- **Whooper's reader**: `gh` and `ask-read`. Both are Whooper's own scripts first on the review's
+  PATH, which send the read to Whooper; Whooper runs only its allowlisted reads of the repos it
+  reviews. `ask-read` is allowed at every level, as before.
+- **Builds and tests in the checkout**: `go build`, `go test`, `go vet`; `cargo build`, `cargo test`,
+  `cargo check`, `cargo clippy`; `npm test`, `npm run`, `npx vitest`, `pnpm test`, `pnpm run`;
+  `python -m pytest`, `pytest`; `make test`.
+- **Its folders**: `Write` and `Read` of the head's checkout, where it starts, and the run folder,
+  where it writes `findings.json`, notes, and scratch files (`TMPDIR`); `Read` of the merge base's
+  checkout, the asks' checkouts that `ask-read pr` fetches, and Whooper's `schemas/`. Whooper's state,
+  where your approvals wait, is in neither writable folder.
+
+Everything else still goes to smart mode, which asks you about what it won't run on its own:
+network tools such as `curl` and `wget`, installs (`npm install`, `pip install`), git's writes such
+as `git commit` and `git push`, writes outside the two folders, and any command not listed.
+
+Why this is acceptable: the reads and git's reads change nothing, and the broker reads only. The
+builds and tests are the real risk: running a PR's tests runs the PR's code, as you, on this Mac,
+with your files and the network. Its `go test`, `npm run`, or `make test` can do anything a program
+you start can, including what the rules above keep asking about. That is what `review_level =
+"full"` (Devin's dangerous mode, the old default) did for every command; here it is limited to the
+listed build and test commands, and only reviews of the repos in your config run them. Since those
+commands already run the PR's code, the reading rules add no reach of their own, though some of
+them can write: `find -delete`, `sort -o`, `sed -n -i`, `git branch -D`, `git remote add`, and
+`echo` with a redirect all match their rule. Take the defaults off with `review_allow_replace` if
+your repos' tests shouldn't run unattended.
+
+`[agents.devin] review_allow` adds rules in the same syntax, such as
+`review_allow = ["Exec(docker compose ps)", "Exec(make lint)"]`; with `review_allow_replace = true`
+they replace the defaults above, folder rules included, so only they and `ask-read` run without a
+fast model's judgment. Each rule must be non-empty text with no spaces around it. Both apply only
+at `"auto"`: at `"ask"` you chose to be asked, and at `"full"` nothing asks. Your own allow rules in
+`~/.config/devin/config.json` apply at every level, as before.
+
+Devin asks don't ask you: their smart mode refuses what it won't run on its own, and the agent goes
+on without it, so they take none of these rules.
 
 Claude Code takes only `"auto"`: its review returns its findings as a structured answer, which only
 a one-shot run gives, and eevee runs a one-shot Claude only at auto on this Mac. Asks, polls, and the
@@ -3089,10 +3138,11 @@ Whooper's claude review run (`src/agent/claude.rs`) runs `claude -p`, which retu
 `log.md` and `overview.json` in the run directory, which `--add-dir` opens to its file edits, as it
 opens the merge base's worktree (the run starts in the head's), and
 reports the run's cost in dollars, capped by `[agents.claude] budget_usd` when the config sets one.
-Whooper's devin review run (`src/agent/devin.rs`) runs `devin -p` in smart mode, where a fast model
-runs the calls it judges safe and the rest are refused, or in `dangerous` mode with `[agents.devin]
-review_level = "full"`; with `"ask"` it runs on Devin's ACP server instead, whose permission requests
-wait on the review's page (`src/agent/session.rs`). The run writes `findings.json` and `overview.json` itself, and the cost line is in ACUs,
+Whooper's devin review run (`src/agent/devin.rs`) runs on Devin's ACP server in smart mode, where a
+fast model runs the calls it judges safe and the rest wait on the review's page
+(`src/agent/session.rs`), with the rules of [What a Devin review runs without
+asking](#what-a-devin-review-runs-without-asking) allowed; with `[agents.devin] review_level =
+"ask"` it runs there in accept-edits mode, and with `"full"` it runs `devin -p` in `dangerous` mode. The run writes `findings.json` and `overview.json` itself, and the cost line is in ACUs,
 Devin's billing unit. Its config for the run, which eevee writes in a folder of the run's own, is
 your `~/.config/devin/config.json` plus Whooper's hook and deny rules for every Slack tool, which
 hold at every level. The run keeps its session in Whooper's own session store ([`[agents.devin]
@@ -3132,7 +3182,9 @@ scripts and the steps, which run the PR's code, get no GitHub access at all
 ([GitHub access of agents](#github-access-of-agents)). `ask-read`, a script first on the run's PATH
 that runs `whooper ask-read`, reads the other PRs of its stack that way
 ([A review's stack](#a-reviews-stack)). Claude's run allows `Bash(ask-read *)` by name and reads
-`~/.cache/whooper/ask-trees` through `--add-dir`; Devin's config adds `Exec(ask-read)`. Otherwise it loads
+`~/.cache/whooper/ask-trees` through `--add-dir`; Devin's config adds `Exec(ask-read)`, and at
+`"auto"` the rules of [What a Devin review runs without
+asking](#what-a-devin-review-runs-without-asking). Otherwise it loads
 what a normal session in the head worktree loads: user settings, and the PR's own settings, hooks,
 rules, skills, and MCP servers, so a PR's hook runs on this machine as you. Each launcher
 denies every Slack tool. A run can also write outside its directory, for

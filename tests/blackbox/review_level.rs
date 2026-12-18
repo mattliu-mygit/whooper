@@ -920,3 +920,126 @@ done"#,
     let review = w.status()["reviews"][0].clone();
     assert_eq!(review["outcome"], "reviewed", "{review}");
 }
+
+/// The allow rules of the Devin config the session of a review that waits on an approval runs with.
+fn allowed(w: &Whooper) -> Vec<String> {
+    let config = read_json(Path::new(&after(w, "--config")));
+    config["permissions"]["allow"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{config}"))
+        .iter()
+        .map(|rule| rule.as_str().unwrap().to_string())
+        .collect()
+}
+
+/// The folders the Write rules of allow name, each `Write(<folder>/**)`.
+fn write_rules(allow: &[String]) -> Vec<PathBuf> {
+    let mut folders: Vec<PathBuf> = allow
+        .iter()
+        .filter_map(|rule| rule.strip_prefix("Write(")?.strip_suffix("/**)"))
+        .map(|folder| fs::canonicalize(folder).unwrap())
+        .collect();
+    folders.sort();
+    folders
+}
+
+fn has(allow: &[String], rule: &str) -> bool {
+    allow.iter().any(|r| r == rule)
+}
+
+#[test]
+fn a_smart_mode_devin_review_allows_reads_git_reads_its_gh_builds_and_writes_in_its_folders() {
+    let (w, item) = on_devin();
+    let save = r#"pwd > "$fakes/cwd""#;
+    let (mut review, log, run_id, id) = waiting_review_at_level(&w, &item, save);
+    let allow = allowed(&w);
+    for rule in [
+        "Exec(cat)",
+        "Exec(sed -n)",
+        "Exec(rg)",
+        "Exec(echo)",
+        "Exec(git log)",
+        "Exec(git merge-base)",
+        "Exec(git cat-file)",
+        "Exec(gh)",
+        "Exec(ask-read)",
+        "Exec(go test)",
+        "Exec(cargo clippy)",
+        "Exec(npm run)",
+        "Exec(npx vitest)",
+        "Exec(python -m pytest)",
+        "Exec(make test)",
+    ] {
+        assert!(has(&allow, rule), "no {rule} in {allow:#?}");
+    }
+    // Network tools, installs, git's writes, and rules wider than a command still ask.
+    for rule in [
+        "Exec(curl)",
+        "Exec(wget)",
+        "Exec(npm install)",
+        "Exec(npm)",
+        "Exec(make)",
+        "Exec(git)",
+        "Exec(git push)",
+        "Exec(git commit)",
+        "exec",
+        "Write(**)",
+        "Write(/**)",
+    ] {
+        assert!(!has(&allow, rule), "{rule} in {allow:#?}");
+    }
+    // It writes without asking in the head's checkout, where it starts, and its run folder, and
+    // nowhere else, so never where its approvals wait.
+    let cwd = fs::read_to_string(w.fakes.join("cwd")).unwrap();
+    let mut expected = vec![
+        fs::canonicalize(cwd.trim()).unwrap(),
+        fs::canonicalize(only_run(&w)).unwrap(),
+    ];
+    expected.sort();
+    assert_eq!(write_rules(&allow), expected);
+    let approvals = fs::canonicalize(w.state.join("approvals").join(&run_id)).unwrap();
+    assert!(!expected.iter().any(|f| approvals.starts_with(f)));
+    confirm(&w, &run_id, &id, "no");
+    assert_eq!(ended(&mut review, &log), Some(0));
+}
+
+#[test]
+fn review_allow_adds_to_a_devin_reviews_rules_and_review_allow_replace_drops_the_defaults() {
+    let allow_with = |settings: &str, level: &str| {
+        let (w, item) = on_devin();
+        w.set_config(
+            "[agents.devin]\n",
+            &format!("[agents.devin]\nreview_level = \"{level}\"\n{settings}"),
+        );
+        let (mut review, log, run_id, id) = waiting_review_at_level(&w, &item, ":");
+        let allow = allowed(&w);
+        let writes = write_rules(&allow);
+        confirm(&w, &run_id, &id, "no");
+        assert_eq!(ended(&mut review, &log), Some(0));
+        (allow, writes)
+    };
+    let (added, writes) = allow_with("review_allow = [\"Exec(docker compose ps)\"]\n", "auto");
+    for rule in ["Exec(docker compose ps)", "Exec(cat)", "Exec(go test)"] {
+        assert!(has(&added, rule), "no {rule} in {added:#?}");
+    }
+    assert_eq!(writes.len(), 2, "{added:#?}");
+    // With replace, only the config's rules, and ask-read, which every level allows.
+    let (replaced, writes) = allow_with(
+        "review_allow = [\"Exec(docker compose ps)\"]\nreview_allow_replace = true\n",
+        "auto",
+    );
+    for rule in ["Exec(docker compose ps)", "Exec(ask-read)"] {
+        assert!(has(&replaced, rule), "no {rule} in {replaced:#?}");
+    }
+    for rule in ["Exec(cat)", "Exec(git log)", "Exec(gh)", "Exec(go test)"] {
+        assert!(!has(&replaced, rule), "{rule} in {replaced:#?}");
+    }
+    assert_eq!(writes, Vec::<PathBuf>::new());
+    // At ask, where you chose to be asked, neither the defaults nor review_allow apply.
+    let (asked, writes) = allow_with("review_allow = [\"Exec(docker compose ps)\"]\n", "ask");
+    for rule in ["Exec(docker compose ps)", "Exec(cat)", "Exec(go test)"] {
+        assert!(!has(&asked, rule), "{rule} in {asked:#?}");
+    }
+    assert!(has(&asked, "Exec(ask-read)"), "{asked:#?}");
+    assert_eq!(writes, Vec::<PathBuf>::new());
+}

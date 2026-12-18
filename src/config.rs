@@ -442,6 +442,30 @@ pub fn check(values: &Object) -> Result<Limits> {
             config_path().display()
         );
     }
+    let devin = table(table(values, "agents"), "devin");
+    if let Some(rules) = devin.get("review_allow").filter(|v| {
+        !v.as_array().is_some_and(|rules| {
+            rules
+                .iter()
+                .all(|r| r.as_str().is_some_and(|r| !r.is_empty() && r.trim() == r))
+        })
+    }) {
+        fail!(
+            "whooper: [agents.devin] review_allow is {}; it takes a list of Devin permission rules, such as [\"Exec(docker compose ps)\"], none empty or with spaces around it; see {}",
+            shown(rules),
+            config_path().display()
+        );
+    }
+    if let Some(replace) = devin
+        .get("review_allow_replace")
+        .filter(|v| !v.is_boolean())
+    {
+        fail!(
+            "whooper: [agents.devin] review_allow_replace is {}; it takes true or false; see {}",
+            shown(replace),
+            config_path().display()
+        );
+    }
     let poll = match table(values, "poll").get("timeout_minutes") {
         None => Some(POLL_TIMEOUT_MINUTES),
         given => whole(given),
@@ -1363,6 +1387,27 @@ impl Whooper {
         })
     }
 
+    /// One of an agent's settings that lists text, such as [agents.devin] review_allow, or an empty
+    /// list; check refused one that isn't a list of text.
+    pub fn agent_list(&self, agent: &str, key: &str) -> Vec<String> {
+        table(table(&self.values, "agents"), agent)
+            .get(key)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect()
+    }
+
+    /// One of an agent's true-or-false settings, such as [agents.devin] review_allow_replace, else
+    /// false.
+    pub fn agent_flag(&self, agent: &str, key: &str) -> bool {
+        table(table(&self.values, "agents"), agent)
+            .get(key)
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    }
+
     /// The model an agent's asks run on, first asks and follow-ups alike: [agents.<agent>] ask_model,
     /// else its review_model, which a config without ask_model asks on as before.
     pub fn ask_model(&self, agent: &str) -> Result<String> {
@@ -1816,6 +1861,54 @@ mod tests {
         assert_eq!(job_agent(&config, "swarm", None), "devin");
         let config = values(json!({"ai": "claude", "jobs": {"ask": "devin", "swarm": "codex"}}));
         assert_eq!(job_agent(&config, "swarm", None), "codex");
+    }
+
+    #[test]
+    fn devin_review_allow_takes_a_list_of_rules_and_review_allow_replace_true_or_false() {
+        let with = |devin: Value| {
+            let v = values(json!({"review": {"timeout_minutes": 45},
+                                  "agents": {"devin": devin}}));
+            check(&v).map(|_| ()).map_err(|e| e.message)
+        };
+        assert!(with(json!({"review_allow": ["Exec(docker compose ps)"]})).is_ok());
+        assert!(with(json!({"review_allow": [], "review_allow_replace": true})).is_ok());
+        for bad in [
+            json!("Exec(make)"),
+            json!([""]),
+            json!([" Exec(make)"]),
+            json!([1]),
+        ] {
+            assert_eq!(
+                with(json!({"review_allow": bad})).unwrap_err(),
+                format!(
+                    "whooper: [agents.devin] review_allow is {}; it takes a list of Devin permission rules, such as [\"Exec(docker compose ps)\"], none empty or with spaces around it; see {}",
+                    shown(&bad),
+                    config_path().display()
+                )
+            );
+        }
+        assert_eq!(
+            with(json!({"review_allow_replace": "yes"})).unwrap_err(),
+            format!(
+                "whooper: [agents.devin] review_allow_replace is 'yes'; it takes true or false; see {}",
+                config_path().display()
+            )
+        );
+        let w = Whooper {
+            values: values(
+                json!({"agents": {"devin": {"review_allow": ["Exec(make lint)"],
+                                                       "review_allow_replace": true}}}),
+            ),
+            dir: PathBuf::new(),
+            limits: check(&values(json!({"review": {"timeout_minutes": 45}}))).unwrap(),
+            state: PathBuf::new(),
+            login: String::new(),
+            orgs: vec![],
+        };
+        assert_eq!(w.agent_list("devin", "review_allow"), ["Exec(make lint)"]);
+        assert!(w.agent_flag("devin", "review_allow_replace"));
+        assert!(w.agent_list("codex", "review_allow").is_empty());
+        assert!(!w.agent_flag("codex", "review_allow_replace"));
     }
 
     #[test]

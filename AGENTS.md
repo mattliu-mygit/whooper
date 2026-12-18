@@ -47,3 +47,13 @@ The approval files live in Whooper's state (`<state>/approvals/<run-id>/`), neve
 or any other folder a review's agent may write, under 128-bit random ids, and the session sends only
 an answer that matches the request it holds in memory, guidance included (`src/approvals.rs`). Keep them there: an agent
 that could write an answer file could approve itself.
+
+## What a Devin review at `auto` allows without asking
+
+`REVIEW_ALLOW` in `src/agent/devin.rs` lists the commands a Devin review at `review_level = "auto"`
+runs without smart mode's judgment, so Matt isn't asked about routine reads, git reads, the read
+broker, and builds and tests, and `review_allow` writes and reads only the review's own folders;
+README.md's "What a Devin review runs without asking" says why each group is acceptable. Keep
+network tools, installs, git writes, and writes outside the head's checkout and the run folder out
+of the defaults, and never let a Write rule reach Whooper's state, where approvals wait. Devin asks
+refuse what smart mode won't run (`Talk::take`), so they ask no one and take none of these rules.
