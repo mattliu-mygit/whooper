@@ -439,7 +439,8 @@ fn stopping_during_setup_deletes_everything_within_30_seconds() {
     let setup: i32 = fs::read_to_string(&pid).unwrap().trim().parse().unwrap();
     assert!(ends_within(setup, 5));
     assert_eq!(p.left(), (vec![], vec![]));
-    assert_eq!(p.sent("delete").len(), 1);
+    // The review deletes it, and so may the cleanup the stop started beside it.
+    assert!(!p.sent("delete").is_empty());
     let runs: Vec<PathBuf> = fs::read_dir(p.w.state.join("runs"))
         .unwrap()
         .map(|e| e.unwrap().path())
