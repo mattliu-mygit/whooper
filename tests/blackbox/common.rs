@@ -36,6 +36,25 @@ while [ $# -gt 0 ]; do
   fi
 done"#;
 
+/// A fake slackdump. A dump writes the channel it names from dump-<channel>.json beside the fake, else
+/// from dump.json. A search writes slackdump.sqlite with a SEARCH_MESSAGE table as slackdump's, its rows
+/// from search.sql beside the fake when there is one. A list users writes users-T0000000.json in the
+/// folder it runs in, from users.json beside the fake, else no users. Each call adds its arguments to
+/// slackdump-calls.
+pub const FAKE_SLACKDUMP: &str = r#"dir="${0%/*}" cmd="$1"
+printf '%s\n' "$*" >> "$dir/slackdump-calls"
+if [ "$cmd" = list ]; then
+  if [ -f "$dir/users.json" ]; then cp "$dir/users.json" users-T0000000.json; else echo '[]' > users-T0000000.json; fi
+  exit 0
+fi
+while [ $# -gt 1 ]; do [ "$1" = -o ] && out="$2"; shift; done
+mkdir -p "$out"
+if [ "$cmd" = search ]; then
+  sqlite3 "$out/slackdump.sqlite" "CREATE TABLE SEARCH_MESSAGE (ID INTEGER PRIMARY KEY, CHUNK_ID INTEGER NOT NULL DEFAULT 1, CHANNEL_ID TEXT NOT NULL, CHANNEL_NAME TEXT, TS TEXT NOT NULL, TXT TEXT, IDX INTEGER NOT NULL DEFAULT 0, DATA BLOB NOT NULL);" || exit 1
+  [ ! -f "$dir/search.sql" ] || sqlite3 "$out/slackdump.sqlite" < "$dir/search.sql"
+elif [ -f "$dir/dump-$1.json" ]; then cp "$dir/dump-$1.json" "$out/$1.json"
+else cp "$dir/dump.json" "$out/$1.json"; fi"#;
+
 pub const CONFIG: &str = r#"
 [user]
 name = "Sam"

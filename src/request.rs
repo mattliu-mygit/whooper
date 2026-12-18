@@ -317,7 +317,7 @@ pub fn parse_stack_links(text: &str) -> Vec<(String, i64)> {
 
 /// The PRs of repo's GitHub stack number, bottom first, from GitHub's stacks REST API with the user's
 /// gh login; Ok(Err(note)) when GitHub has no such stack, and Err when the read fails otherwise.
-fn read_github_stack(repo: &str, number: i64) -> Result<std::result::Result<Vec<Ref>, String>> {
+pub fn read_github_stack(repo: &str, number: i64) -> Result<std::result::Result<Vec<Ref>, String>> {
     let captured = proc::run_captured(
         Command::new("gh").args(["api", &format!("repos/{repo}/stacks/{number}")]),
         Some(Duration::from_secs(GH_SECONDS)),
