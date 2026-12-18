@@ -542,3 +542,50 @@ fn submit_with_fixes_refuses_a_fix_whose_dependency_stays_out() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("the fix for 3 needs the fix for 1"));
     assert!(!run.join("submit-request.json").exists());
 }
+
+#[test]
+fn a_follow_up_in_the_fix_conversation_shows_its_generation_fixing_until_it_ends() {
+    let (w, run) = review();
+    let gate = w.root().join("gate");
+    // The first ask ends without fixes.json; the follow-up waits on the gate, then fixes 1.
+    w.fake(
+        "claude",
+        &format!(
+            r#"fakes="${{0%/*}}"
+if [ -f "$fakes/asked-once" ]; then
+  while [ -f "{gate}" ]; do sleep 0.1; done
+  perl -pi -e 's/^one$/ONE/' a.txt; git -c user.name=t -c user.email=t@example.com commit -qam "Fix: one"
+  mkdir -p .whooper-fixes
+  printf '[{{"comment": "1", "status": "fixed", "reason": "Capitalized it.", "commit": "%s"}}]' "$(git rev-parse HEAD)" > .whooper-fixes/fixes.json
+fi
+touch "$fakes/asked-once"
+printf '{{"type": "result", "subtype": "success", "result": "%s"}}\n' "Done.""#,
+            gate = gate.display()
+        ),
+    );
+    let first: Value = serde_json::from_str(&w.ok(&["fixes", RUN_ID, "--json"])).unwrap();
+    let n = first["ask"].as_u64().unwrap();
+    answered(&run, n);
+    let job = |w: &Whooper| {
+        let shown: Value = serde_json::from_str(&w.ok(&["show", RUN_ID])).unwrap();
+        shown["fixes"]["jobs"][0].clone()
+    };
+    assert_eq!(job(&w)["status"], "failed");
+
+    fs::write(&gate, "").unwrap();
+    let log = w.root().join("log");
+    let mut follow_up = w.start(
+        &["ask", RUN_ID, "Try again.", "--thread", &n.to_string()],
+        &log,
+    );
+    wait_for("the follow-up to ask", || job(&w)["status"] == "fixing");
+    fs::remove_file(&gate).unwrap();
+    assert!(
+        follow_up.0.wait().unwrap().success(),
+        "{}",
+        fs::read_to_string(&log).unwrap()
+    );
+    let job = job(&w);
+    assert_eq!(job["status"], "done", "{job}");
+    assert_eq!(job["problem"], Value::Null);
+}
