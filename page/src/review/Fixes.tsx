@@ -10,6 +10,7 @@ const STATUS: Record<Fix["status"], string> = { fixed: "Fix", declined: "No fix"
 
 /** What the newest fix job says: that it runs, what it made, or why it failed. */
 function jobText(job: FixJob, fixes: Fix[]): string {
+  if (job.status === "fixing" && job.approvals?.length) return "The fix agent waits on your approval, at the top of the review.";
   if (job.status === "fixing") return "An agent is fixing the included comments…";
   if (job.status === "failed") return `The fix agent failed: ${job.problem ?? "it stopped."}`;
   const count = (status: Fix["status"]) => fixes.filter((f) => f.status === status).length;

@@ -354,6 +354,7 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
             prefix,
             workspace,
             resume,
+            fix,
             ..
         } => {
             // Like the user's own session, but in smart mode on the ACP server and for `devin -p`:
@@ -364,7 +365,12 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
             // because the CLI rewrites the file it is given. The `devin -p` run returned here, which
             // eevee runs, and which writes its answer as a file in its own folder, outside the PR's
             // code, runs only when the server does not start. Either keeps its session, for the
-            // conversation's next ask, as Claude's does.
+            // conversation's next ask, as Claude's does. A fix agent runs at [agents.devin]
+            // fixes_level instead: at ask or full, as an eevee session on the ACP server (session.rs),
+            // in accept-edits mode, whose permission requests wait on the user, or in bypass mode,
+            // and answers with its last message, as on Whooper's own ACP client.
+            let (level, allow_full_locally) =
+                super::once::ask_level(s.whooper, "devin", fix.is_some());
             let config_file = with_suffix(prefix, ".devin-config.json");
             fsx::write_file(&config_file, &fsx::pretty(&config(false, &[])), false)?;
             let folder = s.empty_folder()?;
@@ -373,31 +379,35 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
             let cwd = workspace.map_or(folder.clone(), |w| w.join("head"));
             let model = s.whooper.ask_model("devin")?;
             let answer = folder.join("answer.md");
-            s.acp = Some(Acp {
-                config: config_file,
-                model: model.clone(),
-                // A session an earlier ask ran with `devin -p` wrote its answers to a file.
-                prompt: format!(
-                    "{asked}\nGive your answer as the text of your last message, and write it to no file.\n"
-                ),
-                resume: resume.map(str::to_string),
-                cwd: cwd.clone(),
-                transcript: with_suffix(prefix, ".transcript.jsonl"),
-                stderr: with_suffix(prefix, ".stderr.log"),
-                answer: answer.clone(),
-            });
+            // A session an earlier ask ran with `devin -p` wrote its answers to a file.
+            let in_text = format!(
+                "{asked}\nGive your answer as the text of your last message, and write it to no file.\n"
+            );
+            let session = level != Level::Auto;
+            if !session {
+                s.acp = Some(Acp {
+                    config: config_file,
+                    model: model.clone(),
+                    prompt: in_text.clone(),
+                    resume: resume.map(str::to_string),
+                    cwd: cwd.clone(),
+                    transcript: with_suffix(prefix, ".transcript.jsonl"),
+                    stderr: with_suffix(prefix, ".stderr.log"),
+                    answer: answer.clone(),
+                });
+            }
             Ok(Once {
                 // With --resume, --model switches the resumed session to this model.
                 agent: eevee::spec::Agent::Devin {
                     model: Some(model),
                     options: DevinOptions {
-                        answer_file: Some(answer.clone()),
+                        answer_file: (!session).then(|| answer.clone()),
                         sessions_dir,
                         ..DevinOptions::default()
                     },
                 },
                 profile: Profile {
-                    level: Level::Auto,
+                    level,
                     settings: Settings::User,
                     folders: Vec::new(),
                     network: true,
@@ -408,12 +418,18 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
                 workdir: cwd,
                 answer_schema: None,
                 resume: resume.map(str::to_string),
-                allow_full_locally: false,
-                prompt: format!(
-                    "{asked}\nWrite your answer to {} with your file-writing tool.\n",
-                    answer.display()
-                ),
-                raw: None,
+                allow_full_locally,
+                prompt: if session {
+                    in_text
+                } else {
+                    format!(
+                        "{asked}\nWrite your answer to {} with your file-writing tool.\n",
+                        answer.display()
+                    )
+                },
+                // A session's stream, which says what the agent does as it goes, as the ACP
+                // server's transcript does.
+                raw: session.then(|| with_suffix(prefix, ".transcript.jsonl")),
                 stderr: Some(with_suffix(prefix, ".stderr.log")),
                 export: Some(with_suffix(prefix, ".transcript.json")),
             })

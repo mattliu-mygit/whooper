@@ -26,15 +26,17 @@ and follow-up, Stop, Resume, and saving queued messages), so a dialog on each wo
 conversation unusable. What keeps a request the user did not make from running anything, such as
 one sent by a page that a compromised npm package took over, or an instruction in a PR's text, is
 the ask's mode instead: Claude's auto mode, Devin's smart mode, or Codex's workspace-write sandbox
-(`src/agent/`). Keep asks out of `bypassPermissions`, `dangerous` mode, and
-`--dangerously-bypass-approvals-and-sandbox`.
+(`src/agent/`). The fix agent's ask alone runs at `[agents.<cli>] fixes_level`, `ask` by default,
+where each call its mode wouldn't run waits for a confirmed `answer-approval`. Keep asks out of
+`bypassPermissions`, `dangerous` mode, and `--dangerously-bypass-approvals-and-sandbox`, but for a
+fix agent whose user set `fixes_level = "full"`, which warns on every command.
 
 ## Why `answer-approval` has confirmation
 
-A review at `[agents.<cli>] review_level = "ask"`, and a Devin review at `"auto"` (smart mode, run
-as an ACP session so smart mode's questions reach the user rather than ending the review), waits on
-the user for each call its mode doesn't run on its own, and `answer-approval` (`bin/whooper
-approval`) sends the user's answer: Approve, Reject, or Guide, which rejects the call once and gives
+A review at `[agents.<cli>] review_level = "ask"`, a Devin review at `"auto"` (smart mode, run as an
+ACP session so smart mode's questions reach the user rather than ending the review), and a fix
+agent at `fixes_level = "ask"` (its default), waits on the user for each call its mode doesn't run
+on its own, and `answer-approval` (`bin/whooper approval`) sends the user's answer: Approve, Reject, or Guide, which rejects the call once and gives
 the agent the user's text (`--guide`) as its next message. Unlike `ask`, it is marked
 `confirm: true` and takes `--print` and `--expect`, as `submit` does: Prompting Time's dialog shows
 the review, what the agent asks to run, the chosen option, and the guidance, and runs only that

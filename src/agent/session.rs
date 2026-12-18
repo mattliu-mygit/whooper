@@ -4,6 +4,8 @@
 //! or Codex's at full, which run_once runs only on a provider. It runs as an eevee Session: Devin's ACP
 //! server (`devin acp`) or Codex's app-server, at the same level and with the same profile and options
 //! its one-shot run would have. At auto Devin's smart mode still runs on its own what it judges safe.
+//! A fix agent's ask at [agents.<agent>] fixes_level ask or full runs the same way, on Claude's
+//! session too, and its answer is the last message of its last turn.
 //!
 //! Each approval the agent asks for waits in Whooper's state (src/approvals.rs), which whooper status
 //! shows on the review's page and in the queue, until the user answers it there and Prompting Time
@@ -28,7 +30,6 @@
 //! The session's stream (ACP's or the app-server's JSON-RPC lines) becomes the run's
 //! transcript.jsonl, and its error output stderr.log, linked live as once.rs links a one-shot run's.
 
-use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
@@ -40,7 +41,7 @@ use eevee::session::{Answer, Session};
 
 use super::Start;
 use super::broker::Broker;
-use super::once::Once;
+use super::once::{Once, Ran};
 use crate::fsx::Result;
 use crate::proc::{self, Ended};
 
@@ -61,21 +62,18 @@ pub(super) fn needed(once: &Once) -> bool {
     }
 }
 
-/// Runs the review once says in a session within limit, with run its run folder and approvals where
-/// its approvals wait, telling watch it started and when it shows activity. A signal that
-/// stops this command, or the watchdog, interrupts it.
-#[allow(clippy::too_many_arguments)]
+/// Runs the job once says in a session within limit, with approvals where its approvals wait,
+/// telling watch it started and when it shows activity, and returns how it ended with its answer, the
+/// last message of its last turn. A signal that stops this command, or the watchdog, interrupts it.
 pub(super) fn run(
     s: &Start,
     name: &str,
     mut once: Once,
-    run: &Path,
     approvals: &crate::approvals::Place,
     limit: Duration,
     broker: Option<&Broker>,
     watch: Option<&crate::watch::Watch>,
-) -> Result<Ended> {
-    once.raw = Some(run.join("transcript.jsonl"));
+) -> Result<Ran> {
     once.export = None;
     let transcripts = tempfile::tempdir()?;
     let spec = super::once::spec(s, &once, limit, broker, transcripts.path());
@@ -94,7 +92,10 @@ pub(super) fn run(
         Err(e) => {
             let transcript = e.transcript.as_deref().cloned();
             super::once::settle(transcript.as_ref(), &once);
-            return Ok(ended_by(name, &e, &cancel));
+            return Ok(Ran {
+                ended: ended_by(name, &e, &cancel),
+                answer: String::new(),
+            });
         }
     };
     let transcript = session.transcript().clone();
@@ -109,28 +110,36 @@ pub(super) fn run(
     }
     let started = Instant::now();
     let deadline = Instant::now() + limit;
-    let mut ended = Ended::Exited(1);
+    let mut ran = Ran {
+        ended: Ended::Exited(1),
+        answer: String::new(),
+    };
     let mut prompt = Some(once.prompt.clone());
-    // The review's turn, then a turn for guidance that came after a turn ended.
+    // The job's turn, then a turn for guidance that came after a turn ended.
     while let Some(text) = prompt.take() {
-        let (end, guidance) = turn(&session, &text, approvals, &cancel, &active, name, deadline);
-        ended = end;
-        if matches!(ended, Ended::Exited(0)) {
+        let (ended, answer, guidance) =
+            turn(&session, &text, approvals, &cancel, &active, name, deadline);
+        ran.ended = ended;
+        if !answer.is_empty() {
+            ran.answer = answer;
+        }
+        if matches!(ran.ended, Ended::Exited(0)) {
             prompt = guidance;
         }
     }
     let _ = session.stop();
     super::once::settle(Some(&transcript), &once);
     eprintln!(
-        "whooper-review: the {name} session ran {} minutes",
+        "{}: the {name} session ran {} minutes",
+        approvals.command,
         started.elapsed().as_secs() / 60
     );
-    Ok(ended)
+    Ok(ran)
 }
 
 /// Runs a turn of the session with prompt, and those steered after it, answering its approvals from
-/// the approvals folder until deadline, and says how it ended, with the guidance the user gave once
-/// it could no longer be steered in, which the next turn sends.
+/// the approvals folder until deadline, and says how it ended, with its last message and the
+/// guidance the user gave once it could no longer be steered in, which the next turn sends.
 fn turn(
     session: &Session,
     prompt: &str,
@@ -139,15 +148,16 @@ fn turn(
     active: &dyn Fn(),
     name: &str,
     deadline: Instant,
-) -> (Ended, Option<String>) {
+) -> (Ended, String, Option<String>) {
     let turn = match session.turn(prompt) {
         Ok(turn) => turn,
-        Err(e) => return (ended_by(name, &e, cancel), None),
+        Err(e) => return (ended_by(name, &e, cancel), String::new(), None),
     };
     // Guidance the user gave after the turn ended, for a turn of its own.
     let mut later: Option<String> = None;
     let mut timed_out = false;
-    let approvals = place.folder.as_path();
+    let (approvals, command) = (place.folder.as_path(), place.command);
+    let mut answer = String::new();
     // The approvals that wait: Whooper's id, eevee's request id, and the request the session showed.
     let mut waiting: Vec<(String, String, serde_json::Value)> = Vec::new();
     let mut interrupted = false;
@@ -165,7 +175,7 @@ fn turn(
                         options,
                         ..
                     } => {
-                        eprintln!("whooper-review: the agent waits on your approval: {title}");
+                        eprintln!("{command}: the agent waits on your approval: {title}");
                         let asked = crate::approvals::new_id().and_then(|id| {
                             let request = crate::approvals::request(
                                 place,
@@ -181,17 +191,18 @@ fn turn(
                             Ok((id, request)) => waiting.push((id, request_id, request)),
                             Err(e) => {
                                 eprintln!(
-                                    "whooper-review: could not save the approval, so it is cancelled: {}",
+                                    "{command}: could not save the approval, so it is cancelled: {}",
                                     e.message
                                 );
                                 let _ = turn.respond(&request_id, Answer::Cancel);
                             }
                         }
                     }
-                    // A review's prompt asks the user nothing.
+                    // Neither a review's prompt nor a fix agent's asks the user anything.
                     Event::QuestionAsked { request_id, .. } => {
                         let _ = turn.respond(&request_id, Answer::Cancel);
                     }
+                    Event::Message { text, .. } => answer = text,
                     // A turn's end, a steered one's too, cancelled what still waited.
                     Event::TurnEnded { error, .. } => {
                         gave_up = error.is_some_and(|e| e.contains(super::devin::GAVE_UP));
@@ -218,23 +229,23 @@ fn turn(
                 // guidance the user confirmed.
                 if !crate::approvals::answers(request, &answer) {
                     eprintln!(
-                        "whooper-review: ignored an answer to approval {id} that is not the request it asked; it waits for yours"
+                        "{command}: ignored an answer to approval {id} that is not the request it asked; it waits for yours"
                     );
                     if let Err(e) = crate::approvals::ask(approvals, request) {
-                        eprintln!("whooper-review: could not write approval {id} back: {}", e.message);
+                        eprintln!("{command}: could not write approval {id} back: {}", e.message);
                     }
                     return true;
                 }
                 let option = &answer.option;
                 let responded = turn.respond(request_id, Answer::Option(option.clone()));
                 match &responded {
-                    Ok(()) => eprintln!("whooper-review: you answered approval {id}: {option}"),
-                    Err(e) => eprintln!("whooper-review: approval {id} took no answer: {e}"),
+                    Ok(()) => eprintln!("{command}: you answered approval {id}: {option}"),
+                    Err(e) => eprintln!("{command}: approval {id} took no answer: {e}"),
                 }
                 if let Some(guidance) = answer.guidance.as_deref().filter(|_| responded.is_ok()) {
                     let text = guided(request["title"].as_str().unwrap_or_default(), guidance);
                     match turn.steer(&text) {
-                        Ok(()) => eprintln!("whooper-review: the agent gets your guidance next"),
+                        Ok(()) => eprintln!("{command}: the agent gets your guidance next"),
                         // The turn ended first: the guidance goes as a turn of its own.
                         Err(_) => {
                             later = Some(match later.take() {
@@ -272,16 +283,16 @@ fn turn(
         }
         // The review waits for the network and starts the agent again, as for `devin -p`.
         Ok(EndReason::Failed) if gave_up => {
-            eprintln!("whooper-review: the {name} session gave up reaching the model");
+            eprintln!("{command}: the {name} session gave up reaching the model");
             Ended::Exited(super::DROPPED)
         }
         Ok(reason) => {
-            eprintln!("whooper-review: the {name} session's turn ended {reason:?}");
+            eprintln!("{command}: the {name} session's turn ended {reason:?}");
             Ended::Exited(1)
         }
         Err(e) => ended_by(name, &e, cancel),
     };
-    (ended, later)
+    (ended, answer, later)
 }
 
 /// The message that gives the agent the user's guidance about the call titled title, which the user

@@ -344,7 +344,7 @@ export interface Progress {
   approvals?: Approval[];
 }
 
-/** One approval a review's agent waits on: Whooper's id for it, what the agent asks to do, its
+/** One approval a review's agent, or its fix agent, waits on: Whooper's id for it, what the agent asks to do, its
  * details when the agent gives any, the options the user picks from, and when it asked, in UTC.
  * `bin/whooper approval <run-id> <id> <option_id>` answers it, and `--guide <text>` with the
  * reject_once option rejects the call and gives the agent text as its next message. */
@@ -997,13 +997,15 @@ export interface FixesStarted {
 }
 
 /** One run of the fix agent (whooper fixes): fixing until Whooper read its fixes.json, then done, or
- * failed with why; dropped lists the entries Whooper dropped and why. */
+ * failed with why; dropped lists the entries Whooper dropped and why, and approvals those a fixing
+ * agent waits on at [agents.<agent>] fixes_level ask, oldest first, which an older Whooper leaves out. */
 export interface FixJob {
   id: number;
   ask: number;
   status: "fixing" | "done" | "failed";
   problem: string | null;
   dropped?: string[] | null;
+  approvals?: Approval[];
 }
 
 /** The newest fix of one comment, as the fix agent listed it in fixes.json (schemas/fixes.json), with

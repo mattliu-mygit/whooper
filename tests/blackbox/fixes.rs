@@ -9,12 +9,18 @@ use std::path::PathBuf;
 use crate::common::*;
 use serde_json::{Value, json};
 
-const RUN_ID: &str = "20310727T010246Z-12";
+pub const RUN_ID: &str = "20310727T010246Z-12";
 
 /// A finished review whose head changes a.txt to eight lines, with five comments on it, each included:
 /// 1 and 3 nits, 2 a bug, 4 a question, 5 a design change; returns the Whooper and the run folder.
-fn review() -> (Whooper, PathBuf) {
+pub fn review() -> (Whooper, PathBuf) {
     let w = Whooper::new();
+    // The one-shot `claude -p` below, which runs a fix agent at auto; fixes_level ask, the default,
+    // runs it as a session (fix_agents_at_fixes_level_ask_wait_on_your_approval).
+    w.set_config(
+        "[agents.claude]\n",
+        "[agents.claude]\nfixes_level = \"auto\"\n",
+    );
     let lines = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n";
     let (_, base) = w.pull_request(&[("a.txt", "one\n")], &[("a.txt", lines)]);
     let head = w.git(&w.root().join("origin"), &["rev-parse", "pr-12"]);
@@ -79,7 +85,7 @@ printf '{"type": "result", "subtype": "success", "result": "%s"}\n' "Fixed 3.""#
 }
 
 /// Ask n's record once it has its answer.
-fn answered(run: &std::path::Path, n: u64) -> Value {
+pub fn answered(run: &std::path::Path, n: u64) -> Value {
     let path = run.join(format!("asks/{n}.json"));
     let mut record = Value::Null;
     wait_for(&format!("ask {n}'s answer"), || {

@@ -1,10 +1,12 @@
 //! The approvals a review's agent waits on (src/agent/session.rs): at [agents.<agent>] review_level ask,
-//! and at auto on Devin, whose smart mode asks about the calls it won't run on its own.
+//! and at auto on Devin, whose smart mode asks about the calls it won't run on its own; and a fix
+//! agent's at fixes_level ask.
 //!
 //! Each waits as files in Whooper's state, <state>/approvals/<run-id>/, outside every folder a
 //! review's agent may write (its run folder and checkouts, which Codex's sandbox lets it write), with
 //! 0700 folders and 0600 files; whooper status lists them in the running review's progress for the
-//! queue and the review's page:
+//! queue and the review's page, and whooper show a fix agent's in its fix job (src/fixes.rs), which
+//! runs once the review ended, in the same folder:
 //!
 //! - <id>.json, the request as the session shows it, which only the session writes, from the copy it
 //!   keeps in memory: the review, what the agent asks to run, and the options. The id is 128 random
@@ -36,8 +38,10 @@ pub struct Place {
     /// <state>/approvals/<run-id>.
     pub folder: PathBuf,
     pub run_id: String,
-    /// The review as the confirmation names it: owner/repo#12.
+    /// The review as the confirmation names it: owner/repo#12, or owner/repo#12 fix agent.
     pub review: String,
+    /// The command the session's messages name: whooper-review, or whooper-ask for a fix agent.
+    pub command: &'static str,
 }
 
 impl Place {
@@ -46,6 +50,7 @@ impl Place {
             folder: folder(state, run_id),
             run_id: run_id.to_string(),
             review,
+            command: "whooper-review",
         }
     }
 }

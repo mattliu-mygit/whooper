@@ -26,6 +26,7 @@ mod examples;
 mod explain;
 mod fetch;
 mod fixes;
+mod fixes_level;
 mod follow_ups;
 mod gaps;
 mod lines;

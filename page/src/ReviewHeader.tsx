@@ -45,6 +45,8 @@ type ApprovalOption = Approval["options"][number];
  */
 function ApprovalBanner(props: {
   approval: Approval;
+  /** Who asks: "The agent", the review's, or "The fix agent". */
+  who: string;
   busy: boolean;
   answer(pending: string, option: ApprovalOption, guidance?: string): void;
 }) {
@@ -60,10 +62,10 @@ function ApprovalBanner(props: {
     props.answer("Sending your guidance…", chosen, text);
   };
   return (
-    <div class="w-banner w-approval" role="alert" aria-label={`The agent asks: ${props.approval.title}`}>
+    <div class="w-banner w-approval" role="alert" aria-label={`${props.who} asks: ${props.approval.title}`}>
       <div class="w-approval-row">
         <span class="w-approval-call">
-          <strong>The agent asks: {props.approval.title}</strong>
+          <strong>{`${props.who} asks: ${props.approval.title}`}</strong>
           <Show when={props.approval.detail && props.approval.detail !== props.approval.title ? props.approval.detail : null}>
             {(detail) => <> · <code>{detail()}</code></>}
           </Show>
@@ -290,6 +292,11 @@ export function ReviewHeader(props: {
         };
         // The review whooper show printed, for what the new commits change of it.
         const shownReview = () => (store.state.review?.run_id === review().run_id ? (store.state.review as Review) : null);
+        // The approvals the review's agent waits on while it runs, and those its fix agent waits on
+        // (src/fixes.rs), which runs once the review ended; each as the store holds it, so a banner
+        // keeps the guidance being written while the store's other data changes.
+        const fixApprovals = () => (shownReview()?.fixes?.jobs ?? []).flatMap((job) => (job.status === "fixing" ? (job.approvals ?? []) : []));
+        const approvals = () => (earlier() ? [] : [...(running() ? (review().progress?.approvals ?? []) : []), ...fixApprovals()]);
         const rerun = () =>
           run("Starting a rerun…", store.retry, (printed) => ({ text: startedText([startOf(printed)], "rerun") }));
         // The re-review or follow-up queued for the PR, such as one a sync queued after new commits.
@@ -418,33 +425,30 @@ export function ReviewHeader(props: {
                 </div>
               )}
             </Show>
-            {/* Each approval the review's agent waits on (src/approvals.rs): Approve, Reject, or Guide
-                answers it, and the agent goes on. */}
-            <Show when={running() && !earlier() ? (review().progress?.approvals ?? null) : null}>
-              {(approvals) => (
-                <For each={approvals()}>
-                  {(approval) => (
-                    <ApprovalBanner
-                      approval={approval}
-                      busy={busy()}
-                      answer={(pending, option, guidance) => {
-                        if (store.heldNow()) return;
-                        void feedback.run(pending, async () => {
-                          try {
-                            const printed = await store.answerApproval(approval.id, option.option_id, guidance);
-                            return { text: printed.trim() || `Answered ${option.label}.` };
-                          } catch (e) {
-                            // Cancelling the confirmation is a choice, not a failure: the request waits on.
-                            if (e instanceof CallError && e.failure.stage === "cancelled") return {};
-                            throw e;
-                          }
-                        });
-                      }}
-                    />
-                  )}
-                </For>
+            {/* Each approval the review's agent waits on, or its fix agent at fixes_level ask
+                (src/approvals.rs): Approve, Reject, or Guide answers it, and the agent goes on. */}
+            <For each={approvals()}>
+              {(approval) => (
+                <ApprovalBanner
+                  approval={approval}
+                  who={fixApprovals().includes(approval) ? "The fix agent" : "The agent"}
+                  busy={busy()}
+                  answer={(pending, option, guidance) => {
+                    if (store.heldNow()) return;
+                    void feedback.run(pending, async () => {
+                      try {
+                        const printed = await store.answerApproval(approval.id, option.option_id, guidance);
+                        return { text: printed.trim() || `Answered ${option.label}.` };
+                      } catch (e) {
+                        // Cancelling the confirmation is a choice, not a failure: the request waits on.
+                        if (e instanceof CallError && e.failure.stage === "cancelled") return {};
+                        throw e;
+                      }
+                    });
+                  }}
+                />
               )}
-            </Show>
+            </For>
             <Show when={removed()}>
               <div class="w-banner" role="note">
                 <span>

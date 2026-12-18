@@ -6,6 +6,11 @@
 //! (schemas/fixes.json). When its ask ends, Whooper saves each commit as a patch in fixes/<n>/ in the
 //! run folder, with whether it applies alone on the review's head. Running it again asks the same
 //! conversation about the comments that have no fix yet.
+//!
+//! The agent runs at [agents.<agent>] fixes_level, ask by default: each command its mode wouldn't run
+//! on its own, such as installing dependencies, running tests, or committing, waits on the review's
+//! page for the user's answer, as a review's does at review_level ask (src/approvals.rs); auto, the
+//! mode every other ask runs in, refuses those; full runs them all without asking.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -402,7 +407,8 @@ fn applies(folder: &Path, head: &str, patches: &[&Path]) -> bool {
 /// The run's fixes for whooper show: `jobs`, each generation oldest first, with its number, the ask
 /// that makes it, and its status: fixing while the newest ask that collects into it asks (its own, or
 /// a follow-up in its conversation), then done once Whooper read its fixes.json, or failed with why
-/// when that ask ended without one it could read; and `comments`, by comment ID, the
+/// when that ask ended without one it could read, and the approvals a fixing agent waits on; and
+/// `comments`, by comment ID, the
 /// newest fix of each, with its status, reason, commit, tests_run, patch (the patch's text), whether
 /// it applies alone and what it depends on, whether it is stale, made for a text the comment no longer
 /// has, and whether it is included: the user's choice in drafts.json (fix_included), else whether it
@@ -445,7 +451,13 @@ pub fn read_all(run: &Path) -> Value {
                 ),
             ),
         };
-        jobs.push(json!({"id": n, "ask": ask["id"], "status": status, "problem": problem, "dropped": result.as_ref().map(|r| r["dropped"].clone())}));
+        // The approvals a fixing agent waits on at fixes_level ask (src/approvals.rs), in the
+        // review's folder of them, since the review has ended.
+        let approvals = match (status, run.parent().and_then(Path::parent)) {
+            ("fixing", Some(state)) => crate::approvals::waiting(state, &fsx::name_of(run)),
+            _ => Vec::new(),
+        };
+        jobs.push(json!({"id": n, "ask": ask["id"], "status": status, "problem": problem, "dropped": result.as_ref().map(|r| r["dropped"].clone()), "approvals": approvals}));
         for fix in result
             .iter()
             .flat_map(|r| r["fixes"].as_array().cloned().unwrap_or_default())

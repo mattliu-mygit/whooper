@@ -26,7 +26,10 @@
 //!   broker only, so it can't post to GitHub or push. It reads any PR's head from read-only checkouts
 //!   with whooper ask-read
 //!   (src/ask_trees.rs). A conversation's asks run in one session, which each follow-up resumes, and
-//!   which goes once the conversation lets its checkout folder go (src/ask_workspace.rs).
+//!   which goes once the conversation lets its checkout folder go (src/ask_workspace.rs). A fix
+//!   agent's ask (src/fixes.rs) runs at [agents.<agent>] fixes_level instead, ask by default, as an
+//!   eevee session whose approvals wait on the user (session.rs), since auto refuses the installs,
+//!   tests, and commits its fixes need.
 //! - A run that only reads a review's record, as whooper rewrite-places's and whooper explain's, may
 //!   read the record, read-only checkouts of any PR's head, any PR with gh's PR read commands and
 //!   whooper ask-read, and the web, and writes nothing but its answer.
@@ -36,9 +39,9 @@
 //! A review, a judgment on the poll model, and an ask run through eevee (once.rs), each adapter saying
 //! the job as eevee takes it: a level, whose settings load, and the CLI's own options; an ask also
 //! names the session it resumes. A Devin ask runs on Devin's ACP server instead (devin::converse), and
-//! through eevee only when the server does not start. Every other job, and Devin's ACP server, runs
-//! in a session of its own (proc::spawn). Either way a time limit or a stop ends the CLI with
-//! everything it started.
+//! through eevee only when the server does not start, or as an eevee session for a fix agent above
+//! auto. Every other job, and Devin's ACP server, runs in a session of its own (proc::spawn). Either
+//! way a time limit or a stop ends the CLI with everything it started.
 
 pub mod broker;
 mod claude;
@@ -158,8 +161,9 @@ pub enum Job<'a> {
         prefix: &'a Path,
     },
     /// An ask: the prompt file, the answer file, the prefix of its record files, the review's run
-    /// directory, the checkout folder it works in, when it has one (src/ask_workspace.rs), and the
-    /// session of its conversation it resumes, when it has one (ask_session).
+    /// directory, the checkout folder it works in, when it has one (src/ask_workspace.rs), the
+    /// session of its conversation it resumes, when it has one (ask_session), and, for a fix agent's
+    /// (src/fixes.rs), the folder of the approvals it waits on at fixes_level ask (src/approvals.rs).
     Ask {
         prompt: &'a Path,
         answer: &'a Path,
@@ -167,6 +171,7 @@ pub enum Job<'a> {
         run: &'a Path,
         workspace: Option<&'a Path>,
         resume: Option<&'a str>,
+        fix: Option<&'a crate::approvals::Place>,
     },
     /// A run that only reads a review's record, as whooper rewrite-places's: the prompt file, the
     /// answer file, the prefix of its record files, and the review's run directory. It may read what an
@@ -362,23 +367,36 @@ pub fn run_watched(
             let _ = fs::remove_file(&acp.answer);
         }
         // A review at review_level ask, Devin's at auto, or Codex's at full, runs as a session
-        // (session.rs).
-        if let Job::Review { run, approvals, .. } = *job
-            && place.is_none()
-            && session::needed(&once)
-        {
-            let ended = session::run(
+        // (session.rs), and so does a fix agent's ask at fixes_level ask or full, on any CLI, whose
+        // answer is its last message.
+        let approvals = match *job {
+            Job::Review { run, approvals, .. } if place.is_none() && session::needed(&once) => {
+                once.raw = Some(run.join("transcript.jsonl"));
+                Some(approvals)
+            }
+            Job::Ask {
+                fix: Some(approvals),
+                ..
+            } if once.profile.level != eevee::spec::Level::Auto => Some(approvals),
+            _ => None,
+        };
+        if let Some(approvals) = approvals {
+            let ran = session::run(
                 &s,
                 agent_name,
                 once,
-                run,
                 approvals,
                 limit,
                 broker.as_ref(),
                 watch,
             )?;
             drop(broker);
-            return Ok(ended);
+            return match (ran.ended, job) {
+                (Ended::Exited(status), Job::Ask { .. }) => {
+                    once::answered_with(job, status, &ran.answer)
+                }
+                (ended, _) => Ok(ended),
+            };
         }
         let ran = once::run(&s, agent_name, once, limit, broker.as_ref(), watch, place)?;
         drop(broker);

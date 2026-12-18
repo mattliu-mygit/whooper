@@ -134,6 +134,7 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
             run,
             workspace,
             resume,
+            fix,
             ..
         } => {
             // Like the user's own session, but in auto mode: Claude's classifier approves the calls it
@@ -145,7 +146,10 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
             // workspace, the folder an ask holds (src/ask_workspace.rs), and the run directory, the
             // tools folder (tools_path), and the asks' read-only checkouts are added folders so it
             // knows of them. Auto memory stays off, as for every run, so an ask writes no notes for
-            // its checkout's path.
+            // its checkout's path. A fix agent runs at [agents.claude] fixes_level instead: at ask,
+            // Claude's default mode, as a session whose prompts wait on the user (session.rs).
+            let (level, allow_full_locally) =
+                super::once::ask_level(whooper, "claude", fix.is_some());
             let folder = s.empty_folder()?;
             s.path = Some(tools_path(&folder, s.env, &ASK_TOOLS)?);
             let trees = crate::ask_trees::dir();
@@ -168,7 +172,7 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
                 // The session is kept, so the conversation's next ask resumes it with only its
                 // question, and the agent keeps what it read and the skills it loaded.
                 profile: Profile {
-                    level: Level::Auto,
+                    level,
                     settings: Settings::User,
                     folders,
                     network: true,
@@ -179,7 +183,7 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
                 workdir: workspace.map_or(folder, |w| w.join("head")),
                 answer_schema: None,
                 resume: resume.map(str::to_string),
-                allow_full_locally: false,
+                allow_full_locally,
                 prompt: fs::read_to_string(prompt)?,
                 raw: Some(with_suffix(prefix, ".transcript.jsonl")),
                 stderr: Some(with_suffix(prefix, ".stderr.log")),

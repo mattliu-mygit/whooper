@@ -327,14 +327,17 @@ pub struct Limits {
     pub node_modules_gb: f64,
     pub history_days: i64,
     pub clone_gb: f64,
-    /// What the config's settings risk, which load_checked prints once: a review_level of full.
+    /// What the config's settings risk, which load_checked prints once: a review_level or fixes_level
+    /// of full.
     pub warnings: Vec<String>,
 }
 
-/// How much a review's agent may do without asking, [agents.<agent>] review_level: auto (the
-/// default), the CLI's own safe mode, which refuses what it doesn't allow since nobody answers; ask,
-/// where each approval the agent asks for waits on the review's page for the user's answer; or full,
-/// everything allowed, which eevee runs on this Mac only because the setting says so.
+/// How much a review's agent may do without asking, [agents.<agent>] review_level, and a fix
+/// agent's, fixes_level: auto, the CLI's own safe mode, which refuses what it doesn't allow since
+/// nobody answers; ask, where each approval the agent asks for waits on the review's page for the
+/// user's answer; or full, everything allowed, which eevee runs on this Mac only because the setting
+/// says so. A review runs at auto by default, and a fix agent at ask, since auto refuses the installs,
+/// tests, and commits its fixes need.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReviewLevel {
     Auto,
@@ -357,38 +360,50 @@ impl ReviewLevel {
     }
 }
 
-/// Fails for a review_level an agent's table names that Whooper can't run, and returns the warning
-/// for each full one (ReviewLevel).
+/// Fails for a review_level or fixes_level an agent's table names that Whooper can't run, and returns
+/// the warning for each full one (ReviewLevel).
 fn review_levels(values: &Object) -> Result<Vec<String>> {
     let mut warnings = Vec::new();
     for agent in Agent::ALL {
-        let Some(given) = table(table(values, "agents"), agent.name()).get("review_level") else {
-            continue;
-        };
-        let name = agent.name();
-        let Some(level) = given.as_str().and_then(ReviewLevel::from_name) else {
-            fail!(
-                "whooper: [agents.{name}] review_level is {}; it takes auto, ask, or full; see {}",
-                shown(given),
-                config_path().display()
-            )
-        };
-        match (agent, level) {
-            (_, ReviewLevel::Auto) => {}
-            // eevee runs a one-shot Claude (run_once) at full only on a provider, and a Claude
-            // session takes no answer schema, which the review's findings need.
-            (Agent::Claude, _) => fail!(
-                "whooper: [agents.claude] review_level is {}, but Claude Code reviews run only at auto on this Mac: a Claude review returns its findings as a structured answer, which only a one-shot run gives, and eevee runs a one-shot Claude only at auto here; see {}",
-                given.as_str().unwrap_or_default(),
-                config_path().display()
-            ),
-            (_, ReviewLevel::Ask) => {}
-            (Agent::Devin, ReviewLevel::Full) => warnings.push(
-                "whooper: warning: [agents.devin] review_level is full: Devin's reviews run in its dangerous mode on this Mac, which runs every command the agent asks for without asking you (eevee's allow_full_locally)".to_string(),
-            ),
-            (Agent::Codex, ReviewLevel::Full) => warnings.push(
-                "whooper: warning: [agents.codex] review_level is full: Codex CLI's reviews run with no sandbox and no approvals on this Mac, so every command the agent asks for runs (eevee's allow_full_locally)".to_string(),
-            ),
+        for key in ["review_level", "fixes_level"] {
+            let Some(given) = table(table(values, "agents"), agent.name()).get(key) else {
+                continue;
+            };
+            let name = agent.name();
+            let Some(level) = given.as_str().and_then(ReviewLevel::from_name) else {
+                fail!(
+                    "whooper: [agents.{name}] {key} is {}; it takes auto, ask, or full; see {}",
+                    shown(given),
+                    config_path().display()
+                )
+            };
+            let fixes = key == "fixes_level";
+            let runs = if fixes {
+                "fix agent runs"
+            } else {
+                "reviews run"
+            };
+            match (agent, level) {
+                (_, ReviewLevel::Auto) => {}
+                // eevee runs a one-shot Claude (run_once) at full only on a provider, and a Claude
+                // session takes no answer schema, which the review's findings need. A fix agent
+                // answers in text, so it runs as a session at any level.
+                (Agent::Claude, _) if !fixes => fail!(
+                    "whooper: [agents.claude] review_level is {}, but Claude Code reviews run only at auto on this Mac: a Claude review returns its findings as a structured answer, which only a one-shot run gives, and eevee runs a one-shot Claude only at auto here; see {}",
+                    given.as_str().unwrap_or_default(),
+                    config_path().display()
+                ),
+                (_, ReviewLevel::Ask) => {}
+                (Agent::Claude, ReviewLevel::Full) => warnings.push(format!(
+                    "whooper: warning: [agents.claude] {key} is full: Claude Code's {runs} in its bypassPermissions mode on this Mac, which runs every command the agent asks for without asking you (eevee's allow_full_locally)"
+                )),
+                (Agent::Devin, ReviewLevel::Full) => warnings.push(format!(
+                    "whooper: warning: [agents.devin] {key} is full: Devin's {runs} in its dangerous mode on this Mac, which runs every command the agent asks for without asking you (eevee's allow_full_locally)"
+                )),
+                (Agent::Codex, ReviewLevel::Full) => warnings.push(format!(
+                    "whooper: warning: [agents.codex] {key} is full: Codex CLI's {runs} with no sandbox and no approvals on this Mac, so every command the agent asks for runs (eevee's allow_full_locally)"
+                )),
+            }
         }
     }
     Ok(warnings)
@@ -1476,6 +1491,14 @@ impl Whooper {
             .unwrap_or(ReviewLevel::Auto)
     }
 
+    /// The level an agent's fix agent runs at (src/fixes.rs), [agents.<agent>] fixes_level, else ask;
+    /// check refused any other.
+    pub fn fixes_level(&self, agent: &str) -> ReviewLevel {
+        self.agent_setting(agent, "fixes_level")
+            .and_then(|name| ReviewLevel::from_name(&name))
+            .unwrap_or(ReviewLevel::Ask)
+    }
+
     /// How hard an agent thinks, which Claude Code takes as --effort and Codex as
     /// model_reasoning_effort: [agents.<agent>] effort, else medium. Devin's model names carry their
     /// own level, such as claude-opus-5-5-medium.
@@ -2034,6 +2057,57 @@ mod tests {
         let w = whooper(json!({"devin": {"review_level": "ask"}}));
         assert_eq!(w.review_level("devin"), ReviewLevel::Ask);
         assert_eq!(w.review_level("codex"), ReviewLevel::Auto);
+    }
+
+    #[test]
+    fn a_fix_agent_runs_at_ask_unless_the_config_names_its_fixes_level() {
+        let with = |agent: &str, level: Value| {
+            let v = values(json!({"review": {"timeout_minutes": 45},
+                                  "agents": {agent: {"fixes_level": level}}}));
+            check(&v)
+                .map(|limits| limits.warnings)
+                .map_err(|e| e.message)
+        };
+        // Claude too: a fix agent answers in text, so it runs as a session at any level.
+        for agent in ["claude", "devin", "codex"] {
+            assert_eq!(with(agent, json!("auto")), Ok(vec![]), "{agent}");
+            assert_eq!(with(agent, json!("ask")), Ok(vec![]), "{agent}");
+            assert_eq!(
+                with(agent, json!(true)).unwrap_err(),
+                format!(
+                    "whooper: [agents.{agent}] fixes_level is true; it takes auto, ask, or full; see {}",
+                    config_path().display()
+                )
+            );
+        }
+        assert_eq!(
+            with("claude", json!("full")).unwrap(),
+            [
+                "whooper: warning: [agents.claude] fixes_level is full: Claude Code's fix agent runs in its bypassPermissions mode on this Mac, which runs every command the agent asks for without asking you (eevee's allow_full_locally)"
+            ]
+        );
+        assert_eq!(
+            with("devin", json!("full")).unwrap(),
+            [
+                "whooper: warning: [agents.devin] fixes_level is full: Devin's fix agent runs in its dangerous mode on this Mac, which runs every command the agent asks for without asking you (eevee's allow_full_locally)"
+            ]
+        );
+        assert_eq!(
+            with("codex", json!("full")).unwrap(),
+            [
+                "whooper: warning: [agents.codex] fixes_level is full: Codex CLI's fix agent runs with no sandbox and no approvals on this Mac, so every command the agent asks for runs (eevee's allow_full_locally)"
+            ]
+        );
+        let w = Whooper {
+            values: values(json!({"agents": {"devin": {"fixes_level": "auto"}}})),
+            dir: PathBuf::new(),
+            limits: check(&values(json!({"review": {"timeout_minutes": 45}}))).unwrap(),
+            state: PathBuf::new(),
+            login: String::new(),
+            orgs: vec![],
+        };
+        assert_eq!(w.fixes_level("devin"), ReviewLevel::Auto);
+        assert_eq!(w.fixes_level("codex"), ReviewLevel::Ask);
     }
 
     #[test]

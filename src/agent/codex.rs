@@ -230,6 +230,7 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
             run,
             workspace,
             resume,
+            fix,
             ..
         } => {
             // Like the user's own session, but in the workspace-write sandbox a review gets, in its
@@ -239,7 +240,11 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
             // sandbox blocks fails. Codex has no mode that judges each call, as Claude's auto and
             // Devin's smart do. The session is kept, so the conversation's next ask resumes it with
             // only its question (`codex exec resume`); eevee gives the sandbox and its folders as
-            // config, which both commands take.
+            // config, which both commands take. A fix agent runs at [agents.codex] fixes_level
+            // instead: at ask, the same sandbox on the app-server, which asks before anything but the
+            // reads it trusts, the user answering (session.rs).
+            let (level, allow_full_locally) =
+                super::once::ask_level(s.whooper, "codex", fix.is_some());
             let folder = s.empty_folder()?;
             s.path = Some(tools_path(&folder, s.env, &ASK_TOOLS)?);
             let trees = crate::ask_trees::dir();
@@ -264,7 +269,7 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
                 },
                 // With the user's config as it is, whose web search setting holds.
                 profile: Profile {
-                    level: Level::Auto,
+                    level,
                     settings: Settings::User,
                     folders: writable,
                     network: true,
@@ -275,7 +280,7 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
                 workdir: workspace.map_or(folder, |w| w.join("head")),
                 answer_schema: None,
                 resume: resume.map(str::to_string),
-                allow_full_locally: false,
+                allow_full_locally,
                 prompt: fs::read_to_string(text)?,
                 raw: Some(with_suffix(prefix, ".transcript.jsonl")),
                 stderr: Some(with_suffix(prefix, ".stderr.log")),
@@ -405,13 +410,21 @@ pub(super) fn finish(s: &Start, job: &Job, status: i32) -> Result<Ended> {
     }
 }
 
-/// The thread_id of thread.started in an ask's transcript. None when the run was asked to resume a
-/// session Codex no longer has: it then exits 1 before it prints any event (seen on 2026-12-03).
+/// The thread_id of thread.started in an ask's transcript, or the thread the app-server's answer to
+/// thread/start or thread/resume names in a fix agent's session (session.rs). None when the run was
+/// asked to resume a session Codex no longer has: it then exits 1 before it prints any event (seen on
+/// 2026-12-03).
 pub(super) fn session(prefix: &Path) -> Option<String> {
     stream(&with_suffix(prefix, ".transcript.jsonl"))
         .into_iter()
-        .find(|l| l["type"] == "thread.started")
-        .and_then(|l| l["thread_id"].as_str().map(str::to_string))
+        .find_map(|l| {
+            let id = if l["type"] == "thread.started" {
+                &l["thread_id"]
+            } else {
+                &l["result"]["thread"]["id"]
+            };
+            id.as_str().map(str::to_string)
+        })
 }
 
 pub(super) fn forget(whooper: &Whooper, id: &str) {

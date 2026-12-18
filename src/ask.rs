@@ -532,6 +532,7 @@ pub fn ask(args: &[String]) -> Result<()> {
             finding: record["finding"].as_str(),
             answer: &answer,
             pool,
+            fix: record["fixes"].is_u64(),
         },
         &mut workspace,
     );
@@ -875,6 +876,9 @@ struct AskRun<'a> {
     answer: &'a Path,
     /// The folders its conversation takes its checkout from.
     pool: crate::ask_workspace::Pool,
+    /// Whether it is a fix generation's ask (src/fixes.rs), which runs at [agents.<agent>]
+    /// fixes_level.
+    fix: bool,
 }
 
 /// The scratch folder of ask n, asks/<n>.tmp/, the agent's TMPDIR, which goes when the ask ends.
@@ -1011,6 +1015,20 @@ fn run_ask(
         .chain(workspace.as_ref().map(|w| w.folder.clone()))
         .collect();
     let steps = asks.join(format!("{n}.steps.txt"));
+    // Where a fix agent's approvals wait at fixes_level ask, in Whooper's state, and the review as
+    // their confirmation names it.
+    let approvals = ask.fix.then(|| {
+        let ran = fsx::read_json(&run.join("run.json")).unwrap_or_default();
+        let review = format!(
+            "{}#{} fix agent",
+            ran["repo"].as_str().unwrap_or_default(),
+            ran["pr"]
+        );
+        crate::approvals::Place {
+            command: "whooper-ask",
+            ..crate::approvals::Place::of(&whooper.state, ask.run_id, review)
+        }
+    });
     // The watchdog, which stops an agent that shows no activity for [ask] stall_minutes so it resumes
     // below, or at the user's Retry (whooper ask --resume), and keeps asks/<n>.progress.json.
     let watch = crate::watch::Watch::start(crate::watch::Setup {
@@ -1059,6 +1077,7 @@ fn run_ask(
                     run,
                     workspace: workspace.as_ref().map(|w| w.folder.as_path()),
                     resume,
+                    fix: approvals.as_ref(),
                 },
                 left,
                 None,

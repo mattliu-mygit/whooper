@@ -87,11 +87,26 @@ pub(super) fn effort(whooper: &Whooper, agent: &str) -> Result<Effort> {
 /// The level a review on agent runs at ([agents.<agent>] review_level), and whether eevee may run it
 /// at full on this Mac, which only that setting allows.
 pub(super) fn review_level(whooper: &Whooper, agent: &str) -> (Level, bool) {
-    match whooper.review_level(agent) {
+    level(whooper.review_level(agent))
+}
+
+fn level(level: ReviewLevel) -> (Level, bool) {
+    match level {
         ReviewLevel::Auto => (Level::Auto, false),
         ReviewLevel::Ask => (Level::Ask, false),
         ReviewLevel::Full => (Level::Full, true),
     }
+}
+
+/// The level an ask on agent runs at, and whether eevee may run it at full on this Mac: a fix agent's
+/// ([agents.<agent>] fixes_level, ask by default), and any other ask at auto, whose approvals nobody
+/// answers.
+pub(super) fn ask_level(whooper: &Whooper, agent: &str, fix: bool) -> (Level, bool) {
+    level(if fix {
+        whooper.fixes_level(agent)
+    } else {
+        ReviewLevel::Auto
+    })
 }
 
 /// The JSON Schema in file.

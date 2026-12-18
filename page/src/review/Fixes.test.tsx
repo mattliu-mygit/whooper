@@ -1,5 +1,5 @@
 import { screen, waitFor, within } from "@testing-library/dom";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { RETRY_RUN } from "../fixtures";
 import type { Fix, Fixes, FindingsResult } from "../protocol";
 import { enabled, fireEvent, openReview, SLOW, walkthrough } from "../test/review";
@@ -62,6 +62,33 @@ describe("fixes", () => {
     expect(host.calls("fixes")).toEqual([[RUN, "--json"]]);
     await waitFor(async () => expect(await fixesLine()).toHaveTextContent("An agent is fixing the included comments…"), SLOW);
     expect(within(await fixesLine()).queryByRole("button", { name: /Generate/ })).toBeNull();
+  }, 30_000);
+
+  it("shows what the fix agent waits on at the top of the review, and Approve answers it once Prompting Time confirms it", async () => {
+    const approval = {
+      id: "1",
+      title: "Run git commit",
+      detail: "git commit -qam Fix",
+      options: [
+        { option_id: "no", label: "No", kind: "reject_once" as const },
+        { option_id: "yes-once", label: "Yes", kind: "allow_once" as const },
+      ],
+      asked_at: "2031-07-27T03:07:00Z",
+    };
+    const fixes: Fixes = { jobs: [{ id: 1, ask: 3, status: "fixing", problem: null, approvals: [approval] }], comments: {} };
+    const confirmApproval = vi.fn().mockResolvedValue(true);
+    const host = openReview(RUN, { findings: findings(), fixes }, { confirmApproval });
+    const banner = await screen.findByRole("alert", { name: "The fix agent asks: Run git commit" }, SLOW);
+    expect(banner).toHaveTextContent("git commit -qam Fix");
+    await walkthrough();
+    fireEvent.click(screen.getByRole("button", { name: /^Decide / }));
+    expect(await fixesLine()).toHaveTextContent("The fix agent waits on your approval, at the top of the review.");
+    fireEvent.click(within(banner).getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(host.calls("answer-approval")).toEqual([[RUN, "1", "yes-once"]]));
+    await waitFor(() => expect(confirmApproval).toHaveBeenCalledTimes(1));
+    expect(JSON.parse(confirmApproval.mock.calls[0][0] as string)).toMatchObject({ review: expect.stringMatching(/ fix agent$/), agent_asks: "Run git commit", option_id: "yes-once" });
+    await waitFor(() => expect(screen.queryByRole("alert", { name: "The fix agent asks: Run git commit" })).toBeNull(), SLOW);
+    expect(await fixesLine()).toHaveTextContent("An agent is fixing the included comments…");
   }, 30_000);
 
   it("shows a fix under its comment with its diff, and Include fix leaves it out", async () => {

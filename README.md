@@ -288,6 +288,15 @@ Claude Code takes only `"auto"`: its review returns its findings as a structured
 a one-shot run gives, and eevee runs a one-shot Claude only at auto on this Mac. Asks, polls, and the
 other jobs keep their own levels.
 
+`[agents.<ai>] fixes_level` says the same of the fix agent ([Fix the comments](#fix-the-comments-fixes)),
+on the AI the swarm runs on (**What the fix agent may do** in Prompting Time). It takes the same
+values, on every AI, Claude Code too, but defaults to `"ask"`: at `"auto"` the fix agent runs as
+every other ask does, where nobody answers, so its mode refuses most of what a fix needs, such as
+installing dependencies, running tests, and `git commit`, even on Devin, and it commits nothing. At `"ask"` each request waits at the top of the review's page as a review's
+does, and Prompting Time confirms your answer before the agent gets it; Claude Code asks in its
+default mode, before each command and edit its rules don't allow. `"full"` warns as
+`review_level` does: `whooper: warning: [agents.<ai>] fixes_level is full ...`.
+
 To run one job on another AI, name it in `[jobs]`: `review`, `ask` (answers your questions about a
 review), `poll` (reads the Slack ask channel), or `rewrite_places` (which also runs `whooper explain`). The settings form shows these
 under **Advanced**, each "Same as above" until you pick one. A config from before `ai` keeps
@@ -1472,8 +1481,12 @@ ends and returns its frames ([Review your local work](#review-your-local-work)).
 `bin/whooper fixes <run-id> [--json]` starts an agent that makes a fix for each draft comment you
 included that has no fix yet, so a comment with one clear answer can carry its change. A question has
 no fix and is never sent. It is an ask, `bin/whooper ask <run-id> --fixes <n>`, on the swarm's AI and
-model, in a swarm checkout of its own at the review's head with the merge base beside it, in the
-same mode as every ask (Claude's auto mode, Devin's smart mode, or Codex's workspace-write sandbox).
+model, in a swarm checkout of its own at the review's head with the merge base beside it, at
+`[agents.<ai>] fixes_level` ([Choosing the AI](#choosing-the-ai)): by default `"ask"`, where each command
+its mode wouldn't run on its own, such as `npm ci`, a test run, or `git commit`, waits for your answer
+at the top of the review's page, and the Fixes line says so. Every other ask, a follow-up in the fix
+conversation included, keeps the ask's mode (Claude's auto mode, Devin's smart mode, or Codex's
+workspace-write sandbox).
 Its time limit is `[fixes] timeout_minutes`, 30 when left out, at most 60. For each comment, its brief
 asks it to:
 
@@ -1502,13 +1515,16 @@ changed since their fix. A follow-up you ask in the fix conversation, such as "m
 old name", collects its fixes.json again into the newest generation.
 
 `whooper show <run-id>` lists them as `fixes`: `jobs`, each generation's `id`, `ask`, `status`
-(`fixing`, `done`, or `failed` with `problem`), and `dropped`; and `comments`, by comment ID, the
+(`fixing`, `done`, or `failed` with `problem`), `dropped`, and `approvals`, those a fixing agent
+waits on, which `bin/whooper approval <run-id> <id> <option-id>` answers as a review's; and `comments`, by comment ID, the
 newest fix of each, with `status`, `reason`, `commit`, `tests_run`, `patch` (its text),
 `applies_alone`, `depends_on`, `stale` (your comment's text changed since), and `included`: your
 choice (`whooper draft <run-id> include-fix|leave-out-fix <id>`, saved as `fix_included` in
 drafts.json), else whether it is fixed, current, and applies alone.
 
-**On the page.** The decision bars offer Generate fixes, and say while the agent runs. Under each
+**On the page.** The decision bars offer Generate fixes, and say while the agent runs, or that it
+waits on your approval, whose request shows at the top of the review with Approve, Reject, and
+Guide, as a review's does. Under each
 comment with a fix, its status and reason, and for a fixed one its diff with an Include fix box.
 
 ### Submit with the fixes committed
@@ -3438,7 +3454,12 @@ or git credentials themselves, so neither can post to GitHub or push
 `ask-setup` first on their PATH. An ask's agent can write to Slack when its mode lets the call run;
 its prompt tells it not to unless you ask for it in the conversation, and to say exactly what it
 posted when you do. Whooper adds no deny rule; your own settings' deny rules still apply. Only an ask's limit,
-`[ask] timeout_minutes` (30 by default), bounds how long it runs.
+`[ask] timeout_minutes` (30 by default), bounds how long it runs. The fix agent alone runs at
+`fixes_level` instead, `"ask"` by default, where what its mode wouldn't run waits for your answer,
+which Prompting Time confirms; it runs as an eevee session (Devin's accept-edits mode on its ACP
+server, Claude's default mode, or Codex's app-server), and its approvals wait in Whooper's state,
+`~/.local/state/whooper/approvals/<run-id>/`, as a review's do, outside every folder the agent may
+write.
 whooper rewrite-places's and whooper explain's runs only read: Claude gets its Read, Grep, Glob, Skill, Bash, WebFetch, and
 WebSearch tools in `dontAsk` mode, which denies any call that would wait for an approval, with only
 `gh pr view`, `gh pr diff`, `gh pr list`, `gh pr checks`, `whooper ask-read`, and the web tools
