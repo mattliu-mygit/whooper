@@ -217,16 +217,20 @@ started on another model moves to `ask_model`. Request lookups, rewriting places
 `[agents.<ai>] review_level` says how much a review's agent may do without asking you (**What a
 review may do** in Prompting Time):
 
-- `"auto"`, the default: the AI's own safe mode. Claude Code runs in auto mode, Devin in smart mode,
-  and Codex in its `workspace-write` sandbox; what the mode doesn't allow is refused, since nobody
-  answers.
+- `"auto"`, the default: the AI's own safe mode. Claude Code runs in auto mode and Codex in its
+  `workspace-write` sandbox; what the mode doesn't allow is refused, since nobody answers. Devin runs
+  in smart mode on its ACP server (`devin acp`), where a fast model runs the calls it judges safe,
+  and each call smart mode won't run on its own waits on the review's page for your answer, as at
+  `"ask"`: `devin -p` would reject the first such call and end the review without findings.
 - `"ask"`: the agent asks you before what its mode doesn't run on its own. Devin, in its
   accept-edits mode, asks before each command its rules don't allow; Codex asks before anything but
-  the reads it trusts. Each request shows on the review's page with the AI's options, such as Yes,
-  Always, and No, and the queue's row says `Waiting on your approval since 3:42 PM · Run make test`.
+  the reads it trusts. Each request shows on the review's page with **Approve** (the call runs
+  once), **Reject** (the call is refused once and the agent goes on), and **Guide** (a text box:
+  the call is refused once and the agent gets your text as its next message, about the call it just
+  tried), and the queue's row says `Waiting on your approval since 3:42 PM · Run make test`.
   Prompting Time confirms your answer before the agent gets it, showing the review, what the agent
-  asks to run, and the option you chose. The review waits for your answer, within `[review]
-  timeout_minutes`, which keeps running.
+  asks to run, the option you chose, and your guidance. The review waits for your answer, within
+  `[review] timeout_minutes`, which keeps running.
 - `"full"`: everything allowed without asking, on this Mac: Devin's dangerous mode, or Codex with no
   sandbox. Every command says `whooper: warning: [agents.<ai>] review_level is full ...` once, so the
   setting isn't forgotten.
@@ -980,26 +984,33 @@ timeout_minutes`. While the Mac is offline the row says `Offline · will retry w
 restart is used. A `devin -p` that gives up on the connection (`send a message to continue
 retrying`) starts again the same way once online.
 
-A review at `review_level = "ask"` whose agent waits on your approval is not stalled: whooper-status
-adds each waiting request to its `progress` as `approvals` (each with its `id`, `review`, `title`,
-`detail`, `options`, and `asked_at`), its row says `Waiting on your approval since 3:42 PM · Run
-make test` with the dot of something to look at, and the review's header shows each request with
-one button per option. `bin/whooper approval <run-id> <id> <option-id>`, the buttons' action,
-answers it, and the agent goes on. Prompting Time confirms it as it confirms a submit: `--print`
-writes what the confirmation shows (the review, the run ID, what the agent asks to run and its
-detail, and the answer with its option ID and kind) and prints its fingerprint, answering nothing,
-and the answer after the confirmation passes `--expect <fingerprint>`, which answers nothing and
-exits 13 when the request rebuilt now differs, as when the agent's request was answered or
-cancelled meanwhile. An approval is the call `ask` exists for, so a page alone never grants one.
+A review whose agent waits on your approval, at `review_level = "ask"` or a Devin review at
+`"auto"`, is not stalled: whooper-status adds each waiting request to its `progress` as `approvals`
+(each with its `id`, `review`, `title`, `detail`, `options`, and `asked_at`), its row says `Waiting
+on your approval since 3:42 PM · Run make test` with the dot of something to look at, and the
+review's header shows each request with **Approve**, the option of kind `allow_once`, **Reject**,
+the option of kind `reject_once`, and **Guide**, a text box whose **Send guidance** answers with the
+`reject_once` option and your text (a request that offers neither kind shows its own options).
+`bin/whooper approval <run-id> <id> <option-id> [--guide <text>]`, the buttons' action, answers it,
+and the agent goes on; with `--guide`, which takes only the `reject_once` option and some text, the
+agent's next message is `The user rejected the call you just tried (<title>). Their guidance about
+the call you just tried: <text>`, sent as a steer that ends the agent's turn and starts the next,
+or as a turn of its own when the turn already ended. Prompting Time confirms it as it confirms a
+submit: `--print` writes what the confirmation shows (the review, the run ID, what the agent asks
+to run and its detail, the answer with its option ID and kind, and the `guidance`) and prints its
+fingerprint, answering nothing, and the answer after the confirmation passes `--expect
+<fingerprint>`, which answers nothing and exits 13 when the request rebuilt now differs, as when the
+agent's request was answered or cancelled meanwhile, or the guidance is not the text you confirmed.
+An approval is the call these levels ask you about, so a page alone never grants one.
 
 The approvals wait in Whooper's state, `approvals/<run-id>/` under the state folder, never in the
 run directory, which the review's agent writes in, with folders only you may open and files only
 you may read: `<id>.json`, the request the review's session wrote, `<id>.request.json`, what
 `--print` showed, and `<id>.answer`, the confirmed answer. Each id is 128 random bits, so an agent
 can't guess the next one. The session keeps each request in memory and sends an answer only when
-it names one of that request's options and the fingerprint of that request with it: an answer the
-agent planted, or one confirmed for a request rewritten after the session wrote it, approves
-nothing, and the session writes its own request back and waits. It deletes any answer before it
+it names one of that request's options and the fingerprint of that request with it, and with its
+guidance: an answer the agent planted, one confirmed for a request rewritten after the session wrote
+it, or one whose guidance differs from what you confirmed, answers nothing, and the session writes its own request back and waits. It deletes any answer before it
 writes a request. Once a stop or the watchdog interrupts the agent, the session reads no answer,
 and what still waits is denied; the time limit denies it the same way. The files go once answered,
 and the review's folder once its agents end. A multi-session

@@ -1643,11 +1643,17 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         // As whooper approval: Prompting Time confirms the request --print wrote, and then the review's
         // agent goes on, so the approval leaves its progress.
         const [id, option] = rest;
+        const guideAt = rest.indexOf("--guide");
+        const guidance = guideAt >= 0 ? rest[guideAt + 1] : undefined;
         const review = options.status?.reviews?.find((r) => r.run_id === runId);
         const approval = review?.progress?.approvals?.find((a) => a.id === id);
         if (!approval) throw new CallError(`whooper approval: nothing answered: review ${runId} waits on no approval ${id}`, { stage: "preview", exit_code: 1 });
         const chosen = approval.options.find((o) => o.option_id === option);
         if (!chosen) throw new CallError(`whooper approval: nothing answered: approval ${id} has no option ${option}`, { stage: "preview", exit_code: 1 });
+        if (guidance !== undefined && !guidance.trim())
+          throw new CallError("whooper approval: nothing answered: --guide needs the text the agent gets", { stage: "preview", exit_code: 1 });
+        if (guidance !== undefined && chosen.kind !== "reject_once")
+          throw new CallError(`whooper approval: nothing answered: --guide answers with the option of kind reject_once, which rejects the call once, and ${option} is not it`, { stage: "preview", exit_code: 1 });
         const request = {
           review: `${review!.repo}#${review!.pr}`,
           run_id: runId,
@@ -1656,12 +1662,13 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
           answer: chosen.label,
           option_id: option,
           kind: chosen.kind,
+          ...(guidance === undefined ? {} : { guidance }),
         };
         if (!(await options.confirmApproval?.(JSON.stringify(request, null, 2)))) throw new CallError("Nothing ran: the confirmation was cancelled.", { stage: "cancelled" });
         const answered = { ...review!, progress: { ...review!.progress!, approvals: review!.progress!.approvals!.filter((a) => a.id !== id) } };
         options.status = { ...options.status, reviews: options.status!.reviews!.map((r) => (r.run_id === runId ? answered : r)) };
         changed([`runs/${runId}/approvals`]);
-        return `Answered ${approval.title}: ${chosen.label}\n`;
+        return `Answered ${approval.title}: ${chosen.label}${guidance === undefined ? "" : ", with your guidance"}\n`;
       }
       case "pause":
       case "resume":

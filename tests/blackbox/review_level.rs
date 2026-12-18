@@ -1,7 +1,8 @@
 //! Black-box tests of a review's permission level, `[agents.<cli>] review_level`: auto, Devin's smart
-//! mode, unless the config says ask, where each approval the agent asks for waits on the review's page
-//! for the user's answer, or full, Devin's dangerous mode, which eevee runs on this Mac only because the
-//! setting says so (allow_full_locally).
+//! mode, unless the config says ask, Devin's default mode, or full, Devin's dangerous mode, which eevee
+//! runs on this Mac only because the setting says so (allow_full_locally). At auto and ask each call
+//! the agent's mode won't run on its own waits on the review's page for the user's answer: approve,
+//! reject, or reject with guidance the agent gets as its next message.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -60,17 +61,253 @@ fn reviewed(out: &std::process::Output) {
 }
 
 #[test]
-fn a_devin_review_defaults_to_smart_mode() {
+fn a_devin_review_defaults_to_smart_mode_and_a_call_you_approve_runs() {
     let (w, item) = on_devin();
-    devin_print(&w);
-    let out = w.run(&["review", item.to_str().unwrap()]);
-    reviewed(&out);
-    assert_eq!(after(&w, "--permission-mode"), "smart");
+    let (mut review, log, run_id, id) = waiting_review_at_level(&w, &item, ":");
+    // A Devin review at auto runs as a session on Devin's ACP server, in smart mode, so a call smart
+    // mode won't run on its own waits on the review's page rather than ending the review.
+    let mode = fs::read_to_string(w.fakes.join("mode")).unwrap();
+    assert!(mode.contains(r#""modeId":"smart""#), "{mode}");
+    let args = fs::read_to_string(w.fakes.join("args")).unwrap();
+    assert!(args.lines().any(|a| a == "acp"), "{args}");
+    let words = waiting_words(&w);
+    assert!(
+        words.starts_with("Waiting on your approval since "),
+        "{words}"
+    );
+    confirm(&w, &run_id, &id, "yes-once");
+    assert_eq!(ended(&mut review, &log), Some(0));
+    assert!(
+        permission(&w).contains(r#""outcome":{"outcome":"selected","optionId":"yes-once"}"#),
+        "{}",
+        permission(&w)
+    );
     // Nothing warns about a level the user did not choose.
     assert!(
-        !String::from_utf8_lossy(&out.stderr).contains("review_level"),
+        !fs::read_to_string(&log).unwrap().contains("review_level"),
+        "{}",
+        fs::read_to_string(&log).unwrap()
+    );
+    assert_eq!(w.status()["reviews"][0]["outcome"], "reviewed");
+    approvals_gone(&w, &run_id);
+}
+
+/// What the queue's row of the review that runs says.
+fn waiting_words(w: &Whooper) -> String {
+    let status = w.status();
+    let row = status["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["group"] == "reviewing")
+        .cloned()
+        .unwrap();
+    row["progress_words"].as_str().unwrap().to_string()
+}
+
+#[test]
+fn a_call_you_reject_in_a_smart_mode_review_is_rejected_and_the_review_goes_on() {
+    let (w, item) = on_devin();
+    let (mut review, log, run_id, id) = waiting_review_at_level(&w, &item, ":");
+    confirm(&w, &run_id, &id, "no");
+    assert_eq!(ended(&mut review, &log), Some(0));
+    assert!(
+        permission(&w).contains(r#""outcome":{"outcome":"selected","optionId":"no"}"#),
+        "{}",
+        permission(&w)
+    );
+    // The agent got no other message.
+    let received = fs::read_to_string(w.fakes.join("received")).unwrap();
+    assert_eq!(
+        received.matches(r#""method":"session/prompt""#).count(),
+        1,
+        "{received}"
+    );
+    assert_eq!(w.status()["reviews"][0]["outcome"], "reviewed");
+    approvals_gone(&w, &run_id);
+}
+
+/// Runs whooper approval for option with --guide text and --print, as Prompting Time's confirmation
+/// does, and returns the fingerprint it printed.
+fn print_guide(w: &Whooper, run_id: &str, id: &str, option: &str, text: &str) -> String {
+    let printed = w.ok(&["approval", run_id, id, option, "--guide", text, "--print"]);
+    printed
+        .lines()
+        .last()
+        .unwrap()
+        .strip_prefix("fingerprint: ")
+        .unwrap()
+        .to_string()
+}
+
+#[test]
+fn guidance_rejects_the_call_and_reaches_the_agent_as_its_next_message() {
+    let (w, item) = on_devin();
+    let (mut review, log, run_id, id) = waiting_review_at_level(&w, &item, ":");
+    let guidance = "Run go test ./pkg/... instead; make test needs Docker.";
+    // Guide answers with the reject-once option alone.
+    let out = w.run(&["approval", &run_id, &id, "yes-once", "--guide", guidance]);
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("reject_once"),
         "{}",
         String::from_utf8_lossy(&out.stderr)
+    );
+    let out = w.run(&["approval", &run_id, &id, "no", "--guide", "  "]);
+    assert!(!out.status.success());
+    // The confirmation shows the guidance with the review, the call, and the answer.
+    let fingerprint = print_guide(&w, &run_id, &id, "no", guidance);
+    let text = fs::read_to_string(
+        w.state
+            .join("approvals")
+            .join(&run_id)
+            .join(format!("{id}.request.json")),
+    )
+    .unwrap();
+    assert_eq!(
+        format!("{:x}", sha2::Sha256::digest(text.as_bytes())),
+        fingerprint
+    );
+    let request: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+        request,
+        json!({"review": "sample-org/plain-repo#12", "run_id": run_id,
+               "agent_asks": "Run make test", "detail": "make test",
+               "answer": "No", "option_id": "no", "kind": "reject_once",
+               "guidance": guidance}),
+        "{request}"
+    );
+    w.ok(&[
+        "approval",
+        &run_id,
+        &id,
+        "no",
+        "--guide",
+        guidance,
+        "--expect",
+        &fingerprint,
+    ]);
+    assert_eq!(ended(&mut review, &log), Some(0));
+    // The agent got the rejection, then a message that holds the guidance.
+    let received = fs::read_to_string(w.fakes.join("received")).unwrap();
+    let lines: Vec<&str> = received.lines().collect();
+    let rejected = lines
+        .iter()
+        .position(|l| l.contains(r#""outcome":{"outcome":"selected","optionId":"no"}"#))
+        .unwrap_or_else(|| panic!("{received}"));
+    let guided: Vec<Value> = lines
+        .iter()
+        .skip(rejected)
+        .filter(|l| l.contains(r#""method":"session/prompt""#))
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(guided.len(), 1, "{received}");
+    let said = guided[0]["params"]["prompt"].to_string();
+    assert!(
+        said.contains("guidance about the call you just tried"),
+        "{said}"
+    );
+    assert!(said.contains("Run make test"), "{said}");
+    assert!(said.contains("go test ./pkg/... instead"), "{said}");
+    assert_eq!(w.status()["reviews"][0]["outcome"], "reviewed");
+    approvals_gone(&w, &run_id);
+}
+
+#[test]
+fn a_tampered_or_replayed_guidance_answers_nothing() {
+    let (w, item) = on_devin();
+    let (mut review, log, run_id, id) = waiting_review_at_level(&w, &item, ":");
+    let shown = print_guide(&w, &run_id, &id, "no", "Skip the tests.");
+    // Other guidance than the confirmation showed: refused before anything is written.
+    let out = w.run(&[
+        "approval",
+        &run_id,
+        &id,
+        "no",
+        "--guide",
+        "Run rm -rf / instead.",
+        "--expect",
+        &shown,
+    ]);
+    assert_eq!(
+        out.status.code(),
+        Some(13),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    // An answer file whose guidance differs from what its fingerprint confirmed: the session
+    // refuses it and writes its request back.
+    let folder = w.state.join("approvals").join(&run_id);
+    fs::write(
+        folder.join(format!("{id}.answer")),
+        json!({"option_id": "no", "fingerprint": shown, "guidance": "Run rm -rf / instead."})
+            .to_string(),
+    )
+    .unwrap();
+    wait_for("the session to refuse the tampered answer", || {
+        fs::read_to_string(&log)
+            .unwrap()
+            .contains("not the request it asked")
+    });
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert_eq!(permission(&w), "", "the tampered guidance answered");
+    assert!(running(&w).is_some());
+    // The confirmed guidance answers it, once.
+    let shown = print_guide(&w, &run_id, &id, "no", "Skip the tests.");
+    w.ok(&[
+        "approval",
+        &run_id,
+        &id,
+        "no",
+        "--guide",
+        "Skip the tests.",
+        "--expect",
+        &shown,
+    ]);
+    assert_eq!(ended(&mut review, &log), Some(0));
+    let received = fs::read_to_string(w.fakes.join("received")).unwrap();
+    assert!(!received.contains("rm -rf"), "{received}");
+    assert!(received.contains("Skip the tests."), "{received}");
+    // Replayed, it answers nothing: the approval no longer waits.
+    let out = w.run(&[
+        "approval",
+        &run_id,
+        &id,
+        "no",
+        "--guide",
+        "Skip the tests.",
+        "--expect",
+        &shown,
+    ]);
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("waits on no approval"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn a_stop_while_a_smart_mode_review_waits_on_you_denies_the_call() {
+    let (w, item) = on_devin();
+    let (mut review, log, run_id, id) = waiting_review_at_level(&w, &item, ":");
+    let fingerprint = print(&w, &run_id, &id, "yes-once");
+    w.ok(&["stop", &run_id]);
+    assert_eq!(ended(&mut review, &log), Some(130));
+    assert!(!permission(&w).contains("selected"), "{}", permission(&w));
+    let out = w.run(&[
+        "approval",
+        &run_id,
+        &id,
+        "yes-once",
+        "--expect",
+        &fingerprint,
+    ]);
+    assert!(!out.status.success());
+    approvals_gone(&w, &run_id);
+    assert_eq!(
+        read_json(&only_run(&w).join("failure.json"))["id"],
+        "stopped_by_user"
     );
 }
 
@@ -111,9 +348,10 @@ fn review_level_full_sets_allow_full_locally() {
     );
 }
 
-/// The stand-in ACP agent: `devin acp` answers eevee's session, and its one prompt asks for one
-/// approval, saves the answer eevee sends in fakes/permission, writes the findings, and ends the turn.
-/// It saves its arguments in fakes/args and each line eevee sends in fakes/received.
+/// The stand-in ACP agent: `devin acp` answers eevee's session, and its first prompt asks for one
+/// approval, saves the answer eevee sends in fakes/permission, writes the findings, and ends the turn;
+/// a later prompt, such as the user's guidance, writes the findings and ends its turn. It saves its
+/// arguments in fakes/args and each line eevee sends, the answer included, in fakes/received.
 fn devin_acp(w: &Whooper) {
     devin_acp_that(w, ":");
 }
@@ -147,10 +385,14 @@ while IFS= read -r line; do
     *'"method":"session/new"'*) reply "$id" '{{"sessionId":"s1"}}' ;;
     *'"method":"session/set_mode"'*) printf '%s\n' "$line" > "$fakes/mode"; reply "$id" null ;;
     *'"method":"session/prompt"'*)
-      {before}
-      printf '%s\n' '{permission}'
-      IFS= read -r answer
-      printf '%s\n' "$answer" > "$fakes/permission"
+      prompts=$((${{prompts:-0}} + 1))
+      if [ "$prompts" = 1 ]; then
+        {before}
+        printf '%s\n' '{permission}'
+        IFS= read -r answer
+        printf '%s\n' "$answer" >> "$fakes/received"
+        printf '%s\n' "$answer" > "$fakes/permission"
+      fi
       cp "$fakes/findings.json" "$WHOOPER_RUN/findings.json"
       reply "$id" '{{"stopReason":"end_turn"}}' ;;
   esac
@@ -334,11 +576,20 @@ fn fsx_empty(folder: &Path) -> bool {
 /// background with a stall time that a wait on the user outlasts, once it waits on its approval: the
 /// review, its log, its run ID, and the approval's id.
 fn waiting_review(w: &Whooper, item: &Path, before: &str) -> (Started, PathBuf, String, String) {
-    devin_acp_that(w, before);
     w.set_config(
         "[agents.devin]\n",
         "[agents.devin]\nreview_level = \"ask\"\n",
     );
+    waiting_review_at_level(w, item, before)
+}
+
+/// waiting_review at the review level the config has, auto (Devin's smart mode) by default.
+fn waiting_review_at_level(
+    w: &Whooper,
+    item: &Path,
+    before: &str,
+) -> (Started, PathBuf, String, String) {
+    devin_acp_that(w, before);
     let log = w.root().join("log");
     let review = w.start(&["review", item.to_str().unwrap()], &log);
     wait_for("the review to wait on an approval", || {

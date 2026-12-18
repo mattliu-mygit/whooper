@@ -1708,8 +1708,10 @@ export function createPageStore(link: HostLink) {
     /** Stop: stops the open review, which stalled; the next round retries it, as any failed review,
      * until 3 reviews failed at its head. */
     stop: () => act("stop", [runId()]),
-    /** Answers approval id that the open review's agent waits on with one of its options. */
-    answerApproval: (id: string, option: string) => act("answer-approval", [runId(), id, option]),
+    /** Answers approval id that the open review's agent waits on with one of its options; with
+     * guidance, the reject-once option, and the agent gets the text as its next message. */
+    answerApproval: (id: string, option: string, guidance?: string) =>
+      act("answer-approval", [runId(), id, option, ...(guidance === undefined ? [] : ["--guide", guidance])]),
     /** Start now: starts the re-review or follow-up queued for the open review's PR now. */
     startNow: () => act("start-now", [runId()]),
     /** Review anyway: queues a full review of the open review's PR, which the agent declined. */

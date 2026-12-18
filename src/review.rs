@@ -960,7 +960,7 @@ impl Review {
 
     /// What a watchdog of the review is set up with: its progress file, and whether it notifies of a
     /// stall, as the review's own does and a session's does not.
-    /// Where the approvals of the review's agent wait at review_level ask, in Whooper's state, and the
+    /// Where the approvals of the review's agent wait (src/approvals.rs), in Whooper's state, and the
     /// review as their confirmation names it: owner/repo#12, or owner/repo and the branch of local work.
     fn approvals(&self) -> crate::approvals::Place {
         let repo = str_of(&self.item, "repo").unwrap_or_default();

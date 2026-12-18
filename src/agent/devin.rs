@@ -176,9 +176,9 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
             ..
         } => {
             // [agents.devin] review_level: smart mode by default, where a fast model runs the calls
-            // it judges safe and nobody approves the rest; ask, Devin's accept-edits mode on its ACP
-            // server, whose approvals wait on the review's page (session.rs); or dangerous mode, which
-            // approves every call but those the deny rules name. Every Slack tool is denied, and
+            // it judges safe; ask, Devin's accept-edits mode; both on its ACP server, where the calls
+            // the mode won't run on its own wait on the review's page (session.rs); or dangerous mode,
+            // which approves every call but those the deny rules name. Every Slack tool is denied, and
             // ask-read allowed, at each. The user's config is as it is otherwise.
             let model = model("review_model")?;
             let (level, allow_full_locally) = super::once::review_level(s.whooper, "devin");

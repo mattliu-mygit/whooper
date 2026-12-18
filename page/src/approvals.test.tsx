@@ -5,9 +5,10 @@ import type { Approval, Progress, WhooperStatus } from "./protocol";
 import { renderWithFakeHost } from "./test/connect";
 import { openReview, SLOW } from "./test/review";
 
-// A review at [agents.<agent>] review_level ask whose agent waits on the user's approval
-// (src/approvals.rs): the queue's row says so, and the review's header shows the request with its
-// options, whose buttons answer it with whooper approval.
+// A review whose agent waits on the user's approval (src/approvals.rs), at [agents.<agent>]
+// review_level ask or at auto on Devin: the queue's row says so, and the review's header shows the
+// request with Approve, Reject, and Guide, which answer it with whooper approval once Prompting Time
+// confirms the answer.
 
 const NOW = new Date("2031-07-27T03:10:00Z");
 const ago = (ms: number) => new Date(NOW.getTime() - ms).toISOString();
@@ -65,14 +66,14 @@ describe("a review that waits on an approval", () => {
     expect(row().querySelector(".w-row-detail")!.textContent).toBe("widgets#133 · @ana · Waiting on your approval · Run make test · 3 min");
   }, 30_000);
 
-  it("shows the request and its options in the review's header, and an option answers it once Prompting Time confirms it", async () => {
+  it("shows the request with Approve, Reject, and Guide, and Approve allows the call once Prompting Time confirms it", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: NOW });
     const confirmApproval = vi.fn().mockResolvedValue(true);
     const host = openReview(NAME_RUN, {}, { status: waitingStatus(), confirmApproval });
     const banner = await screen.findByRole("alert", { name: "The agent asks: Run make test" }, SLOW);
     expect(banner).toHaveTextContent("make test");
-    expect(within(banner).getByRole("button", { name: "No" })).toBeInTheDocument();
-    fireEvent.click(within(banner).getByRole("button", { name: "Yes" }));
+    expect(within(banner).getAllByRole("button").map((b) => b.textContent)).toEqual(["Approve", "Reject", "Guide"]);
+    fireEvent.click(within(banner).getByRole("button", { name: "Approve" }));
     await waitFor(() => expect(host.calls("answer-approval")).toEqual([[NAME_RUN, "1", "yes-once"]]));
     // The confirmation shows the review, what the agent asks to run, and the answer.
     await waitFor(() => expect(confirmApproval).toHaveBeenCalledTimes(1));
@@ -88,12 +89,58 @@ describe("a review that waits on an approval", () => {
     await waitFor(() => expect(screen.queryByRole("alert", { name: "The agent asks: Run make test" })).toBeNull());
   }, 30_000);
 
+  it("Reject answers with the reject-once option", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+    const confirmApproval = vi.fn().mockResolvedValue(true);
+    const host = openReview(NAME_RUN, {}, { status: waitingStatus(), confirmApproval });
+    const banner = await screen.findByRole("alert", { name: "The agent asks: Run make test" }, SLOW);
+    fireEvent.click(within(banner).getByRole("button", { name: "Reject" }));
+    await waitFor(() => expect(host.calls("answer-approval")).toEqual([[NAME_RUN, "1", "no"]]));
+    await waitFor(() => expect(confirmApproval).toHaveBeenCalledTimes(1));
+    expect(JSON.parse(confirmApproval.mock.calls[0][0] as string)).toMatchObject({ answer: "No", option_id: "no", kind: "reject_once" });
+    await waitFor(() => expect(screen.queryByRole("alert", { name: "The agent asks: Run make test" })).toBeNull());
+  }, 30_000);
+
+  it("Guide sends your text with the reject-once option, and the confirmation shows the text", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+    const confirmApproval = vi.fn().mockResolvedValue(true);
+    const host = openReview(NAME_RUN, {}, { status: waitingStatus(), confirmApproval });
+    const banner = await screen.findByRole("alert", { name: "The agent asks: Run make test" }, SLOW);
+    expect(within(banner).queryByRole("textbox")).toBeNull();
+    fireEvent.click(within(banner).getByRole("button", { name: "Guide" }));
+    const box = await within(banner).findByRole("textbox", { name: "Your guidance to the agent" });
+    const send = within(banner).getByRole("button", { name: "Send guidance" });
+    // Nothing to send until there is text.
+    expect(send).toBeDisabled();
+    fireEvent.input(box, { target: { value: "   " } });
+    await Promise.resolve();
+    expect(send).toBeDisabled();
+    fireEvent.input(box, { target: { value: "Run go test ./pkg/... instead." } });
+    await waitFor(() => expect(send).toBeEnabled());
+    fireEvent.click(send);
+    await waitFor(() =>
+      expect(host.calls("answer-approval")).toEqual([[NAME_RUN, "1", "no", "--guide", "Run go test ./pkg/... instead."]]),
+    );
+    await waitFor(() => expect(confirmApproval).toHaveBeenCalledTimes(1));
+    expect(JSON.parse(confirmApproval.mock.calls[0][0] as string)).toEqual({
+      review: "example-org/widgets#133",
+      run_id: NAME_RUN,
+      agent_asks: "Run make test",
+      detail: "make test",
+      answer: "No",
+      option_id: "no",
+      kind: "reject_once",
+      guidance: "Run go test ./pkg/... instead.",
+    });
+    await waitFor(() => expect(screen.queryByRole("alert", { name: "The agent asks: Run make test" })).toBeNull());
+  }, 30_000);
+
   it("answers nothing when the confirmation is cancelled, and the request stays", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: NOW });
     const confirmApproval = vi.fn().mockResolvedValue(false);
     openReview(NAME_RUN, {}, { status: waitingStatus(), confirmApproval });
     const banner = await screen.findByRole("alert", { name: "The agent asks: Run make test" }, SLOW);
-    fireEvent.click(within(banner).getByRole("button", { name: "Yes" }));
+    fireEvent.click(within(banner).getByRole("button", { name: "Approve" }));
     await waitFor(() => expect(confirmApproval).toHaveBeenCalledTimes(1));
     expect(await screen.findByText(/Nothing ran: the confirmation was cancelled\./)).toBeInTheDocument();
     expect(screen.getByRole("alert", { name: "The agent asks: Run make test" })).toBeInTheDocument();

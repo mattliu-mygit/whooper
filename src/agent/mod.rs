@@ -128,7 +128,7 @@ pub fn names() -> String {
 pub enum Job<'a> {
     /// A review: the prompt file, the run directory, the merge base's worktree, the review's work
     /// folder, which goes with its lock, where its ask-read script goes, and the folder of the
-    /// approvals its agent waits on at review_level ask (src/approvals.rs), the review's own for each of
+    /// approvals its agent waits on (src/approvals.rs), the review's own for each of
     /// its sessions; it starts in the head's worktree, or, on a provider, in an environment of its
     /// own (once::on_provider).
     Review {
@@ -361,7 +361,8 @@ pub fn run_watched(
             let _ = fs::remove_file(&acp.transcript);
             let _ = fs::remove_file(&acp.answer);
         }
-        // A review at review_level ask, or Codex's at full, runs as a session (session.rs).
+        // A review at review_level ask, Devin's at auto, or Codex's at full, runs as a session
+        // (session.rs).
         if let Job::Review { run, approvals, .. } = *job
             && place.is_none()
             && session::needed(&once)

@@ -364,15 +364,19 @@ enum Command {
         #[arg(allow_hyphen_values = true, num_args = 1.., trailing_var_arg = true, required = true)]
         args: Vec<String>,
     },
-    /// Answers an approval a review's agent waits on at [agents.<agent>] review_level ask, with one of
-    /// its options, as the review's page does: <run-id> <id> <option-id>. whooper status lists them
-    /// in the running review's progress. Posts nothing.
+    /// Answers an approval a review's agent waits on (at [agents.<agent>] review_level ask, or at auto
+    /// on Devin), with one of its options, as the review's page does: <run-id> <id> <option-id>, and
+    /// with --guide, the reject-once option and text the agent gets as its next message. whooper
+    /// status lists them in the running review's progress. Posts nothing.
     /// Prompting Time confirms it first, as a submit: --print writes the request and prints its
     /// fingerprint, answering nothing, and --expect <sha256> answers only that request.
     Approval {
         run_id: String,
         id: String,
         option: String,
+        /// Rejects the call once and gives the agent this text as its next message, about the call.
+        #[arg(long)]
+        guide: Option<String>,
         /// Writes what the confirmation shows to the approval's request file in Whooper's state and
         /// prints its fingerprint; answers nothing.
         #[arg(long)]
@@ -668,6 +672,7 @@ fn run(cli: Cli) -> Result<()> {
             run_id,
             id,
             option,
+            guide,
             print,
             expect,
         } => {
@@ -676,6 +681,7 @@ fn run(cli: Cli) -> Result<()> {
                 &run_id,
                 &id,
                 &option,
+                guide.as_deref(),
                 print,
                 expect.as_deref(),
             );

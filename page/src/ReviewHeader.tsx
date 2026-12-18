@@ -2,7 +2,7 @@ import { createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 import { ArrowLeftIcon, Button, Menu, type MenuItem } from "solid-ditto";
 import { createFeedback, FeedbackLine, type Said } from "./feedback";
 import { readPatch } from "./patch";
-import type { Review, StatusReview } from "./protocol";
+import type { Approval, Review, StatusReview } from "./protocol";
 import type { ReviewMode } from "./review/OverviewReview";
 import { REVIEW_VIEWS, viewHasData, viewListed, type ReviewViews } from "./review/views";
 import type { PageStore } from "./store";
@@ -29,6 +29,107 @@ export function rerunnable(store: PageStore): boolean {
  * address GitHub gives the PR; null when the review names no repo. */
 export function pullRequestUrl(review: Pick<StatusReview, "repo" | "pr" | "url">): string | null {
   return review.url ?? (review.repo ? `https://github.com/${review.repo}/pull/${review.pr}` : null);
+}
+
+type ApprovalOption = Approval["options"][number];
+
+/**
+ * An approval the review's agent waits on: a call its mode won't run on its own, at review_level ask,
+ * or at auto on Devin, whose smart mode asks about such calls. Approve runs the call once, Reject
+ * rejects it once and the agent goes on, and Guide rejects it once and gives the agent your text as
+ * its next message. Each answer goes through Prompting Time's confirmation (answer-approval), which
+ * shows the review, the call, the answer, and the guidance. An approval that offers neither an
+ * allow-once nor a reject-once option shows its own options instead.
+ */
+function ApprovalBanner(props: {
+  approval: Approval;
+  busy: boolean;
+  answer(pending: string, option: ApprovalOption, guidance?: string): void;
+}) {
+  const option = (kind: ApprovalOption["kind"]) => props.approval.options.find((o) => o.kind === kind) ?? null;
+  const allow = () => option("allow_once");
+  const reject = () => option("reject_once");
+  const [guiding, setGuiding] = createSignal(false);
+  const [guidance, setGuidance] = createSignal("");
+  const send = () => {
+    const chosen = reject();
+    const text = guidance().trim();
+    if (!chosen || !text || props.busy) return;
+    props.answer("Sending your guidance…", chosen, text);
+  };
+  return (
+    <div class="w-banner w-approval" role="alert" aria-label={`The agent asks: ${props.approval.title}`}>
+      <div class="w-approval-row">
+        <span>
+          <strong>The agent asks: {props.approval.title}</strong>
+          <Show when={props.approval.detail && props.approval.detail !== props.approval.title ? props.approval.detail : null}>
+            {(detail) => <> · <code>{detail()}</code></>}
+          </Show>
+        </span>
+        <span class="w-banner-actions">
+          <Show
+            when={allow() || reject()}
+            fallback={
+              <For each={props.approval.options}>
+                {(o) => (
+                  <Button disabled={props.busy} onClick={() => props.answer(`Answering ${o.label}…`, o)}>
+                    {o.label}
+                  </Button>
+                )}
+              </For>
+            }
+          >
+            <Show when={allow()}>
+              {(o) => (
+                <Button variant="primary" disabled={props.busy} onClick={() => props.answer("Approving the call…", o())}>
+                  Approve
+                </Button>
+              )}
+            </Show>
+            <Show when={reject()}>
+              {(o) => (
+                <>
+                  <Button disabled={props.busy} onClick={() => props.answer("Rejecting the call…", o())}>
+                    Reject
+                  </Button>
+                  <Button aria-expanded={guiding() ? "true" : "false"} disabled={props.busy} onClick={() => setGuiding(!guiding())}>
+                    Guide
+                  </Button>
+                </>
+              )}
+            </Show>
+          </Show>
+        </span>
+      </div>
+      <Show when={guiding() && reject()}>
+        <div class="w-approval-guide">
+          <textarea
+            class="w-textarea"
+            aria-label="Your guidance to the agent"
+            placeholder="What the agent should do instead. Rejects this call and sends your text to the agent as its next message."
+            rows={3}
+            value={guidance()}
+            ref={(element: HTMLTextAreaElement) => requestAnimationFrame(() => element.focus())}
+            onInput={(e) => setGuidance(e.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+                event.preventDefault();
+                send();
+              } else if (event.key === "Escape") {
+                // Ahead of the walkthrough's Esc, which would close the open place.
+                event.preventDefault();
+                event.stopPropagation();
+                setGuiding(false);
+              }
+            }}
+          />
+          <Button variant="primary" disabled={props.busy || !guidance().trim()} onClick={send}>
+            Send guidance
+          </Button>
+        </div>
+      </Show>
+    </div>
+  );
 }
 
 /**
@@ -323,37 +424,21 @@ export function ReviewHeader(props: {
                 </div>
               )}
             </Show>
-            {/* Each approval the review's agent waits on at review_level ask (src/approvals.rs): an
-                option answers it, and the agent goes on. */}
+            {/* Each approval the review's agent waits on (src/approvals.rs): Approve, Reject, or Guide
+                answers it, and the agent goes on. */}
             <Show when={running() && !earlier() ? (review().progress?.approvals ?? null) : null}>
               {(approvals) => (
                 <For each={approvals()}>
                   {(approval) => (
-                    <div class="w-banner" role="alert" aria-label={`The agent asks: ${approval.title}`}>
-                      <span>
-                        <strong>The agent asks: {approval.title}</strong>
-                        <Show when={approval.detail && approval.detail !== approval.title ? approval.detail : null}>
-                          {(detail) => <> · <code>{detail()}</code></>}
-                        </Show>
-                      </span>
-                      <span class="w-banner-actions">
-                        <For each={approval.options}>
-                          {(option) => (
-                            <Button
-                              variant={option.kind === "allow_once" ? "primary" : "plain"}
-                              disabled={busy()}
-                              onClick={() =>
-                                run(`Answering ${option.label}…`, () => store.answerApproval(approval.id, option.option_id), (printed) => ({
-                                  text: printed.trim() || `Answered ${option.label}.`,
-                                }))
-                              }
-                            >
-                              {option.label}
-                            </Button>
-                          )}
-                        </For>
-                      </span>
-                    </div>
+                    <ApprovalBanner
+                      approval={approval}
+                      busy={busy()}
+                      answer={(pending, option, guidance) =>
+                        run(pending, () => store.answerApproval(approval.id, option.option_id, guidance), (printed) => ({
+                          text: printed.trim() || `Answered ${option.label}.`,
+                        }))
+                      }
+                    />
                   )}
                 </For>
               )}

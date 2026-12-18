@@ -31,14 +31,19 @@ the ask's mode instead: Claude's auto mode, Devin's smart mode, or Codex's works
 
 ## Why `answer-approval` has confirmation
 
-A review at `[agents.<cli>] review_level = "ask"` waits on the user for each call its mode doesn't
-run on its own, and `answer-approval` (`bin/whooper approval`) sends the user's answer. Unlike `ask`,
-it is marked `confirm: true` and takes `--print` and `--expect`, as `submit` does: Prompting Time's
-dialog shows the review, what the agent asks to run, and the chosen option, and runs only that
-request. An approval is the very decision `ask` level exists for, so a page alone, such as one a
-compromised npm package took over, must never be able to grant one. Keep it confirmed.
+A review at `[agents.<cli>] review_level = "ask"`, and a Devin review at `"auto"` (smart mode, run
+as an ACP session so smart mode's questions reach the user rather than ending the review), waits on
+the user for each call its mode doesn't run on its own, and `answer-approval` (`bin/whooper
+approval`) sends the user's answer: Approve, Reject, or Guide, which rejects the call once and gives
+the agent the user's text (`--guide`) as its next message. Unlike `ask`, it is marked
+`confirm: true` and takes `--print` and `--expect`, as `submit` does: Prompting Time's dialog shows
+the review, what the agent asks to run, the chosen option, and the guidance, and runs only that
+request. Guidance is part of the fingerprinted request, so text changed after the dialog showed it
+sends nothing. An approval is the very decision these levels ask the user for, and guidance is a
+message to an agent that runs tools, so a page alone, such as one a compromised npm package took
+over, must never be able to send either. Keep it confirmed.
 
 The approval files live in Whooper's state (`<state>/approvals/<run-id>/`), never in the run folder
 or any other folder a review's agent may write, under 128-bit random ids, and the session sends only
-an answer that matches the request it holds in memory (`src/approvals.rs`). Keep them there: an agent
+an answer that matches the request it holds in memory, guidance included (`src/approvals.rs`). Keep them there: an agent
 that could write an answer file could approve itself.

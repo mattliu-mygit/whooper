@@ -626,6 +626,27 @@ ul {
   gap: var(--s-space-4);
 }
 
+/* An approval the review's agent waits on: the call and Approve, Reject, and Guide, with Guide's text
+   box under them. */
+.w-approval {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.w-approval-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-space-8);
+}
+
+.w-approval-guide {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: var(--s-space-4);
+}
+
 /* A review that runs, waits, or failed, and a cause that stops every review. */
 .w-column {
   display: grid;

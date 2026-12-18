@@ -1616,7 +1616,7 @@ impl<'a> Reader<'a> {
         // What a running review's watchdog says: its step, the command it waits on, its last
         // activity, and whether it stalled (src/watch.rs).
         let mut progress = crate::watch::read(&run.path.join(PROGRESS));
-        // And the approvals its agent waits on at review_level ask (src/approvals.rs).
+        // And the approvals its agent waits on (src/approvals.rs).
         if running && progress.is_object() {
             let state = run
                 .path
