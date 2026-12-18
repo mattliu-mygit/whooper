@@ -258,17 +258,21 @@ fn retractions(r: &Rebases, run: &Path) -> Vec<(Value, Value)> {
         .collect()
 }
 
-#[test]
-fn a_comment_found_wrong_keeps_its_retraction_until_a_submitted_follow_up_offered_it() {
+/// A commit to PR 12 that leaves a.txt alone, the nth push: its head.
+fn push(r: &Rebases, n: usize) -> String {
+    r.commit("pr-12", &[("c.txt", &format!("{n}\n"))], "touch c.txt")
+}
+
+/// PR 12 after two posted rounds, and a follow-up at a second push, which the user doesn't submit, that
+/// finds round 2's comment on a.txt was wrong: (r, the follow-up, its head).
+fn found_wrong() -> (Rebases, PathBuf, String) {
     let r = Rebases::new();
     let changed = lines().replace("line 15\n", "line fifteen\nline 15b\n");
     let first = r.commit("pr-12", &[("a.txt", &changed)], "the PR");
     let run = r.review(RUN_ID, &r.item(12, &first, "main"), "main", "a.txt", 16);
     posted(&run, &first, "COMMENT");
     judged_round_1(&r, &first);
-    let push = |n: usize| r.commit("pr-12", &[("c.txt", &format!("{n}\n"))], "touch c.txt");
-    let second = push(2);
-    // The follow-up finds round 2's comment on a.txt was wrong, and the user doesn't submit it.
+    let second = push(&r, 2);
     let follow = follow_up_of_round_2(&r, &second, &first);
     let entry = |id: &str, status: &str| json!({"id": id, "summary": "s", "status": status, "evidence": "a.txt is right."});
     write_overview(
@@ -279,6 +283,13 @@ fn a_comment_found_wrong_keeps_its_retraction_until_a_submitted_follow_up_offere
             entry("r2-c1", "doesnt_hold"),
         ],
     );
+    (r, follow, second)
+}
+
+#[test]
+fn a_comment_found_wrong_keeps_its_retraction_until_a_submitted_follow_up_offered_it() {
+    let (r, follow, second) = found_wrong();
+    let push = |n: usize| push(&r, n);
     let retraction = vec![(
         json!("retract-r2-c1"),
         json!("Retracting this: a.txt is right."),
@@ -309,4 +320,42 @@ fn a_comment_found_wrong_keeps_its_retraction_until_a_submitted_follow_up_offere
     saved["items"][2]["resolved"] = json!(true);
     fs::write(last.join("follow-up.json"), saved.to_string()).unwrap();
     assert_eq!(retractions(&r, &last), vec![]);
+}
+
+/// Whether whooper draft gives run's retraction of r2-c1 included, and whether it lists it discarded.
+fn retraction_choice(r: &Rebases, run: &Path) -> (Value, bool) {
+    let id = run.file_name().unwrap().to_str().unwrap();
+    let drafts: Value = serde_json::from_str(&r.w.ok(&["draft", id])).unwrap();
+    let discarded = drafts["discarded"]
+        .as_array()
+        .is_some_and(|d| d.contains(&json!("retract-r2-c1")));
+    (
+        drafts["findings"]["retract-r2-c1"]["included"].clone(),
+        discarded,
+    )
+}
+
+#[test]
+fn a_retraction_left_out_in_an_unsubmitted_follow_up_starts_left_out_in_the_next() {
+    // Untouched, the next follow-up's retraction starts included.
+    let (r, follow, second) = found_wrong();
+    let third = push(&r, 3);
+    let again = follow_up_of_round_2(&r, &third, &second);
+    assert_eq!(retraction_choice(&r, &again), (json!(true), false));
+
+    // Left out in the first, it starts left out in the next, and in the one after that the user left
+    // untouched.
+    let first_id = follow.file_name().unwrap().to_str().unwrap();
+    r.w.ok(&["draft", first_id, "leave-out", "retract-r2-c1"]);
+    assert_eq!(retractions(&r, &again).len(), 1);
+    assert_eq!(retraction_choice(&r, &again), (json!(false), false));
+    let last = follow_up_of_round_2(&r, &push(&r, 4), &third);
+    assert_eq!(retraction_choice(&r, &last), (json!(false), false));
+
+    // Discarded there instead, it starts discarded.
+    let (r, follow, second) = found_wrong();
+    let first_id = follow.file_name().unwrap().to_str().unwrap();
+    r.w.ok(&["draft", first_id, "remove", "retract-r2-c1"]);
+    let again = follow_up_of_round_2(&r, &push(&r, 3), &second);
+    assert_eq!(retraction_choice(&r, &again), (Value::Null, true));
 }

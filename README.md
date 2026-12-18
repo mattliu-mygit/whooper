@@ -2649,7 +2649,11 @@ its thread failed; resolve it on GitHub by hand`, and `submit.json`'s `unresolve
 or discarded retraction posts nothing, and the thread stays open. A comment found wrong is settled
 while nothing changes, so a later follow-up does not judge it again; it drafts the retraction again,
 with the evidence of the follow-up that found it, until you submit a follow-up that drafted it,
-whether you posted the retraction or left it out, or GitHub shows the thread resolved.
+whether you posted the retraction or left it out, or GitHub shows the thread resolved. It starts as
+you left it in the PR's review before, unsubmitted, as carried drafts do: for example, when you leave
+out `retract-r1-c2` in one follow-up, don't submit it, and the author pushes, the next follow-up's
+`retract-r1-c2` starts left out, and one you discarded starts discarded; one you never touched starts
+included.
 
 Each round's message is checked too, when it says anything, as item `r<n>-m`, with its link on
 GitHub and its replies: the comments in the PR's conversation

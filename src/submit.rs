@@ -356,7 +356,8 @@ fn kept_replies(run: &Path, result: &Value, drafts: &Value) -> Vec<Value> {
 /// the review left it out, and why. The drafts carried in from the PR's previous review (carried.json)
 /// start as the user's added comments, each included or left out as the user had it there, or left out
 /// by Whooper when the review says it is fixed or its line is gone. A follow-up's replies in the user's
-/// threads (thread_replies) start included.
+/// threads (thread_replies) start included, but a retraction the user left out or discarded in the PR's
+/// earlier review, unsubmitted, which drafted it too, starts so again.
 pub fn read_drafts(run: &Path) -> Result<Value> {
     match fsx::read_json(&run.join("drafts.json")) {
         Some(drafts) => Ok(drafts),
@@ -394,10 +395,26 @@ fn starting_choices(run: &Path, result: &Value) -> Value {
             )
         })
         .collect();
-    // A reply the review drafted in a thread of the user's starts included, as a finding does.
-    for r in thread_replies(run, result).0 {
+    // A reply the review drafted in a thread of the user's starts included, as a finding does, but a
+    // retraction the PR's earlier review drafted too, which the user left out or discarded there and
+    // didn't submit, starts so again, as carried.json carries a draft's choice.
+    let replies = thread_replies(run, result).0;
+    let earlier = if replies.iter().any(|r| r["kind"] == "retraction") {
+        crate::carried::earlier_of(run).and_then(|e| read_drafts(&e).ok())
+    } else {
+        None
+    }
+    .unwrap_or_default();
+    let mut gone = vec![];
+    for r in replies {
         let id = r["id"].as_str().unwrap_or_default().to_string();
-        choices.insert(id, json!({"included": true}));
+        let retraction = r["kind"] == "retraction";
+        if retraction && discarded(&earlier, &r) {
+            gone.push(r["id"].clone());
+            continue;
+        }
+        let left_out = retraction && earlier["findings"][&id]["included"] == false;
+        choices.insert(id, json!({"included": !left_out}));
     }
     let mut comments = vec![];
     for mut c in crate::carried::comments(run) {
@@ -411,6 +428,9 @@ fn starting_choices(run: &Path, result: &Value) -> Value {
     let mut drafts = json!({"event": "COMMENT", "message": "", "findings": choices});
     if !comments.is_empty() {
         drafts["comments"] = json!(comments);
+    }
+    if !gone.is_empty() {
+        drafts["discarded"] = json!(gone);
     }
     drafts
 }

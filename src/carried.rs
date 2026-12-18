@@ -107,16 +107,26 @@ pub fn earlier_drafts(run: &Path) -> Vec<Value> {
     found
 }
 
-/// The PR's newest review other than own that reviewed it, with its drafts (earlier_drafts): the run
-/// folders of repo's PR pr, newest first, past those the user removed and those without a findings.json
-/// of a review, as a failed run or one whose agent declined the PR. That review carried in the drafts of
-/// the one before it, so the search stops there, and None when it has no drafts. None too once a
-/// review the user submitted, or is submitting, comes first: its drafts are on GitHub, and older ones
-/// are from before it.
+/// The PR's newest review other than own that reviewed it, with its drafts (earlier_drafts), None when
+/// it has none.
 fn source(state: &Path, repo: &str, pr: i64, own: &str) -> Option<(PathBuf, Vec<Value>)> {
+    let run = earlier_run(state, repo, pr, own, false)?;
+    let drafts = earlier_drafts(&run);
+    (!drafts.is_empty()).then_some((run, drafts))
+}
+
+/// The PR's newest review other than own that reviewed it, or with before, the newest that started
+/// before own: the run folders of repo's PR pr, newest first, past those the user removed and those
+/// without a findings.json of a review, as a failed run or one whose agent declined the PR. That review
+/// carried in the user's choices of the one before it, so the search stops there. None once a review
+/// the user submitted, or is submitting, comes first: its drafts are on GitHub, and older ones are from
+/// before it.
+fn earlier_run(state: &Path, repo: &str, pr: i64, own: &str, before: bool) -> Option<PathBuf> {
     for run in fsx::entries(&state.join("runs")).into_iter().rev() {
         let name = fsx::name_of(&run);
-        if name == own || !parse_run_id(&name).is_some_and(|(_, n)| n == pr) {
+        // A run of the PR names its start, so a later one sorts after own.
+        let later = if before { *name >= *own } else { name == own };
+        if later || !parse_run_id(&name).is_some_and(|(_, n)| n == pr) {
             continue;
         }
         if !read_object(&run.join("run.json")).is_some_and(|r| str_of(&r, "repo") == Some(repo)) {
@@ -130,10 +140,20 @@ fn source(state: &Path, repo: &str, pr: i64, own: &str) -> Option<(PathBuf, Vec<
         if crate::decide::hold_of_run(state, &run) == crate::decide::Hold::Removed || !reviewed {
             continue;
         }
-        let drafts = earlier_drafts(&run);
-        return (!drafts.is_empty()).then_some((run, drafts));
+        return Some(run);
     }
     None
+}
+
+/// The review of run's PR before run (earlier_run), by its run.json, whose drafts
+/// submit::starting_choices copies a retraction's choice from. It reads them when run's drafts are
+/// first read, which may be after a later review started, so it looks only before run, never at a
+/// later review whose drafts would read run's again.
+pub fn earlier_of(run: &Path) -> Option<PathBuf> {
+    let ran = read_object(&run.join("run.json"))?;
+    let state = run.parent()?.parent()?;
+    let (repo, pr) = (str_of(&ran, "repo")?, ran.get("pr")?.as_i64()?);
+    earlier_run(state, repo, pr, &fsx::name_of(run), true)
 }
 
 /// How the lines of some files moved from one commit to another, from git diff -U0.
