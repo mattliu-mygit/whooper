@@ -1,20 +1,21 @@
-//! Drafts carried into a later review. When whooper-review reviews a PR again, as a rerun, a recheck
-//! after new commits, or a follow-up, the user's draft comments from the PR's newest earlier review
-//! that holds changes of theirs come along, so the user doesn't write them again: the comments they
-//! edited, the comments they added, and the findings and left-out candidates they included or left out
-//! against Whooper's start. Drafts the user submitted are on GitHub, where follow-ups check them, so the
-//! search stops at a submitted review.
+//! Findings and drafts carried into a later review. When whooper-review reviews a PR again, as a
+//! rerun, a recheck after new commits, or a follow-up, the PR's newest earlier review that the user
+//! did not submit comes along: every finding it drafted, the comments the user added or edited there,
+//! and the left-out candidates they included or edited, so a review that reads only what changed since
+//! (src/rereview.rs) does not lose them, and the user doesn't write theirs again. Drafts the user
+//! submitted are on GitHub, where follow-ups check them, so the search stops at a submitted review.
 //!
 //! Before the run starts, prepare finds that review, lists its drafts for the prompt
 //! (prompts/review-carried.md), and, while the review holds the clone, reads with git how each file
-//! moved since. The agent answers in findings.json's `carried`, one entry per draft: still_applies or
-//! check_nearby with the draft's line in the new diff, or fixed with why. Whooper copies each draft's
-//! text and the user's include or leave-out from the earlier review itself, as the user has them when
-//! the run ends, so the agent can't change a word. A draft whose entry is missing or does not hold
-//! (entries) moves by line instead (Moves): to the same line when git says the line is unchanged, with a
-//! note that the review didn't check it, or else onto no line, left out, marked "line gone — check
-//! placement". finish saves the result as carried.json, whose comments submit::first_drafts adds to the
-//! new review's drafts as comments of the user's, each with `carried` saying where it came from.
+//! moved since. The agent judges each in findings.json's `carried`, one entry per draft: still_applies
+//! or check_nearby with the draft's line in the new diff, fixed with why, or doesnt_hold with the
+//! evidence that it was wrong. Whooper copies each draft's text and the user's include or leave-out
+//! from the earlier review itself, as the user has them when the run ends, so the agent can't change a
+//! word. A draft whose entry is missing or does not hold (entries) moves by line instead (Moves): to
+//! the same line when git says the line is unchanged, marked unchecked, or else onto no line, left
+//! out, marked "line gone — check placement". finish saves the result as carried.json, whose comments
+//! submit::first_drafts adds to the new review's drafts as comments of the user's, each with `carried`
+//! saying where it came from.
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -31,25 +32,24 @@ pub const FILE: &str = "carried.json";
 /// into when the clone lacks them; the review's cleanup deletes them.
 pub const REFS: [&str; 2] = ["carried-head", "carried-base"];
 
-/// The note on a draft Whooper moved by line, which the agent said nothing of.
+/// The note on a draft Whooper moved by line, which the agent said nothing of (unchecked).
 const BY_LINE: &str = "Whooper carried this by line; the review didn't check it";
 
-/// A draft comment the user changed in run, the earlier review, as prepare and finish read them: the
-/// comments they edited, those they added, and the findings and left-out candidates they included or
-/// left out against how the review started them (submit::first_drafts). Each is {id, path, side, line,
-/// text, included, origin, kind, title}: line is null for a candidate on no line or a draft carried
-/// onto none; origin is the added comment's, user, ask, or place, or finding for a finding or candidate
-/// of the review, whose kind, if any, labels it when it posts. A draft carried in that the user never
-/// included or left out, as one the review called fixed, is the review's choice, not the user's.
-/// Empty for a run without drafts.json or a findings.json that fits the schema.
-pub fn user_drafts(run: &Path) -> Vec<Value> {
-    let Some(drafts) = fsx::read_json(&run.join("drafts.json")) else {
+/// The drafts of run, the earlier review, that a later review carries in, as prepare and finish read
+/// them, with the user's choices (submit::read_drafts): every finding of the review, the left-out
+/// candidates the user included or edited, and the comments the user added and those carried in
+/// there, but one Whooper left out that the user never included or left out, as one the review called
+/// fixed. Each is {id, path, side, line, text, included, origin, kind, title}: line is null for a
+/// candidate on no line or a draft carried onto none; origin is the added comment's, user, ask, or
+/// place, or finding for a finding or candidate of the review, whose kind, if any, labels it when it
+/// posts. Empty for a run whose findings.json does not fit the schema.
+pub fn earlier_drafts(run: &Path) -> Vec<Value> {
+    let (Ok(result), Ok(drafts)) = (
+        crate::submit::read_valid_findings(run, "review"),
+        crate::submit::read_drafts(run),
+    ) else {
         return vec![];
     };
-    let Ok(result) = crate::submit::read_valid_findings(run, "review") else {
-        return vec![];
-    };
-    let files = diff::diff_files(&fsx::read_text(&run.join("diff.patch")).unwrap_or_default());
     let draft = |f: &Value, text: &str, included: bool, origin: &str, kind: &Value| {
         let mut d = json!({"id": f["id"], "path": f["path"], "side": f["side"].as_str().unwrap_or("RIGHT"),
             "line": f["line"], "text": text, "included": included, "origin": origin});
@@ -64,13 +64,17 @@ pub fn user_drafts(run: &Path) -> Vec<Value> {
     let mut found = vec![];
     for f in result["findings"].as_array().into_iter().flatten() {
         let choice = &drafts["findings"][f["id"].as_str().unwrap_or_default()];
-        let included = choice["included"] == true;
-        let edited = choice["text"].as_str();
-        if edited.is_none() && included == diff::finding_in_diff(&files, f) {
-            continue;
-        }
-        let text = edited.or(f["draft"].as_str()).unwrap_or_default();
-        found.push(draft(f, text, included, "finding", &f["kind"]));
+        let text = choice["text"]
+            .as_str()
+            .or(f["draft"].as_str())
+            .unwrap_or_default();
+        found.push(draft(
+            f,
+            text,
+            choice["included"] == true,
+            "finding",
+            &f["kind"],
+        ));
     }
     for d in crate::submit::dropped_comments(&result).0 {
         let choice = &drafts["findings"][d["id"].as_str().unwrap_or_default()];
@@ -103,10 +107,12 @@ pub fn user_drafts(run: &Path) -> Vec<Value> {
     found
 }
 
-/// The PR's newest review other than own whose drafts hold changes of the user's (user_drafts), with
-/// them: the run folders of repo's PR pr, newest first, past those the user removed. None once a review
-/// the user submitted, or is submitting, comes first: its drafts are on GitHub, and older ones are from
-/// before it.
+/// The PR's newest review other than own that reviewed it, with its drafts (earlier_drafts): the run
+/// folders of repo's PR pr, newest first, past those the user removed and those without a findings.json
+/// of a review, as a failed run or one whose agent declined the PR. That review carried in the drafts of
+/// the one before it, so the search stops there, and None when it has no drafts. None too once a
+/// review the user submitted, or is submitting, comes first: its drafts are on GitHub, and older ones
+/// are from before it.
 fn source(state: &Path, repo: &str, pr: i64, own: &str) -> Option<(PathBuf, Vec<Value>)> {
     for run in fsx::entries(&state.join("runs")).into_iter().rev() {
         let name = fsx::name_of(&run);
@@ -119,13 +125,13 @@ fn source(state: &Path, repo: &str, pr: i64, own: &str) -> Option<(PathBuf, Vec<
         if run.join("submit.json").exists() {
             return None;
         }
-        if run.join(REMOVED_BY_USER).exists() {
+        let reviewed = crate::submit::read_valid_findings(&run, "review")
+            .is_ok_and(|r| r["status"] == "reviewed");
+        if run.join(REMOVED_BY_USER).exists() || !reviewed {
             continue;
         }
-        let drafts = user_drafts(&run);
-        if !drafts.is_empty() {
-            return Some((run, drafts));
-        }
+        let drafts = earlier_drafts(&run);
+        return (!drafts.is_empty()).then_some((run, drafts));
     }
     None
 }
@@ -229,8 +235,8 @@ impl Moves {
     }
 }
 
-/// What a review carries in, found before its run: the earlier review, its head and merge base, the
-/// user's drafts there as the prompt lists them, and how the lines of their files moved since.
+/// What a review carries in, found before its run: the earlier review, its head and merge base, its
+/// drafts as the prompt lists them, and how the lines of their files moved since.
 pub struct Carry {
     pub source: PathBuf,
     pub old_head: String,
@@ -261,8 +267,8 @@ fn fetched(clone: &Path, run_id: &str, sha: &str, name: &str) -> bool {
 }
 
 /// For whooper-review, while it holds the clone after its checkouts: what the review in run of item,
-/// at head with merge base merge_base, carries in, or None when no earlier review of the PR holds
-/// drafts the user changed and did not submit (source). It reads with git how the lines of every file
+/// at head with merge base merge_base, carries in, or None when the PR's newest earlier review the
+/// user did not submit holds no drafts (source). It reads with git how the lines of every file
 /// the earlier review's diff names moved since, the head's for a line on the head's side and the merge
 /// base's for a deleted line, so finish can move a draft the user changes or adds while the run works.
 pub fn prepare(
@@ -318,7 +324,7 @@ fn problem(at: String, from: Option<&str>, reason: String) -> Value {
 /// The entries of findings.json's carried (result) that Whooper keeps, by the draft they name, and a
 /// problem for each other: one that does not fit the schema's item for the list, names no draft of
 /// listed, which the prompt listed, or one an earlier entry names, says still_applies or check_nearby
-/// on no line inside a hunk of files, the new diff, or says fixed without why.
+/// on no line inside a hunk of files, the new diff, or says fixed or doesnt_hold without why.
 fn entries(
     result: &Value,
     listed: &HashSet<&str>,
@@ -362,10 +368,12 @@ fn entries(
                 e["side"].as_str().unwrap_or_default(),
             );
             match (e["status"].as_str(), e["line"].as_i64()) {
-                (Some("fixed"), _) if e["reason"].as_str().is_none_or(|r| r.trim().is_empty()) => {
-                    Err("it says fixed without a reason".into())
+                (Some(gone @ ("fixed" | "doesnt_hold")), _) => {
+                    match e["reason"].as_str().is_none_or(|r| r.trim().is_empty()) {
+                        true => Err(format!("it says {gone} without a reason")),
+                        false => Ok(()),
+                    }
                 }
-                (Some("fixed"), _) => Ok(()),
                 (_, Some(line)) if diff::in_diff(files, path, side, line) => Ok(()),
                 (_, Some(line)) => Err(format!(
                     "its line {path}:{line} ({side}) is not inside a hunk of the diff"
@@ -394,12 +402,13 @@ fn said_at(e: &Value) -> Option<(&str, &str, i64)> {
 /// draft the user has changed in carry's earlier review as it is now, as a comment of the new review's
 /// drafts, carried-1, carried-2, ..., with the user's text and origin, at the line the agent's entry
 /// gives (entries) or else the one Moves finds, with `included` the user's choice, or null for one
-/// Whooper starts left out: one the agent says is fixed, or whose line is gone. `carried` says where it
-/// came from, the earlier run and draft ID, its status, still_applies, check_nearby, fixed, or
-/// line_gone, how it was placed, by the review or by line, and the note or reason the page shows.
+/// Whooper starts left out: one the agent says is fixed or doesn't hold, or whose line is gone.
+/// `carried` says where it came from, the earlier run and draft ID, its status, still_applies,
+/// check_nearby, fixed, or doesnt_hold as the review said, or unchecked or line_gone when it said
+/// nothing, how it was placed, by the review or by line, and the note or reason the page shows.
 /// Returns how many it carried.
 pub fn finish(carry: &Carry, run: &Path, result: &Value) -> std::io::Result<usize> {
-    let drafts = user_drafts(&carry.source);
+    let drafts = earlier_drafts(&carry.source);
     let listed: HashSet<&str> = carry
         .drafts
         .iter()
@@ -436,6 +445,20 @@ pub fn finish(carry: &Carry, run: &Path, result: &Value) -> std::io::Result<usiz
                     let why = e["reason"].as_str().map(String::from);
                     (as_said(e).or(by_line), "fixed", "review", None, why)
                 }
+                Some("doesnt_hold") => {
+                    let why = e["reason"].as_str().unwrap_or_default();
+                    let why = match why.starts_with("Doesn't hold") {
+                        true => why.to_string(),
+                        false => format!("Doesn't hold: {why}"),
+                    };
+                    (
+                        as_said(e).or(by_line),
+                        "doesnt_hold",
+                        "review",
+                        None,
+                        Some(why),
+                    )
+                }
                 Some("check_nearby") => {
                     let note = e["note"].as_str().unwrap_or("the code around it changed");
                     let note = if note.starts_with("Check this still applies") {
@@ -449,7 +472,7 @@ pub fn finish(carry: &Carry, run: &Path, result: &Value) -> std::io::Result<usiz
             },
             None if by_line.is_some() => (
                 by_line,
-                "still_applies",
+                "unchecked",
                 "line",
                 Some(BY_LINE.to_string()),
                 None,

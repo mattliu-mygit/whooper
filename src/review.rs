@@ -386,7 +386,8 @@ pub fn conversation(pr: &Value, as_of: Option<&str>) -> std::result::Result<Valu
     }
     // Whether each review thread is resolved on GitHub, and outdated, by its first comment's ID: today's
     // state even in a replay, since GitHub keeps no history of it. A follow-up shows it with each of
-    // the user's comments. The first 100 threads; one past them reads as unknown.
+    // the user's comments, and its node ID, which whooper submit resolves a retracted comment's thread
+    // by. The first 100 threads; one past them reads as unknown.
     let threads: Vec<Value> = pr["reviewThreads"]["nodes"]
         .as_array()
         .into_iter()
@@ -394,7 +395,7 @@ pub fn conversation(pr: &Value, as_of: Option<&str>) -> std::result::Result<Valu
         .filter_map(|t| {
             let first = t["comments"]["nodes"][0]["databaseId"].as_i64()?;
             Some(
-                json!({"comment": first, "resolved": t["isResolved"], "outdated": t["isOutdated"]}),
+                json!({"comment": first, "resolved": t["isResolved"], "outdated": t["isOutdated"], "id": t["id"]}),
             )
         })
         .collect();

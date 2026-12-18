@@ -710,7 +710,7 @@ fn message_item(m: &Value, posted_github: Option<&Path>) -> String {
     text
 }
 
-/// The section of a review's prompt that lists the user's drafts from the PR's previous review that
+/// The section of a review's prompt that lists the findings and drafts of the PR's previous review that
 /// the review carries in, prompts/review-carried.md filled in from carry (crate::carried): each draft
 /// with its ID, where it was, whether the user included it, who wrote it, and its text, and the
 /// previous review's head and merge base, with merge_base, this review's.

@@ -1,7 +1,8 @@
-//! Black-box tests of drafts carried into a later review: when whooper-review reviews a PR again, the
-//! user's changed drafts from its newest earlier review they did not submit come along, placed where
-//! the review's agent says (findings.json's carried) or moved by line, with the user's text. The PR
-//! lives in a local origin (rebases::Rebases); claude is a fake whose structured output a test sets.
+//! Black-box tests of findings and drafts carried into a later review: when whooper-review reviews a PR
+//! again, the findings and the user's drafts of its newest earlier review they did not submit come
+//! along, placed where the review's agent says (findings.json's carried) or moved by line, with the
+//! user's text. The PR lives in a local origin (rebases::Rebases); claude is a fake whose structured
+//! output a test sets.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -84,7 +85,7 @@ fn the_review_places_each_draft_and_whooper_copies_the_users_text_and_choice() {
 
     let prompt = fs::read_to_string(run.join("prompt.md")).unwrap();
     for line in [
-        "## Sam's drafts from the previous review".to_string(),
+        "## Findings and drafts from the previous review".to_string(),
         format!(
             "#### 1: `a.txt` line 16 at `{}`, included\n\nThe previous review drafted it.\n\n> {EDITED}",
             &read_json(&r.w.state.join("runs").join(RUN_ID).join("run.json"))["head_sha"]
@@ -208,7 +209,7 @@ fn without_an_entry_it_keeps_a_draft_moves_by_line_or_starts_left_out_when_its_l
             &question["carried"]["note"]
         ),
         (
-            &json!("still_applies"),
+            &json!("unchecked"),
             &json!("line"),
             &json!("Whooper carried this by line; the review didn't check it")
         )
@@ -269,8 +270,9 @@ fn without_an_entry_it_keeps_a_draft_moves_by_line_or_starts_left_out_when_its_l
 }
 
 #[test]
-fn drafts_come_from_the_newest_review_the_user_changed_and_none_past_a_submitted_one() {
-    // A newer review the user never touched is passed over for the one they changed.
+fn drafts_come_from_the_newest_review_and_none_past_a_submitted_one() {
+    // A newer review the user never touched is the one carried from: it carried the earlier drafts in
+    // itself, and its own finding comes along, as it started.
     let (r, earlier, second) = pr_with_drafts(two_on_top);
     let untouched = r.review(
         "20310727T020246Z-12",
@@ -281,11 +283,15 @@ fn drafts_come_from_the_newest_review_the_user_changed_and_none_past_a_submitted
     );
     let run = review(&r, &second, json!({}), "");
     let saved = read_json(&run.join("carried.json"));
-    assert_eq!(saved["run_id"], RUN_ID);
-    assert_eq!(saved["comments"].as_array().unwrap().len(), 2);
-    // That review's own unchanged finding, the one the user edited, stays out of the drafts' list.
+    assert_eq!(saved["run_id"], "20310727T020246Z-12");
+    let comments = saved["comments"].as_array().unwrap();
+    assert_eq!(comments.len(), 1, "{saved}");
+    assert_eq!(
+        (&comments[0]["text"], &comments[0]["carried"]["status"]),
+        (&json!("**question:** Why 15?"), &json!("unchecked"))
+    );
     assert!(
-        !fs::read_to_string(run.join("prompt.md"))
+        fs::read_to_string(run.join("prompt.md"))
             .unwrap()
             .contains("#### 1: `a.txt` line 18")
     );
@@ -298,7 +304,7 @@ fn drafts_come_from_the_newest_review_the_user_changed_and_none_past_a_submitted
     assert!(
         !fs::read_to_string(run.join("prompt.md"))
             .unwrap()
-            .contains("drafts from the previous review")
+            .contains("from the previous review")
     );
     let shown = show(&r, &run);
     assert_eq!(shown["drafts"].get("comments"), None);
@@ -308,6 +314,59 @@ fn drafts_come_from_the_newest_review_the_user_changed_and_none_past_a_submitted
     fs::write(earlier.join("submit.json"), r#"{"status": "posted"}"#).unwrap();
     let run = review(&r, &second, json!({}), "");
     assert!(!run.join("carried.json").exists());
+}
+
+#[test]
+fn every_finding_of_the_earlier_review_is_judged_again_and_one_that_doesnt_hold_starts_left_out() {
+    // The user never opened the earlier review, so its question on line 16 is as Whooper drafted it.
+    let (r, earlier, second) = pr_with_drafts(two_on_top);
+    fs::remove_file(earlier.join("drafts.json")).unwrap();
+    let entries = json!({"carried": [
+        {"from": "1", "status": "doesnt_hold", "path": "a.txt", "side": "RIGHT", "line": 18,
+         "reason": "the PR's description says why 15b is there"}]});
+    let run = review(&r, &second, entries, "");
+    let prompt = fs::read_to_string(run.join("prompt.md")).unwrap();
+    assert!(prompt.contains("#### 1: `a.txt` line 16 at"), "{prompt}");
+    let shown = show(&r, &run);
+    let question = carried(&shown, "1");
+    assert_eq!(
+        (
+            &question["line"],
+            &question["text"],
+            &question["carried"]["status"]
+        ),
+        (
+            &json!(18),
+            &json!("**question:** Why 15?"),
+            &json!("doesnt_hold")
+        )
+    );
+    assert_eq!(
+        question["carried"]["reason"],
+        "Doesn't hold: the PR's description says why 15b is there"
+    );
+    assert_eq!(shown["drafts"]["findings"].get("carried-1"), None);
+
+    // doesnt_hold, as fixed, needs a reason: without one, the finding moves by line, not checked, and
+    // starts included as the earlier review started it.
+    fs::remove_dir_all(&run).unwrap();
+    let entries = json!({"carried": [
+        {"from": "1", "status": "doesnt_hold", "path": "a.txt", "side": "RIGHT", "line": 18, "reason": " "}]});
+    let run = review(&r, &second, entries, "");
+    let shown = show(&r, &run);
+    let question = carried(&shown, "1");
+    assert_eq!(
+        (&question["line"], &question["carried"]["status"]),
+        (&json!(18), &json!("unchecked"))
+    );
+    assert_eq!(
+        shown["drafts"]["findings"]["carried-1"],
+        json!({"included": true})
+    );
+    assert_eq!(
+        shown["dropped_problems"][0]["reason"],
+        "it says doesnt_hold without a reason"
+    );
 }
 
 #[test]

@@ -259,15 +259,21 @@ pub fn dropped_comments(result: &Value) -> (Vec<Value>, Vec<Value>) {
 /// item, names no item of follow-up.json, names a comment without a GitHub ID to reply to, or names one
 /// an earlier reply named. A reply to a review message (follow_up::is_message), such as reply-r2-m,
 /// has no thread, path, or line: it posts as a comment in the PR's conversation, opened with quote, the
-/// message it answers.
+/// message it answers. After them come the retractions Whooper drafts itself, retract-<item> such as
+/// retract-r1-c2, of kind retraction, "Retracting this: " and the evidence, one for each comment with a
+/// GitHub ID and no reply above that the follow-up's overview says was wrong itself
+/// (follow_up::retracted), with its thread's node ID, thread_id, which whooper submit resolves.
 pub fn thread_replies(run: &Path, result: &Value) -> (Vec<Value>, Vec<Value>) {
     let problem = |at: String, reason: String| json!({"action": "couldn't read", "item": "thread reply", "at": at, "title": null, "reason": reason});
-    let Some(list) = result.get("thread_replies") else {
-        return (vec![], vec![]);
-    };
-    let Some(list) = list.as_array() else {
-        let reason = "thread_replies is not a list".to_string();
-        return (vec![], vec![problem("thread_replies".into(), reason)]);
+    let (mut kept, mut problems) = (Vec::<Value>::new(), vec![]);
+    let list: &[Value] = match result.get("thread_replies") {
+        None => &[],
+        Some(Value::Array(list)) => list,
+        Some(_) => {
+            let reason = "thread_replies is not a list".to_string();
+            problems.push(problem("thread_replies".into(), reason));
+            &[]
+        }
     };
     let item = match findings_schema() {
         Ok(schema) => schema["properties"]["thread_replies"]["items"].clone(),
@@ -278,7 +284,6 @@ pub fn thread_replies(run: &Path, result: &Value) -> (Vec<Value>, Vec<Value>) {
     };
     let saved = crate::follow_up::read(run).unwrap_or_default();
     let posted = crate::follow_up::items(&saved);
-    let (mut kept, mut problems) = (Vec::<Value>::new(), vec![]);
     for (i, r) in list.iter().enumerate() {
         let at = format!("thread_replies[{i}]");
         let comment = r["comment"].as_str().unwrap_or_default();
@@ -315,6 +320,18 @@ pub fn thread_replies(run: &Path, result: &Value) -> (Vec<Value>, Vec<Value>) {
             })),
             Err(reason) => problems.push(problem(at, reason)),
         }
+    }
+    for (c, evidence) in crate::follow_up::retracted(run) {
+        let comment = c["id"].as_str().unwrap_or_default();
+        if c["github_id"].is_null() || kept.iter().any(|k| k["comment"] == comment) {
+            continue;
+        }
+        kept.push(json!({
+            "id": format!("retract-{comment}"), "comment": comment, "github_id": c["github_id"],
+            "thread_id": c["thread_id"], "url": c["url"], "path": c["path"], "line": c["line"], "side": "RIGHT",
+            "kind": "retraction", "title": format!("a retraction of {}", named(comment)),
+            "body": format!("Retracting this: {evidence}"),
+        }));
     }
     (kept, problems)
 }
@@ -425,11 +442,12 @@ pub fn draft_comments(result: &Value, drafts: &Value) -> Object {
 
 /// What argues against approving the PR: a review that failed, with failure.txt's reason; a review
 /// the run skipped; a verdict other than approve_once_ci_passes; each finding that is not a nit; and
-/// each candidate the review left out, each reply a follow-up drafted in the user's threads, and each
-/// comment carried in from a finding or candidate of the PR's previous review, that the user included,
-/// whose comment, as it would post, is not a nit; a thread reply with no label posts as an issue. A
-/// comment that stays left out never posts, so it argues for nothing. It reads drafts.json itself, not
-/// read_drafts, whose first drafts call this; without the file, the drafts are the starting choices.
+/// each candidate the review left out, each reply a follow-up drafted in the user's threads but a
+/// retraction, and each comment carried in from a finding or candidate of the PR's previous review,
+/// that the user included, whose comment, as it would post, is not a nit; a thread reply with no
+/// label posts as an issue. A comment that stays left out never posts, so it argues for nothing. It
+/// reads drafts.json itself, not read_drafts, whose first drafts call this; without the file, the
+/// drafts are the starting choices.
 pub fn run_concerns(run: &Path, result: &Value) -> Vec<String> {
     let drafts =
         fsx::read_json(&run.join("drafts.json")).unwrap_or_else(|| starting_choices(run, result));
@@ -478,7 +496,12 @@ fn concerns(run: &Path, result: &Value, drafts: &Value) -> Vec<String> {
     for (what, d) in dropped
         .iter()
         .map(|d| ("left-out comment", d))
-        .chain(replies.iter().map(|r| ("thread reply", r)))
+        .chain(
+            replies
+                .iter()
+                .filter(|r| r["kind"] != "retraction")
+                .map(|r| ("thread reply", r)),
+        )
         .chain(carried.map(|c| ("carried comment", c)))
     {
         let id = d["id"].as_str().unwrap_or_default();
@@ -906,9 +929,9 @@ fn answers(reply: &Value) -> String {
 /// The replies whooper-submit posts in the threads of the user's posted comments, as (reply, body)
 /// pairs in findings.json's order: each thread reply (thread_replies) the drafts include and the user
 /// did not discard, its body VETTED, a blank line, and the user's text or else the review's, opened
-/// with its Conventional Comments label, or **issue:** (labeled). The reply to the review message
-/// quotes the message after VETTED, since a comment in the PR's conversation has no thread to show
-/// what it answers.
+/// with its Conventional Comments label, or **issue:** (labeled), but a retraction, which says
+/// "Retracting this" as it is. The reply to the review message quotes the message after VETTED, since a
+/// comment in the PR's conversation has no thread to show what it answers.
 fn reply_posts(run: &Path, result: &Value, drafts: &Value) -> Vec<(Value, String)> {
     kept_replies(run, result, drafts)
         .into_iter()
@@ -921,13 +944,13 @@ fn reply_posts(run: &Path, result: &Value, drafts: &Value) -> Vec<(Value, String
                 .as_str()
                 .or(r["body"].as_str())
                 .unwrap_or_default();
+            let text = match r["kind"] == "retraction" {
+                true => text.trim().to_string(),
+                false => labeled(text, &r["kind"]),
+            };
             let body = match r["quote"].as_str() {
-                Some(quote) => format!(
-                    "{VETTED}\n\n{}\n\n{}",
-                    crate::prompt::quoted(quote),
-                    labeled(text, &r["kind"])
-                ),
-                None => format!("{VETTED}\n\n{}", labeled(text, &r["kind"])),
+                Some(quote) => format!("{VETTED}\n\n{}\n\n{text}", crate::prompt::quoted(quote)),
+                None => format!("{VETTED}\n\n{text}"),
             };
             Some((r, body))
         })
@@ -1176,11 +1199,15 @@ pub fn submit(state: &Path, run_id: &str, flags: &SubmitFlags) -> Result<()> {
     // The thread replies are part of what the fingerprint names, and post apart from the review, each
     // as a reply to its comment, and the reply to the review message as a comment in the PR's
     // conversation (issue_comment); a request without any has no replies key, as before there were any.
+    // A retraction names the thread it resolves once posted.
     if !replies.is_empty() {
         request["replies"] = replies
             .iter()
             .map(|(r, body)| match r["comment"].as_str() {
                 Some(id) if is_message(id) => json!({"issue_comment": true, "body": body}),
+                _ if r["kind"] == "retraction" => {
+                    json!({"comment_id": r["github_id"], "body": body, "resolve_thread": r["thread_id"]})
+                }
                 _ => json!({"comment_id": r["github_id"], "body": body}),
             })
             .collect();
@@ -1235,9 +1262,11 @@ pub fn submit(state: &Path, run_id: &str, flags: &SubmitFlags) -> Result<()> {
         Value::Null
     };
     // The replies post one by one after the review; the first that fails stops the rest, and
-    // submit.json says which posted.
+    // submit.json says which posted. A posted retraction then resolves its thread; one that fails is
+    // reported, not retried, since the retraction is on GitHub.
     let mut posted_replies = vec![];
     let mut failed = None;
+    let mut unresolved = vec![];
     for (r, body) in &replies {
         let answer = match r["comment"].as_str() {
             Some(id) if is_message(id) => gh::post_issue_comment(&repo, &pr, body),
@@ -1255,6 +1284,15 @@ pub fn submit(state: &Path, run_id: &str, flags: &SubmitFlags) -> Result<()> {
                 break;
             }
         }
+        if r["kind"] == "retraction" {
+            let resolved = match r["thread_id"].as_str() {
+                Some(thread) => gh::resolve_thread(thread),
+                None => Err("Whooper has no node ID for its thread".into()),
+            };
+            if let Err(why) = resolved {
+                unresolved.push((answers(r), why));
+            }
+        }
     }
     if let Some((what, printed)) = &failed
         && !posts_review
@@ -1269,6 +1307,12 @@ pub fn submit(state: &Path, run_id: &str, flags: &SubmitFlags) -> Result<()> {
     if !replies.is_empty() {
         posted["replies"] = json!(posted_replies);
     }
+    if !unresolved.is_empty() {
+        posted["unresolved"] = unresolved
+            .iter()
+            .map(|(what, why)| json!({"thread_of": what, "error": why}))
+            .collect();
+    }
     fsx::write_file(&run.join("submit.json"), &fsx::pretty(&posted), false)?;
     if posts_review {
         println!(
@@ -1282,10 +1326,14 @@ pub fn submit(state: &Path, run_id: &str, flags: &SubmitFlags) -> Result<()> {
             answer["html_url"].as_str().unwrap_or_default()
         );
     }
+    let unresolved: String = unresolved
+        .iter()
+        .map(|(what, why)| format!("\nposted the retraction of {what}, but resolving its thread failed; resolve it on GitHub by hand: {}", why.trim()))
+        .collect();
     if let Some((what, printed)) = failed {
         let left = replies.len() - posted_replies.len();
         fail!(
-            "whooper-submit: posted {}, but posting the reply to {what} failed, so {} not posted; post {} on GitHub by hand:\n{printed}",
+            "whooper-submit: posted {}, but posting the reply to {what} failed, so {} not posted; post {} on GitHub by hand:\n{printed}{unresolved}",
             if posts_review {
                 "the review"
             } else {
@@ -1294,6 +1342,9 @@ pub fn submit(state: &Path, run_id: &str, flags: &SubmitFlags) -> Result<()> {
             fsx::plural(left, "reply is", "replies are"),
             if left == 1 { "it" } else { "them" }
         )
+    }
+    if !unresolved.is_empty() {
+        fail!("whooper-submit: {}", unresolved.trim_start())
     }
     Ok(())
 }

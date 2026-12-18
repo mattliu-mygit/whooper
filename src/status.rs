@@ -3081,8 +3081,9 @@ pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
             result["dropped"] = Value::Array(kept);
             dropped_problems = problems;
         }
-        // The replies the review drafted in the user's threads, as submit::thread_replies keeps them.
-        if result.get("thread_replies").is_some() {
+        // The replies the review drafted in the user's threads, and a follow-up's retractions, as
+        // submit::thread_replies keeps them.
+        if result.get("thread_replies").is_some() || crate::follow_up::read(&run).is_some() {
             let (kept, problems) = submit::thread_replies(&run, &result);
             result["thread_replies"] = Value::Array(kept);
             dropped_problems.extend(problems);

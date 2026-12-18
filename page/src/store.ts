@@ -274,9 +274,9 @@ function draftArgs(id: string, change: DraftChange): string[] {
 
 /** The draft comments beyond the review's findings that count as findings against approving once
  * included, each as a finding of the kind its text, as it would post, is labeled: the candidates the
- * review left out, a follow-up's replies in the user's threads, which post as an issue without a
- * label, and the comments carried in from a finding or candidate of the PR's previous review,
- * labeled by the finding's kind when the text has no label. run_concerns in src/submit.rs counts each
+ * review left out, a follow-up's replies in the user's threads but a retraction, which post as an
+ * issue without a label, and the comments carried in from a finding or candidate of the PR's previous
+ * review, labeled by the finding's kind when the text has no label. run_concerns in src/submit.rs counts each
  * but a nit against approving, as it counts findings. One the drafts leave out never posts and counts
  * for nothing. */
 export function countedDrafts(review: Review): Finding[] {
@@ -291,7 +291,7 @@ export function countedDrafts(review: Review): Finding[] {
       return { ...asAdded(c), kind: commentLabel(text) === null ? (c.kind ?? "other") : labelKind(text) };
     });
   const replies = threadReplies(review)
-    .filter((r) => choice(r.id)?.included)
+    .filter((r) => choice(r.id)?.included && r.kind !== "retraction")
     .map((r): Finding => {
       const text = choice(r.id)?.text ?? r.body;
       return { id: r.id, path: r.path ?? "", line: r.line ?? 0, side: "RIGHT", in_diff: true, title: r.title, draft: text, kind: commentLabel(text) === null ? "caller_visible_bug" : labelKind(text) };

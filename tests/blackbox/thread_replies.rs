@@ -713,3 +713,116 @@ fn a_reply_to_the_review_message_posts_as_a_conversation_comment_that_quotes_it(
         "{shown}"
     );
 }
+
+/// The evidence the follow-up of follow_up_with_retraction gives that the user's comment c1 was wrong.
+const EVIDENCE: &str = "`a.txt:16` says 15b on purpose: the PR's description asks for it.";
+
+/// follow_up_with_replies with no thread replies, and an overview that says the user's comment c1, in
+/// the thread whose node ID is PRRT_70, was wrong itself (doesnt_hold).
+fn follow_up_with_retraction(r: &Rebases, head: &str) -> PathBuf {
+    let run = follow_up_with_replies(r, head);
+    let mut result = read_json(&run.join("findings.json"));
+    result.as_object_mut().unwrap().remove("thread_replies");
+    fs::write(run.join("findings.json"), result.to_string()).unwrap();
+    let mut saved = read_json(&run.join("follow-up.json"));
+    saved["comments"][0]["thread_id"] = json!("PRRT_70");
+    fs::write(run.join("follow-up.json"), saved.to_string()).unwrap();
+    let overview = json!({"summary": "s", "verdict_reason": "r", "before_after": [], "places": [], "layers": [],
+        "flow": null, "checked": [], "not_checked": [], "follow_up": {"summary": "c1 was wrong.", "comments": [
+            {"id": "c1", "summary": "Why 15?", "status": "doesnt_hold", "evidence": EVIDENCE}]}});
+    fs::write(run.join("overview.json"), overview.to_string()).unwrap();
+    run
+}
+
+#[test]
+fn a_comment_the_follow_up_finds_wrong_gets_a_retraction_that_posts_and_resolves_its_thread() {
+    let (r, _, head) = quiet_pr();
+    let run = follow_up_with_retraction(&r, &head);
+    let id = FOLLOW_UP_ID;
+
+    // Whooper drafts the retraction itself, included, and it argues for nothing against approving.
+    let shown: Value = serde_json::from_str(&r.w.ok(&["show", id])).unwrap();
+    let kept = &shown["findings"]["thread_replies"];
+    assert_eq!(
+        kept,
+        &json!([{"id": "retract-c1", "comment": "c1", "github_id": 70, "thread_id": "PRRT_70",
+                 "url": format!("https://github.com/{REPO}/pull/12#discussion_r70"), "path": "a.txt",
+                 "line": 16, "side": "RIGHT", "kind": "retraction", "title": "a retraction of your comment c1",
+                 "body": format!("Retracting this: {EVIDENCE}")}])
+    );
+    assert_eq!(
+        shown["drafts"]["findings"]["retract-c1"],
+        json!({"included": true})
+    );
+    assert_eq!(shown["safe_to_approve"], true);
+
+    // The request names the thread the retraction resolves; submit posts it as written, then resolves.
+    fs::write(r.w.fakes.join("head"), format!("{head}\n")).unwrap();
+    r.w.ok(&["submit", id, "--print"]);
+    let body = format!("AI comment (vetted)\n\nRetracting this: {EVIDENCE}");
+    assert_eq!(
+        read_json(&run.join("submit-request.json"))["replies"],
+        json!([{"comment_id": 70, "body": body, "resolve_thread": "PRRT_70"}])
+    );
+    r.w.ok(&["submit", id]);
+    let replies = fs::read_to_string(r.w.fakes.join("replies")).unwrap();
+    let (endpoint, posted) = replies.trim().split_once(' ').unwrap();
+    assert_eq!(
+        endpoint,
+        format!("repos/{REPO}/pulls/12/comments/70/replies")
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(posted).unwrap(),
+        json!({"body": body})
+    );
+    assert_eq!(
+        fs::read_to_string(r.w.fakes.join("resolved")).unwrap(),
+        "id=PRRT_70\n"
+    );
+    let submit = read_json(&run.join("submit.json"));
+    assert_eq!(
+        (&submit["status"], submit.get("unresolved")),
+        (&json!("posted"), None)
+    );
+}
+
+#[test]
+fn a_left_out_retraction_posts_nothing_and_a_failed_resolve_is_reported_after_the_reply_posts() {
+    let (r, _, head) = quiet_pr();
+    follow_up_with_retraction(&r, &head);
+    let id = FOLLOW_UP_ID;
+    r.w.ok(&["draft", id, "leave-out", "retract-c1"]);
+    r.w.ok(&["draft", id, "message", "Thanks."]);
+    fs::write(r.w.fakes.join("head"), format!("{head}\n")).unwrap();
+    r.w.ok(&["submit", id]);
+    assert!(r.w.fakes.join("posted.json").exists());
+    assert!(!r.w.fakes.join("replies").exists());
+    assert!(!r.w.fakes.join("resolved").exists());
+
+    // GitHub refuses to resolve the thread: the retraction is on GitHub, submit says so, and saves why.
+    let (r, _, head) = quiet_pr();
+    let run = follow_up_with_retraction(&r, &head);
+    fs::write(
+        r.w.fakes.join("resolve.err"),
+        "HTTP 403: Resource not accessible",
+    )
+    .unwrap();
+    fs::write(r.w.fakes.join("head"), format!("{head}\n")).unwrap();
+    let out = r.w.run(&["submit", id]);
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success());
+    assert!(
+        said.contains("posted the retraction of your comment c1, but resolving its thread failed; resolve it on GitHub by hand: HTTP 403: Resource not accessible"),
+        "{said}"
+    );
+    assert_eq!(
+        fs::read_to_string(r.w.fakes.join("replies"))
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
+    let submit = read_json(&run.join("submit.json"));
+    assert_eq!(submit["status"], "posted");
+    assert_eq!(submit["unresolved"][0]["thread_of"], "your comment c1");
+}

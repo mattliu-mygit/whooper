@@ -151,6 +151,33 @@ describe("a follow-up review's walkthrough", () => {
     await waitFor(() => expect(within(items[0]).queryByRole("region", { name: "Draft reply to your comment c1" })).toBeNull());
   }, 30_000);
 
+  it("shows a comment the follow-up found wrong with the retraction Whooper drafted in its thread, which counts for nothing to address", async () => {
+    const overview = {
+      ...retryOverview(),
+      follow_up: {
+        summary: "Comment c1 was wrong: the delay already saturates.",
+        comments: [
+          { id: "c1", summary: "The delay overflows past 63 tries", status: "doesnt_hold" as const, evidence: "`delay` saturates at 30 s since the base commit.", path: "src/retry.rs", line: 8 },
+          { id: "c2", summary: "Why 5 tries", status: "answered" as const, evidence: "alice: \"The upload SLO allows 5.\"" },
+          { id: "c3", summary: "Typo in sned", status: "fixed" as const, evidence: "`client.rs:3` says send." },
+        ],
+      },
+    };
+    const retraction = { ...REPLY, id: "retract-c1", kind: "retraction" as const, title: "a retraction of your comment c1", body: "Retracting this: `delay` saturates at 30 s since the base commit." };
+    renderReview({ overview, follow_up: FOLLOW_UP, findings: { ...findingsOf("nit"), thread_replies: [retraction] } });
+    await walkthrough();
+    expect(sectionFold("your-comments")).toHaveTextContent("Your comments 2 of 2 addressed");
+    const section = document.querySelector<HTMLElement>('[data-part="your-comments"]')!;
+    const items = [...section.querySelectorAll<HTMLElement>(":scope ul > li")];
+    const wrong = items.find((item) => item.dataset.status === "doesnt_hold")!;
+    expect(wrong.querySelector(".walk-comment-status")).toHaveTextContent("Comment was wrong");
+    const card = within(wrong).getByRole("region", { name: "Draft reply to your comment c1" });
+    expect(card).toHaveTextContent("Draft retraction in this thread, which resolves it · included");
+    expect(card).toHaveTextContent("Retracting this: delay saturates at 30 s since the base commit.");
+    fireEvent.click(await enabled(() => within(card).getByRole("button", { name: "Leave out" })));
+    await waitFor(() => expect(card).toHaveTextContent("Draft retraction in this thread, which resolves it · left out"));
+  }, 30_000);
+
   it("shows the review message first in Your comments, counts it unless it asks nothing, and its drafted reply quotes it", async () => {
     const followUp = {
       ...FOLLOW_UP,

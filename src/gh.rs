@@ -95,6 +95,27 @@ pub fn post_reply(
     )
 }
 
+/// Resolves the review thread whose GraphQL node ID is thread, with GitHub's resolveReviewThread
+/// mutation; Ok once GitHub says it is resolved, or gh's error output and output when it fails.
+pub fn resolve_thread(thread: &str) -> std::result::Result<(), String> {
+    let query = "mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { isResolved } } }";
+    let answer = send(
+        &[
+            "api",
+            "graphql",
+            "-f",
+            &format!("query={query}"),
+            "-f",
+            &format!("id={thread}"),
+        ],
+        None,
+    )?;
+    match answer["data"]["resolveReviewThread"]["thread"]["isResolved"] == true {
+        true => Ok(()),
+        false => Err(format!("GitHub answered {answer}")),
+    }
+}
+
 /// Posts body as a comment in the conversation of repo's PR pr, as a reply to a review's message,
 /// which has no thread; GitHub's response, or why it failed, as post says.
 pub fn post_issue_comment(repo: &str, pr: &str, body: &str) -> std::result::Result<Value, String> {

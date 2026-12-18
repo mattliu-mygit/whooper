@@ -2517,7 +2517,7 @@ comment an earlier reply answers, and says why among the review's problems.
 The walkthrough of a follow-up opens with Your comments, under the verdict and above the
 description: `2 of 4 addressed · 1 doesn't hold`, the follow-up's summary, and each comment with its
 status word in its color, Fixed or Answered (green), Fix doesn't hold or Answer doesn't hold (red),
-Still open or Not checked for one the overview says nothing of (orange), what it asked, the evidence,
+Still open or Not checked for one the overview says nothing of (orange), Comment was wrong (no color), what it asked, the evidence,
 what's still wrong for one that doesn't hold, a link to its thread on GitHub, and the reply drafted in
 its thread. A thread reply starts included, with Leave out, Edit, and Discard; whooper draft takes its
 ID, `reply-r1-c2`, as it takes a finding's, and `remove` discards it. Included, it counts against
@@ -2529,6 +2529,20 @@ ID, and `body`, with the `AI comment (vetted)` line), posts the review, then pos
 replies, with `response` null; such a submit counts as no posted review, so the next follow-up still
 checks the review you posted. When a reply fails, the replies after it are not posted, and
 whooper-submit says which.
+
+The agent may also find that a comment of yours was wrong itself, `doesnt_hold`, with the evidence,
+such as ``"`parse` already trims the input (`src/parse.rs:40`)"``; only a comment may be, not a
+review message. Whooper then drafts a retraction in its thread, `retract-r1-c2`, its text
+`Retracting this: ` and the evidence, which starts included; Your comments shows the comment as
+Comment was wrong, in the text's color, with `Draft retraction in this thread, which resolves it`
+under it, and it counts neither against approving nor among the items to address. The follow-up saves
+each thread's GraphQL node ID with its comment (`thread_id` in `follow-up.json`, from the review
+threads' `id` the run's GitHub read asks for). whooper-submit names it in the request's reply as
+`resolve_thread`, posts the reply as written, after the `AI comment (vetted)` line, then resolves the
+thread with GraphQL's `resolveReviewThread`. A resolve that fails after the reply posted is not
+retried: whooper-submit fails with `posted the retraction of your round 1 comment c2, but resolving
+its thread failed; resolve it on GitHub by hand`, and `submit.json`'s `unresolved` says why. A left-out
+or discarded retraction posts nothing, and the thread stays open.
 
 Each round's message is checked too, when it says anything, as item `r<n>-m`, with its link on
 GitHub and its replies: the comments in the PR's conversation
@@ -2594,10 +2608,10 @@ whole follow-up as before.
 A follow-up checks every round of your reviews of the PR, so a comment from an earlier round that no
 one answered stays open after you post a newer review. A round is a review of yours on GitHub, posted
 with Whooper or not, that is no approval and starts a thread or has a message, numbered from 1, the
-oldest; a reply you post in a thread is none. An item an earlier follow-up found `fixed` or
-`answered`, or a message it found `no_ask`, is settled while nothing changed since: no reply in its
-thread (or for a message, no comment in the conversation) after that follow-up started, GitHub did not
-reopen its thread, and the PR did not change the comment's file, or the one that follow-up's evidence
+oldest; a reply you post in a thread is none. An item an earlier follow-up found `fixed`,
+`answered`, or `doesnt_hold`, or a message it found `no_ask`, is settled while nothing changed since:
+no reply in its thread (or for a message, no comment in the conversation) after that follow-up
+started, GitHub did not reopen its thread, and the PR did not change the comment's file, or the one that follow-up's evidence
 named, since that follow-up's head (for a message, only a `fixed` one depends on the code). Whooper
 finds that follow-up's judgment by the item's GitHub ID, so it carries over from a follow-up from
 before rounds, which named items `c1` and `m`. The prompt lists a settled item in one line without
@@ -2625,51 +2639,57 @@ each comment against the code at the new head.
 ### Drafts carried into the next review
 
 When Whooper reviews a PR again, as a rerun, a recheck after new commits, a follow-up, or any later
-review, your draft comments from its previous review come along, so you don't write them again.
-Before its run starts, whooper-review looks through the PR's earlier reviews, newest first, for the
-first whose drafts hold changes of yours: comments you edited, comments you added (from a selection,
-an Ask answer, or a place's suggested comment), and findings or left-out candidates you included or
-left out against how the review started them. It skips a review you removed, and stops at one you
-submitted: those comments are on GitHub, where a follow-up checks them, and older drafts are from
+review, the findings and your draft comments of its previous review come along, so a review that
+reads only what changed ([Re-reviews](#re-reviews)) loses none of them, and you don't write yours
+again. Before its run starts, whooper-review takes the PR's newest earlier review that reviewed it,
+skipping one you removed and one that failed or whose agent declined the PR, and carries every
+finding it drafted, the comments you added there (from a selection, an Ask answer, or a place's
+suggested comment) or that it carried in itself, and the left-out candidates you included or edited.
+That review carried in the one before it, so the search stops there. It stops at a review you
+submitted too: those comments are on GitHub, where a follow-up checks them, and older drafts are from
 before it. A replay with `--as-of` carries none.
 
 `prompts/review-carried.md` lists each draft for the agent with its ID, where it was, whether you
-included it, who wrote it, and its text, and asks it to answer in findings.json's `carried`, one
-entry per draft: `still_applies`, with the draft's `path`, `side`, and `line` in the new diff;
-`check_nearby`, the same with a `note` such as `lines 40–48 changed`; or `fixed`, with a `reason`
-such as `Fixed in a1b2c3d: the nil check was added`. It must not report a point a draft already
-makes; one of its own that turns out the same goes in `dropped` with the reason `the user already
+included it, who wrote it, and its text, and asks it to judge each again in findings.json's
+`carried`, one entry per draft: `still_applies`, with the draft's `path`, `side`, and `line` in the
+new diff; `check_nearby`, the same with a `note` such as `lines 40–48 changed`; `fixed`, with a
+`reason` such as `Fixed in a1b2c3d: the nil check was added`; or `doesnt_hold`, the point was wrong,
+with the evidence as its `reason`, such as ``"`parse` already trims the input (`src/parse.rs:40`)"``.
+It must not report a point a draft already makes; one of its own that turns out the same goes in `dropped` with the reason `the user already
 says this`. The agent never writes a draft's text: when the run ends, Whooper reads your drafts in
 the earlier review again, with any change you made while the run worked, and copies each one's text
 and your include or leave-out itself.
 
 Whooper checks each entry on its own. It drops one that does not fit `schemas/findings.json`, names
-no listed draft or one a second time, says `fixed` without a reason, or puts a draft that still
-applies on a line outside the diff's hunks; whooper-show lists each in `dropped_problems`. A draft
-with no entry it keeps moves by line: `git diff -U0` between the earlier review's head and the new
-one (the merge bases for a deleted line) says whether its line changed. An unchanged line that is in
-the new diff takes the draft, with the note `Whooper carried this by line; the review didn't check
-it`; otherwise the draft goes on no line, left out, with the reason `line gone — check placement: it
+no listed draft or one a second time, says `fixed` or `doesnt_hold` without a reason, or puts a draft
+that still applies on a line outside the diff's hunks; whooper-show lists each in `dropped_problems`.
+A draft with no entry it keeps stays as it was and moves by line: `git diff -U0` between the earlier
+review's head and the new one (the merge bases for a deleted line) says whether its line changed. An
+unchanged line that is in the new diff takes the draft, with the status `unchecked` and the note
+`Whooper carried this by line; the review didn't check it`; otherwise the draft goes on no line, left out, with the reason `line gone — check placement: it
 was on a.go:12 at <head>`. Renamed files count as gone.
 
 The run folder keeps the result as `carried.json`, and the new review's drafts start with each draft
 as a comment of yours, `carried-1`, `carried-2`, ..., with `carried` naming the earlier run and draft,
 its status, how it was placed (`review` or `line`), and its note or reason. A draft that still
-applies starts included or left out as you had it; one the review calls fixed, or whose line is gone,
-starts left out by Whooper. A draft that was one of Whooper's findings or candidates keeps the
+applies, or that the review didn't check, starts included or left out as you had it, a finding you
+never touched included as it started; one the review calls fixed or says doesn't hold, with the
+reason `Doesn't hold: <evidence>`, or whose line is gone, starts left out by Whooper. A draft that was one of Whooper's findings or candidates keeps the
 finding's kind and title and posts as that finding would, with the AI comment line and its label;
 the approval check counts it, once included, as it counts an included candidate, so an included
 question makes the review not safe to approve. `whooper draft` changes, includes, leaves out, and
 removes carried drafts as it does added comments. A later review carries a carried draft again only
 if it is included or you chose for it; one Whooper left out that you never touched stays behind.
 
-On the page, a carried draft looks like your other drafts, with `from your previous review` in its
-meta line; the review's note shows under it, and one Whooper left out shows whole with `Left out by
+On the page, a carried draft looks like your other drafts, with `from your previous review` and the
+status in its meta line, such as `from your previous review, not checked`; the review's note shows under it, and one Whooper left out shows whole with `Left out by
 Whooper:` and its reason, as a left-out candidate does. The counts in the Decide and Submit bars
 include them. For example, you edit Whooper's question on line 16 of #12 and add a comment on line
 15; the author adds two lines at the top of the file and rewrites line 15. The next review's agent
 says the question still applies on line 18 but says nothing of your comment, so the question shows
-there with your words, included, and your comment shows left out, marked that its line is gone.
+there with your words, included, and your comment shows left out, marked that its line is gone. A
+finding of that review you never opened comes along too: when the agent says it doesn't hold, as
+`` `a.txt:16` says 15b on purpose ``, it shows left out by Whooper with that reason.
 
 ### No-op rebases
 

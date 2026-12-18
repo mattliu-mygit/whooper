@@ -1,6 +1,7 @@
 import { createMemo, createSignal, createUniqueId, Show } from "solid-js";
 import { Button, Markdown } from "solid-ditto";
 import { createFeedback, FeedbackLine, type Said } from "./feedback";
+import type { Carried } from "./protocol";
 import { addedComment, draftFindings, droppedComment, whyLeftOut, type PageStore } from "./store";
 import { ChangedTag, changedSince } from "./SinceImpact";
 import { commentLabel, kindLabel, TITLE } from "./text";
@@ -12,6 +13,16 @@ export const EDIT_DRAFT = "whooper-edit-draft";
 
 /** A left-out-by-Whooper comment longer than this many lines of text shows its first few, with Show all. */
 const LONG_LINES = 12;
+
+/** What the review found of a carried draft, as its meta says it after "from your previous review". */
+const CARRIED_STATUS: Record<Carried["status"], string> = {
+  still_applies: "still applies",
+  check_nearby: "check nearby",
+  fixed: "fixed",
+  doesnt_hold: "doesn't hold",
+  unchecked: "not checked",
+  line_gone: "line gone",
+};
 
 /**
  * One draft comment, Whooper's finding, a candidate the review left out, or one added, the user's own
@@ -33,9 +44,10 @@ const LONG_LINES = 12;
  * changes elsewhere meanwhile, the editor says "Changed elsewhere" with Reload, which takes the new
  * text. To ask about the comment, the user selects its text, which the Ask panel quotes with the
  * comment's line (selection.ts). A draft carried in from the PR's previous review is the user's, and
- * its meta says "from your previous review"; when the review said to check it, or Whooper moved it by
- * line, a quiet line under the meta says so, and one Whooper started left out, as fixed or with its
- * line gone, shows whole with "Left out by Whooper:" and why, as a left-out candidate does. Every
+ * its meta says "from your previous review" and what the review found of it, such as "still applies"
+ * or "not checked"; when the review said to check it, or Whooper moved it by line, a quiet line under
+ * the meta says so, and one Whooper started left out, as fixed, not holding, or with its line gone,
+ * shows whole with "Left out by Whooper:" and why, as a left-out candidate does. Every
  * left-out card, by the user or by Whooper, takes a lighter background than an included one beside its
  * "left out" word (app.css), so the drafts that won't post read apart from those that will.
  * In a review with several sessions of its agent, the meta says which found it ("found by both",
@@ -197,7 +209,7 @@ export function DraftThread(props: { store: PageStore; findingId: string }) {
         // in why it was left out.
         const dispute = () => (store.state.review?.sessions?.findings[props.findingId] ? disputeText(entry()!) : null);
         const meta = () =>
-          (own() && !fromFinding() ? `${who()} · draft comment` : `${TITLE}'s draft comment · ${label()}`) + found() + (carried() ? " · from your previous review" : "");
+          (own() && !fromFinding() ? `${who()} · draft comment` : `${TITLE}'s draft comment · ${label()}`) + found() + (carried() ? ` · from your previous review, ${CARRIED_STATUS[carried()!.status]}` : "");
         return (
           <section
             class={folded() ? "w-thread w-thread-folded" : leftOutByWhooper() ? "w-thread w-thread-left-out" : "w-thread"}

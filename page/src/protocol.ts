@@ -847,8 +847,9 @@ export type FollowUpReply = { author: string; created_at: string; body: string; 
 
 /** What a follow-up review says became of one comment the user posted: fixed and answered when the
  * fix or answer holds, fixed_incorrectly and answer_wrong when it doesn't, which an older follow-up
- * never says, and for a review message alone (m, r1-m, ...), no_ask when it asks nothing. */
-export type FollowUpStatus = "fixed" | "fixed_incorrectly" | "answered" | "answer_wrong" | "open" | "no_ask";
+ * never says, for a review message alone (m, r1-m, ...), no_ask when it asks nothing, and for a
+ * comment alone, doesnt_hold when the comment itself was wrong, which Whooper drafts a retraction of. */
+export type FollowUpStatus = "fixed" | "fixed_incorrectly" | "answered" | "answer_wrong" | "open" | "no_ask" | "doesnt_hold";
 
 /** One image of a PR's description: its type, such as image/png, once Whooper saved it, or why it
  * didn't, such as "GitHub answered HTTP 404". */
@@ -1102,12 +1103,16 @@ export interface DroppedComment {
 }
 
 /** A reply a follow-up drafted in the thread of a comment the user posted whose fix or answer doesn't
- * hold, from findings.json's thread_replies as whooper-show keeps it: whooper-submit posts it as a
- * reply in that thread on GitHub. */
+ * hold, from findings.json's thread_replies as whooper-show keeps it, or the retraction Whooper drafts
+ * of a comment that was wrong itself: whooper-submit posts it as a reply in that thread on GitHub, and
+ * resolves the thread after a retraction. */
 export interface ThreadReply {
   /** reply-r1-c2 for the reply to r1-c2, reply-r2-m for the reply to round 2's review message (reply-c1
-   * and reply-m from before rounds). */
+   * and reply-m from before rounds), retract-r1-c2 for the retraction of r1-c2. */
   id: string;
+  /** retraction for a retraction, which posts as written, counts for nothing against approving, and
+   * resolves its thread; thread_reply, or absent from an older Whooper, for any other. */
+  kind?: "thread_reply" | "retraction";
   /** The item it answers, by its ID in follow-up.json, such as r1-c2, or r2-m for a review message. */
   comment: string;
   /** That comment's GitHub ID and link; null for a review message, which has no thread. */
@@ -1180,13 +1185,14 @@ export interface AddedComment {
 }
 
 /** Where a draft carried in from the PR's previous review came from: that review's run and draft ID;
- * whether it still applies, may need a look (check_nearby), is fixed, or lost its line, all but the
- * last as the review said, or by line when Whooper moved it by line; the quiet note the card shows,
- * such as "Check this still applies: lines 40–48 changed"; and, for one Whooper starts left out, why. */
+ * whether it still applies, may need a look (check_nearby), is fixed, or doesn't hold, as the review
+ * said, or when it said nothing, unchecked or line_gone as Whooper moved it by line (a review from
+ * before unchecked says still_applies by line); the quiet note the card shows, such as "Check this
+ * still applies: lines 40–48 changed"; and, for one Whooper starts left out, why. */
 export interface Carried {
   run_id: string;
   id: string;
-  status: "still_applies" | "check_nearby" | "fixed" | "line_gone";
+  status: "still_applies" | "check_nearby" | "fixed" | "doesnt_hold" | "unchecked" | "line_gone";
   how: "review" | "line";
   note?: string;
   reason?: string;

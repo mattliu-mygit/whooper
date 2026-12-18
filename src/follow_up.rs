@@ -33,7 +33,10 @@
 //! record is named by the newest such reply too (crate::work::record_path), so a later reply queues
 //! another; a code change and replies at once queue one follow-up (queue). The agent judges whether
 //! each answer and fix holds, and for one that does not, drafts a reply in its thread (findings.json's
-//! thread_replies), which whooper submit posts as a reply there, whatever its round.
+//! thread_replies), which whooper submit posts as a reply there, whatever its round. For a comment the
+//! agent finds was wrong itself (doesnt_hold), Whooper drafts a retraction from the evidence
+//! (submit::thread_replies), which whooper submit posts in its thread before it resolves the thread
+//! by the GraphQL node ID saved with the item.
 //!
 //! A message's replies are the comments in the PR's conversation after its review, by someone other
 //! than the user and no bot, and the agent may say it asks nothing (no_ask), which leaves it out of the
@@ -552,9 +555,9 @@ pub fn named(id: &str) -> String {
     }
 }
 
-/// The statuses that settle an item: an earlier follow-up found it fixed or answered, or a message
-/// that asks nothing, and nothing changed since (settle).
-const SETTLED: [&str; 3] = ["fixed", "answered", "no_ask"];
+/// The statuses that settle an item: an earlier follow-up found it fixed or answered, a message that
+/// asks nothing, or a comment that was wrong itself, and nothing changed since (settle).
+const SETTLED: [&str; 4] = ["fixed", "answered", "no_ask", "doesnt_hold"];
 
 /// The files the PR changed since each head an earlier follow-up judged the user's comments at, by
 /// that head, which settle reads: None for a head git could not read or diff from.
@@ -843,8 +846,9 @@ fn posted_runs(state: &Path, repo: &str, pr: i64) -> HashMap<i64, PathBuf> {
 /// The rounds and items of a follow-up, from github, this run's github.json: each review of the user's
 /// (user_reviews) is a round, r1 the oldest, with its message as item r<n>-m when it has one, its
 /// replies the comments in the PR's conversation since (message_replies), and each thread it started
-/// as r<n>-c1, r<n>-c2, ..., in the order GitHub lists them, with the thread's replies oldest first
-/// and whether GitHub shows the thread resolved and outdated (null when unknown). posted maps the
+/// as r<n>-c1, r<n>-c2, ..., in the order GitHub lists them, with the thread's replies oldest first,
+/// whether GitHub shows the thread resolved and outdated, and its GraphQL node ID, which whooper submit
+/// resolves a retracted comment's thread by (null when unknown). posted maps the
 /// reviews posted with whooper submit to their runs, whose github.json tells whether the PR's body
 /// changed since; a message names that run (posted_run), whose github.json the prompt points at.
 fn from_github(
@@ -900,7 +904,7 @@ fn from_github(
                 "id": format!("r{n}-c{}", k + 1), "round": n, "kind": "comment",
                 "github_id": c["id"], "url": c["url"], "path": c["path"], "line": c["line"],
                 "side": "RIGHT", "commit": c["commit"], "body": c["body"], "replies": kept_replies(replies),
-                "resolved": state("resolved"), "outdated": state("outdated"),
+                "resolved": state("resolved"), "outdated": state("outdated"), "thread_id": state("id"),
             }));
         }
     }
@@ -1124,10 +1128,27 @@ fn message_asks_nothing(run: &Path) -> bool {
         })
 }
 
+/// The comments of run, a follow-up, that its kept overview says were wrong themselves (doesnt_hold),
+/// each with the evidence, in the overview's order; a settled one's earlier follow-up drafted its
+/// retraction. Empty for a review that is no follow-up or says none.
+pub fn retracted(run: &Path) -> Vec<(Value, String)> {
+    let Some((items, entries)) = judged_items(run) else {
+        return vec![];
+    };
+    entries
+        .iter()
+        .filter(|e| e["status"] == "doesnt_hold")
+        .filter_map(|e| {
+            let item = items.iter().find(|i| i["id"] == e["id"])?;
+            Some((item.clone(), e["evidence"].as_str()?.to_string()))
+        })
+        .collect()
+}
+
 /// What the overview Whooper keeps (diff::read_overview) says of a follow-up's items, every round's:
 /// each item's status is its entry's, else for a settled item the one that settled it, else none.
 /// How many were fixed or answered and hold, how many there are to address (a message that asks
-/// nothing, no_ask, is none), how many the author fixed or answered in a way that doesn't hold
+/// nothing, no_ask, and a comment that was wrong itself, doesnt_hold, are none), how many the author fixed or answered in a way that doesn't hold
 /// (fixed_incorrectly, answer_wrong), whether the newest round's message is still open, how many items
 /// of each earlier round are still open or unchecked, and how many GitHub shows resolved whose fix or
 /// answer is missing or doesn't hold. None for a review that is no follow-up or whose overview says
@@ -1148,7 +1169,7 @@ pub fn addressed(run: &Path) -> Option<Addressed> {
         let open = matches!(status, None | Some("open"));
         let wrong = matches!(status, Some("fixed_incorrectly" | "answer_wrong"));
         counts.done += usize::from(matches!(status, Some("fixed" | "answered")));
-        counts.total += usize::from(status != Some("no_ask"));
+        counts.total += usize::from(!matches!(status, Some("no_ask" | "doesnt_hold")));
         counts.wrong += usize::from(wrong);
         counts.resolved_unfixed += usize::from(item["resolved"] == true && (open || wrong));
         let round = item["round"].as_u64();
@@ -1311,7 +1332,7 @@ mod tests {
             "comments": [
                 {"id": 5, "url": "ic5", "author": "alice", "bot": false, "created_at": "2031-07-28T05:00:00Z", "body": "No queue needed."},
             ],
-            "threads": [{"comment": 70, "resolved": false, "outdated": true},
+            "threads": [{"comment": 70, "resolved": false, "outdated": true, "id": "PRRT_70"},
                         {"comment": 71, "resolved": true, "outdated": false}]})
     }
 
@@ -1336,16 +1357,23 @@ mod tests {
             )
         );
         assert_eq!(m["replies"][0]["body"], "No queue needed.");
-        // The user's own later reply is in the thread too, and the thread's state comes with it.
+        // The user's own later reply is in the thread too, and the thread's state and node ID come with it.
         let c1 = &items[1];
         assert_eq!(
             (
                 &c1["github_id"],
                 &c1["replies"][0]["body"],
                 &c1["resolved"],
-                &c1["outdated"]
+                &c1["outdated"],
+                &c1["thread_id"]
             ),
-            (&json!(70), &json!("Still 3?"), &json!(false), &json!(true))
+            (
+                &json!(70),
+                &json!("Still 3?"),
+                &json!(false),
+                &json!(true),
+                &json!("PRRT_70")
+            )
         );
         assert_eq!(
             (&items[2]["replies"][0]["author"], &items[2]["resolved"]),
@@ -1666,6 +1694,24 @@ mod tests {
         assert_eq!(
             counts.words(),
             "0 of 3 addressed · 1 doesn't hold · 1 from round 1 still open · 1 resolved on GitHub but not fixed"
+        );
+
+        // Round 1's c1 was wrong itself: it counts for nothing to address, and retracted names it.
+        fs::write(
+            follow.join("overview.json"),
+            overview(vec![entry("r1-m", "no_ask"), entry("r1-c1", "doesnt_hold")]).to_string(),
+        )
+        .unwrap();
+        let counts = addressed(&follow).unwrap();
+        assert_eq!(
+            counts.words(),
+            "0 of 2 addressed · 1 from round 1 still open · 1 resolved on GitHub but not fixed"
+        );
+        let retracted: Vec<(Value, String)> = retracted(&follow);
+        assert_eq!(retracted.len(), 1);
+        assert_eq!(
+            (&retracted[0].0["id"], retracted[0].1.as_str()),
+            (&json!("r1-c1"), "e")
         );
     }
 
