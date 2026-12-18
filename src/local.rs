@@ -322,6 +322,23 @@ pub fn review_local(args: &[String]) -> Result<()> {
         minutes: o.swarm.minutes,
     };
     crate::swarm::agents_and_angles(&whooper, &options)?;
+    // A swarm on a provider whose repo or AI can't run there is refused now too. When the review runs
+    // on the same provider, it hands its setup snapshot to the swarm rather than delete it, and this
+    // command lets it go once the swarm ended (Held).
+    let swarm_place = match agents {
+        _ if !o.wait => None,
+        0 => None,
+        _ => {
+            let ai = o.swarm.ai.clone().unwrap_or_else(|| {
+                whooper.agent_on_review("swarm", &o.ai.clone().unwrap_or(whooper.agent("review")))
+            });
+            crate::swarm_place::for_repo(&whooper, &repo, &ai)?
+        }
+    };
+    let hold = swarm_place.is_some_and(|chosen| {
+        config::provider_for("review")
+            .is_ok_and(|p| p.is_some_and(|p| p.name == chosen.provider.name))
+    });
     // A revision that names no branch, such as HEAD~1 or @{u}, goes to the review as its commit,
     // which the review takes as a base as it does a branch's name.
     let branch_name = git(&top)
@@ -359,6 +376,9 @@ pub fn review_local(args: &[String]) -> Result<()> {
         .stdin(Stdio::null())
         .stdout(fs::File::create(&printed)?)
         .stderr(fs::File::create(&errors)?);
+    if hold {
+        command.env(crate::swarm_place::HOLDER, std::process::id().to_string());
+    }
     proc::catch_signals();
     let mut child = proc::spawn(&mut command)?;
     // The review prints its run folder as soon as it makes it.
@@ -382,6 +402,7 @@ pub fn review_local(args: &[String]) -> Result<()> {
         std::thread::sleep(Duration::from_millis(100));
     };
     let run_id = fsx::name_of(&run);
+    let _held = hold.then(|| Held(run.clone()));
     if !o.wait {
         if o.json {
             println!(
@@ -451,6 +472,17 @@ pub fn review_local(args: &[String]) -> Result<()> {
         Ok(())
     } else {
         Err(Exit::new(1, ""))
+    }
+}
+
+/// The run whose review handed its snapshot to the swarm this command starts (swarm_place::HOLDER),
+/// which this command lets go as it ends, however it ends: the swarm's last agent to end, or this
+/// command after them, deletes it.
+struct Held(PathBuf);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        crate::swarm_place::release_held(&self.0, std::process::id() as i64);
     }
 }
 
