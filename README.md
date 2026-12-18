@@ -3458,8 +3458,9 @@ Every environment carries the labels `owner` (a hash of Whooper's state folder's
 `mutation`, or `examples`), and `job=review`. `run.json`'s `place` names the provider; the environments that may
 still live, the agent's included while it runs, and the snapshot, each until its delete succeeded,
 a failed delete being noted in the review's error output; and what ran where (`ran`, such as
-`{"setup": "provider", "connections": "provider"}`), which a section Whooper adds to `log.md`, Where
-this review ran, says too.
+`{"setup": "provider", "connections": "provider"}`; `connections` is "this Mac" for a diff with no Go,
+JavaScript, or TypeScript file, whose name search makes no environment), which a section Whooper adds
+to `log.md`, Where this review ran, says too.
 
 Reviews run all on this Mac or all on the provider, never mixed, so a round on a provider runs
 `[review] provider_parallel` reviews at once (5 by default, at most 32), whatever this Mac's load:

@@ -246,6 +246,7 @@ impl Remote {
                 )
             })?;
         let _ = env_place::add_environment(&place.record, &place.provider, &id.0);
+        env_place::note_ran(&place.record, &place.provider, &self.phase, "provider");
         if let Some(start) = &place.start {
             let mut printed = Vec::new();
             let ran = self.exec_in(

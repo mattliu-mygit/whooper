@@ -260,11 +260,12 @@ fn a_review_on_a_provider_runs_setup_once_and_each_agent_step_from_its_snapshot(
     assert_eq!(ran["place"]["provider"], "fake");
     assert_eq!(ran["place"]["environments"], json!([]));
     assert_eq!(ran["place"].get("snapshot"), None);
-    // What ran where.
+    // What ran where: a.txt has no language server, so connections made no environment, and its name
+    // search ran on this Mac.
     assert_eq!(
         ran["place"]["ran"],
         json!({"checkouts": "provider", "setup": "provider", "agent": "provider",
-               "connections": "provider", "examples": "provider"})
+               "connections": "this Mac", "examples": "provider"})
     );
 }
 

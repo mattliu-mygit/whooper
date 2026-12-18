@@ -1197,7 +1197,16 @@ impl Review {
         let scratch = self.work.join("step-scratch").join(name);
         let _ = fs::remove_dir_all(&scratch);
         fs::create_dir_all(&scratch)?;
-        place.note_ran(name, "provider");
+        // The connections step makes its environment only for a diff with Go, JavaScript, or
+        // TypeScript files, and notes "provider" then (env_step); its name search runs here.
+        place.note_ran(
+            name,
+            if name == "connections" {
+                "this Mac"
+            } else {
+                "provider"
+            },
+        );
         Ok(vec![
             place.step_variable(&head, &base),
             ("TMPDIR".into(), scratch.display().to_string()),

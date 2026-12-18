@@ -511,15 +511,7 @@ impl Place {
 
     /// Records in run.json's place that step ran at where, such as "provider" or "this Mac".
     pub fn note_ran(&self, step: &str, at: &str) {
-        let _ = update_place(&self.run, &self.name, |place| {
-            let ran = place
-                .entry("ran")
-                .or_insert_with(|| json!({}))
-                .as_object_mut();
-            if let Some(ran) = ran {
-                ran.insert(step.into(), json!(at));
-            }
-        });
+        note_ran(&self.run, &self.name, step, at);
     }
 
     /// Prepares the snapshot each agent step starts from, within the review's time limit: the
@@ -1019,6 +1011,19 @@ pub fn add_environment(run: &Path, name: &str, id: &str) -> Result<()> {
             list.push(json!(id));
         }
     })
+}
+
+/// Notes in run's place, of provider name, where step ran: `at`, "provider" or "this Mac".
+pub fn note_ran(run: &Path, name: &str, step: &str, at: &str) {
+    let _ = update_place(run, name, |place| {
+        let ran = place
+            .entry("ran")
+            .or_insert_with(|| json!({}))
+            .as_object_mut();
+        if let Some(ran) = ran {
+            ran.insert(step.into(), json!(at));
+        }
+    });
 }
 
 /// Drops environment id from run's place.
