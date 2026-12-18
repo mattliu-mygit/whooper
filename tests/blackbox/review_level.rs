@@ -508,3 +508,57 @@ fn a_time_limit_reached_while_an_approval_waits_ends_the_review_timed_out() {
     );
     approvals_gone(&w, &run_id);
 }
+
+#[test]
+fn an_ask_level_devin_review_whose_connection_drops_waits_for_the_network_and_starts_again() {
+    let (w, item) = on_devin();
+    w.set_config(
+        "[agents.devin]\n",
+        "[agents.devin]\nreview_level = \"ask\"\n",
+    );
+    // `devin acp`, whose first turn gives up reaching the model, as Devin does after about 9 minutes
+    // offline, and whose next one writes the findings.
+    w.fake(
+        "devin",
+        r#"fakes="${0%/*}"
+case "$1" in rm) exit 0 ;; list) echo '[]'; exit 0 ;; esac
+n=$(($(cat "$fakes/calls" 2>/dev/null || echo 0) + 1))
+echo "$n" > "$fakes/calls"
+reply() { printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$1" "$2"; }
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*) reply "$id" '{"protocolVersion":1}' ;;
+    *'"method":"session/new"'*) reply "$id" '{"sessionId":"s1"}' ;;
+    *'"method":"session/set_mode"'*) reply "$id" null ;;
+    *'"method":"session/prompt"'*)
+      if [ "$n" = 1 ]; then
+        printf '%s\n' "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":-32010,\"message\":\"Connection error, send a message to continue retrying\",\"data\":{\"cognition.ai/retryable\":true}}}"
+      else
+        cp "$fakes/findings.json" "$WHOOPER_RUN/findings.json"
+        reply "$id" '{"stopReason":"end_turn"}'
+      fi ;;
+  esac
+done"#,
+    );
+    // The connection check finds the network back at once.
+    let check = w.fakes.join("net-check");
+    script(&check, "exit 0");
+    let out = w
+        .command(&["review", item.to_str().unwrap()])
+        .env("WHOOPER_NET_CHECK", &check)
+        .output()
+        .unwrap();
+    reviewed(&out);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("started the review agent again: connection dropped"),
+        "{stderr}"
+    );
+    assert_eq!(
+        fs::read_to_string(w.fakes.join("calls")).unwrap().trim(),
+        "2"
+    );
+    let review = w.status()["reviews"][0].clone();
+    assert_eq!(review["outcome"], "reviewed", "{review}");
+}

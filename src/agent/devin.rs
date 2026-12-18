@@ -41,7 +41,7 @@ use crate::proc::{self, Ended};
 /// What `devin -p` prints on its error output as it exits 1 once it gave up reaching the model, as
 /// Devin 3000.11.234 did after 49 minutes without a connection: "Error: Agent error: Connection error,
 /// send a message to continue retrying".
-const GAVE_UP: &str = "send a message to continue retrying";
+pub(super) const GAVE_UP: &str = "send a message to continue retrying";
 
 /// Every tool of the two Slack servers Devin can load.
 const SLACK: [&str; 2] = ["mcp__slack-remote__*", "mcp__slack__*"];

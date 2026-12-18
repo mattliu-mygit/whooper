@@ -95,7 +95,7 @@ const UNQUEUED: &str = "unqueued";
 
 /// Turns the marks of an older Whooper into intents, each kind once per state folder (skips, then
 /// removals), so no reader of the old marks remains. A state folder with nothing to migrate is left as
-/// it is.
+/// it is. Commands that start together may run it at once, so each step is safe to repeat.
 pub fn migrate(state: &Path) -> Result<()> {
     migrate_skips(state)?;
     migrate_removals(state)
@@ -110,8 +110,17 @@ fn ran(state: &Path, done: &str) -> bool {
 fn mark_ran(state: &Path, done: &str) -> Result<()> {
     let done = state.join(done);
     fs::create_dir_all(done.parent().unwrap_or(state))?;
-    fs::write(done, "")?;
+    fsx::write_file(&done, "", false)?;
     Ok(())
+}
+
+/// Deletes the old mark at path; one already gone is fine, since a command that started at the same
+/// time may be running the same migration.
+fn remove_mark(path: &Path) -> Result<()> {
+    match fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+        _ => Ok(()),
+    }
 }
 
 /// The modification time of path in Unix seconds, or now when it cannot be read.
@@ -176,7 +185,7 @@ fn migrate_skips(state: &Path) -> Result<()> {
                 },
             )?;
         }
-        fs::remove_file(&mark)?;
+        remove_mark(&mark)?;
     }
     mark_ran(state, MIGRATED)
 }
@@ -204,7 +213,7 @@ fn migrate_removals(state: &Path) -> Result<()> {
             let at = written_at(&mark);
             write(state, &repo, pr, &Intent::Removed { head, at })?;
         }
-        fs::remove_file(&mark)?;
+        remove_mark(&mark)?;
     }
     for folder in fsx::entries(&prs) {
         let unqueued: Vec<PathBuf> = fsx::entries(&folder)
@@ -226,7 +235,7 @@ fn migrate_removals(state: &Path) -> Result<()> {
             fsx::write_file(&intent, &fsx::pretty(&removed.to_json()), false)?;
         }
         for record in unqueued {
-            fs::remove_file(record)?;
+            remove_mark(&record)?;
         }
     }
     mark_ran(state, MIGRATED_REMOVALS)
@@ -371,6 +380,47 @@ mod tests {
         let again = removed("20310801T120000Z-16", 16, "h16");
         migrate(state).unwrap();
         assert!(again.join(crate::status::LOCAL_REMOVED).exists());
+    }
+
+    #[test]
+    fn migrations_that_race_over_one_state_folder_all_succeed() {
+        let state = tempfile::tempdir().unwrap();
+        let state = state.path();
+        for pr in 0..400 {
+            let id = format!("20310801T100000Z-{pr}");
+            let run = run(state, &id, "o/r", pr, Some(""));
+            let ran = json!({"repo": "o/r", "pr": pr, "head_sha": "h"});
+            fs::write(run.join("run.json"), ran.to_string()).unwrap();
+            fs::write(run.join(crate::status::LOCAL_REMOVED), "").unwrap();
+            let records = crate::status::records_folder(state, "o/r", pr + 1000);
+            fs::create_dir_all(&records).unwrap();
+            fs::write(
+                records.join("h.first_review.json"),
+                r#"{"status": "unqueued"}"#,
+            )
+            .unwrap();
+        }
+        let start = std::sync::Barrier::new(8);
+        std::thread::scope(|scope| {
+            let racers: Vec<_> = (0..8)
+                .map(|_| {
+                    scope.spawn(|| {
+                        start.wait();
+                        migrate(state)
+                    })
+                })
+                .collect();
+            for racer in racers {
+                racer.join().unwrap().unwrap();
+            }
+        });
+        assert!(parked(state, "o/r", 7));
+        assert!(matches!(
+            read(state, "o/r", 1007),
+            Some(Intent::Removed { .. })
+        ));
+        assert!(state.join(MIGRATED).exists());
+        assert!(state.join(MIGRATED_REMOVALS).exists());
     }
 
     #[test]

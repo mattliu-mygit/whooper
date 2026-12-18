@@ -16,6 +16,10 @@
 //! files, so it may say the review stalled while a session waits on the user; the queue still says
 //! it waits on an approval (watch::words).
 //!
+//! A turn that Devin's ACP server ends because it gave up reaching the model ("Connection error, send
+//! a message to continue retrying") ends as DROPPED, as `devin -p`'s does, so the review waits for the
+//! network and starts the agent again.
+//!
 //! The session's stream (ACP's or the app-server's JSON-RPC lines) becomes the run's
 //! transcript.jsonl, and its error output stderr.log, linked live as once.rs links a one-shot run's.
 
@@ -123,6 +127,8 @@ fn turn(
     // The approvals that wait: Whooper's id, eevee's request id, and the request the session showed.
     let mut waiting: Vec<(String, String, serde_json::Value)> = Vec::new();
     let mut interrupted = false;
+    // Whether Devin's ACP server gave up reaching the model, as it does after about 9 minutes offline.
+    let mut gave_up = false;
     loop {
         match turn.events().recv_timeout(LOOK) {
             Ok(event) => {
@@ -162,6 +168,9 @@ fn turn(
                     Event::QuestionAsked { request_id, .. } => {
                         let _ = turn.respond(&request_id, Answer::Cancel);
                     }
+                    Event::TurnEnded {
+                        error: Some(error), ..
+                    } => gave_up = error.contains(super::devin::GAVE_UP),
                     _ => {}
                 }
             }
@@ -213,6 +222,11 @@ fn turn(
         // The watchdog stopped it to start it again (Watch::started_agent), as a TERM did.
         Ok(EndReason::Interrupted) if cancel.load(Ordering::SeqCst) => {
             Ended::Exited(128 + libc::SIGTERM)
+        }
+        // The review waits for the network and starts the agent again, as for `devin -p`.
+        Ok(EndReason::Failed) if gave_up => {
+            eprintln!("whooper-review: the {name} session gave up reaching the model");
+            Ended::Exited(super::DROPPED)
         }
         Ok(reason) => {
             eprintln!("whooper-review: the {name} session's turn ended {reason:?}");
