@@ -3003,7 +3003,8 @@ worktrees, and gopls downloads nothing (`GOPROXY=off`), nor does TypeScript. The
 first, and the step stops looking after 5 minutes, and says so in `limits`; it runs while the run does, so
 the limit rarely holds a review up, and at the 2 minutes it had before, 6 of 14 reviews run 3 at once on
 2026-11-30 stopped there. Like the overview, it never changes how a review ends: when it fails, the review has no
-`connections.json`.
+`connections.json`. In a review on a provider, gopls and TypeScript run in an environment of the step's own
+([Reviews on a provider](#reviews-on-a-provider)).
 
 After the examples step below, while the worktrees still exist, a mutation step, when `[review] skip`
 leaves it in, adds to `test_gaps.json`
@@ -3249,7 +3250,10 @@ environment = "widgets-environment.json"
 
 - `image`, required: a registry reference holding the agent's CLI (`claude`, `codex`, or `devin`),
   `git`, `perl` with its core modules, and `sh`, and the tools the PR's tests need, such as `go`;
-  built and pushed by hand.
+  built and pushed by hand. For a full connections map it also needs `gopls` for Go, on `PATH` or
+  where `go install` puts it, and `node` for JavaScript and TypeScript, with the TypeScript the
+  setup installs; without them those files' links come from name search, and `connections.json`'s
+  `limits` says why.
 - `setup`: a command run once a review, in `/workspace`, after the checkouts, in a setup
   environment of its own, which alone holds `setup_secrets` (names the provider resolves, such as
   a read-only GitHub token for Go modules), only when a setup command runs there, and reaches
@@ -3304,13 +3308,18 @@ environment sent. A review fails when that bridge breaks (eevee's `Outcome.bridg
 the agent writes in its run directory (`findings.json`, `overview.json`, `log.md`, `examples.json`,
 `whooper_examples_test.go`) comes back once it ends.
 
-The test-gaps, examples, and mutation steps, which run the PR's code, run in environments of their
-own from the same snapshot (`src/review/env_step.rs`): each reads the run directory and the
-checkouts' committed files on this Mac, which hold what the environment's checkouts hold, and runs
-each command, such as `go test` or `gremlins`, in its environment, with the paths of this Mac's
+The test-gaps, examples, and mutation steps, which run the PR's code, and the connections step,
+whose language servers load it, run in environments of their own from the same snapshot
+(`src/review/env_step.rs`): each reads the run directory and the checkouts' committed files on this
+Mac, which hold what the environment's checkouts hold, and runs each command, such as `go test`,
+`gremlins`, or `node lib/ts-callers.mjs`, in its environment, with the paths of this Mac's
 checkouts and of its scratch folder given as the environment's, and its scratch folder's files put
-there before each command and brought back after it. The fetch, the checkouts on this Mac, GitHub's
-reads, the connections step, which only reads the code, and posting stay on this Mac; the repo's own
+there before each command and brought back after it. gopls runs there for the whole step, spoken to
+over its stdin, which the provider must keep open. The connections step makes its environment only
+for a diff with Go, JavaScript, or TypeScript files, and doesn't wait, as a local review does, until
+fewer than 2 reviews run gopls or TypeScript on this Mac; its name search, `git grep`, reads this Mac's
+checkouts. The fetch, the
+checkouts on this Mac, GitHub's reads, and posting stay on this Mac; the repo's own
 setup and teardown scripts don't run, the environment file's commands taking their place; and the
 review runs one session. The setup and the agent share the review's time limit,
 `[review] timeout_minutes`: the agent's run gets what the setup left, eevee's `setup_timeout` for
@@ -3318,11 +3327,11 @@ its own setup at most of that. The watchdog sees nothing inside the environment,
 counts as active while it runs, and the review's time limit ends it.
 
 Every environment carries the labels `owner` (a hash of Whooper's state folder's canonical path),
-`product=whooper`, `run=<run-id>`, `phase` (`setup`, `review`, `test-gaps`, `mutation`, or
-`examples`), and `job=review`. `run.json`'s `place` names the provider; the environments that may
+`product=whooper`, `run=<run-id>`, `phase` (`setup`, `review`, `connections`, `test-gaps`,
+`mutation`, or `examples`), and `job=review`. `run.json`'s `place` names the provider; the environments that may
 still live, the agent's included while it runs, and the snapshot, each until its delete succeeded,
 a failed delete being noted in the review's error output; and what ran where (`ran`, such as
-`{"setup": "provider", "connections": "this Mac"}`), which a section Whooper adds to `log.md`, Where
+`{"setup": "provider", "connections": "provider"}`), which a section Whooper adds to `log.md`, Where
 this review ran, says too. The review's end deletes the snapshot and what the provider still lists
 of the run. A stop, a round's or Prompting Time's, gives the review 4 seconds before a SIGKILL ends
 it with its provider, so the stop also starts `whooper clean --run <run-id>` in a session of its

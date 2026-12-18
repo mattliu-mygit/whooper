@@ -1,6 +1,6 @@
-//! The steps of a review on a provider that run the PR's code (test-gaps, mutation, examples), each in
-//! an environment of its own from the setup's snapshot (src/review/env_place.rs), as on this Mac they
-//! run in the review's checkouts.
+//! The steps of a review on a provider that run the PR's code (test-gaps, mutation, examples), and the
+//! connections step, whose language servers load it, each in an environment of its own from the
+//! setup's snapshot (src/review/env_place.rs), as on this Mac they run in the review's checkouts.
 //!
 //! The review starts `whooper step <name>` on this Mac, as for a review here, with VAR holding the
 //! StepPlace and TMPDIR a scratch folder of the step's own. The step reads the run directory and the
@@ -11,18 +11,20 @@
 //! folder are /workspace/head, /workspace/base, and SCRATCH_AT in a command's arguments, folder, and
 //! variables, and in the scratch folder's files, which go in before each command and come back after
 //! it, with the environment's paths in their text and in what the command printed read as this Mac's.
-//! Which program runs, and whether a test runner is installed, are asked of the environment too.
+//! Which program runs, and whether a test runner or a package is installed, are asked of the
+//! environment too. A server spoken to while it runs, such as gopls, starts there with its stdin open
+//! (start), and only its folder, arguments, and variables have their paths mapped.
 //! Once the step ends (end), the repo's teardown command runs there, and the environment goes. A
 //! failure of the provider's is the step's, which the review goes on without, as for any step.
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use eevee_sandbox::client::Provider;
+use eevee_sandbox::client::{Provider, Running};
 use eevee_sandbox::types::{
     CreateRequest, EnvironmentDefinition, EnvironmentId, ExecRequest, Resources, Stream,
 };
@@ -398,9 +400,20 @@ impl Remote {
         (code == 0 && found.starts_with('/')).then(|| PathBuf::from(found))
     }
 
-    /// Whether path, this Mac's or the environment's, is an executable file in the environment. It is
-    /// asked from path's folder, so a relative name serves where the folder's path is all that maps.
+    /// Whether path, this Mac's or the environment's, is an executable file in the environment.
     pub fn is_executable(&self, path: &Path) -> bool {
+        self.test("-x", path)
+    }
+
+    /// Whether path, this Mac's or the environment's, is a file in the environment, such as a package
+    /// the repo's setup command installed.
+    pub fn is_file(&self, path: &Path) -> bool {
+        self.test("-f", path)
+    }
+
+    /// Whether test flag holds of path in the environment. It is asked from path's folder, so a
+    /// relative name serves where the folder's path is all that maps.
+    fn test(&self, flag: &str, path: &Path) -> bool {
         let Ok((provider, id)) = self.environment() else {
             return false;
         };
@@ -412,7 +425,7 @@ impl Remote {
             &id,
             vec![
                 "test".into(),
-                "-x".into(),
+                flag.into(),
                 name.to_string_lossy().into_owned(),
             ],
             &self.to_remote(&folder.display().to_string()),
@@ -421,6 +434,47 @@ impl Remote {
             &mut |_, _| {},
         )
         .is_ok_and(|code| code == 0)
+    }
+
+    /// Starts program with args in folder with env added, in the step's environment, with its stdin
+    /// open, for a server spoken to while it runs, such as gopls; it ends at deadline at the latest.
+    /// Input writes its stdin and Output reads its output; neither maps paths.
+    pub fn start(
+        &self,
+        program: &Path,
+        args: &[String],
+        folder: &Path,
+        env: &[(&str, &str)],
+        deadline: Instant,
+    ) -> std::result::Result<Arc<Running>, String> {
+        let (provider, id) = self.environment()?;
+        if !provider.capabilities().stdin {
+            return Err(format!(
+                "provider {} can't keep a command's stdin open",
+                self.place.provider
+            ));
+        }
+        let mut argv = vec![self.to_remote(&program.display().to_string())];
+        argv.extend(args.iter().map(|a| self.to_remote(a)));
+        let request = ExecRequest {
+            argv,
+            cwd: Some(self.to_remote(&folder.display().to_string())),
+            env: env
+                .iter()
+                .map(|(k, v)| (k.to_string(), self.to_remote(v)))
+                .collect(),
+            timeout_seconds: deadline
+                .saturating_duration_since(Instant::now())
+                .as_secs()
+                .max(1),
+            stdin: true,
+        };
+        provider
+            .start_within(&id, &request, ASK_LIMIT, &|| {
+                proc::stopping() || Instant::now() >= deadline
+            })
+            .map(Arc::new)
+            .map_err(|e| format!("provider {} couldn't start it: {e}", self.place.provider))
     }
 
     /// Puts the scratch folder's files at SCRATCH_AT, with the environment's paths in their text.
@@ -557,5 +611,54 @@ impl Remote {
             }
         }
         self.delete(&provider, &id);
+    }
+}
+
+/// The stdin of a command start started.
+pub struct Input(pub Arc<Running>);
+
+impl Write for Input {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        self.0
+            .write(data)
+            .map_err(|e| std::io::Error::other(e.to_string()))?;
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The output of a command start started, its error output dropped; it ends when the command does.
+pub struct Output {
+    running: Arc<Running>,
+    chunk: Vec<u8>,
+    at: usize,
+}
+
+impl Output {
+    pub fn of(running: Arc<Running>) -> Output {
+        Output {
+            running,
+            chunk: Vec::new(),
+            at: 0,
+        }
+    }
+}
+
+impl Read for Output {
+    fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+        while self.at == self.chunk.len() {
+            match self.running.next() {
+                Some((Stream::Stdout, data)) => (self.chunk, self.at) = (data, 0),
+                Some(_) => {}
+                None => return Ok(0),
+            }
+        }
+        let n = into.len().min(self.chunk.len() - self.at);
+        into[..n].copy_from_slice(&self.chunk[self.at..self.at + n]);
+        self.at += n;
+        Ok(n)
     }
 }

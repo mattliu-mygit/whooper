@@ -14,7 +14,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
@@ -25,6 +26,8 @@ use crate::config;
 use crate::diff::{diff_files, json_lines};
 use crate::fsx::{self, Result, limit_text, listed, plural, read_object};
 use crate::proc;
+use crate::review::env_step;
+use eevee_sandbox::client::Running;
 
 /// The step runs beside the review's run, so a limit the run outlasts holds no review up; at 120 s, 6
 /// of 14 reviews run 3 at once on 2026-11-30 stopped at the limit.
@@ -461,17 +464,26 @@ enum Stop {
 /// Protocol, so one load of the worktree's code answers every question. It runs with GOPROXY=off, so it
 /// downloads nothing. Each file asked about opens first with its content in the commit, and so do the Go
 /// files the review run changed or added, so neither the run's edits nor its probes reach the answers.
-/// It runs in a session of its own, with the go commands it starts, and close stops all of it.
+/// It runs in a session of its own, with the go commands it starts, and close stops all of it. In a step
+/// of a review on a provider it runs in the step's environment instead, which goes when the step ends.
 struct Gopls {
     tree: PathBuf,
+    /// Where gopls sees tree: tree, or its path in the step's environment.
+    root: PathBuf,
     commit: String,
-    child: Child,
-    input: ChildStdin,
+    server: Server,
+    input: Box<dyn Write + Send>,
     messages: Receiver<std::result::Result<Value, String>>,
     requests: i64,
     opened: HashSet<String>,
     errors: Vec<String>,
     deadline: Instant,
+}
+
+/// Where gopls runs: on this Mac, or in the step's environment.
+enum Server {
+    Here(Child),
+    There(Arc<Running>),
 }
 
 const GOPLS_KINDS: [(i64, &str); 7] = [
@@ -491,17 +503,41 @@ impl Gopls {
         commit: &str,
         deadline: Instant,
     ) -> std::result::Result<Gopls, Stop> {
-        let mut command = Command::new(program);
-        command
-            .arg("serve")
-            .current_dir(tree)
-            .env("GOPROXY", "off")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-        let mut child = proc::spawn(&mut command).map_err(|e| Stop::Gone(e.to_string()))?;
-        let input = child.stdin.take().unwrap();
-        let output = child.stdout.take().unwrap();
+        let remote = env_step::remote();
+        let (server, input, output): (Server, Box<dyn Write + Send>, Box<dyn Read + Send>) =
+            match remote {
+                Some(remote) => {
+                    let running = remote
+                        .start(
+                            program,
+                            &["serve".into()],
+                            tree,
+                            &[("GOPROXY", "off")],
+                            deadline,
+                        )
+                        .map_err(Stop::Gone)?;
+                    (
+                        Server::There(running.clone()),
+                        Box::new(env_step::Input(running.clone())),
+                        Box::new(env_step::Output::of(running)),
+                    )
+                }
+                None => {
+                    let mut command = Command::new(program);
+                    command
+                        .arg("serve")
+                        .current_dir(tree)
+                        .env("GOPROXY", "off")
+                        .stdin(Stdio::piped())
+                        .stdout(Stdio::piped())
+                        .stderr(Stdio::null());
+                    let mut child =
+                        proc::spawn(&mut command).map_err(|e| Stop::Gone(e.to_string()))?;
+                    let (input, output) =
+                        (child.stdin.take().unwrap(), child.stdout.take().unwrap());
+                    (Server::Here(child), Box::new(input), Box::new(output))
+                }
+            };
         let (send, messages) = channel();
         std::thread::spawn(move || {
             let mut reader = BufReader::new(output);
@@ -543,8 +579,12 @@ impl Gopls {
         });
         let mut server = Gopls {
             tree: tree.to_path_buf(),
+            root: match remote {
+                Some(remote) => remote.to_remote(&tree.display().to_string()).into(),
+                None => tree.to_path_buf(),
+            },
             commit: commit.to_string(),
-            child,
+            server,
             input,
             messages,
             requests: 0,
@@ -553,7 +593,7 @@ impl Gopls {
             deadline,
         };
         let started = (|| {
-            let uri = uri_of(tree);
+            let uri = uri_of(&server.root);
             server.call(
                 "initialize",
                 json!({"processId": std::process::id(), "rootUri": uri,
@@ -589,7 +629,10 @@ impl Gopls {
         if Instant::now() >= self.deadline {
             return Stop::TimeLimit;
         }
-        let status = self.child.wait().map(proc::code).unwrap_or(1);
+        let Server::Here(child) = &mut self.server else {
+            return Stop::Gone("gopls ended in the step's environment".into());
+        };
+        let status = child.wait().map(proc::code).unwrap_or(1);
         Stop::Gone(if status > 128 {
             format!("gopls was stopped by signal {}", status - 128)
         } else {
@@ -620,11 +663,19 @@ impl Gopls {
         let id = self.requests;
         self.send(json!({"id": id, "method": method, "params": params}))?;
         loop {
+            // A stop ends gopls on this Mac with the step's session, but not in the step's environment.
             let left = self.deadline.saturating_duration_since(Instant::now());
-            let message = match self.messages.recv_timeout(left) {
+            let message = match self
+                .messages
+                .recv_timeout(left.min(Duration::from_millis(200)))
+            {
                 Ok(Ok(message)) => message,
                 Ok(Err(e)) if e != "gone" => return Err(Stop::Gone(e)),
-                Err(RecvTimeoutError::Timeout) => return Err(Stop::TimeLimit),
+                Err(RecvTimeoutError::Timeout) if left.is_zero() => return Err(Stop::TimeLimit),
+                Err(RecvTimeoutError::Timeout) if proc::stopping() => {
+                    return Err(Stop::Gone("Whooper stopped the step".into()));
+                }
+                Err(RecvTimeoutError::Timeout) => continue,
                 _ => return Err(self.gone()),
             };
             if message["method"] == "window/showMessage" && message["params"]["type"] == 1 {
@@ -651,7 +702,7 @@ impl Gopls {
     }
 
     fn uri(&self, path: &str) -> String {
-        uri_of(&self.tree.join(path))
+        uri_of(&self.root.join(path))
     }
 
     fn open(&mut self, path: &str, text: &str) -> std::result::Result<(), Stop> {
@@ -746,7 +797,7 @@ impl Gopls {
         let mut sites = vec![];
         for (uri, range) in places {
             let file = path_of(&uri);
-            if let Ok(relative) = file.strip_prefix(&self.tree) {
+            if let Ok(relative) = file.strip_prefix(&self.root) {
                 sites.push((
                     relative.to_string_lossy().into_owned(),
                     range["start"]["line"].as_i64().unwrap_or(0) + 1,
@@ -763,14 +814,24 @@ impl Gopls {
         self.deadline = self.deadline.min(Instant::now() + Duration::from_secs(1));
         if self.call("shutdown", Value::Null).is_ok() {
             let _ = self.send(json!({"method": "exit"}));
-            let end = Instant::now() + Duration::from_secs(1);
-            while Instant::now() < end && !matches!(self.child.try_wait(), Ok(Some(_))) {
-                std::thread::sleep(Duration::from_millis(20));
+            if let Server::Here(child) = &mut self.server {
+                let end = Instant::now() + Duration::from_secs(1);
+                while Instant::now() < end && !matches!(child.try_wait(), Ok(Some(_))) {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
             }
         }
-        proc::stop_tree(self.child.id() as i32);
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        match &mut self.server {
+            Server::Here(child) => {
+                proc::stop_tree(child.id() as i32);
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            // The step's environment, with what gopls started there, goes when the step ends.
+            Server::There(running) => {
+                let _ = running.cancel();
+            }
+        }
     }
 }
 
@@ -792,6 +853,8 @@ struct TypeScript<'a> {
     hidden: HashMap<&'static str, Value>,
     broken: HashMap<PathBuf, String>,
     node: bool,
+    /// Whether each file asked about in the step's environment is there.
+    installed: HashMap<PathBuf, bool>,
 }
 
 fn checkout(side: &str) -> &'static str {
@@ -834,7 +897,20 @@ impl TypeScript<'_> {
         }
     }
 
-    fn module(&self, side: &str, path: &str) -> std::result::Result<PathBuf, String> {
+    /// Whether path is a file where TypeScript runs: on this Mac, or in the step's environment, where
+    /// the repo's setup command installed the packages. A command there asks, so a folder that many
+    /// changed files share is asked about once.
+    fn installed(&mut self, path: PathBuf) -> bool {
+        match env_step::remote() {
+            Some(remote) => *self
+                .installed
+                .entry(path)
+                .or_insert_with_key(|p| remote.is_file(p)),
+            None => path.is_file(),
+        }
+    }
+
+    fn module(&mut self, side: &str, path: &str) -> std::result::Result<PathBuf, String> {
         let tree = &self.sides[side].0;
         let mut folder = dirname(path).to_string();
         while !tree.join(&folder).join("package.json").is_file() {
@@ -853,7 +929,7 @@ impl TypeScript<'_> {
                 if !here.starts_with(&checkout) {
                     break;
                 }
-                if here.join("node_modules/typescript/package.json").is_file() {
+                if self.installed(here.join("node_modules/typescript/package.json")) {
                     return Ok(here.join("node_modules/typescript"));
                 }
                 above = here.parent().map(Path::to_path_buf);
@@ -903,7 +979,7 @@ impl TypeScript<'_> {
         if left.is_zero() {
             return (vec![], Some(self.out_of_time()));
         }
-        if !module.join("lib/typescript.js").is_file() {
+        if !self.installed(module.join("lib/typescript.js")) {
             let why = "{their} TypeScript has no lib/typescript.js, the JavaScript API Whooper asks, as TypeScript 7 does not".to_string();
             self.broken.insert(module.to_path_buf(), why.clone());
             return (vec![], Some(why));
@@ -938,12 +1014,36 @@ impl TypeScript<'_> {
                 Some("Whooper could not write its request to TypeScript".into()),
             );
         }
-        let mut command = Command::new("node");
-        command
-            .arg(config::root().join("lib/ts-callers.mjs"))
-            .arg(&request)
-            .current_dir(&tree);
-        let captured = match proc::run_captured(&mut command, Some(left)) {
+        let script = config::root().join("lib/ts-callers.mjs");
+        let captured = match env_step::remote() {
+            // In the step's environment it runs from the scratch folder, which goes there with the
+            // request.
+            Some(remote) => {
+                let there = scratch.path().join("ts-callers.mjs");
+                if fs::copy(&script, &there).is_err() {
+                    return (
+                        vec![],
+                        Some("Whooper could not copy lib/ts-callers.mjs".into()),
+                    );
+                }
+                let args = [there.display().to_string(), request.display().to_string()];
+                // A run its time limit ends there brings back none of its answers.
+                let (code, out, err) =
+                    match remote.run(Path::new("node"), &args, &tree, &[], self.stop) {
+                        Some((code, out, err)) => (Some(code), out, err),
+                        None => (None, String::new(), String::new()),
+                    };
+                Ok(proc::Captured { code, out, err })
+            }
+            None => proc::run_captured(
+                Command::new("node")
+                    .arg(&script)
+                    .arg(&request)
+                    .current_dir(&tree),
+                Some(left),
+            ),
+        };
+        let captured = match captured {
             Ok(c) => c,
             Err(e) => {
                 return (
@@ -1144,7 +1244,7 @@ impl Node {
 }
 
 enum Session {
-    Running(Gopls),
+    Running(Box<Gopls>),
     Failed,
 }
 
@@ -1169,7 +1269,8 @@ impl Look<'_> {
             let (tree, commit) = &self.sides[side];
             match Gopls::start(&program, tree, commit, self.deadline) {
                 Ok(server) => {
-                    self.sessions.insert(side, Session::Running(server));
+                    self.sessions
+                        .insert(side, Session::Running(Box::new(server)));
                 }
                 Err(Stop::TimeLimit) => {}
                 Err(Stop::Answer(e)) | Err(Stop::Gone(e)) => self.problems.push(format!(
@@ -1282,7 +1383,14 @@ pub fn connections_within(run: &Path, seconds: f64) -> Result<()> {
             ),
         ),
     ]);
-    let (program, no_gopls) = find_go_tool("gopls");
+    // In a step of a review on a provider, looking for a tool makes the step's environment, so only a
+    // diff with files of its language looks.
+    let files = diff_files(&patch);
+    let has = |language: &str| files.iter().any(|f| language_of(&f.path) == Some(language));
+    let (program, no_gopls) = match has("go") {
+        true => find_go_tool("gopls"),
+        false => (None, None),
+    };
     let started = Instant::now();
     let deadline = started + Duration::from_secs_f64(seconds);
     let mut look = Look {
@@ -1304,7 +1412,8 @@ pub fn connections_within(run: &Path, seconds: f64) -> Result<()> {
         fallback: vec![],
         hidden: HashMap::new(),
         broken: HashMap::new(),
-        node: which("node").is_some(),
+        node: has("javascript") && which("node").is_some(),
+        installed: HashMap::new(),
     };
     let mut changed: Vec<Node> = vec![];
     let mut known: HashMap<String, Value> = HashMap::new();
@@ -1312,7 +1421,6 @@ pub fn connections_within(run: &Path, seconds: f64) -> Result<()> {
     let mut edges: Vec<(String, String, &str, String)> = vec![];
     let mut skipped: Vec<String> = vec![];
     let mut languages_seen: HashSet<&str> = HashSet::new();
-    let files = diff_files(&patch);
     let mut body = || -> std::result::Result<(), Stop> {
         // TypeScript first lists the declarations of the changed JavaScript and TypeScript files at both
         // commits, so the loop below counts their changed lines toward the declarations TypeScript sees.
