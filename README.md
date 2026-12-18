@@ -3391,7 +3391,10 @@ environment = "widgets-environment.json"
   built and pushed by hand. For a full connections map it also needs `gopls` for Go, on `PATH` or
   where `go install` puts it, and `node` for JavaScript and TypeScript, with the TypeScript the
   setup installs; without them those files' links come from name search, and `connections.json`'s
-  `limits` says why.
+  `limits` says why. `sandbox/review-oss.Dockerfile` builds the image Whooper's own repo and the
+  author's other public Rust repos (Golem, Prompting Time, rust-eevee) share,
+  `ghcr.io/mattliu-mygit/whooper-review-oss`, with Devin, Rust, Node, and pnpm; its header says how
+  to build and push it.
 - `setup`: a command run once a review, in `/workspace`, after the checkouts, in a setup
   environment of its own, which alone holds `setup_secrets` (names the provider resolves, such as
   a read-only GitHub token for Go modules), only when a setup command runs there, and reaches
