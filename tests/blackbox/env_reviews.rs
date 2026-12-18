@@ -24,23 +24,27 @@ const REPO: &str = "sample-org/plain-repo";
 const SETUP_SECRET: &str = "setup-only-5ecret-9417";
 
 /// The value of Claude's login secret, which the review's environments hold.
-const CLAUDE_SECRET: &str = "claude-login-5ecret-2203";
+pub(crate) const CLAUDE_SECRET: &str = "claude-login-5ecret-2203";
 
 /// A Whooper whose reviews run on the fake provider, with PR 12 to review.
-struct OnProvider {
-    w: Whooper,
-    item: PathBuf,
+pub(crate) struct OnProvider {
+    pub(crate) w: Whooper,
+    pub(crate) item: PathBuf,
 }
 
 impl OnProvider {
     /// Whooper with eevee's config naming the fake provider for reviews and, unless environment is
     /// None, the repo's environment file holding it.
-    fn new(environment: Option<Value>) -> OnProvider {
+    pub(crate) fn new(environment: Option<Value>) -> OnProvider {
         OnProvider::of(&[("a.txt", "1\n")], &[("a.txt", "2\n")], environment)
     }
 
     /// new, with PR 12 changing base's files to head's.
-    fn of(base: &[(&str, &str)], head: &[(&str, &str)], environment: Option<Value>) -> OnProvider {
+    pub(crate) fn of(
+        base: &[(&str, &str)],
+        head: &[(&str, &str)],
+        environment: Option<Value>,
+    ) -> OnProvider {
         let w = Whooper::new();
         let (item, _) = w.pull_request(base, head);
         fs::write(
@@ -65,7 +69,7 @@ impl OnProvider {
         OnProvider { w, item }
     }
 
-    fn command(&self) -> std::process::Command {
+    pub(crate) fn command(&self) -> std::process::Command {
         let root = self.w.root();
         let mut command = self.w.command(&["review", self.item.to_str().unwrap()]);
         command
@@ -81,12 +85,12 @@ impl OnProvider {
         command
     }
 
-    fn review(&self) -> Output {
+    pub(crate) fn review(&self) -> Output {
         self.command().output().unwrap()
     }
 
     /// Every message whooper sent the provider, or the provider sent back, as JSON.
-    fn messages(&self) -> Vec<(char, Value)> {
+    pub(crate) fn messages(&self) -> Vec<(char, Value)> {
         fs::read_to_string(self.w.root().join("provider.log"))
             .unwrap_or_default()
             .lines()
@@ -101,7 +105,7 @@ impl OnProvider {
     }
 
     /// The params of each request whooper sent with method.
-    fn sent(&self, method: &str) -> Vec<Value> {
+    pub(crate) fn sent(&self, method: &str) -> Vec<Value> {
         self.messages()
             .into_iter()
             .filter(|(way, m)| *way == '>' && m["method"] == method)
@@ -110,7 +114,7 @@ impl OnProvider {
     }
 
     /// The environments and snapshots the fake provider still holds.
-    fn left(&self) -> (Vec<String>, Vec<String>) {
+    pub(crate) fn left(&self) -> (Vec<String>, Vec<String>) {
         let names = |folder: &str| -> Vec<String> {
             fs::read_dir(self.w.root().join("provider").join(folder))
                 .map(|entries| {
@@ -126,7 +130,7 @@ impl OnProvider {
 
 /// An environment file with image, setup, and start, whose setup gets the setup secret and reaches
 /// the Go module proxy, and whose review environments reach nothing more than the agent's service.
-fn environment(setup: &str, start: &str) -> Value {
+pub(crate) fn environment(setup: &str, start: &str) -> Value {
     json!({
         "image": "registry.example.com/whooper-review:1",
         "setup": setup,
@@ -145,7 +149,7 @@ fn agent(w: &Whooper, review: &str) {
     ));
 }
 
-fn reviewed(out: &Output) -> PathBuf {
+pub(crate) fn reviewed(out: &Output) -> PathBuf {
     assert!(
         out.status.success(),
         "{}",
@@ -253,13 +257,10 @@ fn a_review_on_a_provider_runs_setup_once_and_each_agent_step_from_its_snapshot(
     }
     assert_eq!(setup["labels"]["owner"], step["labels"]["owner"]);
 
-    // Nothing is left, and run.json says so.
-    assert_eq!(p.sent("delete_snapshot").len(), 1);
-    assert_eq!(p.left(), (vec![], vec![]));
+    // Only the snapshot is left, for the review's asks, and run.json says so.
+    kept_only_the_snapshot(&p, &run);
     let ran = read_json(&run.join("run.json"));
     assert_eq!(ran["place"]["provider"], "fake");
-    assert_eq!(ran["place"]["environments"], json!([]));
-    assert_eq!(ran["place"].get("snapshot"), None);
     // What ran where: a.txt has no language server, so connections made no environment, and its name
     // search ran on this Mac.
     assert_eq!(
@@ -514,30 +515,6 @@ fn a_review_of_a_repo_on_a_provider_without_an_environment_file_is_refused_namin
 }
 
 #[test]
-fn an_ask_on_a_provider_is_refused_as_running_locally_only_for_now() {
-    let p = OnProvider::new(Some(environment("true", "true")));
-    fs::write(
-        p.w.root().join("eevee.toml"),
-        format!(
-            "default = \"fake\"\n\n[providers.fake]\ncommand = [\"{}\"]\n",
-            env!("CARGO_BIN_EXE_whooper-fake-provider")
-        ),
-    )
-    .unwrap();
-    let run =
-        p.w.finished_run("20310101T000000Z-12", REPO, 12, findings(vec![], "comment"));
-    let out =
-        p.w.command(&["ask", run.file_name().unwrap().to_str().unwrap(), "Why?"])
-            .env("EEVEE_CONFIG", p.w.root().join("eevee.toml"))
-            .output()
-            .unwrap();
-    assert!(!out.status.success());
-    let err = String::from_utf8_lossy(&out.stderr);
-    assert!(err.contains("runs locally only for now"), "{err}");
-    let _: &Path = &run;
-}
-
-#[test]
 fn whooper_clean_deletes_what_a_killed_review_left_on_its_provider() {
     let p = OnProvider::new(Some(environment(
         "echo $$ > \"$WHOOPER_TEST_ROOT/setup.pid\"; exec sleep 600",
@@ -658,7 +635,15 @@ echo '{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}'"#,
             "approve_once_ci_passes",
             "{cli}"
         );
-        assert_eq!(p.left(), (vec![], vec![]), "{cli}");
+        kept_only_the_snapshot(&p, &run);
+        // The next CLI's review leaves only its own.
+        let id = run.file_name().unwrap().to_str().unwrap();
+        assert!(
+            p.whooper(&["clean", "--run", id])
+                .status()
+                .unwrap()
+                .success()
+        );
     }
 }
 
@@ -699,7 +684,7 @@ fn secret_kept_out(p: &OnProvider, out: &Output) {
     assert!(!log.contains(SETUP_SECRET));
 }
 
-fn only_run(p: &OnProvider) -> PathBuf {
+pub(crate) fn only_run(p: &OnProvider) -> PathBuf {
     let runs: Vec<PathBuf> = fs::read_dir(p.w.state.join("runs"))
         .unwrap()
         .map(|e| e.unwrap().path())
@@ -1113,7 +1098,7 @@ echo '{{"Action":"pass","Test":"TestWhooperExamples","Package":"example.com/shop
         assert!(pair[0].ends_with("/root/workspace"), "{torn:?}");
         assert_eq!(pair[1], "deps");
     }
-    assert_eq!(p.left(), (vec![], vec![]));
+    kept_only_the_snapshot(&p, &run);
     assert_eq!(
         read_json(&run.join("run.json"))["place"]["ran"]["examples"],
         "provider"
@@ -1164,7 +1149,7 @@ fn go_shop(environment: Value) -> OnProvider {
 }
 
 /// Checks that the connections step of the review in run ran in an environment of its own, from the
-/// setup's snapshot, which is gone, and returns its connections.json.
+/// setup's snapshot, which stays for the review's asks, and returns its connections.json.
 fn connected_on_provider(p: &OnProvider, run: &Path) -> Value {
     let created = p.sent("create");
     let review = created
@@ -1177,7 +1162,7 @@ fn connected_on_provider(p: &OnProvider, run: &Path) -> Value {
         .collect();
     assert_eq!(connections.len(), 1, "{created:?}");
     assert_eq!(connections[0]["from_snapshot"], review["from_snapshot"]);
-    assert_eq!(p.left(), (vec![], vec![]));
+    kept_only_the_snapshot(p, run);
     assert_eq!(
         read_json(&run.join("run.json"))["place"]["ran"]["connections"],
         "provider"
@@ -1557,7 +1542,7 @@ fn an_agent_step_the_provider_has_no_room_for_waits_instead_of_failing() {
 
 impl OnProvider {
     /// whooper with args and the provider's variables, as review has them.
-    fn whooper(&self, args: &[&str]) -> std::process::Command {
+    pub(crate) fn whooper(&self, args: &[&str]) -> std::process::Command {
         let review = self.command();
         let mut command = self.w.command(args);
         command.envs(
@@ -1569,7 +1554,7 @@ impl OnProvider {
     }
 
     /// Writes eevee's config with the fake provider and whooper as its [whooper] table.
-    fn place(&self, whooper: &str) {
+    pub(crate) fn place(&self, whooper: &str) {
         fs::write(
             self.w.root().join("eevee.toml"),
             format!(
@@ -1581,7 +1566,7 @@ impl OnProvider {
     }
 
     /// The saved record of ask n of run, once it is no longer being answered, waiting at most 60 s.
-    fn ended_ask(&self, run: &Path, n: u64) -> Value {
+    pub(crate) fn ended_ask(&self, run: &Path, n: u64) -> Value {
         let path = run.join(format!("asks/{n}.json"));
         let mut record = Value::Null;
         wait_for(&format!("ask {n} to end"), || {
@@ -1595,7 +1580,7 @@ impl OnProvider {
     }
 
     /// The created environments whose labels say job swarm.
-    fn swarm_creates(&self) -> Vec<Value> {
+    pub(crate) fn swarm_creates(&self) -> Vec<Value> {
         self.sent("create")
             .into_iter()
             .filter(|c| c["labels"]["job"] == "swarm")
@@ -1651,7 +1636,7 @@ fn swarm_asks(out: &Output) -> Vec<u64> {
 }
 
 #[test]
-fn a_swarm_on_a_provider_runs_each_agent_from_one_snapshot_that_goes_once_they_end() {
+fn a_swarm_on_a_provider_runs_each_agent_from_one_snapshot_that_stays_for_their_follow_ups() {
     let p = OnProvider::new(Some(environment(
         "echo built > deps.txt; echo 'The dependencies are in /workspace/deps.txt.'",
         "true",
@@ -1716,18 +1701,17 @@ fn a_swarm_on_a_provider_runs_each_agent_from_one_snapshot_that_goes_once_they_e
         assert!(!prompt.contains(&run.display().to_string()), "{prompt}");
     }
 
-    // The snapshot went once both ended, and run.json says where the swarm ran.
-    assert_eq!(p.sent("delete_snapshot").len(), 1);
-    assert_eq!(p.left(), (vec![], vec![]));
+    // The snapshot stays for the agents' follow-ups once both ended, and run.json says where the
+    // swarm ran.
+    kept_only_the_snapshot(&p, &run);
     let place = read_json(&run.join("run.json"))["place"].clone();
     assert_eq!(place["provider"], "fake", "{place}");
-    assert_eq!(place["environments"], json!([]), "{place}");
-    assert_eq!(place.get("snapshot"), None, "{place}");
+    assert_eq!(place.get("snapshot_users"), None, "{place}");
     assert_eq!(place["ran"]["swarm"], "provider", "{place}");
 }
 
 #[test]
-fn a_local_review_on_a_provider_hands_its_snapshot_to_its_swarm() {
+fn a_swarm_starts_from_the_snapshot_a_local_review_on_its_provider_keeps() {
     let p = OnProvider::new(Some(environment("echo built > deps.txt", "true")));
     p.place("review = \"fake\"\nswarm = \"fake\"\n");
     swarm_agent(&p.w, "");
@@ -1795,14 +1779,12 @@ fn a_local_review_on_a_provider_hands_its_snapshot_to_its_swarm() {
     for (_, _, workspace) in swarm_seen(&p.w) {
         assert!(workspace.contains("deps.txt"), "{workspace}");
     }
-    assert_eq!(p.sent("delete_snapshot").len(), 1);
-    assert_eq!(p.left(), (vec![], vec![]));
     let run =
         p.w.state
             .join("runs")
             .join(result["run_id"].as_str().unwrap());
+    kept_only_the_snapshot(&p, &run);
     let place = read_json(&run.join("run.json"))["place"].clone();
-    assert_eq!(place.get("snapshot"), None, "{place}");
     assert_eq!(place["ran"]["swarm"], "provider", "{place}");
     assert_eq!(place["ran"]["agent"], "provider", "{place}");
 }
@@ -1863,7 +1845,7 @@ fn a_swarm_at_ask_on_a_provider_is_refused_and_devin_at_full_warns_of_the_model_
 }
 
 #[test]
-fn stopping_a_swarm_agent_deletes_its_environment_and_the_snapshot_within_30_seconds() {
+fn stopping_a_swarm_agent_deletes_its_environment_within_30_seconds() {
     let p = OnProvider::new(Some(environment("true", "true")));
     p.place("swarm = \"fake\"\n");
     let pid = p.w.root().join("agent.pid");
@@ -1887,11 +1869,11 @@ fn stopping_a_swarm_agent_deletes_its_environment_and_the_snapshot_within_30_sec
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    while p.left() != (vec![], vec![]) && stopped.elapsed() < Duration::from_secs(30) {
+    while !p.left().0.is_empty() && stopped.elapsed() < Duration::from_secs(30) {
         std::thread::sleep(Duration::from_millis(100));
     }
-    assert_eq!(p.left(), (vec![], vec![]));
     assert_eq!(p.ended_ask(&run, asks[0])["status"], "stopped");
+    kept_only_the_snapshot(&p, &run);
     let agent: i32 = fs::read_to_string(&pid).unwrap().trim().parse().unwrap();
     assert!(ends_within(agent, 10));
 }
@@ -2057,5 +2039,16 @@ fn a_snapshot_a_review_left_without_its_path_is_deleted_and_the_swarm_makes_its_
         .collect();
     assert!(deleted.contains(&json!(left)), "{deleted:?}");
     assert_eq!(p.sent("snapshot").len(), 2);
-    assert_eq!(p.left(), (vec![], vec![]));
+    kept_only_the_snapshot(&p, &run);
+}
+
+/// Fails unless the provider holds no environment and one snapshot, the one run's run.json records
+/// for its asks, with no environment.
+fn kept_only_the_snapshot(p: &OnProvider, run: &Path) {
+    let (environments, snapshots) = p.left();
+    assert_eq!(environments, Vec::<String>::new());
+    let place = read_json(&run.join("run.json"))["place"].clone();
+    assert_eq!(place["environments"], json!([]), "{place}");
+    assert_eq!(snapshots.len(), 1, "{snapshots:?}");
+    assert!(place["snapshot"].is_string(), "{place}");
 }

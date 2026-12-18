@@ -5,6 +5,7 @@
 
 mod agent_github;
 mod ask;
+mod ask_provider;
 mod ask_read;
 mod backfill;
 mod base_changes;

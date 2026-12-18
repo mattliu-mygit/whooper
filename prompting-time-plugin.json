@@ -33,7 +33,6 @@
     "section": "whooper",
     "jobs": [
       { "key": "review", "label": "Reviews" },
-      { "key": "ask", "label": "Asks", "local_only": true },
       { "key": "swarm", "label": "Swarms" }
     ]
   },

@@ -38,7 +38,7 @@ use super::{Job, Start, answered, github};
 use crate::config::{ReviewLevel, Whooper};
 use crate::fsx::{self, Result};
 use crate::proc::{self, Ended};
-use crate::review::env_place::Step;
+use crate::review::env_place::{Step, StepKind};
 
 /// One job's run as eevee takes it, and where its transcript files go once it ends.
 pub(super) struct Once {
@@ -99,21 +99,20 @@ fn level(level: ReviewLevel) -> (Level, bool) {
 }
 
 /// The level an ask on agent runs at, and whether eevee may run it at full on this Mac: a fix agent's
-/// ([agents.<agent>] fixes_level, ReviewLevel::fixes_default when left out), a swarm agent's on a
-/// provider (provider) its review_level, as a review's there, and any other ask at auto, whose
-/// approvals nobody answers.
+/// ([agents.<agent>] fixes_level, ReviewLevel::fixes_default when left out); on a provider (place), a
+/// swarm agent's its review_level, as a review's there, and any other ask's full, the environment
+/// being the boundary (src/ask_place.rs); and any other ask at auto, whose approvals nobody answers.
 pub(super) fn ask_level(
     whooper: &Whooper,
     agent: &str,
     fix: bool,
-    provider: bool,
+    place: Option<&Step>,
 ) -> (Level, bool) {
-    level(if fix {
-        whooper.fixes_level(agent)
-    } else if provider {
-        whooper.review_level(agent)
-    } else {
-        ReviewLevel::Auto
+    level(match (fix, place.map(|step| step.kind)) {
+        (true, _) => whooper.fixes_level(agent),
+        (false, Some(StepKind::Swarm)) => whooper.review_level(agent),
+        (false, Some(_)) => ReviewLevel::Full,
+        (false, None) => ReviewLevel::Auto,
     })
 }
 
@@ -150,8 +149,9 @@ pub(super) fn schema(file: &Path) -> Result<Value> {
 /// gives it, as on this Mac (env_place::check_level refused what can't run there), starting in the
 /// head's checkout there (Step::start_in) and writing besides only in the run directory
 /// (Step::folders), which Devin, whose level there is full, needs no folder for; with none of the
-/// user's settings or sessions, which exist only on this Mac; and with the tools that environment
-/// puts on its PATH rather than this Mac's.
+/// user's settings or sessions, which exist only on this Mac, but the session a step that carries
+/// one resumes and keeps (Step::session); and with the tools that environment puts on its PATH
+/// rather than this Mac's.
 pub(super) fn on_provider(mut once: Once, s: &mut Start, step: &Step) -> Result<Once> {
     if once.profile.level == Level::Ask {
         crate::fail!(
@@ -166,9 +166,11 @@ pub(super) fn on_provider(mut once: Once, s: &mut Start, step: &Step) -> Result<
         eevee::spec::Agent::Devin { .. } => Vec::new(),
         _ => step.folders(),
     };
-    once.profile.keep_session = false;
+    once.profile.keep_session = step.carry.is_some();
     once.allow_full_locally = false;
-    once.resume = None;
+    if step.carry.as_ref().is_none_or(|c| c.restore.is_none()) {
+        once.resume = None;
+    }
     // A Devin ask's ACP server runs on this Mac only.
     s.acp = None;
     once.workdir = s.empty_folder()?;
@@ -401,6 +403,7 @@ fn provider_spec(
             // ends by the review's deadline, which run cancels it at.
             setup_timeout: eevee::spec::DEFAULT_SETUP_TIMEOUT.min(limit),
             start_in: Some(step.start_in()),
+            session: step.session(),
         }),
         login: Login::Secret,
         additions: Additions {
@@ -414,13 +417,14 @@ fn provider_spec(
         },
         system_prompt: None,
         answer_schema: once.answer_schema.clone(),
-        resume: None,
+        resume: once.resume.clone(),
         timeout: limit,
         transcript_dir: transcripts.to_path_buf(),
         allow_full_locally: false,
         parent_env: None,
         before: step.before(),
         services: step.services(),
+        after: step.after(),
     }
 }
 
@@ -473,6 +477,7 @@ pub(super) fn spec(
         parent_env: None,
         before: Vec::new(),
         services: Vec::new(),
+        after: Vec::new(),
     }
 }
 

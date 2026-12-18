@@ -376,9 +376,11 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
             // server (session.rs), in bypass mode, or in accept-edits mode, whose permission requests
             // wait on the user, and answers with its last message, as on Whooper's own ACP client;
             // at every level it is denied every Slack tool and the deny rules (super::deny).
-            // A swarm agent on a provider runs at review_level, denied what a review is.
+            // On a provider a swarm agent runs at review_level and any other ask at full, as
+            // `devin -p` with --resume rather than on the ACP server, denied what a review is
+            // (once::ask_level).
             let (level, allow_full_locally) =
-                super::once::ask_level(s.whooper, "devin", fix.is_some(), place.is_some());
+                super::once::ask_level(s.whooper, "devin", fix.is_some(), place);
             let deny: Vec<String> = match (fix, place) {
                 (Some(_), _) => SLACK
                     .map(String::from)

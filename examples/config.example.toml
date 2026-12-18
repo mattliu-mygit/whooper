@@ -123,6 +123,8 @@ timeout_minutes = 30               # whooper-ask stops a run that takes longer t
                                    # at most 60, so it stops before Prompting Time's limit
 stall_minutes = 5                  # an answer with no activity this long says so, with Retry, and
                                    # resumes on its own after a dropped connection, at most twice
+provider_snapshot_days = 14        # whooper clean --yes deletes a provider review's setup snapshot,
+                                   # which its asks run from there, once it is this many days old
 
 # Swarm: agents that each try to break a review's PR from one angle (whooper swarm's options override
 # these for one swarm). angles takes inputs, failures, concurrency, callers, trust, and tests.

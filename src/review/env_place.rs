@@ -33,8 +33,10 @@
 //! provider, the environments that may still live and the snapshot until their deletes succeed, so
 //! whooper clean finds what a killed review left, and what ran where (ran). A stop or the review's time
 //! limit ends the setup's command and deletes the environment at once; a step's is eevee's to delete,
-//! and the review's end (end) deletes the snapshot and any environment of the run's a provider still
-//! lists. A stop gives the review 4 seconds before a SIGKILL ends it with its provider, so the stop
+//! and the review's end (end) deletes any environment of the run's a provider still lists. The
+//! snapshot stays, with the image's PATH and when it was made (keep_snapshot), for the review's asks
+//! and swarms (src/ask_place.rs, src/swarm_place.rs), until Remove or whooper clean deletes it
+//! (src/clean.rs). A stop gives the review 4 seconds before a SIGKILL ends it with its provider, so the stop
 //! also starts whooper clean --run <id> in a session of its own, which outlives the review and deletes
 //! the run's environments and snapshot within 30 seconds (spawn_reaper).
 //!
@@ -294,12 +296,13 @@ while (1) {
 }
 "#;
 
-/// Whose environments a Place makes: a review's, or a swarm agent's (src/swarm_place.rs), ask n of
-/// the run, which takes an angle.
+/// Whose environments a Place makes: a review's, a swarm agent's (src/swarm_place.rs), ask n of the
+/// run, which takes an angle, or any other ask's on a provider, ask n (src/ask_place.rs).
 #[derive(Clone, Debug)]
 pub enum Job {
     Review,
     Swarm { angle: String, ask: u64 },
+    Ask { ask: u64 },
 }
 
 /// A review's or a swarm agent's provider, its environment file, and what it made there.
@@ -449,6 +452,17 @@ pub fn spawn_reaper(run_id: &str, run: &Path, ask: Option<u64>) {
     }
 }
 
+/// Starts whooper clean --run run_id, as spawn_reaper does, when the run whose run directory is run
+/// keeps a setup snapshot on a provider, as Remove has it do: the snapshot goes, and asks about the
+/// review run on this Mac from then on.
+pub fn delete_snapshot_later(run_id: &str, run: &Path) {
+    let kept =
+        fsx::read_json(&run.join("run.json")).is_some_and(|ran| ran["place"][SNAPSHOT].is_string());
+    if kept {
+        spawn_reaper(run_id, run, None);
+    }
+}
+
 impl Place {
     /// Starts the provider place names, in a session of its own, for job of the run run_id, whose run
     /// directory is run and work folder work, with the job's time limit, which runs from now.
@@ -489,6 +503,7 @@ impl Place {
                     match job {
                         Job::Review => "[review] timeout_minutes",
                         Job::Swarm { .. } => "the swarm agent's time limit",
+                        Job::Ask { .. } => "[ask] timeout_minutes",
                     }
                 ),
             ));
@@ -544,16 +559,16 @@ impl Place {
     /// beside the review's.
     fn setup_log(&self) -> &'static str {
         match self.job {
-            Job::Review => "setup.log",
+            Job::Review | Job::Ask { .. } => "setup.log",
             Job::Swarm { .. } => SWARM_SETUP_LOG,
         }
     }
 
-    /// The swarm agent's ask, for a swarm agent's place.
+    /// The ask, for a swarm agent's or an ask's place.
     fn ask(&self) -> Option<u64> {
         match self.job {
             Job::Review => None,
-            Job::Swarm { ask, .. } => Some(ask),
+            Job::Swarm { ask, .. } | Job::Ask { ask } => Some(ask),
         }
     }
 
@@ -561,10 +576,17 @@ impl Place {
     /// its ask.
     fn labels(&self, phase: &str) -> BTreeMap<String, String> {
         let mut labels = phase_labels(&self.owner, &self.run_id, phase);
-        if let Job::Swarm { angle, ask } = &self.job {
-            labels.insert("job".into(), "swarm".into());
-            labels.insert("angle".into(), angle.clone());
-            labels.insert("ask".into(), ask.to_string());
+        match &self.job {
+            Job::Review => {}
+            Job::Swarm { angle, ask } => {
+                labels.insert("job".into(), "swarm".into());
+                labels.insert("angle".into(), angle.clone());
+                labels.insert("ask".into(), ask.to_string());
+            }
+            Job::Ask { ask } => {
+                labels.insert("job".into(), "ask".into());
+                labels.insert("ask".into(), ask.to_string());
+            }
         }
         labels
     }
@@ -575,6 +597,8 @@ impl Place {
         match self.job {
             Job::Review => note_ran(&self.run, &self.name, step, at),
             Job::Swarm { .. } => note_ran(&self.run, &self.name, &format!("swarm {step}"), at),
+            // An ask makes no setup of its own, so it notes nothing.
+            Job::Ask { .. } => {}
         }
     }
 
@@ -616,7 +640,7 @@ impl Place {
                 labels: self.labels("setup"),
                 idempotency_key: match self.job {
                     Job::Review => format!("{}-setup-{}", self.run_id, self.owner),
-                    Job::Swarm { ask, .. } => format!(
+                    Job::Swarm { ask, .. } | Job::Ask { ask } => format!(
                         "{}-swarm-{ask}-{}-setup-{}",
                         self.run_id,
                         std::process::id(),
@@ -629,8 +653,8 @@ impl Place {
         add_environment(&self.run, &self.name, &created.0)?;
         self.note_ran("checkouts", "provider");
         let result = self.set_up(&created, &repo, head_sha, merge_base, command, deadline);
-        if self.snapshot.is_some() {
-            set_snapshot(&self.run, &self.name, self.snapshot.as_ref())?;
+        if let Some(snapshot) = &self.snapshot {
+            keep_snapshot(&self.run, &self.name, snapshot, &self.path)?;
         }
         // However the setup ended, its environment, with the setup's secrets, goes now, after the
         // repo's teardown command but for a stop, which leaves no time for it.
@@ -899,7 +923,7 @@ impl Place {
                     self.limit.as_secs() / 60
                 ),
                 // A swarm agent's limit runs from its ask's start, which may be well before this.
-                Job::Swarm { .. } => {
+                Job::Swarm { .. } | Job::Ask { .. } => {
                     "whooper-review: the setup environment passed the swarm agent's time limit"
                         .to_string()
                 }
@@ -964,9 +988,19 @@ impl Place {
     }
 
     /// The swarm agent's step, from the swarm's snapshot (use_snapshot or prepare), with skills, the
-    /// skills the review loaded, of the run directory's.
-    pub fn swarm_step(&self, skills: &[String]) -> Step {
-        self.step_of(StepKind::Swarm, &self.run, skills, "swarm")
+    /// skills the review loaded, of the run directory's, carrying its conversation's state (Carry).
+    pub fn swarm_step(&self, skills: &[String], carry: Carry) -> Step {
+        let mut step = self.step_of(StepKind::Swarm, &self.run, skills, "swarm");
+        step.carry = Some(carry);
+        step
+    }
+
+    /// An ask's step (src/ask_place.rs), from the review's snapshot (use_snapshot), with skills, the
+    /// skills the review loaded, carrying its conversation's state.
+    pub fn ask_step(&self, skills: &[String], carry: Carry) -> Step {
+        let mut step = self.step_of(StepKind::Ask, &self.run, skills, "ask");
+        step.carry = Some(carry);
+        step
     }
 
     fn step_of(&self, kind: StepKind, run: &Path, skills: &[String], phase: &str) -> Step {
@@ -1001,6 +1035,7 @@ impl Place {
             record: self.run.clone(),
             skills: skills.to_vec(),
             seen: Mutex::new(Vec::new()),
+            carry: None,
         }
     }
 
@@ -1027,30 +1062,14 @@ impl Place {
         (crate::review::env_step::VAR.to_string(), place.to_json())
     }
 
-    /// Ends the review's use of the provider: deletes the snapshot, and any environment of the run's
-    /// the provider still lists, as one whose delete eevee left going when a stop ended its step.
-    /// run.json keeps each that a delete failed for, for whooper clean. A stop that came before this
-    /// and found no thread to see it starts whooper clean --run too.
+    /// Ends the review's use of the provider: deletes any environment of the run's the provider still
+    /// lists, as one whose delete eevee left going when a stop ended its step, and keeps the snapshot,
+    /// which run.json records, for the review's asks and swarms, until the review is removed or
+    /// cleaned (src/clean.rs). run.json keeps each environment a delete failed for, for whooper clean.
+    /// A stop that came before this and found no thread to see it starts whooper clean --run too,
+    /// which deletes the snapshot as well.
     pub fn end(self) {
         self.ended.store(true, Ordering::SeqCst);
-        // A local review whose swarm runs on this provider hands its snapshot to the swarm.
-        let kept = self.snapshot.as_ref().is_some_and(|s| {
-            crate::swarm_place::keep_for_swarm(&self.run, &self.name, s, &self.path)
-        });
-        if let Some(snapshot) = self.snapshot.as_ref().filter(|_| !kept) {
-            match self.provider.delete_snapshot(snapshot) {
-                Ok(()) => {
-                    let _ = set_snapshot(&self.run, &self.name, None);
-                }
-                Err(e) if e.kind == eevee_sandbox::error::ErrorKind::NotFound => {
-                    let _ = set_snapshot(&self.run, &self.name, None);
-                }
-                Err(e) => eprintln!(
-                    "whooper-review: provider {} couldn't delete the snapshot {}, which run.json keeps for whooper clean: {e}",
-                    self.name, snapshot.0
-                ),
-            }
-        }
         match self.provider.list(&run_labels(&self.owner, &self.run_id)) {
             Ok(left) => {
                 for listed in left {
@@ -1084,19 +1103,12 @@ impl Place {
         self.path = path;
     }
 
-    /// The image's PATH, as the setup environment had it, which the swarm's agents share.
-    pub fn image_path(&self) -> &str {
-        &self.path
-    }
-
-    /// Ends a swarm agent's use of the provider: deletes what of its own the provider still lists, as
-    /// an environment eevee's delete left going when a stop ended it. The swarm's snapshot stays for
-    /// its other agents (swarm_place::release), which comes after this, so no environment from the
-    /// snapshot still runs as it goes.
+    /// Ends a swarm agent's or an ask's use of the provider: deletes what of its own the provider
+    /// still lists, as an environment eevee's delete left going when a stop ended it. The snapshot
+    /// stays (swarm_place::release).
     pub fn end_agent(&self) {
         self.ended.store(true, Ordering::SeqCst);
         let mut labels = run_labels(&self.owner, &self.run_id);
-        labels.insert("job".into(), "swarm".into());
         if let Some(ask) = self.ask() {
             labels.insert("ask".into(), ask.to_string());
         }
@@ -1107,7 +1119,7 @@ impl Place {
                 }
             }
             Err(e) => eprintln!(
-                "whooper-ask: provider {} couldn't list the swarm agent's environments: {e}",
+                "whooper-ask: provider {} couldn't list the ask's environments: {e}",
                 self.name
             ),
         }
@@ -1170,25 +1182,107 @@ pub fn remove_environment(run: &Path, name: &str, id: &str) -> Result<()> {
     })
 }
 
-/// Sets, or with None drops, the snapshot in run's place.
-pub fn set_snapshot(run: &Path, name: &str, snapshot: Option<&SnapshotId>) -> Result<()> {
-    update_place(run, name, |place| match snapshot {
-        Some(s) => {
-            place.insert("snapshot".into(), json!(s.0));
-        }
-        None => {
-            place.remove("snapshot");
+/// The keys of run.json's place that say which snapshot the run keeps, the image's PATH its setup
+/// saw, which the environments made from it get, and when it was made, in Unix seconds, from which
+/// whooper clean tells an old one ([ask] provider_snapshot_days).
+pub const SNAPSHOT: &str = "snapshot";
+pub const SNAPSHOT_PATH: &str = "snapshot_path";
+pub const SNAPSHOT_AT: &str = "snapshot_at";
+
+/// Records snapshot, made now by a setup that saw path as the image's PATH, in run's place.
+pub fn keep_snapshot(run: &Path, name: &str, snapshot: &SnapshotId, path: &str) -> Result<()> {
+    update_place(run, name, |place| {
+        place.insert(SNAPSHOT.into(), json!(snapshot.0));
+        place.insert(SNAPSHOT_PATH.into(), json!(path));
+        place.insert(
+            SNAPSHOT_AT.into(),
+            json!(jiff::Timestamp::now().as_second()),
+        );
+    })
+}
+
+/// Drops the snapshot from run's place, once it is deleted.
+pub fn drop_snapshot(run: &Path, name: &str) -> Result<()> {
+    update_place(run, name, |place| {
+        for key in [SNAPSHOT, SNAPSHOT_PATH, SNAPSHOT_AT] {
+            place.remove(key);
         }
     })
 }
 
-/// What an agent step runs: a review's agent, which writes its findings in the run directory, or a
-/// swarm agent, which answers with its last message (src/swarm_place.rs).
+/// What an agent step runs: a review's agent, which writes its findings in the run directory, a
+/// swarm agent, which answers with its last message (src/swarm_place.rs), or any other ask, which
+/// does too (src/ask_place.rs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StepKind {
     Review,
     Swarm,
+    Ask,
 }
+
+/// What an ask's step on a provider carries from one message of its conversation to the next, with
+/// nothing left on the provider in between (src/ask_place.rs): the CLI's session, as an archive eevee
+/// restores before the CLI and saves after it (eevee's SessionCarry), and what the agent changed in
+/// the checkouts, as head.patch and base.patch, which the step's before command applies and its after
+/// command writes again (BEFORE_ASK, AFTER_ASK).
+#[derive(Clone, Debug)]
+pub struct Carry {
+    /// The session archive the conversation's last message saved, if any.
+    pub restore: Option<PathBuf>,
+    /// Where eevee saves this message's session archive.
+    pub save: PathBuf,
+    /// The folder of the patches the last message left, if any, which go in at /whooper/ask.
+    pub patches: Option<PathBuf>,
+    /// The folder this message's patches come back into, with `stale` when the last message's no
+    /// longer applied.
+    pub back: PathBuf,
+}
+
+/// Where an ask's patches go in, under MOUNT_AT, and where the after command leaves this message's.
+const ASK_IN: &str = "ask";
+const ASK_OUT: &str = "/tmp/whooper-ask/out";
+/// The files an ask's step brings back from ASK_OUT: the checkouts' patches, and the note that the
+/// last message's patches no longer applied.
+const ASK_OUTPUTS: [&str; 3] = ["head.patch", "base.patch", "stale"];
+
+/// An ask's before command, in the head's checkout: records the tree of each checkout as the snapshot
+/// left it, untracked files included and ignored files left out, through an index of its own, then
+/// applies the patches the conversation's last message left, both or, when either no longer applies,
+/// as when the snapshot changed, neither, leaving `stale` for Whooper to say so. Paths go through
+/// `../..`, the environment's /, since the test provider's / is a folder on this Mac.
+const BEFORE_ASK: &str = r#"set -e
+top=$(cd ../.. && pwd); top=${top%/}
+work="$top/tmp/whooper-ask"; mkdir -p "$work/out"
+for c in head base; do
+  [ -d "../$c" ] || continue
+  idx="$work/$c.index"; rm -f "$idx"
+  (cd "../$c" && GIT_INDEX_FILE="$idx" git add -A && GIT_INDEX_FILE="$idx" git write-tree) > "$work/$c.tree"
+done
+patches="$top/whooper/ask"
+ok=1
+for c in head base; do
+  if [ -s "$patches/$c.patch" ]; then (cd "../$c" && git apply --check --binary "$patches/$c.patch") >/dev/null 2>&1 || ok=0; fi
+done
+if [ "$ok" = 1 ]; then
+  for c in head base; do
+    if [ -s "$patches/$c.patch" ]; then (cd "../$c" && git apply --binary "$patches/$c.patch"); fi
+  done
+else
+  : > "$work/out/stale"
+fi"#;
+
+/// An ask's after command, in the head's checkout: writes each checkout's changes since BEFORE_ASK
+/// recorded its tree as a binary patch, so the patches hold every change of the conversation's
+/// messages so far, new files included, against the snapshot's checkouts.
+const AFTER_ASK: &str = r#"set -e
+top=$(cd ../.. && pwd); top=${top%/}
+work="$top/tmp/whooper-ask"; mkdir -p "$work/out"
+for c in head base; do
+  : > "$work/out/$c.patch"
+  [ -s "$work/$c.tree" ] || continue
+  idx="$work/$c.after-index"; rm -f "$idx"
+  (cd "../$c" && GIT_INDEX_FILE="$idx" git add -A && after=$(GIT_INDEX_FILE="$idx" git write-tree) && git diff --binary --no-color --no-ext-diff --no-renames --src-prefix=a/ --dst-prefix=b/ "$(cat "$work/$c.tree")" "$after") > "$work/out/$c.patch"
+done"#;
 
 /// One agent step's environment, as eevee's provider run takes it (src/agent/once.rs).
 pub struct Step {
@@ -1214,6 +1308,8 @@ pub struct Step {
     skills: Vec<String>,
     /// The environments of the step's that run.json records, as listed.
     seen: Mutex<Vec<String>>,
+    /// What an ask's step carries from message to message.
+    pub carry: Option<Carry>,
 }
 
 impl Step {
@@ -1222,7 +1318,7 @@ impl Step {
     pub fn command(&self) -> &'static str {
         match self.kind {
             StepKind::Review => "whooper-review",
-            StepKind::Swarm => "whooper-ask",
+            StepKind::Swarm | StepKind::Ask => "whooper-ask",
         }
     }
 
@@ -1231,6 +1327,7 @@ impl Step {
         match self.kind {
             StepKind::Review => "review",
             StepKind::Swarm => "swarm",
+            StepKind::Ask => "ask",
         }
     }
 
@@ -1254,7 +1351,7 @@ impl Step {
                     copy_followed(&entry, &run.join(&name))?;
                 }
             }
-            StepKind::Swarm => {
+            StepKind::Swarm | StepKind::Ask => {
                 for name in crate::prompt::ask_record_files().chain([SWARM_SETUP_LOG]) {
                     copy_followed(&self.run.join(name), &run.join(name))?;
                 }
@@ -1274,6 +1371,9 @@ impl Step {
         }
         if self.kind == StepKind::Review && self.run.join("overview.json").is_file() {
             fs::copy(self.run.join("overview.json"), run.join(OVERVIEW_START))?;
+        }
+        if let Some(patches) = self.carry.as_ref().and_then(|c| c.patches.as_ref()) {
+            copy_followed(patches, &self.staging.join(ASK_IN))?;
         }
         copy_followed(
             &crate::config::root().join("schemas"),
@@ -1306,7 +1406,7 @@ impl Step {
     pub fn folders(&self) -> Vec<PathBuf> {
         match self.kind {
             StepKind::Review => vec![PathBuf::from(RUN_AT)],
-            StepKind::Swarm => Vec::new(),
+            StepKind::Swarm | StepKind::Ask => Vec::new(),
         }
     }
 
@@ -1319,9 +1419,16 @@ impl Step {
         }
     }
 
-    /// The paths of OUTPUTS in the environment, a review's; a swarm agent's answer comes back alone.
+    /// The paths of OUTPUTS in the environment, a review's; an ask's patches when it carries them
+    /// (ASK_OUTPUTS), beside its answer.
     pub fn outputs(&self) -> Vec<PathBuf> {
-        if self.kind == StepKind::Swarm {
+        if self.carry.is_some() {
+            return ASK_OUTPUTS
+                .iter()
+                .map(|name| Path::new(ASK_OUT).join(name))
+                .collect();
+        }
+        if self.kind != StepKind::Review {
             return Vec::new();
         }
         OUTPUTS
@@ -1330,9 +1437,21 @@ impl Step {
             .collect()
     }
 
-    /// Writes what came back of OUTPUTS into the run directory.
+    /// Writes what came back of OUTPUTS into the run directory, or an ask's patches into its carry's
+    /// back folder.
     pub fn take_outputs(&self, outputs: &BTreeMap<PathBuf, Vec<u8>>) -> Result<()> {
-        if self.kind == StepKind::Swarm {
+        if let Some(carry) = &self.carry {
+            fs::create_dir_all(&carry.back)?;
+            for (at, bytes) in outputs {
+                if let Ok(name) = at.strip_prefix(ASK_OUT)
+                    && ASK_OUTPUTS.iter().any(|o| Path::new(o) == name)
+                {
+                    fs::write(carry.back.join(name), bytes)?;
+                }
+            }
+            return Ok(());
+        }
+        if self.kind != StepKind::Review {
             return Ok(());
         }
         for (at, bytes) in outputs {
@@ -1364,12 +1483,28 @@ impl Step {
     /// relative to the head's checkout hold.
     pub fn before(&self) -> Vec<String> {
         let mut before = Vec::new();
+        if self.carry.is_some() {
+            before.push(BEFORE_ASK.to_string());
+        }
         if self.staging.join("run").join(OVERVIEW_START).is_file() {
             before.push(format!(
                 "cp {RUN_AT}/{OVERVIEW_START} {RUN_AT}/overview.json 2>/dev/null || cp ../..{RUN_AT}/{OVERVIEW_START} ../..{RUN_AT}/overview.json"
             ));
         }
         before
+    }
+
+    /// The commands run after the agent, in the head's checkout: an ask's, which writes its patches.
+    pub fn after(&self) -> Vec<String> {
+        self.carry.iter().map(|_| AFTER_ASK.to_string()).collect()
+    }
+
+    /// The session eevee carries for an ask's step.
+    pub fn session(&self) -> Option<eevee::spec::SessionCarry> {
+        self.carry.as_ref().map(|c| eevee::spec::SessionCarry {
+            restore: c.restore.clone(),
+            save: c.save.clone(),
+        })
     }
 
     /// The services eevee starts after the before commands and keeps running while the agent runs:
@@ -1427,6 +1562,9 @@ fn copy_within(from: &Path, to: &Path, above: &mut Vec<PathBuf>) -> Result<()> {
         }
         above.pop();
     } else if meta.is_file() {
+        if let Some(parent) = to.parent() {
+            fs::create_dir_all(parent)?;
+        }
         fs::copy(from, to)?;
     }
     Ok(())
