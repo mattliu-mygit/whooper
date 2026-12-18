@@ -37,6 +37,8 @@ const SEARCH_LIMIT: usize = 1000;
 /// that poll's search and older than the next poll's cursor; the next poll still finds it. A DM in the
 /// overlap is judged by both polls, and the record of its PR's review keeps a second from starting.
 const DM_OVERLAP: i64 = 600;
+/// How many days poll/bots.json, the workspace's bot users, serves before a poll lists users again.
+const BOTS_DAYS: i64 = 1;
 /// The rows of slackdump search's database that dm_posts reads, DATA as JSON text.
 const SEARCH_ROWS: &str = "SELECT CHANNEL_ID, CHANNEL_NAME, TS, CAST(DATA AS TEXT) AS DATA FROM SEARCH_MESSAGE ORDER BY TS";
 
@@ -120,10 +122,17 @@ pub fn slack_posts(dump: &Value, oldest: i64) -> Vec<Value> {
 /// since. Each is a post as slack_posts gives one, with `dm` true and its `channel`, and no reactions,
 /// which a search match lacks. Left out are posts in channels, the user's own, bots', and posts that
 /// link nothing Links counts. A search match carries no bot_id or subtype (slackdump keeps only the
-/// fields of slack-go's SearchMessage), so a post by a bot is one without a user, as Slack's search
-/// gives a bot_message; an app that posts as its own bot user passes, and the poll's agent judges its
-/// notifications, which ask for no review.
-pub fn dm_posts(rows: &[Value], since: i64, user: &str, links: &Links) -> Vec<Value> {
+/// fields of slack-go's SearchMessage), and an app that posts as its own bot user, as notifier bots
+/// do, gives it a plain user ID, so a post is a bot's when its user is in bots, the workspace's bot
+/// users (bot_ids), or it has no user, as Slack's search gives a bot_message. A user not in bots is a
+/// person.
+pub fn dm_posts(
+    rows: &[Value],
+    since: i64,
+    user: &str,
+    bots: &HashSet<String>,
+    links: &Links,
+) -> Vec<Value> {
     let mut seen = HashSet::new();
     let mut posts = vec![];
     for row in rows {
@@ -133,6 +142,7 @@ pub fn dm_posts(rows: &[Value], since: i64, user: &str, links: &Links) -> Vec<Va
         let m: Value = serde_json::from_str(str_of_value(&row["DATA"])).unwrap_or(Value::Null);
         let poster = m["user"].as_str().unwrap_or("");
         let bot = poster.is_empty()
+            || bots.contains(poster)
             || m["bot_id"].as_str().is_some_and(|b| !b.is_empty())
             || m["subtype"] == "bot_message"
             || poster == "USLACKBOT";
@@ -630,6 +640,76 @@ fn slackdump(command: &mut Command, log: &Path) -> Result<std::result::Result<()
     Ok(Err(lines[lines.len().saturating_sub(3)..].join("\n")))
 }
 
+/// The IDs of the workspace's bot users, from poll/bots.json ({"read_at": <Unix time>, "ids": [...]})
+/// while it is less than BOTS_DAYS old, else from slackdump list users, which takes about 15 seconds
+/// and rewrites the file. When that fails, an older file serves, with a line on the error output, and
+/// without one the poll fails.
+fn bot_ids(poll: &Path, workspace: &str, work: &Path, now: i64) -> Result<HashSet<String>> {
+    let path = poll.join("bots.json");
+    let saved = fsx::read_json(&path).unwrap_or(Value::Null);
+    let ids = |v: &Value| -> HashSet<String> {
+        v.as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|i| i.as_str().map(str::to_string))
+            .collect()
+    };
+    if saved["read_at"]
+        .as_i64()
+        .is_some_and(|t| now - t < BOTS_DAYS * 86400)
+    {
+        return Ok(ids(&saved["ids"]));
+    }
+    // list users writes users-<team ID>.json in the folder it runs in, whatever file it is given.
+    let folder = work.join("users");
+    fs::create_dir_all(&folder)?;
+    let mut list = Command::new("slackdump");
+    list.args([
+        "list",
+        "users",
+        "-workspace",
+        workspace,
+        "-format",
+        "JSON",
+        "-q",
+    ])
+    .current_dir(&folder);
+    let listed = match slackdump(&mut list, &work.join("users.log"))? {
+        Ok(()) => fsx::entries(&folder)
+            .into_iter()
+            .find(|p| fsx::name_of(p).starts_with("users-") && fsx::name_of(p).ends_with(".json"))
+            .and_then(|p| fsx::read_json(&p))
+            .filter(Value::is_array)
+            .ok_or_else(|| "it wrote no users-<team ID>.json".to_string()),
+        Err(said) => Err(said),
+    };
+    match listed {
+        Ok(users) => {
+            let bots: Vec<&Value> = users
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|u| u["is_bot"] == true)
+                .map(|u| &u["id"])
+                .collect();
+            fsx::write_file(
+                &path,
+                &fsx::pretty(&json!({"read_at": now, "ids": bots})),
+                false,
+            )?;
+            Ok(ids(&json!(bots)))
+        }
+        Err(said) if saved["ids"].is_array() => {
+            eprintln!(
+                "whooper-poll: slackdump list users failed, so the bot list of {} serves: {said}",
+                path.display()
+            );
+            Ok(ids(&saved["ids"]))
+        }
+        Err(said) => fail!("whooper-poll: slackdump list users failed: {said}"),
+    }
+}
+
 /// The rows slackdump search wrote to found/slackdump.sqlite, read with sqlite3, which macOS has.
 fn search_rows(found: &Path) -> Result<Vec<Value>> {
     let db = found.join("slackdump.sqlite");
@@ -840,7 +920,8 @@ pub fn poll(whooper: &Whooper) -> Result<()> {
     if let Err(said) = slackdump(&mut search, &work.path().join("search.log"))? {
         fail!("whooper-poll: the slackdump search for DMs failed: {said}");
     }
-    posts.extend(dm_posts(&search_rows(&found)?, since, &user, &links));
+    let bots = bot_ids(&poll, &workspace, work.path(), started)?;
+    posts.extend(dm_posts(&search_rows(&found)?, since, &user, &bots, &links));
     let posts_text = fsx::pretty(&json!(posts));
     // The prompt, the answer, and the run's transcript stay next to the poll's output as its record.
     let prefix = poll.join(&stamp);
@@ -1039,6 +1120,13 @@ mod tests {
                 "2000000000.000005",
                 json!({"user": "U4", "bot_id": "B1", "text": pr}),
             ),
+            // A notifier app posts as its bot user, with a plain user ID.
+            row(
+                "D9",
+                "U9",
+                "2000000000.000009",
+                json!({"user": "U9", "text": pr}),
+            ),
             row(
                 "D1",
                 "U1",
@@ -1058,7 +1146,8 @@ mod tests {
                 json!({"user": "U1", "text": "https://github.com/x/r/pull/1"}),
             ),
         ];
-        let posts = dm_posts(&rows, 1500000000, "ME", &links);
+        let bots = HashSet::from(["U9".to_string()]);
+        let posts = dm_posts(&rows, 1500000000, "ME", &bots, &links);
         let found: Vec<(&str, &str)> = posts
             .iter()
             .map(|p| (p["channel"].as_str().unwrap(), p["ts"].as_str().unwrap()))

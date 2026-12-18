@@ -3011,10 +3011,12 @@ poll can be missing from that poll's search; the 10 minutes let the next poll fi
 those 10 minutes is judged by both polls, and its PR's review record keeps a second review from
 starting. Whooper keeps only DMs (a conversation whose ID starts with `D`, or named `mpdm-...`) that
 link a PR, a stack, or a message as above, and leaves out the user's own and those by bots. A search
-result carries no bot marker, so a bot's post is one Slack's search gives no sender, as it does for a
-bot message; a notifier app that posts as its own bot user still reaches the agent, which judges a
-notification such as "Alex approved your PR" not an ask, and a PR the user wrote makes no work item
-anyway. A DM from a person is addressed to the user, so it needs no mention; the agent still judges
+result carries no bot marker, and a notifier app posts as its own bot user with a plain user ID, so a
+post is a bot's when its sender is one of the workspace's bot users, or when Slack's search gives it
+no sender, as it does for a bot message. The poll keeps the bot users' IDs in `poll/bots.json` and
+lists the workspace's users again (`slackdump list users`, about 15 seconds) when the file is a day
+old or missing. When that listing fails, the older file serves, with a line on the poll's error
+output, and without one the poll fails, so the cursor stays. A sender not in the list is a person. A DM from a person is addressed to the user, so it needs no mention; the agent still judges
 whether it asks for a review.
 
 An ask that links a GitHub stack queues each PR of the stack, which `bin/whooper` reads as
@@ -3956,6 +3958,9 @@ the recheck list while the commands above write to it.
   whose lookup failed is left out, with a line on whooper-fetch's error output, and stays listed.
 - `poll/<time>.json`: a poll's work items. `poll/<time>.prompt.md`, `.answer.json`, and
   `.transcript.jsonl` (Claude, Codex) or `.transcript.json` (Devin) are its run.
+- `poll/bots.json`: `{"read_at": <Unix time>, "ids": [...]}`, the IDs of the Slack workspace's bot
+  users, whose DMs the poll leaves out; a poll lists the users again once it is a day old
+  ([The Slack poll](#the-slack-poll)).
 - `poll/cursor`: the Unix time the next poll reads Slack from, which is the last successful poll's
   start time; the DM search reads from 10 minutes before it ([The Slack poll](#the-slack-poll)).
   Without it a poll reads the last 24 hours.
