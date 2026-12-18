@@ -483,14 +483,24 @@ pub(crate) fn shown(path: &Path) -> String {
 }
 
 /// The environments that reviews, swarms, and asks which no longer run left on the providers eevee's
-/// config names for Whooper's reviews and swarms (src/review/env_place.rs, src/swarm_place.rs,
-/// src/ask_place.rs), and the setup snapshots older than days, which reviews keep for their asks,
-/// each provider once. Fails once each provider was looked at, when one failed.
+/// config names for Whooper's reviews and swarms, and those a run.json's place names
+/// (src/review/env_place.rs, src/swarm_place.rs, src/ask_place.rs), and the setup snapshots older
+/// than days, which reviews keep for their asks, each provider once. Fails once each provider was looked at, when one failed.
 fn provider_leftovers(state: &Path, days: i64, yes: bool) -> Result<()> {
     let mut specs: Vec<eevee_sandbox::config::ProviderSpec> = Vec::new();
     for job in ["review", "swarm"] {
         if let Some(spec) = config::provider_for(job)?
             && !specs.iter().any(|s| s.name == spec.name)
+        {
+            specs.push(spec);
+        }
+    }
+    // A provider reviews no longer run on still holds the snapshots its reviews kept.
+    for run in fsx::entries(&state.join("runs")) {
+        let named = fsx::read_json(&run.join("run.json"))
+            .and_then(|r| r["place"]["provider"].as_str().map(str::to_string));
+        if let Some(name) = named.filter(|n| !specs.iter().any(|s| s.name == *n))
+            && let Some(spec) = config::provider_named(&name)?
         {
             specs.push(spec);
         }

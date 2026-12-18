@@ -490,6 +490,28 @@ fn clean_deletes_snapshots_older_than_the_setting() {
 }
 
 #[test]
+fn clean_deletes_an_old_snapshot_on_a_provider_reviews_no_longer_run_on() {
+    let (p, run) = provider_review();
+    p.place("");
+    let file = run.join("run.json");
+    let mut ran = read_json(&file);
+    ran["place"]["snapshot_at"] = json!(jiff::Timestamp::now().as_second() - 30 * 24 * 3600);
+    fs::write(&file, ran.to_string()).unwrap();
+    let out = p.whooper(&["clean", "--yes"]).output().unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        said.contains("Deleted 0 environments and 1 snapshot on provider fake"),
+        "{said}"
+    );
+    assert_eq!(p.left(), (vec![], vec![]));
+}
+
+#[test]
 fn a_follow_up_whose_snapshot_is_gone_runs_on_the_mac_saying_why() {
     let (p, run) = provider_review();
     answered(&ask(&p, &run, "First.", None));
