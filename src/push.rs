@@ -51,6 +51,9 @@ fn git_fed(
         .arg("-C")
         .arg(folder)
         .args(["-c", "core.hooksPath=/dev/null"])
+        // Each commit's automatic maintenance (gc, git maintenance run --auto) takes minutes on a
+        // large clone, such as wandb/core's, and the push needs none of it.
+        .args(["-c", "maintenance.auto=false", "-c", "gc.auto=0"])
         .args(args)
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
