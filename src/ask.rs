@@ -968,7 +968,7 @@ fn run_ask(
             let _ = fsx::write_file(
                 &steps,
                 &format!(
-                    "Preparing an environment on provider {}",
+                    "Working in an environment on provider {}, whose steps come back once it ends",
                     chosen.provider.name
                 ),
                 false,
@@ -1004,7 +1004,9 @@ fn run_ask(
         .and_then(|repo| whooper.repo(&repo).ok())
         .is_some_and(|r| r.setup.is_some());
     let code = match &remote {
-        Some(remote) => crate::swarm_place::prompt_section(&remote.provider, remote.start),
+        Some(remote) => {
+            crate::swarm_place::prompt_section(&remote.provider, remote.start, remote.setup_log)
+        }
         None => crate::ask_workspace::prompt_section(&taken, has_setup),
     };
     // The whole prompt, with the stack, which goes in once the record says asking, and before the

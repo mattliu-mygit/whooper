@@ -82,6 +82,8 @@ const OUTPUTS: [&str; 5] = [
 ];
 /// What a reply check's agent starts its overview.json from, in the copy of the run directory.
 const OVERVIEW_START: &str = ".overview-start.json";
+/// What a swarm's own setup printed, in the run directory, beside the review's setup.log.
+pub const SWARM_SETUP_LOG: &str = "swarm-setup.log";
 /// What whooper clean --run, started by a stop, printed, in the run directory.
 pub const REAPER_LOG: &str = "provider-cleanup.log";
 /// The files of the run directory a step's copy leaves out: what the agent writes, Whooper's own
@@ -538,6 +540,15 @@ impl Place {
         self.deadline
     }
 
+    /// The file in the run directory that keeps what the setup printed: a swarm's own setup's goes
+    /// beside the review's.
+    fn setup_log(&self) -> &'static str {
+        match self.job {
+            Job::Review => "setup.log",
+            Job::Swarm { .. } => SWARM_SETUP_LOG,
+        }
+    }
+
     /// The swarm agent's ask, for a swarm agent's place.
     fn ask(&self) -> Option<u64> {
         match self.job {
@@ -783,7 +794,7 @@ impl Place {
                 out.trim_end_matches('\n')
             ),
         };
-        fs::write(self.run.join("setup.log"), &log)?;
+        fs::write(self.run.join(self.setup_log()), &log)?;
         if code == 124 && Instant::now() + SETUP_RESERVE >= deadline {
             return Err(self.ended_by_time());
         }
@@ -882,14 +893,17 @@ impl Place {
     fn ended_by_time(&self) -> Exit {
         Exit::new(
             1,
-            format!(
-                "whooper-review: the setup environment passed the {}'s {}-minute limit",
-                match self.job {
-                    Job::Review => "review",
-                    Job::Swarm { .. } => "swarm agent",
-                },
-                self.limit.as_secs() / 60
-            ),
+            match self.job {
+                Job::Review => format!(
+                    "whooper-review: the setup environment passed the review's {}-minute limit",
+                    self.limit.as_secs() / 60
+                ),
+                // A swarm agent's limit runs from its ask's start, which may be well before this.
+                Job::Swarm { .. } => {
+                    "whooper-review: the setup environment passed the swarm agent's time limit"
+                        .to_string()
+                }
+            },
         )
     }
 
@@ -1240,7 +1254,7 @@ impl Step {
                 }
             }
             StepKind::Swarm => {
-                for name in crate::prompt::ask_record_files() {
+                for name in crate::prompt::ask_record_files().chain([SWARM_SETUP_LOG]) {
                     copy_followed(&self.run.join(name), &run.join(name))?;
                 }
                 for asked in crate::ask::ask_files(&self.run) {

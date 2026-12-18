@@ -1960,3 +1960,102 @@ fn whooper_clean_leaves_a_running_swarm_alone_and_deletes_what_a_killed_one_left
     let setup: i32 = fs::read_to_string(&pid).unwrap().trim().parse().unwrap();
     assert!(ends_within(setup, 5));
 }
+
+#[test]
+fn a_swarm_agents_that_waited_for_a_setup_that_failed_fail_with_its_error_without_running_it_again()
+{
+    let p = OnProvider::new(Some(environment("true", "true")));
+    let root = p.w.root();
+    fs::write(
+        p.w.config.parent().unwrap().join("env.json"),
+        environment(
+            &format!(
+                "echo x >> '{}'; sleep 3; echo broken >&2; exit 3",
+                root.join("setups").display()
+            ),
+            "true",
+        )
+        .to_string(),
+    )
+    .unwrap();
+    p.place("swarm = \"fake\"\n");
+    swarm_agent(&p.w, "");
+    let run = reviewed(&p.review());
+    let run_id = run.file_name().unwrap().to_str().unwrap();
+    let asks = swarm_asks(
+        &p.whooper(&["swarm", run_id, "--angles", "inputs,failures", "--json"])
+            .output()
+            .unwrap(),
+    );
+    for n in &asks {
+        let record = p.ended_ask(&run, *n);
+        assert_eq!(record["status"], "failed", "{record}");
+        assert!(
+            record["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("exited 3 in the setup environment")),
+            "{record}"
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(root.join("setups"))
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
+    // The swarm's setup log is its own, beside the review's.
+    assert!(run.join("swarm-setup.log").is_file());
+    assert_eq!(p.left(), (vec![], vec![]));
+    // A later swarm tries the setup again.
+    let asks = swarm_asks(
+        &p.whooper(&["swarm", run_id, "--angles", "trust", "--json"])
+            .output()
+            .unwrap(),
+    );
+    p.ended_ask(&run, asks[0]);
+    assert_eq!(
+        fs::read_to_string(root.join("setups"))
+            .unwrap()
+            .lines()
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn a_snapshot_a_review_left_without_its_path_is_deleted_and_the_swarm_makes_its_own() {
+    let p = OnProvider::new(Some(environment("echo built > deps.txt", "true")));
+    p.place("review = \"fake\"\nswarm = \"fake\"\n");
+    swarm_agent(&p.w, "");
+    // The review keeps its snapshot for a holder that is gone, as one whose delete failed is kept,
+    // and run.json lost the image's PATH, as a killed review's has none.
+    let run = reviewed(
+        &p.command()
+            .env("WHOOPER_SWARM_HOLDER", "1")
+            .output()
+            .unwrap(),
+    );
+    let mut ran = read_json(&run.join("run.json"));
+    let place = ran["place"].as_object_mut().unwrap();
+    let left = place["snapshot"].as_str().unwrap().to_string();
+    place.remove("snapshot_path");
+    place.remove("snapshot_users");
+    fs::write(run.join("run.json"), ran.to_string()).unwrap();
+    let run_id = run.file_name().unwrap().to_str().unwrap();
+    let asks = swarm_asks(
+        &p.whooper(&["swarm", run_id, "--angles", "inputs", "--json"])
+            .output()
+            .unwrap(),
+    );
+    let record = p.ended_ask(&run, asks[0]);
+    assert_eq!(record["status"], "answered", "{record}");
+    let deleted: Vec<Value> = p
+        .sent("delete_snapshot")
+        .into_iter()
+        .map(|d| d["snapshot_id"].clone())
+        .collect();
+    assert!(deleted.contains(&json!(left)), "{deleted:?}");
+    assert_eq!(p.sent("snapshot").len(), 2);
+    assert_eq!(p.left(), (vec![], vec![]));
+}
