@@ -70,19 +70,14 @@ export function DecideBar(props: { store: PageStore; active: boolean; open: bool
           {plural(total(), "draft comment")}: {decision.counts()}
         </span>
         <label class="decide-choice">
-          <input type="radio" name={name()} checked={event() === "COMMENT" && !withFixes()} disabled={busy()} onChange={() => decision.choose("COMMENT")} /> Comment
+          <input type="radio" name={name()} checked={event() === "COMMENT"} disabled={busy()} onChange={() => decision.choose("COMMENT")} /> Comment
         </label>
         <label class="decide-choice">
-          <input type="radio" name={name()} checked={event() === "APPROVE" && !withFixes()} disabled={busy()} onChange={() => decision.choose("APPROVE")} /> Approve
+          <input type="radio" name={name()} checked={event() === "APPROVE"} disabled={busy()} onChange={() => decision.choose("APPROVE")} /> Approve
         </label>
         <Show when={decision.fixable()}>
           <label class="decide-choice">
-            <input type="radio" name={name()} checked={event() === "COMMENT" && withFixes()} disabled={busy()} onChange={() => decision.choose("COMMENT", true)} />{" "}
-            Comment with fixes committed
-          </label>
-          <label class="decide-choice">
-            <input type="radio" name={name()} checked={event() === "APPROVE" && withFixes()} disabled={busy()} onChange={() => decision.choose("APPROVE", true)} />{" "}
-            Approve with fixes committed
+            <input type="checkbox" checked={withFixes()} disabled={busy()} onChange={(e) => decision.commitFixes(e.currentTarget.checked)} /> {decision.fixesLabel()}
           </label>
         </Show>
         <button type="button" class="decide-edit" onClick={() => props.onEditDrafts()}>
@@ -119,14 +114,17 @@ export function DecideBar(props: { store: PageStore; active: boolean; open: bool
             Add a comment or a message to submit a comment review
           </span>
         </Show>
-        <Button
-          variant="primary"
-          disabled={busy() || store.held() || decision.nothing()}
-          aria-describedby={decision.nothing() ? nothingId : undefined}
-          onClick={() => decision.submit()}
-        >
-          {busy() ? "Submitting…" : "Submit review"}
-        </Button>
+        {/* A refusal's own buttons stand in for Submit review; changing the choice clears it. */}
+        <Show when={!decision.offersWayPast()}>
+          <Button
+            variant="primary"
+            disabled={busy() || store.held() || decision.nothing()}
+            aria-describedby={decision.nothing() ? nothingId : undefined}
+            onClick={() => decision.submit()}
+          >
+            {busy() ? "Submitting…" : "Submit review"}
+          </Button>
+        </Show>
         <button type="button" class="decide-edit decide-hide" aria-keyshortcuts="d" onClick={() => show(false, true)}>
           Hide <kbd aria-hidden="true">D</kbd>
         </button>
