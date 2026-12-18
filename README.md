@@ -116,8 +116,8 @@ agents hold no GitHub login: Whooper reads GitHub for them, read-only
 ## Set it up
 
 Whooper needs `gh` logged in, [slackdump](https://github.com/rusq/slackdump) logged in to the
-Slack workspace (`slackdump workspace new <name>`, through a browser), the CLI of each AI the
-config uses signed in ([Choosing the AI](#choosing-the-ai)), `git`, and `docker`. Whooper is one
+Slack workspace (`slackdump workspace new <name>`, through a browser), `sqlite3` (macOS has it),
+which reads slackdump's search results, the CLI of each AI the config uses signed in ([Choosing the AI](#choosing-the-ai)), `git`, and `docker`. Whooper is one
 program, `bin/whooper`, with a subcommand for each command, such as `bin/whooper status`; a release
 archive ships it built for both Mac processors. In a checkout, build it with
 `mkdir -p bin && cargo build --release && install target/release/whooper bin/.whooper.new && mv bin/.whooper.new bin/whooper`
@@ -515,7 +515,7 @@ To run the steps by hand:
 
 ```sh
 bin/whooper fetch   # GitHub reads -> <state>/poll/github.json and recheck-prs.json
-bin/whooper poll    # slackdump reads Slack, an agent picks the asks -> <state>/poll/<UTC start time>.json
+bin/whooper poll    # slackdump reads the ask channel and searches DMs, an agent picks the asks -> <state>/poll/<UTC start time>.json
 bin/whooper select  # prints the newest poll's items and the recheck list's that no record marks as handled, one per line
 ```
 
@@ -2634,7 +2634,10 @@ the same steps if Actions are turned back on.
 posts only. Only PRs in the configured GitHub orgs count. Each item is one PR and one kind:
 
 - **first_review**: a GitHub review request names the user and the user has not reviewed the PR,
-  or a post in the ask channel asks the user for a review. A post that does not mention the user
+  or a post in the ask channel or a DM to the user asks the user for a review. A DM counts as
+  mentioning the user. An ask that links a GitHub stack asks for each PR of it, and one that links a
+  Slack message in the workspace asks for the PRs and stacks that message links
+  ([The Slack poll](#the-slack-poll)). A post that does not mention the user
   counts only while it has no :eyes: and no one but bots and the PR author has reviewed the PR in
   the last 8 hours, and only while the user has not reviewed it. Such an untagged ask gets a full
   review whatever the PR's size, as any other item does.
@@ -2984,17 +2987,42 @@ the row says `rebased, no code change`, and Submit posts the
 finding on line 15 at the new head as a comment on line 20.
 
 A PENDING review or a thread reply does not count as reviewing. Slack text is untrusted: an ask
-must name a post or thread reply slackdump read, and only plain
-`https://github.com/<org>/<repo>/pull/<n>` URLs in a configured org that appear in that post reach
-`gh`. `bin/whooper` reads whether a post mentions the user and has :eyes: from the post itself.
-It fails the poll, so the cursor stays, when slackdump or the run fails, when the run's answer does
-not fit `schemas/slack-asks.json`, or when the run left out a post by someone else that mentions
-the user next to a PR link.
+must name a post, thread reply, or DM slackdump read, and only plain
+`https://github.com/<org>/<repo>/pull/<n>` and `https://github.com/<org>/<repo>/stack/<n>` URLs in
+a configured org that appear in that post reach `gh`, and only links to a message in `[slack]
+workspace_url` reach slackdump. `bin/whooper` reads whether a post mentions the user and has :eyes:
+from the post itself. It fails the poll, so the cursor stays, when slackdump, its search, or the run
+fails, when the run's answer does not fit `schemas/slack-asks.json`, or when the run left out a post
+by someone else that links a PR, a stack, or a message and mentions the user or came in a DM.
+
+### The Slack poll
 
 Each poll reads the channel from a day before its cursor and keeps what is new since the cursor:
 new posts, new thread replies, and posts edited since, so a stack listed in a thread under an
 older post still counts. Posts by bots count too, such as a list of PRs waiting for the team's
 review.
+
+The poll also finds asks sent to the user in DMs and group DMs, with one Slack search rather than a
+dump of each DM: `slackdump search messages -no-channel-users` for `is:dm has:link after:<day>`.
+Slack reads the day in the user's time zone and counts only the days after it, so the search starts
+two UTC days before the poll's window, and Whooper keeps the DMs sent since 10 minutes before the
+cursor. Slack's search lists a message a minute or two after it is sent, so a DM sent just before a
+poll can be missing from that poll's search; the 10 minutes let the next poll find it. A DM inside
+those 10 minutes is judged by both polls, and its PR's review record keeps a second review from
+starting. Whooper keeps only DMs (a conversation whose ID starts with `D`, or named `mpdm-...`) that
+link a PR, a stack, or a message as above, and leaves out the user's own and those by bots. A search
+result carries no bot marker, so a bot's post is one Slack's search gives no sender, as it does for a
+bot message; a notifier app that posts as its own bot user still reaches the agent, which judges a
+notification such as "Alex approved your PR" not an ask, and a PR the user wrote makes no work item
+anyway. A DM from a person is addressed to the user, so it needs no mention; the agent still judges
+whether it asks for a review.
+
+An ask that links a GitHub stack queues each PR of the stack, which `bin/whooper` reads as
+`whooper request` reads a stack link. An ask that links a message in the workspace, such as "can you
+take another look here: <link>", gets the PRs and stacks that message links: `bin/whooper` dumps the
+message's channel for the second it was posted, or its thread's first post was, and reads that one
+message, without following the links in it. A stack GitHub has no record of, or a message slackdump
+cannot read, is left out with a line on the poll's error output, and the cursor still moves.
 
 ## How a review run works
 
@@ -3929,7 +3957,8 @@ the recheck list while the commands above write to it.
 - `poll/<time>.json`: a poll's work items. `poll/<time>.prompt.md`, `.answer.json`, and
   `.transcript.jsonl` (Claude, Codex) or `.transcript.json` (Devin) are its run.
 - `poll/cursor`: the Unix time the next poll reads Slack from, which is the last successful poll's
-  start time. Without it a poll reads the last 24 hours.
+  start time; the DM search reads from 10 minutes before it ([The Slack poll](#the-slack-poll)).
+  Without it a poll reads the last 24 hours.
 - `prs/<owner>-<repo>-<pr>/<head>.<kind>.json`: a record of work on one head:
   `{"status": "running" | "done" | "failed" | "stale" | "retry", "failures": <n>, "started_at": "<ISO 8601 time>"}`.
   A record whooper-select or whooper-sync wrote for a no-op rebase says done and names the review it

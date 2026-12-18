@@ -49,7 +49,7 @@ fn fake_round(w: &Whooper, head: &str, review: &str) {
     w.fake("gh", &format!("case \"$*\" in\n  \"search prs user-review-requested:sam-example --owner sample-org\"*) echo https://github.com/sample-org/plain-repo/pull/12 ;;\n  \"search prs \"*) ;;\n{GH_PULL_REQUESTS}  \"api repos/sample-org/plain-repo/pulls/12 \"*) cat \"${{0%/*}}/head\" ;;\n  *) exit 1 ;;\nesac"));
     fs::write(w.fakes.join("head"), format!("{head}\n")).unwrap();
     fs::write(w.fakes.join("dump.json"), r#"{"messages": []}"#).unwrap();
-    w.fake("slackdump", "while [ $# -gt 1 ]; do [ \"$1\" = -o ] && out=\"$2\"; shift; done\nmkdir -p \"$out\" && cp \"${0%/*}/dump.json\" \"$out/$1.json\"");
+    w.fake("slackdump", FAKE_SLACKDUMP);
     fs::write(
         w.fakes.join("answer.json"),
         json!({"type": "result", "subtype": "success", "structured_output": {"asks": [], "not_asks": []}})

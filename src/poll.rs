@@ -6,10 +6,12 @@
 //! recheck list's PRs that search did not find, which select drops when merged or closed.
 //!
 //! The poll reads the ask channel with slackdump through the user's Slack web login, from
-//! <state>/poll/cursor (the last 24 hours without one), and the agent the config's [jobs] poll names
-//! judges which posts ask the user for a review. Its answer is checked against the posts, the PRs they
-//! link are fetched, and the items go to <state>/poll/<UTC start time>.json. The cursor moves to the
-//! poll's start only after the output is written. Read-only toward GitHub and Slack.
+//! <state>/poll/cursor (the last 24 hours without one), and the DMs to the user with one slackdump
+//! search, and the agent the config's [jobs] poll names judges which posts ask the user for a review.
+//! Its answer is checked against the posts; the PRs they link, the PRs of the stacks they link, and
+//! those of the Slack messages they link are fetched, and the items go to
+//! <state>/poll/<UTC start time>.json. The cursor moves to the poll's start only after the output is
+//! written. Read-only toward GitHub and Slack.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
@@ -30,6 +32,13 @@ use crate::proc::{self, Ended};
 const CLAIM_HOURS: i64 = 8;
 /// The most PRs GitHub returns for one search, and the highest --limit gh takes.
 const SEARCH_LIMIT: usize = 1000;
+/// How long before its cursor a poll keeps the DMs Slack's search finds. Slack's search lists a message
+/// a minute or two after it was sent, so a DM sent just before one poll's start can be missing from
+/// that poll's search and older than the next poll's cursor; the next poll still finds it. A DM in the
+/// overlap is judged by both polls, and the record of its PR's review keeps a second from starting.
+const DM_OVERLAP: i64 = 600;
+/// The rows of slackdump search's database that dm_posts reads, DATA as JSON text.
+const SEARCH_ROWS: &str = "SELECT CHANNEL_ID, CHANNEL_NAME, TS, CAST(DATA AS TEXT) AS DATA FROM SEARCH_MESSAGE ORDER BY TS";
 
 fn is_ts(text: &str) -> bool {
     text.len() == 17
@@ -38,6 +47,17 @@ fn is_ts(text: &str) -> bool {
             .bytes()
             .enumerate()
             .all(|(i, b)| i == 10 || b.is_ascii_digit())
+}
+
+/// A message's text with the text of any message it shares.
+fn text_of(m: &Value) -> String {
+    let mut texts = vec![m["text"].as_str().unwrap_or("").to_string()];
+    for a in m["attachments"].as_array().into_iter().flatten() {
+        if let Some(t) = a["text"].as_str().filter(|t| !t.is_empty()) {
+            texts.push(t.to_string());
+        }
+    }
+    texts.join("\n")
 }
 
 /// The posts and thread replies of a channel slackdump dumped that are new since oldest, a Unix time:
@@ -63,13 +83,7 @@ pub fn slack_posts(dump: &Value, oldest: i64) -> Vec<Value> {
             || m["subtype"] == "bot_message"
             || user == "USLACKBOT";
         p.insert("bot".into(), json!(bot));
-        let mut texts = vec![m["text"].as_str().unwrap_or("").to_string()];
-        for a in m["attachments"].as_array().into_iter().flatten() {
-            if let Some(t) = a["text"].as_str().filter(|t| !t.is_empty()) {
-                texts.push(t.to_string());
-            }
-        }
-        p.insert("text".into(), json!(texts.join("\n")));
+        p.insert("text".into(), json!(text_of(m)));
         let reactions: Vec<Value> = m["reactions"]
             .as_array()
             .into_iter()
@@ -101,37 +115,158 @@ pub fn slack_posts(dump: &Value, oldest: i64) -> Vec<Value> {
     posts
 }
 
-/// Matches a plain pull request URL in one of orgs, with the link without its scheme as group 1. Slack
-/// text is untrusted, so only these URLs reach a gh command. The number has at most 9 digits.
-pub struct PrLink(Regex);
+/// The DMs and group DMs to user that Slack's search found, as rows of slackdump's SEARCH_MESSAGE table
+/// (CHANNEL_ID, CHANNEL_NAME, TS, and DATA, the search match as JSON), each once, sent at or after
+/// since. Each is a post as slack_posts gives one, with `dm` true and its `channel`, and no reactions,
+/// which a search match lacks. Left out are posts in channels, the user's own, bots', and posts that
+/// link nothing Links counts. A search match carries no bot_id or subtype (slackdump keeps only the
+/// fields of slack-go's SearchMessage), so a post by a bot is one without a user, as Slack's search
+/// gives a bot_message; an app that posts as its own bot user passes, and the poll's agent judges its
+/// notifications, which ask for no review.
+pub fn dm_posts(rows: &[Value], since: i64, user: &str, links: &Links) -> Vec<Value> {
+    let mut seen = HashSet::new();
+    let mut posts = vec![];
+    for row in rows {
+        let (channel, ts) = (str_of_value(&row["CHANNEL_ID"]), str_of_value(&row["TS"]));
+        let dm =
+            channel.starts_with('D') || str_of_value(&row["CHANNEL_NAME"]).starts_with("mpdm-");
+        let m: Value = serde_json::from_str(str_of_value(&row["DATA"])).unwrap_or(Value::Null);
+        let poster = m["user"].as_str().unwrap_or("");
+        let bot = poster.is_empty()
+            || m["bot_id"].as_str().is_some_and(|b| !b.is_empty())
+            || m["subtype"] == "bot_message"
+            || poster == "USLACKBOT";
+        if !dm
+            || bot
+            || poster == user
+            || !is_ts(ts)
+            || ts[..10].parse::<i64>().unwrap_or(0) < since
+            || !seen.insert((channel, ts))
+        {
+            continue;
+        }
+        let text = text_of(&m);
+        if !links.any(&text) {
+            continue;
+        }
+        let mut p = Object::new();
+        p.insert("ts".into(), json!(ts));
+        // A reply's permalink names its thread.
+        let thread = links
+            .posts(m["permalink"].as_str().unwrap_or(""))
+            .into_iter()
+            .find_map(|l| l.thread);
+        if let Some(thread) = thread.filter(|t| t != ts) {
+            p.insert("thread_ts".into(), json!(thread));
+        }
+        p.insert("user".into(), json!(poster));
+        p.insert("bot".into(), json!(false));
+        p.insert("text".into(), json!(text));
+        p.insert("reactions".into(), json!([]));
+        p.insert("dm".into(), json!(true));
+        p.insert("channel".into(), json!(channel));
+        posts.push(Value::Object(p));
+    }
+    posts
+}
 
-impl PrLink {
-    pub fn new(orgs: &[String]) -> PrLink {
+fn str_of_value(v: &Value) -> &str {
+    v.as_str().unwrap_or("")
+}
+
+/// The links in Slack text that may reach a gh or slackdump command. Slack text is untrusted, so only
+/// these do: plain pull request URLs and GitHub stack URLs in one of orgs, each number at most 9
+/// digits, and links to a message in the configured Slack workspace.
+pub struct Links {
+    pr: Regex,
+    orgs: Vec<String>,
+    post: Option<Regex>,
+}
+
+/// A Slack message a link names: its channel, its ts, and for a thread reply the ts of the thread's
+/// first post.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct SlackLink {
+    pub channel: String,
+    pub ts: String,
+    pub thread: Option<String>,
+}
+
+impl Links {
+    /// workspace_url is [slack] workspace_url, such as https://example.slack.com; empty, no message
+    /// link counts.
+    pub fn new(orgs: &[String], workspace_url: &str) -> Links {
         let names: Vec<String> = orgs.iter().map(|o| regex::escape(o)).collect();
-        PrLink(
-            Regex::new(&format!(
+        let workspace = workspace_url.trim_end_matches('/');
+        Links {
+            pr: Regex::new(&format!(
                 r"https?://(github\.com/(?:{})/[A-Za-z0-9._-]+/pull/([1-9][0-9]*))",
                 names.join("|")
             ))
             .unwrap(),
-        )
+            orgs: orgs.to_vec(),
+            post: (!workspace.is_empty()).then(|| {
+                Regex::new(&format!(
+                    r"{}/archives/([A-Z0-9]{{1,20}})/p([0-9]{{10}})([0-9]{{6}})(?:\?[^\s|>]*?thread_ts=([0-9]{{10}}\.[0-9]{{6}}))?",
+                    regex::escape(workspace)
+                ))
+                .unwrap()
+            }),
+        }
     }
 
-    /// The links in text, without their scheme.
-    pub fn find<'t>(&self, text: &'t str) -> Vec<&'t str> {
-        self.0
+    /// The pull request links in text, without their scheme.
+    pub fn prs<'t>(&self, text: &'t str) -> Vec<&'t str> {
+        self.pr
             .captures_iter(text)
             .filter(|c| c[2].len() <= 9)
             .map(|c| c.get(1).unwrap().as_str())
             .collect()
     }
+
+    /// The GitHub stacks text links in orgs, as owner/repo and the stack's number.
+    pub fn stacks(&self, text: &str) -> Vec<(String, i64)> {
+        crate::request::parse_stack_links(text)
+            .into_iter()
+            .filter(|(repo, _)| {
+                self.orgs
+                    .iter()
+                    .any(|o| repo.split('/').next() == Some(o.as_str()))
+            })
+            .collect()
+    }
+
+    /// The messages in the workspace that text links.
+    pub fn posts(&self, text: &str) -> Vec<SlackLink> {
+        let Some(post) = &self.post else {
+            return vec![];
+        };
+        let mut found: Vec<SlackLink> = vec![];
+        for c in post.captures_iter(text) {
+            let link = SlackLink {
+                channel: c[1].to_string(),
+                ts: format!("{}.{}", &c[2], &c[3]),
+                thread: c.get(4).map(|t| t.as_str().to_string()),
+            };
+            if !found.contains(&link) {
+                found.push(link);
+            }
+        }
+        found
+    }
+
+    /// Whether text links a pull request, a stack, or a message these count.
+    pub fn any(&self, text: &str) -> bool {
+        !self.prs(text).is_empty() || !self.stacks(text).is_empty() || !self.posts(text).is_empty()
+    }
 }
 
 /// The review asks a poll run reported, and a note for each ask or URL it dropped. posts are the ask
-/// channel's posts new since oldest, and answer the run's {asks, not_asks}. Fails when the run left out
-/// a post, not the user's, that mentions the user next to a link to a PR in orgs. An ask keeps only the
-/// URLs of PRs in orgs that its post links; whether the post mentions the user and has :eyes: is read
-/// from the post.
+/// channel's posts new since oldest and the DMs to the user (dm_posts), and answer the run's {asks,
+/// not_asks}. Fails when the run left out a post, not the user's, that links a PR, a stack, or a
+/// message (Links) and mentions the user or came in a DM. An ask keeps only the PR and stack URLs its
+/// post links in orgs, and the messages it links in the workspace, which poll reads; whether the post
+/// mentions the user and has :eyes: is read from the post, and a DM counts as mentioning the user.
 pub fn read_asks(
     posts: &[Value],
     answer: &Value,
@@ -139,14 +274,15 @@ pub fn read_asks(
     channel: &str,
     user: &str,
     slack_url: &str,
-    orgs: &[String],
+    links: &Links,
 ) -> std::result::Result<(Vec<Value>, Vec<String>), String> {
     let by_ts: HashMap<&str, &Value> = posts
         .iter()
         .map(|p| (p["ts"].as_str().unwrap_or(""), p))
         .collect();
     let mention = Regex::new(&format!(r"<@{}[|>]", regex::escape(user))).unwrap();
-    let link = PrLink::new(orgs);
+    let addressed =
+        |p: &Value| p["dm"] == true || mention.is_match(p["text"].as_str().unwrap_or(""));
     let list = |key: &str| answer[key].as_array().cloned().unwrap_or_default();
     let answered: HashSet<String> = list("asks")
         .iter()
@@ -156,64 +292,74 @@ pub fn read_asks(
     let missed: Vec<&str> = posts
         .iter()
         .filter(|p| {
-            let text = p["text"].as_str().unwrap_or("");
             let ts = p["ts"].as_str().unwrap_or("");
             !answered.contains(ts)
-                && mention.is_match(text)
-                && !link.find(text).is_empty()
+                && addressed(p)
+                && links.any(p["text"].as_str().unwrap_or(""))
                 && p["user"].as_str() != Some(user)
         })
         .map(|p| p["ts"].as_str().unwrap_or(""))
         .collect();
     if !missed.is_empty() {
         return Err(format!(
-            "the poll run left out posts that mention {user} next to a PR link: {}",
+            "the poll run left out posts that mention {user} or came in a DM and link a PR, a stack, or a message: {}",
             missed.join(", ")
         ));
     }
+    // Each stack link written as https://github.com/<owner>/<repo>/stack/<n>, so http:// and /stacks/
+    // compare equal.
+    let stack_url = |(repo, n): &(String, i64)| format!("https://github.com/{repo}/stack/{n}");
     let (mut asks, mut problems) = (vec![], vec![]);
     for ask in list("asks") {
         let ts = ask["ts"].as_str().unwrap_or("");
         let Some(post) = by_ts.get(ts) else {
             problems.push(format!(
-                "dropped ask '{ts}': not a post in the channel since {oldest}"
+                "dropped ask '{ts}': not a post in the channel since {oldest} or a DM"
             ));
             continue;
         };
         let text = post["text"].as_str().unwrap_or("");
-        let linked: HashSet<String> = link
-            .find(text)
+        let linked: HashSet<String> = links
+            .prs(text)
             .into_iter()
             .map(|l| format!("https://{l}"))
+            .chain(links.stacks(text).iter().map(stack_url))
             .collect();
-        let wanted: Vec<&str> = ask["pr_urls"]
+        let wanted: Vec<String> = ask["pr_urls"]
             .as_array()
             .into_iter()
             .flatten()
             .filter_map(Value::as_str)
+            .map(|u| match links.stacks(u).first() {
+                Some(stack) => stack_url(stack),
+                None => u.to_string(),
+            })
             .collect();
-        let urls: Vec<&str> = wanted
-            .iter()
-            .copied()
-            .filter(|u| linked.contains(*u))
-            .collect();
-        for url in wanted.iter().filter(|u| !linked.contains(**u)) {
+        let urls: Vec<&String> = wanted.iter().filter(|u| linked.contains(*u)).collect();
+        for url in wanted.iter().filter(|u| !linked.contains(*u)) {
             problems.push(format!("dropped PR URL '{url}' from ask {ts}"));
         }
-        if urls.is_empty() {
+        let posts: Vec<Value> = links
+            .posts(text)
+            .into_iter()
+            .map(|l| json!({"channel": l.channel, "ts": l.ts, "thread_ts": l.thread}))
+            .collect();
+        if urls.is_empty() && posts.is_empty() {
             problems.push(format!("dropped ask {ts}: no PR URL left"));
             continue;
         }
-        let mut permalink = format!("{slack_url}/archives/{channel}/p{}", ts.replace('.', ""));
+        let at = post["channel"].as_str().unwrap_or(channel);
+        let mut permalink = format!("{slack_url}/archives/{at}/p{}", ts.replace('.', ""));
         if let Some(thread) = post["thread_ts"].as_str() {
-            permalink.push_str(&format!("?thread_ts={thread}&cid={channel}"));
+            permalink.push_str(&format!("?thread_ts={thread}&cid={at}"));
         }
         let reactions = post["reactions"].as_array().cloned().unwrap_or_default();
         asks.push(json!({
             "ts": ts,
             "permalink": permalink,
-            "tagged_user": mention.is_match(text),
+            "tagged_user": addressed(post),
             "pr_urls": urls,
+            "linked_posts": posts,
             "has_eyes": reactions.iter().any(|r| r == "eyes"),
             "reason": ask["reason"],
         }));
@@ -458,6 +604,160 @@ pub fn fetch(whooper: &Whooper) -> Result<()> {
     Ok(())
 }
 
+/// The Unix time at, in UTC, as format writes it.
+fn utc(at: i64, format: &str) -> Result<String> {
+    Ok(Timestamp::from_second(at)?
+        .to_zoned(TimeZone::UTC)
+        .strftime(format)
+        .to_string())
+}
+
+/// Runs a slackdump command, its output in log: Ok(Err) with the log's last 3 lines when it fails.
+fn slackdump(command: &mut Command, log: &Path) -> Result<std::result::Result<(), String>> {
+    let out = fs::File::create(log)?;
+    let ok = command
+        .stdin(Stdio::null())
+        .stdout(out.try_clone()?)
+        .stderr(out)
+        .status()?
+        .success();
+    proc::check()?;
+    if ok {
+        return Ok(Ok(()));
+    }
+    let text = fsx::read_text(log).unwrap_or_default();
+    let lines: Vec<&str> = text.lines().collect();
+    Ok(Err(lines[lines.len().saturating_sub(3)..].join("\n")))
+}
+
+/// The rows slackdump search wrote to found/slackdump.sqlite, read with sqlite3, which macOS has.
+fn search_rows(found: &Path) -> Result<Vec<Value>> {
+    let db = found.join("slackdump.sqlite");
+    let read = proc::run_captured(
+        Command::new("sqlite3")
+            .args(["-readonly", "-json"])
+            .arg(&db)
+            .arg(SEARCH_ROWS),
+        None,
+    )?;
+    proc::check()?;
+    if read.code != Some(0) {
+        fail!(
+            "whooper-poll: sqlite3 could not read {}: {}",
+            db.display(),
+            read.err.trim()
+        );
+    }
+    if read.out.trim().is_empty() {
+        return Ok(vec![]);
+    }
+    match serde_json::from_str(&read.out) {
+        Ok(Value::Array(rows)) => Ok(rows),
+        _ => fail!(
+            "whooper-poll: sqlite3 listed {} as no JSON rows",
+            db.display()
+        ),
+    }
+}
+
+/// The text of the message link names, from a dump of its channel that holds only the second it, or
+/// the thread it replies in, was posted; Ok(Err) with why when slackdump fails or the dump lacks it.
+fn linked_text(
+    workspace: &str,
+    work: &Path,
+    link: &SlackLink,
+) -> Result<std::result::Result<String, String>> {
+    let first = link.thread.as_deref().unwrap_or(&link.ts);
+    let second: i64 = first[..10].parse().unwrap_or(0);
+    let out = work.join(format!("post-{}-{}", link.channel, link.ts));
+    let mut dump = Command::new("slackdump");
+    dump.args([
+        "dump",
+        "-workspace",
+        workspace,
+        "-files=false",
+        "-time-from",
+        &utc(second - 1, "%Y-%m-%dT%H:%M:%S")?,
+        "-time-to",
+        &utc(second + 1, "%Y-%m-%dT%H:%M:%S")?,
+        "-o",
+    ])
+    .arg(&out)
+    .arg(&link.channel);
+    if let Err(said) = slackdump(&mut dump, &out.with_extension("log"))? {
+        return Ok(Err(format!("slackdump failed: {said}")));
+    }
+    let dump = fsx::read_json(&out.join(format!("{}.json", link.channel))).unwrap_or(Value::Null);
+    Ok(slack_posts(&dump, 0)
+        .into_iter()
+        .find(|p| p["ts"] == link.ts.as_str())
+        .map(|p| p["text"].as_str().unwrap_or("").to_string())
+        .ok_or_else(|| "the dump of its channel lacks it".to_string()))
+}
+
+/// Turns each ask's links into the PRs it asks for: its PR URLs, each PR of a stack it links, as whooper
+/// request reads a stack link, and the PR and stack links of each message it links in the workspace,
+/// one level deep, read with slackdump. An ask left with no PR is dropped with a note, as are a stack
+/// GitHub has no record of and a message slackdump cannot read, so the cursor still moves past them.
+fn resolve_asks(asks: &mut Vec<Value>, links: &Links, workspace: &str, work: &Path) -> Result<()> {
+    let mut stacks: HashMap<(String, i64), Vec<String>> = HashMap::new();
+    let mut read: HashMap<SlackLink, String> = HashMap::new();
+    for ask in asks.iter_mut() {
+        let mut texts: Vec<String> = ask["pr_urls"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|u| u.as_str().map(str::to_string))
+            .collect();
+        for l in ask["linked_posts"].as_array().cloned().unwrap_or_default() {
+            let link = SlackLink {
+                channel: l["channel"].as_str().unwrap_or("").to_string(),
+                ts: l["ts"].as_str().unwrap_or("").to_string(),
+                thread: l["thread_ts"].as_str().map(str::to_string),
+            };
+            if !read.contains_key(&link) {
+                let text = linked_text(workspace, work, &link)?.unwrap_or_else(|why| {
+                    eprintln!(
+                        "whooper-poll: could not read the message {} {} that ask {} links: {why}",
+                        link.channel, link.ts, ask["ts"]
+                    );
+                    String::new()
+                });
+                read.insert(link.clone(), text);
+            }
+            texts.push(read[&link].clone());
+        }
+        let mut urls: Vec<String> = vec![];
+        for text in &texts {
+            urls.extend(links.prs(text).into_iter().map(|l| format!("https://{l}")));
+            for stack in links.stacks(text) {
+                if !stacks.contains_key(&stack) {
+                    let prs = match crate::request::read_github_stack(&stack.0, stack.1)? {
+                        Ok(refs) => refs
+                            .iter()
+                            .map(|r| format!("https://github.com/{}/pull/{}", r.repo, r.pr))
+                            .collect(),
+                        Err(note) => {
+                            eprintln!("whooper-poll: {note}");
+                            vec![]
+                        }
+                    };
+                    stacks.insert(stack.clone(), prs);
+                }
+                urls.extend(stacks[&stack].iter().cloned());
+            }
+        }
+        let mut seen = HashSet::new();
+        urls.retain(|u| seen.insert(u.clone()));
+        if urls.is_empty() {
+            eprintln!("whooper-poll: dropped ask {}: no PR URL left", ask["ts"]);
+        }
+        ask["pr_urls"] = json!(urls);
+    }
+    asks.retain(|a| a["pr_urls"].as_array().is_some_and(|u| !u.is_empty()));
+    Ok(())
+}
+
 fn load(path: &Path) -> Result<Value> {
     let text = fs::read_to_string(path)
         .map_err(|e| Exit::new(1, format!("whooper: cannot read {}: {e}", path.display())))?;
@@ -488,42 +788,59 @@ pub fn poll(whooper: &Whooper) -> Result<()> {
     let work = tempfile::tempdir()?;
     let channel = whooper.get("slack", "ask_channel")?;
     let user = whooper.get("slack", "user_id")?;
+    let workspace = whooper.get("slack", "slackdump_workspace")?;
+    let slack_url = table(&whooper.values, "slack")
+        .get("workspace_url")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let links = Links::new(&whooper.orgs, &slack_url);
     // slackdump reads from a day before the cursor, so the replies and edits that came since under older
     // posts come along. It takes its start time in UTC.
-    let from = Timestamp::from_second(oldest - 86400)?
-        .to_zoned(TimeZone::UTC)
-        .strftime("%Y-%m-%dT%H:%M:%S")
-        .to_string();
-    let log = work.path().join("slackdump.log");
     let mut dump = Command::new("slackdump");
     dump.args([
         "dump",
         "-workspace",
-        &whooper.get("slack", "slackdump_workspace")?,
+        &workspace,
         "-files=false",
         "-time-from",
-        &from,
+        &utc(oldest - 86400, "%Y-%m-%dT%H:%M:%S")?,
         "-o",
     ])
     .arg(work.path().join("slack"))
-    .arg(&channel)
-    .stdin(Stdio::null())
-    .stdout(fs::File::create(&log)?)
-    .stderr(fs::File::create(&log)?.try_clone()?);
-    let ok = dump.status()?.success();
-    proc::check()?;
-    if !ok {
-        let text = fsx::read_text(&log).unwrap_or_default();
-        let lines: Vec<&str> = text.lines().collect();
-        fail!(
-            "whooper-poll: slackdump failed: {}",
-            lines[lines.len().saturating_sub(3)..].join("\n")
-        );
+    .arg(&channel);
+    if let Err(said) = slackdump(&mut dump, &work.path().join("slackdump.log"))? {
+        fail!("whooper-poll: slackdump failed: {said}");
     }
-    let posts = slack_posts(
+    let mut posts = slack_posts(
         &load(&work.path().join("slack").join(format!("{channel}.json")))?,
         oldest,
     );
+    // One search finds the DMs and group DMs that link something, rather than a dump of each DM. Slack
+    // takes after:<day> as the days after it in the user's time zone, so it starts two UTC days before
+    // the window, and dm_posts keeps what came since.
+    let since = oldest - DM_OVERLAP;
+    let query = format!(
+        "is:dm has:link after:{}",
+        utc(since - 2 * 86400, "%Y-%m-%d")?
+    );
+    let found = work.path().join("search");
+    let mut search = Command::new("slackdump");
+    search
+        .args([
+            "search",
+            "messages",
+            "-workspace",
+            &workspace,
+            "-no-channel-users",
+            "-o",
+        ])
+        .arg(&found)
+        .arg(&query);
+    if let Err(said) = slackdump(&mut search, &work.path().join("search.log"))? {
+        fail!("whooper-poll: the slackdump search for DMs failed: {said}");
+    }
+    posts.extend(dm_posts(&search_rows(&found)?, since, &user, &links));
     let posts_text = fsx::pretty(&json!(posts));
     // The prompt, the answer, and the run's transcript stay next to the poll's output as its record.
     let prefix = poll.join(&stamp);
@@ -571,23 +888,14 @@ pub fn poll(whooper: &Whooper) -> Result<()> {
             schema_path.display()
         );
     }
-    let slack = table(&whooper.values, "slack");
-    let (asks, problems) = read_asks(
-        &posts,
-        &answered,
-        oldest,
-        &channel,
-        &user,
-        slack
-            .get("workspace_url")
-            .and_then(Value::as_str)
-            .unwrap_or(""),
-        &whooper.orgs,
+    let (mut asks, problems) = read_asks(
+        &posts, &answered, oldest, &channel, &user, &slack_url, &links,
     )
     .map_err(|e| Exit::new(1, format!("whooper-poll: {e}; see {}", answer.display())))?;
     for problem in problems {
         eprintln!("whooper-poll: {problem}");
     }
+    resolve_asks(&mut asks, &links, &workspace, work.path())?;
     let urls: BTreeSet<String> = asks
         .iter()
         .flat_map(|a| a["pr_urls"].as_array().cloned().unwrap_or_default())
@@ -642,17 +950,168 @@ mod tests {
 
     #[test]
     fn pr_links_count_in_the_configured_orgs_only_and_at_most_nine_digits() {
-        let link = PrLink::new(&["example-org".into()]);
+        let link = Links::new(&["example-org".into()], "");
         assert_eq!(
-            link.find(
+            link.prs(
                 "see https://github.com/example-org/r/pull/12 and http://github.com/other/r/pull/3"
             ),
             ["github.com/example-org/r/pull/12"]
         );
         assert!(
-            link.find("https://github.com/example-org/r/pull/1234567890")
+            link.prs("https://github.com/example-org/r/pull/1234567890")
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn stack_and_message_links_count_in_the_configured_org_and_workspace_only() {
+        let links = Links::new(&["o".into()], "https://w.slack.com/");
+        assert_eq!(
+            links.stacks("<https://github.com/o/r/stack/5|stack> http://github.com/o/r/stacks/6 https://github.com/x/r/stack/7"),
+            [("o/r".to_string(), 5), ("o/r".to_string(), 6)]
+        );
+        assert_eq!(
+            links.posts("<https://w.slack.com/archives/C0A1/p1700000000000100|here> and \
+                         https://w.slack.com/archives/C0A1/p1700000001000200?thread_ts=1700000000.000100&amp;cid=C0A1 \
+                         but not https://other.slack.com/archives/C0A1/p1700000002000300"),
+            [
+                SlackLink {
+                    channel: "C0A1".into(),
+                    ts: "1700000000.000100".into(),
+                    thread: None
+                },
+                SlackLink {
+                    channel: "C0A1".into(),
+                    ts: "1700000001.000200".into(),
+                    thread: Some("1700000000.000100".into())
+                },
+            ]
+        );
+        assert!(!links.any("https://other.slack.com/archives/C0A1/p1700000002000300"));
+        assert!(
+            Links::new(&["o".into()], "")
+                .posts("https://w.slack.com/archives/C0A1/p1700000000000100")
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn dm_posts_keep_dms_from_people_that_link_something_since_the_window() {
+        let links = Links::new(&["o".into()], "https://w.slack.com");
+        let row = |channel: &str, name: &str, ts: &str, data: Value| json!({"CHANNEL_ID": channel, "CHANNEL_NAME": name, "TS": ts, "DATA": data.to_string()});
+        let pr = "please review https://github.com/o/r/pull/1";
+        let rows = vec![
+            row(
+                "D1",
+                "U1",
+                "2000000000.000001",
+                json!({"user": "U1", "text": pr,
+                "permalink": "https://w.slack.com/archives/D1/p2000000000000001?thread_ts=1999999999.000001"}),
+            ),
+            // The same match again, as a second search page can list it.
+            row(
+                "D1",
+                "U1",
+                "2000000000.000001",
+                json!({"user": "U1", "text": pr}),
+            ),
+            row(
+                "C2",
+                "mpdm-a--b-1",
+                "2000000000.000002",
+                json!({"user": "U2", "text": pr}),
+            ),
+            row(
+                "C3",
+                "general",
+                "2000000000.000003",
+                json!({"user": "U2", "text": pr}),
+            ),
+            row(
+                "D4",
+                "U4",
+                "2000000000.000004",
+                json!({"user": "", "username": "notifier", "text": pr}),
+            ),
+            row(
+                "D4",
+                "U4",
+                "2000000000.000005",
+                json!({"user": "U4", "bot_id": "B1", "text": pr}),
+            ),
+            row(
+                "D1",
+                "U1",
+                "2000000000.000006",
+                json!({"user": "ME", "text": pr}),
+            ),
+            row(
+                "D1",
+                "U1",
+                "1000000000.000007",
+                json!({"user": "U1", "text": pr}),
+            ),
+            row(
+                "D1",
+                "U1",
+                "2000000000.000008",
+                json!({"user": "U1", "text": "https://github.com/x/r/pull/1"}),
+            ),
+        ];
+        let posts = dm_posts(&rows, 1500000000, "ME", &links);
+        let found: Vec<(&str, &str)> = posts
+            .iter()
+            .map(|p| (p["channel"].as_str().unwrap(), p["ts"].as_str().unwrap()))
+            .collect();
+        assert_eq!(
+            found,
+            [("D1", "2000000000.000001"), ("C2", "2000000000.000002")]
+        );
+        assert_eq!(posts[0]["dm"], true);
+        assert_eq!(posts[0]["thread_ts"], "1999999999.000001");
+    }
+
+    #[test]
+    fn a_dm_needs_no_mention_and_its_ask_keeps_its_stacks_and_linked_messages() {
+        let links = Links::new(&["o".into()], "https://w.slack.com");
+        let posts = vec![
+            json!({"ts": "2000000000.000001", "user": "U1", "dm": true, "channel": "D1",
+            "text": "stack: http://github.com/o/r/stacks/5, and another look at https://w.slack.com/archives/C9/p1999999999000001",
+            "reactions": []}),
+        ];
+        let answer = json!({"asks": [{"ts": "2000000000.000001",
+            "pr_urls": ["https://github.com/o/r/stack/5", "https://github.com/o/r/stack/6"], "reason": "r"}],
+            "not_asks": []});
+        let (asks, problems) = read_asks(
+            &posts,
+            &answer,
+            0,
+            "C0",
+            "ME",
+            "https://w.slack.com",
+            &links,
+        )
+        .unwrap();
+        assert_eq!(
+            asks[0]["pr_urls"],
+            json!(["https://github.com/o/r/stack/5"])
+        );
+        assert_eq!(
+            asks[0]["linked_posts"],
+            json!([{"channel": "C9", "ts": "1999999999.000001", "thread_ts": null}])
+        );
+        assert_eq!(asks[0]["tagged_user"], true);
+        assert_eq!(
+            asks[0]["permalink"],
+            "https://w.slack.com/archives/D1/p2000000000000001"
+        );
+        assert_eq!(
+            problems,
+            ["dropped PR URL 'https://github.com/o/r/stack/6' from ask 2000000000.000001"]
+        );
+        // A DM that links something must be answered, mention or not.
+        let none = json!({"asks": [], "not_asks": []});
+        assert!(read_asks(&posts, &none, 0, "C0", "ME", "https://w.slack.com", &links).is_err());
     }
 
     #[test]
@@ -670,7 +1129,7 @@ mod tests {
             "C1",
             "ME",
             "https://w.slack.com",
-            &["o".into()],
+            &Links::new(&["o".into()], "https://w.slack.com"),
         )
         .unwrap();
         assert_eq!(asks[0]["pr_urls"], json!(["https://github.com/o/r/pull/1"]));
@@ -687,7 +1146,7 @@ mod tests {
             "C1",
             "ME",
             "u",
-            &["o".into()],
+            &Links::new(&["o".into()], ""),
         );
         assert!(missed.is_err());
     }
@@ -1245,7 +1704,10 @@ mod tests {
             CHANNEL,
             USER,
             "https://example.slack.com",
-            &["example-org".into(), "sample-org".into()],
+            &Links::new(
+                &["example-org".into(), "sample-org".into()],
+                "https://example.slack.com",
+            ),
         )
     }
 
@@ -1362,7 +1824,7 @@ mod tests {
             vec![json!({"ts": POST_TS,
                 "permalink": "https://example.slack.com/archives/C0000000001/p1943194837000100",
                 "tagged_user": true, "pr_urls": ["https://github.com/example-org/example-repo/pull/21"],
-                "has_eyes": true, "reason": "Alex asked the user to review #21."})]
+                "linked_posts": [], "has_eyes": true, "reason": "Alex asked the user to review #21."})]
         );
     }
 
@@ -1585,7 +2047,7 @@ mod tests {
 
     #[test]
     fn pr_links_count_in_every_configured_org_only() {
-        let link = PrLink::new(&["example-org".into(), "sample-org".into()]);
+        let link = Links::new(&["example-org".into(), "sample-org".into()], "");
         for (url, matches) in [
             ("https://github.com/example-org/app/pull/3", true),
             ("http://github.com/sample-org/app/pull/3", true),
@@ -1593,7 +2055,7 @@ mod tests {
             // The org name must match whole, not as a prefix.
             ("https://github.com/example-org-fork/app/pull/3", false),
         ] {
-            assert_eq!(!link.find(url).is_empty(), matches, "{url}");
+            assert_eq!(!link.prs(url).is_empty(), matches, "{url}");
         }
     }
 }

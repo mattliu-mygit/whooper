@@ -36,6 +36,7 @@ mod moves;
 mod not_reviewed;
 mod parallel;
 mod park;
+mod poll_dms;
 mod queue_order;
 mod queued;
 mod rebases;
