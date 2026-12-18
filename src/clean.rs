@@ -539,7 +539,10 @@ fn leftovers_on(
     let mut environments: Vec<(String, Option<PathBuf>)> = Vec::new();
     let mut snapshots: Vec<(String, PathBuf)> = Vec::new();
     let mut kept = 0;
-    let old = jiff::Timestamp::now().as_second() - days * 24 * 3600;
+    // Saturating, so a huge setting keeps every snapshot rather than wrap to a cutoff in the future.
+    let old = jiff::Timestamp::now()
+        .as_second()
+        .saturating_sub(days.saturating_mul(24 * 3600));
     for run in fsx::entries(&state.join("runs")) {
         if live.runs.contains(&fsx::name_of(&run)) {
             continue;

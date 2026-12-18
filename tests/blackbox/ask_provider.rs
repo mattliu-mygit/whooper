@@ -466,13 +466,19 @@ fn clean_deletes_snapshots_older_than_the_setting() {
         );
         String::from_utf8_lossy(&out.stdout).into_owned()
     };
-    // 3 days is young at the default 14.
+    // 3 days is young at the default 14, and at a setting so large its days don't fit in seconds.
+    clean(&["clean", "--yes"]);
+    assert_eq!(p.left().1.len(), 1);
+    p.w.set_config(
+        "[review]\n",
+        "[ask]\nprovider_snapshot_days = 9223372036854775807\n\n[review]\n",
+    );
     clean(&["clean", "--yes"]);
     assert_eq!(p.left().1.len(), 1);
     // At 2 days it is old: whooper clean says so, and --yes deletes it.
     p.w.set_config(
-        "[review]\n",
-        "[ask]\nprovider_snapshot_days = 2\n\n[review]\n",
+        "provider_snapshot_days = 9223372036854775807\n",
+        "provider_snapshot_days = 2\n",
     );
     let listed = clean(&["clean"]);
     assert!(
