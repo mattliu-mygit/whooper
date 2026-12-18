@@ -227,6 +227,9 @@ pub fn verify(
 /// in run: each PR with its head commit, the commands that read them, and what to do with a finding
 /// that something is missing, which a later PR may add. Empty for a PR alone or without a stack.json.
 /// head is the commit the review reads; fetched says the other PRs' heads are in Whooper's clone.
+/// On a provider (remote), the agent's environment holds no checkout ask-read pr could make, so the
+/// section names ask-read git alone.
+#[allow(clippy::too_many_arguments)]
 pub fn review_stack(
     whooper: &Whooper,
     agent: &str,
@@ -235,6 +238,7 @@ pub fn review_stack(
     pr: i64,
     head: &str,
     fetched: bool,
+    remote: bool,
 ) -> Result<String> {
     let prs: Vec<Value> = crate::stack::read(run)
         .and_then(|s| s["prs"].as_array().cloned())
@@ -317,6 +321,14 @@ pub fn review_stack(
         .into(),
     );
     values.insert("later_rule", later_rule);
+    let pr_checkout = match remote {
+        true => "- `ask-read pr` doesn't run here: this review runs on a provider, whose environment can't read the checkouts it makes on Whooper's Mac. Read the other PRs with `ask-read git` instead, such as `ask-read git {{repo}} show <later head>:<path>`.".replace("{{repo}}", repo),
+        false => format!(
+            "- `ask-read pr {repo} <n>` checks every file of PR n's head out read-only and prints the head's\n  commit on its first line and the folder on its second. Read and search that folder with\n  {}. A checkout of a large repo takes 10 seconds or more, so check out at most 10 PRs\n  in this review.",
+            words["file_tools"]
+        ),
+    };
+    values.insert("pr_checkout", pr_checkout);
     fill(&template("review-stack")?, &values)
 }
 
@@ -335,11 +347,13 @@ pub fn quoted(text: &str) -> String {
 /// PR's conversation since, its thread's state on GitHub, and what the last check said of it; the
 /// settled items, a line each; and how follow-up.patch holds what changed since. For a reply check,
 /// reply_check names the earlier run whose review of this head stands and whether the user posted it:
-/// the run then judges the items and reviews the PR no further.
+/// the run then judges the items and reviews the PR no further. Else the run reviews only what changed
+/// since when incremental (review_incremental), and the whole PR again when not.
 pub fn review_follow_up(
     whooper: &Whooper,
     run: &Path,
     reply_check: Option<(&Path, bool)>,
+    incremental: bool,
 ) -> Result<String> {
     let Some(saved) = crate::follow_up::read(run) else {
         return Ok(String::new());
@@ -409,20 +423,16 @@ pub fn review_follow_up(
         )
     };
     let patch = run.join(crate::follow_up::PATCH).display().to_string();
-    let since = match saved.get("since").and_then(Value::as_str) {
-        Some("same_base") if since_head == head => format!(
+    let found = saved
+        .get("since")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let since = match since_words(found, &since_head, &head, &patch) {
+        _ if found == "same_base" && since_head == head => format!(
             "The author pushed no commits since `{since_head}`, so `{patch}` is empty: this run is for the new replies."
         ),
-        Some("same_base") => format!(
-            "`{patch}` holds `git diff {since_head} {head}`: everything the author changed since `{since_head}`, on the same base."
-        ),
-        Some("replayed") => format!(
-            "The PR's base moved since `{since_head}`, by a rebase or a merge of the base branch. `{patch}` holds what the author changed in the PR itself: Whooper replayed the PR's change at `{since_head}` onto the new merge base and diffed that with the head, which leaves out what the base brought."
-        ),
-        Some("base_changes") => format!(
-            "The PR's base moved since `{since_head}`, and the PR's change there does not replay onto the new base without conflicts, so `{patch}` holds the plain `git diff {since_head} {head}`, with the base's changes too. A change it shows that `git diff <merge base> HEAD` does not is the base's, not the author's."
-        ),
-        _ => format!(
+        Some(words) => words,
+        None => format!(
             "Whooper could not read `{since_head}` from the repository, so there is no follow-up.patch. Tell what changed from the comments' lines and the PR's whole diff."
         ),
     };
@@ -453,6 +463,12 @@ pub fn review_follow_up(
     };
     values.insert("rounds", rounds_text(&saved, &items, &user, &reviewed));
     let (and_review, review_step) = match reply_check {
+        None if incremental => (
+            ", and reviews what changed since".to_string(),
+            format!(
+                "3. Review what changed since `{since_head}`, as What this review reads says, and report new\n   findings under the usual rules, with candidates you leave out in `dropped`. Do not repeat an\n   item above as a finding, since its status and thread reply say it."
+            ),
+        ),
         None => (
             ", and reviews the PR again".to_string(),
             format!(
@@ -486,6 +502,54 @@ pub fn review_follow_up(
     values.insert("settled", settled_text);
     values.insert("since", since);
     fill(&template("review-follow-up")?, &values)
+}
+
+/// How patch holds what the author changed since since_head, by how incremental_diff found it
+/// (Since::word); None when it found nothing.
+fn since_words(found: &str, since_head: &str, head: &str, patch: &str) -> Option<String> {
+    Some(match found {
+        "same_base" => format!(
+            "`{patch}` holds `git diff {since_head} {head}`: everything the author changed since `{since_head}`, on the same base."
+        ),
+        "replayed" => format!(
+            "The PR's base moved since `{since_head}`, by a rebase or a merge of the base branch. `{patch}` holds what the author changed in the PR itself: Whooper replayed the PR's change at `{since_head}` onto the new merge base and diffed that with the head, which leaves out what the base brought."
+        ),
+        "base_changes" => format!(
+            "The PR's base moved since `{since_head}`, and the PR's change there does not replay onto the new base without conflicts, so `{patch}` holds the plain `git diff {since_head} {head}`, with the base's changes too. A change it shows that `git diff <merge base> HEAD` does not is the base's, not the author's."
+        ),
+        _ => return None,
+    })
+}
+
+/// The section of a review's prompt that makes what changed since since_head, the head of the review it
+/// builds on (src/rereview.rs), its task, prompts/review-incremental.md filled in: patch, the interdiff,
+/// and how Whooper made it, found (Since) for a re-review; a follow-up's section says that instead.
+pub fn review_incremental(
+    since_head: &str,
+    head: &str,
+    patch: &Path,
+    found: Option<crate::follow_up::Since>,
+) -> Result<String> {
+    let since_head = &since_head[..since_head.len().min(12)];
+    let shown = patch.display().to_string();
+    let since = match found {
+        Some(found) => since_words(
+            found.word(),
+            since_head,
+            &head[..head.len().min(12)],
+            &shown,
+        )
+        .unwrap_or_default(),
+        None => "What changed since, in the follow-up below, says how Whooper made it.".into(),
+    };
+    fill(
+        &template("review-incremental")?,
+        &BTreeMap::from([
+            ("since_head", since_head.to_string()),
+            ("patch", shown),
+            ("since", since),
+        ]),
+    )
 }
 
 /// What the user posted in each round, such as "a review message and 2 comments", from items.
@@ -658,14 +722,17 @@ fn message_item(m: &Value, posted_github: Option<&Path>) -> String {
     text
 }
 
-/// The section of a review's prompt that lists the user's drafts from the PR's previous review that
+/// The section of a review's prompt that lists the findings and drafts of the PR's previous review that
 /// the review carries in, prompts/review-carried.md filled in from carry (crate::carried): each draft
 /// with its ID, where it was, whether the user included it, who wrote it, and its text, and the
 /// previous review's head and merge base, with merge_base, this review's.
+/// On a provider (remote, the repo's name and the head), the agent's repository holds only the head
+/// and the merge base, so the section reads what changed since through ask-read git.
 pub fn review_carried(
     whooper: &Whooper,
     carry: &crate::carried::Carry,
     merge_base: &str,
+    remote: Option<(&str, &str)>,
 ) -> Result<String> {
     let short = |sha: &str| sha[..sha.len().min(12)].to_string();
     let (old_head, old_base) = (short(&carry.old_head), short(&carry.old_base));
@@ -709,6 +776,14 @@ pub fn review_carried(
             short(merge_base)
         )
     };
+    let diff_since = match remote {
+        Some((repo, head)) => format!(
+            "`ask-read git {repo} diff {old_head} {} -- <path>`, which runs in Whooper's clone of the repo, since the repository here holds only the head and the merge base,",
+            short(head)
+        ),
+        None => format!("`git diff {old_head} HEAD -- <path>` in the working directory"),
+    };
+    values.insert("diff_since", diff_since);
     values.insert("old_head", old_head);
     values.insert(
         "count",
@@ -1569,6 +1644,7 @@ notes = "notes.md"
                 swarm_agents: 4,
                 swarm_angles: Vec::new(),
                 swarm_timeout: None,
+                fixes_timeout: config::FIXES_TIMEOUT_MINUTES,
                 local: Default::default(),
                 review_skip: Vec::new(),
                 warnings: Vec::new(),
@@ -1643,9 +1719,30 @@ notes = "notes.md"
                 pr,
                 &head,
                 true,
+                false,
             )
             .unwrap()
         };
+        // On a provider ask-read pr has no checkout to give, so the section names ask-read git alone.
+        let remote = review_stack(
+            &w,
+            "claude",
+            &run,
+            "example-org/example-repo",
+            101,
+            &head,
+            true,
+            true,
+        )
+        .unwrap();
+        assert!(
+            remote.contains("`ask-read pr` doesn't run here"),
+            "{remote}"
+        );
+        assert!(!remote.contains("ask-read pr example-org"), "{remote}");
+        assert!(
+            section(101).contains("`ask-read pr example-org/example-repo <n>` checks every file")
+        );
         let text = section(101);
         for want in [
             "search the 26 later PRs in the stack (#102 to #127) for it.",
@@ -1744,7 +1841,7 @@ notes = "notes.md"
         for entry in fs::read_dir(config::root().join("prompts")).unwrap() {
             let path = entry.unwrap().path();
             // writing.md, purpose.md, places.md, explainer.md, test-runs.md, and the review's stack,
-            // follow-up, and carried-drafts sections are parts the other prompts include.
+            // follow-up, carried-drafts, and what-changed sections are parts the other prompts include.
             let part = [
                 "writing.md",
                 "purpose.md",
@@ -1754,6 +1851,7 @@ notes = "notes.md"
                 "review-stack.md",
                 "review-follow-up.md",
                 "review-carried.md",
+                "review-incremental.md",
             ];
             // same-findings.md answers only true or false, which nobody reads as prose.
             let answers_only = ["same-findings.md"];
@@ -2066,7 +2164,7 @@ notes = "notes.md"
         let write =
             |saved: &Value| fs::write(run.join(crate::follow_up::FILE), saved.to_string()).unwrap();
         write(&saved);
-        let text = review_follow_up(&w, &run, None).unwrap();
+        let text = review_follow_up(&w, &run, None, false).unwrap();
         assert!(text.contains("and posted 1 comment on GitHub."), "{text}");
         assert!(!text.contains("#### m:"), "{text}");
 
@@ -2075,7 +2173,7 @@ notes = "notes.md"
             "body": "Did you consider a batch route?", "body_changed": true,
             "replies": [{"author": "alice", "created_at": "2031-07-28T02:00:00Z", "body": "Not yet.", "url": null}]});
         write(&saved);
-        let text = review_follow_up(&w, &run, None).unwrap();
+        let text = review_follow_up(&w, &run, None, false).unwrap();
         assert!(
             text.contains("and posted a review message and 1 comment on GitHub."),
             "{text}"
@@ -2131,7 +2229,7 @@ notes = "notes.md"
                 {"id": "r2-c1", "round": 2, "kind": "comment", "github_id": 120, "url": "u120", "path": "c.txt", "line": 5,
                  "commit": "h1", "body": "And here?", "replies": [], "resolved": false, "outdated": true, "settled": false}]});
         fs::write(run.join(crate::follow_up::FILE), saved.to_string()).unwrap();
-        let text = review_follow_up(&w, &run, None).unwrap();
+        let text = review_follow_up(&w, &run, None, false).unwrap();
         for line in [
             "Sam reviewed this PR in 2 rounds and posted each on GitHub: round 1 at `h7` on 2031-07-27 (2 comments), round 2 at `h1` on 2031-07-29 (1 comment).",
             "#### r1-c1: `a.txt` line 3 at `h7` ([on GitHub](u70))\n\n> Why 3?",

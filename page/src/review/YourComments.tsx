@@ -14,6 +14,7 @@ const STATUS: Record<FollowUpStatus | "unchecked", string> = {
   answer_wrong: "Answer doesn't hold",
   open: "Still open",
   no_ask: "No ask",
+  doesnt_hold: "Comment was wrong",
   unchecked: "Not checked",
 };
 
@@ -102,13 +103,13 @@ export function yourComments(followUp: FollowUp | null | undefined, overview: Ov
 /** "5 of 8 addressed · 1 doesn't hold · 2 from round 1 still open · 1 resolved on GitHub but not fixed
  * · review message still open", as whooper-status words it: the items fixed or answered in a way that
  * holds, settled ones by the status that settled them, of all there are to address (a message that asks
- * nothing is none), those whose fix or answer doesn't hold, how many of each earlier round still wait
+ * nothing, or a comment that was wrong itself, is none), those whose fix or answer doesn't hold, how many of each earlier round still wait
  * on the author, how many GitHub shows resolved without a fix that holds, and whether the newest
  * round's message is still open. */
 export const addressedText = (comments: YourComment[]) => {
   const done = comments.filter((comment) => comment.status === "fixed" || comment.status === "answered").length;
   const wrong = comments.filter((comment) => doesntHold(comment.status)).length;
-  const total = comments.filter((comment) => comment.status !== "no_ask").length;
+  const total = comments.filter((comment) => comment.status !== "no_ask" && comment.status !== "doesnt_hold").length;
   const newest = Math.max(0, ...comments.map((comment) => comment.round ?? 0));
   const earlier = new Map<number, number>();
   for (const comment of comments) {
@@ -216,7 +217,8 @@ function CommentItem(props: { store: PageStore; comment: YourComment; rounds: bo
 /**
  * The reply the follow-up drafted in the thread of a comment whose fix or answer doesn't hold, which
  * whooper-submit posts as a reply in that thread, or to a review message, which it posts as a
- * comment in the PR's conversation that quotes the message: it starts included, and its buttons are Leave out
+ * comment in the PR's conversation that quotes the message, or the retraction of a comment that was
+ * wrong itself, which whooper-submit posts in its thread before it resolves the thread: it starts included, and its buttons are Leave out
  * (Include once left out), Edit, whose editor saves on ⌘↵ and cancels on Esc, and Discard, which takes
  * it out of the drafts (whooper draft remove). Each change goes to the host as a whooper-draft request,
  * and the card's line says what it did or why it failed. While the review takes no more changes, the
@@ -264,7 +266,7 @@ function ThreadReplyDraft(props: { store: PageStore; reply: ThreadReply }) {
     >
       <div class="w-thread-head">
         <p class="w-thread-meta">
-          {isMessage(props.reply.comment) ? "Draft comment on the PR, quoting your message" : "Draft reply in this thread"} · {included() ? "included" : "left out"}
+          {isMessage(props.reply.comment) ? "Draft comment on the PR, quoting your message" : props.reply.kind === "retraction" ? "Draft retraction in this thread, which resolves it" : "Draft reply in this thread"} · {included() ? "included" : "left out"}
         </p>
         <Show when={!editing()}>
           <div class="w-thread-buttons">

@@ -200,7 +200,7 @@ fn retry_the_old_name_of_rerun_still_queues_a_review() {
             (
                 Some(1),
                 String::new(),
-                "usage: whooper rerun (<run-id> | --item <run-id>...) [--force-full]\n".into()
+                "usage: whooper rerun (<ref> | --item <ref>...) [--full], a ref being a run ID or owner/repo#123\n".into()
             ),
             "{args:?}"
         );
@@ -328,7 +328,7 @@ fn rerun_refuses_an_unknown_run_a_review_still_running_and_a_run_without_run_jso
             Some(1),
             String::new(),
             format!(
-                "whooper-rerun: {} has no run.json, which names the PR to review again, and no other run of PR 13 has one\n",
+                "whooper-rerun: {} has no run.json, which names the PR, and no other run of PR 13 has one\n",
                 stopped.display()
             )
         )
@@ -346,7 +346,7 @@ fn rerun_refuses_an_unknown_run_a_review_still_running_and_a_run_without_run_jso
             (
                 Some(1),
                 String::new(),
-                "usage: whooper rerun (<run-id> | --item <run-id>...) [--force-full]\n".into()
+                "usage: whooper rerun (<ref> | --item <ref>...) [--full], a ref being a run ID or owner/repo#123\n".into()
             ),
             "{args:?}"
         );
@@ -356,7 +356,7 @@ fn rerun_refuses_an_unknown_run_a_review_still_running_and_a_run_without_run_jso
 }
 
 #[test]
-fn a_removed_review_that_failed_or_waits_is_not_reviewed_again_until_a_new_request_for_its_pr() {
+fn a_removed_review_that_failed_or_waits_is_not_reviewed_again_at_its_head() {
     let r = Rerun::new();
     let mut once = failed();
     once["failures"] = json!(1);
@@ -367,8 +367,8 @@ fn a_removed_review_that_failed_or_waits_is_not_reviewed_again_until_a_new_reque
         assert_eq!(r.remove(&[id]).status.code(), Some(0));
     }
     assert_eq!(text(&r.w.run(&["select"])), (Some(0), String::new(),
-        "whooper-select: dropped example-org/example-repo#12 first_review: removed by the user\n\
-         whooper-select: dropped example-org/example-repo#13 first_review: removed by the user\n".into()));
+        "whooper-select: dropped example-org/example-repo#12 first_review: taken off the list by you at this head\n\
+         whooper-select: dropped example-org/example-repo#13 first_review: taken off the list by you at this head\n".into()));
     assert!(
         !r.w.state
             .join("rechecks/example-org-example-repo-13.json")
@@ -376,15 +376,20 @@ fn a_removed_review_that_failed_or_waits_is_not_reviewed_again_until_a_new_reque
     );
     assert!(r.run.join("failure.txt").exists() && waits.join("waiting.json").exists());
     assert_eq!(r.select(), Vec::<Value>::new());
-    // A new Slack post asks for PR 13 again, and PR 12 gets new commits: the next round reviews both.
+    // A new Slack post at PR 13's head is held back too; once PR 12 and PR 13 get new commits, the next
+    // round reviews both.
+    r.poll(vec![r.asked_again.clone()]);
+    assert_eq!(r.select(), Vec::<Value>::new());
     let mut moved = r.work.clone();
     moved["head_sha"] = json!("h2");
-    r.poll(vec![moved.clone(), r.asked_again.clone()]);
-    assert_eq!(r.select(), [moved, r.asked_again.clone()]);
+    let mut asked_later = r.asked_again.clone();
+    asked_later["head_sha"] = json!("h8");
+    r.poll(vec![moved.clone(), asked_later.clone()]);
+    assert_eq!(r.select(), [moved, asked_later]);
 }
 
 #[test]
-fn rerunning_a_removed_review_unmarks_it() {
+fn rerunning_a_removed_review_puts_it_back_on_the_list() {
     let r = Rerun::new();
     assert_eq!(r.remove(&[RUN_ID]).status.code(), Some(0));
     let result = r.rerun(&[RUN_ID]);
@@ -392,10 +397,10 @@ fn rerunning_a_removed_review_unmarks_it() {
         (result.status.code(), text(&result).1),
         (
             Some(0),
-            format!("unmarked {RUN_ID} as removed, and {QUEUED}")
+            format!("put example-org/example-repo#12 back on the list, and {QUEUED}")
         )
     );
-    assert!(!r.run.join("removed-by-user").exists());
+    assert!(r.w.intent("example-org/example-repo", 12).is_null());
     assert_eq!(r.select(), std::slice::from_ref(&r.work));
 }
 
@@ -409,7 +414,7 @@ fn undoing_the_removal_of_a_review_that_waits_puts_it_back_on_the_recheck_list()
     assert_eq!(r.remove(&[id]).status.code(), Some(0));
     assert_eq!(
         text(&r.remove(&[id, "--undo"])).1,
-        format!("unmarked {id} (example-org/example-repo#13) as removed\n")
+        "put example-org/example-repo#13 back on the list\n"
     );
     assert_eq!(read_json(&listed), r.ask);
     assert_eq!(r.remove(&[id]).status.code(), Some(0));
@@ -417,9 +422,7 @@ fn undoing_the_removal_of_a_review_that_waits_puts_it_back_on_the_recheck_list()
     assert!(!listed.exists());
     assert_eq!(
         text(&r.remove(&[id, "--undo"])).1,
-        format!(
-            "unmarked {id} (example-org/example-repo#13) as removed, and put it back on the recheck list for the next round\n"
-        )
+        "put example-org/example-repo#13 back on the list, and its waiting review back on the recheck list for the next round\n"
     );
     assert_eq!(r.select(), std::slice::from_ref(&r.ask));
 }

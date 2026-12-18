@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "A review's fixes",
+  "description": "What a fix agent (whooper fixes) writes as .whooper-fixes/fixes.json in its working directory: one entry per comment it was asked about. Whooper saves each fixed entry's commit as a patch under its comment and drops an entry that does not fit.",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "required": ["comment", "status", "reason"],
+    "additionalProperties": false,
+    "properties": {
+      "comment": { "type": "string", "minLength": 1, "description": "The comment's ID, as the brief lists it." },
+      "status": {
+        "enum": ["fixed", "declined", "doesnt_hold"],
+        "description": "fixed with a commit; declined when the fix would delete a feature, make a design decision, or change more than the code the comment is about and its tests; doesnt_hold when the comment is wrong at the head."
+      },
+      "reason": { "type": "string", "minLength": 1, "description": "What the fix changed, why it was declined, or the evidence that the comment does not hold." },
+      "commit": { "type": ["string", "null"], "pattern": "^[0-9a-f]{7,40}$", "description": "The fix's commit, on top of the review's head; null unless fixed." },
+      "tests_run": { "type": "array", "items": { "type": "string" }, "description": "Each test command the agent ran for the fix, and whether it passed." }
+    },
+    "if": { "properties": { "status": { "const": "fixed" } } },
+    "then": { "required": ["commit"], "properties": { "commit": { "type": "string" } } }
+  }
+}

@@ -18,6 +18,8 @@ import {
   type Capture,
   type CaptureSide,
   type CaptureStarted,
+  type Fixes,
+  type FixesStarted,
   type FindingsResult,
   type HostMessage,
   type HostUpdate,
@@ -238,13 +240,13 @@ const replies = (result: FindingsResult, choices: Drafts | undefined) => (result
 
 /** What argues against approving a run, as run_concerns in src/submit.rs lists it: with the drafts, each
  * candidate the review left out, and each comment carried from a finding of the previous review, that
- * they include whose text isn't a nit. */
-function concerns(result: FindingsResult, choices?: Drafts): string[] {
+ * they include whose text isn't a nit; but the comments in fixed, whose fixes submit --with-fixes pushes. */
+function concerns(result: FindingsResult, choices?: Drafts, fixed: string[] = []): string[] {
   const lines: string[] = [];
   if (result.status === "skipped") lines.push(`the review was skipped: ${result.skip_reason}`);
   if (result.approval.verdict !== "approve_once_ci_passes")
     lines.push(`the run's verdict is ${result.approval.verdict}: ${result.approval.reason}`);
-  for (const f of result.findings) if (f.kind !== "nit") lines.push(`finding ${f.id} is a ${f.kind}: ${f.title}`);
+  for (const f of result.findings) if (f.kind !== "nit" && !fixed.includes(f.id)) lines.push(`finding ${f.id} is a ${f.kind}: ${f.title}`);
   for (const d of dropped(result, choices)) {
     const choice = choices?.findings[d.id];
     const label = choice?.included ? (commentLabel(choice.text ?? d.body) ?? "suggestion") : "nit";
@@ -351,6 +353,8 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
   const asks = new Map<string, Ask[]>();
   /** Each run's captures since whooper capture started one, which replace those options.shown gives. */
   const captures = new Map<string, Capture[]>();
+  /** Each run's fixes since whooper fixes started a job, which replace those options.shown gives. */
+  const fixes = new Map<string, Fixes>();
   /** Each run's Ask queues once the page saved one, as whooper ask --queue keeps asks/queue.json. */
   const queues = new Map<string, Record<string, string[]>>();
   // whooper rewrite-places's records by run, and the overviews it rewrote.
@@ -386,10 +390,15 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
   const decisionChanges = new Map<string, DecisionChange[]>();
   /** The runs whose submit claimed submit.json and posts. */
   const posting = new Set<string>();
-  // The reviews the status starts with parked or removed stay so until the page undoes it. The fake
-  // parks a run, where Whooper parks the run's PR.
+  // The reviews the status starts with parked, done, or removed stay so until the page undoes it. As
+  // Whooper's intent.json, a park and a mark as done hold the PR, owner/repo#12, whichever of its runs
+  // was named; the fake marks a removal on the run.
   const start = { ...fixtures.status(), ...options.status }.reviews;
-  const parked = new Set(start.filter((review) => review.hold === "parked").map((review) => review.run_id));
+  const prOf = (review: { repo: string | null; pr: number | null }) => `${review.repo}#${review.pr}`;
+  /** The PRs the page parked (whooper park). */
+  const parked = new Set(start.filter((review) => review.hold === "parked").map(prOf));
+  /** The PRs the page marked done (whooper done), which the fake holds at every head. */
+  const done = new Set(start.filter((review) => review.hold === "done").map(prOf));
   const removed = new Set(start.filter((review) => review.removed_by_user).map((review) => review.run_id));
   /** The runs whose PRs the fake check's sync found merged. */
   const merged = new Set<string>();
@@ -590,7 +599,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     const base: WhooperStatus = { ...fixtures.status(), ...structuredClone(options.status) };
     if (base.cleanups) base.cleanups = base.cleanups.filter((c) => !cleaned.has(c.id));
     for (const review of base.reviews) {
-      review.hold = parked.has(review.run_id) ? "parked" : null;
+      review.hold = parked.has(prOf(review)) ? "parked" : done.has(prOf(review)) ? "done" : null;
       if (merged.has(review.run_id)) review.pr_state = "merged";
       review.removed_by_user = removed.has(review.run_id);
       if (submitted.has(review.run_id)) review.submitted = { event: decisionChanges.get(review.run_id)?.at(-1)?.to ?? draftsOf(review.run_id).event, at: "2031-07-27T15:40:00-07:00" };
@@ -620,7 +629,8 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     }
     // A queued review the page started words how it starts, as Reader::queue does: "follow-up
     // starting…", or "follow-up · 1 ahead".
-    base.queued = base.queued?.map((queued) => {
+    // As select does, a parked PR's review waits for no round.
+    base.queued = base.queued?.filter((queued) => !parked.has(prOf(queued))).map((queued) => {
       if (!queued.run_id || !startsAsked.has(queued.run_id)) return queued;
       const { start, ahead } = userStart();
       const words = startWords(queued.kind, start, ahead).replace(`${queued.kind} queued · `, `${queued.kind} · `);
@@ -651,14 +661,17 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       item.actions = item.actions?.filter((action) => action !== "start-now");
     }
     for (const item of base.items) {
-      const standing = parked.has(item.id) ? "parked" : merged.has(item.id) ? "merged" : submitted.has(item.id) ? "submitted" : null;
+      const review = base.reviews.find((r) => r.run_id === item.id);
+      const hold = review?.hold;
+      const standing = hold === "parked" ? "parked" : merged.has(item.id) ? "merged" : submitted.has(item.id) ? "submitted" : hold === "done" ? "done" : null;
       if (!standing) continue;
       item.group = standing === "parked" ? "parked" : "done";
       item.dot = "idle";
       if (standing === "parked") item.actions = item.actions?.filter((action) => action !== "park");
       if (standing === "submitted") item.actions = item.actions?.filter((action) => action !== "park");
+      if (standing === "done" || standing === "submitted") item.actions = item.actions?.filter((action) => action !== "done");
       // As review_item words it, a parked review and a merged PR's say so in place of the standing.
-      if (standing !== "submitted" && item.detail) item.detail = [...item.detail.split(" · ").slice(0, -1), standing].join(" · ");
+      if (standing !== "submitted" && standing !== "done" && item.detail) item.detail = [...item.detail.split(" · ").slice(0, -1), standing].join(" · ");
     }
     if (lastSync) base.sync = lastSync;
     if (roundStep) base.round = { ...base.round, running: true, step: roundStep };
@@ -701,7 +714,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
           : null,
       cause: r.cause,
       head_sha: r.head_sha,
-      hold: parked.has(runId) ? "parked" : null,
+      hold: parked.has(prOf(r)) ? "parked" : null,
       removed_by_user: removed.has(runId),
       overview: null,
       overview_problems: [],
@@ -717,6 +730,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       ...structuredClone(options.shown?.[runId]),
       ...(asks.has(runId) ? { asks: structuredClone(asks.get(runId)!) } : {}),
       ...(captures.has(runId) ? { captures: structuredClone(captures.get(runId)!) } : {}),
+      ...fixesShown(runId),
       ...(queues.has(runId) ? { ask_queue: structuredClone(queues.get(runId)!) } : {}),
       ...(rewritten.has(runId) ? { overview: structuredClone(rewritten.get(runId)!) } : {}),
       ...(rewrites.has(runId) ? { places_rewrite: structuredClone(rewrites.get(runId)!) } : {}),
@@ -753,7 +767,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     const current = draftsOf(runId);
     if (op === undefined) return structuredClone(current);
     if (submitted.has(runId)) throw new Error(`whooper-draft: ${runId} was already submitted; see its submit.json`);
-    if (op === "include" || op === "leave-out" || op === "text") {
+    if (op === "include" || op === "leave-out" || op === "include-fix" || op === "leave-out-fix" || op === "text") {
       const [finding, text] = rest;
       if (op === "text" && !text?.trim()) throw new Error("whooper-draft: the text is empty; to drop the comment, leave the finding out");
       const result = findingsOf(runId, "whooper-draft");
@@ -766,6 +780,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       if (!ids.includes(finding)) throw new Error(`whooper-draft: the run has no finding ${finding}; its findings are ${ids.join(", ") || "none"}`);
       const choice = (current.findings[finding] ??= { included: false });
       if (op === "text") choice.text = text;
+      else if (op.endsWith("-fix")) choice.fix_included = op === "include-fix";
       else choice.included = op === "include";
     } else if (op === "remove") {
       const [id] = rest;
@@ -832,7 +847,15 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     const choices = draftsOf(runId);
     // The findings, then the candidates the review left out, as draft comments of kind dropped.
     const candidates = dropped(findings, choices).map((d) => ({ ...d, line: d.line ?? 0, draft: d.body, kind: "dropped" as const }));
-    const included = [...findings.findings, ...candidates].filter((f) => choices.findings[f.id]?.included);
+    // With --with-fixes, the comments whose fixes it pushes, as fixes::included picks them.
+    const shownFixes = fixesShown(runId).fixes?.comments ?? {};
+    const fixed = flags.includes("--with-fixes")
+      ? Object.entries(shownFixes)
+          .filter(([id, f]) => f.status === "fixed" && f.patch && f.included && choices.findings[id]?.included)
+          .map(([id]) => id)
+      : [];
+    if (flags.includes("--with-fixes") && fixed.length === 0) throw new Error("whooper-submit: nothing pushed or posted: --with-fixes, but the drafts include no fix");
+    const included = [...findings.findings, ...candidates].filter((f) => choices.findings[f.id]?.included && !fixed.includes(f.id));
     // A carried comment whose line is gone is on no line of the diff.
     const lost = (choices.comments ?? [])
       .filter((c) => c.line === null && choices.findings[c.id]?.included)
@@ -870,13 +893,13 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         }
         return { comment_id: r.github_id, body: `${VETTED}\n\n${labeled}` };
       });
-    if (comments.length === 0 && threadReplies.length === 0 && choices.event === "COMMENT" && !choices.message.trim())
+    if (comments.length === 0 && fixed.length === 0 && threadReplies.length === 0 && choices.event === "COMMENT" && !choices.message.trim())
       throw new Error(
         "whooper-submit: nothing to submit: the drafts include no comment, have no message, and do not approve; change them with bin/whooper-draft",
       );
     const message =
       choices.event === "APPROVE" && !choices.message.trim() ? (comments.length > 0 ? PRE_APPROVAL : "") : choices.message;
-    const unsafe = concerns(findings, choices);
+    const unsafe = concerns(findings, choices, fixed);
     if (choices.event === "APPROVE" && unsafe.length > 0 && !flags.includes("--approve-anyway"))
       return {
         refused: 11,
@@ -895,25 +918,46 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       body: message,
       comments,
       ...(threadReplies.length > 0 ? { replies: threadReplies } : {}),
+      ...(fixed.length > 0 ? { fixes: { repo, branch: `pr-${pr}`, commits: fixed.map((comment) => ({ comment })) } } : {}),
     };
-    return { text: [`Submit this review to ${repo}#${pr}?`, JSON.stringify(request, null, 2)].join("\n"), request };
+    const pushes = fixed.length > 0 ? [`pushes ${fixed.length} fix commit${fixed.length === 1 ? "" : "s"} to ${repo} branch pr-${pr}, then posts the review at the new head`] : [];
+    return { text: [`Submit this review to ${repo}#${pr}?`, ...pushes, JSON.stringify(request, null, 2)].join("\n"), request };
   }
 
-  /** Parks or unparks a run's PR as whooper park does, and prints what it did. It stops a review that
-   * runs; the fake has no review to stop. */
-  function park(runId: string, ...flags: string[]): string {
-    const r = runOf(runId, "whooper-park");
-    const name = `${r.repo}#${r.pr}`;
+  /** Parks or unparks the PR of a run, or of owner/repo#12, as whooper park does, and prints what it
+   * did. It stops a review that runs; the fake has no review to stop. */
+  function park(ref: string, ...flags: string[]): string {
+    const named = /^([^/#\s]+\/[^/#\s]+)#(\d+)$/.exec(ref);
+    const r = named ? { repo: named[1], pr: Number(named[2]) } : runOf(ref, "whooper-park");
+    const name = prOf(r);
     const intent = `prs/${r.repo.replace("/", "-")}-${r.pr}/intent.json`;
     if (flags.includes("--undo")) {
-      if (!parked.delete(runId)) return `${name} is not parked`;
+      if (!parked.delete(name)) return `${name} is not parked`;
       changed([intent]);
       return `unparked ${name}; the next round reviews it when there is work`;
     }
-    if (parked.has(runId)) return `${name} is already parked`;
-    parked.add(runId);
+    if (parked.has(name)) return `${name} is already parked`;
+    done.delete(name);
+    parked.add(name);
     changed([intent]);
-    return `parked ${name}; Whooper starts no review of it until bin/whooper park ${runId} --undo`;
+    return `parked ${name}; Whooper starts no review of it until bin/whooper park ${ref} --undo`;
+  }
+
+  /** Marks the run's PR done, or unmarks it, as whooper done does, and prints what it did. */
+  function markDone(runId: string, ...flags: string[]): string {
+    const r = runOf(runId, "whooper-done");
+    const name = prOf(r);
+    const intent = `prs/${r.repo.replace("/", "-")}-${r.pr}/intent.json`;
+    if (flags.includes("--undo")) {
+      if (!done.delete(name)) return `${name} is not marked done`;
+      changed([intent]);
+      return `unmarked ${name} as done; its review is back in the section it had`;
+    }
+    if (r.outcome === "running") throw new Error("whooper-done: the review is still running; mark it done once it ends");
+    parked.delete(name);
+    done.add(name);
+    changed([intent]);
+    return `marked ${name} done; new commits bring a re-review, and bin/whooper done ${runId} --undo unmarks it`;
   }
 
   /** Marks or unmarks a run as whooper-remove does, and prints what it did. */
@@ -958,20 +1002,22 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         return park(runId, ...flags);
       case "remove":
         return mark(removed, "whooper-remove", "removed", runId, ...flags);
+      case "done":
+        return markDone(runId, ...flags);
       case "stop":
         stopped.add(runId);
         changed([`runs/${runId}/stopped-by-user`]);
-        return `stopped ${runId}; Whooper won't retry it on its own, and bin/whooper rerun ${runId} starts it again`;
-      case "queue-remove": {
-        // As whooper queue remove: the PR's waiting review, a request or one the queue lists, leaves.
+        return `stopped ${runId}; the next round retries it, as any failed review, and bin/whooper park ${runId} holds it back`;
+      case "unqueue": {
+        // As whooper unqueue: the PR's waiting review, a request or one the queue lists, leaves.
         const queued = options.status?.queued ?? [];
         const listed = queued.some((q) => `${q.repo}#${q.pr}` === runId);
         if (!requested.has(runId) && !listed)
-          throw new Error(`whooper queue remove: ${runId} has no review waiting to start; whooper status lists those under queued`);
+          throw new Error(`whooper-unqueue: ${runId} has no review waiting to start; whooper status lists those under queued`);
         requested.delete(runId);
         if (listed) options.status = { ...options.status, queued: queued.filter((q) => `${q.repo}#${q.pr}` !== runId) };
         changed(["rechecks"]);
-        return `took ${runId}'s review off the queue; a new request, or new commits a sync finds, queue it again`;
+        return `took ${runId}'s review off the queue; the next poll, sync, or request may queue it again`;
       }
       case "start-now": {
         const all = marked();
@@ -985,11 +1031,12 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         return how.word === "started" ? `started ${what}` : `queued ${what}${how.tail}`;
       }
       default: {
-        // retry, and review-anyway, which is whooper rerun --force-full.
+        // retry, and review-anyway, which is whooper rerun --full.
         const r = runOf(runId, "whooper-rerun");
         const forced = action === "review-anyway";
         removed.delete(runId);
-        parked.delete(runId);
+        parked.delete(prOf(r));
+        done.delete(prOf(r));
         reruns.set(runId, { at: "2031-07-27T15:40:00-07:00", forced });
         changed([`rechecks/${r.repo.replace("/", "-")}-${r.pr}.json`]);
         const what = `${forced ? "a full review" : "another review"} of ${r.repo}#${r.pr} at ${r.head_sha}`;
@@ -1135,6 +1182,31 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       started.asks.push({ id, ...angle });
     }
     return started;
+  }
+
+  /** A run's fixes as whooper show lists them, each fix included as the drafts choose, else as given. */
+  function fixesShown(runId: string): { fixes?: Fixes } {
+    const given = fixes.get(runId) ?? options.shown?.[runId]?.fixes;
+    if (!given) return {};
+    const shown = structuredClone(given);
+    const choices = drafts.get(runId)?.findings ?? {};
+    for (const [id, fix] of Object.entries(shown.comments)) fix.included = choices[id]?.fix_included ?? fix.included;
+    return { fixes: shown };
+  }
+
+  /** whooper fixes: starts a fix agent, an ask labeled Fixes that runs on, and a job that says
+   * fixing; prints what it started (--json). */
+  async function startFixes(args: string[]): Promise<FixesStarted> {
+    const refusal = options.refuse?.("fixes", args);
+    if (refusal) throw new CallError(refusal);
+    const [runId] = args;
+    const ask = Math.max(0, ...asksOf(runId).map((a) => a.id)) + 1;
+    const before = fixes.get(runId) ?? structuredClone(options.shown?.[runId]?.fixes ?? { jobs: [], comments: {} });
+    const id = Math.max(0, ...before.jobs.map((j) => j.id)) + 1;
+    asks.set(runId, [...asksOf(runId), { id: ask, thread: ask, question: "Fixes: make the fix for each review comment below.", finding: null, status: "asking", swarm: { angle: "fixes", title: "Fixes" } }]);
+    fixes.set(runId, { ...before, jobs: [...before.jobs, { id, ask, status: "fixing", problem: null }] });
+    changed([`runs/${runId}/asks/${ask}.json`, `runs/${runId}/fixes/${id}`]);
+    return { run_id: runId, fixes: id, ask, comments: 1 };
   }
 
   /** whooper capture: starts a capture agent, an ask labeled Change capture that runs on, and a
@@ -1327,12 +1399,13 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     if (action === "ask") return ask(args);
     if (action === "swarm") return swarm(args);
     if (action === "capture") return capture(args);
+    if (action === "fixes") return startFixes(args);
     if (action === "rewrite-places") return rewritePlaces(args);
     if (action === "explain") return explain(args);
     if (action === "explain-code") return explainCode(args);
     if (action === "check") return check();
     await options.wait?.(action, args);
-    if (action === "park" || action === "stop" || action === "remove" || action === "retry" || action === "review-anyway" || action === "start-now" || action === "queue-remove")
+    if (action === "park" || action === "done" || action === "stop" || action === "remove" || action === "retry" || action === "review-anyway" || action === "start-now" || action === "unqueue")
       return actOnRuns(action, args);
     const refusal = options.refuse?.(action, args);
     if (refusal) throw new Error(refusal);

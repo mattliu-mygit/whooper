@@ -282,7 +282,7 @@ mod tests {
         let schema = schema("prompting-time-status.json");
         let item = json!({"id": "r1", "group": "look", "title": "T", "detail": null, "dot": "attention",
             "project": null, "updated_at": "2031-07-30T15:00:00-07:00", "route": "/reviews/r1",
-            "actions": ["skip"]});
+            "actions": ["park"]});
         let status = json!({"format": 2, "agent": {"words": "Running", "dot": "idle"}, "blockers": [],
             "items": [item], "truncated": false});
         check(&status, &schema, "status").unwrap();
@@ -312,7 +312,7 @@ mod tests {
             (
                 "a row action twice, against uniqueItems",
                 "items",
-                with_item("actions", json!(["skip", "skip"])),
+                with_item("actions", json!(["park", "park"])),
             ),
             ("more than 50 items", "items", json!(vec![item.clone(); 51])),
         ] {

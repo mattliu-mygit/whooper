@@ -128,7 +128,7 @@ describe("Request a review", () => {
     const row = reviewing.querySelector<HTMLElement>('[data-row="request:example-org/widgets#302"]')!;
     click(within(row).getByRole("button", { name: /^Actions for / }));
     click(await screen.findByRole("menuitem", { name: "Take off the queue" }));
-    await waitFor(() => expect(host.calls("queue-remove")).toEqual([["example-org/widgets#302"]]));
+    await waitFor(() => expect(host.calls("unqueue")).toEqual([["example-org/widgets#302"]]));
     await waitFor(() => expect(reviewing.querySelector('[data-row="request:example-org/widgets#302"]')).toBeNull());
     expect(reviewing.querySelector('[data-row="request:example-org/widgets#303"]')).not.toBeNull();
   });

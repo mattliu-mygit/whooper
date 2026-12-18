@@ -659,8 +659,54 @@ pub fn start_now(state: &Path, items: &[Object]) -> Vec<Start> {
     }
 }
 
+/// The file in the running round's lock folder that says whooper unqueue took item off that round's
+/// queue: unqueued/<owner>-<repo>-<pr>.json, holding the item. It goes with the round's lock, so it
+/// holds back nothing in a later round.
+fn unqueued_path(state: &Path, item: &Object) -> std::path::PathBuf {
+    let name = work::recheck_path(state, item);
+    state
+        .join("round.lock")
+        .join("unqueued")
+        .join(name.file_name().unwrap_or_default())
+}
+
+/// Takes item, a review the running round's queue holds, off that queue, which drops it before it
+/// starts (dropped); with no round running, there is nothing to take it off.
+pub fn unqueue(state: &Path, item: &Object) -> Result<()> {
+    let path = unqueued_path(state, item);
+    let folder = path.parent().unwrap();
+    // Not create_dir_all: a round that ended has no lock folder, which this must not make again.
+    if let Err(e) = fs::create_dir(folder)
+        && e.kind() != std::io::ErrorKind::AlreadyExists
+    {
+        return Ok(());
+    }
+    fsx::write_file(&path, &serde_json::to_string(item)?, false)?;
+    Ok(())
+}
+
+/// Why the running round drops item from its queue before it starts it, or None when nothing does: the
+/// user's hold on the PR at the item's head (crate::decide::hold), or whooper unqueue took this very
+/// item off the round's queue (unqueue).
+pub fn dropped(state: &Path, item: &Object) -> Option<&'static str> {
+    let hold = crate::decide::hold_at(
+        state,
+        str_of(item, "repo").unwrap_or_default(),
+        item["pr"].as_i64().unwrap_or(0),
+        str_of(item, "head_sha").unwrap_or_default(),
+    );
+    match hold {
+        crate::decide::Hold::Parked => Some("you parked it"),
+        crate::decide::Hold::Done => Some("you marked it done"),
+        crate::decide::Hold::Removed => Some("you took it off the list"),
+        crate::decide::Hold::None => read_object(&unqueued_path(state, item))
+            .is_some_and(|unqueued| &unqueued == item)
+            .then_some("you took it off the queue"),
+    }
+}
+
 /// Waits up to START_WAIT for the running round's queue, as round.json lists it, to no longer hold pr,
-/// as once the round dropped a review the user took off the queue.
+/// as once the round dropped a review the user took off the queue or held back.
 pub fn wait_dropped(state: &Path, pr: &str) {
     let deadline = std::time::Instant::now() + START_WAIT;
     while std::time::Instant::now() < deadline {
@@ -925,14 +971,14 @@ pub fn round(user: bool) -> Result<()> {
                 selected_items.extend(arranged);
                 last_order = order;
             }
-            // A review the user took off the queue (whooper queue remove) leaves it before it starts.
+            // A review the user took off the queue, or held back, leaves it before it starts.
             let mut dropped = false;
             let mut at = next;
             while at < selected_items.len() {
-                if work::unqueued(&state, &selected_items[at]) {
+                if let Some(why) = self::dropped(&state, &selected_items[at]) {
                     let item = selected_items.remove(at);
                     println!(
-                        "--- {} {} not started: you took it off the queue",
+                        "--- {} {} not started: {why}",
                         pr_of(&item),
                         str_of(&item, "kind").unwrap_or("")
                     );

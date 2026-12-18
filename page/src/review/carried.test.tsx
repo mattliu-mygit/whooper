@@ -52,18 +52,33 @@ describe("a draft carried in from the previous review", () => {
     // The comment the review said to check sits at place 2, client.rs's lines.
     press("j");
     const nearby = await within(screen.getByRole("tabpanel")).findByRole("region", { name: "Draft comment on client.rs:2" }, SLOW);
-    expect(nearby.querySelector(".w-thread-meta")?.textContent).toBe("You · draft comment · from your previous review · client.rs:2 · included");
+    expect(nearby.querySelector(".w-thread-meta")?.textContent).toBe("You · draft comment · from your previous review, check nearby · client.rs:2 · included");
     expect(nearby.querySelector(".w-thread-note")).toHaveTextContent("Check this still applies: lines 1–3 changed");
     fireEvent.click(screen.getByRole("button", { name: "Diff" }));
     const question = await card("retry.rs:3");
-    expect(question.querySelector(".w-thread-meta")?.textContent).toBe("Whooper's draft comment · question · from your previous review · retry.rs:3 · included");
+    expect(question.querySelector(".w-thread-meta")?.textContent).toBe("Whooper's draft comment · question · from your previous review, still applies · retry.rs:3 · included");
     expect(question).toHaveTextContent("Why are the fields public?");
     const fixed = await card("retry.rs:5");
     expect(fixed).toHaveClass("w-thread-left-out");
-    expect(fixed.querySelector(".w-thread-meta")?.textContent).toBe("You · draft comment · from your previous review · retry.rs:5 · left out by Whooper");
+    expect(fixed.querySelector(".w-thread-meta")?.textContent).toBe("You · draft comment · from your previous review, fixed · retry.rs:5 · left out by Whooper");
     expect(fixed).toHaveTextContent("Left out by Whooper: Fixed in a1b2c3d: renamed");
     expect(fixed).toHaveTextContent("Name this better.");
     expect(submitBar()).toHaveTextContent("3 included · 0 left out · 2 left out by Whooper");
+  }, 30_000);
+
+  it("says when the review didn't check one, and starts one that doesn't hold left out with the evidence", async () => {
+    const judged = drafts();
+    judged.comments![0].carried = carried("2", "unchecked", { how: "line", note: "Whooper carried this by line; the review didn't check it" });
+    judged.comments![2].carried = carried("you-2", "doesnt_hold", { reason: "Doesn't hold: retry.rs:5 is named by the API" });
+    openReview(RUN, { drafts: judged, safe_to_approve: false });
+    await walkthrough();
+    fireEvent.click(screen.getByRole("button", { name: "Diff" }));
+    const question = await card("retry.rs:3");
+    expect(question.querySelector(".w-thread-meta")?.textContent).toBe("Whooper's draft comment · question · from your previous review, not checked · retry.rs:3 · included");
+    expect(question.querySelector(".w-thread-note")).toHaveTextContent("Whooper carried this by line; the review didn't check it");
+    const wrong = await card("retry.rs:5");
+    expect(wrong.querySelector(".w-thread-meta")?.textContent).toBe("You · draft comment · from your previous review, doesn't hold · retry.rs:5 · left out by Whooper");
+    expect(wrong).toHaveTextContent("Left out by Whooper: Doesn't hold: retry.rs:5 is named by the API");
   }, 30_000);
 
   it("puts one whose line is gone among the other draft comments, on its file alone", async () => {

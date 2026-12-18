@@ -1,0 +1,563 @@
+//! whooper fixes: makes a fix for each comment of a review the user included, so the comments with
+//! one clear answer can carry it. An agent, an ask in a swarm checkout of its own
+//! (ask_workspace::Pool::Swarm) on the swarm's AI and model, first confirms each comment holds, then
+//! fixes only nits, bug fixes, and redundant code whose fix changes only the code the comment is about
+//! and its tests, one commit per comment, and lists what it did in .whooper-fixes/fixes.json
+//! (schemas/fixes.json). When its ask ends, Whooper saves each commit as a patch in fixes/<n>/ in the
+//! run folder, with whether it applies alone on the review's head. Running it again asks the same
+//! conversation about the comments that have no fix yet.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use serde_json::{Value, json};
+
+use crate::config::Whooper;
+use crate::fsx::{self, Exit, Object, Result};
+
+/// The folder of a run's fix generations, each in a numbered folder of its own.
+pub const DIR: &str = "fixes";
+/// Where a fix agent writes fixes.json: a folder in its working directory, the head checkout of its
+/// workspace, the only place its mode lets it write. It never commits it.
+pub const OUT: &str = ".whooper-fixes";
+/// What a fix agent writes last in OUT.
+const FILE: &str = "fixes.json";
+/// The comments a generation asked the agent to fix, each {id, at, label, text}, written before its
+/// ask starts.
+const SENT: &str = "comments.json";
+/// What Whooper made of the agent's fixes.json when the generation's ask ended (collect).
+const RESULT: &str = "result.json";
+
+fn die(message: impl Into<String>) -> Exit {
+    Exit::new(1, format!("whooper-fixes: {}", message.into()))
+}
+
+/// The folder of generation n of run's fixes.
+pub fn folder(run: &Path, n: u64) -> PathBuf {
+    run.join(DIR).join(n.to_string())
+}
+
+/// The numbers of run's fix generations, oldest first.
+fn generations(run: &Path) -> Vec<u64> {
+    let mut numbers: Vec<u64> = fsx::entries(&run.join(DIR))
+        .iter()
+        .filter(|p| p.is_dir())
+        .filter_map(|p| fsx::name_of(p).parse().ok())
+        .collect();
+    numbers.sort_unstable();
+    numbers
+}
+
+/// The question a fix generation's ask asks: the rule, the steps, and fixes.json's shape, then the
+/// comments; `again` for a generation after the first, in the same conversation.
+pub fn brief(comments: &[Value], again: bool) -> String {
+    let opening = if again {
+        "Fixes again: the comments below have no fix yet. Fix them as before, on top of your earlier commits."
+    } else {
+        "Fixes: make the fix for each review comment below that has one clear answer, one commit per comment, so the reviewer can push them with the review. Your workspace has the review's head checked out and the merge base beside it."
+    };
+    let listed: Vec<String> = comments
+        .iter()
+        .map(|c| {
+            format!(
+                "- {} at {} ({}):\n  {}",
+                c["id"].as_str().unwrap_or_default(),
+                c["at"].as_str().unwrap_or_default(),
+                c["label"].as_str().unwrap_or_default(),
+                c["text"].as_str().unwrap_or_default().replace('\n', "\n  ")
+            )
+        })
+        .collect();
+    format!(
+        "{opening}
+
+For each comment, in order:
+1. Confirm it holds at the head: read the code it names, and run or write a check when that settles it. If it does not hold, change nothing and record status doesnt_hold with the evidence in reason.
+2. Fix only nits, bug fixes, and removing redundant code. Never delete a feature or make a design decision, such as a schema, a table, an API's shape, or reworking a large part of the PR. Fix only when the fix changes just the code the comment is about and its tests, and adds no new file, public API, dependency, or migration. Otherwise change nothing and record status declined with why in reason, such as \"needs a schema change\".
+3. Make the smallest change that fixes it, with a test when it fixes a bug; run the nearest tests; commit only that change with `git commit -m \"Fix: <the comment's title>\"`. Record status fixed, commit (the full SHA, from git rev-parse HEAD), what you changed in reason, and tests_run, each command you ran and whether it passed.
+
+Commit each fix on top of the last; change another comment's commit only when asked to change its fix. Write {OUT}/{FILE} in your working directory last, and never commit it, as schemas/fixes.json in Whooper's folder says: [{{\"comment\": \"<id>\", \"status\": \"fixed\" or \"declined\" or \"doesnt_hold\", \"reason\": \"…\", \"commit\": \"<sha>\" or null, \"tests_run\": [\"…\"]}}], one entry for every comment you were asked about in this conversation, and write it again after any change. Whooper saves each commit as a patch under its comment.
+
+Your answer: each comment's status in one line. Push, post, and comment nowhere.
+
+The comments:
+{}",
+        listed.join("\n")
+    )
+}
+
+/// whooper fixes <run-id> [--json]: starts a fix agent on the review's included comments that have no
+/// fix yet, an ask (`whooper ask <run-id> --fixes <n>`) in a session of its own, which goes on after
+/// this command ends, and returns once the ask wrote its record, saying which ask and generation it is.
+pub fn fixes(args: &[String]) -> Result<()> {
+    let usage = || die("usage: whooper fixes <run-id> [--json]");
+    let (mut run_id, mut as_json) = (None, false);
+    for arg in args {
+        match arg.as_str() {
+            "--json" => as_json = true,
+            _ if run_id.is_none() && !arg.starts_with("--") => run_id = Some(arg.clone()),
+            _ => return Err(usage()),
+        }
+    }
+    let run_id = run_id.ok_or_else(usage)?;
+    let whooper = Whooper::load()?;
+    let run = crate::status::run_dir(&whooper.state, &run_id, "whooper-fixes")?;
+    let (n, ask, count) = start(&run, &run_id)?;
+    if as_json {
+        println!(
+            "{}",
+            fsx::pretty(&json!({"run_id": run_id, "fixes": n, "ask": ask, "comments": count}))
+        );
+    } else {
+        println!(
+            "Started fixing {} as ask {ask}; the fixes show under their comments once it is done.",
+            fsx::plural(count, "comment", "comments")
+        );
+    }
+    Ok(())
+}
+
+/// Starts fix generation n of run: refuses a submitted review, one whose fix agent still runs, and one
+/// with no included comment to fix (wanted); writes the comments in the generation's folder, under
+/// the next free number, and starts its ask. Returns the generation's number, the ask's, and how many
+/// comments it fixes.
+fn start(run: &Path, run_id: &str) -> Result<(u64, u64, usize)> {
+    if run.join("submit.json").exists() {
+        return Err(die("the review was submitted, so its comments take no fix"));
+    }
+    if read_all(run)["jobs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|j| j["status"] == "fixing")
+    {
+        return Err(die("its fix agent still runs; ask again once it ends"));
+    }
+    let comments = wanted(run);
+    if comments.is_empty() {
+        return Err(die("no included comment needs a fix"));
+    }
+    fs::create_dir_all(run.join(DIR))?;
+    let mut n: u64 = 1;
+    while let Err(e) = fs::create_dir(folder(run, n)) {
+        if e.kind() != std::io::ErrorKind::AlreadyExists {
+            return Err(e.into());
+        }
+        n += 1;
+    }
+    fsx::write_file(
+        &folder(run, n).join(SENT),
+        &fsx::pretty(&json!(comments)),
+        false,
+    )?;
+    let started = crate::swarm::start_ask(
+        run,
+        run_id,
+        &["--fixes".to_string(), n.to_string()],
+        &crate::swarm::Options::default(),
+        "fix",
+        |ask| ask["fixes"] == json!(n),
+    );
+    match started {
+        Ok(ask) => Ok((n, ask, comments.len())),
+        Err(e) => {
+            let _ = fs::remove_dir_all(folder(run, n));
+            Err(Exit::new(
+                e.code,
+                e.message.replacen("whooper-swarm:", "whooper-fixes:", 1),
+            ))
+        }
+    }
+}
+
+/// The comments a new generation fixes: each draft comment the user included, but a question, which
+/// has no fix, and one whose fix is current (fixed, for the comment's text as it is now).
+fn wanted(run: &Path) -> Vec<Value> {
+    let fixed = read_all(run)["comments"].clone();
+    let Some(Value::Object(drafts)) = crate::prompt::draft_comments(run) else {
+        return vec![];
+    };
+    drafts
+        .into_iter()
+        .filter(|(id, c)| {
+            c["included"] == true
+                && c["label"] != "question"
+                && !(fixed[id]["status"] == "fixed" && fixed[id]["stale"] == false)
+        })
+        .map(|(id, c)| json!({"id": id, "at": c["at"], "label": c["label"], "text": c["text"]}))
+        .collect()
+}
+
+/// The question of `whooper ask <run-id> --fixes <n>`, and the conversation it asks in: the first fix
+/// generation's ask, for a later generation, so the agent keeps its checkout and commits.
+pub fn question(run: &Path, n: u64) -> Result<(String, Option<String>)> {
+    let comments = fsx::read_json(&folder(run, n).join(SENT))
+        .and_then(|v| v.as_array().cloned())
+        .ok_or_else(|| die(format!("no fix generation {n} in {}", run.display())))?;
+    let thread = crate::ask::ask_files(run)
+        .iter()
+        .filter_map(|p| crate::ask::read_ask(p))
+        .find(|a| a["fixes"].is_u64() && a["id"] == a["thread"])
+        .and_then(|a| a["id"].as_u64())
+        .map(|id| id.to_string());
+    Ok((brief(&comments, thread.is_some()), thread))
+}
+
+/// The generation an ask of run collects into when it ends: its own, for a generation's ask, or else,
+/// for a follow-up the user asked in the fix conversation, the newest generation.
+pub fn collects_into(run: &Path, record: &Value, root: Option<&Value>) -> Option<u64> {
+    record["fixes"].as_u64().or_else(|| {
+        root.filter(|r| r["fixes"].is_u64())?;
+        generations(run).last().copied()
+    })
+}
+
+/// git in folder, with no external diff tool from the environment; what it printed, or its error
+/// output.
+fn git(folder: &Path, args: &[&str], index: Option<&Path>) -> std::result::Result<String, String> {
+    let mut command = Command::new("git");
+    command
+        .arg("-C")
+        .arg(folder)
+        .args(args)
+        .env_remove("GIT_EXTERNAL_DIFF")
+        .env_remove("GIT_DIFF_OPTS")
+        .stdin(Stdio::null());
+    if let Some(index) = index {
+        command.env("GIT_INDEX_FILE", index);
+    }
+    let out = command.output().map_err(|e| e.to_string())?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    } else {
+        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+    }
+}
+
+/// Whether text names a commit as fixes.json may: 7 to 40 hex digits, so git never reads it as an
+/// option.
+fn is_sha(text: &str) -> bool {
+    (7..=40).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Reads fixes.json from the fix agent's working directory, head, into generation n of run: each entry
+/// that fits schemas/fixes.json and names a comment the conversation was asked about, with its
+/// comment's text then; for each fixed one, its commit as a patch (git format-patch), which must sit
+/// on top of the review's head, whether it applies alone on the head, and else the earlier fixes it
+/// depends on. Writes result.json, with the
+/// entries it dropped and why, or the problem that kept it from reading any.
+pub fn collect(head: &Path, run: &Path, n: u64) {
+    let into = folder(run, n);
+    let result = read_fixes(head, run, &into).unwrap_or_else(|problem| json!({"problem": problem}));
+    let _ = fsx::write_file(&into.join(RESULT), &fsx::pretty(&result), false);
+}
+
+fn read_fixes(head: &Path, run: &Path, into: &Path) -> std::result::Result<Value, String> {
+    let written = head.join(OUT).join(FILE);
+    if !written.is_file() {
+        return Err(format!("the agent ended without writing {FILE}"));
+    }
+    let list = fsx::read_json(&written)
+        .and_then(|v| v.as_array().cloned())
+        .ok_or_else(|| format!("{FILE} is not a JSON list"))?;
+    let schema = fsx::read_json(&crate::config::root().join("schemas/fixes.json"))
+        .ok_or("Whooper has no schemas/fixes.json")?;
+    let reviewed = fsx::read_json(&run.join("run.json")).unwrap_or_default()["head_sha"]
+        .as_str()
+        .filter(|h| is_sha(h))
+        .ok_or("the review's run.json names no head")?
+        .to_string();
+    // Each comment the conversation was asked about, with its text as the newest generation sent it.
+    let mut sent = Object::new();
+    for k in generations(run) {
+        for c in fsx::read_json(&folder(run, k).join(SENT))
+            .and_then(|v| v.as_array().cloned())
+            .unwrap_or_default()
+        {
+            sent.insert(c["id"].as_str().unwrap_or_default().to_string(), c);
+        }
+    }
+    let (mut fixes, mut dropped) = (Vec::new(), Vec::new());
+    for (i, entry) in list.iter().enumerate() {
+        let place = format!("{FILE}[{i}]");
+        if let Err(why) = crate::schema::check(entry, &schema["items"], &place) {
+            dropped.push(json!(why));
+            continue;
+        }
+        let id = entry["comment"].as_str().unwrap_or_default();
+        let Some(comment) = sent.get(id) else {
+            dropped.push(json!(format!(
+                "{place} names comment {id}, which it was not asked to fix"
+            )));
+            continue;
+        };
+        let mut fix = entry.clone();
+        fix["text"] = comment["text"].clone();
+        if entry["status"] == "fixed" {
+            let commit = entry["commit"].as_str().unwrap_or_default();
+            let patch = is_sha(commit)
+                .then_some(())
+                .ok_or_else(|| "it is not a commit's SHA".to_string())
+                .and_then(|()| {
+                    git(
+                        head,
+                        &["merge-base", "--is-ancestor", &reviewed, commit],
+                        None,
+                    )
+                })
+                .and_then(|_| {
+                    (git(head, &["rev-parse", commit], None)?.trim() != reviewed)
+                        .then_some(())
+                        .ok_or_else(|| "it is the head itself".to_string())
+                })
+                .and_then(|()| git(head, &["format-patch", "-1", "--stdout", commit], None))
+                .and_then(|p| {
+                    (!p.trim().is_empty())
+                        .then_some(p)
+                        .ok_or_else(|| "it changes nothing".into())
+                });
+            let patch = match patch {
+                Ok(patch) => patch,
+                Err(why) => {
+                    dropped.push(json!(format!(
+                        "{place}: commit {commit} is no fix on top of the review's head: {why}"
+                    )));
+                    continue;
+                }
+            };
+            let name = format!("{i}.patch");
+            fs::write(into.join(&name), &patch).map_err(|e| e.to_string())?;
+            fix["patch"] = json!(name);
+            fix["applies_alone"] = json!(applies(head, &reviewed, &[&into.join(&name)]));
+        }
+        fixes.push(fix);
+    }
+    // A fix that doesn't apply alone depends on each earlier fix under its commit after which it
+    // applies; when no one of them is enough, on all of those that touch a file it touches.
+    let committed: Vec<(String, String, PathBuf)> = fixes
+        .iter()
+        .filter_map(|f| {
+            let id = f["comment"].as_str()?.to_string();
+            Some((
+                id,
+                f["commit"].as_str()?.to_string(),
+                into.join(f["patch"].as_str()?),
+            ))
+        })
+        .collect();
+    let touched = |commit: &str| -> Vec<String> {
+        git(
+            head,
+            &["diff", "--name-only", &format!("{commit}^"), commit],
+            None,
+        )
+        .unwrap_or_default()
+        .lines()
+        .map(String::from)
+        .collect()
+    };
+    for fix in fixes.iter_mut().filter(|f| f["applies_alone"] == false) {
+        let commit = fix["commit"].as_str().unwrap_or_default().to_string();
+        let patch = into.join(fix["patch"].as_str().unwrap_or_default());
+        let under: Vec<&(String, String, PathBuf)> = committed
+            .iter()
+            .filter(|(_, c, _)| *c != commit)
+            .filter(|(_, c, _)| {
+                git(head, &["merge-base", "--is-ancestor", c, &commit], None).is_ok()
+            })
+            .collect();
+        let mut depends: Vec<&String> = under
+            .iter()
+            .filter(|(_, _, before)| applies(head, &reviewed, &[before, &patch]))
+            .map(|(id, _, _)| id)
+            .collect();
+        if depends.is_empty() {
+            let files = touched(&commit);
+            depends = under
+                .iter()
+                .filter(|(_, c, _)| touched(c).iter().any(|f| files.contains(f)))
+                .map(|(id, _, _)| id)
+                .collect();
+        }
+        fix["depends_on"] = json!(depends);
+    }
+    Ok(json!({"fixes": fixes, "dropped": dropped, "problem": null}))
+}
+
+/// Whether patches apply one after another on commit head, checked in a throwaway index, so no
+/// checkout changes.
+fn applies(folder: &Path, head: &str, patches: &[&Path]) -> bool {
+    let Ok(dir) = tempfile::tempdir() else {
+        return false;
+    };
+    let index = dir.path().join("index");
+    git(folder, &["read-tree", head], Some(&index)).is_ok()
+        && patches.iter().all(|p| {
+            let p = p.display().to_string();
+            git(folder, &["apply", "--cached", &p], Some(&index)).is_ok()
+        })
+}
+
+/// The run's fixes for whooper show: `jobs`, each generation oldest first, with its number, the ask
+/// that makes it, and its status: fixing until Whooper read its fixes.json, then done, or failed with
+/// why when the ask ended without one it could read; and `comments`, by comment ID, the
+/// newest fix of each, with its status, reason, commit, tests_run, patch (the patch's text), whether
+/// it applies alone and what it depends on, whether it is stale, made for a text the comment no longer
+/// has, and whether it is included: the user's choice in drafts.json (fix_included), else whether it
+/// is fixed, current, and applies alone.
+pub fn read_all(run: &Path) -> Value {
+    let asks: Vec<Value> = crate::ask::ask_files(run)
+        .iter()
+        .filter_map(|p| crate::ask::read_ask(p))
+        .filter(|a| a["fixes"].is_u64())
+        .collect();
+    let drafts = crate::submit::read_drafts(run).unwrap_or_default();
+    let now = crate::prompt::draft_comments(run).unwrap_or_default();
+    let (mut jobs, mut comments) = (Vec::new(), Object::new());
+    for n in generations(run) {
+        let Some(ask) = asks.iter().find(|a| a["fixes"] == json!(n)) else {
+            continue;
+        };
+        let into = folder(run, n);
+        let result = fsx::read_json(&into.join(RESULT));
+        let (status, problem) = match (&result, ask["status"].as_str()) {
+            // Whooper reads fixes.json just before the ask's record says it ended.
+            (Some(r), _) if r["problem"].is_null() => ("done", Value::Null),
+            (Some(r), _) => ("failed", r["problem"].clone()),
+            (None, Some("asking")) => ("fixing", Value::Null),
+            (None, Some("stopped")) => ("failed", json!("the fix agent was stopped")),
+            (None, _) => (
+                "failed",
+                json!(
+                    ask["error"]
+                        .as_str()
+                        .unwrap_or("the fix agent ended without its fixes")
+                ),
+            ),
+        };
+        jobs.push(json!({"id": n, "ask": ask["id"], "status": status, "problem": problem, "dropped": result.as_ref().map(|r| r["dropped"].clone())}));
+        for fix in result
+            .iter()
+            .flat_map(|r| r["fixes"].as_array().cloned().unwrap_or_default())
+        {
+            let id = fix["comment"].as_str().unwrap_or_default().to_string();
+            let mut fix = fix.clone();
+            let stale = now[&id]["text"] != fix["text"];
+            let patch = fix["patch"]
+                .as_str()
+                .and_then(|name| fsx::read_text(&into.join(name)));
+            let ready = fix["status"] == "fixed" && fix["applies_alone"] == true && !stale;
+            fix["patch"] = json!(patch);
+            fix["stale"] = json!(stale);
+            fix["generation"] = json!(n);
+            fix["included"] = json!(
+                drafts["findings"][&id]["fix_included"]
+                    .as_bool()
+                    .unwrap_or(ready)
+            );
+            if let Some(f) = fix.as_object_mut() {
+                for key in ["commit", "applies_alone", "depends_on"] {
+                    f.entry(key).or_insert(Value::Null);
+                }
+            }
+            comments.insert(id, fix);
+        }
+    }
+    json!({"jobs": jobs, "comments": comments})
+}
+
+/// A fix whooper submit --with-fixes pushes: its comment's ID and its patch.
+pub struct Included {
+    pub comment: String,
+    pub patch: PathBuf,
+}
+
+/// The fixes whooper submit --with-fixes pushes, in the order they apply: the newest fix of each
+/// comment the drafts include whose fix they include too (read_all's included), in the order the agent
+/// made them, generation by generation and each in its fixes.json's order, but after the fixes it
+/// depends on. Refuses one that depends on a fix left out, which would not apply without it.
+pub fn included(run: &Path) -> Result<Vec<Included>> {
+    let shown = read_all(run)["comments"].clone();
+    let now = crate::prompt::draft_comments(run).unwrap_or_default();
+    // Each comment's newest patch, the newest generation's last, with what it depends on.
+    let mut made: Vec<(String, PathBuf, Vec<String>)> = Vec::new();
+    for n in generations(run) {
+        let result = fsx::read_json(&folder(run, n).join(RESULT)).unwrap_or_default();
+        for fix in result["fixes"].as_array().into_iter().flatten() {
+            let id = fix["comment"].as_str().unwrap_or_default().to_string();
+            made.retain(|(c, _, _)| *c != id);
+            let pushed = shown[&id]["generation"] == json!(n)
+                && shown[&id]["status"] == "fixed"
+                && shown[&id]["included"] == true
+                && now[&id]["included"] == true;
+            if let (true, Some(name)) = (pushed, fix["patch"].as_str()) {
+                let needs = fix["depends_on"].as_array().into_iter().flatten();
+                let needs = needs.filter_map(|d| d.as_str().map(String::from)).collect();
+                made.push((id, folder(run, n).join(name), needs));
+            }
+        }
+    }
+    let mut ordered: Vec<Included> = Vec::new();
+    let mut missing = Vec::new();
+    // Each fix after those it needs; made holds no cycle, since a fix depends only on earlier commits.
+    fn place(
+        at: usize,
+        made: &[(String, PathBuf, Vec<String>)],
+        ordered: &mut Vec<Included>,
+        missing: &mut Vec<String>,
+    ) {
+        let (id, patch, needs) = &made[at];
+        if ordered.iter().any(|f| f.comment == *id) {
+            return;
+        }
+        for need in needs {
+            match made.iter().position(|(c, _, _)| c == need) {
+                Some(before) => place(before, made, ordered, missing),
+                None => missing.push(format!("  the fix for {id} needs the fix for {need}\n")),
+            }
+        }
+        ordered.push(Included {
+            comment: id.clone(),
+            patch: patch.clone(),
+        });
+    }
+    for at in 0..made.len() {
+        place(at, &made, &mut ordered, &mut missing);
+    }
+    if !missing.is_empty() {
+        crate::fail!(
+            "whooper-submit: nothing pushed or posted: these fixes need fixes that are left out:\n{}Include those with bin/whooper draft <run-id> include-fix <id>, or leave these out with leave-out-fix.",
+            missing.concat()
+        );
+    }
+    Ok(ordered)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sha_is_hex_and_never_an_option() {
+        assert!(is_sha("1a2b3c4"));
+        assert!(is_sha(&"f".repeat(40)));
+        assert!(!is_sha("--output=x"));
+        assert!(!is_sha("HEAD"));
+        assert!(!is_sha("abc"));
+    }
+
+    #[test]
+    fn the_brief_lists_each_comment_with_its_place_and_label() {
+        let comments =
+            [json!({"id": "2", "at": "a.txt:2", "label": "nit", "text": "Trim it.\nTwice."})];
+        let first = brief(&comments, false);
+        assert!(first.starts_with("Fixes: make the fix"), "{first}");
+        assert!(
+            first.contains("- 2 at a.txt:2 (nit):\n  Trim it.\n  Twice."),
+            "{first}"
+        );
+        assert!(first.contains(".whooper-fixes/fixes.json"), "{first}");
+        assert!(brief(&comments, true).starts_with("Fixes again:"));
+    }
+}

@@ -3534,7 +3534,7 @@ fn capture_refuses_what_it_cannot_start() {
         ),
         (
             vec!["ask", RUN_ID, "Why?", "--capture", "1"],
-            "--capture starts a conversation with the capture's brief",
+            "--capture and --fixes start a conversation with their brief",
         ),
         (
             vec!["show", RUN_ID, "--capture", "1", "0", "middle"],

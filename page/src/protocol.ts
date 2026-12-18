@@ -83,8 +83,9 @@
 //   ask <run-id> --resume <n> --json
 //                              bin/whooper-ask: starts ask n's stalled agent again in its session,
 //                              keeping its answer so far and steps; prints the saved Ask
-//   submit <run-id> [--approve-anyway] [--allow-mentions]
-//                              bin/whooper-submit, after Prompting Time's confirmation
+//   submit <run-id> [--approve-anyway] [--allow-mentions] [--with-fixes]
+//                              bin/whooper-submit, after Prompting Time's confirmation; with
+//                              --with-fixes, it pushes the included fixes to the PR's branch first
 //   review-message <run-id>    bin/whooper review-message show: the posted review's message as
 //                              GitHub has it now, a PostedMessage, before the user edits it
 //   edit-review-message <run-id> --was <sha256> <text>
@@ -205,8 +206,10 @@ export interface WhooperStatus {
     cause: Cause | null;
     head_sha: string | null;
     pr_head_sha: string | null;
-    /** "parked" while the user parked the review's PR (whooper park), else null. */
-    hold: "parked" | null;
+    /** "parked" while the user parked the review's PR (whooper park); "done" or "removed" while the user
+     * marked it done (whooper done) or took it off the lists (whooper remove) at this review's head; else
+     * null. */
+    hold: "parked" | "done" | "removed" | null;
     removed_by_user: boolean;
     /** The PR's state as the last sync read it, or null. */
     pr_state?: "open" | "merged" | "closed" | null;
@@ -646,6 +649,16 @@ export interface PostedMessage {
   edits: MessageEdit[];
 }
 
+/** run.json's scope: whether the review read only what changed since since_head, the head of the PR's
+ * earlier review it builds on, null when it has none, and else why it read the whole PR, such as "the
+ * reviewed head is gone" (src/rereview.rs). A replay, local work, a reply check, and a review by an older
+ * Whooper have none. */
+export interface ReviewScope {
+  incremental: boolean;
+  since_head: string | null;
+  reason: string | null;
+}
+
 /** `bin/whooper-show <run-id>`; its header describes each field. */
 export interface Shown {
   run_id: string;
@@ -654,7 +667,7 @@ export interface Shown {
    * GitHub since the review was queued, as after its parent PR merged, holds the note the review page
    * shows, such as "Base changed since queued: #4510 merged, now based on master"; an older Whooper
    * leaves it out. */
-  run: { repo: string; pr: number; head_sha?: string; agent?: string; base_change?: { note: string } | null; local?: LocalWork | null } | null;
+  run: { repo: string; pr: number; head_sha?: string; agent?: string; base_change?: { note: string } | null; local?: LocalWork | null; scope?: ReviewScope } | null;
   title: string | null;
   author: string | null;
   /** not_reviewed when GitHub merged or closed the PR before the review got its commits. */
@@ -679,6 +692,8 @@ export interface Shown {
   /** The agents' captures of what the change does (whooper capture), oldest first; an older Whooper
    * leaves it out. */
   captures?: Capture[];
+  /** The fixes made for the review's comments (whooper fixes); an older Whooper leaves it out. */
+  fixes?: Fixes;
   /** submit.json once whooper-submit posted. */
   submitted: Submitted | null;
   cause: Cause | null;
@@ -686,8 +701,10 @@ export interface Shown {
   /** rebased.json, with where each finding and added comment sits at the new head by ID, or null for
    * one whose line has no place there; null when no rebase carried the review. */
   rebased?: (Rebased & { lines: Record<string, { path: string; side: "LEFT" | "RIGHT"; line: number } | null> }) | null;
-  /** "parked" while the user parked the review's PR (whooper park), else null. */
-  hold: "parked" | null;
+  /** "parked" while the user parked the review's PR (whooper park); "done" or "removed" while the user
+   * marked it done (whooper done) or took it off the lists (whooper remove) at this review's head; else
+   * null. */
+  hold: "parked" | "done" | "removed" | null;
   removed_by_user: boolean;
   overview: Overview | null;
   /** Each part of overview.json Whooper left out or trimmed; left out by an older Whooper. */
@@ -835,8 +852,9 @@ export type FollowUpReply = { author: string; created_at: string; body: string; 
 
 /** What a follow-up review says became of one comment the user posted: fixed and answered when the
  * fix or answer holds, fixed_incorrectly and answer_wrong when it doesn't, which an older follow-up
- * never says, and for a review message alone (m, r1-m, ...), no_ask when it asks nothing. */
-export type FollowUpStatus = "fixed" | "fixed_incorrectly" | "answered" | "answer_wrong" | "open" | "no_ask";
+ * never says, for a review message alone (m, r1-m, ...), no_ask when it asks nothing, and for a
+ * comment alone, doesnt_hold when the comment itself was wrong, which Whooper drafts a retraction of. */
+export type FollowUpStatus = "fixed" | "fixed_incorrectly" | "answered" | "answer_wrong" | "open" | "no_ask" | "doesnt_hold";
 
 /** One image of a PR's description: its type, such as image/png, once Whooper saved it, or why it
  * didn't, such as "GitHub answered HTTP 404". */
@@ -962,6 +980,48 @@ export interface CaptureStarted {
   ask: number;
 }
 
+/** What whooper fixes --json prints: the generation it started, its ask, and how many comments it fixes. */
+export interface FixesStarted {
+  run_id: string;
+  fixes: number;
+  ask: number;
+  comments: number;
+}
+
+/** One run of the fix agent (whooper fixes): fixing until Whooper read its fixes.json, then done, or
+ * failed with why; dropped lists the entries Whooper dropped and why. */
+export interface FixJob {
+  id: number;
+  ask: number;
+  status: "fixing" | "done" | "failed";
+  problem: string | null;
+  dropped?: string[] | null;
+}
+
+/** The newest fix of one comment, as the fix agent listed it in fixes.json (schemas/fixes.json), with
+ * what Whooper found: its patch, whether it applies alone on the head, the fixes it depends on, whether
+ * the comment's text changed since (stale), and whether submitting with fixes committed pushes it
+ * (included). */
+export interface Fix {
+  comment: string;
+  status: "fixed" | "declined" | "doesnt_hold";
+  reason: string;
+  commit: string | null;
+  tests_run?: string[];
+  patch: string | null;
+  applies_alone: boolean | null;
+  depends_on: string[] | null;
+  stale: boolean;
+  included: boolean;
+  generation: number;
+}
+
+/** A review's fixes: each run of the fix agent, oldest first, and the newest fix of each comment by ID. */
+export interface Fixes {
+  jobs: FixJob[];
+  comments: Record<string, Fix>;
+}
+
 /** A red box around a region that differs, in a screenshot's pixels. */
 export interface CaptureBox {
   x: number;
@@ -1049,12 +1109,16 @@ export interface DroppedComment {
 }
 
 /** A reply a follow-up drafted in the thread of a comment the user posted whose fix or answer doesn't
- * hold, from findings.json's thread_replies as whooper-show keeps it: whooper-submit posts it as a
- * reply in that thread on GitHub. */
+ * hold, from findings.json's thread_replies as whooper-show keeps it, or the retraction Whooper drafts
+ * of a comment that was wrong itself: whooper-submit posts it as a reply in that thread on GitHub, and
+ * resolves the thread after a retraction. */
 export interface ThreadReply {
   /** reply-r1-c2 for the reply to r1-c2, reply-r2-m for the reply to round 2's review message (reply-c1
-   * and reply-m from before rounds). */
+   * and reply-m from before rounds), retract-r1-c2 for the retraction of r1-c2. */
   id: string;
+  /** retraction for a retraction, which posts as written, counts for nothing against approving, and
+   * resolves its thread; thread_reply, or absent from an older Whooper, for any other. */
+  kind?: "thread_reply" | "retraction";
   /** The item it answers, by its ID in follow-up.json, such as r1-c2, or r2-m for a review message. */
   comment: string;
   /** That comment's GitHub ID and link; null for a review message, which has no thread. */
@@ -1090,7 +1154,7 @@ export interface Drafts {
   event: "APPROVE" | "COMMENT";
   message: string;
   /** Per finding or added comment ID. */
-  findings: Record<string, { included: boolean; text?: string }>;
+  findings: Record<string, { included: boolean; text?: string; fix_included?: boolean }>;
   /** The comments added on lines of the diff, `whooper draft add`, as you-1, you-2, and so on, in
    * the order added; absent before the first. */
   comments?: AddedComment[];
@@ -1127,13 +1191,14 @@ export interface AddedComment {
 }
 
 /** Where a draft carried in from the PR's previous review came from: that review's run and draft ID;
- * whether it still applies, may need a look (check_nearby), is fixed, or lost its line, all but the
- * last as the review said, or by line when Whooper moved it by line; the quiet note the card shows,
- * such as "Check this still applies: lines 40–48 changed"; and, for one Whooper starts left out, why. */
+ * whether it still applies, may need a look (check_nearby), is fixed, or doesn't hold, as the review
+ * said, or when it said nothing, unchecked or line_gone as Whooper moved it by line (a review from
+ * before unchecked says still_applies by line); the quiet note the card shows, such as "Check this
+ * still applies: lines 40–48 changed"; and, for one Whooper starts left out, why. */
 export interface Carried {
   run_id: string;
   id: string;
-  status: "still_applies" | "check_nearby" | "fixed" | "line_gone";
+  status: "still_applies" | "check_nearby" | "fixed" | "doesnt_hold" | "unchecked" | "line_gone";
   how: "review" | "line";
   note?: string;
   reason?: string;
@@ -1397,6 +1462,8 @@ export interface Review {
   examples: Examples | null;
   /** The agents' captures of what the change does, oldest first (Shown's captures). */
   captures: Capture[];
+  /** The fixes made for the review's comments (Shown's fixes). */
+  fixes: Fixes;
   /** places.patch, which shows each place's lines with 3 lines around them; null for a review from
    * before whooper-review saved it, whose places show from `patch`. */
   places_patch: string | null;
@@ -1410,6 +1477,8 @@ export interface Review {
   head_sha: string | null;
   /** The AI that ran the review, run.json's agent, such as codex; null or left out when it has none. */
   agent?: string | null;
+  /** run.json's scope, what the review read; null or left out when it has none. */
+  scope?: ReviewScope | null;
   /** What run.json's base_change says, such as "Base changed since queued: #4510 merged, now based on
    * master", when the PR's base changed on GitHub after the review was queued; null or left out else. */
   base_change?: string | null;
@@ -1502,7 +1571,7 @@ export interface PlacesRewrite {
 /** One whooper-draft change: include <id>, leave-out <id>, text <id> <text>, add <path> <side> <line>
  * <text> [--from-ask <ask>], remove <id>, approve, comment, or message <text>. */
 export type DraftChange =
-  | { op: "include" | "leave-out"; finding: string }
+  | { op: "include" | "leave-out" | "include-fix" | "leave-out-fix"; finding: string }
   | { op: "text"; finding: string; text: string }
   | { op: "add"; path: string; side: "LEFT" | "RIGHT"; line: number; text: string; fromAsk?: number; fromPlace?: string }
   | { op: "remove"; finding: string }

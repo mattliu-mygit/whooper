@@ -16,10 +16,7 @@ fetching:
   is quick: `ask-read git {{repo}} diff --stat {{head}} <later head>` lists the files the PRs above
   this one change, `ask-read git {{repo}} diff {{head}} <later head> -- <path>` shows how, and
   `ask-read git {{repo}} grep -n <word> <head>` searches one PR's head.
-- `ask-read pr {{repo}} <n>` checks every file of PR n's head out read-only and prints the head's
-  commit on its first line and the folder on its second. Read and search that folder with
-  {{file_tools}}. A checkout of a large repo takes 10 seconds or more, so check out at most 10 PRs
-  in this review.
+{{pr_checkout}}
 
 Run each as its own {{shell}} call that starts with `ask-read`, with no variables, `;`, or `&&`.
 

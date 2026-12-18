@@ -5,6 +5,7 @@ import { overlayOpen, typing } from "../keys";
 import { draftFindings, threadReplies, type PageStore } from "../store";
 import { plural } from "../text";
 import { MessageMarkers } from "./answerDrafts";
+import { FixesLine } from "./Fixes";
 
 /**
  * The review's decision in the walkthrough: Comment or Approve, which whooper-draft saves at once, the
@@ -19,7 +20,7 @@ import { MessageMarkers } from "./answerDrafts";
 export function DecideBar(props: { store: PageStore; active: boolean; open: boolean; onOpen(): void; onHide(): void; onEditDrafts(): void }) {
   const store = props.store;
   const decision = createDecision(store);
-  const { busy, error, event } = decision;
+  const { busy, error, event, withFixes } = decision;
   const total = () => draftFindings(store.state.review!).length + threadReplies(store.state.review!).length;
   const name = () => `decide-${store.state.review!.run_id}`;
   const nothingId = createUniqueId();
@@ -69,11 +70,21 @@ export function DecideBar(props: { store: PageStore; active: boolean; open: bool
           {plural(total(), "draft comment")}: {decision.counts()}
         </span>
         <label class="decide-choice">
-          <input type="radio" name={name()} checked={event() === "COMMENT"} disabled={busy()} onChange={() => decision.choose("COMMENT")} /> Comment
+          <input type="radio" name={name()} checked={event() === "COMMENT" && !withFixes()} disabled={busy()} onChange={() => decision.choose("COMMENT")} /> Comment
         </label>
         <label class="decide-choice">
-          <input type="radio" name={name()} checked={event() === "APPROVE"} disabled={busy()} onChange={() => decision.choose("APPROVE")} /> Approve
+          <input type="radio" name={name()} checked={event() === "APPROVE" && !withFixes()} disabled={busy()} onChange={() => decision.choose("APPROVE")} /> Approve
         </label>
+        <Show when={decision.fixable()}>
+          <label class="decide-choice">
+            <input type="radio" name={name()} checked={event() === "COMMENT" && withFixes()} disabled={busy()} onChange={() => decision.choose("COMMENT", true)} />{" "}
+            Comment with fixes committed
+          </label>
+          <label class="decide-choice">
+            <input type="radio" name={name()} checked={event() === "APPROVE" && withFixes()} disabled={busy()} onChange={() => decision.choose("APPROVE", true)} />{" "}
+            Approve with fixes committed
+          </label>
+        </Show>
         <button type="button" class="decide-edit" onClick={() => props.onEditDrafts()}>
           Edit drafts in Diff
         </button>
@@ -86,6 +97,7 @@ export function DecideBar(props: { store: PageStore; active: boolean; open: bool
           onChange={() => decision.saveMessage()}
         />
         <MessageMarkers store={store} />
+        <FixesLine store={store} />
         <span class="decide-spacer" />
         <Show when={store.state.draftsSaid}>
           {(text) => (

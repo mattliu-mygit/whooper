@@ -235,7 +235,7 @@
             "properties": {
               "id": { "type": "string", "pattern": "^(r[1-9][0-9]*-)?(c[1-9][0-9]*|m)$", "description": "The item's ID in the facts: a comment such as r1-c2, or a review message such as r2-m; c1 and m in a follow-up from before rounds." },
               "summary": { "type": "string", "minLength": 1, "maxLength": 200, "description": "What the comment or message asked, in at most 12 words." },
-              "status": { "enum": ["fixed", "fixed_incorrectly", "answered", "answer_wrong", "open", "no_ask"], "description": "fixed and answered when the fix or answer holds; fixed_incorrectly and answer_wrong when it does not; no_ask only for a review message (m, r1-m, ...) that asks nothing, which is left out of the counts." },
+              "status": { "enum": ["fixed", "fixed_incorrectly", "answered", "answer_wrong", "open", "no_ask", "doesnt_hold"], "description": "fixed and answered when the fix or answer holds; fixed_incorrectly and answer_wrong when it does not; no_ask only for a review message (m, r1-m, ...) that asks nothing, which is left out of the counts; doesnt_hold only for a comment (r1-c2, ...) that was itself wrong, with the evidence, which Whooper drafts a retraction of and leaves out of the counts." },
               "evidence": { "type": "string", "minLength": 1, "maxLength": 600, "description": "Why: the file and line at the head, what was run, or the words of the reply that answer it." },
               "problem": { "type": "string", "minLength": 1, "maxLength": 600, "description": "For fixed_incorrectly and answer_wrong, required: what is still wrong, in plain words." },
               "path": { "type": ["string", "null"], "description": "The file at the head the evidence points at." },

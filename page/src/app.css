@@ -1404,6 +1404,13 @@ ul {
   inset-block-end: -3px;
 }
 
+/* The section a drag would move its row to: a line around it. */
+.w-section[data-drop="into"] {
+  border-radius: var(--s-radius-sm);
+  outline: 2px solid var(--s-primary);
+  outline-offset: var(--s-space-4);
+}
+
 /* The row j and k selected, which keeps its mark while the focus is elsewhere. */
 .w-row[data-selected] {
   background: var(--s-surface);
@@ -2103,4 +2110,19 @@ ul {
 .w-posted-comment {
   display: grid;
   gap: var(--s-space-4);
+}
+
+/* A comment's fix (review/Fixes.tsx): its status line, Include fix box, and diff under the comment. */
+.w-fix {
+  margin-top: var(--s-space-2);
+}
+.w-fix-include {
+  display: block;
+  margin-bottom: var(--s-space-1);
+}
+.w-fixes-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-space-2);
 }

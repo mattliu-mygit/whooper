@@ -5,7 +5,9 @@
 //!
 //! With `$FAKE_PROVIDER_LOG` set, it records every message: it serves through a copy of itself, and
 //! appends each line Whooper sends to the log as `> <line>` and each line the provider sends as
-//! `< <line>`, so a test can read what was created and check that no message held a secret.
+//! `< <line>`, so a test can read what was created and check that no message held a secret. With
+//! `$FAKE_PROVIDER_DELETE_SECONDS` set too, it holds back each delete that many seconds, as a slow
+//! provider's.
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
@@ -55,7 +57,13 @@ fn recorded(log: &Path) -> std::io::Result<ExitCode> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()?;
-    let mut to_child = child.stdin.take().expect("stdin is piped");
+    let to_child = Arc::new(Mutex::new(child.stdin.take().expect("stdin is piped")));
+    // FAKE_PROVIDER_DELETE_SECONDS holds back each delete that long, as a slow provider's.
+    let delay = std::env::var("FAKE_PROVIDER_DELETE_SECONDS")
+        .ok()
+        .and_then(|s| s.parse::<u64>().ok())
+        .map(std::time::Duration::from_secs);
+    let mut held = Vec::new();
     let from_child = child.stdout.take().expect("stdout is piped");
     let out = std::thread::spawn({
         let file = file.clone();
@@ -63,7 +71,7 @@ fn recorded(log: &Path) -> std::io::Result<ExitCode> {
             let mut stdout = std::io::stdout();
             for line in BufReader::new(from_child).lines() {
                 let Ok(line) = line else { break };
-                let _ = writeln!(file.lock().unwrap(), "< {line}");
+                record(&file, '<', &line);
                 if writeln!(stdout, "{line}")
                     .and_then(|()| stdout.flush())
                     .is_err()
@@ -73,15 +81,33 @@ fn recorded(log: &Path) -> std::io::Result<ExitCode> {
             }
         }
     });
+    let send = |line: &str| {
+        let mut to_child = to_child.lock().unwrap();
+        writeln!(to_child, "{line}").and_then(|()| to_child.flush())
+    };
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { break };
-        let _ = writeln!(file.lock().unwrap(), "> {line}");
-        if writeln!(to_child, "{line}")
-            .and_then(|()| to_child.flush())
-            .is_err()
+        record(&file, '>', &line);
+        let method = serde_json::from_str::<serde_json::Value>(&line)
+            .ok()
+            .and_then(|m| m["method"].as_str().map(str::to_string));
+        if let Some(delay) =
+            delay.filter(|_| matches!(method.as_deref(), Some("delete" | "delete_snapshot")))
         {
+            let to_child = to_child.clone();
+            held.push(std::thread::spawn(move || {
+                std::thread::sleep(delay);
+                let mut to_child = to_child.lock().unwrap();
+                let _ = writeln!(to_child, "{line}").and_then(|()| to_child.flush());
+            }));
+            continue;
+        }
+        if send(&line).is_err() {
             break;
         }
+    }
+    for held in held {
+        let _ = held.join();
     }
     drop(to_child);
     let status = child.wait()?;
@@ -91,4 +117,13 @@ fn recorded(log: &Path) -> std::io::Result<ExitCode> {
     } else {
         ExitCode::FAILURE
     })
+}
+
+/// Appends `<way> <line>` to the log in one write, so the lines of two providers that share the log,
+/// such as a review's and the cleanup a stop starts beside it, never interleave.
+fn record(file: &Mutex<std::fs::File>, way: char, line: &str) {
+    let _ = file
+        .lock()
+        .unwrap()
+        .write_all(format!("{way} {line}\n").as_bytes());
 }

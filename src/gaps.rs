@@ -103,6 +103,12 @@ impl Limit {
         folder: &Path,
         env: &[(&str, &str)],
     ) -> std::result::Result<(i32, String, String), TimeLimit> {
+        // A step of a review on a provider runs its commands in an environment of its own.
+        if let Some(remote) = crate::review::env_step::remote() {
+            return remote
+                .run(program, args, folder, env, self.deadline)
+                .ok_or(TimeLimit);
+        }
         let left = self.left();
         if left.is_zero() {
             return Err(TimeLimit);
@@ -1028,9 +1034,11 @@ fn node_coverage(head: &Path, changed: &Changed, limit: &Limit, seconds: f64) ->
             .find_map(|f| {
                 use std::os::unix::fs::PermissionsExt;
                 let bin = f.join("node_modules/.bin").join(runner);
-                fs::metadata(&bin)
-                    .is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
-                    .then_some(bin)
+                match crate::review::env_step::remote() {
+                    Some(remote) => remote.is_executable(&bin),
+                    None => fs::metadata(&bin).is_ok_and(|m| m.permissions().mode() & 0o111 != 0),
+                }
+                .then_some(bin)
             });
         let Some(program) = program else {
             parts.push(missed(&tools, &format!("its dependencies are not installed: Whooper found no node_modules/.bin/{runner} there or in a folder above it, which the repo's setup script would install")));

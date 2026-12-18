@@ -152,7 +152,7 @@ describe("moving reviews in the queue", () => {
     const { host, reviewing } = await open();
     click(within(rowOf(reviewing, 151)).getByRole("button", { name: "Actions for PR 151" }));
     click(await screen.findByRole("menuitem", { name: "Take off the queue" }));
-    await waitFor(() => expect(host.calls("queue-remove")).toEqual([[PR(151)]]));
+    await waitFor(() => expect(host.calls("unqueue")).toEqual([[PR(151)]]));
     await waitFor(() => expect(titles(reviewing)).not.toContain("PR 151"));
     expect(titles(reviewing)).toHaveLength(4);
   });

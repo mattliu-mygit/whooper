@@ -878,8 +878,9 @@ pub fn check_written_explainer(written: Value) -> Result<(Option<Value>, Vec<Val
 /// follow-up, as follow_up, the IDs of the comments it checks, is None, or when its summary does not
 /// fit; and each of its comments that does not fit, names no ID of follow_up, names one an earlier
 /// comment named, says a fix or answer doesn't hold (fixed_incorrectly, answer_wrong) without the
-/// problem that says why, or says a comment asks nothing (no_ask), which only a review message
-/// (crate::follow_up::is_message) may.
+/// problem that says why, says a comment asks nothing (no_ask), which only a review message
+/// (crate::follow_up::is_message) may, or says a review message doesn't hold (doesnt_hold), which only
+/// a comment, with a thread to retract it in, may.
 fn check_follow_up(
     overview: &mut Value,
     schema: &Value,
@@ -923,6 +924,10 @@ fn check_follow_up(
                 } else if comment["status"] == "no_ask" && !crate::follow_up::is_message(id) {
                     Err(format!(
                         "{id} is no_ask, which only a review message, such as r1-m, may be"
+                    ))
+                } else if comment["status"] == "doesnt_hold" && crate::follow_up::is_message(id) {
+                    Err(format!(
+                        "{id} is doesnt_hold, which only a comment, such as r1-c2, may be"
                     ))
                 } else if matches!(
                     comment["status"].as_str(),
@@ -2112,6 +2117,19 @@ mod tests {
         );
         let (kept, _) = check_overview(written, PATCH, Some(&ids)).unwrap();
         assert_eq!(kept["follow_up"]["comments"], json!([]));
+        // A comment may be wrong itself (doesnt_hold), and Whooper retracts it; a message may not.
+        let written = with(
+            json!({"summary": "s", "comments": [entry("m", "doesnt_hold"), entry("c1", "doesnt_hold")]}),
+        );
+        let (kept, problems) = check_overview(written, PATCH, Some(&with_m)).unwrap();
+        assert_eq!(
+            kept["follow_up"]["comments"],
+            json!([entry("c1", "doesnt_hold")])
+        );
+        assert_eq!(
+            problems[0]["reason"],
+            "m is doesnt_hold, which only a comment, such as r1-c2, may be"
+        );
 
         let whole = json!({"summary": "Fixed one.", "comments": [entry("c1", "fixed")]});
         let (kept, problems) = check_overview(with(whole.clone()), PATCH, None).unwrap();

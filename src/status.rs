@@ -30,7 +30,7 @@ const ROUND_RESULTS: [&str; 4] = ["done", "poll_failed", "interrupted", "skipped
 /// Status format 2 lists at most this many items.
 const STATUS_ITEMS: usize = 50;
 /// The empty file whooper-stop leaves in the folder of a running review it stops, so the review says
-/// the user stopped it and nothing retries it on its own.
+/// the user stopped it; it fails as any review does, and later rounds retry it.
 pub const STOPPED_BY_USER: &str = "stopped-by-user";
 /// The empty file a review leaves in its lock folder once its findings and its PR's record are written,
 /// while its teardown and cleanup go on (src/review.rs): every reader of what runs treats it as ended,
@@ -39,8 +39,9 @@ pub const STOPPED_BY_USER: &str = "stopped-by-user";
 pub const FINISHING: &str = "finishing";
 /// The file a running review's watchdog keeps its progress in (src/watch.rs).
 pub const PROGRESS: &str = "progress.json";
-/// The empty file whooper-remove leaves in the folder of a run the user removed from their lists.
-pub const REMOVED_BY_USER: &str = "removed-by-user";
+/// The empty file whooper-remove leaves in the folder of a local review the user removed from their
+/// lists. Local work has no PR, so no intent (crate::intent), which a PR's review gets instead.
+pub const LOCAL_REMOVED: &str = "removed-by-user";
 /// The file whooper-review leaves in the folder of a review it stopped because GitHub merged or closed
 /// the PR before the review got its commits: {"state": "merged" or "closed"}. Its outcome is
 /// not_reviewed.
@@ -268,7 +269,6 @@ pub struct Review {
     pub findings: Option<Value>,
     pub posted: Option<Object>,
     pub cause: Value,
-    pub removed: bool,
     pub safe: bool,
 }
 
@@ -308,7 +308,6 @@ pub fn read_review(run: &Path, running: &HashMap<String, i64>, schema: &Value) -
         findings,
         posted,
         cause: read_cause(run, outcome),
-        removed: run.join(REMOVED_BY_USER).exists(),
         safe,
     }
 }
@@ -328,7 +327,6 @@ const SUMMARY_FILES: &[&str] = &[
     "diff.patch",
     "overview.json",
     "overview.invalid.json",
-    REMOVED_BY_USER,
     NOT_REVIEWED,
     crate::rebase::REBASED,
     crate::follow_up::FILE,
@@ -369,7 +367,6 @@ fn summarize(run: &Path, schema: &Value) -> Value {
         "safe": review.safe,
         "posted": review.posted.as_ref().map(|s| json!({"event": crate::review_decision::decision(s), "at": modified_unix(&run.join("submit.json"))})),
         "cause": review.cause,
-        "removed": review.removed,
         "title": title,
         "author": author,
         "additions": additions,
@@ -1301,8 +1298,9 @@ impl<'a> Reader<'a> {
                     .iter()
                     .rev()
                     .find(|i| format!("{}#{}", str_of(i, "repo").unwrap_or(""), i["pr"]) == name)
-                    // One the user took off the queue, which the round has yet to drop, waits no more.
-                    .filter(|i| !crate::work::unqueued(self.state, i));
+                    // One the user took off the queue or held back, which the round has yet to drop,
+                    // waits no more.
+                    .filter(|i| crate::round::dropped(self.state, i).is_none());
                 from_round.extend(found.map(|i| (i.clone(), "this-round")));
             }
         }
@@ -1408,7 +1406,8 @@ impl<'a> Reader<'a> {
     }
 
     /// The reviews whooper request queued whose PR's lists show no review to carry them: a PR Whooper
-    /// never reviewed, or whose newest review the user removed. Each is the recheck list's item while
+    /// never reviewed, or whose newest review the user removed, and which the user did not take off
+    /// the list or otherwise hold back at the request's head. Each is the recheck list's item while
     /// its record still says retry, which a review's start replaces, as {repo, pr, title, author,
     /// additions, deletions, changed_files, url, head_sha, queued_at, runs_now, start, ahead, words,
     /// stack, stack_words}, the PR's size as GitHub gave it when whooper request read it, None for a
@@ -1431,8 +1430,11 @@ impl<'a> Reader<'a> {
             if record.as_ref().and_then(|r| str_of(r, "status")) != Some("retry") {
                 continue;
             }
-            if crate::work::newest_run(self.state, repo, pr)
-                .is_some_and(|(run, _)| !run.join(REMOVED_BY_USER).exists())
+            let head = str_of(&item, "head_sha").unwrap_or_default();
+            if crate::decide::hold_at(self.state, repo, pr, head) != crate::decide::Hold::None
+                || crate::work::newest_run(self.state, repo, pr).is_some_and(|(run, _)| {
+                    crate::decide::hold_of_run(self.state, &run) != crate::decide::Hold::Removed
+                })
             {
                 continue;
             }
@@ -1474,12 +1476,12 @@ impl<'a> Reader<'a> {
     /// recheck list unless the list holds the PR, where it stays until a review at its head is done
     /// or fails MAX_FAILURES times, whatever brought the PR in, a Slack ask too. Either gets
     /// through while the record at its head has failed fewer than MAX_FAILURES times. held says
-    /// select drops the PR's items anyway: the user parked the PR or removed the review, or GitHub
-    /// merged or closed the PR, by the last sync or the fetch's look at the recheck list. The value
-    /// is retry: next_round, head_sha, the head the next review takes, or the run's own when none
-    /// comes, failures, how many reviews failed at that head, and max_failures. A record that still
-    /// says running belongs to a review that ended without writing how, which select counts as one
-    /// more failure.
+    /// select drops the PR's items anyway: the user parked the PR, or marked the review done or removed
+    /// it, or GitHub merged or closed the PR, by the last sync or the fetch's look at the recheck list.
+    /// The value is retry: next_round, head_sha, the head the next review takes, or the run's own when
+    /// none comes, failures, how many reviews failed at that head, and max_failures. A record that
+    /// still says running belongs to a review that ended without writing how, which select counts as
+    /// one more failure.
     fn retry(&self, item: &Object, held: bool) -> Option<Value> {
         // A local review has no PR, and no round retries it.
         let key = (
@@ -1530,21 +1532,23 @@ impl<'a> Reader<'a> {
         };
         let item = summary.get("item").and_then(Value::as_object);
         let posted = summary.get("posted").filter(|p| !p.is_null());
-        let hold = match &run.repo {
-            Some(repo) => {
-                crate::decide::hold(crate::intent::read(self.state, repo, run.pr).as_ref())
-            }
-            None => crate::decide::Hold::None,
-        };
-        let parked = hold == crate::decide::Hold::Parked;
-        let removed = summary["removed"] == true;
-        let not_reviewed = ended_review("not_reviewed_reason");
-        let repo = run.repo.clone();
         let head = item
             .and_then(|i| i.get("head_sha"))
             .filter(|h| h.is_string())
             .cloned()
             .unwrap_or(Value::Null);
+        // Local work has no PR, so no intent: its removal is a mark in its run folder.
+        let local = item.is_some_and(|i| i.get("local").is_some_and(|l| !l.is_null()));
+        let hold = match &run.repo {
+            Some(repo) if !local => {
+                crate::decide::hold_at(self.state, repo, run.pr, head.as_str().unwrap_or(""))
+            }
+            _ => crate::decide::Hold::None,
+        };
+        let removed =
+            hold == crate::decide::Hold::Removed || local && run.path.join(LOCAL_REMOVED).exists();
+        let not_reviewed = ended_review("not_reviewed_reason");
+        let repo = run.repo.clone();
         let pr = run.pr;
         let synced = repo
             .as_ref()
@@ -1578,7 +1582,7 @@ impl<'a> Reader<'a> {
             .cloned()
             .unwrap_or(Value::Null);
         let closed = matches!(pr_state.as_str(), Some("merged" | "closed"));
-        let held = parked
+        let held = hold != crate::decide::Hold::None
             || removed
             || closed
             || repo.as_ref().is_some_and(|r| {
@@ -1591,7 +1595,7 @@ impl<'a> Reader<'a> {
             && rerun_at.is_none()
             && !matches!(outcome, "running" | "waiting" | "not_reviewed")
             && posted.is_none()
-            && !parked
+            && hold == crate::decide::Hold::None
             && !removed
             && !closed
             && not_reviewed.is_null();
@@ -2347,6 +2351,15 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
     if review["submitted"].is_null() && group != "parked" && !nothing && repo.is_some() {
         actions.push("park");
     }
+    // Mark done, for a review that ended and still waits on the user's decision, or that the user
+    // parked; done moves it to Done at its head without posting it.
+    let decides = matches!(
+        group,
+        "ready" | "look" | "failed" | "not-reviewed" | "parked"
+    );
+    if !running && decides && review["submitted"].is_null() && repo.is_some() {
+        actions.push("done");
+    }
     if !running {
         actions.push("remove");
     }
@@ -2631,13 +2644,8 @@ pub fn read_status(state: &Path, repos: &Object) -> Result<Value> {
     }
     let to_ask = crate::sync::to_ask(
         state,
-        runs.iter().map(|run| {
-            (
-                run.path.clone(),
-                run.summary["item"].as_object().cloned(),
-                run.summary["removed"] == true,
-            )
-        }),
+        runs.iter()
+            .map(|run| (run.path.clone(), run.summary["item"].as_object().cloned())),
     );
     let since = now.timestamp() - jiff::SignedDuration::from_hours(24 * REVIEW_DAYS);
     let mut reviews = reviews_since(runs, &reader, since);
@@ -3081,8 +3089,9 @@ pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
             result["dropped"] = Value::Array(kept);
             dropped_problems = problems;
         }
-        // The replies the review drafted in the user's threads, as submit::thread_replies keeps them.
-        if result.get("thread_replies").is_some() {
+        // The replies the review drafted in the user's threads, and a follow-up's retractions, as
+        // submit::thread_replies keeps them.
+        if result.get("thread_replies").is_some() || crate::follow_up::read(&run).is_some() {
             let (kept, problems) = submit::thread_replies(&run, &result);
             result["thread_replies"] = Value::Array(kept);
             dropped_problems.extend(problems);
@@ -3132,10 +3141,15 @@ pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
             Value::Null
         }
     };
-    let intent = repo
-        .as_deref()
-        .and_then(|r| crate::intent::read(state, r, pr));
-    let hold = crate::decide::hold(intent.as_ref());
+    // Local work has no PR, so no intent: its removal is a mark in its run folder.
+    let local = item
+        .as_ref()
+        .is_some_and(|i| i.get("local").is_some_and(|l| !l.is_null()));
+    let hold = match (&repo, &head) {
+        (Some(r), Some(h)) if !local => crate::decide::hold_at(state, r, pr, h),
+        _ => crate::decide::Hold::None,
+    };
+    let removed = hold == crate::decide::Hold::Removed || local && run.join(LOCAL_REMOVED).exists();
     let mut shown = json!({
         "run_id": run_id,
         "run": item,
@@ -3156,7 +3170,7 @@ pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
         "head_sha": head,
         "rebased": rebased_at_head(&run, findings.as_ref(), drafts.as_ref()),
         "hold": hold.to_json(),
-        "removed_by_user": review.removed,
+        "removed_by_user": removed,
         "overview": overview,
         "overview_problems": problems,
         "overview_dropped": dropped,
@@ -3188,6 +3202,8 @@ pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
     // Past serde_json's json! limit of keys in one object: the agents' captures of what the change
     // does, with Whooper's red boxes (src/capture.rs).
     shown["captures"] = crate::capture::read_all(&run);
+    // The fixes made for the review's comments, with their patches (src/fixes.rs).
+    shown["fixes"] = crate::fixes::read_all(&run);
     Ok(shown)
 }
 
@@ -3525,15 +3541,20 @@ mod tests {
             json!({"outcome": "running", "verdict": null, "needs_you": false, "ended_at": null});
         for (fields, actions) in [
             (running.clone(), json!(["park"])),
-            (json!({}), json!(["retry", "park", "remove"])),
+            (json!({}), json!(["retry", "park", "done", "remove"])),
             // Review anyway takes Rerun's place for a review the agent declined.
             (
                 json!({"skipped": true, "needs_you": false}),
-                json!(["review-anyway", "park", "remove"]),
+                json!(["review-anyway", "park", "done", "remove"]),
             ),
             (
                 json!({"hold": "parked", "needs_you": false}),
-                json!(["retry", "remove"]),
+                json!(["retry", "done", "remove"]),
+            ),
+            // Done, it has no Mark done.
+            (
+                json!({"hold": "done", "needs_you": false}),
+                json!(["retry", "park", "remove"]),
             ),
             (
                 with_fields(running.clone(), json!({"hold": "parked"})),
@@ -3543,7 +3564,7 @@ mod tests {
             // submitted.
             (
                 json!({"old_places": true}),
-                json!(["retry", "park", "remove", "rewrite-places"]),
+                json!(["retry", "park", "done", "remove", "rewrite-places"]),
             ),
             (
                 json!({"old_places": true, "submitted": {"event": "COMMENT", "at": "x"}, "needs_you": false}),

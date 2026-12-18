@@ -1,13 +1,15 @@
 //! Black-box tests of re-reviews: when the author pushes commits that change a PR's code after a review
 //! the user has not posted or removed, of a PR they did not park, whooper sync puts a review of the
-//! new head on the recheck list, once per head. The PRs live in a local origin (rebases::Rebases), and the helpers
-//! come from follow_ups.rs, whose follow-ups cover the reviews the user posted as a comment.
+//! new head on the recheck list, once per head. The PRs live in a local origin (rebases::Rebases),
+//! and the helpers come from follow_ups.rs, whose follow-ups cover the reviews the user posted as a
+//! comment. A re-review reviews what changed since the earlier review, unless it can't build on it.
 
 use std::fs;
+use std::path::{Path, PathBuf};
 
 use crate::common::*;
-use crate::follow_ups::{LIST, changed_pr, listed, on_github, posted, sync};
-use crate::rebases::{REPO, lines};
+use crate::follow_ups::{LIST, changed_pr, conversation, listed, on_github, posted, sync};
+use crate::rebases::{REPO, Rebases, lines};
 use serde_json::{Value, json};
 
 const REASON: &str = "New commits changed the code since this PR's last review, which you have not posted, so this run reviews the PR again.";
@@ -128,7 +130,7 @@ fn no_re_review_for_a_rebase_a_posted_or_removed_review_a_parked_or_merged_pr_or
         }),
         ("a PR the user parked", "OPEN", |_, run, _, _| park(run)),
         ("a review the user removed", "OPEN", |_, run, _, _| {
-            fs::write(run.join("removed-by-user"), "").unwrap()
+            remove(run)
         }),
         ("a merged PR", "MERGED", |_, _, _, _| {}),
         ("a head reviewed already", "OPEN", |r, _, _, second| {
@@ -169,4 +171,136 @@ fn no_re_review_for_a_rebase_a_posted_or_removed_review_a_parked_or_merged_pr_or
     let synced = sync(&r);
     assert_eq!(synced["message"], "1 with new commits, 1 follow-up queued");
     assert_eq!(listed(&r).unwrap()["kind"], "follow_up");
+}
+
+/// Runs whooper-review on item with a fake agent, and gh answering the conversation read; its run.
+fn rereview(r: &Rebases, item: &Value) -> PathBuf {
+    r.w.fake_claude("");
+    r.w.fake(
+        "gh",
+        r#"case "$*" in
+  *conversation.graphql*) cat "${0%/*}/conversation.json" ;;
+  *) echo "fake gh: unexpected call: gh $*" >&2; exit 1 ;;
+esac"#,
+    );
+    fs::write(
+        r.w.fakes.join("conversation.json"),
+        conversation().to_string(),
+    )
+    .unwrap();
+    let item_path = r.w.root().join("item.json");
+    fs::write(&item_path, item.to_string()).unwrap();
+    let out = r.w.run(&["review", item_path.to_str().unwrap()]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    PathBuf::from(String::from_utf8_lossy(&out.stdout).trim())
+}
+
+#[test]
+fn a_re_review_reviews_only_what_changed_since_the_earlier_review() {
+    let (r, _, first, second) = changed_pr();
+    let run = rereview(&r, &r.item(12, &second, "main"));
+    assert_eq!(
+        read_json(&run.join("run.json"))["scope"],
+        json!({"incremental": true, "since_head": first, "reason": null})
+    );
+    let patch = fs::read_to_string(run.join("since.patch")).unwrap();
+    assert!(
+        patch.contains("-line 15b\n+line 15b, explained\n"),
+        "{patch}"
+    );
+    assert!(!patch.contains("+line fifteen"), "{patch}");
+    let prompt = fs::read_to_string(run.join("prompt.md")).unwrap();
+    for line in [
+        "## What this review reads".to_string(),
+        format!(
+            "Whooper reviewed this PR before, at head `{}`",
+            &first[..12]
+        ),
+        format!("holds `git diff {} {}`", &first[..12], &second[..12]),
+        format!(
+            "Your task is the change in `{}`",
+            run.join("since.patch").display()
+        ),
+    ] {
+        assert!(prompt.contains(&line), "{line}\n---\n{prompt}");
+    }
+}
+
+#[test]
+fn a_re_review_reads_the_whole_pr_when_it_cannot_build_on_the_earlier_review() {
+    type Setup = fn(&Path, &mut Value);
+    let gone = "f".repeat(40);
+    let cases: [(&str, Setup, Option<&str>); 6] = [
+        (
+            "you asked for a full review",
+            |_, item| item["force_full"] = json!(true),
+            None,
+        ),
+        (
+            "the earlier review did not read the whole diff",
+            |run, _| {
+                let mut found = read_json(&run.join("findings.json"));
+                (found["status"], found["skip_reason"]) = (json!("skipped"), json!("Too big."));
+                fs::write(run.join("findings.json"), found.to_string()).unwrap();
+            },
+            None,
+        ),
+        (
+            "the reviewed head is gone",
+            |run, _| {
+                let mut ran = read_json(&run.join("run.json"));
+                ran["head_sha"] = json!("f".repeat(40));
+                fs::write(run.join("run.json"), ran.to_string()).unwrap();
+            },
+            Some(&gone),
+        ),
+        (
+            "no earlier review to build on",
+            |run, _| fs::remove_dir_all(run).unwrap(),
+            None,
+        ),
+        // A review the user removed: its findings aren't carried, so nothing would cover the rest.
+        ("no earlier review to build on", |run, _| remove(run), None),
+        (
+            "the earlier review read this same head",
+            |run, item| item["head_sha"] = read_json(&run.join("run.json"))["head_sha"].clone(),
+            None,
+        ),
+    ];
+    for (reason, setup, since_head) in cases {
+        let (r, earlier, first, second) = changed_pr();
+        let mut item = r.item(12, &second, "main");
+        setup(&earlier, &mut item);
+        let since_head = match reason {
+            "no earlier review to build on" => Value::Null,
+            _ => json!(since_head.unwrap_or(&first)),
+        };
+        let run = rereview(&r, &item);
+        assert_eq!(
+            read_json(&run.join("run.json"))["scope"],
+            json!({"incremental": false, "since_head": since_head, "reason": reason})
+        );
+        assert!(!run.join("since.patch").exists(), "{reason}");
+        let prompt = fs::read_to_string(run.join("prompt.md")).unwrap();
+        assert!(!prompt.contains("## What this review reads"), "{reason}");
+    }
+
+    // The author merges a base that changed the PR's line: its change since doesn't replay onto it.
+    let (r, _, first, _) = changed_pr();
+    r.commit(
+        "main",
+        &[("a.txt", &lines().replace("line 15\n", "line XV\n"))],
+        "main moves",
+    );
+    let merged = lines().replace("line 15\n", "line fifteen\nline 15b, merged\n");
+    let head = r.commit("pr-12-merged", &[("a.txt", &merged)], "merge main");
+    let run = rereview(&r, &r.item(12, &head, "main"));
+    assert_eq!(
+        read_json(&run.join("run.json"))["scope"],
+        json!({"incremental": false, "since_head": first, "reason": "replaying onto the moved base conflicted"})
+    );
 }

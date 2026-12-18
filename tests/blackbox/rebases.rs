@@ -3,7 +3,8 @@
 //! new head, and submit posts it there. The PRs live in a local origin of sample-org/plain-repo, with
 //! the cache's clone of it; gh is a fake that reports the PR's head from the file head, answers a sync's
 //! GraphQL read with graphql.json and its read of review threads with threads.json, saves each review it
-//! is asked to post as posted.json, and adds each reply it is asked to post in a thread to replies.
+//! is asked to post as posted.json, adds each reply it is asked to post in a thread to replies, and
+//! each thread it is asked to resolve to resolved, failing with resolve.err's words when that exists.
 
 use std::fs;
 use std::path::PathBuf;
@@ -65,6 +66,10 @@ case "$*" in
     for arg; do [ "$previous" = --input ] && input="$arg"; previous="$arg"; done
     printf '%s %s\n' "$4" "$(tr -d '\n' < "$input")" >> "$fakes/replies"
     echo '{"id": 3, "html_url": "https://github.com/sample-org/plain-repo/pull/12#issuecomment-3"}' ;;
+  "api graphql "*resolveReviewThread*)
+    printf '%s\n' "${@: -1}" >> "$fakes/resolved"
+    if [ -f "$fakes/resolve.err" ]; then cat "$fakes/resolve.err" >&2; exit 1; fi
+    echo '{"data": {"resolveReviewThread": {"thread": {"isResolved": true}}}}' ;;
   "api graphql "*reviewThreads*)
     if [ -f "$fakes/threads.json" ]; then cat "$fakes/threads.json"; else echo '{"data": {}}'; fi ;;
   "api graphql "*) cat "$fakes/graphql.json" ;;

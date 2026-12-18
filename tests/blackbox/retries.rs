@@ -149,7 +149,7 @@ fn a_failed_review_parked_or_removed_is_not_retried() {
         let why = if command == "park" {
             "parked by you"
         } else {
-            "removed by the user"
+            "taken off the list by you"
         };
         assert!(err.contains(why), "{err}");
     }

@@ -342,7 +342,7 @@ pub fn run_watched(
             _ => None,
         };
         if let Some(step) = place {
-            once = once::on_provider(once, &mut s)?;
+            once = once::on_provider(once, &mut s, step)?;
             step.stage()?;
         }
         if let Some(acp) = s.acp.take() {

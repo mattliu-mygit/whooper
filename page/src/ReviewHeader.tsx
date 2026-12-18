@@ -7,7 +7,7 @@ import type { ReviewMode } from "./review/OverviewReview";
 import { REVIEW_VIEWS, viewHasData, viewListed, type ReviewViews } from "./review/views";
 import type { PageStore } from "./store";
 import { SinceImpactLine } from "./SinceImpact";
-import { aiLabel, PROGRESS_TICK_MS, progressWords, recoveryWords, shortDate, shortSha, sizeWords, startedText, startOf } from "./text";
+import { aiLabel, PROGRESS_TICK_MS, progressWords, recoveryWords, scopeWords, shortDate, shortSha, sizeWords, startedText, startOf } from "./text";
 
 /** "Review 2 · dc0c0bf · 3:12 PM": the version, the commit it reviewed, and when it ended or started. */
 export function versionLabel(review: StatusReview, number: number): string {
@@ -167,7 +167,7 @@ export function ReviewHeader(props: {
         const running = () => review().outcome === "running";
         // A running review whose watchdog saw no activity for [review] stall_minutes (src/watch.rs).
         const stalled = () => running() && !!review().progress?.stalled_since;
-        const stop = () => run("Stopping this review…", () => store.stop(), () => ({ text: "Stopped this review. Whooper won't retry it on its own." }));
+        const stop = () => run("Stopping this review…", () => store.stop(), () => ({ text: "Stopped this review. The next round retries it, as any failed review." }));
         const problem = () => review().outcome === "failed" || review().outcome === "waiting";
         const removed = () => !earlier() && review().removed_by_user;
         const canRerun = () => rerunnable(store);
@@ -235,6 +235,10 @@ export function ReviewHeader(props: {
               {/* The AI that ran the review, from its run.json, once whooper show printed this review. */}
               <Show when={aiLabel(store.state.review?.run_id === review().run_id ? store.state.review.agent : null)}>
                 {(label) => <span class="w-hint w-review-ai">{label()}</span>}
+              </Show>
+              {/* What the review read, what changed since an earlier review or the whole PR, from its run.json. */}
+              <Show when={scopeWords(store.state.review?.run_id === review().run_id ? store.state.review.scope : null)}>
+                {(words) => <span class="w-hint w-review-scope">{words()}</span>}
               </Show>
               <span class="w-spacer" />
               <Show when={running() && !earlier() && !stalled()}>

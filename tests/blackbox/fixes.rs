@@ -1,0 +1,498 @@
+//! Black-box tests of whooper fixes on a finished review of sample-org/plain-repo#12, with a fake
+//! claude that, as the fix agent, commits fixes in its working directory and writes
+//! .whooper-fixes/fixes.json there; and of whooper submit --with-fixes, which pushes them to a bare
+//! repository standing in for GitHub's.
+
+use std::fs;
+use std::path::PathBuf;
+
+use crate::common::*;
+use serde_json::{Value, json};
+
+const RUN_ID: &str = "20310727T010246Z-12";
+
+/// A finished review whose head changes a.txt to eight lines, with five comments on it, each included:
+/// 1 and 3 nits, 2 a bug, 4 a question, 5 a design change; returns the Whooper and the run folder.
+fn review() -> (Whooper, PathBuf) {
+    let w = Whooper::new();
+    let lines = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n";
+    let (_, base) = w.pull_request(&[("a.txt", "one\n")], &[("a.txt", lines)]);
+    let head = w.git(&w.root().join("origin"), &["rev-parse", "pr-12"]);
+    let run = w.state.join("runs").join(RUN_ID);
+    fs::create_dir_all(&run).unwrap();
+    fs::write(
+        run.join("run.json"),
+        json!({"repo": "sample-org/plain-repo", "pr": 12, "head_sha": head,
+               "merge_base": base, "run_id": RUN_ID, "agent": "claude"})
+        .to_string(),
+    )
+    .unwrap();
+    let finding = |id: &str, line: i64, kind: &str| {
+        json!({"id": id, "path": "a.txt", "line": line, "side": "RIGHT", "title": format!("Line {line}"),
+               "draft": format!("Line {line} is wrong."), "kind": kind})
+    };
+    fs::write(
+        run.join("findings.json"),
+        json!({"status": "reviewed", "skip_reason": "",
+               "approval": {"verdict": "look_first", "reason": "Bugs."},
+               "findings": [finding("1", 1, "nit"), finding("2", 8, "caller_visible_bug"),
+                            finding("3", 2, "nit"), finding("4", 3, "question"),
+                            finding("5", 4, "other")]})
+        .to_string(),
+    )
+    .unwrap();
+    let included: serde_json::Map<String, Value> = ["1", "2", "3", "4", "5"]
+        .iter()
+        .map(|id| (id.to_string(), json!({"included": true})))
+        .collect();
+    fs::write(
+        run.join("drafts.json"),
+        json!({"event": "COMMENT", "message": "", "findings": included}).to_string(),
+    )
+    .unwrap();
+    for name in ["log.md", "github.json", "diff.patch", "prompt.md"] {
+        fs::write(run.join(name), "").unwrap();
+    }
+    // On its first ask: fixes 1 on line 1, 2 on line 8, and 3 on line 2, beside 1's fix, so 3's patch
+    // needs 1's; declines 5; lists a comment it was not asked about and an entry that breaks the
+    // schema. Later asks change nothing.
+    w.fake(
+        "claude",
+        r#"fakes="${0%/*}"
+pwd >> "$fakes/cwds"
+if [ ! -f .whooper-fixes/fixes.json ]; then
+  fix() { perl -pi -e "s/^$1\$/$2/" a.txt; git -c user.name=t -c user.email=t@example.com commit -qam "Fix: $1"; git rev-parse HEAD; }
+  c1=$(fix one ONE); c2=$(fix eight EIGHT); c3=$(fix two TWO)
+  mkdir -p .whooper-fixes
+  cat > .whooper-fixes/fixes.json <<EOF
+[{"comment": "1", "status": "fixed", "reason": "Capitalized it.", "commit": "$c1", "tests_run": ["make test: passed"]},
+ {"comment": "2", "status": "fixed", "reason": "Capitalized it.", "commit": "$c2", "tests_run": []},
+ {"comment": "3", "status": "fixed", "reason": "Capitalized it.", "commit": "$c3"},
+ {"comment": "5", "status": "declined", "reason": "needs a schema change"},
+ {"comment": "9", "status": "declined", "reason": "not asked"},
+ {"comment": "1", "status": "fixed", "reason": "no commit"}]
+EOF
+fi
+printf '{"type": "result", "subtype": "success", "result": "%s"}\n' "Fixed 3.""#,
+    );
+    (w, run)
+}
+
+/// Ask n's record once it has its answer.
+fn answered(run: &std::path::Path, n: u64) -> Value {
+    let path = run.join(format!("asks/{n}.json"));
+    let mut record = Value::Null;
+    wait_for(&format!("ask {n}'s answer"), || {
+        record = fs::read_to_string(&path)
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or(Value::Null);
+        record["status"] == "answered"
+    });
+    record
+}
+
+#[test]
+fn fixes_are_saved_as_patches_under_their_comments() {
+    let (w, run) = review();
+    let started: Value = serde_json::from_str(&w.ok(&["fixes", RUN_ID, "--json"])).unwrap();
+    assert_eq!(started["fixes"], 1);
+    // The question has no fix to make.
+    assert_eq!(started["comments"], 4);
+    let record = answered(&run, started["ask"].as_u64().unwrap());
+    assert_eq!(record["fixes"], 1);
+    assert_eq!(record["swarm"]["title"], "Fixes");
+    assert_eq!(record["swarm"]["timeout_minutes"], 30.0);
+    let question = record["question"].as_str().unwrap();
+    assert!(question.starts_with("Fixes: make the fix"), "{question}");
+    assert!(
+        question.contains("- 2 at a.txt:8 (issue):\n  Line 8 is wrong."),
+        "{question}"
+    );
+    assert!(!question.contains("- 4 at"), "{question}");
+
+    let shown: Value = serde_json::from_str(&w.ok(&["show", RUN_ID])).unwrap();
+    let fixes = &shown["fixes"];
+    assert_eq!(fixes["jobs"][0]["status"], "done", "{fixes}");
+    assert_eq!(
+        fixes["jobs"][0]["dropped"].as_array().unwrap().len(),
+        2,
+        "{fixes}"
+    );
+    let comments = &fixes["comments"];
+    for id in ["1", "2"] {
+        assert_eq!(comments[id]["status"], "fixed");
+        assert_eq!(comments[id]["applies_alone"], true, "{id}");
+        assert_eq!(comments[id]["included"], true, "{id}");
+        assert!(
+            comments[id]["patch"]
+                .as_str()
+                .unwrap()
+                .contains("Subject: [PATCH] Fix:")
+        );
+    }
+    assert!(comments["1"]["patch"].as_str().unwrap().contains("+ONE"));
+    assert_eq!(comments["1"]["tests_run"], json!(["make test: passed"]));
+    // 3's patch needs 1's, so it starts left out.
+    assert_eq!(comments["3"]["applies_alone"], false);
+    assert_eq!(comments["3"]["depends_on"], json!(["1"]));
+    assert_eq!(comments["3"]["included"], false);
+    assert_eq!(comments["5"]["status"], "declined");
+    assert_eq!(comments["5"]["reason"], "needs a schema change");
+    assert_eq!(comments["5"]["patch"], Value::Null);
+    assert!(comments.get("4").is_none() && comments.get("9").is_none());
+
+    // The user leaves 2's fix out.
+    w.ok(&["draft", RUN_ID, "leave-out-fix", "2"]);
+    let shown: Value = serde_json::from_str(&w.ok(&["show", RUN_ID])).unwrap();
+    assert_eq!(shown["fixes"]["comments"]["2"]["included"], false);
+}
+
+#[test]
+fn generating_again_asks_the_same_conversation_about_comments_without_a_fix() {
+    let (w, run) = review();
+    let first: Value = serde_json::from_str(&w.ok(&["fixes", RUN_ID, "--json"])).unwrap();
+    let n = first["ask"].as_u64().unwrap();
+    answered(&run, n);
+    // The user changes 1's text, so its fix no longer matches it.
+    w.ok(&["draft", RUN_ID, "text", "1", "Line 1 should shout."]);
+    let shown: Value = serde_json::from_str(&w.ok(&["show", RUN_ID])).unwrap();
+    assert_eq!(shown["fixes"]["comments"]["1"]["stale"], true);
+    assert_eq!(shown["fixes"]["comments"]["1"]["included"], false);
+
+    let again: Value = serde_json::from_str(&w.ok(&["fixes", RUN_ID, "--json"])).unwrap();
+    assert_eq!(again["fixes"], 2);
+    let record = answered(&run, again["ask"].as_u64().unwrap());
+    assert_eq!(record["thread"], n);
+    let question = record["question"].as_str().unwrap();
+    assert!(question.starts_with("Fixes again:"), "{question}");
+    assert!(
+        question.contains("- 1 at a.txt:1 (nit):\n  Line 1 should shout."),
+        "{question}"
+    );
+    assert!(question.contains("- 5 at"), "{question}");
+    assert!(
+        !question.contains("- 2 at") && !question.contains("- 3 at"),
+        "{question}"
+    );
+    // Both asks worked in the conversation's one folder, whose commits the second still has.
+    let cwds = fs::read_to_string(w.fakes.join("cwds")).unwrap();
+    let cwds: Vec<&str> = cwds.lines().collect();
+    assert_eq!(cwds.len(), 2);
+    assert_eq!(cwds[0], cwds[1]);
+    let shown: Value = serde_json::from_str(&w.ok(&["show", RUN_ID])).unwrap();
+    assert_eq!(shown["fixes"]["jobs"][1]["status"], "done");
+    assert_eq!(shown["fixes"]["comments"]["2"]["generation"], 2);
+}
+
+#[test]
+fn fixes_refuses_a_review_with_nothing_to_fix_and_one_submitted() {
+    let (w, run) = review();
+    fs::write(
+        run.join("drafts.json"),
+        json!({"event": "COMMENT", "message": "", "findings": {"4": {"included": true}}})
+            .to_string(),
+    )
+    .unwrap();
+    let out = w.run(&["fixes", RUN_ID]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("no included comment needs a fix"));
+    fs::write(run.join("submit.json"), "{}").unwrap();
+    let out = w.run(&["fixes", RUN_ID]);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("the review was submitted"));
+    assert!(!run.join("fixes").exists());
+}
+
+/// review() with its fixes generated, as fixes_are_saved_as_patches_under_their_comments finds them,
+/// and its diff saved; the PR's branch on GitHub a bare copy of origin that git reaches at
+/// https://github.com/sample-org/plain-repo.git (url.insteadOf in the tests' git config, which also
+/// gives the user's identity); and a fake gh that reads the PR from pr.json, the base branch's rules
+/// from rules, and saves each review it posts as posted-<n>.json. Returns the Whooper, the run, the
+/// bare repository, and the PR's head.
+fn generated() -> (Whooper, PathBuf, PathBuf, String) {
+    let (w, run) = review();
+    let started: Value = serde_json::from_str(&w.ok(&["fixes", RUN_ID, "--json"])).unwrap();
+    answered(&run, started["ask"].as_u64().unwrap());
+    let origin = w.root().join("origin");
+    let ran = read_json(&run.join("run.json"));
+    let (base, head) = (
+        ran["merge_base"].as_str().unwrap(),
+        ran["head_sha"].as_str().unwrap(),
+    );
+    let patch = w.git(&origin, &["diff", "--no-color", base, head]);
+    fs::write(run.join("diff.patch"), patch + "\n").unwrap();
+    let github = w.root().join("github");
+    let bare = github.join("sample-org/plain-repo.git");
+    w.git(
+        &w.root(),
+        &[
+            "clone",
+            "--quiet",
+            "--bare",
+            origin.to_str().unwrap(),
+            bare.to_str().unwrap(),
+        ],
+    );
+    fs::write(
+        w.home.join(".gitconfig"),
+        format!(
+            "[user]\n\tname = Sam Example\n\temail = sam@example.com\n[url \"{}/\"]\n\tinsteadOf = https://github.com/\n",
+            github.display()
+        ),
+    )
+    .unwrap();
+    fs::write(
+        w.fakes.join("pr.json"),
+        json!({"sha": head, "branch": "pr-12", "repo": "sample-org/plain-repo",
+               "maintainer_can_modify": false, "base": "main"})
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(w.fakes.join("rules"), "false").unwrap();
+    w.fake(
+        "gh",
+        r#"fakes="${0%/*}"
+echo "$*" >> "$fakes/calls.log"
+case "$*" in
+  "api repos/sample-org/plain-repo/pulls/12 --jq .head.sha") sed 's/.*"sha":"\([0-9a-f]*\)".*/\1/' "$fakes/pr.json" ;;
+  "api repos/sample-org/plain-repo/pulls/12 --jq "*) cat "$fakes/pr.json" ;;
+  "api repos/sample-org/plain-repo/rules/branches/main?per_page=100 --jq "*) cat "$fakes/rules" ;;
+  "api --method POST repos/sample-org/plain-repo/pulls/12/reviews --input "*)
+    for arg; do [ "$previous" = --input ] && input="$arg"; previous="$arg"; done
+    n=$(ls "$fakes" | grep -c '^posted-')
+    cp "$input" "$fakes/posted-$n.json"
+    echo '{"id": 7001, "html_url": "https://github.com/sample-org/plain-repo/pull/12#pullrequestreview-7001"}' ;;
+  *) echo "fake gh: unexpected call: gh $*" >&2; exit 1 ;;
+esac"#,
+    );
+    (w, run, bare, head.to_string())
+}
+
+/// whooper submit with args, as the user runs it: git's identity from the tests' git config alone.
+fn submit(w: &Whooper, args: &[&str]) -> std::process::Output {
+    let mut command = w.command(&[&["submit", RUN_ID][..], args].concat());
+    for name in [
+        "GIT_AUTHOR_NAME",
+        "GIT_AUTHOR_EMAIL",
+        "GIT_COMMITTER_NAME",
+        "GIT_COMMITTER_EMAIL",
+    ] {
+        command.env_remove(name);
+    }
+    command.output().unwrap()
+}
+
+/// The fingerprint whooper submit --print printed last, after what it printed before it.
+fn printed(out: &std::process::Output) -> (String, String) {
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let fingerprint = text
+        .trim()
+        .lines()
+        .last()
+        .unwrap()
+        .strip_prefix("fingerprint: ")
+        .unwrap()
+        .to_string();
+    (text, fingerprint)
+}
+
+#[test]
+fn submit_with_fixes_pushes_one_commit_per_fix_as_the_user_and_posts_at_the_new_head() {
+    let (w, run, bare, head) = generated();
+    let clone = w.root().join("cache/whooper/repos/sample-org-plain-repo");
+    let branches = w.git(&clone, &["for-each-ref", "refs/heads"]);
+    let worktrees = w.git(&clone, &["worktree", "list"]);
+    let (said, fingerprint) = printed(&submit(&w, &["--with-fixes", "--print"]));
+    assert!(
+        said.contains("pushes 2 fix commits to sample-org/plain-repo branch pr-12, then posts the review at the new head"),
+        "{said}"
+    );
+    let request = read_json(&run.join("submit-request.json"));
+    assert_eq!(request["fixes"]["branch"], "pr-12");
+    assert_eq!(request["fixes"]["commits"].as_array().unwrap().len(), 2);
+    let out = submit(&w, &["--with-fixes", "--expect", &fingerprint]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // Fix 1, then fix 2, each a commit by the user on top of the head; 3's fix stays out.
+    let pushed = w.git(
+        &bare,
+        &[
+            "log",
+            "--reverse",
+            "--format=%s|%an <%ae>",
+            &format!("{head}..pr-12"),
+        ],
+    );
+    assert_eq!(
+        pushed,
+        "Fix: one|Sam Example <sam@example.com>\nFix: eight|Sam Example <sam@example.com>"
+    );
+    let new = w.git(&bare, &["rev-parse", "pr-12"]);
+    let posted = read_json(&w.fakes.join("posted-0.json"));
+    assert_eq!(posted["commit_id"], new.as_str());
+    let body = posted["body"].as_str().unwrap();
+    let short = w.git(&bare, &["log", "--format=%h", "-1", "pr-12"]);
+    assert!(body.starts_with("Pushed fixes:\n- "), "{body}");
+    assert!(body.ends_with(&format!("- {short} Fix: eight")), "{body}");
+    // The fixed comments post no thread; 3, whose fix stays out, the question, and the declined one do.
+    let lines: Vec<i64> = posted["comments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["line"].as_i64().unwrap())
+        .collect();
+    assert_eq!(lines, [2, 3, 4]);
+    assert!(posted.get("fixes").is_none());
+    let saved = read_json(&run.join("submit.json"));
+    assert_eq!(saved["fixes"]["head"], new.as_str());
+    assert_eq!(saved["fixes"]["commits"][0]["comment"], "1");
+    // The clone's branches stay, and its worktree for the push is gone.
+    assert_eq!(w.git(&clone, &["for-each-ref", "refs/heads"]), branches);
+    assert_eq!(w.git(&clone, &["worktree", "list"]), worktrees);
+}
+
+#[test]
+fn submit_with_fixes_posts_nothing_when_the_branch_moved_on_github() {
+    let (w, run, bare, head) = generated();
+    let tree = w.git(&bare, &["rev-parse", "pr-12^{tree}"]);
+    let theirs = w.git(
+        &bare,
+        &[
+            "commit-tree",
+            &tree,
+            "-p",
+            "pr-12",
+            "-m",
+            "the author's push",
+        ],
+    );
+    w.git(&bare, &["update-ref", "refs/heads/pr-12", &theirs]);
+    let out = submit(&w, &["--with-fixes"]);
+    assert_eq!(
+        out.status.code(),
+        Some(10),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("nothing pushed or posted: the PR has new commits since the review"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains(&format!("now {}", &theirs[..12])),
+        "{stderr}"
+    );
+    assert_eq!(w.git(&bare, &["rev-parse", "pr-12"]), theirs);
+    assert!(!w.fakes.join("posted-0.json").exists());
+    assert!(!run.join("submit.json").exists());
+    let record = read_json(
+        &w.state
+            .join(format!("prs/sample-org-plain-repo-12/{head}..json")),
+    );
+    assert_eq!(record["status"], "stale");
+}
+
+#[test]
+fn a_refused_push_posts_each_fix_as_a_suggestion_on_its_comment() {
+    let (w, run, bare, head) = generated();
+    let hook = bare.join("hooks/pre-receive");
+    script(
+        &hook,
+        "echo 'Permission to sample-org/plain-repo.git denied to sam-example.' >&2\nexit 1",
+    );
+    let out = submit(&w, &["--with-fixes"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stdout)
+            .contains("couldn't push the fixes (Permission to sample-org/plain-repo.git denied")
+    );
+    assert_eq!(w.git(&bare, &["rev-parse", "pr-12"]), head);
+    let posted = read_json(&w.fakes.join("posted-0.json"));
+    assert_eq!(posted["commit_id"], head.as_str());
+    let comments = posted["comments"].as_array().unwrap();
+    assert_eq!(comments.len(), 5);
+    let one = comments.iter().find(|c| c["line"] == 1).unwrap();
+    let body = one["body"].as_str().unwrap();
+    assert!(
+        body.ends_with("Line 1 is wrong.\n\n```suggestion\nONE\n```"),
+        "{body}"
+    );
+    assert!(comments.iter().any(|c| {
+        c["line"] == 8
+            && c["body"]
+                .as_str()
+                .unwrap()
+                .ends_with("```suggestion\nEIGHT\n```")
+    }));
+    assert!(
+        read_json(&run.join("submit.json"))["fixes"]["refused"]
+            .as_str()
+            .unwrap()
+            .contains("Permission to")
+    );
+
+    // A fork whose author doesn't allow maintainers' edits: no push at all.
+    let (w, _run, _bare, head) = generated();
+    let mut pr = read_json(&w.fakes.join("pr.json"));
+    pr["repo"] = json!("fork-owner/plain-repo");
+    fs::write(w.fakes.join("pr.json"), pr.to_string()).unwrap();
+    let (said, _) = printed(&submit(&w, &["--with-fixes", "--print"]));
+    assert!(said.contains("won't push the 2 fix commits: the PR's branch is in the fork fork-owner/plain-repo, whose author doesn't let maintainers push to it"), "{said}");
+    let out = submit(&w, &["--with-fixes"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        read_json(&w.fakes.join("posted-0.json"))["commit_id"],
+        head.as_str()
+    );
+}
+
+#[test]
+fn approving_with_fixes_counts_the_fixed_comments_as_addressed_and_warns_of_last_push_rules() {
+    let (w, run, _bare, _head) = generated();
+    let mut findings = read_json(&run.join("findings.json"));
+    findings["approval"] = json!({"verdict": "approve_once_ci_passes", "reason": "Read it."});
+    // Every finding counts but a nit, included or not; 2, a bug, is left.
+    for f in findings["findings"].as_array_mut().unwrap() {
+        if f["id"] == "4" || f["id"] == "5" {
+            f["kind"] = json!("nit");
+        }
+    }
+    fs::write(run.join("findings.json"), findings.to_string()).unwrap();
+    w.ok(&["draft", RUN_ID, "approve"]);
+    // Finding 2's fix is pushed only --with-fixes.
+    assert_eq!(submit(&w, &["--print"]).status.code(), Some(11));
+    let (said, _) = printed(&submit(&w, &["--with-fixes", "--print"]));
+    assert!(!said.contains("warning"), "{said}");
+    fs::write(w.fakes.join("rules"), "true").unwrap();
+    let (said, _) = printed(&submit(&w, &["--with-fixes", "--print"]));
+    assert!(said.contains("warning: main's rules require approval of the most recent push by someone other than its pusher"), "{said}");
+}
+
+#[test]
+fn submit_with_fixes_refuses_a_fix_whose_dependency_stays_out() {
+    let (w, run, _bare, _head) = generated();
+    w.ok(&["draft", RUN_ID, "include-fix", "3"]);
+    w.ok(&["draft", RUN_ID, "leave-out-fix", "1"]);
+    let out = submit(&w, &["--with-fixes", "--print"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("the fix for 3 needs the fix for 1"));
+    assert!(!run.join("submit-request.json").exists());
+}

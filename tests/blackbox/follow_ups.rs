@@ -111,7 +111,7 @@ fn a_sync_queues_one_follow_up_for_each_new_head_once_the_code_changed_after_a_p
     assert_eq!(listed(&r).unwrap()["follow_up"]["head_sha"], first);
 
     // Removing the review it follows up on, the user's step once they posted it, keeps the follow-up.
-    fs::write(run.join("removed-by-user"), "").unwrap();
+    remove(&run);
     r.poll(&[]);
     let (work, said) = r.select();
     assert_eq!(work, vec![listed(&r).unwrap()], "{said}");
@@ -121,7 +121,7 @@ fn a_sync_queues_one_follow_up_for_each_new_head_once_the_code_changed_after_a_p
 fn a_posted_comment_the_user_removed_gets_follow_ups_for_30_days() {
     let (r, run, first, second) = changed_pr();
     posted(&run, &first, "COMMENT");
-    fs::write(run.join("removed-by-user"), "").unwrap();
+    remove(&run);
     on_github(&r, "OPEN", &second);
     let submit = fs::File::options()
         .write(true)
@@ -163,27 +163,18 @@ fn no_follow_up_for_a_rebase_an_approval_a_parked_pr_or_a_merged_pr() {
 
     type Setup = fn(&Path, &str);
     // A review not posted gets a re-review instead (rereviews.rs).
-    let cases: [(&str, &str, Setup); 5] = [
+    let cases: [(&str, &str, Setup); 4] = [
         ("an approval", "OPEN", |run, first| {
             posted(run, first, "APPROVE")
         }),
         ("an approval the user removed", "OPEN", |run, first| {
             posted(run, first, "APPROVE");
-            fs::write(run.join("removed-by-user"), "").unwrap();
+            remove(run);
         }),
         ("a PR the user parked", "OPEN", |run, first| {
             posted(run, first, "COMMENT");
             park(run);
         }),
-        (
-            "a PR the user parked, its review removed",
-            "OPEN",
-            |run, first| {
-                posted(run, first, "COMMENT");
-                park(run);
-                fs::write(run.join("removed-by-user"), "").unwrap();
-            },
-        ),
         ("a merged PR", "MERGED", |run, first| {
             posted(run, first, "COMMENT")
         }),
@@ -343,9 +334,20 @@ esac"#,
             follow.join("follow-up.patch").display()
         ),
         "Add `follow_up` to `overview.json`".into(),
+        // It reviews what the author changed since, not the whole PR again.
+        format!(
+            "Whooper reviewed this PR before, at head `{}`",
+            &first[..12]
+        ),
+        format!(
+            "Your task is the change in `{}`",
+            follow.join("follow-up.patch").display()
+        ),
+        format!("3. Review what changed since `{}`", &first[..12]),
     ] {
         assert!(prompt.contains(&line), "{line}\n---\n{prompt}");
     }
+    assert!(!prompt.contains("Review the PR again"), "{prompt}");
     assert!(!prompt.contains("Looks fine."), "{prompt}");
     // The fetch of the posted head left no ref in the clone.
     let clone = r.w.root().join("cache/whooper/repos/sample-org-plain-repo");
@@ -528,14 +530,14 @@ esac"#,
             &second[..12]
         ),
         format!("holds `git diff {} {}`", &second[..12], &third[..12]),
-        format!("Look hardest at what changed since\n   `{}`", &second[..12]),
+        format!("3. Review what changed since `{}`", &second[..12]),
     ] {
         assert!(prompt.contains(&line), "{line}\n---\n{prompt}");
     }
 }
 
 #[test]
-fn no_chained_follow_up_after_a_later_approval_a_park_or_removing_the_unposted_follow_up() {
+fn no_chained_follow_up_after_a_later_approval_or_a_park() {
     let (r, _, follow, _, second, third) = chained_pr();
     posted(&follow, &second, "APPROVE");
     on_github(&r, "OPEN", &third);
@@ -551,27 +553,25 @@ fn no_chained_follow_up_after_a_later_approval_a_park_or_removing_the_unposted_f
     assert_eq!(sync(&r)["prs"][0]["follow_up_queued"], Value::Null);
     assert_eq!(listed(&r), None);
     unpark(&follow);
-    fs::write(run.join("removed-by-user"), "").unwrap();
+    remove(&run);
     assert_eq!(sync(&r)["prs"][0]["follow_up_queued"], true);
     r.poll(&[]);
     let (work, said) = r.select();
     assert_eq!(work, vec![listed(&r).unwrap()], "{said}");
 
-    // Removing the follow-up the user did not post, the PR's newest review, takes a listed follow-up
-    // off the list, and later syncs no longer read the PR, as for any review removed unposted.
+    // Removing the follow-up the user did not post, the PR's newest review, holds back only its own
+    // head: a follow-up listed for later commits still runs. Later syncs no longer read the PR, as for
+    // any review removed unposted.
     let (r, _, follow, ..) = chained_pr();
     let third = r.git(&["rev-parse", "pr-12"]);
     on_github(&r, "OPEN", &third);
     assert_eq!(sync(&r)["prs"][0]["follow_up_queued"], true);
-    fs::write(follow.join("removed-by-user"), "").unwrap();
-    r.poll(&[]);
-    let (work, said) = r.select();
-    assert!(work.is_empty(), "{said}");
-    assert!(said.contains("removed by the user"), "{said}");
-    assert_eq!(listed(&r), None);
+    remove(&follow);
     let synced = sync(&r);
     assert_eq!(synced["prs"], json!([]), "{synced}");
-    assert_eq!(listed(&r), None);
+    r.poll(&[]);
+    let (work, said) = r.select();
+    assert_eq!(work, vec![listed(&r).unwrap()], "{said}");
 }
 
 /// Adds change to the decision_changes of run's submit.json, as whooper review-decision records it.

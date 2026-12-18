@@ -13,6 +13,7 @@ import {
   type SwarmStarted,
   type CaptureSide,
   type CaptureStarted,
+  type FixesStarted,
   type Drafts,
   type DroppedComment,
   type FileLines,
@@ -193,12 +194,14 @@ function mergedReview(shown: Shown): Review | null {
     test_gaps: shown.test_gaps,
     examples: shown.examples,
     captures: shown.captures ?? [],
+    fixes: shown.fixes ?? { jobs: [], comments: {} },
     places_patch: shown.places_patch ?? null,
     places_rewrite: shown.places_rewrite ?? null,
     explain: shown.explain ?? null,
     code_explains: shown.code_explains ?? [],
     head_sha: shown.run.head_sha ?? null,
     agent: shown.run.agent ?? null,
+    scope: shown.run.scope ?? null,
     base_change: shown.run.base_change?.note ?? null,
   };
 }
@@ -271,9 +274,9 @@ function draftArgs(id: string, change: DraftChange): string[] {
 
 /** The draft comments beyond the review's findings that count as findings against approving once
  * included, each as a finding of the kind its text, as it would post, is labeled: the candidates the
- * review left out, a follow-up's replies in the user's threads, which post as an issue without a
- * label, and the comments carried in from a finding or candidate of the PR's previous review,
- * labeled by the finding's kind when the text has no label. run_concerns in src/submit.rs counts each
+ * review left out, a follow-up's replies in the user's threads but a retraction, which post as an
+ * issue without a label, and the comments carried in from a finding or candidate of the PR's previous
+ * review, labeled by the finding's kind when the text has no label. run_concerns in src/submit.rs counts each
  * but a nit against approving, as it counts findings. One the drafts leave out never posts and counts
  * for nothing. */
 export function countedDrafts(review: Review): Finding[] {
@@ -288,7 +291,7 @@ export function countedDrafts(review: Review): Finding[] {
       return { ...asAdded(c), kind: commentLabel(text) === null ? (c.kind ?? "other") : labelKind(text) };
     });
   const replies = threadReplies(review)
-    .filter((r) => choice(r.id)?.included)
+    .filter((r) => choice(r.id)?.included && r.kind !== "retraction")
     .map((r): Finding => {
       const text = choice(r.id)?.text ?? r.body;
       return { id: r.id, path: r.path ?? "", line: r.line ?? 0, side: "RIGHT", in_diff: true, title: r.title, draft: text, kind: commentLabel(text) === null ? "caller_visible_bug" : labelKind(text) };
@@ -301,6 +304,16 @@ export function countedDrafts(review: Review): Finding[] {
  * one changes only the drafts, which the page reads alone. */
 export function safeToApprove(shown: Pick<Shown, "safe_to_approve"> | null, review: Review): boolean {
   return !!shown?.safe_to_approve && !countedDrafts(review).some((f) => f.kind !== "nit");
+}
+
+/** The IDs of the comments whose fixes whooper submit --with-fixes pushes, as fixes::included in
+ * src/fixes.rs picks them: fixed, with a patch, the fix included, by the drafts' choice when they
+ * have one, which the page reads apart from the fixes, and the comment included too. */
+export function includedFixes(review: Review): string[] {
+  const choice = (id: string) => review.drafts.findings[id];
+  return Object.entries(review.fixes.comments)
+    .filter(([id, f]) => f.status === "fixed" && f.patch && (choice(id)?.fix_included ?? f.included) && choice(id)?.included)
+    .map(([id]) => id);
 }
 
 /** A candidate the review left out as a draft comment of kind dropped; line 0 for one on no line. */
@@ -931,6 +944,18 @@ export function createPageStore(link: HostLink) {
     }
   }
 
+  /** Starts whooper fixes on the open review, an agent that fixes the included comments with no fix
+   * yet, then reads the review again, so the fix job and its conversation show; resolves with what it
+   * started. */
+  async function startFixes(): Promise<FixesStarted> {
+    const id = runId();
+    try {
+      return (await call("fixes", [id, "--json"])) as FixesStarted;
+    } finally {
+      if (openRun() === id) await readReview(id);
+    }
+  }
+
   /** Starts whooper capture on the open review, an agent that shows what the change does by running
    * it, then reads the review again, so the capture and its conversation show; resolves with what it
    * started. */
@@ -1279,7 +1304,7 @@ export function createPageStore(link: HostLink) {
    * one after another, such as 32, 32, and 18 for "Remove all 82"; after each call but the last,
    * progress hears how many runs it has acted on of how many. */
   async function actOn(
-    action: "park" | "stop" | "remove" | "retry" | "review-anyway" | "start-now" | "queue-remove",
+    action: "park" | "done" | "stop" | "remove" | "retry" | "review-anyway" | "start-now" | "unqueue",
     ids: readonly string[],
     flags: string[] = [],
     progress?: (done: number, total: number) => void,
@@ -1507,6 +1532,7 @@ export function createPageStore(link: HostLink) {
     stopAsk,
     startSwarm,
     startCapture,
+    startFixes,
     /** One side of a capture's frame of the open review, a screenshot as a data URL or an output's text. */
     captureSide: async (capture: number, frame: number, side: "base" | "head") =>
       (await readCall("show-review", [runId(), "--capture", String(capture), String(frame), side])) as CaptureSide,

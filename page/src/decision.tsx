@@ -2,7 +2,7 @@ import { createSignal, For, Show } from "solid-js";
 import { Button } from "solid-ditto";
 import { CallError } from "./protocol";
 import type { Review } from "./protocol";
-import { countedDrafts, draftFindings, leftOutByWhooper, safeToApprove, threadReplies, type PageStore } from "./store";
+import { countedDrafts, draftFindings, includedFixes, leftOutByWhooper, safeToApprove, threadReplies, type PageStore } from "./store";
 import { concernWords, isConcern, TITLE } from "./text";
 
 /** whooper-submit's exit code when the review approves a run that is not safe to approve. */
@@ -11,6 +11,8 @@ const NOT_SAFE = 11;
  * or team that the review @-mentions. */
 const MENTIONS = { code: 12, flag: "--allow-mentions", label: "Post anyway" };
 const APPROVE_ANYWAY = { flag: "--approve-anyway", label: "Approve anyway" };
+/** whooper-submit's flag that pushes the included fixes to the PR's branch before it posts. */
+const WITH_FIXES = "--with-fixes";
 /** whooper-submit's exit code when an included comment sits on a line outside the PR's diff, where
  * GitHub takes no comment (OUTSIDE_DIFF_EXIT in lib/whooper.py). No flag lets it through: the user
  * leaves those comments out, or makes their point in the review's message. */
@@ -32,11 +34,12 @@ interface Refusal {
  * flagged findings other than nits, the user included a candidate it left out or a comment carried
  * from a finding of the previous review that is no nit, it didn't read the whole change, or its verdict says to look first. A run with one question says
  * "Whooper flagged a question on this PR: Does retry hold the lock?"; one with several names each
- * title on its own line. The user approves anyway or posts the review as a comment.
+ * title on its own line. The user approves anyway or posts the review as a comment. A comment whose
+ * fix the submit pushes (fixed) is addressed, as whooper-submit --with-fixes counts it.
  */
-function notSafe(review: Review): Refusal {
+function notSafe(review: Review, fixed: string[] = []): Refusal {
   const findings = review.findings;
-  const flagged = [...findings.findings, ...countedDrafts(review)].filter((f) => isConcern(f.kind));
+  const flagged = [...findings.findings, ...countedDrafts(review)].filter((f) => isConcern(f.kind) && !fixed.includes(f.id));
   const sentences = findings.status === "skipped" ? ["Whooper didn't read the whole change."] : [];
   const words = concernWords(flagged.map((f) => f.kind));
   if (flagged.length === 1) sentences.push(`Whooper flagged ${words} on this PR: ${flagged[0].title}`);
@@ -54,7 +57,7 @@ function notSafe(review: Review): Refusal {
 /** The refusal a submit's error is, or null for any other failure, which shows as an error. Prompting
  * Time's confirmation shows whooper-submit's refusal itself, and once the user closes it, the page
  * shows it again here with the button that lets it through. */
-function refusalOf(e: unknown, review: Review): Refusal | null {
+function refusalOf(e: unknown, review: Review, fixed: string[]): Refusal | null {
   if (!(e instanceof CallError)) return null;
   const { exit_code: code, stderr = "" } = e.failure;
   if (code === OUTSIDE_DIFF)
@@ -69,7 +72,7 @@ function refusalOf(e: unknown, review: Review): Refusal | null {
     };
   // The page asks before an approval of a run that is not safe to approve, so this refusal comes only
   // when the run's drafts changed elsewhere, such as with bin/whooper draft, after the page read them.
-  if (code === NOT_SAFE) return notSafe(review);
+  if (code === NOT_SAFE) return notSafe(review, fixed);
   return code === MENTIONS.code ? mentionsRefusal(stderr) : null;
 }
 
@@ -111,6 +114,11 @@ export function createDecision(store: PageStore) {
     [...draftFindings(store.state.review!), ...threadReplies(store.state.review!)].filter((f) => drafts().findings[f.id]?.included).length;
   const [pendingEvent, setPendingEvent] = createSignal<"APPROVE" | "COMMENT" | null>(null);
   const event = () => pendingEvent() ?? drafts().event;
+  // Whether the user chose a choice with fixes committed, which the page keeps, not the drafts; it
+  // counts only while a fix is included.
+  const [fixesChosen, setFixesChosen] = createSignal(false);
+  const fixed = () => includedFixes(store.state.review!);
+  const withFixes = () => fixesChosen() && fixed().length > 0;
   // What the user typed in the message box since the drafts last held it, or null; otherwise the box
   // shows the drafts' message.
   const [typed, setTyped] = createSignal<string | null>(null);
@@ -150,10 +158,11 @@ export function createDecision(store: PageStore) {
     }
   }
 
-  /** Makes the review an approval or a comment with whooper-draft, and resolves with whether it did.
-   * The last submit's refusal goes, since it was of the other choice. */
-  async function choose(next: "APPROVE" | "COMMENT"): Promise<boolean> {
+  /** Makes the review an approval or a comment with whooper-draft, with fixes committed or not, and
+   * resolves with whether it did. The last submit's refusal goes, since it was of the other choice. */
+  async function choose(next: "APPROVE" | "COMMENT", fixes = false): Promise<boolean> {
     setRefusal(null);
+    setFixesChosen(fixes);
     setPendingEvent(next);
     const chosen = await run(() => store.changeDraft({ op: next === "APPROVE" ? "approve" : "comment" }));
     setPendingEvent(null);
@@ -165,14 +174,16 @@ export function createDecision(store: PageStore) {
    * error, with whooper-submit's exit code when it refused. The message the box holds is saved
    * first, so the confirmation shows it. Submit review sends no flags; each override button adds its
    * flag to those the user added before. An approval of a run that is not safe to approve, without
-   * --approve-anyway, asks the user first and calls nothing.
+   * --approve-anyway, asks the user first and calls nothing. With fixes committed, whooper-submit
+   * judges that itself, counting the fixed comments as addressed, and refuses with exit 11.
    */
   async function submit(flag?: string) {
     const next = flag ? [...flags(), flag] : [];
     setFlags(next);
     setRefusal(null);
     const review = store.state.review!;
-    if (event() === "APPROVE" && !safeToApprove(store.state.shown, review) && !next.includes(APPROVE_ANYWAY.flag)) {
+    const pushed = withFixes() ? fixed() : [];
+    if (event() === "APPROVE" && !withFixes() && !safeToApprove(store.state.shown, review) && !next.includes(APPROVE_ANYWAY.flag)) {
       setRefusal(notSafe(review));
       return;
     }
@@ -181,10 +192,10 @@ export function createDecision(store: PageStore) {
       await saving;
       await saveTyped();
       try {
-        await store.submit(next);
+        await store.submit(withFixes() ? [WITH_FIXES, ...next] : next);
       } catch (e) {
         // A refusal the page knows shows as the decision's refusal, not as an error.
-        const known = refusalOf(e, review);
+        const known = refusalOf(e, review, pushed);
         if (!known) throw e;
         setRefusal(known);
       }
@@ -211,6 +222,10 @@ export function createDecision(store: PageStore) {
       return `${comments()} included · ${leftOut} left out${byWhooper > 0 ? ` · ${byWhooper} left out by ${TITLE}` : ""}`;
     },
     event,
+    /** Whether the review goes with its included fixes committed (whooper-submit --with-fixes). */
+    withFixes,
+    /** Whether the bars offer the choices with fixes committed: at least one fix is included. */
+    fixable: () => fixed().length > 0,
     message,
     busy,
     error,
@@ -230,9 +245,10 @@ export function createDecision(store: PageStore) {
       saving = attempt(saveTyped);
     },
     submit,
-    /** Makes the review a comment, as the Comment choice does, then submits it. */
+    /** Makes the review a comment, as the Comment choice does, keeping fixes committed when chosen,
+     * then submits it. */
     async postAsComment() {
-      if (await choose("COMMENT")) await submit();
+      if (await choose("COMMENT", withFixes())) await submit();
     },
   };
 }

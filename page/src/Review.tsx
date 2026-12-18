@@ -18,6 +18,7 @@ import { provideHidden } from "./review/find";
 import { OverviewProblems } from "./review/OverviewProblems";
 import { ExplainRow, ExplainScope } from "./review/CodeExplain";
 import { draftText, drawnLines } from "./review/findText";
+import { FixesLine } from "./review/Fixes";
 import { TITLE, verdictText } from "./text";
 
 /** Lines of a file the Diff opens at, scrolled into view and highlighted, such as a place to look's;
@@ -365,7 +366,7 @@ function DiffProblem(props: { problem: string; patch: string; reload?: boolean }
 function SubmitBar(props: { store: PageStore }) {
   const store = props.store;
   const decision = createDecision(store);
-  const { event, busy, error } = decision;
+  const { event, withFixes, busy, error } = decision;
   const locked = () => store.locked();
 
   return (
@@ -376,13 +377,23 @@ function SubmitBar(props: { store: PageStore }) {
         <span>{decision.counts()}</span>
         <span class="w-radios" role="radiogroup" aria-label="Review">
           <label>
-            <input type="radio" name="event" checked={event() === "COMMENT"} disabled={busy() || locked()} onChange={() => decision.choose("COMMENT")} />
+            <input type="radio" name="event" checked={event() === "COMMENT" && !withFixes()} disabled={busy() || locked()} onChange={() => decision.choose("COMMENT")} />
             Comment
           </label>
           <label>
-            <input type="radio" name="event" checked={event() === "APPROVE"} disabled={busy() || locked()} onChange={() => decision.choose("APPROVE")} />
+            <input type="radio" name="event" checked={event() === "APPROVE" && !withFixes()} disabled={busy() || locked()} onChange={() => decision.choose("APPROVE")} />
             Approve
           </label>
+          <Show when={decision.fixable()}>
+            <label>
+              <input type="radio" name="event" checked={event() === "COMMENT" && withFixes()} disabled={busy() || locked()} onChange={() => decision.choose("COMMENT", true)} />
+              Comment with fixes committed
+            </label>
+            <label>
+              <input type="radio" name="event" checked={event() === "APPROVE" && withFixes()} disabled={busy() || locked()} onChange={() => decision.choose("APPROVE", true)} />
+              Approve with fixes committed
+            </label>
+          </Show>
         </span>
         <input
           class="w-message"
@@ -398,6 +409,7 @@ function SubmitBar(props: { store: PageStore }) {
         </Button>
         <SubmitRefusal store={store} decision={decision} class="w-submit-line" />
         <MessageMarkers store={store} />
+        <FixesLine store={store} />
       </Show>
       <Show when={store.state.submitted}>{(text) => <p class="w-hint w-submit-line">Submitted. Whooper says: {text()}</p>}</Show>
       <Show when={store.state.draftsSaid}>

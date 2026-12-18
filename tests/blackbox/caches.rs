@@ -125,7 +125,7 @@ fn runs(w: &Whooper) -> Vec<PathBuf> {
             )
             .unwrap(),
             "parked" => park(&run),
-            "removed" => fs::write(run.join("removed-by-user"), "").unwrap(),
+            "removed" => remove(&run),
             "submitted" => fs::write(
                 run.join("submit.json"),
                 json!({"status": "posted", "request": {"event": "APPROVE"}}).to_string(),
@@ -300,11 +300,7 @@ fn a_change_to_any_file_a_run_summary_comes_from_shows_at_once_even_at_the_same_
         "needs_you",
         json!(false),
     );
-    check(
-        &|| fs::write(run.join("removed-by-user"), "").unwrap(),
-        "removed_by_user",
-        json!(true),
-    );
+    check(&|| remove(run), "removed_by_user", json!(true));
     check(
         &|| fs::write(run.join("failure.txt"), "the review failed\n").unwrap(),
         "outcome",
