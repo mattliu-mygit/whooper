@@ -595,3 +595,33 @@ printf '{{"type": "result", "subtype": "success", "result": "%s"}}\n' "Done.""#,
     assert_eq!(job["status"], "done", "{job}");
     assert_eq!(job["problem"], Value::Null);
 }
+
+#[test]
+fn approving_with_fixes_lifts_a_look_first_verdict_once_every_finding_but_nits_is_fixed() {
+    let (w, run, _bare, _head) = generated();
+    let mut findings = read_json(&run.join("findings.json"));
+    findings["approval"] = json!({"verdict": "look_first", "reason": "Line 8 is wrong."});
+    // 2, the only finding but nits, has a fix; 4 and 5 are nits.
+    for f in findings["findings"].as_array_mut().unwrap() {
+        if f["id"] == "4" || f["id"] == "5" {
+            f["kind"] = json!("nit");
+        }
+    }
+    fs::write(run.join("findings.json"), findings.to_string()).unwrap();
+    w.ok(&["draft", RUN_ID, "approve"]);
+    let out = submit(&w, &["--print"]);
+    assert_eq!(out.status.code(), Some(11));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("the run's verdict is look_first"));
+    let out = submit(&w, &["--with-fixes", "--print"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    // Leaving 2's fix out leaves the verdict standing.
+    w.ok(&["draft", RUN_ID, "leave-out-fix", "2"]);
+    let out = submit(&w, &["--with-fixes", "--print"]);
+    assert_eq!(out.status.code(), Some(11));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("the run's verdict is look_first"));
+}
