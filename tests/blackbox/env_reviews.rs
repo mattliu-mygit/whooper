@@ -412,6 +412,26 @@ fn start_runs_before_each_agent_step() {
 }
 
 #[test]
+fn what_start_leaves_running_in_the_background_is_still_running_when_the_agent_step_runs() {
+    let p = OnProvider::new(Some(environment(
+        "true",
+        "sleep 300 >/dev/null 2>&1 & echo $! > db.pid",
+    )));
+    let fakes = p.w.fakes.display().to_string();
+    agent(
+        &p.w,
+        &format!(
+            "kill -0 \"$(cat \"$FAKE_PROVIDER_ROOT/workspace/db.pid\")\" && echo running > '{fakes}/db';"
+        ),
+    );
+    reviewed(&p.review());
+    assert_eq!(
+        fs::read_to_string(p.w.fakes.join("db")).unwrap_or_default(),
+        "running\n"
+    );
+}
+
+#[test]
 fn stopping_during_setup_deletes_everything_within_30_seconds() {
     let p = OnProvider::new(Some(environment(
         "echo $$ > \"$WHOOPER_TEST_ROOT/setup.pid\"; exec sleep 600",

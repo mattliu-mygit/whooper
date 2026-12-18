@@ -3238,7 +3238,13 @@ environment = "widgets-environment.json"
   when Go's module cache (`go env GOMODCACHE`) or npm's (`npm config get cache`) is elsewhere, as
   they are by default, in the home folder.
 - `start`: a command run in `/workspace` before each agent step and in each step environment, such
-  as one starting the database the repo's tests need.
+  as one starting the database the repo's tests need. It must return once its services are up,
+  leaving them running in the background, such as
+  `(postgres -D "$PGDATA" >/tmp/postgres.log 2>&1 &) && until pg_isready -q; do sleep 0.2; done`:
+  what it leaves running keeps running while the agent or the step does. Before an agent step it
+  runs as one of eevee's services (eevee's README, Services), within eevee's `setup_timeout`; a
+  start that hasn't returned by then fails the review, saying the provider didn't finish setting
+  up within its setup budget.
 - `teardown`: a command run in `/workspace` of each environment Whooper deletes itself, the setup's
   and the steps', just before it does, but for a stop, which leaves no time for it. eevee deletes
   the agent's environment itself, with no command after the agent's, so it doesn't run there.

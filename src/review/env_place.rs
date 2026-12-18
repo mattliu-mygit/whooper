@@ -20,7 +20,8 @@
 //! findings. Its inputs, a copy of the run directory with the skills the review loads, Whooper's
 //! schemas, and the agent's gh and ask-read, go in at /whooper (stage); the prompt names
 //! /workspace/head, /workspace/base, and /whooper/run (shown). Before the agent, the repo's start
-//! command runs in /workspace, as for a database its tests need. The agent's gh and ask-read reach the
+//! command runs in /workspace, as an eevee service, so what it leaves running, such as a database its
+//! tests need, keeps running while the agent does. The agent's gh and ask-read reach the
 //! review's broker on this Mac through an eevee socket bridge at /whooper/github.sock, which takes what
 //! comes through it as untrusted (src/agent/broker.rs). What the agent writes in /whooper/run (OUTPUTS)
 //! comes back into the run directory once it ends. The steps that run the PR's code (test-gaps,
@@ -1148,8 +1149,9 @@ impl Step {
     }
 
     /// The commands run before the agent, in the head's checkout, where it starts: the reply check's
-    /// overview start, then the repo's start command, in /workspace. The test provider's / is a
-    /// folder on this Mac, where only the paths relative to the head's checkout hold.
+    /// overview start. eevee stops what a before command leaves running, so the repo's start command
+    /// is a service (services). The test provider's / is a folder on this Mac, where only the paths
+    /// relative to the head's checkout hold.
     pub fn before(&self) -> Vec<String> {
         let mut before = Vec::new();
         if self.staging.join("run").join(OVERVIEW_START).is_file() {
@@ -1157,12 +1159,17 @@ impl Step {
                 "cp {RUN_AT}/{OVERVIEW_START} {RUN_AT}/overview.json 2>/dev/null || cp ../..{RUN_AT}/{OVERVIEW_START} ../..{RUN_AT}/overview.json"
             ));
         }
-        if let Some(start) = &self.start {
-            before.push(format!(
-                "cd /workspace 2>/dev/null || cd .. || exit 1\n{start}"
-            ));
-        }
         before
+    }
+
+    /// The services eevee starts after the before commands and keeps running while the agent runs:
+    /// the repo's start command, in /workspace, which returns once what it starts, such as a database
+    /// its tests need, is up in the background.
+    pub fn services(&self) -> Vec<String> {
+        self.start
+            .iter()
+            .map(|start| format!("cd /workspace 2>/dev/null || cd .. || exit 1\n{start}"))
+            .collect()
     }
 
     /// Records in run.json each environment of the step's that the provider lists now, and drops

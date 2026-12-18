@@ -24,7 +24,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
 
-use eevee::error::Kind;
+use eevee::error::{Kind, Stage};
 use eevee::once::Transcript;
 use eevee::spec::{
     Additions, Effort, ISOLATED_HOME_ENV, Level, Login, Placement, Profile, ProviderPlacement,
@@ -232,6 +232,21 @@ pub(super) fn run(
         Ok(outcome) if place.is_some() => outcome.outputs.clone(),
         _ => Default::default(),
     };
+    // A setup that ran out of its budget on a provider ended before the agent started, which the
+    // review's time limit didn't end, so the review says so rather than that it ran past that limit.
+    let setup_timed_out = match (&result, &spec.placement) {
+        (Err(e), Placement::Provider(placement))
+            if e.kind == Kind::Timeout && e.stage == Some(Stage::Setup) =>
+        {
+            Some(format!(
+                "whooper-review: provider {} didn't finish setting up the review agent's environment within its {} setup budget, so the agent didn't start: {}",
+                place.map_or("", |step| step.name.as_str()),
+                fsx::limit_text(placement.setup_timeout.as_secs_f64().round()),
+                e.message
+            ))
+        }
+        _ => None,
+    };
     let (ended, answer, transcript) = match result {
         Ok(outcome) => (
             Ended::Exited(status(outcome.exit_code, outcome.signal)),
@@ -240,6 +255,7 @@ pub(super) fn run(
         ),
         Err(e) => {
             let ended = match e.kind {
+                _ if setup_timed_out.is_some() => Ended::Exited(1),
                 Kind::Timeout => Ended::TimedOut,
                 Kind::Cancelled if late.load(Ordering::SeqCst) => Ended::TimedOut,
                 Kind::Cancelled if proc::stopping() => Ended::Stopped,
@@ -265,6 +281,9 @@ pub(super) fn run(
     settle(transcript.as_ref(), &once);
     if let Some(step) = place {
         step.take_outputs(&outputs)?;
+    }
+    if let Some(why) = setup_timed_out {
+        return Err(fsx::Exit::new(1, why));
     }
     if broke {
         crate::fail!(
@@ -330,6 +349,7 @@ fn provider_spec(
         allow_full_locally: false,
         parent_env: None,
         before: step.before(),
+        services: step.services(),
     }
 }
 
@@ -378,6 +398,7 @@ pub(super) fn spec(
         allow_full_locally: once.allow_full_locally,
         parent_env: None,
         before: Vec::new(),
+        services: Vec::new(),
     }
 }
 
