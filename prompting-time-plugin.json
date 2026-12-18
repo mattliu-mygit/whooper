@@ -29,6 +29,14 @@
     "item_actions": ["retry", "review-anyway", "start-now", "stop", "park", "remove", "rewrite-places"]
   },
   "settings": "schemas/settings.json",
+  "execution": {
+    "section": "whooper",
+    "jobs": [
+      { "key": "review", "label": "Reviews" },
+      { "key": "ask", "label": "Asks", "local_only": true },
+      { "key": "swarm", "label": "Swarms", "local_only": true }
+    ]
+  },
   "actions": [
     { "name": "status", "title": "Status", "description": "Prints whether Whooper runs or is paused, the next round, the last round, how many rounds each of the last 15 days had, what stops every review, and the reviews of the last 30 days, as JSON, with the same in Prompting Time's status format 2. Reads files only.", "command": ["bin/whooper", "status"], "confirm": false, "timeout_seconds": 120 },
     { "name": "reviews", "title": "List reviews", "description": "Prints, as JSON, each PR's newest review: one that started since --since <time or date>, every one without it, and each older one that still waits on you, with the fields Status gives a review and its status format 2 item, none left out, and the reviews a request queued for PRs with no review in the lists yet. Reads files only.", "command": ["bin/whooper", "reviews"], "confirm": false, "timeout_seconds": 120 },

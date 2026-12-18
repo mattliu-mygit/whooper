@@ -434,11 +434,33 @@ mod tests {
                 "actions",
                 with_timeout(json!(120.5)),
             ),
+            (
+                "an execution job whose key is not a snake_case config key",
+                "execution",
+                json!({"section": "whooper", "jobs": [{"key": "re-view", "label": "Reviews"}]}),
+            ),
+            (
+                "an execution block in eevee's own providers table",
+                "execution",
+                json!({"section": "providers", "jobs": [{"key": "review", "label": "Reviews"}]}),
+            ),
         ] {
             let mut broken = manifest.clone();
             broken[key] = value;
             assert!(check(&broken, &schema, "manifest").is_err(), "{name}");
         }
+        assert_eq!(
+            manifest["execution"],
+            json!({
+                "section": "whooper",
+                "jobs": [
+                    {"key": "review", "label": "Reviews"},
+                    {"key": "ask", "label": "Asks", "local_only": true},
+                    {"key": "swarm", "label": "Swarms", "local_only": true}
+                ]
+            }),
+            "the Settings screen lists the jobs config::provider_for reads, Asks and Swarms local only"
+        );
         let mut no_page = manifest.clone();
         no_page.as_object_mut().unwrap().remove("page");
         assert!(check(&no_page, &schema, "manifest").is_err());
