@@ -26,16 +26,18 @@ and follow-up, Stop, Resume, and saving queued messages), so a dialog on each wo
 conversation unusable. What keeps a request the user did not make from running anything, such as
 one sent by a page that a compromised npm package took over, or an instruction in a PR's text, is
 the ask's mode instead: Claude's auto mode, Devin's smart mode, or Codex's workspace-write sandbox
-(`src/agent/`). The fix agent's ask alone runs at `[agents.<cli>] fixes_level`, `ask` by default,
-where each call its mode wouldn't run waits for a confirmed `answer-approval`. Keep asks out of
-`bypassPermissions`, `dangerous` mode, and `--dangerously-bypass-approvals-and-sandbox`, but for a
-fix agent whose user set `fixes_level = "full"`, which warns on every command.
+(`src/agent/`). The fix agent's ask alone runs at `[agents.<cli>] fixes_level`: by default `full` on
+Devin and Claude (dangerous or `bypassPermissions` mode with Whooper's deny list, `src/agent/deny.rs`)
+and `auto` on Codex, which has no deny rules; at `ask` each call its mode wouldn't run waits for a
+confirmed `answer-approval`. Keep every other ask out of `bypassPermissions`, `dangerous` mode, and
+`--dangerously-bypass-approvals-and-sandbox`: an ask's prompt is the user's question plus the PR's
+text, and the page that sends it is not confirmed.
 
 ## Why `answer-approval` has confirmation
 
 A review at `[agents.<cli>] review_level = "ask"`, a Devin review at `"auto"` (smart mode, run as an
 ACP session so smart mode's questions reach the user rather than ending the review), and a fix
-agent at `fixes_level = "ask"` (its default), waits on the user for each call its mode doesn't run
+agent at `fixes_level = "ask"`, waits on the user for each call its mode doesn't run
 on its own, and `answer-approval` (`bin/whooper approval`) sends the user's answer: Approve, Reject, or Guide, which rejects the call once and gives
 the agent the user's text (`--guide`) as its next message. Unlike `ask`, it is marked
 `confirm: true` and takes `--print` and `--expect`, as `submit` does: Prompting Time's dialog shows
@@ -59,3 +61,17 @@ README.md's "What a Devin review runs without asking" says why each group is acc
 network tools, installs, git writes, and writes outside the head's checkout and the run folder out
 of the defaults, and never let a Write rule reach Whooper's state, where approvals wait. Devin asks
 refuse what smart mode won't run (`Talk::take`), so they ask no one and take none of these rules.
+
+## Why reviews and fixes run at `full` by default
+
+Matt ruled (W11) that reviewers and fixers should "probably never ask unless it's harmful": smart
+mode kept asking about a review's own scripts, such as `cd <run folder> && python3 -c ...`, which no
+allow rule can cover. So a Devin review and fix agent, and a Claude fix agent, default to `full`
+(`config::ReviewLevel::review_default`, `fixes_default`), and `src/agent/deny.rs` lists what they are
+refused at every level, in each CLI's own rule syntax; README.md's "What reviews and fixes may not
+do" says why each group is there. Codex has no rules by name, so its fix agent defaults to `auto`,
+its sandbox, and never to `full`. Keep the list to plainly harmful commands and paths, never to
+something a review or fix routinely runs, and keep `deny.rs` refusing Whooper's state but `runs`,
+where approvals wait. Its path rules bind only the CLI's file tools, not shell commands. The warning
+for a run at `full` prints once per process as the run starts (`once::warn_full`), never as the
+config loads, which every status read of the page does.

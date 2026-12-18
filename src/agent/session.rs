@@ -4,8 +4,8 @@
 //! or Codex's at full, which run_once runs only on a provider. It runs as an eevee Session: Devin's ACP
 //! server (`devin acp`) or Codex's app-server, at the same level and with the same profile and options
 //! its one-shot run would have. At auto Devin's smart mode still runs on its own what it judges safe.
-//! A fix agent's ask at [agents.<agent>] fixes_level ask or full runs the same way, on Claude's
-//! session too, and its answer is the last message of its last turn.
+//! A fix agent's ask at [agents.<agent>] fixes_level ask or full (Devin's and Claude's default) runs
+//! the same way, on Claude's session too, and its answer is the last message of its last turn.
 //!
 //! Each approval the agent asks for waits in Whooper's state (src/approvals.rs), which whooper status
 //! shows on the review's page and in the queue, until the user answers it there and Prompting Time

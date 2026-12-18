@@ -262,11 +262,12 @@ pub fn load_checked() -> Result<(Config, Limits)> {
 /// the login; None when reviews run on this Mac or below full.
 fn provider_warning(values: &Object) -> Option<String> {
     let agent = job_agent(values, "review", None);
-    let full = table(table(values, "agents"), &agent)
+    let level = table(table(values, "agents"), &agent)
         .get("review_level")
         .and_then(Value::as_str)
-        == Some("full");
-    if !full {
+        .and_then(ReviewLevel::from_name)
+        .unwrap_or(ReviewLevel::review_default(&agent));
+    if level != ReviewLevel::Full {
         return None;
     }
     let provider = provider_for("review").ok()??;
@@ -327,17 +328,18 @@ pub struct Limits {
     pub node_modules_gb: f64,
     pub history_days: i64,
     pub clone_gb: f64,
-    /// What the config's settings risk, which load_checked prints once: a review_level or fixes_level
-    /// of full.
+    /// What the config's settings risk, which load_checked prints once, such as a review at full on a
+    /// provider. A run at full on this Mac warns as it starts instead (once::spec), so the page's
+    /// status reads don't print it.
     pub warnings: Vec<String>,
 }
 
 /// How much a review's agent may do without asking, [agents.<agent>] review_level, and a fix
 /// agent's, fixes_level: auto, the CLI's own safe mode, which refuses what it doesn't allow since
 /// nobody answers; ask, where each approval the agent asks for waits on the review's page for the
-/// user's answer; or full, everything allowed, which eevee runs on this Mac only because the setting
-/// says so. A review runs at auto by default, and a fix agent at ask, since auto refuses the installs,
-/// tests, and commits its fixes need.
+/// user's answer; or full, everything allowed but what Whooper's deny list names (agent::deny), which
+/// eevee runs on this Mac only because the setting, or its default, says so. Left out, each runs at
+/// the level that asks the user nothing (review_default, fixes_default).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReviewLevel {
     Auto,
@@ -358,12 +360,32 @@ impl ReviewLevel {
             .find(|(n, _)| *n == name)
             .map(|(_, level)| *level)
     }
+
+    /// The level agent's reviews run at when its table names none: full on Devin, whose smart mode
+    /// asks about the scripts and compound commands a review routinely runs, with the deny list
+    /// refusing what would harm; auto on Claude Code and Codex, which ask nothing there.
+    pub fn review_default(agent: &str) -> ReviewLevel {
+        match agent {
+            "devin" => ReviewLevel::Full,
+            _ => ReviewLevel::Auto,
+        }
+    }
+
+    /// The level agent's fix agent runs at when its table names none: full on Devin and Claude Code,
+    /// with the deny list, since their auto modes ask or refuse the installs, tests, and commits fixes
+    /// need; auto on Codex, which can't deny a command by name, whose workspace-write sandbox runs
+    /// those in the fix's checkout without asking and refuses writes outside it.
+    pub fn fixes_default(agent: &str) -> ReviewLevel {
+        match agent {
+            "devin" | "claude" => ReviewLevel::Full,
+            _ => ReviewLevel::Auto,
+        }
+    }
 }
 
-/// Fails for a review_level or fixes_level an agent's table names that Whooper can't run, and returns
-/// the warning for each full one (ReviewLevel).
-fn review_levels(values: &Object) -> Result<Vec<String>> {
-    let mut warnings = Vec::new();
+/// Fails for a review_level or fixes_level an agent's table names that Whooper can't run
+/// (ReviewLevel).
+fn review_levels(values: &Object) -> Result<()> {
     for agent in Agent::ALL {
         for key in ["review_level", "fixes_level"] {
             let Some(given) = table(table(values, "agents"), agent.name()).get(key) else {
@@ -377,36 +399,60 @@ fn review_levels(values: &Object) -> Result<Vec<String>> {
                     config_path().display()
                 )
             };
-            let fixes = key == "fixes_level";
-            let runs = if fixes {
-                "fix agent runs"
-            } else {
-                "reviews run"
-            };
-            match (agent, level) {
-                (_, ReviewLevel::Auto) => {}
-                // eevee runs a one-shot Claude (run_once) at full only on a provider, and a Claude
-                // session takes no answer schema, which the review's findings need. A fix agent
-                // answers in text, so it runs as a session at any level.
-                (Agent::Claude, _) if !fixes => fail!(
+            // eevee runs a one-shot Claude (run_once) at full only on a provider, and a Claude
+            // session takes no answer schema, which the review's findings need. A fix agent answers
+            // in text, so it runs as a session at any level.
+            if agent == Agent::Claude && key == "review_level" && level != ReviewLevel::Auto {
+                fail!(
                     "whooper: [agents.claude] review_level is {}, but Claude Code reviews run only at auto on this Mac: a Claude review returns its findings as a structured answer, which only a one-shot run gives, and eevee runs a one-shot Claude only at auto here; see {}",
                     given.as_str().unwrap_or_default(),
                     config_path().display()
-                ),
-                (_, ReviewLevel::Ask) => {}
-                (Agent::Claude, ReviewLevel::Full) => warnings.push(format!(
-                    "whooper: warning: [agents.claude] {key} is full: Claude Code's {runs} in its bypassPermissions mode on this Mac, which runs every command the agent asks for without asking you (eevee's allow_full_locally)"
-                )),
-                (Agent::Devin, ReviewLevel::Full) => warnings.push(format!(
-                    "whooper: warning: [agents.devin] {key} is full: Devin's {runs} in its dangerous mode on this Mac, which runs every command the agent asks for without asking you (eevee's allow_full_locally)"
-                )),
-                (Agent::Codex, ReviewLevel::Full) => warnings.push(format!(
-                    "whooper: warning: [agents.codex] {key} is full: Codex CLI's {runs} with no sandbox and no approvals on this Mac, so every command the agent asks for runs (eevee's allow_full_locally)"
-                )),
+                )
             }
         }
     }
-    Ok(warnings)
+    Ok(())
+}
+
+/// The permission-rule lists an agent's table may hold, in its CLI's syntax, each with the flag that
+/// drops Whooper's defaults: Devin's rules a review at auto allows, and Devin's and Claude Code's
+/// rules a review or fix agent is denied (agent::deny). Codex has no rules by name.
+const RULE_LISTS: [(&str, &str, &str); 4] = [
+    ("devin", "review_allow", "Exec(docker compose ps)"),
+    ("devin", "review_deny", "Exec(terraform apply)"),
+    ("devin", "fixes_deny", "Exec(terraform apply)"),
+    ("claude", "fixes_deny", "Bash(terraform apply *)"),
+];
+
+/// Fails unless each of RULE_LISTS an agent's table holds is a list of rules, none empty or with
+/// spaces around it, and its _replace flag true or false.
+fn rule_lists(values: &Object) -> Result<()> {
+    for (agent, key, example) in RULE_LISTS {
+        let settings = table(table(values, "agents"), agent);
+        if let Some(rules) = settings.get(key).filter(|v| {
+            !v.as_array().is_some_and(|rules| {
+                rules
+                    .iter()
+                    .all(|r| r.as_str().is_some_and(|r| !r.is_empty() && r.trim() == r))
+            })
+        }) {
+            fail!(
+                "whooper: [agents.{agent}] {key} is {}; it takes a list of {} permission rules, such as [\"{example}\"], none empty or with spaces around it; see {}",
+                shown(rules),
+                Agent::from_name(agent).map_or(agent, Agent::label),
+                config_path().display()
+            );
+        }
+        let flag = format!("{key}_replace");
+        if let Some(replace) = settings.get(&flag).filter(|v| !v.is_boolean()) {
+            fail!(
+                "whooper: [agents.{agent}] {flag} is {}; it takes true or false; see {}",
+                shown(replace),
+                config_path().display()
+            );
+        }
+    }
+    Ok(())
 }
 
 /// An integer, not a float or a bool, as the whole-number settings take.
@@ -470,30 +516,7 @@ pub fn check(values: &Object) -> Result<Limits> {
             config_path().display()
         );
     }
-    let devin = table(table(values, "agents"), "devin");
-    if let Some(rules) = devin.get("review_allow").filter(|v| {
-        !v.as_array().is_some_and(|rules| {
-            rules
-                .iter()
-                .all(|r| r.as_str().is_some_and(|r| !r.is_empty() && r.trim() == r))
-        })
-    }) {
-        fail!(
-            "whooper: [agents.devin] review_allow is {}; it takes a list of Devin permission rules, such as [\"Exec(docker compose ps)\"], none empty or with spaces around it; see {}",
-            shown(rules),
-            config_path().display()
-        );
-    }
-    if let Some(replace) = devin
-        .get("review_allow_replace")
-        .filter(|v| !v.is_boolean())
-    {
-        fail!(
-            "whooper: [agents.devin] review_allow_replace is {}; it takes true or false; see {}",
-            shown(replace),
-            config_path().display()
-        );
-    }
+    rule_lists(values)?;
     let poll = match table(values, "poll").get("timeout_minutes") {
         None => Some(POLL_TIMEOUT_MINUTES),
         given => whole(given),
@@ -705,7 +728,8 @@ pub fn check(values: &Object) -> Result<Limits> {
     let swarm_timeout = minutes("swarm")?;
     let fixes_timeout = minutes("fixes")?.unwrap_or(FIXES_TIMEOUT_MINUTES);
     let local = local_settings(values)?;
-    let mut warnings = review_levels(values)?;
+    review_levels(values)?;
+    let mut warnings = Vec::new();
     if review_table.contains_key("parallel") {
         warnings.push(format!(
             "whooper: warning: [review] parallel is now named local_parallel; rename it in {}",
@@ -1483,20 +1507,20 @@ impl Whooper {
         }
     }
 
-    /// The level an agent's reviews run at, [agents.<agent>] review_level, else auto; check refused
-    /// any other.
+    /// The level an agent's reviews run at, [agents.<agent>] review_level, else
+    /// ReviewLevel::review_default; check refused any other.
     pub fn review_level(&self, agent: &str) -> ReviewLevel {
         self.agent_setting(agent, "review_level")
             .and_then(|name| ReviewLevel::from_name(&name))
-            .unwrap_or(ReviewLevel::Auto)
+            .unwrap_or(ReviewLevel::review_default(agent))
     }
 
-    /// The level an agent's fix agent runs at (src/fixes.rs), [agents.<agent>] fixes_level, else ask;
-    /// check refused any other.
+    /// The level an agent's fix agent runs at (src/fixes.rs), [agents.<agent>] fixes_level, else
+    /// ReviewLevel::fixes_default; check refused any other.
     pub fn fixes_level(&self, agent: &str) -> ReviewLevel {
         self.agent_setting(agent, "fixes_level")
             .and_then(|name| ReviewLevel::from_name(&name))
-            .unwrap_or(ReviewLevel::Ask)
+            .unwrap_or(ReviewLevel::fixes_default(agent))
     }
 
     /// How hard an agent thinks, which Claude Code takes as --effort and Codex as
@@ -2004,8 +2028,20 @@ mod tests {
         );
     }
 
+    /// A Whooper whose agents' tables are agents.
+    fn with_agents(agents: Value) -> Whooper {
+        Whooper {
+            values: values(json!({"agents": agents})),
+            dir: PathBuf::new(),
+            limits: check(&values(json!({"review": {"timeout_minutes": 45}}))).unwrap(),
+            state: PathBuf::new(),
+            login: String::new(),
+            orgs: vec![],
+        }
+    }
+
     #[test]
-    fn a_review_runs_at_auto_unless_its_cli_takes_the_review_level_the_config_names() {
+    fn a_review_runs_at_the_level_the_config_names_else_full_on_devin_and_auto_elsewhere() {
         let with = |agent: &str, level: Value| {
             let v = values(json!({"review": {"timeout_minutes": 45},
                                   "agents": {agent: {"review_level": level}}}));
@@ -2023,20 +2059,16 @@ mod tests {
                 )
             );
         }
-        assert_eq!(with("devin", json!("ask")), Ok(vec![]));
-        assert_eq!(with("codex", json!("ask")), Ok(vec![]));
-        assert_eq!(
-            with("devin", json!("full")).unwrap(),
-            [
-                "whooper: warning: [agents.devin] review_level is full: Devin's reviews run in its dangerous mode on this Mac, which runs every command the agent asks for without asking you (eevee's allow_full_locally)"
-            ]
-        );
-        assert_eq!(
-            with("codex", json!("full")).unwrap(),
-            [
-                "whooper: warning: [agents.codex] review_level is full: Codex CLI's reviews run with no sandbox and no approvals on this Mac, so every command the agent asks for runs (eevee's allow_full_locally)"
-            ]
-        );
+        // A level of full warns as its run starts (once::spec), not as every command loads the
+        // config, so the page's status reads print nothing.
+        for (agent, level) in [
+            ("devin", "ask"),
+            ("codex", "ask"),
+            ("devin", "full"),
+            ("codex", "full"),
+        ] {
+            assert_eq!(with(agent, json!(level)), Ok(vec![]), "{agent} {level}");
+        }
         for level in ["ask", "full"] {
             assert_eq!(
                 with("claude", json!(level)).unwrap_err(),
@@ -2046,21 +2078,16 @@ mod tests {
                 )
             );
         }
-        let whooper = |agents: Value| Whooper {
-            values: values(json!({"agents": agents})),
-            dir: PathBuf::new(),
-            limits: check(&values(json!({"review": {"timeout_minutes": 45}}))).unwrap(),
-            state: PathBuf::new(),
-            login: String::new(),
-            orgs: vec![],
-        };
-        let w = whooper(json!({"devin": {"review_level": "ask"}}));
-        assert_eq!(w.review_level("devin"), ReviewLevel::Ask);
+        let w = with_agents(json!({"devin": {"review_level": "auto"}}));
+        assert_eq!(w.review_level("devin"), ReviewLevel::Auto);
+        let w = with_agents(json!({}));
+        assert_eq!(w.review_level("devin"), ReviewLevel::Full);
+        assert_eq!(w.review_level("claude"), ReviewLevel::Auto);
         assert_eq!(w.review_level("codex"), ReviewLevel::Auto);
     }
 
     #[test]
-    fn a_fix_agent_runs_at_ask_unless_the_config_names_its_fixes_level() {
+    fn a_fix_agent_runs_at_the_level_the_config_names_else_one_that_asks_nothing() {
         let with = |agent: &str, level: Value| {
             let v = values(json!({"review": {"timeout_minutes": 45},
                                   "agents": {agent: {"fixes_level": level}}}));
@@ -2070,8 +2097,9 @@ mod tests {
         };
         // Claude too: a fix agent answers in text, so it runs as a session at any level.
         for agent in ["claude", "devin", "codex"] {
-            assert_eq!(with(agent, json!("auto")), Ok(vec![]), "{agent}");
-            assert_eq!(with(agent, json!("ask")), Ok(vec![]), "{agent}");
+            for level in ["auto", "ask", "full"] {
+                assert_eq!(with(agent, json!(level)), Ok(vec![]), "{agent} {level}");
+            }
             assert_eq!(
                 with(agent, json!(true)).unwrap_err(),
                 format!(
@@ -2080,34 +2108,51 @@ mod tests {
                 )
             );
         }
-        assert_eq!(
-            with("claude", json!("full")).unwrap(),
-            [
-                "whooper: warning: [agents.claude] fixes_level is full: Claude Code's fix agent runs in its bypassPermissions mode on this Mac, which runs every command the agent asks for without asking you (eevee's allow_full_locally)"
-            ]
-        );
-        assert_eq!(
-            with("devin", json!("full")).unwrap(),
-            [
-                "whooper: warning: [agents.devin] fixes_level is full: Devin's fix agent runs in its dangerous mode on this Mac, which runs every command the agent asks for without asking you (eevee's allow_full_locally)"
-            ]
-        );
-        assert_eq!(
-            with("codex", json!("full")).unwrap(),
-            [
-                "whooper: warning: [agents.codex] fixes_level is full: Codex CLI's fix agent runs with no sandbox and no approvals on this Mac, so every command the agent asks for runs (eevee's allow_full_locally)"
-            ]
-        );
-        let w = Whooper {
-            values: values(json!({"agents": {"devin": {"fixes_level": "auto"}}})),
-            dir: PathBuf::new(),
-            limits: check(&values(json!({"review": {"timeout_minutes": 45}}))).unwrap(),
-            state: PathBuf::new(),
-            login: String::new(),
-            orgs: vec![],
+        let w = with_agents(json!({"devin": {"fixes_level": "ask"}}));
+        assert_eq!(w.fixes_level("devin"), ReviewLevel::Ask);
+        let w = with_agents(json!({}));
+        assert_eq!(w.fixes_level("devin"), ReviewLevel::Full);
+        assert_eq!(w.fixes_level("claude"), ReviewLevel::Full);
+        assert_eq!(w.fixes_level("codex"), ReviewLevel::Auto);
+    }
+
+    #[test]
+    fn the_deny_lists_take_rules_in_their_clis_syntax_and_replace_true_or_false() {
+        let with = |agent: &str, settings: Value| {
+            let v = values(json!({"review": {"timeout_minutes": 45},
+                                  "agents": {agent: settings}}));
+            check(&v).map(|_| ()).map_err(|e| e.message)
         };
-        assert_eq!(w.fixes_level("devin"), ReviewLevel::Auto);
-        assert_eq!(w.fixes_level("codex"), ReviewLevel::Ask);
+        assert!(
+            with(
+                "devin",
+                json!({"review_deny": ["Exec(terraform apply)"], "fixes_deny": [],
+                       "review_deny_replace": true, "fixes_deny_replace": false})
+            )
+            .is_ok()
+        );
+        assert!(with("claude", json!({"fixes_deny": ["Bash(terraform apply *)"]})).is_ok());
+        assert_eq!(
+            with("devin", json!({"fixes_deny": [" Exec(make)"]})).unwrap_err(),
+            format!(
+                "whooper: [agents.devin] fixes_deny is [\" Exec(make)\"]; it takes a list of Devin permission rules, such as [\"Exec(terraform apply)\"], none empty or with spaces around it; see {}",
+                config_path().display()
+            )
+        );
+        assert_eq!(
+            with("claude", json!({"fixes_deny": "Bash(make *)"})).unwrap_err(),
+            format!(
+                "whooper: [agents.claude] fixes_deny is 'Bash(make *)'; it takes a list of Claude Code permission rules, such as [\"Bash(terraform apply *)\"], none empty or with spaces around it; see {}",
+                config_path().display()
+            )
+        );
+        assert_eq!(
+            with("devin", json!({"review_deny_replace": 1})).unwrap_err(),
+            format!(
+                "whooper: [agents.devin] review_deny_replace is 1; it takes true or false; see {}",
+                config_path().display()
+            )
+        );
     }
 
     #[test]

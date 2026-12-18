@@ -215,15 +215,25 @@ started on another model moves to `ask_model`. Request lookups, rewriting places
 `review_model`. In Prompting Time it is **Model for Ask** under each AI's models.
 
 `[agents.<ai>] review_level` says how much a review's agent may do without asking you (**What a
-review may do** in Prompting Time):
+review may do** in Prompting Time). Left out, a Devin review runs at `"full"` and a Claude Code or
+Codex review at `"auto"`: either way the review asks you nothing.
 
-- `"auto"`, the default: the AI's own safe mode. Claude Code runs in auto mode and Codex in its
-  `workspace-write` sandbox; what the mode doesn't allow is refused, since nobody answers. Devin runs
-  in smart mode on its ACP server (`devin acp`), where a fast model runs the calls it judges safe,
-  and each call smart mode won't run on its own waits on the review's page for your answer, as at
-  `"ask"`: `devin -p` would reject the first such call and end the review without findings. The
-  commands a review routinely runs are allowed by rule, so they never wait on you ([What a Devin
-  review runs without asking](#what-a-devin-review-runs-without-asking)).
+- `"full"`, Devin's default: everything allowed without asking, on this Mac, but what [Whooper's
+  deny list](#what-reviews-and-fixes-may-not-do) names, which Devin refuses without asking. Devin
+  runs in its dangerous mode, so the scripts a review writes, such as `cd <run folder> && python3 -c
+  "import json; ..."`, run without waiting on you, which smart mode can't promise. Codex runs with no
+  sandbox and no deny list, since Codex has no rules by name, so it runs at `"full"` only when you
+  set it. The first run at `"full"` in a command says so once on its error output, in the review's
+  log, not on every status read: `whooper: warning: Devin reviews and fixes run in dangerous mode
+  with Whooper's deny list; set review_level = "auto" (and fixes_level = "auto") under
+  [agents.devin] to be asked instead`.
+- `"auto"`, Claude Code's and Codex's default: the AI's own safe mode. Claude Code runs in auto mode
+  and Codex in its `workspace-write` sandbox; what the mode doesn't allow is refused, since nobody
+  answers. Devin runs in smart mode on its ACP server (`devin acp`), where a fast model runs the
+  calls it judges safe, and each call smart mode won't run on its own waits on the review's page
+  for your answer, as at `"ask"`: `devin -p` would reject the first such call and end the review
+  without findings. The commands a review routinely runs are allowed by rule, so they never wait on
+  you ([What a Devin review runs without asking](#what-a-devin-review-runs-without-asking)).
 - `"ask"`: the agent asks you before what its mode doesn't run on its own. Devin, in its
   accept-edits mode, asks before each command its rules don't allow; Codex asks before anything but
   the reads it trusts. Each request shows on the review's page with **Approve** (the call runs
@@ -233,9 +243,12 @@ review may do** in Prompting Time):
   Prompting Time confirms your answer before the agent gets it, showing the review, what the agent
   asks to run, the option you chose, and your guidance. The review waits for your answer, within
   `[review] timeout_minutes`, which keeps running.
-- `"full"`: everything allowed without asking, on this Mac: Devin's dangerous mode, or Codex with no
-  sandbox. Every command says `whooper: warning: [agents.<ai>] review_level is full ...` once, so the
-  setting isn't forgotten.
+
+What `"full"` means: the agent can do anything a program you start can, as you, on this Mac, with
+your files and the network, except what the deny list refuses. That was already true of every review
+that runs the PR's tests: `go test` or `npm run` runs the PR's code, which no rule limits. The deny
+list stops the agent's own harmful commands, such as one a prompt injection in the PR asks for, not
+the PR's code.
 
 ### What a Devin review runs without asking
 
@@ -267,7 +280,7 @@ Why this is acceptable: the reads and git's reads change nothing, and the broker
 builds and tests are the real risk: running a PR's tests runs the PR's code, as you, on this Mac,
 with your files and the network. Its `go test`, `npm run`, or `make test` can do anything a program
 you start can, including what the rules above keep asking about. That is what `review_level =
-"full"` (Devin's dangerous mode, the old default) did for every command; here it is limited to the
+"full"` (Devin's dangerous mode, the default) does for every command; here it is limited to the
 listed build and test commands, and only reviews of the repos in your config run them. Since those
 commands already run the PR's code, the reading rules add no reach of their own, though some of
 them can write: `find -delete`, `sort -o`, `sed -n -i`, `git branch -D`, `git remote add`, and
@@ -282,7 +295,7 @@ at `"auto"`: at `"ask"` you chose to be asked, and at `"full"` nothing asks. You
 `~/.config/devin/config.json` apply at every level, as before.
 
 Devin asks don't ask you: their smart mode refuses what it won't run on its own, and the agent goes
-on without it, so they take none of these rules.
+on without it, so they take none of these rules, nor the deny list below.
 
 Claude Code takes only `"auto"`: its review returns its findings as a structured answer, which only
 a one-shot run gives, and eevee runs a one-shot Claude only at auto on this Mac. Asks, polls, and the
@@ -290,12 +303,50 @@ other jobs keep their own levels.
 
 `[agents.<ai>] fixes_level` says the same of the fix agent ([Fix the comments](#fix-the-comments-fixes)),
 on the AI the swarm runs on (**What the fix agent may do** in Prompting Time). It takes the same
-values, on every AI, Claude Code too, but defaults to `"ask"`: at `"auto"` the fix agent runs as
-every other ask does, where nobody answers, so its mode refuses most of what a fix needs, such as
-installing dependencies, running tests, and `git commit`, even on Devin, and it commits nothing. At `"ask"` each request waits at the top of the review's page as a review's
-does, and Prompting Time confirms your answer before the agent gets it; Claude Code asks in its
-default mode, before each command and edit its rules don't allow. `"full"` warns as
-`review_level` does: `whooper: warning: [agents.<ai>] fixes_level is full ...`.
+values, on every AI, Claude Code too. Left out, it is `"full"` on Devin and Claude Code, with the
+deny list (Claude Code's `bypassPermissions` mode, whose deny rules hold there too), and `"auto"` on
+Codex, whose `workspace-write` sandbox runs installs, tests, and `git commit` in the fix's checkout
+without asking and refuses writes outside it, since Codex has no deny list. At `"auto"` on Devin or
+Claude Code the fix agent runs as every other ask does, where nobody answers, so its mode refuses
+most of what a fix needs, such as installing dependencies, running tests, and `git commit`, and it
+commits nothing. At `"ask"` each request waits at the top of the review's page as a review's does,
+and Prompting Time confirms your answer before the agent gets it; Claude Code asks in its default
+mode, before each command and edit its rules don't allow. `"full"` warns once per run, as
+`review_level` does.
+
+### What reviews and fixes may not do
+
+A Devin review and fix agent, and a Claude Code fix agent, are refused these at every level, without
+asking, by deny rules in the CLI's own syntax (`src/agent/deny.rs`). Deny beats every allow rule.
+At `"full"`, the default, they are all that stops the agent.
+
+- **Another user**: `sudo`, `su`, `doas`.
+- **Pushes and GitHub writes**: `git push`, `git remote add`, `git remote set-url`, `git config
+  --global`, and `gh pr create`, `merge`, `comment`, `review`, `edit`, `close`, `gh issue create`,
+  `comment`, `gh api -X`, `--method`. Whooper's `gh` only reads and the agent holds no GitHub login,
+  so these fail anyway; they are refused in case either changes.
+- **Credentials, other machines, and the Mac**: `security` (the Keychain), `ssh`, `scp`, `sftp`,
+  `osascript`, `launchctl`, `defaults write`, `crontab`, `chown`, and `pkill` and `killall`, which
+  stop processes the agent didn't start (`kill` of a process ID stays allowed).
+- **Deleting your home folder or the disk**: `rm -rf /`, `rm -rf ~`, `rm -rf ~/`, `rm -rf $HOME`.
+- **Global installs**: `brew`, `npm install -g` (and `--global`, `npm i -g`), `pip install --user`,
+  `pip3 install --user`. Installs into the checkout, such as `npm ci`, run.
+- **Writes to your files**: `~/.ssh`, `~/.config`, `~/Library`, `~/.gitconfig`, the shells' startup
+  files (`~/.zshrc`, `~/.zshenv`, `~/.zprofile`, `~/.zlogin`, `~/.bashrc`, `~/.bash_profile`,
+  `~/.profile`), and every entry of Whooper's state but `runs`, so its approvals, sessions, and
+  locks, but not the run folder the agent writes its findings in.
+
+A command rule matches the words a command starts with: `Exec(git push)` (Claude Code's `Bash(git
+push *)`) refuses `git push origin main` but not `git -C dir push`. Path rules hold for the CLI's
+file-editing tools only; neither CLI checks a shell command's paths against them, so a shell
+command such as `rm -rf ~/.ssh` is stopped only when its words match a command rule. Another
+review's run folder sits beside the agent's own, so it isn't covered. The list is meant to stop a
+mistake or an injected instruction that names the harm plainly, not an agent set on getting around
+it.
+
+`[agents.devin] review_deny` and `fixes_deny`, and `[agents.claude] fixes_deny`, add rules in the
+CLI's syntax, such as `review_deny = ["Exec(terraform apply)"]`; with `review_deny_replace = true`
+(or `fixes_deny_replace`) they replace Whooper's list. Every Slack tool stays denied either way.
 
 To run one job on another AI, name it in `[jobs]`: `review`, `ask` (answers your questions about a
 review), `poll` (reads the Slack ask channel), or `rewrite_places` (which also runs `whooper explain`). The settings form shows these
@@ -1482,11 +1533,13 @@ ends and returns its frames ([Review your local work](#review-your-local-work)).
 included that has no fix yet, so a comment with one clear answer can carry its change. A question has
 no fix and is never sent. It is an ask, `bin/whooper ask <run-id> --fixes <n>`, on the swarm's AI and
 model, in a swarm checkout of its own at the review's head with the merge base beside it, at
-`[agents.<ai>] fixes_level` ([Choosing the AI](#choosing-the-ai)): by default `"ask"`, where each command
-its mode wouldn't run on its own, such as `npm ci`, a test run, or `git commit`, waits for your answer
-at the top of the review's page, and the Fixes line says so. Every other ask, a follow-up in the fix
-conversation included, keeps the ask's mode (Claude's auto mode, Devin's smart mode, or Codex's
-workspace-write sandbox).
+`[agents.<ai>] fixes_level` ([Choosing the AI](#choosing-the-ai)): by default `"full"` on Devin and
+Claude Code, where it runs `npm ci`, tests, and `git commit` without asking but what [the deny
+list](#what-reviews-and-fixes-may-not-do) refuses, and `"auto"` on Codex, whose sandbox runs them in
+the fix's checkout. At `"ask"` each command its mode wouldn't run on its own waits for your answer at
+the top of the review's page, and the Fixes line says so. A follow-up in the fix conversation runs at
+`fixes_level` too; every other ask keeps the ask's mode (Claude's auto mode, Devin's smart mode, or
+Codex's workspace-write sandbox).
 Its time limit is `[fixes] timeout_minutes`, 30 when left out, at most 60. For each comment, its brief
 asks it to:
 
@@ -3154,14 +3207,15 @@ Whooper's claude review run (`src/agent/claude.rs`) runs `claude -p`, which retu
 `log.md` and `overview.json` in the run directory, which `--add-dir` opens to its file edits, as it
 opens the merge base's worktree (the run starts in the head's), and
 reports the run's cost in dollars, capped by `[agents.claude] budget_usd` when the config sets one.
-Whooper's devin review run (`src/agent/devin.rs`) runs on Devin's ACP server in smart mode, where a
-fast model runs the calls it judges safe and the rest wait on the review's page
-(`src/agent/session.rs`), with the rules of [What a Devin review runs without
-asking](#what-a-devin-review-runs-without-asking) allowed; with `[agents.devin] review_level =
-"ask"` it runs there in accept-edits mode, and with `"full"` it runs `devin -p` in `dangerous` mode. The run writes `findings.json` and `overview.json` itself, and the cost line is in ACUs,
+Whooper's devin review run (`src/agent/devin.rs`) runs `devin -p` in `dangerous` mode by default
+(`review_level = "full"`); with `[agents.devin] review_level = "auto"` it runs on Devin's ACP server
+in smart mode, where a fast model runs the calls it judges safe and the rest wait on the review's
+page (`src/agent/session.rs`), with the rules of [What a Devin review runs without
+asking](#what-a-devin-review-runs-without-asking) allowed, and with `"ask"` there in accept-edits
+mode. The run writes `findings.json` and `overview.json` itself, and the cost line is in ACUs,
 Devin's billing unit. Its config for the run, which eevee writes in a folder of the run's own, is
-your `~/.config/devin/config.json` plus Whooper's hook and deny rules for every Slack tool, which
-hold at every level. The run keeps its session in Whooper's own session store ([`[agents.devin]
+your `~/.config/devin/config.json` plus Whooper's hook, deny rules for every Slack tool, and [the
+deny list](#what-reviews-and-fixes-may-not-do), which hold at every level. The run keeps its session in Whooper's own session store ([`[agents.devin]
 sessions`](#choosing-the-ai)), and when it ends, eevee deletes it with `devin rm`;
 `transcript.json` keeps the conversation. An ask's session stays
 until its conversation ends ([Ask about a review](#ask-about-a-review)). Whooper's devin poll run (`src/agent/devin.rs`)
@@ -3359,7 +3413,8 @@ the agent's login secret, which the provider holds (eevee's README, Logins): the
 base's checkouts are at `/workspace/head` and `/workspace/base`, and the run directory, with its
 inputs and the skills the review loads, at `/whooper/run`, which the prompt names.
 
-The agent runs at the `review_level` its table says, as here. At `auto`, the default, it starts in
+The agent runs at the `review_level` its table says, as here (`full` on Devin when left out). At
+`auto`, Claude Code's and Codex's default, it starts in
 `/workspace/head` and may write there and in `/whooper/run`, where it writes its findings, and
 nowhere else (Claude's `--add-dir`, Codex's writable roots). `full` stays your choice: the agent
 then runs every command it asks for in the environment, which holds its model login, so a prompt
@@ -3455,11 +3510,15 @@ or git credentials themselves, so neither can post to GitHub or push
 its prompt tells it not to unless you ask for it in the conversation, and to say exactly what it
 posted when you do. Whooper adds no deny rule; your own settings' deny rules still apply. Only an ask's limit,
 `[ask] timeout_minutes` (30 by default), bounds how long it runs. The fix agent alone runs at
-`fixes_level` instead, `"ask"` by default, where what its mode wouldn't run waits for your answer,
-which Prompting Time confirms; it runs as an eevee session (Devin's accept-edits mode on its ACP
-server, Claude's default mode, or Codex's app-server), and its approvals wait in Whooper's state,
-`~/.local/state/whooper/approvals/<run-id>/`, as a review's do, outside every folder the agent may
-write.
+`fixes_level` instead: by default `"full"` on Devin and Claude Code, as an eevee session in Devin's
+bypass mode or Claude's `bypassPermissions` mode, refused only what [the deny
+list](#what-reviews-and-fixes-may-not-do) names, and `"auto"` on Codex. At `"ask"` what its mode
+wouldn't run waits for your answer, which Prompting Time confirms; it runs as an eevee session
+(Devin's accept-edits mode on its ACP server, Claude's default mode, or Codex's app-server), and its
+approvals wait in Whooper's state, `~/.local/state/whooper/approvals/<run-id>/`, as a review's do,
+outside every folder the agent's file tools may write. An agent at `"full"`, which asks nothing, can
+still write there with a shell command, so it could answer another review's waiting approval; keep
+`"full"` off when you rely on approvals of other reviews.
 whooper rewrite-places's and whooper explain's runs only read: Claude gets its Read, Grep, Glob, Skill, Bash, WebFetch, and
 WebSearch tools in `dontAsk` mode, which denies any call that would wait for an approval, with only
 `gh pr view`, `gh pr diff`, `gh pr list`, `gh pr checks`, `whooper ask-read`, and the web tools

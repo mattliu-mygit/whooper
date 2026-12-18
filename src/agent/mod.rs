@@ -27,9 +27,10 @@
 //!   with whooper ask-read
 //!   (src/ask_trees.rs). A conversation's asks run in one session, which each follow-up resumes, and
 //!   which goes once the conversation lets its checkout folder go (src/ask_workspace.rs). A fix
-//!   agent's ask (src/fixes.rs) runs at [agents.<agent>] fixes_level instead, ask by default, as an
-//!   eevee session whose approvals wait on the user (session.rs), since auto refuses the installs,
-//!   tests, and commits its fixes need.
+//!   agent's ask (src/fixes.rs) runs at [agents.<agent>] fixes_level instead: by default at full on
+//!   Devin and Claude Code, denied what deny.rs lists, since their auto modes refuse or ask about the
+//!   installs, tests, and commits its fixes need, and at auto on Codex, whose sandbox runs those; at
+//!   ask as an eevee session whose approvals wait on the user (session.rs).
 //! - A run that only reads a review's record, as whooper rewrite-places's and whooper explain's, may
 //!   read the record, read-only checkouts of any PR's head, any PR with gh's PR read commands and
 //!   whooper ask-read, and the web, and writes nothing but its answer.
@@ -46,6 +47,7 @@
 pub mod broker;
 mod claude;
 mod codex;
+mod deny;
 mod devin;
 mod devin_clean;
 pub mod github;

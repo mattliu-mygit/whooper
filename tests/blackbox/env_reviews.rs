@@ -936,6 +936,10 @@ fn a_review_at_ask_on_a_provider_is_refused_at_start_saying_what_to_set() {
 fn a_devin_review_at_auto_on_a_provider_is_refused_at_start_saying_what_to_set() {
     let p = OnProvider::new(Some(environment("true", "true")));
     p.w.set_config("review = \"claude\"", "review = \"devin\"");
+    p.w.set_config(
+        "[agents.devin]\n",
+        "[agents.devin]\nreview_level = \"auto\"\n",
+    );
     agent(&p.w, "");
     let out = p.review();
     assert_eq!(out.status.code(), Some(1));
@@ -978,6 +982,25 @@ echo '{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}'"#,
         "{err}"
     );
     assert!(err.contains("could receive the model login"), "{err}");
+}
+
+#[test]
+fn a_devin_review_on_a_provider_at_its_default_full_warns_of_the_model_login() {
+    let p = OnProvider::new(Some(environment("true", "true")));
+    p.w.set_config("review = \"claude\"", "review = \"devin\"");
+    let out =
+        p.w.command(&["status"])
+            .env("EEVEE_CONFIG", p.w.root().join("eevee.toml"))
+            .output()
+            .unwrap();
+    assert!(out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains(
+            "whooper: warning: reviews run on provider fake at [agents.devin] review_level full"
+        ),
+        "{err}"
+    );
 }
 
 const GO_MOD: &str = "module example.com/shop\n\ngo 1.21\n";

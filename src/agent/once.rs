@@ -99,14 +99,38 @@ fn level(level: ReviewLevel) -> (Level, bool) {
 }
 
 /// The level an ask on agent runs at, and whether eevee may run it at full on this Mac: a fix agent's
-/// ([agents.<agent>] fixes_level, ask by default), and any other ask at auto, whose approvals nobody
-/// answers.
+/// ([agents.<agent>] fixes_level, ReviewLevel::fixes_default when left out), and any other ask at
+/// auto, whose approvals nobody answers.
 pub(super) fn ask_level(whooper: &Whooper, agent: &str, fix: bool) -> (Level, bool) {
     level(if fix {
         whooper.fixes_level(agent)
     } else {
         ReviewLevel::Auto
     })
+}
+
+/// Says on this command's error output, once per process and CLI, that a run on agent is at level
+/// full on this Mac, where nothing asks; as the run starts rather than as the config loads, so the
+/// page's frequent status reads print nothing.
+fn warn_full(agent: &eevee::spec::Agent) {
+    static DEVIN: std::sync::Once = std::sync::Once::new();
+    static CLAUDE: std::sync::Once = std::sync::Once::new();
+    static CODEX: std::sync::Once = std::sync::Once::new();
+    let (once, warning) = match agent {
+        eevee::spec::Agent::Devin { .. } => (
+            &DEVIN,
+            "whooper: warning: Devin reviews and fixes run in dangerous mode with Whooper's deny list; set review_level = \"auto\" (and fixes_level = \"auto\") under [agents.devin] to be asked instead",
+        ),
+        eevee::spec::Agent::Claude { .. } => (
+            &CLAUDE,
+            "whooper: warning: Claude Code's fix agent runs in bypassPermissions mode with Whooper's deny list; set fixes_level = \"ask\" under [agents.claude] to be asked instead",
+        ),
+        _ => (
+            &CODEX,
+            "whooper: warning: Codex runs at [agents.codex] review_level or fixes_level full, with no sandbox and no approvals, so every command the agent asks for runs; set it to \"auto\" to keep Codex in its sandbox",
+        ),
+    };
+    once.call_once(|| eprintln!("{warning}"));
 }
 
 /// The JSON Schema in file.
@@ -390,6 +414,9 @@ pub(super) fn spec(
     broker: Option<&Broker>,
     transcripts: &Path,
 ) -> RunSpec {
+    if once.allow_full_locally {
+        warn_full(&once.agent);
+    }
     let mut env = eevee::env::process_env();
     if matches!(once.agent, eevee::spec::Agent::Devin { .. }) {
         for name in super::devin::DESKTOP_ENV {

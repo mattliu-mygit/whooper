@@ -1,8 +1,9 @@
-//! Black-box tests of a fix agent's permission level, `[agents.<cli>] fixes_level`: ask by default,
-//! where each command the agent asks for waits on the review's page for the user's answer, as a
-//! review's does at review_level ask; auto, Devin's smart mode on Whooper's own ACP client, which
-//! rejects what it asks; or full, Devin's bypass mode, which eevee runs on this Mac only because the
-//! setting says so. The fix agent is a stand-in `devin acp` that asks to commit its fix of comment 1.
+//! Black-box tests of a fix agent's permission level, `[agents.<cli>] fixes_level`: on Devin full by
+//! default, Devin's bypass mode with Whooper's deny list, which eevee runs on this Mac only because
+//! Whooper's setting or its default says so; ask, where each command the agent asks for waits on the
+//! review's page for the user's answer, as a review's does at review_level ask; or auto, Devin's smart
+//! mode on Whooper's own ACP client, which rejects what it asks. The fix agent is a stand-in
+//! `devin acp` that asks to commit its fix of comment 1.
 
 use std::fs;
 use std::path::Path;
@@ -16,7 +17,8 @@ use crate::fixes::{RUN_ID, answered, review};
 /// A finished review whose fix agent runs on Devin, its stand-in answering the session; with ask, its
 /// prompt asks to run `git commit` and, approved, commits the fix of comment 1 in its working
 /// directory. It writes .whooper-fixes/fixes.json either way and answers "Fixed 1." or "Declined 1.".
-/// It saves each mode it is set to in fakes/modes and the answer to its request in fakes/permission.
+/// It saves each mode it is set to in fakes/modes, the answer to its request in fakes/permission, and
+/// the config it runs with in fakes/config.json.
 fn on_devin(ask: bool) -> (Whooper, std::path::PathBuf) {
     let (w, run) = review();
     w.set_config("[jobs]\n", "[jobs]\nswarm = \"devin\"\n");
@@ -49,6 +51,7 @@ fn on_devin(ask: bool) -> (Whooper, std::path::PathBuf) {
         &format!(
             r#"fakes="${{0%/*}}"
 case "$1" in rm) exit 0 ;; list) echo '[]'; exit 0 ;; esac
+while [ $# -gt 1 ]; do case "$1" in --config) cp "$2" "$fakes/config.json" ;; esac; shift; done
 reply() {{ printf '{{"jsonrpc":"2.0","id":%s,"result":%s}}\n' "$1" "$2"; }}
 while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
@@ -88,8 +91,12 @@ fn start(w: &Whooper) -> u64 {
     started["ask"].as_u64().unwrap()
 }
 
-/// Starts the fix agent at the default level and waits until its job shows the approval it waits on.
+/// Starts the fix agent at fixes_level ask and waits until its job shows the approval it waits on.
 fn waiting(w: &Whooper) -> (u64, Value) {
+    w.set_config(
+        "[agents.devin]\n",
+        "[agents.devin]\nfixes_level = \"ask\"\n",
+    );
     let ask = start(w);
     let mut job = Value::Null;
     wait_for("the fix agent to wait on an approval", || {
@@ -205,14 +212,27 @@ fn a_fix_agent_at_fixes_level_auto_runs_in_smart_mode_where_what_it_asks_is_reje
         "{answer}"
     );
     assert!(!w.state.join("approvals").exists());
+    // Whooper's deny list holds at auto too.
+    assert!(denied(&w).iter().any(|r| r == "Exec(sudo)"));
+}
+
+/// The deny rules of the Devin config the stand-in saved last.
+fn denied(w: &Whooper) -> Vec<String> {
+    let config = read_json(&w.fakes.join("config.json"));
+    config["permissions"]["deny"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{config}"))
+        .iter()
+        .map(|rule| rule.as_str().unwrap().to_string())
+        .collect()
 }
 
 #[test]
-fn a_fix_agent_at_fixes_level_full_runs_in_bypass_mode_and_the_config_warns() {
+fn a_fix_agent_defaults_to_bypass_mode_with_the_deny_list_and_warns_once() {
     let (w, run) = on_devin(false);
     w.set_config(
         "[agents.devin]\n",
-        "[agents.devin]\nfixes_level = \"full\"\n",
+        "[agents.devin]\nfixes_deny = [\"Exec(terraform apply)\"]\n",
     );
     let out = w.run(&["fixes", RUN_ID, "--json"]);
     assert!(
@@ -220,14 +240,9 @@ fn a_fix_agent_at_fixes_level_full_runs_in_bypass_mode_and_the_config_warns() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
+    // Starting it prints no warning, as the page's reads print none.
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(
-        stderr
-            .matches("whooper: warning: [agents.devin] fixes_level is full")
-            .count(),
-        1,
-        "{stderr}"
-    );
+    assert!(!stderr.contains("dangerous mode"), "{stderr}");
     let ask = serde_json::from_str::<Value>(&String::from_utf8_lossy(&out.stdout)).unwrap()["ask"]
         .as_u64()
         .unwrap();
@@ -236,7 +251,29 @@ fn a_fix_agent_at_fixes_level_full_runs_in_bypass_mode_and_the_config_warns() {
     assert!(modes(&w).contains(r#""modeId":"bypass""#), "{}", modes(&w));
     assert_eq!(fixes(&w)["comments"]["1"]["status"], "fixed");
     assert!(!w.state.join("approvals").exists());
-    // A follow-up in the fix conversation runs at fixes_level too.
+    // What would harm is denied, Whooper's rules with the config's, and every Slack tool.
+    let deny = denied(&w);
+    for rule in [
+        "Exec(sudo)",
+        "Exec(git push)",
+        "Exec(pkill)",
+        "Write(~/.ssh/**)",
+        "Write(~/.zshrc)",
+        "Exec(terraform apply)",
+        "mcp__slack__*",
+    ] {
+        assert!(deny.iter().any(|r| r == rule), "no {rule} in {deny:#?}");
+    }
+    // The agent's run warns once, in its log.
+    let log = fs::read_to_string(run.join("asks").join(format!("{ask}.whooper.log"))).unwrap();
+    assert_eq!(
+        log.matches("whooper: warning: Devin reviews and fixes run in dangerous mode")
+            .count(),
+        1,
+        "{log}"
+    );
+    // A follow-up in the fix conversation runs at fixes_level too, with the deny list.
+    fs::remove_file(w.fakes.join("config.json")).unwrap();
     let out = w.run(&[
         "ask",
         RUN_ID,
@@ -255,4 +292,59 @@ fn a_fix_agent_at_fixes_level_full_runs_in_bypass_mode_and_the_config_warns() {
         "{}",
         modes(&w)
     );
+    assert!(denied(&w).iter().any(|r| r == "Exec(sudo)"));
+}
+
+#[test]
+fn fixes_deny_replace_drops_whoopers_rules() {
+    let (w, run) = on_devin(false);
+    w.set_config(
+        "[agents.devin]\n",
+        "[agents.devin]\nfixes_deny = [\"Exec(terraform apply)\"]\nfixes_deny_replace = true\n",
+    );
+    let ask = start(&w);
+    assert_eq!(answered(&run, ask)["answer"], "Fixed 1.");
+    let deny = denied(&w);
+    assert!(
+        deny.iter().any(|r| r == "Exec(terraform apply)"),
+        "{deny:#?}"
+    );
+    assert!(deny.iter().any(|r| r == "mcp__slack__*"), "{deny:#?}");
+    assert!(!deny.iter().any(|r| r == "Exec(sudo)"), "{deny:#?}");
+}
+
+#[test]
+fn a_claude_fix_agent_defaults_to_bypass_permissions_with_the_deny_list() {
+    let (w, _) = review();
+    w.set_config("fixes_level = \"auto\"\n", "");
+    // A stand-in that saves its arguments and fails, as Claude's session command line says enough.
+    w.fake(
+        "claude",
+        r#"fakes="${0%/*}"
+printf '%s\n' "$@" > "$fakes/claude-args"
+exit 1"#,
+    );
+    let out = w.run(&["fixes", RUN_ID, "--json"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    wait_for("the fix agent to end", || {
+        fixes(&w)["jobs"][0]["status"]
+            .as_str()
+            .is_some_and(|s| s != "fixing")
+    });
+    let args = fs::read_to_string(w.fakes.join("claude-args")).unwrap();
+    let args: Vec<&str> = args.lines().collect();
+    assert!(args.contains(&"bypassPermissions"), "{args:#?}");
+    let denied = &args[args.iter().position(|a| *a == "--disallowedTools").unwrap() + 1..];
+    for rule in [
+        "mcp__claude_ai_Slack__*",
+        "Bash(sudo *)",
+        "Bash(git push *)",
+        "Edit(~/.ssh/**)",
+    ] {
+        assert!(denied.contains(&rule), "no {rule} in {args:#?}");
+    }
 }

@@ -15,8 +15,8 @@ pub const RUN_ID: &str = "20310727T010246Z-12";
 /// 1 and 3 nits, 2 a bug, 4 a question, 5 a design change; returns the Whooper and the run folder.
 pub fn review() -> (Whooper, PathBuf) {
     let w = Whooper::new();
-    // The one-shot `claude -p` below, which runs a fix agent at auto; fixes_level ask, the default,
-    // runs it as a session (fix_agents_at_fixes_level_ask_wait_on_your_approval).
+    // The one-shot `claude -p` below, which runs a fix agent at auto; fixes_level full, Claude's
+    // default, and ask run it as a session (fixes_level.rs).
     w.set_config(
         "[agents.claude]\n",
         "[agents.claude]\nfixes_level = \"auto\"\n",

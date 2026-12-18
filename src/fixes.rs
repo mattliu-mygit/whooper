@@ -7,10 +7,12 @@
 //! run folder, with whether it applies alone on the review's head. Running it again asks the same
 //! conversation about the comments that have no fix yet.
 //!
-//! The agent runs at [agents.<agent>] fixes_level, ask by default: each command its mode wouldn't run
-//! on its own, such as installing dependencies, running tests, or committing, waits on the review's
-//! page for the user's answer, as a review's does at review_level ask (src/approvals.rs); auto, the
-//! mode every other ask runs in, refuses those; full runs them all without asking.
+//! The agent runs at [agents.<agent>] fixes_level: by default full on Devin and Claude Code, which
+//! runs every command, such as installing dependencies, running tests, or committing, without asking
+//! but those Whooper's deny list names (src/agent/deny.rs), and auto on Codex, whose sandbox runs
+//! them in the fix's checkout; at ask each command its mode wouldn't run on its own waits on the
+//! review's page for the user's answer, as a review's does at review_level ask (src/approvals.rs);
+//! auto on Devin and Claude, the mode every other ask runs in, refuses those.
 
 use std::fs;
 use std::path::{Path, PathBuf};

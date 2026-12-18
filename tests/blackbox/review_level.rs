@@ -1,8 +1,9 @@
-//! Black-box tests of a review's permission level, `[agents.<cli>] review_level`: auto, Devin's smart
-//! mode, unless the config says ask, Devin's default mode, or full, Devin's dangerous mode, which eevee
-//! runs on this Mac only because the setting says so (allow_full_locally). At auto and ask each call
-//! the agent's mode won't run on its own waits on the review's page for the user's answer: approve,
-//! reject, or reject with guidance the agent gets as its next message.
+//! Black-box tests of a review's permission level, `[agents.<cli>] review_level`: on Devin full by
+//! default, Devin's dangerous mode with Whooper's deny list, which eevee runs on this Mac only because
+//! Whooper's setting or its default says so (allow_full_locally); auto, Devin's smart mode; or ask,
+//! Devin's default mode. At auto and ask each call the agent's mode won't run on its own waits on the
+//! review's page for the user's answer: approve, reject, or reject with guidance the agent gets as its
+//! next message.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -28,14 +29,28 @@ fn on_devin() -> (Whooper, PathBuf) {
     (w, item)
 }
 
-/// A `devin -p` that saves its arguments in fakes/args, writes the findings, and exports its session.
+/// on_devin at review_level auto, Devin's smart mode.
+fn smart() -> (Whooper, PathBuf) {
+    let (w, item) = on_devin();
+    w.set_config(
+        "[agents.devin]\n",
+        "[agents.devin]\nreview_level = \"auto\"\n",
+    );
+    (w, item)
+}
+
+/// A `devin -p` that saves its arguments in fakes/args and its config in fakes/config.json, writes the
+/// findings, and exports its session.
 fn devin_print(w: &Whooper) {
     w.fake(
         "devin",
         r#"fakes="${0%/*}"
 if [ "$1" = rm ]; then exit 0; fi
 printf '%s\n' "$@" > "$fakes/args"
-while [ $# -gt 1 ]; do case "$1" in --export) export="$2" ;; esac; shift; done
+while [ $# -gt 1 ]; do case "$1" in
+  --export) export="$2" ;;
+  --config) cp "$2" "$fakes/config.json" ;;
+esac; shift; done
 cp "$fakes/findings.json" "$WHOOPER_RUN/findings.json"
 echo '{"session_id": "s", "steps": []}' > "$export""#,
     );
@@ -61,8 +76,8 @@ fn reviewed(out: &std::process::Output) {
 }
 
 #[test]
-fn a_devin_review_defaults_to_smart_mode_and_a_call_you_approve_runs() {
-    let (w, item) = on_devin();
+fn a_devin_review_at_auto_runs_in_smart_mode_and_a_call_you_approve_runs() {
+    let (w, item) = smart();
     let (mut review, log, run_id, id) = waiting_review_at_level(&w, &item, ":");
     // A Devin review at auto runs as a session on Devin's ACP server, in smart mode, so a call smart
     // mode won't run on its own waits on the review's page rather than ending the review.
@@ -82,9 +97,9 @@ fn a_devin_review_defaults_to_smart_mode_and_a_call_you_approve_runs() {
         "{}",
         permission(&w)
     );
-    // Nothing warns about a level the user did not choose.
+    // Nothing warns of dangerous mode.
     assert!(
-        !fs::read_to_string(&log).unwrap().contains("review_level"),
+        !fs::read_to_string(&log).unwrap().contains("dangerous mode"),
         "{}",
         fs::read_to_string(&log).unwrap()
     );
@@ -107,7 +122,7 @@ fn waiting_words(w: &Whooper) -> String {
 
 #[test]
 fn a_call_you_reject_in_a_smart_mode_review_is_rejected_and_the_review_goes_on() {
-    let (w, item) = on_devin();
+    let (w, item) = smart();
     let (mut review, log, run_id, id) = waiting_review_at_level(&w, &item, ":");
     confirm(&w, &run_id, &id, "no");
     assert_eq!(ended(&mut review, &log), Some(0));
@@ -142,7 +157,7 @@ fn print_guide(w: &Whooper, run_id: &str, id: &str, option: &str, text: &str) ->
 
 #[test]
 fn guidance_rejects_the_call_and_reaches_the_agent_as_its_next_message() {
-    let (w, item) = on_devin();
+    let (w, item) = smart();
     let (mut review, log, run_id, id) = waiting_review_at_level(&w, &item, ":");
     let guidance = "Run go test ./pkg/... instead; make test needs Docker.";
     // Guide answers with the reject-once option alone.
@@ -215,7 +230,7 @@ fn guidance_rejects_the_call_and_reaches_the_agent_as_its_next_message() {
 
 #[test]
 fn a_tampered_or_replayed_guidance_answers_nothing() {
-    let (w, item) = on_devin();
+    let (w, item) = smart();
     let (mut review, log, run_id, id) = waiting_review_at_level(&w, &item, ":");
     let shown = print_guide(&w, &run_id, &id, "no", "Skip the tests.");
     // Other guidance than the confirmation showed: refused before anything is written.
@@ -289,7 +304,7 @@ fn a_tampered_or_replayed_guidance_answers_nothing() {
 
 #[test]
 fn a_stop_while_a_smart_mode_review_waits_on_you_denies_the_call() {
-    let (w, item) = on_devin();
+    let (w, item) = smart();
     let (mut review, log, run_id, id) = waiting_review_at_level(&w, &item, ":");
     let fingerprint = print(&w, &run_id, &id, "yes-once");
     w.ok(&["stop", &run_id]);
@@ -311,26 +326,68 @@ fn a_stop_while_a_smart_mode_review_waits_on_you_denies_the_call() {
     );
 }
 
+/// The deny rules of the Devin config the stand-in saved.
+fn denied(w: &Whooper) -> Vec<String> {
+    let config = read_json(&w.fakes.join("config.json"));
+    config["permissions"]["deny"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{config}"))
+        .iter()
+        .map(|rule| rule.as_str().unwrap().to_string())
+        .collect()
+}
+
 #[test]
-fn review_level_full_sets_allow_full_locally() {
-    let (w, item) = on_devin();
-    devin_print(&w);
-    w.set_config(
-        "[agents.devin]\n",
-        "[agents.devin]\nreview_level = \"full\"\n",
-    );
-    let out = w.run(&["review", item.to_str().unwrap()]);
-    reviewed(&out);
+fn a_devin_review_defaults_to_dangerous_mode_with_the_deny_list_and_warns_once() {
+    let review = |settings: &str| {
+        let (w, item) = on_devin();
+        devin_print(&w);
+        w.set_config(
+            "[agents.devin]\n",
+            &format!("[agents.devin]\nreview_deny = [\"Exec(terraform apply)\"]\n{settings}"),
+        );
+        let out = w.run(&["review", item.to_str().unwrap()]);
+        reviewed(&out);
+        (w, out)
+    };
+    let (w, out) = review("");
     // eevee runs Devin's dangerous mode on this Mac only with allow_full_locally.
     assert_eq!(after(&w, "--permission-mode"), "dangerous");
+    // What would harm is denied, Whooper's rules with the config's, and every Slack tool.
+    let deny = denied(&w);
+    for rule in [
+        "Exec(sudo)",
+        "Exec(git push)",
+        "Exec(security)",
+        "Exec(rm -rf ~)",
+        "Exec(brew)",
+        "Write(~/.ssh/**)",
+        "Exec(terraform apply)",
+        "mcp__slack__*",
+    ] {
+        assert!(has(&deny, rule), "no {rule} in {deny:#?}");
+    }
+    let approvals = format!("Write({}/approvals/**)", w.state.display());
+    assert!(has(&deny, &approvals), "no {approvals} in {deny:#?}");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(
         stderr
-            .matches("whooper: warning: [agents.devin] review_level is full")
+            .matches("whooper: warning: Devin reviews and fixes run in dangerous mode with Whooper's deny list; set review_level = \"auto\"")
             .count(),
         1,
         "{stderr}"
     );
+    // The page's status reads don't print it.
+    let out = w.run(&["status"]);
+    assert!(out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!stderr.contains("dangerous mode"), "{stderr}");
+    // review_deny_replace drops Whooper's rules; Slack's stay.
+    let (replaced, _) = review("review_deny_replace = true\n");
+    let deny = denied(&replaced);
+    assert!(has(&deny, "Exec(terraform apply)"), "{deny:#?}");
+    assert!(has(&deny, "mcp__slack__*"), "{deny:#?}");
+    assert!(!has(&deny, "Exec(sudo)"), "{deny:#?}");
     // Claude's review returns its findings as a structured answer, which eevee runs at full only on a
     // provider, so the config check refuses it here, naming the setting.
     w.set_config(
@@ -583,7 +640,7 @@ fn waiting_review(w: &Whooper, item: &Path, before: &str) -> (Started, PathBuf, 
     waiting_review_at_level(w, item, before)
 }
 
-/// waiting_review at the review level the config has, auto (Devin's smart mode) by default.
+/// waiting_review at the review level the config has, which must be auto (Devin's smart mode) or ask.
 fn waiting_review_at_level(
     w: &Whooper,
     item: &Path,
@@ -949,10 +1006,18 @@ fn has(allow: &[String], rule: &str) -> bool {
 
 #[test]
 fn a_smart_mode_devin_review_allows_reads_git_reads_its_gh_builds_and_writes_in_its_folders() {
-    let (w, item) = on_devin();
+    let (w, item) = smart();
     let save = r#"pwd > "$fakes/cwd""#;
     let (mut review, log, run_id, id) = waiting_review_at_level(&w, &item, save);
     let allow = allowed(&w);
+    // Whooper's deny list holds at auto too.
+    let config = read_json(Path::new(&after(&w, "--config")));
+    assert!(
+        config["permissions"]["deny"]
+            .as_array()
+            .is_some_and(|deny| deny.iter().any(|r| r == "Exec(sudo)")),
+        "{config}"
+    );
     for rule in [
         "Exec(cat)",
         "Exec(sed -n)",

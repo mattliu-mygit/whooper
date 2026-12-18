@@ -146,8 +146,10 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
             // workspace, the folder an ask holds (src/ask_workspace.rs), and the run directory, the
             // tools folder (tools_path), and the asks' read-only checkouts are added folders so it
             // knows of them. Auto memory stays off, as for every run, so an ask writes no notes for
-            // its checkout's path. A fix agent runs at [agents.claude] fixes_level instead: at ask,
-            // Claude's default mode, as a session whose prompts wait on the user (session.rs).
+            // its checkout's path. A fix agent runs at [agents.claude] fixes_level instead, as a
+            // session (session.rs): at full, the default, Claude's bypassPermissions mode; at ask,
+            // its default mode, whose prompts wait on the user. At every level it is denied every
+            // Slack tool and the deny rules (super::deny), which hold in bypassPermissions mode too.
             let (level, allow_full_locally) =
                 super::once::ask_level(whooper, "claude", fix.is_some());
             let folder = s.empty_folder()?;
@@ -166,6 +168,12 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
                     options: ClaudeOptions {
                         partial_messages: true,
                         disable_auto_memory: true,
+                        disallowed_tools: match fix {
+                            Some(_) => std::iter::once(SLACK.to_string())
+                                .chain(super::deny::claude(whooper))
+                                .collect(),
+                            None => Vec::new(),
+                        },
                         ..ClaudeOptions::default()
                     },
                 },

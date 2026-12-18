@@ -266,12 +266,13 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
             work: review_work,
             ..
         } => {
-            // [agents.devin] review_level: smart mode by default, where a fast model runs the calls
-            // it judges safe; ask, Devin's accept-edits mode; both on its ACP server, where the calls
-            // the mode won't run on its own wait on the review's page (session.rs); or dangerous mode,
-            // which approves every call but those the deny rules name. Every Slack tool is denied, and
-            // ask-read allowed, at each; at auto, the reads, builds, and writes a review routinely
-            // makes are allowed too (review_allow). The user's config is as it is otherwise.
+            // [agents.devin] review_level: dangerous mode by default, which approves every call but
+            // those the deny rules name (super::deny); smart mode, where a fast model runs the calls
+            // it judges safe; or ask, Devin's accept-edits mode; both on its ACP server, where the
+            // calls the mode won't run on its own wait on the review's page (session.rs). Every Slack
+            // tool and the deny rules are denied, and ask-read allowed, at each; at auto, the reads,
+            // builds, and writes a review routinely makes are allowed too (review_allow). The user's
+            // config is as it is otherwise.
             let model = model("review_model")?;
             let (level, allow_full_locally) = super::once::review_level(s.whooper, "devin");
             s.path = Some(tools_path(review_work, s.env, &["ask-read"])?);
@@ -283,7 +284,11 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
                     model: Some(model),
                     options: DevinOptions {
                         allow,
-                        deny: SLACK.map(String::from).to_vec(),
+                        deny: SLACK
+                            .map(String::from)
+                            .into_iter()
+                            .chain(super::deny::devin(s.whooper, "review"))
+                            .collect(),
                         sessions_dir,
                         ..DevinOptions::default()
                     },
@@ -366,13 +371,23 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
             // eevee runs, and which writes its answer as a file in its own folder, outside the PR's
             // code, runs only when the server does not start. Either keeps its session, for the
             // conversation's next ask, as Claude's does. A fix agent runs at [agents.devin]
-            // fixes_level instead: at ask or full, as an eevee session on the ACP server (session.rs),
-            // in accept-edits mode, whose permission requests wait on the user, or in bypass mode,
-            // and answers with its last message, as on Whooper's own ACP client.
+            // fixes_level instead: at full, the default, or ask, as an eevee session on the ACP
+            // server (session.rs), in bypass mode, or in accept-edits mode, whose permission requests
+            // wait on the user, and answers with its last message, as on Whooper's own ACP client;
+            // at every level it is denied every Slack tool and the deny rules (super::deny).
             let (level, allow_full_locally) =
                 super::once::ask_level(s.whooper, "devin", fix.is_some());
+            let deny: Vec<String> = match fix {
+                Some(_) => SLACK
+                    .map(String::from)
+                    .into_iter()
+                    .chain(super::deny::devin(s.whooper, "fixes"))
+                    .collect(),
+                None => Vec::new(),
+            };
             let config_file = with_suffix(prefix, ".devin-config.json");
-            fsx::write_file(&config_file, &fsx::pretty(&config(false, &[])), false)?;
+            let denied: Vec<&str> = deny.iter().map(String::as_str).collect();
+            fsx::write_file(&config_file, &fsx::pretty(&config(false, &denied)), false)?;
             let folder = s.empty_folder()?;
             let asked = fs::read_to_string(prompt)?;
             s.path = Some(tools_path(&folder, s.env, &ASK_TOOLS)?);
@@ -402,6 +417,7 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
                     model: Some(model),
                     options: DevinOptions {
                         answer_file: (!session).then(|| answer.clone()),
+                        deny,
                         sessions_dir,
                         ..DevinOptions::default()
                     },
