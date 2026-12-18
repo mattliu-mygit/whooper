@@ -467,6 +467,73 @@ pub fn read_all(run: &Path) -> Value {
     json!({"jobs": jobs, "comments": comments})
 }
 
+/// A fix whooper submit --with-fixes pushes: its comment's ID and its patch.
+pub struct Included {
+    pub comment: String,
+    pub patch: PathBuf,
+}
+
+/// The fixes whooper submit --with-fixes pushes, in the order they apply: the newest fix of each
+/// comment the drafts include whose fix they include too (read_all's included), in the order the agent
+/// made them, generation by generation and each in its fixes.json's order, but after the fixes it
+/// depends on. Refuses one that depends on a fix left out, which would not apply without it.
+pub fn included(run: &Path) -> Result<Vec<Included>> {
+    let shown = read_all(run)["comments"].clone();
+    let now = crate::prompt::draft_comments(run).unwrap_or_default();
+    // Each comment's newest patch, the newest generation's last, with what it depends on.
+    let mut made: Vec<(String, PathBuf, Vec<String>)> = Vec::new();
+    for n in generations(run) {
+        let result = fsx::read_json(&folder(run, n).join(RESULT)).unwrap_or_default();
+        for fix in result["fixes"].as_array().into_iter().flatten() {
+            let id = fix["comment"].as_str().unwrap_or_default().to_string();
+            made.retain(|(c, _, _)| *c != id);
+            let pushed = shown[&id]["generation"] == json!(n)
+                && shown[&id]["status"] == "fixed"
+                && shown[&id]["included"] == true
+                && now[&id]["included"] == true;
+            if let (true, Some(name)) = (pushed, fix["patch"].as_str()) {
+                let needs = fix["depends_on"].as_array().into_iter().flatten();
+                let needs = needs.filter_map(|d| d.as_str().map(String::from)).collect();
+                made.push((id, folder(run, n).join(name), needs));
+            }
+        }
+    }
+    let mut ordered: Vec<Included> = Vec::new();
+    let mut missing = Vec::new();
+    // Each fix after those it needs; made holds no cycle, since a fix depends only on earlier commits.
+    fn place(
+        at: usize,
+        made: &[(String, PathBuf, Vec<String>)],
+        ordered: &mut Vec<Included>,
+        missing: &mut Vec<String>,
+    ) {
+        let (id, patch, needs) = &made[at];
+        if ordered.iter().any(|f| f.comment == *id) {
+            return;
+        }
+        for need in needs {
+            match made.iter().position(|(c, _, _)| c == need) {
+                Some(before) => place(before, made, ordered, missing),
+                None => missing.push(format!("  the fix for {id} needs the fix for {need}\n")),
+            }
+        }
+        ordered.push(Included {
+            comment: id.clone(),
+            patch: patch.clone(),
+        });
+    }
+    for at in 0..made.len() {
+        place(at, &made, &mut ordered, &mut missing);
+    }
+    if !missing.is_empty() {
+        crate::fail!(
+            "whooper-submit: nothing pushed or posted: these fixes need fixes that are left out:\n{}Include those with bin/whooper draft <run-id> include-fix <id>, or leave these out with leave-out-fix.",
+            missing.concat()
+        );
+    }
+    Ok(ordered)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

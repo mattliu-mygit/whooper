@@ -306,6 +306,16 @@ export function safeToApprove(shown: Pick<Shown, "safe_to_approve"> | null, revi
   return !!shown?.safe_to_approve && !countedDrafts(review).some((f) => f.kind !== "nit");
 }
 
+/** The IDs of the comments whose fixes whooper submit --with-fixes pushes, as fixes::included in
+ * src/fixes.rs picks them: fixed, with a patch, the fix included, by the drafts' choice when they
+ * have one, which the page reads apart from the fixes, and the comment included too. */
+export function includedFixes(review: Review): string[] {
+  const choice = (id: string) => review.drafts.findings[id];
+  return Object.entries(review.fixes.comments)
+    .filter(([id, f]) => f.status === "fixed" && f.patch && (choice(id)?.fix_included ?? f.included) && choice(id)?.included)
+    .map(([id]) => id);
+}
+
 /** A candidate the review left out as a draft comment of kind dropped; line 0 for one on no line. */
 function asFinding(d: DroppedComment): Finding {
   return { id: d.id, path: d.path, line: d.line ?? 0, side: d.side, in_diff: d.in_diff, title: d.title, draft: d.body, kind: "dropped" };

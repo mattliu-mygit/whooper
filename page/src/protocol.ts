@@ -83,8 +83,9 @@
 //   ask <run-id> --resume <n> --json
 //                              bin/whooper-ask: starts ask n's stalled agent again in its session,
 //                              keeping its answer so far and steps; prints the saved Ask
-//   submit <run-id> [--approve-anyway] [--allow-mentions]
-//                              bin/whooper-submit, after Prompting Time's confirmation
+//   submit <run-id> [--approve-anyway] [--allow-mentions] [--with-fixes]
+//                              bin/whooper-submit, after Prompting Time's confirmation; with
+//                              --with-fixes, it pushes the included fixes to the PR's branch first
 //   review-message <run-id>    bin/whooper review-message show: the posted review's message as
 //                              GitHub has it now, a PostedMessage, before the user edits it
 //   edit-review-message <run-id> --was <sha256> <text>

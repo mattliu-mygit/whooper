@@ -29,6 +29,29 @@ pub fn head(repo: &str, pr: &str) -> Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
+/// Where whooper submit --with-fixes pushes to repo's pull request pr, read now: {sha, branch, repo,
+/// maintainer_can_modify, base}, its head commit and branch, the repository that holds the branch
+/// (null when GitHub no longer has it, as for a deleted fork), whether the author lets maintainers
+/// push to a fork's branch, and the base branch; or gh's words when the read fails.
+pub fn pr_push_target(repo: &str, pr: &str) -> Result<Value> {
+    let path = format!("repos/{repo}/pulls/{pr}");
+    let jq = "{sha: .head.sha, branch: .head.ref, repo: .head.repo.full_name, maintainer_can_modify: .maintainer_can_modify, base: .base.ref}";
+    send(&["api", &path, "--jq", jq], None)
+        .map_err(|said| crate::fsx::Exit::new(1, said.trim().to_string()))
+}
+
+/// Whether the rules GitHub applies to repo's branch require approval of the most recent push by
+/// someone other than its pusher (a ruleset's pull_request rule with require_last_push_approval), so
+/// an approval from the user who pushed last does not count; None when gh could not read the rules.
+/// Branch protection set the classic way is not among them, and reading it needs admin rights, so
+/// that requirement goes unseen. The first 100 rules only, more than a branch has in practice.
+pub fn last_push_approval(repo: &str, branch: &str) -> Option<bool> {
+    let path = format!("repos/{repo}/rules/branches/{branch}?per_page=100");
+    let jq =
+        r#"any(.[]; .type == "pull_request" and .parameters.require_last_push_approval == true)"#;
+    send(&["api", &path, "--jq", jq], None).ok()?.as_bool()
+}
+
 /// Whether GitHub has the user or team that path names, `users/<login>` or
 /// `orgs/<org>/teams/<slug>`, read with one GET. GitHub answers 404 when there is none, Ok(false).
 /// Any other failure is Err with gh's words, and so is a team's 404 when the login's token lacks

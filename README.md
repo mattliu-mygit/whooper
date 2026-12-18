@@ -1377,7 +1377,7 @@ patch (`git format-patch`) in `fixes/<n>/`, refusing a commit that is not on top
 head, and checks in a throwaway index whether the patch applies alone on the head. A patch that
 doesn't names the earlier fixes it needs in `depends_on`. It writes what it found in
 `fixes/<n>/result.json`. It refuses a submitted review, one whose fix agent still runs, and one with
-no included comment to fix. Nothing is pushed or posted.
+no included comment to fix. Nothing is pushed or posted until you submit with the fixes (below).
 
 Running it again asks the same conversation, which keeps its checkout and commits while it holds its
 folder, about the comments with no current fix: new ones, declined ones, and those whose text you
@@ -1393,6 +1393,43 @@ drafts.json), else whether it is fixed, current, and applies alone.
 
 **On the page.** The decision bars offer Generate fixes, and say while the agent runs. Under each
 comment with a fix, its status and reason, and for a fixed one its diff with an Include fix box.
+
+### Submit with the fixes committed
+
+`bin/whooper submit <run-id> --with-fixes` pushes the fixes you included, of comments you included,
+to the PR's branch, then posts the review. The page offers it as Comment with fixes committed and
+Approve with fixes committed, beside Comment and Approve, while at least one fix is included.
+
+1. It reads the PR's head, branch, the repository that holds the branch, and whether a fork's author
+   lets maintainers push, in one GitHub read, and refuses new commits since the review with exit 10,
+   as every submit does. A fix that needs a fix left out (`depends_on`) refuses with exit 1.
+2. In the repo's clone, under its write flock, it checks out the head in a worktree of its own, which
+   it removes after, so the clone's branches and checkouts never change. It applies each fix's patch
+   with `git am`, after the fixes it needs, and commits it again with your git identity as author and
+   committer, one commit per fix, with the fix's message. No git hook runs.
+3. It pushes to `https://github.com/<branch's repo>.git` without force, with your git credentials.
+   - Pushed: the review posts at the new head, without a thread for each fixed comment, the other
+     comments moved past the lines the fixes add or remove, and its message ends with
+     `Pushed fixes:` and a line per commit, such as `- a1b2c3d Fix: Line 1`. submit.json's `fixes`
+     holds the new `head` and each commit's `sha`, `subject`, and `comment`.
+   - Rejected as no fast-forward, since the author pushed meanwhile: nothing posts, and the review
+     is refused with exit 10 as for any new commits, so the next round reviews them.
+   - Refused, as GitHub refuses a user without write access, or not tried, for a fork whose author
+     doesn't allow maintainers' edits or a branch whose repository is gone: each fixed comment posts
+     with its fix, as a ```` ```suggestion ```` on the lines it changes when it changes one range of
+     lines in one file that the PR's diff shows, else as its diff in a code block on the comment's
+     line. submit.json's `fixes.refused` says why. An approval that would not be safe without the
+     fixes refuses with exit 11 instead.
+
+`--print` puts the push in `submit-request.json` as `fixes`: the `repo`, `branch`, each fix's
+`comment` and `patch_sha256`, and `if_refused`, the comments that post in place of the fixed ones if
+GitHub refuses the push, so the fingerprint covers all of it. It also prints a line naming the
+repository, the branch, and how many commits it pushes, which Prompting Time's confirmation shows.
+The not-safe-to-approve check (exit 11) counts a comment whose fix is pushed as addressed. An
+approval with fixes reads the base branch's rules (`GET /repos/{repo}/rules/branches/{branch}`), and
+when a `pull_request` rule sets `require_last_push_approval`, `--print` warns that once you push, your
+approval won't count toward merging. Branch protection set the classic way needs admin rights to read,
+so its requirement goes unwarned.
 
 ## Explain a PR in plain words
 

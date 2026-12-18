@@ -240,13 +240,13 @@ const replies = (result: FindingsResult, choices: Drafts | undefined) => (result
 
 /** What argues against approving a run, as run_concerns in src/submit.rs lists it: with the drafts, each
  * candidate the review left out, and each comment carried from a finding of the previous review, that
- * they include whose text isn't a nit. */
-function concerns(result: FindingsResult, choices?: Drafts): string[] {
+ * they include whose text isn't a nit; but the comments in fixed, whose fixes submit --with-fixes pushes. */
+function concerns(result: FindingsResult, choices?: Drafts, fixed: string[] = []): string[] {
   const lines: string[] = [];
   if (result.status === "skipped") lines.push(`the review was skipped: ${result.skip_reason}`);
   if (result.approval.verdict !== "approve_once_ci_passes")
     lines.push(`the run's verdict is ${result.approval.verdict}: ${result.approval.reason}`);
-  for (const f of result.findings) if (f.kind !== "nit") lines.push(`finding ${f.id} is a ${f.kind}: ${f.title}`);
+  for (const f of result.findings) if (f.kind !== "nit" && !fixed.includes(f.id)) lines.push(`finding ${f.id} is a ${f.kind}: ${f.title}`);
   for (const d of dropped(result, choices)) {
     const choice = choices?.findings[d.id];
     const label = choice?.included ? (commentLabel(choice.text ?? d.body) ?? "suggestion") : "nit";
@@ -838,7 +838,15 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     const choices = draftsOf(runId);
     // The findings, then the candidates the review left out, as draft comments of kind dropped.
     const candidates = dropped(findings, choices).map((d) => ({ ...d, line: d.line ?? 0, draft: d.body, kind: "dropped" as const }));
-    const included = [...findings.findings, ...candidates].filter((f) => choices.findings[f.id]?.included);
+    // With --with-fixes, the comments whose fixes it pushes, as fixes::included picks them.
+    const shownFixes = fixesShown(runId).fixes?.comments ?? {};
+    const fixed = flags.includes("--with-fixes")
+      ? Object.entries(shownFixes)
+          .filter(([id, f]) => f.status === "fixed" && f.patch && f.included && choices.findings[id]?.included)
+          .map(([id]) => id)
+      : [];
+    if (flags.includes("--with-fixes") && fixed.length === 0) throw new Error("whooper-submit: nothing pushed or posted: --with-fixes, but the drafts include no fix");
+    const included = [...findings.findings, ...candidates].filter((f) => choices.findings[f.id]?.included && !fixed.includes(f.id));
     // A carried comment whose line is gone is on no line of the diff.
     const lost = (choices.comments ?? [])
       .filter((c) => c.line === null && choices.findings[c.id]?.included)
@@ -876,13 +884,13 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         }
         return { comment_id: r.github_id, body: `${VETTED}\n\n${labeled}` };
       });
-    if (comments.length === 0 && threadReplies.length === 0 && choices.event === "COMMENT" && !choices.message.trim())
+    if (comments.length === 0 && fixed.length === 0 && threadReplies.length === 0 && choices.event === "COMMENT" && !choices.message.trim())
       throw new Error(
         "whooper-submit: nothing to submit: the drafts include no comment, have no message, and do not approve; change them with bin/whooper-draft",
       );
     const message =
       choices.event === "APPROVE" && !choices.message.trim() ? (comments.length > 0 ? PRE_APPROVAL : "") : choices.message;
-    const unsafe = concerns(findings, choices);
+    const unsafe = concerns(findings, choices, fixed);
     if (choices.event === "APPROVE" && unsafe.length > 0 && !flags.includes("--approve-anyway"))
       return {
         refused: 11,
@@ -901,8 +909,10 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       body: message,
       comments,
       ...(threadReplies.length > 0 ? { replies: threadReplies } : {}),
+      ...(fixed.length > 0 ? { fixes: { repo, branch: `pr-${pr}`, commits: fixed.map((comment) => ({ comment })) } } : {}),
     };
-    return { text: [`Submit this review to ${repo}#${pr}?`, JSON.stringify(request, null, 2)].join("\n"), request };
+    const pushes = fixed.length > 0 ? [`pushes ${fixed.length} fix commit${fixed.length === 1 ? "" : "s"} to ${repo} branch pr-${pr}, then posts the review at the new head`] : [];
+    return { text: [`Submit this review to ${repo}#${pr}?`, ...pushes, JSON.stringify(request, null, 2)].join("\n"), request };
   }
 
   /** Parks or unparks a run's PR as whooper park does, and prints what it did. It stops a review that

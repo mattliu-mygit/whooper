@@ -38,6 +38,7 @@ mod lock;
 mod poll;
 mod proc;
 mod prompt;
+mod push;
 mod queue_order;
 mod rebase;
 mod request;
@@ -124,6 +125,9 @@ enum Command {
         approve_anyway: bool,
         #[arg(long)]
         expect: Option<String>,
+        /// Push the included fixes to the PR's branch first, one commit each.
+        #[arg(long)]
+        with_fixes: bool,
     },
     /// Reads, or replaces, the message of the review whooper submit posted, on GitHub, or posts a
     /// comment on the PR for a review submitted without one.
@@ -769,6 +773,7 @@ fn run(cli: Cli) -> Result<()> {
                     allow_mentions,
                     approve_anyway,
                     expect,
+                    with_fixes,
                 } => submit::submit(
                     &state,
                     &run_id,
@@ -777,6 +782,7 @@ fn run(cli: Cli) -> Result<()> {
                         allow_mentions,
                         approve_anyway,
                         expect,
+                        with_fixes,
                     },
                 )?,
                 Command::ReviewMessage {
@@ -976,7 +982,7 @@ fn usage(command: &str) -> Option<&'static str> {
         "details" => "usage: whooper details <run-id>",
         "draft" => submit::DRAFT_USAGE,
         "submit" => {
-            "whooper-submit: usage: whooper submit <run-id> [--print] [--allow-mentions] [--approve-anyway] [--expect <fingerprint>]"
+            "whooper-submit: usage: whooper submit <run-id> [--print] [--allow-mentions] [--approve-anyway] [--with-fixes] [--expect <fingerprint>]"
         }
         "reviews" => "usage: whooper reviews [--since <time>]",
         "review-message" => {
