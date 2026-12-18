@@ -494,15 +494,19 @@ fn concerns(run: &Path, result: &Value, drafts: &Value, addressed: &[String]) ->
             result["skip_reason"].as_str().unwrap_or_default()
         ));
     }
-    if approval["verdict"] != "approve_once_ci_passes" {
+    let fixed = |f: &Value| addressed.iter().any(|id| f["id"] == id.as_str());
+    let findings = || result["findings"].as_array().into_iter().flatten();
+    // A verdict that rests on findings the push fixes, every one but nits, no longer holds.
+    let all_fixed = findings().any(|f| f["kind"] != "nit")
+        && findings().filter(|f| f["kind"] != "nit").all(fixed);
+    if approval["verdict"] != "approve_once_ci_passes" && !all_fixed {
         concerns.push(format!(
             "the run's verdict is {}: {}",
             approval["verdict"].as_str().unwrap_or_default(),
             approval["reason"].as_str().unwrap_or_default()
         ));
     }
-    let fixed = |f: &Value| addressed.iter().any(|id| f["id"] == id.as_str());
-    for f in result["findings"].as_array().into_iter().flatten() {
+    for f in findings() {
         if f["kind"] != "nit" && !fixed(f) {
             concerns.push(format!(
                 "finding {} is a {}: {} ({}:{})",
