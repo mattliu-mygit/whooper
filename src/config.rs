@@ -46,7 +46,9 @@ pub const MAX_REVIEW_PARALLEL: i64 = 8;
 pub const REVIEW_SESSIONS: i64 = 2;
 pub const MAX_REVIEW_SESSIONS: i64 = 4;
 /// The 1-minute load average per CPU core above which a round starts at most LIGHT_PARALLEL reviews at
-/// once, when the config's [review] leaves out busy_load_per_cpu.
+/// once, when the config's [review] leaves out busy_load_per_cpu. 2.5 sits above the 1.5 to 2 a core
+/// a Mac running a few reviews and a language server usually shows, so the rule holds a round only on
+/// an unusually busy Mac; 1.5 held it most of the day.
 pub const BUSY_LOAD_PER_CPU: f64 = 2.5;
 /// How often whooper run syncs the reviews' PRs with GitHub when the config's [sync] leaves out
 /// interval_minutes.

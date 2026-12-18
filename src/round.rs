@@ -883,7 +883,7 @@ pub fn round(user: bool) -> Result<()> {
         let (done, finished) = mpsc::channel::<Finished>();
         let mut next = 0;
         // The item whose start the round said it holds back, so it says so once.
-        let mut held: Option<usize> = None;
+        let mut announced: Option<usize> = None;
         // The order the user set as the round last read it.
         let mut last_order: Vec<String> = vec![];
         // What GitHub said, as reviews were about to start, of each PR it was asked about since the
@@ -988,7 +988,7 @@ pub fn round(user: bool) -> Result<()> {
                 }
             }
             if added || reordered || dropped {
-                held = None;
+                announced = None;
                 write_selected(&items, &selected_items)?;
                 record.insert("selected".into(), json!(selected_items.len()));
             }
@@ -1021,14 +1021,14 @@ pub fn round(user: bool) -> Result<()> {
                             record.insert("held".into(), now);
                             save(&record_path, &Value::Object(record.clone()))?;
                         }
-                        if let Some(why) = why.filter(|_| held != Some(next)) {
+                        if let Some(why) = why.filter(|_| announced != Some(next)) {
                             let item = &selected_items[next];
                             println!(
                                 "--- {}#{} waits until fewer than {limit} reviews run: {why}",
                                 str_of(item, "repo").unwrap_or(""),
                                 item["pr"]
                             );
-                            held = Some(next);
+                            announced = Some(next);
                         }
                         break;
                     }
@@ -1073,7 +1073,7 @@ pub fn round(user: bool) -> Result<()> {
                                 e.message
                             );
                         }
-                        held = None;
+                        announced = None;
                         push(&mut record, &pr, "not_reviewed");
                         write_selected(&items, &selected_items)?;
                         record.insert("selected".into(), json!(selected_items.len()));
@@ -1107,7 +1107,7 @@ pub fn round(user: bool) -> Result<()> {
                                     .to_string())
                                 .unwrap_or_default()
                         );
-                        held = None;
+                        announced = None;
                         write_selected(&items, &selected_items)?;
                         record.insert("selected".into(), json!(selected_items.len()));
                         note(&mut record, &selected_items, next, &running);

@@ -2681,8 +2681,6 @@ pub fn read_status(state: &Path, repos: &Object) -> Result<Value> {
             // that may start now (src/round.rs); null for a round from before steps.
             "step": record.as_ref().map_or(Value::Null, |r| r["step"].clone()),
             "reviewing": reviewing_now(record.as_ref()),
-            // Why the round holds its queue at fewer reviews than [review] parallel, else null.
-            "held": record.as_ref().map_or(Value::Null, |r| r["held"].clone()),
         },
         "queued": reader.queue.iter().map(Queued::to_json).collect::<Vec<_>>(),
         "last_round": last_round,
