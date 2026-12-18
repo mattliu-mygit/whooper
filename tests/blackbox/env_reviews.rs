@@ -36,8 +36,13 @@ impl OnProvider {
     /// Whooper with eevee's config naming the fake provider for reviews and, unless environment is
     /// None, the repo's environment file holding it.
     fn new(environment: Option<Value>) -> OnProvider {
+        OnProvider::of(&[("a.txt", "1\n")], &[("a.txt", "2\n")], environment)
+    }
+
+    /// new, with PR 12 changing base's files to head's.
+    fn of(base: &[(&str, &str)], head: &[(&str, &str)], environment: Option<Value>) -> OnProvider {
         let w = Whooper::new();
-        let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
+        let (item, _) = w.pull_request(base, head);
         fs::write(
             w.root().join("eevee.toml"),
             format!(
@@ -259,7 +264,7 @@ fn a_review_on_a_provider_runs_setup_once_and_each_agent_step_from_its_snapshot(
     assert_eq!(
         ran["place"]["ran"],
         json!({"checkouts": "provider", "setup": "provider", "agent": "provider",
-               "connections": "this Mac", "examples": "provider"})
+               "connections": "provider", "examples": "provider"})
     );
 }
 
@@ -1065,17 +1070,21 @@ echo '{{"Action":"pass","Test":"TestWhooperExamples","Package":"example.com/shop
     assert!(!overlays.contains(&root), "{overlays}");
 
     // It ran in an environment of its own, from the setup's snapshot, which the teardown command ran
-    // in before Whooper deleted it, as in the setup's.
+    // in before Whooper deleted it, as in the setup's, and so did the connections step, beside the
+    // agent, which looked for gopls there.
     let created = p.sent("create");
-    let phases: Vec<&str> = created
+    let mut phases: Vec<&str> = created
         .iter()
         .map(|c| c["labels"]["phase"].as_str().unwrap())
         .collect();
-    assert_eq!(phases, ["setup", "review", "examples"]);
-    assert_eq!(created[2]["from_snapshot"], created[1]["from_snapshot"]);
+    phases.sort();
+    assert_eq!(phases, ["connections", "examples", "review", "setup"]);
+    for c in &created[1..] {
+        assert_eq!(c["from_snapshot"], created[1]["from_snapshot"]);
+    }
     let torn = fs::read_to_string(p.w.root().join("torn")).unwrap();
     let torn: Vec<&str> = torn.lines().collect();
-    assert_eq!(torn.len(), 4, "{torn:?}");
+    assert_eq!(torn.len(), 6, "{torn:?}");
     for pair in torn.chunks(2) {
         assert!(pair[0].ends_with("/root/workspace"), "{torn:?}");
         assert_eq!(pair[1], "deps");
@@ -1108,4 +1117,208 @@ fn whooper_clean_reports_a_provider_it_cant_reach_after_the_rest_of_its_summary(
     assert!(printed.contains("Run folders in"), "{printed}");
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("provider fake"), "{err}");
+}
+
+/// A Go module whose PR changes Clamp, which shop.Checkout calls.
+fn go_shop(environment: Value) -> OnProvider {
+    let checkout = "package shop\n\nimport \"example.com/shop/prices\"\n\n// Checkout clamps n.\nfunc Checkout(n int) int {\n\treturn prices.Clamp(n)\n}\n";
+    let p = OnProvider::of(
+        &[
+            ("go.mod", GO_MOD),
+            ("prices/prices.go", PRICES),
+            ("shop/shop.go", checkout),
+        ],
+        &[
+            ("go.mod", GO_MOD),
+            ("prices/prices.go", PRICES_PR),
+            ("shop/shop.go", checkout),
+        ],
+        Some(environment),
+    );
+    agent(&p.w, "");
+    p
+}
+
+/// Checks that the connections step of the review in run ran in an environment of its own, from the
+/// setup's snapshot, which is gone, and returns its connections.json.
+fn connected_on_provider(p: &OnProvider, run: &Path) -> Value {
+    let created = p.sent("create");
+    let review = created
+        .iter()
+        .find(|c| c["labels"]["phase"] == "review")
+        .unwrap();
+    let connections: Vec<&Value> = created
+        .iter()
+        .filter(|c| c["labels"]["phase"] == "connections")
+        .collect();
+    assert_eq!(connections.len(), 1, "{created:?}");
+    assert_eq!(connections[0]["from_snapshot"], review["from_snapshot"]);
+    assert_eq!(p.left(), (vec![], vec![]));
+    assert_eq!(
+        read_json(&run.join("run.json"))["place"]["ran"]["connections"],
+        "provider"
+    );
+    let log = fs::read_to_string(run.join("log.md")).unwrap();
+    assert!(log.contains("the connections step"), "{log}");
+    read_json(&run.join("connections.json"))
+}
+
+#[test]
+fn the_connections_step_speaks_to_gopls_in_an_environment_of_its_own() {
+    let p = go_shop(environment("true", "true"));
+    let root = p.w.root().display().to_string();
+    p.w.fake("go", "");
+    // A gopls that keeps where it runs and each request, and answers each with null.
+    p.w.fake(
+        "gopls",
+        &format!(
+            r#"pwd -P >> '{root}/gopls-pwd'
+while IFS= read -r line; do
+  case "$line" in
+    Content-Length:*) n=$(echo "$line" | tr -dc 0-9) ;;
+    $(printf '\r'))
+      req=$(dd bs=1 count="$n" 2>/dev/null)
+      echo "$req" >> '{root}/gopls-requests'
+      id=$(echo "$req" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+      [ -n "$id" ] && {{ body="{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":null}}"; printf 'Content-Length: %s\r\n\r\n%s' ${{#body}} "$body"; }} ;;
+  esac
+done"#
+        ),
+    );
+    let run = reviewed(&p.review());
+    let graph = connected_on_provider(&p, &run);
+    // gopls ran in the environment's checkouts, which it was asked about by their paths there.
+    let pwd = fs::read_to_string(p.w.root().join("gopls-pwd")).unwrap();
+    let mut pwd: Vec<&str> = pwd.lines().map(|l| &l[l.len() - 15..]).collect();
+    pwd.sort();
+    assert_eq!(pwd, ["/workspace/base", "/workspace/head"]);
+    let requests = fs::read_to_string(p.w.root().join("gopls-requests")).unwrap();
+    assert!(
+        requests.contains(r#""rootUri":"file:///workspace/head""#),
+        "{requests}"
+    );
+    assert!(
+        requests.contains("file:///workspace/head/prices/prices.go"),
+        "{requests}"
+    );
+    assert!(!requests.contains(&root), "{requests}");
+    let limits = graph["limits"].to_string();
+    assert!(!limits.contains("Whooper found no gopls"), "{limits}");
+    assert!(!limits.contains("gopls did not start"), "{limits}");
+}
+
+#[test]
+fn without_gopls_in_the_image_the_connections_step_links_go_by_name_search_and_says_so() {
+    let p = go_shop(environment("true", "true"));
+    // go install puts tools in a folder the image lacks.
+    p.w.fake(
+        "go",
+        "case \"$*\" in 'env GOBIN GOPATH') echo /workspace/gobin; echo ;; esac",
+    );
+    let run = reviewed(&p.review());
+    let graph = connected_on_provider(&p, &run);
+    assert!(
+        graph["limits"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("Whooper found no gopls on PATH or where go install puts it, go env GOBIN or GOPATH/bin, so the Go links come from name search.")),
+        "{graph}"
+    );
+    assert!(
+        graph["edges"].as_array().unwrap().contains(&json!({
+            "from": "shop/shop.go:Checkout", "to": "prices/prices.go:Clamp",
+            "kind": "calls", "found_by": "name_search"})),
+        "{graph}"
+    );
+}
+
+/// A TypeScript package whose PR changes total, which checkout calls, with typescript installed in
+/// the environment's head checkout alone, by the setup command.
+fn ts_shop() -> OnProvider {
+    let base = [
+        (
+            "shop/package.json",
+            "{\"name\": \"shop\", \"private\": true}\n",
+        ),
+        ("shop/tsconfig.json", "{\"include\": [\"src\"]}\n"),
+        (
+            "shop/src/prices.ts",
+            "export function total(prices: number[]): number {\n  return 0;\n}\n",
+        ),
+        (
+            "shop/src/checkout.ts",
+            "import { total } from \"./prices\";\n\nexport function checkout(): number {\n  return total([]);\n}\n",
+        ),
+    ];
+    let mut head = base;
+    head[2].1 = "export function total(prices: number[]): number {\n  return prices.length;\n}\n";
+    let typescript = "head/shop/node_modules/typescript";
+    let p = OnProvider::of(
+        &base,
+        &head,
+        Some(environment(
+            &format!(
+                "mkdir -p {typescript}/lib && echo '{{}}' > {typescript}/package.json && touch {typescript}/lib/typescript.js"
+            ),
+            "true",
+        )),
+    );
+    agent(&p.w, "");
+    p
+}
+
+#[test]
+fn the_connections_step_runs_ts_callers_with_the_typescript_the_environment_installed() {
+    let p = ts_shop();
+    let root = p.w.root().display().to_string();
+    // A node that keeps each request, once it finds the script and the request there, and answers
+    // with total's declaration, or checkout's and the site where it calls total.
+    p.w.fake(
+        "node",
+        &format!(
+            r#"test -f "$FAKE_PROVIDER_ROOT$1" || exit 3
+request=$(cat "$FAKE_PROVIDER_ROOT$2") || exit 4
+echo "$request" >> '{root}/ts-requests'
+case "$request" in
+  *'"files":[]'*)
+    echo '{{"file":"shop/src/checkout.ts","declarations":[{{"name":"checkout","kind":"func","line":3,"start":3,"end":5}}]}}'
+    echo '{{"id":"shop/src/prices.ts:total","sites":[["shop/src/checkout.ts",4]]}}' ;;
+  *) echo '{{"file":"shop/src/prices.ts","declarations":[{{"name":"total","kind":"func","line":1,"start":1,"end":3}}]}}' ;;
+esac"#
+        ),
+    );
+    let run = reviewed(&p.review());
+    let graph = connected_on_provider(&p, &run);
+    assert!(
+        graph["edges"].as_array().unwrap().contains(&json!({
+            "from": "shop/src/checkout.ts:checkout", "to": "shop/src/prices.ts:total",
+            "kind": "calls", "found_by": "typescript"})),
+        "{graph}"
+    );
+    // It loaded the environment's typescript, by the environment's paths.
+    let requests = fs::read_to_string(p.w.root().join("ts-requests")).unwrap();
+    assert!(
+        requests.contains(r#""typescript":"/workspace/head/shop/node_modules/typescript","root":"/workspace/head""#),
+        "{requests}"
+    );
+    assert!(!requests.contains(&root), "{requests}");
+}
+
+#[test]
+fn without_node_in_the_image_the_connections_step_links_typescript_by_name_search_and_says_so() {
+    let p = ts_shop();
+    let run = reviewed(&p.review());
+    let graph = connected_on_provider(&p, &run);
+    assert!(
+        graph["limits"].as_array().unwrap().contains(&json!(
+            "The links of 1 changed file come from name search, since the node command, which TypeScript needs, is not on PATH: shop/src/prices.ts."
+        )),
+        "{graph}"
+    );
+    assert!(
+        graph["edges"].as_array().unwrap().contains(&json!({
+            "from": "shop/src/checkout.ts:checkout", "to": "shop/src/prices.ts:total",
+            "kind": "calls", "found_by": "name_search"})),
+        "{graph}"
+    );
 }

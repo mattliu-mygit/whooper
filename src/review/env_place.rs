@@ -1,7 +1,7 @@
 //! A review on a provider: where eevee's config names a provider for `[whooper] review`, the review's
 //! agent steps run in that provider's environments, made from the repo's environment file
 //! (src/environment_file.rs), while the rest of the review (the fetch, the checkouts, GitHub's reads,
-//! the connections step, which only reads the code, and posting) stays on this Mac.
+//! and posting) stays on this Mac.
 //!
 //! Once a review (prepare), Whooper makes a setup environment from the file's image, with /workspace as
 //! its folder; puts in a shallow git repository holding the head and merge-base commits (a git bundle
@@ -25,8 +25,8 @@
 //! review's broker on this Mac through an eevee socket bridge at /whooper/github.sock, which takes what
 //! comes through it as untrusted (src/agent/broker.rs). What the agent writes in /whooper/run (OUTPUTS)
 //! comes back into the run directory once it ends. The steps that run the PR's code (test-gaps,
-//! mutation, examples) run in environments of their own from the same snapshot
-//! (src/review/env_step.rs).
+//! mutation, examples), and the connections step, whose gopls and TypeScript load it, run in
+//! environments of their own from the same snapshot (src/review/env_step.rs).
 //!
 //! Every environment carries the labels owner (a hash of Whooper's state folder), product=whooper,
 //! run, phase (setup, review, or the step's name), and job=review. run.json's place records the

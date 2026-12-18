@@ -78,7 +78,7 @@ pub mod env_place;
 pub mod env_step;
 
 /// The steps whose names the steps that run the PR's code run under, which on a provider run in
-/// environments of their own (src/review/env_step.rs).
+/// environments of their own (src/review/env_step.rs), as the connections step does.
 const PR_CODE_STEPS: [&str; 3] = ["test-gaps", "mutation", "examples"];
 
 /// How many reviews run the connections step, with its language servers, at once.
@@ -1176,25 +1176,31 @@ impl Review {
     fn run_step_in(&self, name: &str, folder: &Path, what: &str) -> Result<()> {
         self.phase(name);
         let mut env = self.env.clone();
-        // On a provider a step that runs the PR's code runs it in an environment of its own, from the
-        // setup's snapshot, with a scratch folder of its own on this Mac.
-        if let Some(place) = self
-            .place
-            .as_ref()
-            .filter(|_| PR_CODE_STEPS.contains(&name))
-        {
-            let (head, base) = crate::checkouts::worktrees(folder)?;
-            env.push(place.step_variable(&head, &base));
-            let scratch = self.work.join("step-scratch").join(name);
-            let _ = fs::remove_dir_all(&scratch);
-            fs::create_dir_all(&scratch)?;
-            env.push(("TMPDIR".into(), scratch.display().to_string()));
-            place.note_ran(name, "provider");
+        if PR_CODE_STEPS.contains(&name) {
+            env.extend(self.step_place(name, folder)?);
         }
         if self.run_script(self.step_command(name, folder)?, &env, None)? != 0 {
             eprintln!("whooper-review: the {name} step failed, so the review has no {what}");
         }
         Ok(())
+    }
+
+    /// On a provider, the variables that run step name on folder in an environment of its own, from the
+    /// setup's snapshot, with a scratch folder of its own on this Mac (src/review/env_step.rs); here,
+    /// none.
+    fn step_place(&self, name: &str, folder: &Path) -> Result<Vec<(String, String)>> {
+        let Some(place) = &self.place else {
+            return Ok(vec![]);
+        };
+        let (head, base) = crate::checkouts::worktrees(folder)?;
+        let scratch = self.work.join("step-scratch").join(name);
+        let _ = fs::remove_dir_all(&scratch);
+        fs::create_dir_all(&scratch)?;
+        place.note_ran(name, "provider");
+        Ok(vec![
+            place.step_variable(&head, &base),
+            ("TMPDIR".into(), scratch.display().to_string()),
+        ])
     }
 
     /// Starts the connections step beside the review, in a thread of its own, as soon as the setup
@@ -1203,19 +1209,24 @@ impl Review {
     /// only once the run ends, before the mutation step, which changes the head's worktree. The step
     /// starts gopls or TypeScript on the whole repository, a language server that can take gigabytes on a
     /// large one, so of the reviews a round runs at once at most LANGUAGE_SERVERS run it at a time, the
-    /// rest waiting before the step's time limit starts.
+    /// rest waiting before the step's time limit starts. On a provider gopls and TypeScript run in an
+    /// environment of the step's own, from the setup's snapshot, so the step takes no slot.
     fn start_connections(&mut self) -> Result<()> {
         let mut command = self.step_command("connections", &self.run)?;
         command
             .envs(self.env.iter().map(|(k, v)| (k, v)))
+            .envs(self.step_place("connections", &self.run)?)
             .stdin(Stdio::null());
         agent::github::seal(&mut command, &self.whooper, None);
         let state = self.whooper.state.clone();
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stop = cancel.clone();
         let exclude = self.watch.as_ref().map(|w| w.excluder());
+        let here = self.place.is_none();
         let thread = std::thread::spawn(move || {
-            let Ok(_slot) = lock::wait_slot(&state, "connections", LANGUAGE_SERVERS, &stop) else {
+            let slot =
+                here.then(|| lock::wait_slot(&state, "connections", LANGUAGE_SERVERS, &stop));
+            let Ok(_slot) = slot.transpose() else {
                 return;
             };
             if stop.load(std::sync::atomic::Ordering::SeqCst) {
@@ -1704,9 +1715,6 @@ impl Review {
         self.step = "review".into();
         self.step_log = None;
         if !self.skips("connections") {
-            if let Some(place) = &self.place {
-                place.note_ran("connections", "this Mac");
-            }
             self.start_connections()?;
         }
 
