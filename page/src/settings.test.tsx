@@ -192,6 +192,28 @@ describe("the Settings tab", () => {
     expect(host.calls("save-settings")).toEqual([[JSON.stringify({ review: { timeout_minutes: 50 } })]]);
   });
 
+  it("a refused field the search hides shows its reason and Show reveals it", async () => {
+    await openSettings();
+    search("timeout");
+    fireEvent.input(field("Stop a review after"), "2.5");
+    search("days");
+    expect(save()).toBeDisabled();
+    expect(screen.getByText("Stop a review after: Enter a whole number.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Show" }));
+    expect(screen.getByRole("searchbox", { name: "Search settings" })).toHaveValue("");
+    expect(field("Stop a review after")).toHaveFocus();
+    expect(screen.queryByRole("button", { name: "Show" })).not.toBeInTheDocument();
+  });
+
+  it("Show focuses the first day when no day is chosen", async () => {
+    await openSettings();
+    for (const day of ["Mon", "Tue", "Wed", "Thu", "Fri"]) fireEvent.click(field(day));
+    search("timeout");
+    expect(screen.getByText("Days: Choose at least one day.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Show" }));
+    expect(field("Mon")).toHaveFocus();
+  });
+
   it("no match offers Clear", async () => {
     await openSettings();
     search("zzz");

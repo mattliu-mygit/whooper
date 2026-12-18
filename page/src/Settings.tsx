@@ -1,4 +1,4 @@
-import { createMemo, createSignal, createUniqueId, For, onSettled, Show } from "solid-js";
+import { createMemo, createSignal, createUniqueId, flush, For, onSettled, Show } from "solid-js";
 import {
   Button,
   Checkbox,
@@ -18,7 +18,7 @@ import {
   type LeafField,
   type SettingField,
 } from "solid-ditto";
-import { FIELDS, problems, toSave, type Settings } from "./settingsForm";
+import { FIELDS, LEAVES, problems, toSave, type Settings } from "./settingsForm";
 import type { PageStore } from "./store";
 import { TabHeader } from "./TabHeader";
 
@@ -60,7 +60,8 @@ export function appliesWhen(changes: Settings, nextRound: string | null): string
  * After a save, the tab says when the change applies.
  * The search box above the fields shows only the settings that match, as VS Code's settings editor
  * does. Searching only hides fields: edits to hidden ones stay in the draft and Save sends them, and
- * a line says how many the search hides.
+ * a line says how many the search hides. A field the search hides that would be refused shows its
+ * title and reason beside that line, with a Show button that clears the search and focuses the field.
  */
 export function SettingsTab(props: { store: PageStore }) {
   const store = props.store;
@@ -86,6 +87,17 @@ export function SettingsTab(props: { store: PageStore }) {
     if (!settings) return 0;
     return Object.entries(draft()).filter(([key, value]) => !shown().has(key) && Object.keys(toSave(settings, { [key]: value })).length > 0).length;
   };
+  // The first field the search hides that would be refused, so Save is off for a reason the page doesn't show.
+  const hiddenProblem = createMemo(() => LEAVES.find((field) => errors()[fieldKey(field)] !== undefined && !shown().has(fieldKey(field))) ?? null);
+  let form: HTMLFormElement | undefined;
+  function reveal(field: LeafField) {
+    setQuery("");
+    flush();
+    const key = fieldKey(field);
+    const control = [...(form?.querySelectorAll<HTMLElement>("[data-setting]") ?? [])].find((control) => control.dataset.setting === key);
+    // A group of checkboxes, such as Days, focuses its first.
+    (control?.matches("fieldset") ? control.querySelector("input") : control)?.focus();
+  }
 
   async function load() {
     setLoadError(null);
@@ -134,7 +146,7 @@ export function SettingsTab(props: { store: PageStore }) {
   return (
     <>
       <TabHeader store={store} title="Settings" words="Whooper's config.toml" />
-      <form class="w-tab-body w-settings" aria-label="Whooper settings" aria-busy={saving() ? "true" : "false"} novalidate onSubmit={(event) => void save(event)}>
+      <form ref={form} class="w-tab-body w-settings" aria-label="Whooper settings" aria-busy={saving() ? "true" : "false"} novalidate onSubmit={(event) => void save(event)}>
         <Show
           when={saved()}
           fallback={
@@ -152,6 +164,16 @@ export function SettingsTab(props: { store: PageStore }) {
           <div class="w-settings-search" onKeyDown={(event) => event.key === "Enter" && event.target instanceof HTMLInputElement && event.target.type === "search" && event.preventDefault()}>
             <SettingsSearch value={query()} onInput={setQuery} count={found().count} total={found().total} />
             <SettingsSearchNotes query={query()} count={found().count} hiddenEdits={hiddenEdits()} onClear={() => setQuery("")} />
+            <Show when={hiddenProblem()}>
+              {(field) => (
+                <p class="pt-settings-search-note">
+                  <span class="pt-field-error">
+                    {field().title}: {errors()[fieldKey(field())]}
+                  </span>
+                  <Button onClick={() => reveal(field())}>Show</Button>
+                </p>
+              )}
+            </Show>
           </div>
           <FieldList fields={found().fields} words={found().words} value={value} errors={errors()} onChange={change} disabled={saving()} />
           <div class="w-save-bar">
@@ -242,6 +264,7 @@ function FieldView(props: FieldProps & { field: SettingField }) {
     case "number":
       return (
         <NumberField
+          data-setting={fieldKey(field)}
           label={field.title}
           unit={field.unit ?? undefined}
           hint={hint}
@@ -255,7 +278,7 @@ function FieldView(props: FieldProps & { field: SettingField }) {
       );
     case "text":
       return (
-        <TextField label={field.title} hint={hint} error={error()} value={props.value(field) as string} disabled={props.disabled} onInput={(event) => props.onChange(field, event.currentTarget.value)} />
+        <TextField data-setting={fieldKey(field)} label={field.title} hint={hint} error={error()} value={props.value(field) as string} disabled={props.disabled} onInput={(event) => props.onChange(field, event.currentTarget.value)} />
       );
     case "choice": {
       // An unset choice shows as unset rather than as the first option, which would read as chosen.
@@ -264,12 +287,12 @@ function FieldView(props: FieldProps & { field: SettingField }) {
         ...field.options.map((option) => ({ value: option, label: optionLabel(option) })),
       ];
       return (
-        <Select label={field.title} hint={hint} error={error()} options={options()} value={props.value(field) as string} disabled={props.disabled} onChange={(event) => props.onChange(field, event.currentTarget.value)} />
+        <Select data-setting={fieldKey(field)} label={field.title} hint={hint} error={error()} options={options()} value={props.value(field) as string} disabled={props.disabled} onChange={(event) => props.onChange(field, event.currentTarget.value)} />
       );
     }
     case "choices":
       return (
-        <fieldset class="w-settings-choices" aria-invalid={error() ? "true" : undefined}>
+        <fieldset class="w-settings-choices" data-setting={fieldKey(field)} aria-invalid={error() ? "true" : undefined}>
           <legend>
             <Highlight text={field.title} words={props.words} />
           </legend>
@@ -302,6 +325,7 @@ function FieldView(props: FieldProps & { field: SettingField }) {
       return (
         <div class="w-settings-switch">
           <Checkbox
+            data-setting={fieldKey(field)}
             label={<Highlight text={field.title} words={props.words} />}
             checked={props.value(field) === true}
             disabled={props.disabled}
@@ -325,6 +349,7 @@ function FieldView(props: FieldProps & { field: SettingField }) {
           </label>
           <Textarea
             id={id}
+            data-setting={fieldKey(field)}
             label={field.title}
             rows={3}
             grow

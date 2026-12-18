@@ -13,7 +13,7 @@ export type Settings = Record<string, unknown>;
 
 /** The tab's top-level fields, one group per table of config.toml. */
 export const FIELDS = settingFields(JSON.stringify(schema));
-const LEAVES = leafFields(FIELDS);
+export const LEAVES = leafFields(FIELDS);
 
 /** An emptied input: a number, text, or choice holding only spaces, which saves nothing. */
 const isEmpty = (field: LeafField, value: FormValue) => field.kind !== "list" && typeof value === "string" && value.trim() === "";
