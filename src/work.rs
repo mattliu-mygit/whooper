@@ -134,8 +134,8 @@ pub fn move_to_head(state: &Path, item: &mut Object, head: &str) -> Result<Optio
     )))
 }
 
-/// Puts a failed review's work item on the recheck list at its own head unless the list holds its PR
-/// already, so later rounds retry it until a review at that head is done or has failed MAX_FAILURES
+/// Puts a failed review's work item, or one a provider had no room for, on the recheck list at its
+/// own head unless the list holds its PR already, so later rounds retry it until a review at that head is done or has failed MAX_FAILURES
 /// times, whatever brought the PR in. Returns whether it listed the item.
 pub fn list_failed(state: &Path, item: &Object) -> Result<bool> {
     put_on_list(

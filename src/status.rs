@@ -151,8 +151,9 @@ fn running_of(held: Vec<(i64, String)>, live: &lock::Processes) -> HashMap<Strin
 }
 
 /// What stops a review, by the cause's ID: a summary, and whether it stops every review ("all") or
-/// only its PR's ("pr").
-const CAUSES: [(&str, &str, &str); 10] = [
+/// only its PR's ("pr"). provider_full is no failure: a review on a provider with no room for it
+/// waits for a later round, as does the rest of its round's queue (src/round.rs).
+const CAUSES: [(&str, &str, &str); 11] = [
     ("docker_unavailable", "Docker isn't running", "all"),
     ("setup_failed", "The repo's setup script failed", "all"),
     ("gh_signed_out", "gh isn't signed in to GitHub", "all"),
@@ -179,14 +180,20 @@ const CAUSES: [(&str, &str, &str); 10] = [
     ("time_limit", "The review ran past its time limit", "pr"),
     ("stopped_by_user", "You stopped the review", "pr"),
     ("unknown", "The review stopped unexpectedly", "pr"),
+    ("provider_full", "The provider has no room", "pr"),
 ];
+
+/// Why a review that waits on a provider with no room waits, as its row says: "held: the provider
+/// has no room", as a held queue's rows say why the round holds them.
+pub const NO_ROOM: &str = "the provider has no room";
 
 /// What stopped a review, as {id, summary, scope}, from the step of whooper-review it stopped at and
 /// that step's error output: the setup script's failure is docker_unavailable when it could not reach
 /// Docker and setup_failed otherwise, and the fetch's is gh_signed_out when GitHub refused it for want
 /// of a login, base_branch_gone when GitHub has no such branch as the base the review fetches by name,
 /// and commit_gone when GitHub no longer has a commit it fetches, as after a force push; a stop the
-/// user asked for (step stopped) is stopped_by_user. Any other step, such as an interrupt, is unknown.
+/// user asked for (step stopped) is stopped_by_user, and a provider's quota (step quota) is
+/// provider_full. Any other step, such as an interrupt, is unknown.
 pub fn failure_cause(step: &str, output: &str) -> Value {
     static DOCKER: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)Cannot connect to the Docker daemon|failed to connect to the docker API|Is the docker daemon running").unwrap()
@@ -208,6 +215,7 @@ pub fn failure_cause(step: &str, output: &str) -> Value {
         "time-limit" => "time_limit",
         "findings" => "agent_no_findings",
         "stopped" => "stopped_by_user",
+        "quota" => "provider_full",
         _ => "unknown",
     };
     let (_, summary, scope) = CAUSES.iter().find(|(c, ..)| *c == id).unwrap();
@@ -881,7 +889,7 @@ struct Queued {
     ahead: usize,
     starts_at: Option<i64>,
     can_start: bool,
-    /// Why the running round holds its queue at fewer reviews than [review] parallel (round.json's held).
+    /// Why the running round holds its queue (round.json's held).
     held: Option<String>,
     run_id: Option<String>,
     title: Value,
@@ -1185,8 +1193,8 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Why the running round holds its queue at fewer reviews than [review] parallel, as round.json's
-    /// held says, such as "the Mac is busy (load 29.5)".
+    /// Why the running round holds its queue at fewer reviews than its limit (round::parallel_for), as
+    /// round.json's held says, such as "the Mac is busy (load 29.5)".
     fn held(&self) -> Option<&str> {
         self.round.as_ref()?["held"].as_str()
     }
@@ -2284,6 +2292,9 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
     } else if outcome == "waiting" {
         if cause.is_null() {
             "waiting for the next round".into()
+        } else if cause["id"] == "provider_full" {
+            // A review on a provider with no room, which waits for a later round.
+            format!("held: {NO_ROOM}")
         } else {
             format!(
                 "waiting · {}",
@@ -3344,6 +3355,7 @@ mod tests {
                 {"id": "time_limit", "summary": "The review ran past its time limit", "scope": "pr"},
                 {"id": "stopped_by_user", "summary": "You stopped the review", "scope": "pr"},
                 {"id": "unknown", "summary": "The review stopped unexpectedly", "scope": "pr"},
+                {"id": "provider_full", "summary": "The provider has no room", "scope": "pr"},
             ])
         );
     }

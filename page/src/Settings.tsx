@@ -41,11 +41,12 @@ export function appliesWhen(changes: Settings, nextRound: string | null): string
   if (changes.schedule)
     parts.push(nextRound ? `The round already set for ${roundTime(nextRound)} still starts then; the new schedule times the rounds after it.` : "The new schedule times the next round whooper-run sets.");
   const review = (changes.review ?? {}) as Record<string, unknown>;
-  const { parallel, ...reviewRest } = review;
+  const { local_parallel: local, provider_parallel: provider, ...reviewRest } = review;
   if (changes.poll || changes.agents || Object.keys(reviewRest).length > 0)
     parts.push("Each poll and review that starts from now on uses the new settings; one already running keeps the old ones.");
   if (changes.ai) parts.push("Each review, question, poll, and rewrite that starts from now on runs on the AI you chose; one already running keeps its AI.");
-  if (parallel !== undefined) parts.push(`The next round runs up to ${parallel} reviews at once; a round already running keeps its number.`);
+  if (local !== undefined) parts.push(`The next round on this Mac runs up to ${local} reviews at once; a round already running keeps its number.`);
+  if (provider !== undefined) parts.push(`The next round on a provider runs up to ${provider} reviews at once; a round already running keeps its number.`);
   if (changes.ask) parts.push("The next question you ask uses the new time limit.");
   return ["Saved.", ...parts].join(" ");
 }

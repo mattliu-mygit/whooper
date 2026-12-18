@@ -269,7 +269,7 @@ What differs between them:
 ## Run it
 
 `bin/whooper run` runs Whooper until you stop it. Each round is `bin/whooper round`, which runs the
-steps below: a sync ([Sync with GitHub](#sync-with-github)), fetch, poll, and select, then for each selected item a dry-run review, and it prints what each step prints. The round runs `[review] parallel` reviews at once (3 by default, at most 8), starting them in the order select chose them, but starts the next only while fewer than 2 run when the Mac's 1-minute load average is above `[review] busy_load_per_cpu` (2.5 by default; set it in the config file, as the settings form does not show it) times its CPU cores, and says so, as do the queued reviews' rows ("starts next · held: the Mac is busy (load 29.5)"), and prints each review's error output once the review ends, each line marked with its PR. The config's
+steps below: a sync ([Sync with GitHub](#sync-with-github)), fetch, poll, and select, then for each selected item a dry-run review, and it prints what each step prints. The round runs `[review] local_parallel` reviews at once (3 by default, at most 8; `parallel`, its old name, still counts, and the config check warns to rename it), or `[review] provider_parallel` (5 by default, at most 32) when reviews run on a provider ([Reviews on a provider](#reviews-on-a-provider)), starting them in the order select chose them, but on this Mac starts the next only while fewer than 2 run when the Mac's 1-minute load average is above `[review] busy_load_per_cpu` (2.5 by default; set it in the config file, as the settings form does not show it) times its CPU cores, and says so, as do the queued reviews' rows ("starts next · held: the Mac is busy (load 29.5)"), and prints each review's error output once the review ends, each line marked with its PR. The config's
 `[schedule]` sets when: a round starts `interval_minutes` after the last one ended, the first at
 once, but only between `start` and `end` on the listed `days`, and otherwise whooper-run waits for
 the next start. The defaults are 15 minutes, 10:00 to 18:00, Monday to Friday. When a review
@@ -325,7 +325,7 @@ takes `check-now` within 200 ms and runs the sync, fetch, poll, and select besid
 process of its own, with `round.json`'s `step` back at `sync` through `start` and its `check` holding
 when whooper-check asked. It adds to the end of its own queue only the PRs whose review neither runs,
 waits in its queue, nor waits for its PR to settle, so no PR gets a second review, and starts them
-as its free slots and `[review] parallel` allow. Once it started those that may start, it writes
+as its free slots and `[review] local_parallel` or `provider_parallel` allow. Once it started those that may start, it writes
 `<state>/last-check.json` and `step` is `reviews` again; whooper-check prints what the check added,
 for example `Checked while a round runs: 1 review started` or `Checked while a round runs: 1 waits
 for a free slot`, or fails with why when a step failed, and the round goes on. The round keeps
@@ -355,7 +355,7 @@ recheck list's items whose record says `retry`, or whose start-now file asks for
 review started since, and the items whose wait for their PR to settle ended ([Wait for a quiet
 PR](#wait-for-a-quiet-pr)). It skips the
 cleanup, the sync, the fetch, and the Slack poll, so the reviews start within a second; it uses
-`[review] parallel` and the limit of 2 at once for reviews you asked for as any round does; it leaves
+`[review] local_parallel` or `provider_parallel` and the limit of 2 at once for reviews you asked for as any round does; it leaves
 `last-round.json` to the scheduled rounds and adds itself to the history, with the reason `reviews
 you queued`, only when it reviewed something. The scheduled round keeps its time, or starts once
 this round ends when that time passed meanwhile. While a round runs, that round takes the file
@@ -435,7 +435,7 @@ tests run side by side instead of one file after another; a new file there needs
 `bin/whooper settings get` prints the settings `schemas/settings.json` describes as JSON, with
 Whooper's defaults for what the config leaves out. They are the ones a settings form may edit:
 the AI each job runs on, `[schedule]`, `[poll] timeout_minutes`, each AI's models, `[review]`
-`timeout_minutes`, `stall_minutes`, `parallel`, `sessions`, `skip`, and `skills`, `[ask] timeout_minutes` and
+`timeout_minutes`, `stall_minutes`, `local_parallel`, `provider_parallel`, `sessions`, `skip`, and `skills`, `[ask] timeout_minutes` and
 `stall_minutes`, and `[sync]`.
 `bin/whooper settings set '{"schedule": {"interval_minutes": 30}}'` saves part of them. It checks
 the values against the schema, and the config as it would be saved with the checks Whooper runs
@@ -1624,7 +1624,7 @@ as for an ask. The prompt, transcript, and error output are `places-rewrite.prom
 `.transcript.jsonl` (Claude, Codex) or `.transcript.json` (Devin), and `.stderr.log`.
 
 `bin/whooper rewrite-places --item <run-id> ...` rewrites several, each in a whooper rewrite-places of
-its own, as many at once as `[review] parallel` lets reviews run, the rest queued, and prints one
+its own, as many at once as `[review] local_parallel` lets reviews run, the rest queued, and prints one
 result for each, as other commands that take `--item` do. `bin/whooper rewrite-places <run-id> --stop`
 marks a queued rewrite stopped, so its batch skips it, and stops a running one as `whooper ask --stop`
 stops an ask: a marker file, TERM, and SIGKILL with the agent's process tree 8 seconds later. Either
@@ -1755,7 +1755,7 @@ The checkout's repo is the configured repo one of its remotes names on GitHub, o
 **How it differs from a PR's review.** Its run ID is `<stamp>-local`, and its lock names its
 checkout and branch, so two checkouts are reviewed at once, and one checkout's branch once at a time.
 No round selects, syncs, retries, re-reviews, or follows it up, and it runs at once, in its own
-process, beside the round's reviews and outside `[review] parallel`. It reads nothing from GitHub: it
+process, beside the round's reviews and outside `[review] local_parallel`. It reads nothing from GitHub: it
 has no `github.json`, PR details, or stack, and its prompt says the work is local, with the branch,
 the checkout, and its commits since the merge base, the snapshot last. It writes no PR record. On the
 page its row and header name the branch and the checkout, and it is read-only: no decision, Submit,
@@ -2203,7 +2203,7 @@ up to `[ask] timeout_minutes`, at most 60. Those agents run in sessions of their
 Time's kill misses, so Whooper stops each itself first. `check` declares 1800: it returns once its
 round started its reviews, and a kill leaves the round, whooper-run's, going. `rewrite-places` and
 `explain` declare none and get Prompting Time's 6 hours: a batch of `--item`s runs a wave of up to
-`[review] parallel` agents after another. The tests check the manifest against the schema and the
+`[review] local_parallel` agents after another. The tests check the manifest against the schema and the
 checkout, and that each action declares a limit or is one of those two.
 
 ### Whooper's page
@@ -3150,7 +3150,7 @@ review's agent at once, on the same model, and merges their findings in code, wi
 them: a second session of the same model catches the findings one bad session leaks, where a model
 that chaired both results did worse. With 1, the review runs as it always did, and its run directory
 holds no `sessions/` folder and no `sessions.json`. A review with several sessions is still one
-review: it takes one of the round's `[review] parallel` reviews at once, and the busy Mac's rule
+review: it takes one of the round's `[review] local_parallel` reviews at once, and the busy Mac's rule
 counts it once.
 
 Each session reviews in its own folder of the run directory, `sessions/<n>/`, which gets copies of
@@ -3335,7 +3335,20 @@ Every environment carries the labels `owner` (a hash of Whooper's state folder's
 still live, the agent's included while it runs, and the snapshot, each until its delete succeeded,
 a failed delete being noted in the review's error output; and what ran where (`ran`, such as
 `{"setup": "provider", "connections": "provider"}`), which a section Whooper adds to `log.md`, Where
-this review ran, says too. The review's end deletes the snapshot and what the provider still lists
+this review ran, says too.
+
+Reviews run all on this Mac or all on the provider, never mixed, so a round on a provider runs
+`[review] provider_parallel` reviews at once (5 by default, at most 32), whatever this Mac's load:
+size it to your team's quota there, as each review holds a setup environment, then the agent's
+and one for each step that runs the PR's code, at 4 CPUs and 8 GiB each. A provider that answers `quota`, to Whooper's create of the
+setup environment or, after eevee's three retries, to an agent step's, has no room: the review
+isn't a failure and counts none toward its 3 at a head. It writes `waiting.json` with the cause
+`provider_full`, goes back on the recheck list, and whooper-review exits 75; the round starts none
+of its remaining reviews, which wait for the next round with that cause, and each of their rows
+says `held: the provider has no room`. The next round tries them again. Whooper asks the provider
+nothing before a review to check for room, since another client could take it in between. A step
+environment (connections, test-gaps, examples, mutation) the provider has no room for only leaves that step out,
+as any failed step does. The review's end deletes the snapshot and what the provider still lists
 of the run. A stop, a round's or Prompting Time's, gives the review 4 seconds before a SIGKILL ends
 it with its provider, so the stop also starts `whooper clean --run <run-id>` in a session of its
 own, which the SIGKILL doesn't reach: it deletes the run's environments, as the provider lists them,

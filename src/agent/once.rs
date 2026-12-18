@@ -30,6 +30,7 @@ use eevee::spec::{
     Additions, Effort, ISOLATED_HOME_ENV, Level, Login, Placement, Profile, ProviderPlacement,
     RunSpec, Settings,
 };
+use eevee_sandbox::error::ErrorKind;
 use serde_json::Value;
 
 use super::broker::Broker;
@@ -247,6 +248,15 @@ pub(super) fn run(
         }
         _ => None,
     };
+    // A provider with no room for the agent's environment, past eevee's retries, ends the review as
+    // no failure (env_place::QUOTA).
+    let no_room = match (&result, place) {
+        (Err(e), Some(step)) if e.kind == Kind::Sandbox(ErrorKind::Quota) => Some(format!(
+            "whooper-review: provider {} has no room for the review agent's environment: {}",
+            step.name, e.message
+        )),
+        _ => None,
+    };
     let (ended, answer, transcript) = match result {
         Ok(outcome) => (
             Ended::Exited(status(outcome.exit_code, outcome.signal)),
@@ -284,6 +294,9 @@ pub(super) fn run(
     }
     if let Some(why) = setup_timed_out {
         return Err(fsx::Exit::new(1, why));
+    }
+    if let Some(why) = no_room {
+        return Err(fsx::Exit::new(crate::review::env_place::QUOTA, why));
     }
     if broke {
         crate::fail!(

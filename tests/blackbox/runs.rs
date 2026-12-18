@@ -763,7 +763,7 @@ fn a_round_reviews_each_selected_item_waits_after_a_cause_that_stops_every_revie
     // One review at a time, so the second waits; tests/blackbox/parallel.rs has reviews at once.
     w.set_config(
         "timeout_minutes = 45\n",
-        "timeout_minutes = 45\nparallel = 1\n",
+        "timeout_minutes = 45\nlocal_parallel = 1\n",
     );
     let mut first = pr(12, &[LOGIN], vec![]);
     first["url"] = json!("https://github.com/sample-org/plain-repo/pull/12");
