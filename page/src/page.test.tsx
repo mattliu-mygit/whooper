@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { reviewRecords, ORDERS_PATCH, status } from "./fixtures";
 import type { FindingsResult, Shown } from "./protocol";
 import { renderWithFakeHost } from "./test/connect";
+import { usePageCss } from "./test/layout";
 
 const RUN = "20310727T010246Z-101";
 
@@ -537,6 +538,11 @@ describe("Whooper's page with the fake host", () => {
     expect(screen.getByText("The review agent left no usable findings")).toBeInTheDocument();
     expect(screen.getByLabelText("Why it failed")).toHaveTextContent("the review run exited 0 without findings");
     expect(screen.getByText("Why did this review fail?")).toBeInTheDocument();
+    // The header names the PR once; the card under it says why, in the text's color, not all in red.
+    expect(screen.getAllByText("keep only shared types in domain")).toHaveLength(1);
+    const removeCss = usePageCss();
+    expect(getComputedStyle(screen.getByText("The review agent left no usable findings")).color).not.toContain("--s-error");
+    removeCss();
 
     fireEvent.click(screen.getByRole("button", { name: "Ask why" }));
     fireEvent.input(screen.getByRole("textbox", { name: "Question" }), { target: { value: "Did it run out of time?" } });

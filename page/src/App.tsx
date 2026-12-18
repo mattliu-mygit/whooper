@@ -12,12 +12,17 @@ import { countIn, diffTexts, walkthroughTexts } from "./review/findText";
 import { createReviewMemory, type LastLook } from "./review/memory";
 import { OverviewReview, type ReviewMode } from "./review/OverviewReview";
 import { createReviewViews } from "./review/views";
+import { createNarrowFold } from "./narrowFold";
 import { SettingsTab } from "./Settings";
 import { createStackPanel, StackPanel } from "./StackPanel";
 import { Sidebar, type Tab } from "./Sidebar";
 import type { Review } from "./protocol";
 import type { PageStore } from "./store";
 import { TITLE } from "./text";
+
+/** Under this width the page folds its tabs to the rail on every route, not only beside a review:
+ * 48rem, 768 px, leaves a list 34.5rem beside the tabs. */
+const NARROW_APP_REM = 48;
 
 /**
  * The route Prompting Time opened, and nothing until it opens one, beside the page's own sidebar of
@@ -31,7 +36,8 @@ import { TITLE } from "./text";
  * 90 degrees as Prompting Time's All work rail, so only the walkthrough's own navigator stays beside
  * the review. A click on the rail unfolds them with the review still open, and « at their top folds
  * them again; each review opens folded, and a list's route, as Back to the list opens, shows the tabs,
- * unless a stack's panel shows, which folds them too.
+ * unless a stack's panel shows, which folds them too. In a page under NARROW_APP_REM wide, every
+ * route shows the rail, and each route opened there folds the tabs again.
  * ⌘F opens a review's find bar (FindBar), which counts the other of Walkthrough and Diff too.
  * What the page remembers about the reviews, and the views turned off, last as long as the page.
  * A stack's panel shows at the right of the list or the review, and stays open as the user opens one
@@ -52,16 +58,20 @@ export function App(props: { store: PageStore }) {
     return place?.kind === "cause" ? place.cause : null;
   };
   const filters = createListFilters();
+  // A page too narrow for the tabs beside a list, as Prompting Time's plugin pane often is, folds
+  // them to the rail on every route.
+  const fit = createNarrowFold(NARROW_APP_REM);
   // Whether the user unfolded the tabs over the open review or a stack's panel; each review the page
-  // opens, the same one again after a list among them, and each stack's panel opens them folded.
+  // opens, the same one again after a list among them, and each stack's panel opens them folded. In
+  // a narrow page, each route the user opens folds them again.
   const [unfolded, setUnfolded] = createSignal(false);
   createEffect(
-    () => [review(), stackPanel.shown()],
+    () => [review(), stackPanel.shown(), fit.narrow() ? store.place() : null],
     () => {
       setUnfolded(false);
     },
   );
-  const railable = () => review() !== null || stackPanel.shown() !== null;
+  const railable = () => review() !== null || stackPanel.shown() !== null || fit.narrow();
   const railed = () => railable() && !unfolded();
   const railWords = () => {
     const waiting = waitingCount(store);
@@ -78,7 +88,7 @@ export function App(props: { store: PageStore }) {
   };
   return (
     <Show when={store.place()}>
-      <div class="w-app" data-railed={railed() ? "" : undefined}>
+      <div class="w-app" data-railed={railed() ? "" : undefined} ref={(element: HTMLDivElement) => fit.observe(element)}>
         <Show
           when={!railed()}
           fallback={

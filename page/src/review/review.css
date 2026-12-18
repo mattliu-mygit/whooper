@@ -1777,6 +1777,7 @@
 }
 
 .w-page-body[data-ask] {
+  container: w-page-body / inline-size;
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
   overflow: hidden;
@@ -1868,6 +1869,24 @@ body.ask-resizing {
   cursor: col-resize;
   user-select: none;
   -webkit-user-select: none;
+}
+
+/* In a pane too narrow for the panel beside a readable review, as Prompting Time's plugin pane often
+   is, the panel covers the whole review instead of squeezing it to a strip a word wide, and » closes
+   it back to the review. 44rem is the panel's narrowest, 320 pixels, beside a 24rem column. */
+@container w-page-body (max-width: 44rem) {
+  .ask-panel {
+    position: absolute;
+    z-index: 10;
+    inset: 0;
+    inline-size: auto;
+    border-inline-start: 0;
+    background: var(--s-background);
+  }
+
+  .ask-resize {
+    display: none;
+  }
 }
 
 .ask-panel-head {

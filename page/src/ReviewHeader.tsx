@@ -48,7 +48,8 @@ function ApprovalBanner(props: {
   /** Who asks: "The agent", the review's, or "The fix agent". */
   who: string;
   busy: boolean;
-  answer(pending: string, option: ApprovalOption, guidance?: string): void;
+  /** Answers with `option`: `pending` while the call runs, then `done`, the button's words. */
+  answer(pending: string, done: string, option: ApprovalOption, guidance?: string): void;
 }) {
   const option = (kind: ApprovalOption["kind"]) => props.approval.options.find((o) => o.kind === kind) ?? null;
   const allow = () => option("allow_once");
@@ -59,7 +60,7 @@ function ApprovalBanner(props: {
     const chosen = reject();
     const text = guidance().trim();
     if (!chosen || !text || props.busy) return;
-    props.answer("Sending your guidance…", chosen, text);
+    props.answer("Sending your guidance…", "Rejected the call and sent your guidance", chosen, text);
   };
   return (
     <div class="w-banner w-approval" role="alert" aria-label={`${props.who} asks: ${props.approval.title}`}>
@@ -77,7 +78,7 @@ function ApprovalBanner(props: {
           <span class="w-banner-actions">
             <Show when={allow()}>
               {(o) => (
-                <Button variant="primary" disabled={props.busy} onClick={() => props.answer("Approving the call…", o())}>
+                <Button variant="primary" disabled={props.busy} onClick={() => props.answer("Approving the call…", "Approved the call", o())}>
                   Approve
                 </Button>
               )}
@@ -85,7 +86,7 @@ function ApprovalBanner(props: {
             <Show when={reject()}>
               {(o) => (
                 <>
-                  <Button disabled={props.busy} onClick={() => props.answer("Rejecting the call…", o())}>
+                  <Button disabled={props.busy} onClick={() => props.answer("Rejecting the call…", "Rejected the call", o())}>
                     Reject
                   </Button>
                   <Button aria-expanded={guiding() ? "true" : "false"} disabled={props.busy} onClick={() => setGuiding(!guiding())}>
@@ -158,16 +159,18 @@ function TitleRow(props: { store: PageStore; entry: StatusReview | null; onOpen(
       changed_files: files.length,
     });
   });
+  const localWords = () =>
+    [`Local work in ${local()!.path}`, repo(), local()!.snapshot ? "with uncommitted changes" : null, size()].filter(Boolean).join(" · ");
   return (
     <Show
       when={!local()}
       fallback={
         <div class="w-review-title">
-          <h1>{title() ?? `${local()!.branch} · local work`}</h1>
-          <p class="w-meta">
-            {[`Local work in ${local()!.path}`, repo(), local()!.snapshot ? "with uncommitted changes" : null, size()]
-              .filter(Boolean)
-              .join(" · ")}
+          <h1 class="w-local-title">{title() ?? `${local()!.branch} · local work`}</h1>
+          {/* A checkout's path can be longer than a narrow pane: the line ends in an ellipsis, and its
+              title holds it whole. */}
+          <p class="w-meta w-local-meta" title={localWords()}>
+            {localWords()}
           </p>
         </div>
       }
@@ -433,12 +436,14 @@ export function ReviewHeader(props: {
                   approval={approval}
                   who={fixApprovals().includes(approval) ? "The fix agent" : "The agent"}
                   busy={busy()}
-                  answer={(pending, option, guidance) => {
+                  answer={(pending, done, option, guidance) => {
                     if (store.heldNow()) return;
                     void feedback.run(pending, async () => {
                       try {
-                        const printed = await store.answerApproval(approval.id, option.option_id, guidance);
-                        return { text: printed.trim() || `Answered ${option.label}.` };
+                        // whooper approval prints the agent's label for the option, such as Devin's
+                        // "Allow"; the line says it in the button's word instead.
+                        await store.answerApproval(approval.id, option.option_id, guidance);
+                        return { text: `${done}: ${approval.title}.` };
                       } catch (e) {
                         // Cancelling the confirmation is a choice, not a failure: the request waits on.
                         if (e instanceof CallError && e.failure.stage === "cancelled") return {};

@@ -39,7 +39,7 @@ describe("a review that waits on an approval", () => {
     expect(row().querySelector(".w-row-detail")!.textContent).toBe("widgets#133 · @ana · Waiting on your approval · Run make test · 3 min");
   }, 30_000);
 
-  it("shows the request with Approve, Reject, and Guide, and Approve allows the call once Prompting Time confirms it", async () => {
+  it("shows the request with Approve, Reject, and Guide, and Approve allows the call once Prompting Time confirms it, and says so in its own word", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: NOW });
     const confirmApproval = vi.fn().mockResolvedValue(true);
     const host = openReview(NAME_RUN, {}, { status: waitingStatus(), confirmApproval });
@@ -60,6 +60,8 @@ describe("a review that waits on an approval", () => {
       kind: "allow_once",
     });
     await waitFor(() => expect(screen.queryByRole("alert", { name: "The agent asks: Run make test" })).toBeNull());
+    // The line says what the user did in the button's word, not the agent's label for the option.
+    expect(await screen.findByText("Approved the call: Run make test.")).toBeInTheDocument();
   }, 30_000);
 
   it("Reject answers with the reject-once option", async () => {
@@ -72,6 +74,7 @@ describe("a review that waits on an approval", () => {
     await waitFor(() => expect(confirmApproval).toHaveBeenCalledTimes(1));
     expect(JSON.parse(confirmApproval.mock.calls[0][0] as string)).toMatchObject({ answer: "No", option_id: "no", kind: "reject_once" });
     await waitFor(() => expect(screen.queryByRole("alert", { name: "The agent asks: Run make test" })).toBeNull());
+    expect(await screen.findByText("Rejected the call: Run make test.")).toBeInTheDocument();
   }, 30_000);
 
   it("Guide sends your text with the reject-once option, and the confirmation shows the text", async () => {
@@ -106,6 +109,7 @@ describe("a review that waits on an approval", () => {
       guidance: "Run go test ./pkg/... instead.",
     });
     await waitFor(() => expect(screen.queryByRole("alert", { name: "The agent asks: Run make test" })).toBeNull());
+    expect(await screen.findByText("Rejected the call and sent your guidance: Run make test.")).toBeInTheDocument();
   }, 30_000);
 
   it("offers Devin's allow-once and reject-once options as Approve and Reject, and none that allows the call for the session or always", async () => {
