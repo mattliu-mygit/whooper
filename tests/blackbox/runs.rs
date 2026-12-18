@@ -615,7 +615,7 @@ pub(crate) fn fake_github_and_slack(w: &Whooper, prs: &[Value], posts: Value, an
         json!({"messages": posts}).to_string(),
     )
     .unwrap();
-    w.fake("slackdump", "while [ $# -gt 1 ]; do [ \"$1\" = -o ] && out=\"$2\"; shift; done\nmkdir -p \"$out\" && cp \"${0%/*}/dump.json\" \"$out/$1.json\"");
+    w.fake("slackdump", FAKE_SLACKDUMP);
     fs::write(
         w.fakes.join("answer.json"),
         json!({"type": "result", "subtype": "success", "structured_output": answer}).to_string(),
@@ -740,10 +740,9 @@ fn a_poll_answer_that_leaves_out_a_post_asking_the_user_fails() {
     w.ok(&["fetch"]);
     let out = w.run(&["poll"]);
     assert_eq!(out.status.code(), Some(1));
-    assert!(
-        err(&out)
-            .contains("the poll run left out posts that mention U0000000000 next to a PR link")
-    );
+    assert!(err(&out).contains(
+        "the poll run left out posts that mention U0000000000 or came in a DM and link a PR, a stack, or a message"
+    ));
     assert!(!w.state.join("poll/cursor").exists());
 }
 
