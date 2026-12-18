@@ -99,11 +99,19 @@ fn level(level: ReviewLevel) -> (Level, bool) {
 }
 
 /// The level an ask on agent runs at, and whether eevee may run it at full on this Mac: a fix agent's
-/// ([agents.<agent>] fixes_level, ReviewLevel::fixes_default when left out), and any other ask at
-/// auto, whose approvals nobody answers.
-pub(super) fn ask_level(whooper: &Whooper, agent: &str, fix: bool) -> (Level, bool) {
+/// ([agents.<agent>] fixes_level, ReviewLevel::fixes_default when left out), a swarm agent's on a
+/// provider (provider) its review_level, as a review's there, and any other ask at auto, whose
+/// approvals nobody answers.
+pub(super) fn ask_level(
+    whooper: &Whooper,
+    agent: &str,
+    fix: bool,
+    provider: bool,
+) -> (Level, bool) {
     level(if fix {
         whooper.fixes_level(agent)
+    } else if provider {
+        whooper.review_level(agent)
     } else {
         ReviewLevel::Auto
     })
@@ -147,7 +155,9 @@ pub(super) fn schema(file: &Path) -> Result<Value> {
 pub(super) fn on_provider(mut once: Once, s: &mut Start, step: &Step) -> Result<Once> {
     if once.profile.level == Level::Ask {
         crate::fail!(
-            "whooper-review: a review on provider {} can't run at level ask, whose approvals nobody there answers",
+            "{}: a {} on provider {} can't run at level ask, whose approvals nobody there answers",
+            step.command(),
+            step.what(),
             step.name
         )
     }
@@ -159,6 +169,8 @@ pub(super) fn on_provider(mut once: Once, s: &mut Start, step: &Step) -> Result<
     once.profile.keep_session = false;
     once.allow_full_locally = false;
     once.resume = None;
+    // A Devin ask's ACP server runs on this Mac only.
+    s.acp = None;
     once.workdir = s.empty_folder()?;
     s.path = None;
     match &mut once.agent {
@@ -279,8 +291,10 @@ pub(super) fn run(
             if e.kind == Kind::Timeout && e.stage == Some(Stage::Setup) =>
         {
             Some(format!(
-                "whooper-review: provider {} didn't finish setting up the review agent's environment within its {} setup budget, so the agent didn't start: {}",
+                "{}: provider {} didn't finish setting up the {} agent's environment within its {} setup budget, so the agent didn't start: {}",
+                place.map_or("whooper-review", Step::command),
                 place.map_or("", |step| step.name.as_str()),
+                place.map_or("review", Step::what),
                 fsx::limit_text(placement.setup_timeout.as_secs_f64().round()),
                 e.message
             ))
@@ -291,8 +305,11 @@ pub(super) fn run(
     // no failure (env_place::QUOTA).
     let no_room = match (&result, place) {
         (Err(e), Some(step)) if e.kind == Kind::Sandbox(ErrorKind::Quota) => Some(format!(
-            "whooper-review: provider {} has no room for the review agent's environment: {}",
-            step.name, e.message
+            "{}: provider {} has no room for the {} agent's environment: {}",
+            step.command(),
+            step.name,
+            step.what(),
+            e.message
         )),
         _ => None,
     };
@@ -339,7 +356,9 @@ pub(super) fn run(
     }
     if broke {
         crate::fail!(
-            "whooper-review: the bridge from the provider's environment to Whooper's GitHub reader broke while the review's agent ran, so its GitHub reads failed from then on; see {}",
+            "{}: the bridge from the provider's environment to Whooper's GitHub reader broke while the {}'s agent ran, so its GitHub reads failed from then on; see {}",
+            place.map_or("whooper-review", Step::command),
+            place.map_or("review", Step::what),
             once.stderr
                 .as_deref()
                 .map_or(String::from("the review's error output"), |p| p

@@ -82,6 +82,8 @@ const OUTPUTS: [&str; 5] = [
 ];
 /// What a reply check's agent starts its overview.json from, in the copy of the run directory.
 const OVERVIEW_START: &str = ".overview-start.json";
+/// What a swarm's own setup printed, in the run directory, beside the review's setup.log.
+pub const SWARM_SETUP_LOG: &str = "swarm-setup.log";
 /// What whooper clean --run, started by a stop, printed, in the run directory.
 pub const REAPER_LOG: &str = "provider-cleanup.log";
 /// The files of the run directory a step's copy leaves out: what the agent writes, Whooper's own
@@ -292,10 +294,19 @@ while (1) {
 }
 "#;
 
-/// A review's provider, its environment file, and what the review made there.
+/// Whose environments a Place makes: a review's, or a swarm agent's (src/swarm_place.rs), ask n of
+/// the run, which takes an angle.
+#[derive(Clone, Debug)]
+pub enum Job {
+    Review,
+    Swarm { angle: String, ask: u64 },
+}
+
+/// A review's or a swarm agent's provider, its environment file, and what it made there.
 pub struct Place {
     /// The provider's name in eevee's config.
     pub name: String,
+    job: Job,
     provider: Arc<Provider>,
     environment: EnvironmentFile,
     owner: String,
@@ -375,18 +386,27 @@ pub fn spawn(provider: &eevee_sandbox::config::ProviderSpec) -> Result<Provider>
         .map_err(|e| failed(&provider.name, "start", e))
 }
 
-/// Refuses, before anything is made, a review on provider name by agent at level that eevee can't run
-/// there as Whooper needs, naming the CLI, the level, and what to set: level ask, whose approvals
-/// nobody in an environment can answer; and Devin below full, which eevee gives no folder but the one
-/// it starts in, the head's checkout, so it couldn't write its findings in /whooper/run.
-pub fn check_level(agent: &str, level: ReviewLevel, name: &str) -> Result<()> {
+/// Refuses, before anything is made, a review on provider name by agent at level, or a swarm's agent
+/// with job "swarm", that eevee can't run there as Whooper needs, naming the CLI, the level, and what
+/// to set: level ask, whose approvals nobody in an environment can answer; and Devin below full,
+/// which eevee gives no folder but the one it starts in, the head's checkout, so it couldn't write a
+/// review's findings in /whooper/run, or a swarm agent's answer beside it.
+pub fn check_level(agent: &str, level: ReviewLevel, name: &str, job: &str) -> Result<()> {
     let config = crate::config::config_path().display().to_string();
+    let (command, jobs, what) = match job {
+        "swarm" => (
+            "whooper-swarm",
+            "swarms",
+            "its answer anywhere but the PR's checkout",
+        ),
+        _ => ("whooper-review", "reviews", "its findings in /whooper/run"),
+    };
     match (agent, level) {
         (_, ReviewLevel::Ask) => crate::fail!(
-            "whooper-review: reviews run on provider {name}, where [agents.{agent}] review_level ask can't run: eevee runs level ask only on this Mac, where you answer the agent's approvals; set [agents.{agent}] review_level to auto (the default) or full in {config}, or run reviews locally with [whooper] review = \"local\" in eevee's config"
+            "{command}: {jobs} run on provider {name}, where [agents.{agent}] review_level ask can't run: eevee runs level ask only on this Mac, where you answer the agent's approvals; set [agents.{agent}] review_level to auto (the default) or full in {config}, or run {jobs} locally with [whooper] {job} = \"local\" in eevee's config"
         ),
         ("devin", ReviewLevel::Auto) => crate::fail!(
-            "whooper-review: reviews run on provider {name}, where Devin can't review at [agents.devin] review_level auto: at auto Devin writes only in the folder it starts in, the head's checkout under /workspace, and eevee gives Devin no other folder, so it couldn't write its findings in /whooper/run; set [agents.devin] review_level = \"full\" in {config} to let Devin run every command in the provider's environment, or run reviews locally with [whooper] review = \"local\" in eevee's config"
+            "{command}: {jobs} run on provider {name}, where Devin can't run at [agents.devin] review_level auto: at auto Devin writes only in the folder it starts in, the head's checkout under /workspace, and eevee gives Devin no other folder, so it couldn't write {what}; set [agents.devin] review_level = \"full\" in {config} to let Devin run every command in the provider's environment, or run {jobs} locally with [whooper] {job} = \"local\" in eevee's config"
         ),
         _ => Ok(()),
     }
@@ -394,9 +414,10 @@ pub fn check_level(agent: &str, level: ReviewLevel, name: &str) -> Result<()> {
 
 /// Starts whooper clean --run run_id in a session of its own, whose parent is gone once it starts, so
 /// stop_tree, which finds what to stop through parent process IDs, never reaches it: it deletes the
-/// run's environments and snapshot within REAP_LIMIT, after this review, which pid is, ends. What it
-/// prints goes to run's REAPER_LOG.
-pub fn spawn_reaper(run_id: &str, run: &Path) {
+/// run's environments and snapshot within REAP_LIMIT, after this review, which pid is, ends; with
+/// ask, only that swarm agent's environments, and the swarm's snapshot once no other agent uses it.
+/// What it prints goes to run's REAPER_LOG.
+pub fn spawn_reaper(run_id: &str, run: &Path, ask: Option<u64>) {
     let Ok(me) = fsx::me() else {
         return;
     };
@@ -411,6 +432,10 @@ pub fn spawn_reaper(run_id: &str, run: &Path) {
         .arg(me)
         .args(["clean", "--run", run_id, "--after"])
         .arg(std::process::id().to_string())
+        .args(
+            ask.iter()
+                .flat_map(|n| ["--ask".to_string(), n.to_string()]),
+        )
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -425,10 +450,11 @@ pub fn spawn_reaper(run_id: &str, run: &Path) {
 }
 
 impl Place {
-    /// Starts the provider place names, in a session of its own, for the review run_id, whose run
-    /// directory is run and work folder work, with the review's time limit, which runs from now.
+    /// Starts the provider place names, in a session of its own, for job of the run run_id, whose run
+    /// directory is run and work folder work, with the job's time limit, which runs from now.
     pub fn start(
         place: ReviewPlace,
+        job: Job,
         state: &Path,
         run_id: &str,
         run: &Path,
@@ -458,8 +484,12 @@ impl Place {
                 &name,
                 "run the review",
                 format!(
-                    "its environments live at most {} seconds, less than [review] timeout_minutes plus 15 minutes",
-                    capabilities.max_lifetime_seconds
+                    "its environments live at most {} seconds, less than {} plus 15 minutes",
+                    capabilities.max_lifetime_seconds,
+                    match job {
+                        Job::Review => "[review] timeout_minutes",
+                        Job::Swarm { .. } => "the swarm agent's time limit",
+                    }
                 ),
             ));
         }
@@ -468,6 +498,7 @@ impl Place {
         fs::create_dir_all(&staging)?;
         let place = Place {
             name,
+            job,
             provider: Arc::new(provider),
             environment: place.environment,
             owner: owner(state),
@@ -490,12 +521,12 @@ impl Place {
     /// of the provider ends.
     fn watch_stop(&self) {
         let (ended, reaped) = (self.ended.clone(), self.reaped.clone());
-        let (run_id, run) = (self.run_id.clone(), self.run.clone());
+        let (run_id, run, ask) = (self.run_id.clone(), self.run.clone(), self.ask());
         std::thread::spawn(move || {
             while !ended.load(Ordering::SeqCst) {
                 if proc::stopping() {
                     if !reaped.swap(true, Ordering::SeqCst) {
-                        spawn_reaper(&run_id, &run);
+                        spawn_reaper(&run_id, &run, ask);
                     }
                     return;
                 }
@@ -509,9 +540,42 @@ impl Place {
         self.deadline
     }
 
-    /// Records in run.json's place that step ran at where, such as "provider" or "this Mac".
+    /// The file in the run directory that keeps what the setup printed: a swarm's own setup's goes
+    /// beside the review's.
+    fn setup_log(&self) -> &'static str {
+        match self.job {
+            Job::Review => "setup.log",
+            Job::Swarm { .. } => SWARM_SETUP_LOG,
+        }
+    }
+
+    /// The swarm agent's ask, for a swarm agent's place.
+    fn ask(&self) -> Option<u64> {
+        match self.job {
+            Job::Review => None,
+            Job::Swarm { ask, .. } => Some(ask),
+        }
+    }
+
+    /// The labels of the job's environments in phase: a swarm agent's say job swarm, its angle, and
+    /// its ask.
+    fn labels(&self, phase: &str) -> BTreeMap<String, String> {
+        let mut labels = phase_labels(&self.owner, &self.run_id, phase);
+        if let Job::Swarm { angle, ask } = &self.job {
+            labels.insert("job".into(), "swarm".into());
+            labels.insert("angle".into(), angle.clone());
+            labels.insert("ask".into(), ask.to_string());
+        }
+        labels
+    }
+
+    /// Records in run.json's place that step ran at where, such as "provider" or "this Mac"; a swarm's
+    /// own setup as "swarm setup", and so on, beside the review's.
     pub fn note_ran(&self, step: &str, at: &str) {
-        note_ran(&self.run, &self.name, step, at);
+        match self.job {
+            Job::Review => note_ran(&self.run, &self.name, step, at),
+            Job::Swarm { .. } => note_ran(&self.run, &self.name, &format!("swarm {step}"), at),
+        }
     }
 
     /// Prepares the snapshot each agent step starts from, within the review's time limit: the
@@ -549,8 +613,16 @@ impl Place {
                     },
                     services: None,
                 },
-                labels: phase_labels(&self.owner, &self.run_id, "setup"),
-                idempotency_key: format!("{}-setup-{}", self.run_id, self.owner),
+                labels: self.labels("setup"),
+                idempotency_key: match self.job {
+                    Job::Review => format!("{}-setup-{}", self.run_id, self.owner),
+                    Job::Swarm { ask, .. } => format!(
+                        "{}-swarm-{ask}-{}-setup-{}",
+                        self.run_id,
+                        std::process::id(),
+                        self.owner
+                    ),
+                },
                 from_snapshot: None,
             })
             .map_err(|e| call_failed(&self.name, "create the setup environment", e))?;
@@ -722,7 +794,7 @@ impl Place {
                 out.trim_end_matches('\n')
             ),
         };
-        fs::write(self.run.join("setup.log"), &log)?;
+        fs::write(self.run.join(self.setup_log()), &log)?;
         if code == 124 && Instant::now() + SETUP_RESERVE >= deadline {
             return Err(self.ended_by_time());
         }
@@ -821,10 +893,17 @@ impl Place {
     fn ended_by_time(&self) -> Exit {
         Exit::new(
             1,
-            format!(
-                "whooper-review: the setup environment passed the review's {}-minute limit",
-                self.limit.as_secs() / 60
-            ),
+            match self.job {
+                Job::Review => format!(
+                    "whooper-review: the setup environment passed the review's {}-minute limit",
+                    self.limit.as_secs() / 60
+                ),
+                // A swarm agent's limit runs from its ask's start, which may be well before this.
+                Job::Swarm { .. } => {
+                    "whooper-review: the setup environment passed the swarm agent's time limit"
+                        .to_string()
+                }
+            },
         )
     }
 
@@ -881,6 +960,16 @@ impl Place {
     /// An agent step of the review, whose run directory is run, from the snapshot prepare made, with
     /// skills, the skills the review loads, of the run directory's.
     pub fn step(&self, run: &Path, skills: &[String]) -> Step {
+        self.step_of(StepKind::Review, run, skills, "review")
+    }
+
+    /// The swarm agent's step, from the swarm's snapshot (use_snapshot or prepare), with skills, the
+    /// skills the review loaded, of the run directory's.
+    pub fn swarm_step(&self, skills: &[String]) -> Step {
+        self.step_of(StepKind::Swarm, &self.run, skills, "swarm")
+    }
+
+    fn step_of(&self, kind: StepKind, run: &Path, skills: &[String], phase: &str) -> Step {
         let mut env = BTreeMap::from([
             ("WHOOPER_RUN_ID".to_string(), self.run_id.clone()),
             ("WHOOPER_RUN".to_string(), RUN_AT.to_string()),
@@ -898,10 +987,11 @@ impl Place {
             },
         );
         Step {
+            kind,
             provider: self.provider.clone(),
             name: self.name.clone(),
             image: self.environment.image.clone(),
-            labels: phase_labels(&self.owner, &self.run_id, "review"),
+            labels: self.labels(phase),
             snapshot: self.snapshot.as_ref().map(|s| s.0.clone()),
             staging: self.staging.join("whooper"),
             env,
@@ -943,7 +1033,11 @@ impl Place {
     /// and found no thread to see it starts whooper clean --run too.
     pub fn end(self) {
         self.ended.store(true, Ordering::SeqCst);
-        if let Some(snapshot) = &self.snapshot {
+        // A local review whose swarm runs on this provider hands its snapshot to the swarm.
+        let kept = self.snapshot.as_ref().is_some_and(|s| {
+            crate::swarm_place::keep_for_swarm(&self.run, &self.name, s, &self.path)
+        });
+        if let Some(snapshot) = self.snapshot.as_ref().filter(|_| !kept) {
             match self.provider.delete_snapshot(snapshot) {
                 Ok(()) => {
                     let _ = set_snapshot(&self.run, &self.name, None);
@@ -975,8 +1069,49 @@ impl Place {
     /// watches for one may not have seen before the review's cleanup cleared it.
     pub fn reap_if_stopping(&self) {
         if proc::stopping() && !self.reaped.swap(true, Ordering::SeqCst) {
-            spawn_reaper(&self.run_id, &self.run);
+            spawn_reaper(&self.run_id, &self.run, self.ask());
         }
+    }
+
+    /// The provider, for a swarm agent's lease on the swarm's snapshot (src/swarm_place.rs).
+    pub fn provider(&self) -> &Provider {
+        &self.provider
+    }
+
+    /// Starts the swarm agent's steps from snapshot, which another agent or the review made.
+    pub fn use_snapshot(&mut self, snapshot: SnapshotId, path: String) {
+        self.snapshot = Some(snapshot);
+        self.path = path;
+    }
+
+    /// The image's PATH, as the setup environment had it, which the swarm's agents share.
+    pub fn image_path(&self) -> &str {
+        &self.path
+    }
+
+    /// Ends a swarm agent's use of the provider: deletes what of its own the provider still lists, as
+    /// an environment eevee's delete left going when a stop ended it. The swarm's snapshot stays for
+    /// its other agents (swarm_place::release), which comes after this, so no environment from the
+    /// snapshot still runs as it goes.
+    pub fn end_agent(&self) {
+        self.ended.store(true, Ordering::SeqCst);
+        let mut labels = run_labels(&self.owner, &self.run_id);
+        labels.insert("job".into(), "swarm".into());
+        if let Some(ask) = self.ask() {
+            labels.insert("ask".into(), ask.to_string());
+        }
+        match self.provider.list(&labels) {
+            Ok(left) => {
+                for listed in left {
+                    self.delete(&listed.id);
+                }
+            }
+            Err(e) => eprintln!(
+                "whooper-ask: provider {} couldn't list the swarm agent's environments: {e}",
+                self.name
+            ),
+        }
+        let _ = fs::remove_dir_all(&self.staging);
     }
 }
 
@@ -1047,8 +1182,17 @@ pub fn set_snapshot(run: &Path, name: &str, snapshot: Option<&SnapshotId>) -> Re
     })
 }
 
+/// What an agent step runs: a review's agent, which writes its findings in the run directory, or a
+/// swarm agent, which answers with its last message (src/swarm_place.rs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StepKind {
+    Review,
+    Swarm,
+}
+
 /// One agent step's environment, as eevee's provider run takes it (src/agent/once.rs).
 pub struct Step {
+    pub kind: StepKind,
     pub provider: Arc<Provider>,
     /// The provider's name in eevee's config.
     pub name: String,
@@ -1073,20 +1217,53 @@ pub struct Step {
 }
 
 impl Step {
+    /// The command whose messages say what went wrong with the step: whooper-review, or
+    /// whooper-ask for a swarm agent's, which an ask runs.
+    pub fn command(&self) -> &'static str {
+        match self.kind {
+            StepKind::Review => "whooper-review",
+            StepKind::Swarm => "whooper-ask",
+        }
+    }
+
+    /// What runs the step, for messages: "review", or "swarm".
+    pub fn what(&self) -> &'static str {
+        match self.kind {
+            StepKind::Review => "review",
+            StepKind::Swarm => "swarm",
+        }
+    }
+
     /// Fills the folder that goes in at /whooper: a copy of the run directory, links followed, but
     /// for what the agent writes and the run's own records, with only the skills the review loads;
     /// Whooper's schemas; and the agent's gh, ask-read, and check-overview. A reply check's overview
-    /// start goes in beside the copy, which a before command makes the agent's overview.json.
+    /// start goes in beside the copy, which a before command makes the agent's overview.json. A swarm
+    /// agent's copy holds only the record's files an ask's prompt names (prompt::ask_record_files)
+    /// and the answered asks' records.
     pub fn stage(&self) -> Result<()> {
         let _ = fs::remove_dir_all(&self.staging);
         let run = self.staging.join("run");
         fs::create_dir_all(&run)?;
-        for entry in fsx::entries(&self.run) {
-            let name = fsx::name_of(&entry);
-            if LEFT_OUT.contains(&name.as_str()) || OUTPUTS.contains(&name.as_str()) {
-                continue;
+        match self.kind {
+            StepKind::Review => {
+                for entry in fsx::entries(&self.run) {
+                    let name = fsx::name_of(&entry);
+                    if LEFT_OUT.contains(&name.as_str()) || OUTPUTS.contains(&name.as_str()) {
+                        continue;
+                    }
+                    copy_followed(&entry, &run.join(&name))?;
+                }
             }
-            copy_followed(&entry, &run.join(&name))?;
+            StepKind::Swarm => {
+                for name in crate::prompt::ask_record_files().chain([SWARM_SETUP_LOG]) {
+                    copy_followed(&self.run.join(name), &run.join(name))?;
+                }
+                for asked in crate::ask::ask_files(&self.run) {
+                    if crate::ask::read_ask(&asked).is_some_and(|a| a["status"] == "answered") {
+                        copy_followed(&asked, &run.join("asks").join(fsx::name_of(&asked)))?;
+                    }
+                }
+            }
         }
         let skills = self.run.join(crate::skill_source::FOLDER);
         for skill in &self.skills {
@@ -1095,7 +1272,7 @@ impl Step {
                 copy_followed(&from, &run.join(crate::skill_source::FOLDER).join(skill))?;
             }
         }
-        if self.run.join("overview.json").is_file() {
+        if self.kind == StepKind::Review && self.run.join("overview.json").is_file() {
             fs::copy(self.run.join("overview.json"), run.join(OVERVIEW_START))?;
         }
         copy_followed(
@@ -1124,10 +1301,13 @@ impl Step {
         PathBuf::from(HEAD_AT)
     }
 
-    /// The folders besides the one it starts in the agent may write: the run directory, where it
-    /// writes its findings.
+    /// The folders besides the one it starts in the agent may write: a review's run directory, where
+    /// it writes its findings; none for a swarm agent, which answers with its last message.
     pub fn folders(&self) -> Vec<PathBuf> {
-        vec![PathBuf::from(RUN_AT)]
+        match self.kind {
+            StepKind::Review => vec![PathBuf::from(RUN_AT)],
+            StepKind::Swarm => Vec::new(),
+        }
     }
 
     /// Where /whooper's folder is on this Mac and in the environment.
@@ -1139,8 +1319,11 @@ impl Step {
         }
     }
 
-    /// The paths of OUTPUTS in the environment.
+    /// The paths of OUTPUTS in the environment, a review's; a swarm agent's answer comes back alone.
     pub fn outputs(&self) -> Vec<PathBuf> {
+        if self.kind == StepKind::Swarm {
+            return Vec::new();
+        }
         OUTPUTS
             .iter()
             .map(|name| Path::new(RUN_AT).join(name))
@@ -1149,6 +1332,9 @@ impl Step {
 
     /// Writes what came back of OUTPUTS into the run directory.
     pub fn take_outputs(&self, outputs: &BTreeMap<PathBuf, Vec<u8>>) -> Result<()> {
+        if self.kind == StepKind::Swarm {
+            return Ok(());
+        }
         for (at, bytes) in outputs {
             if let Ok(name) = at.strip_prefix(RUN_AT)
                 && OUTPUTS.iter().any(|o| Path::new(o) == name)

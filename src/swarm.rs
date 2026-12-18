@@ -230,9 +230,17 @@ pub fn swarm(args: &[String]) -> Result<()> {
         }
     }
     let run_id = run_id.ok_or_else(usage)?;
-    crate::config::local_only("swarm")?;
     let whooper = Whooper::load()?;
     let run = crate::status::run_dir(&whooper.state, &run_id, "whooper-swarm")?;
+    // A swarm on a provider that can't run there is refused before any agent starts.
+    let reviewed_by = fsx::read_json(&run.join("run.json"))
+        .and_then(|r| r["agent"].as_str().map(str::to_string))
+        .unwrap_or_else(|| whooper.agent("review"));
+    let agent = options
+        .ai
+        .clone()
+        .unwrap_or_else(|| whooper.agent_on_review("swarm", &reviewed_by));
+    crate::swarm_place::place(&whooper, &run, &agent)?;
     let started = start(&whooper, &run, &run_id, &options)?;
     if as_json {
         println!(

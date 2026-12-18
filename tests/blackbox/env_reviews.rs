@@ -1550,3 +1550,512 @@ fn an_agent_step_the_provider_has_no_room_for_waits_instead_of_failing() {
             .exists()
     );
 }
+
+// Swarms on a provider (src/swarm_place.rs): eevee's config names a provider for `[whooper] swarm`,
+// and each swarm agent runs in an environment of its own from a setup snapshot, the review's when
+// it handed one over, else one the swarm makes as a review does.
+
+impl OnProvider {
+    /// whooper with args and the provider's variables, as review has them.
+    fn whooper(&self, args: &[&str]) -> std::process::Command {
+        let review = self.command();
+        let mut command = self.w.command(args);
+        command.envs(
+            review
+                .get_envs()
+                .filter_map(|(k, v)| Some((k.to_owned(), v?.to_owned()))),
+        );
+        command
+    }
+
+    /// Writes eevee's config with the fake provider and whooper as its [whooper] table.
+    fn place(&self, whooper: &str) {
+        fs::write(
+            self.w.root().join("eevee.toml"),
+            format!(
+                "[providers.fake]\ncommand = [\"{}\"]\n\n[whooper]\n{whooper}",
+                env!("CARGO_BIN_EXE_whooper-fake-provider")
+            ),
+        )
+        .unwrap();
+    }
+
+    /// The saved record of ask n of run, once it is no longer being answered, waiting at most 60 s.
+    fn ended_ask(&self, run: &Path, n: u64) -> Value {
+        let path = run.join(format!("asks/{n}.json"));
+        let mut record = Value::Null;
+        wait_for(&format!("ask {n} to end"), || {
+            record = fs::read_to_string(&path)
+                .ok()
+                .and_then(|t| serde_json::from_str(&t).ok())
+                .unwrap_or(Value::Null);
+            record["status"].as_str().is_some_and(|s| s != "asking")
+        });
+        record
+    }
+
+    /// The created environments whose labels say job swarm.
+    fn swarm_creates(&self) -> Vec<Value> {
+        self.sent("create")
+            .into_iter()
+            .filter(|c| c["labels"]["job"] == "swarm")
+            .collect()
+    }
+}
+
+/// A claude that reviews as agent does, and answers each swarm agent's ask "Nothing broke.", first
+/// running ask, a line of sh, and keeping where it ran, its prompt, and what /workspace held in
+/// <fakes>/swarm/<pid>/.
+fn swarm_agent(w: &Whooper, ask: &str) {
+    w.fake_claude("");
+    w.fake(
+        "claude",
+        &format!(
+            r#"case "$*" in
+  *--json-schema*) cat > /dev/null; echo '# Log' > "$FAKE_PROVIDER_ROOT$WHOOPER_RUN/log.md"; cat "${{0%/*}}/result.json" ;;
+  *) d="${{0%/*}}/swarm/$$"; mkdir -p "$d"; pwd -P > "$d/cwd"; cat > "$d/prompt"; ls "$FAKE_PROVIDER_ROOT/workspace" > "$d/workspace"; {ask}
+     echo '{{"type": "result", "subtype": "success", "result": "Nothing broke."}}' ;;
+esac"#
+        ),
+    );
+}
+
+/// What each swarm agent's claude kept: its working directory, prompt, and /workspace's files.
+fn swarm_seen(w: &Whooper) -> Vec<(String, String, String)> {
+    fs::read_dir(w.fakes.join("swarm"))
+        .map(|d| {
+            d.map(|e| {
+                let d = e.unwrap().path();
+                let read = |name: &str| fs::read_to_string(d.join(name)).unwrap_or_default();
+                (read("cwd"), read("prompt"), read("workspace"))
+            })
+            .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The ask numbers whooper swarm --json printed.
+fn swarm_asks(out: &Output) -> Vec<u64> {
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let started: Value = serde_json::from_slice(&out.stdout).unwrap();
+    started["asks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["id"].as_u64().unwrap())
+        .collect()
+}
+
+#[test]
+fn a_swarm_on_a_provider_runs_each_agent_from_one_snapshot_that_goes_once_they_end() {
+    let p = OnProvider::new(Some(environment(
+        "echo built > deps.txt; echo 'The dependencies are in /workspace/deps.txt.'",
+        "true",
+    )));
+    p.place("swarm = \"fake\"\n");
+    swarm_agent(&p.w, "");
+    // The review runs on this Mac, so the swarm makes its own snapshot.
+    let run = reviewed(&p.review());
+    assert!(p.sent("create").is_empty());
+    let run_id = run.file_name().unwrap().to_str().unwrap();
+    let asks = swarm_asks(
+        &p.whooper(&["swarm", run_id, "--angles", "inputs,failures", "--json"])
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(asks.len(), 2);
+    for n in &asks {
+        let record = p.ended_ask(&run, *n);
+        assert_eq!(record["status"], "answered", "{record}");
+        assert_eq!(record["answer"], "Nothing broke.", "{record}");
+    }
+
+    // One setup environment, snapshotted, and an environment for each agent from the snapshot.
+    let created = p.swarm_creates();
+    assert_eq!(created.len(), 3, "{created:?}");
+    assert_eq!(p.sent("create").len(), 3);
+    let setup = &created[0];
+    assert_eq!(setup["from_snapshot"], Value::Null);
+    assert_eq!(setup["labels"]["phase"], "setup");
+    assert_eq!(p.sent("snapshot").len(), 1);
+    let snapshot = p
+        .messages()
+        .into_iter()
+        .find_map(|(way, m)| {
+            (way == '<')
+                .then(|| m["result"]["snapshot_id"].as_str().map(Value::from))
+                .flatten()
+        })
+        .unwrap();
+    let mut angles = Vec::new();
+    for step in &created[1..] {
+        assert_eq!(step["from_snapshot"], snapshot);
+        let labels = &step["labels"];
+        assert_eq!(labels["product"], "whooper", "{labels}");
+        assert_eq!(labels["job"], "swarm", "{labels}");
+        assert_eq!(labels["run"], run_id, "{labels}");
+        angles.push(labels["angle"].as_str().unwrap().to_string());
+    }
+    angles.sort();
+    assert_eq!(angles, ["failures", "inputs"]);
+
+    // Each agent started in the head's checkout there, after the setup, and its prompt names the
+    // environment's paths.
+    let seen = swarm_seen(&p.w);
+    assert_eq!(seen.len(), 2);
+    for (cwd, prompt, workspace) in &seen {
+        assert!(cwd.trim_end().ends_with("/workspace/head"), "{cwd}");
+        assert!(workspace.contains("deps.txt"), "{workspace}");
+        assert!(prompt.contains("Swarm mode: try to break this pull request."));
+        assert!(prompt.contains("/workspace/head"), "{prompt}");
+        assert!(prompt.contains("/whooper/run/findings.json"), "{prompt}");
+        assert!(!prompt.contains(&run.display().to_string()), "{prompt}");
+    }
+
+    // The snapshot went once both ended, and run.json says where the swarm ran.
+    assert_eq!(p.sent("delete_snapshot").len(), 1);
+    assert_eq!(p.left(), (vec![], vec![]));
+    let place = read_json(&run.join("run.json"))["place"].clone();
+    assert_eq!(place["provider"], "fake", "{place}");
+    assert_eq!(place["environments"], json!([]), "{place}");
+    assert_eq!(place.get("snapshot"), None, "{place}");
+    assert_eq!(place["ran"]["swarm"], "provider", "{place}");
+}
+
+#[test]
+fn a_local_review_on_a_provider_hands_its_snapshot_to_its_swarm() {
+    let p = OnProvider::new(Some(environment("echo built > deps.txt", "true")));
+    p.place("review = \"fake\"\nswarm = \"fake\"\n");
+    swarm_agent(&p.w, "");
+    let top = p.w.root().join("work");
+    p.w.git(
+        &p.w.root(),
+        &[
+            "clone",
+            "--quiet",
+            p.w.root().join("origin").to_str().unwrap(),
+            top.to_str().unwrap(),
+        ],
+    );
+    p.w.git(
+        &top,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://github.com/sample-org/plain-repo.git",
+        ],
+    );
+    p.w.git(&top, &["checkout", "--quiet", "-b", "feature"]);
+    fs::write(top.join("a.txt"), "3\n").unwrap();
+    p.w.git(&top, &["commit", "--quiet", "-am", "Three"]);
+    let out = p
+        .whooper(&[
+            "review-local",
+            top.to_str().unwrap(),
+            "--committed",
+            "--swarm",
+            "2",
+            "--swarm-angles",
+            "inputs,failures",
+            "--wait",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&out.stderr),
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let swarm = result["swarm"].as_array().unwrap();
+    assert_eq!(swarm.len(), 2, "{result}");
+    for agent in swarm {
+        assert_eq!(agent["status"], "answered", "{agent}");
+        assert_eq!(agent["answer"], "Nothing broke.", "{agent}");
+    }
+    // The review's setup made the one snapshot, which both agents started from.
+    assert_eq!(p.sent("snapshot").len(), 1);
+    let setups: Vec<Value> = p
+        .sent("create")
+        .into_iter()
+        .filter(|c| c["labels"]["phase"] == "setup")
+        .collect();
+    assert_eq!(setups.len(), 1, "{setups:?}");
+    assert_eq!(setups[0]["labels"]["job"], "review");
+    let agents = p.swarm_creates();
+    assert_eq!(agents.len(), 2, "{agents:?}");
+    assert!(agents.iter().all(|a| a["from_snapshot"].is_string()));
+    for (_, _, workspace) in swarm_seen(&p.w) {
+        assert!(workspace.contains("deps.txt"), "{workspace}");
+    }
+    assert_eq!(p.sent("delete_snapshot").len(), 1);
+    assert_eq!(p.left(), (vec![], vec![]));
+    let run =
+        p.w.state
+            .join("runs")
+            .join(result["run_id"].as_str().unwrap());
+    let place = read_json(&run.join("run.json"))["place"].clone();
+    assert_eq!(place.get("snapshot"), None, "{place}");
+    assert_eq!(place["ran"]["swarm"], "provider", "{place}");
+    assert_eq!(place["ran"]["agent"], "provider", "{place}");
+}
+
+#[test]
+fn a_swarm_of_a_repo_on_a_provider_without_an_environment_file_is_refused_at_once() {
+    let p = OnProvider::new(None);
+    p.place("swarm = \"fake\"\n");
+    swarm_agent(&p.w, "");
+    let run = reviewed(&p.review());
+    let out = p
+        .whooper(&["swarm", run.file_name().unwrap().to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains(&format!("[repos.\"{REPO}\"] environment")),
+        "{err}"
+    );
+    assert!(err.contains("provider fake"), "{err}");
+    assert!(!run.join("asks").exists() || fs::read_dir(run.join("asks")).unwrap().count() == 0);
+    assert!(p.sent("create").is_empty());
+}
+
+#[test]
+fn a_swarm_at_ask_on_a_provider_is_refused_and_devin_at_full_warns_of_the_model_login() {
+    let p = OnProvider::new(Some(environment("true", "true")));
+    p.place("swarm = \"fake\"\n");
+    swarm_agent(&p.w, "");
+    let run = reviewed(&p.review());
+    let run_id = run.file_name().unwrap().to_str().unwrap();
+    p.w.set_config(
+        "[review]\n",
+        "[agents.codex]\nreview_model = \"m\"\nreview_level = \"ask\"\n\n[review]\n",
+    );
+    let out = p
+        .whooper(&["swarm", run_id, "--ai", "codex"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&out.stderr);
+    for word in ["swarm", "review_level", "ask", "provider fake"] {
+        assert!(err.contains(word), "{word}: {err}");
+    }
+    assert!(p.sent("create").is_empty());
+
+    p.w.set_config("review = \"claude\"", "review = \"devin\"");
+    let out = p.whooper(&["status"]).output().unwrap();
+    assert!(out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains(
+            "whooper: warning: swarms run on provider fake at [agents.devin] review_level full"
+        ),
+        "{err}"
+    );
+}
+
+#[test]
+fn stopping_a_swarm_agent_deletes_its_environment_and_the_snapshot_within_30_seconds() {
+    let p = OnProvider::new(Some(environment("true", "true")));
+    p.place("swarm = \"fake\"\n");
+    let pid = p.w.root().join("agent.pid");
+    swarm_agent(&p.w, &format!("echo $$ > '{}'; sleep 600;", pid.display()));
+    let run = reviewed(&p.review());
+    let run_id = run.file_name().unwrap().to_str().unwrap();
+    let asks = swarm_asks(
+        &p.whooper(&["swarm", run_id, "--angles", "trust", "--json"])
+            .output()
+            .unwrap(),
+    );
+    wait_for("the agent to start", || {
+        fs::read_to_string(&pid).is_ok_and(|t| !t.trim().is_empty())
+    });
+    assert_eq!(p.left().1.len(), 1);
+    let stopped = Instant::now();
+    let n = asks[0].to_string();
+    let out = p.whooper(&["ask", run_id, "--stop", &n]).output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    while p.left() != (vec![], vec![]) && stopped.elapsed() < Duration::from_secs(30) {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(p.left(), (vec![], vec![]));
+    assert_eq!(p.ended_ask(&run, asks[0])["status"], "stopped");
+    let agent: i32 = fs::read_to_string(&pid).unwrap().trim().parse().unwrap();
+    assert!(ends_within(agent, 10));
+}
+
+#[test]
+fn whooper_clean_leaves_a_running_swarm_alone_and_deletes_what_a_killed_one_left() {
+    let p = OnProvider::new(Some(environment(
+        "echo $$ > \"$WHOOPER_TEST_ROOT/setup.pid\"; exec sleep 600",
+        "true",
+    )));
+    let root = p.w.root();
+    let env = p.w.config.parent().unwrap().join("env.json");
+    let text = fs::read_to_string(&env)
+        .unwrap()
+        .replace("$WHOOPER_TEST_ROOT", &root.display().to_string());
+    fs::write(&env, text).unwrap();
+    p.place("swarm = \"fake\"\n");
+    swarm_agent(&p.w, "");
+    let run = reviewed(&p.review());
+    let run_id = run.file_name().unwrap().to_str().unwrap();
+    let asks = swarm_asks(
+        &p.whooper(&["swarm", run_id, "--angles", "trust", "--json"])
+            .output()
+            .unwrap(),
+    );
+    let pid = root.join("setup.pid");
+    wait_for("the setup command to start", || {
+        fs::read_to_string(&pid).is_ok_and(|t| !t.trim().is_empty())
+    });
+    let clean = |yes: bool| {
+        let mut args = vec!["clean"];
+        if yes {
+            args.push("--yes");
+        }
+        let out = p.whooper(&args).output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    // The swarm agent still runs, so its setup environment is no leftover.
+    let listed = clean(true);
+    assert!(
+        listed.contains("No environments on provider fake"),
+        "{listed}"
+    );
+    assert_eq!(p.left().0.len(), 1);
+    // A SIGKILL leaves it.
+    let ask = read_json(&run.join(format!("asks/{}.json", asks[0])));
+    let ask_pid = ask["pid"].as_i64().unwrap() as i32;
+    unsafe { libc::kill(ask_pid, libc::SIGKILL) };
+    assert!(ends_within(ask_pid, 5));
+    let listed = clean(false);
+    assert!(
+        listed.contains("Would delete 1 environment and 0 snapshots on provider fake"),
+        "{listed}"
+    );
+    let deleted = clean(true);
+    assert!(
+        deleted.contains("Deleted 1 environment and 0 snapshots on provider fake"),
+        "{deleted}"
+    );
+    assert_eq!(p.left(), (vec![], vec![]));
+    let setup: i32 = fs::read_to_string(&pid).unwrap().trim().parse().unwrap();
+    assert!(ends_within(setup, 5));
+}
+
+#[test]
+fn a_swarm_agents_that_waited_for_a_setup_that_failed_fail_with_its_error_without_running_it_again()
+{
+    let p = OnProvider::new(Some(environment("true", "true")));
+    let root = p.w.root();
+    fs::write(
+        p.w.config.parent().unwrap().join("env.json"),
+        environment(
+            &format!(
+                "echo x >> '{}'; sleep 3; echo broken >&2; exit 3",
+                root.join("setups").display()
+            ),
+            "true",
+        )
+        .to_string(),
+    )
+    .unwrap();
+    p.place("swarm = \"fake\"\n");
+    swarm_agent(&p.w, "");
+    let run = reviewed(&p.review());
+    let run_id = run.file_name().unwrap().to_str().unwrap();
+    let asks = swarm_asks(
+        &p.whooper(&["swarm", run_id, "--angles", "inputs,failures", "--json"])
+            .output()
+            .unwrap(),
+    );
+    for n in &asks {
+        let record = p.ended_ask(&run, *n);
+        assert_eq!(record["status"], "failed", "{record}");
+        assert!(
+            record["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("exited 3 in the setup environment")),
+            "{record}"
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(root.join("setups"))
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
+    // The swarm's setup log is its own, beside the review's.
+    assert!(run.join("swarm-setup.log").is_file());
+    assert_eq!(p.left(), (vec![], vec![]));
+    // A later swarm tries the setup again.
+    let asks = swarm_asks(
+        &p.whooper(&["swarm", run_id, "--angles", "trust", "--json"])
+            .output()
+            .unwrap(),
+    );
+    p.ended_ask(&run, asks[0]);
+    assert_eq!(
+        fs::read_to_string(root.join("setups"))
+            .unwrap()
+            .lines()
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn a_snapshot_a_review_left_without_its_path_is_deleted_and_the_swarm_makes_its_own() {
+    let p = OnProvider::new(Some(environment("echo built > deps.txt", "true")));
+    p.place("review = \"fake\"\nswarm = \"fake\"\n");
+    swarm_agent(&p.w, "");
+    // The review keeps its snapshot for a holder that is gone, as one whose delete failed is kept,
+    // and run.json lost the image's PATH, as a killed review's has none.
+    let run = reviewed(
+        &p.command()
+            .env("WHOOPER_SWARM_HOLDER", "1")
+            .output()
+            .unwrap(),
+    );
+    let mut ran = read_json(&run.join("run.json"));
+    let place = ran["place"].as_object_mut().unwrap();
+    let left = place["snapshot"].as_str().unwrap().to_string();
+    place.remove("snapshot_path");
+    place.remove("snapshot_users");
+    fs::write(run.join("run.json"), ran.to_string()).unwrap();
+    let run_id = run.file_name().unwrap().to_str().unwrap();
+    let asks = swarm_asks(
+        &p.whooper(&["swarm", run_id, "--angles", "inputs", "--json"])
+            .output()
+            .unwrap(),
+    );
+    let record = p.ended_ask(&run, asks[0]);
+    assert_eq!(record["status"], "answered", "{record}");
+    let deleted: Vec<Value> = p
+        .sent("delete_snapshot")
+        .into_iter()
+        .map(|d| d["snapshot_id"].clone())
+        .collect();
+    assert!(deleted.contains(&json!(left)), "{deleted:?}");
+    assert_eq!(p.sent("snapshot").len(), 2);
+    assert_eq!(p.left(), (vec![], vec![]));
+}

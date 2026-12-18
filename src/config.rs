@@ -246,7 +246,11 @@ pub fn load_checked() -> Result<(Config, Limits)> {
         lay_over(&mut config.values, &overlay);
     }
     let mut limits = check(&config.values)?;
-    limits.warnings.extend(provider_warning(&config.values));
+    for job in ["review", "swarm"] {
+        limits
+            .warnings
+            .extend(provider_warning(&config.values, job));
+    }
     // Once per process, which may load the config for each review it runs.
     static WARNED: std::sync::Once = std::sync::Once::new();
     WARNED.call_once(|| {
@@ -257,11 +261,11 @@ pub fn load_checked() -> Result<(Config, Limits)> {
     Ok((config, limits))
 }
 
-/// The warning for reviews that run on a provider at review_level full, where the agent runs every
-/// command with its model login in its environment, so a host review_network allows could receive
-/// the login; None when reviews run on this Mac or below full.
-fn provider_warning(values: &Object) -> Option<String> {
-    let agent = job_agent(values, "review", None);
+/// The warning for reviews, or a swarm's agents (job swarm), that run on a provider at review_level
+/// full, where the agent runs every command with its model login in its environment, so a host
+/// review_network allows could receive the login; None when they run on this Mac or below full.
+fn provider_warning(values: &Object, job: &str) -> Option<String> {
+    let agent = job_agent(values, job, None);
     let level = table(table(values, "agents"), &agent)
         .get("review_level")
         .and_then(Value::as_str)
@@ -270,9 +274,10 @@ fn provider_warning(values: &Object) -> Option<String> {
     if level != ReviewLevel::Full {
         return None;
     }
-    let provider = provider_for("review").ok()??;
+    let provider = provider_for(job).ok()??;
+    let jobs = if job == "swarm" { "swarms" } else { "reviews" };
     Some(format!(
-        "whooper: warning: reviews run on provider {} at [agents.{agent}] review_level full: the agent runs every command it asks for in the provider's environment, which holds its model login, so a prompt injection in the PR could send that login to any host the repo's environment file's review_network allows, which could receive the model login; set review_level = \"auto\" to keep the agent to its CLI's sandbox there",
+        "whooper: warning: {jobs} run on provider {} at [agents.{agent}] review_level full: the agent runs every command it asks for in the provider's environment, which holds its model login, so a prompt injection in the PR could send that login to any host the repo's environment file's review_network allows, which could receive the model login; set review_level = \"auto\" to keep the agent to its CLI's sandbox there",
         provider.name
     ))
 }
@@ -1404,8 +1409,8 @@ pub fn provider_for(job: &str) -> Result<Option<eevee_sandbox::config::ProviderS
         .map_err(|e| fsx::Exit::new(1, format!("whooper: eevee's config: {}", e.message)))
 }
 
-/// Refuses job, an ask or a swarm, when eevee's config names a provider for it: those run on this
-/// Mac only for now.
+/// Refuses job, an ask, when eevee's config names a provider for it: asks run on this Mac only for
+/// now.
 pub fn local_only(job: &str) -> Result<()> {
     if let Some(provider) = provider_for(job)? {
         fail!(
@@ -1611,12 +1616,18 @@ impl Whooper {
     /// Where a review of repo runs: None on this Mac, else the provider eevee's config names for
     /// `[whooper] review`, with the repo's environment file, which a review on a provider needs.
     pub fn review_place(&self, name: &str, repo: &Repo) -> Result<Option<ReviewPlace>> {
-        let Some(provider) = provider_for("review")? else {
+        self.place_for("review", name, repo)
+    }
+
+    /// Where job, a review or a swarm, of repo runs: None on this Mac, else the provider eevee's
+    /// config names for `[whooper] <job>`, with the repo's environment file, which it needs there.
+    pub fn place_for(&self, job: &str, name: &str, repo: &Repo) -> Result<Option<ReviewPlace>> {
+        let Some(provider) = provider_for(job)? else {
             return Ok(None);
         };
         let Some(path) = &repo.environment else {
             fail!(
-                "a review of {name} runs on provider {}, as [whooper] review says in {}, but [repos.\"{name}\"] environment names no environment file in {}; see README.md, Reviews on a provider",
+                "a {job} of {name} runs on provider {}, as [whooper] {job} says in {}, but [repos.\"{name}\"] environment names no environment file in {}; see README.md, Reviews on a provider",
                 provider.name,
                 eevee_config_path().display(),
                 config_path().display()
