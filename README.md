@@ -1469,7 +1469,8 @@ brief: work at the PR's head with its merge base beside it, build, run the tests
 scripts and run them, and report each break it reproduced, most serious first, with the exact command
 or test that shows it and the output it got, what should happen instead, and the changed line that
 causes it; then what it suspects but could not reproduce, or what it tried when nothing broke. It
-pushes, posts, and comments nowhere, as any ask.
+pushes, posts, and comments nowhere, as any ask. With eevee's config naming a provider for
+`[whooper] swarm`, each agent runs there instead ([Swarms on a provider](#swarms-on-a-provider)).
 
 The agents run as asks do ([Ask about a review](#ask-about-a-review)), on the swarm's AI, each in a
 session of its own so they go on after the command ends, but in checkout folders of their own,
@@ -3494,13 +3495,43 @@ it with its provider, so the stop also starts `whooper clean --run <run-id>` in 
 own, which the SIGKILL doesn't reach: it deletes the run's environments, as the provider lists them,
 and its snapshot, within 30 seconds, waiting up to 10 seconds for the review to end so what it made
 as it stopped goes too, and logs to the run's `provider-cleanup.log`. `whooper clean` lists what
-reviews that no longer run left on the provider, by `run.json` and by the provider's list of
+reviews and swarms that no longer run left on the provider, by `run.json` and by the provider's list of
 Whooper's labels, and `whooper clean --yes` deletes it, keeping in `run.json` what it couldn't
 delete; a provider it can't reach fails the command once the rest of its summary is printed.
 
-Asks and swarms run on this Mac only for now: with eevee's config naming a provider for
-`[whooper] ask` or `swarm`, or as its `default`, they are refused, saying they run locally only for
-now.
+#### Swarms on a provider
+
+With `[whooper] swarm = "<provider>"` in eevee's config, or its `default`, each swarm agent
+([Try to break a PR](#try-to-break-a-pr-swarm-mode)) runs in an environment of its own on that
+provider, as a review's agent step does, by the same rules: the repo's environment file is
+required, and a swarm of a repo without one is refused before any agent starts, as is one whose AI
+can't run there at its `review_level` (`ask`, or Devin at `auto`); the environment reaches only
+`review_network`'s hosts, holds only the agent's login secret, and starts the repo's `start`
+command before the agent; and the agent runs in `/workspace/head`, with the merge base at
+`/workspace/base` and the review's record at `/whooper/run`, at its AI's `review_level` (`full` on
+Devin, with the same warning a review on a provider gives). Its answer comes back only through
+eevee's redaction, and nothing else of the environment does. Its environments carry the labels
+`owner`, `product=whooper`, `run`, `job=swarm`, `angle`, `ask`, and `phase` (`setup` or `swarm`).
+
+A swarm's agents start from one setup snapshot. A local review on the same provider whose
+`review-local --swarm` starts the swarm hands its snapshot over rather than delete it; any other
+swarm, as one the page starts, or `review-local --swarm` while reviews run on this Mac, makes its
+own, as a review does, in a setup environment of the first agent's, while its other agents wait for
+it. `run.json`'s `place` records the snapshot and the processes that use it, and `ran` records
+`"swarm": "provider"` (and `"swarm setup"` when the swarm made its own); each agent takes itself
+out as it ends, and the last one deletes the snapshot. The setup and the agent share the agent's
+time limit. A stop of an agent's ask starts `whooper clean --run <run-id> --ask <n>` in a session
+of its own, which deletes that agent's environments within 30 seconds, and the snapshot once no
+other agent uses it. `whooper clean` leaves a run alone while a process uses its snapshot, and
+deletes what a killed agent left once none does.
+
+A swarm's agents run all on the provider or all on this Mac, never some of each, as a review's
+steps do: an agent the provider has no room for fails, saying so, and Retry asks again there. A
+follow-up in a swarm agent's conversation is an ask, which runs on this Mac, in a swarm checkout
+folder, from the conversation so far: the agent's changes stayed in its environment, which is gone.
+
+Asks run on this Mac only for now: with eevee's config naming a provider for `[whooper] ask`, or as
+its `default`, an ask is refused, saying it runs locally only for now.
 
 ## Approvals
 

@@ -360,6 +360,7 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
             workspace,
             resume,
             fix,
+            place,
             ..
         } => {
             // Like the user's own session, but in smart mode on the ACP server and for `devin -p`:
@@ -375,15 +376,21 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
             // server (session.rs), in bypass mode, or in accept-edits mode, whose permission requests
             // wait on the user, and answers with its last message, as on Whooper's own ACP client;
             // at every level it is denied every Slack tool and the deny rules (super::deny).
+            // A swarm agent on a provider runs at review_level, denied what a review is.
             let (level, allow_full_locally) =
-                super::once::ask_level(s.whooper, "devin", fix.is_some());
-            let deny: Vec<String> = match fix {
-                Some(_) => SLACK
+                super::once::ask_level(s.whooper, "devin", fix.is_some(), place.is_some());
+            let deny: Vec<String> = match (fix, place) {
+                (Some(_), _) => SLACK
                     .map(String::from)
                     .into_iter()
                     .chain(super::deny::devin(s.whooper, "fixes"))
                     .collect(),
-                None => Vec::new(),
+                (None, Some(_)) => SLACK
+                    .map(String::from)
+                    .into_iter()
+                    .chain(super::deny::devin(s.whooper, "review"))
+                    .collect(),
+                (None, None) => Vec::new(),
             };
             let config_file = with_suffix(prefix, ".devin-config.json");
             let denied: Vec<&str> = deny.iter().map(String::as_str).collect();

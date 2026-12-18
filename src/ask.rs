@@ -147,8 +147,10 @@ pub fn ask(args: &[String]) -> Result<()> {
             "--capture and --fixes start a conversation with their brief, so they take no question, --swarm, --finding, --quote, --thread, --retry, --stop, --resume, or --queue, nor each other",
         ));
     }
-    // Every form but a stop and a change to the queue runs an agent, which runs on this Mac only.
-    if stop.is_none() && queue.is_none() {
+    // Every form but a stop and a change to the queue runs an agent, which runs on this Mac only, but
+    // for a swarm agent's, which runs where [whooper] swarm says (src/swarm_place.rs); a retry is
+    // checked once its record is read.
+    if stop.is_none() && queue.is_none() && swarm.is_none() && retry.is_none() {
         crate::config::local_only("ask")?;
     }
     let swarm = match swarm {
@@ -338,6 +340,23 @@ pub fn ask(args: &[String]) -> Result<()> {
             run.display()
         )));
     }
+    // A swarm agent's own run, its first ask or a retry of it, runs where [whooper] swarm says; any
+    // other ask, a follow-up in its conversation too, on this Mac.
+    let swarm_agent = match &retry {
+        Some(n) => n
+            .parse::<u64>()
+            .ok()
+            .and_then(|n| read_ask(&run.join("asks").join(format!("{n}.json"))))
+            .is_some_and(|old| crate::swarm_place::is_agent(&old)),
+        None => swarm.is_some_and(|angle| crate::swarm::angle(angle.id).is_some()),
+    };
+    if retry.is_some() && !swarm_agent {
+        crate::config::local_only("ask")?;
+    }
+    let chosen = match swarm_agent {
+        true => crate::swarm_place::place(&whooper, &run, &agent)?,
+        false => None,
+    };
     proc::catch_signals();
     let work = tempfile::tempdir()?;
     let asks = run.join("asks");
@@ -525,6 +544,8 @@ pub fn ask(args: &[String]) -> Result<()> {
     let outcome = run_ask(
         &whooper,
         &agent,
+        chosen,
+        work.path(),
         &AskRun {
             run: &run,
             run_id: &run_id,
@@ -911,9 +932,15 @@ const CONTINUE: &str = "Your last turn was cut off: Whooper lost the connection 
 /// no longer has the session, it starts a new one with the whole prompt, which carries the
 /// conversation so far, and its steps say so. The run's answer so far and steps stream to
 /// asks/<n>.partial.md and asks/<n>.steps.txt meanwhile.
+///
+/// A swarm agent on a provider (chosen) runs in an environment of its own there instead, from the
+/// swarm's snapshot (src/swarm_place.rs), with work holding what goes in, and no workspace or
+/// session: a retry starts anew with the whole prompt.
 fn run_ask(
     whooper: &Whooper,
     agent: &str,
+    chosen: Option<crate::config::ReviewPlace>,
+    work: &Path,
     ask: &AskRun,
     workspace: &mut Option<crate::ask_workspace::Workspace>,
 ) -> Result<String> {
@@ -933,13 +960,42 @@ fn run_ask(
     let asked = fs::read_to_string(&prompt)?;
     let last = format!("\n## The question\n\n{question}\n");
     let at = asked.strip_suffix(&last).map_or(asked.len(), str::len);
+    // On a provider the setup and the agent share the ask's time limit.
+    let provider_deadline = std::time::Instant::now() + Duration::from_secs_f64(minutes * 60.0);
+    let steps = asks.join(format!("{n}.steps.txt"));
+    let remote = match chosen {
+        Some(chosen) => {
+            let _ = fsx::write_file(
+                &steps,
+                &format!(
+                    "Preparing an environment on provider {}",
+                    chosen.provider.name
+                ),
+                false,
+            );
+            let record = read_ask(&asks.join(format!("{n}.json"))).unwrap_or_default();
+            Some(crate::swarm_place::start(
+                whooper,
+                chosen,
+                run,
+                n,
+                record["swarm"]["angle"].as_str().unwrap_or_default(),
+                work,
+                provider_deadline,
+            )?)
+        }
+        None => None,
+    };
     // The workspace is taken before the stack is read, not beside it: a program another thread starts
     // meanwhile would hold a copy of each folder's flock from its fork to its exec, so a folder the take
     // tried and let go, or one free_idle let go, would look held for that moment, and the take would
     // pass it over (seen under load in the tests). Taking a folder takes under a second but for a new
     // worktree, about 5 s for example-org/widgets, or a teardown script. The session is read once the folder
     // is held, so of two follow-ups started at once the second resumes the session the first saved.
-    let taken = take_workspace(whooper, ask);
+    let taken = match &remote {
+        Some(_) => Err(String::new()),
+        None => take_workspace(whooper, ask),
+    };
     if taken.is_err() && proc::stopping() {
         return Err(proc::stopped());
     }
@@ -947,18 +1003,26 @@ fn run_ask(
         .and_then(|r| r["repo"].as_str().map(str::to_string))
         .and_then(|repo| whooper.repo(&repo).ok())
         .is_some_and(|r| r.setup.is_some());
-    let code = crate::ask_workspace::prompt_section(&taken, has_setup);
+    let code = match &remote {
+        Some(remote) => crate::swarm_place::prompt_section(&remote.provider, remote.start),
+        None => crate::ask_workspace::prompt_section(&taken, has_setup),
+    };
     // The whole prompt, with the stack, which goes in once the record says asking, and before the
     // question, which ends the prompt (prompt::ask_facts). Reading it takes a GitHub read for each step
     // of the stack: 21 s for a stack of 40 in example-org/widgets (2026-12-01). A resumed session has it from
     // its first prompt.
     let whole = || {
-        format!(
+        let text = format!(
             "{}{code}{}{}",
             &asked[..at],
             crate::prompt::ask_stack(run),
             &asked[at..]
-        )
+        );
+        // On a provider the agent finds the review's record at the environment's path.
+        match &remote {
+            Some(_) => crate::swarm_place::shown(&text, run),
+            None => text,
+        }
     };
     *workspace = taken.ok();
     let started = jiff::Timestamp::now().as_millisecond();
@@ -1017,7 +1081,6 @@ fn run_ask(
     let roots: Vec<PathBuf> = std::iter::once(run.to_path_buf())
         .chain(workspace.as_ref().map(|w| w.folder.clone()))
         .collect();
-    let steps = asks.join(format!("{n}.steps.txt"));
     // Where a fix agent's approvals wait at fixes_level ask, in Whooper's state, and the review as
     // their confirmation names it.
     let approvals = ask.fix.then(|| {
@@ -1048,7 +1111,10 @@ fn run_ask(
         resume: Some(asks.join(format!("{n}.{RESUME}"))),
     });
     watch.phase("agent", true);
-    let deadline = std::time::Instant::now() + Duration::from_secs_f64(minutes * 60.0);
+    let deadline = match &remote {
+        Some(_) => provider_deadline,
+        None => std::time::Instant::now() + Duration::from_secs_f64(minutes * 60.0),
+    };
     let attempt = |resume: Option<&str>, first: Vec<String>| {
         if !first.is_empty() {
             let _ = fsx::write_file(&steps, &first.join("\n"), false);
@@ -1081,6 +1147,7 @@ fn run_ask(
                     workspace: workspace.as_ref().map(|w| w.folder.as_path()),
                     resume,
                     fix: approvals.as_ref(),
+                    place: remote.as_ref().map(|r| &r.step),
                 },
                 left,
                 None,
@@ -1128,7 +1195,8 @@ fn run_ask(
             break;
         }
         let k = watch.recoveries();
-        let cut_session = crate::agent::ask_session(agent, prefix);
+        // A session on a provider went with its environment.
+        let cut_session = crate::agent::ask_session(agent, prefix).filter(|_| remote.is_none());
         for file in fsx::entries(asks) {
             let name = fsx::name_of(&file);
             if let Some(rest) = name.strip_prefix(&format!("{n}.transcript.")) {
@@ -1157,8 +1225,9 @@ fn run_ask(
     let _ = fs::remove_file(asks.join(format!("{n}.{PROGRESS}")));
     let _ = fs::remove_file(asks.join(format!("{n}.{RESUME}")));
     // Whatever the run ended with, the conversation's next ask resumes the session it ran in; one
-    // without a folder to keep it in starts anew each time, as before sessions were kept.
-    if let Some(id) = crate::agent::ask_session(agent, prefix) {
+    // without a folder to keep it in starts anew each time, as before sessions were kept. A session
+    // on a provider went with its environment.
+    if let Some(id) = crate::agent::ask_session(agent, prefix).filter(|_| remote.is_none()) {
         match workspace.as_ref() {
             Some(w) => w.keep_session(whooper, agent, &id, started, drafts.as_ref()),
             None => crate::agent::forget_session(whooper, agent, &id),

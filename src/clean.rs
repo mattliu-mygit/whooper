@@ -482,15 +482,33 @@ pub(crate) fn shown(path: &Path) -> String {
     }
 }
 
-/// The environments and snapshots that reviews which no longer run left on the provider eevee's
-/// config names for Whooper's reviews (src/review/env_place.rs): those run.json's place records,
-/// and those the provider lists with Whooper's owner and product labels. With yes, deletes them and
-/// drops from the records each whose delete succeeded. Says what it found, or why it found nothing.
+/// The environments and snapshots that reviews and swarms which no longer run left on the providers
+/// eevee's config names for Whooper's reviews and swarms (src/review/env_place.rs,
+/// src/swarm_place.rs), each provider once. Fails once each provider was looked at, when one failed.
 fn provider_leftovers(state: &Path, yes: bool) -> Result<()> {
-    let Some(spec) = config::provider_for("review")? else {
-        return Ok(());
-    };
-    let live = live_runs(state);
+    let mut specs: Vec<eevee_sandbox::config::ProviderSpec> = Vec::new();
+    for job in ["review", "swarm"] {
+        if let Some(spec) = config::provider_for(job)?
+            && !specs.iter().any(|s| s.name == spec.name)
+        {
+            specs.push(spec);
+        }
+    }
+    let mut failed = Ok(());
+    for spec in &specs {
+        if let Err(e) = leftovers_on(spec, state, yes) {
+            failed = Err(e);
+        }
+    }
+    failed
+}
+
+/// What leftovers_on provider spec found: those run.json's place records, and those the provider lists
+/// with Whooper's owner and product labels, of runs no review runs and whose swarm snapshot no
+/// process uses. With yes, deletes them and drops from the records each whose delete succeeded. Says
+/// what it found, or why it found nothing.
+fn leftovers_on(spec: &eevee_sandbox::config::ProviderSpec, state: &Path, yes: bool) -> Result<()> {
+    let mut live = live_runs(state);
     if !live.complete {
         println!(
             "Left provider {}'s environments alone: a review was starting; run whooper clean again in a moment.",
@@ -498,7 +516,7 @@ fn provider_leftovers(state: &Path, yes: bool) -> Result<()> {
         );
         return Ok(());
     }
-    let provider = crate::review::env_place::spawn(&spec)?;
+    let provider = crate::review::env_place::spawn(spec)?;
     // Each environment and snapshot, with the run folder that records it, if any.
     let mut environments: Vec<(String, Option<PathBuf>)> = Vec::new();
     let mut snapshots: Vec<(String, PathBuf)> = Vec::new();
@@ -509,6 +527,11 @@ fn provider_leftovers(state: &Path, yes: bool) -> Result<()> {
         let Some(ran) = fsx::read_object(&run.join("run.json")) else {
             continue;
         };
+        // A swarm whose agents still use the run's snapshot still runs.
+        if ran.get("place").is_some_and(crate::swarm_place::in_use) {
+            live.runs.insert(fsx::name_of(&run));
+            continue;
+        }
         let Some(place) = ran
             .get("place")
             .filter(|p| p["provider"] == spec.name.as_str())
@@ -547,14 +570,14 @@ fn provider_leftovers(state: &Path, yes: bool) -> Result<()> {
     }
     if environments.is_empty() && snapshots.is_empty() {
         println!(
-            "No environments on provider {} of reviews that no longer run.",
+            "No environments on provider {} of reviews and swarms that no longer run.",
             spec.name
         );
         return Ok(());
     }
     if !yes {
         println!(
-            "Would delete {} and {} on provider {} of reviews that no longer run: whooper clean --yes deletes them.",
+            "Would delete {} and {} on provider {} of reviews and swarms that no longer run: whooper clean --yes deletes them.",
             fsx::plural(environments.len(), "environment", "environments"),
             fsx::plural(snapshots.len(), "snapshot", "snapshots"),
             spec.name,
@@ -592,7 +615,7 @@ fn provider_leftovers(state: &Path, yes: bool) -> Result<()> {
         }
     }
     println!(
-        "Deleted {} and {} on provider {} of reviews that no longer run{}.",
+        "Deleted {} and {} on provider {} of reviews and swarms that no longer run{}.",
         fsx::plural(deleted, "environment", "environments"),
         fsx::plural(gone, "snapshot", "snapshots"),
         spec.name,
@@ -617,7 +640,10 @@ fn provider_leftovers(state: &Path, yes: bool) -> Result<()> {
 /// the snapshot its run.json records, and the records of those it deleted, all within REAP_LIMIT;
 /// then, once the review, after, ended, or 10 seconds passed, does so again, for what the review made
 /// as it stopped. It ignores the signals that stop a review, so the stop that started it doesn't end it.
-pub fn reap(run_id: &str, after: Option<i32>) -> Result<()> {
+/// With --ask <n>, which a stop of a swarm agent's ask starts, it deletes only the environments of
+/// that ask's, on the swarm's provider, and in its last pass takes the ask, after, out of the users of
+/// the swarm's snapshot, deleting the snapshot once no other process uses it (src/swarm_place.rs).
+pub fn reap(run_id: &str, after: Option<i32>, ask: Option<u64>) -> Result<()> {
     use crate::review::env_place::{self, REAP_LIMIT};
     use eevee_sandbox::types::SnapshotId;
     use std::sync::Arc;
@@ -625,14 +651,20 @@ pub fn reap(run_id: &str, after: Option<i32>) -> Result<()> {
     let deadline = std::time::Instant::now() + REAP_LIMIT;
     let state = config::state_dir();
     let run = state.join("runs").join(run_id);
-    let Some(spec) = config::provider_for("review")? else {
+    let job = if ask.is_some() { "swarm" } else { "review" };
+    let Some(spec) = config::provider_for(job)? else {
         return Ok(());
     };
     let provider = Arc::new(env_place::spawn(&spec)?);
     let owner = env_place::owner(&state);
+    let mut labels = env_place::run_labels(&owner, run_id);
+    if let Some(n) = ask {
+        labels.insert("job".into(), "swarm".into());
+        labels.insert("ask".into(), n.to_string());
+    }
     let pass = || {
         let mut deleting = Vec::new();
-        match provider.list(&env_place::run_labels(&owner, run_id)) {
+        match provider.list(&labels) {
             Ok(listed) => {
                 for env in listed {
                     let (provider, run, name) = (provider.clone(), run.clone(), spec.name.clone());
@@ -655,8 +687,10 @@ pub fn reap(run_id: &str, after: Option<i32>) -> Result<()> {
                 spec.name
             ),
         }
+        // A swarm's snapshot goes only once no agent uses it, which the last pass sees.
         let snapshot = fsx::read_object(&run.join("run.json"))
-            .and_then(|r| r.get("place")?["snapshot"].as_str().map(str::to_string));
+            .and_then(|r| r.get("place")?["snapshot"].as_str().map(str::to_string))
+            .filter(|_| ask.is_none());
         if let Some(id) = snapshot {
             let (provider, run, name) = (provider.clone(), run.clone(), spec.name.clone());
             deleting.push(std::thread::spawn(move || {
@@ -687,6 +721,18 @@ pub fn reap(run_id: &str, after: Option<i32>) -> Result<()> {
     }
     if std::time::Instant::now() < deadline {
         pass();
+    }
+    if let (Some(_), Some(pid)) = (ask, after) {
+        crate::swarm_place::release(&run, pid as i64, |id| match provider.delete_snapshot(id) {
+            Err(e) if e.kind != eevee_sandbox::error::ErrorKind::NotFound => {
+                eprintln!("whooper-clean: couldn't delete snapshot {}: {e}", id.0);
+                false
+            }
+            _ => {
+                eprintln!("whooper-clean: deleted snapshot {}", id.0);
+                true
+            }
+        });
     }
     Ok(())
 }

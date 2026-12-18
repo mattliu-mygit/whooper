@@ -231,6 +231,7 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
             workspace,
             resume,
             fix,
+            place,
             ..
         } => {
             // Like the user's own session, but in the workspace-write sandbox a review gets, in its
@@ -244,7 +245,7 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
             // instead: at ask, the same sandbox on the app-server, which asks before anything but the
             // reads it trusts, the user answering (session.rs).
             let (level, allow_full_locally) =
-                super::once::ask_level(s.whooper, "codex", fix.is_some());
+                super::once::ask_level(s.whooper, "codex", fix.is_some(), place.is_some());
             let folder = s.empty_folder()?;
             s.path = Some(tools_path(&folder, s.env, &ASK_TOOLS)?);
             let trees = crate::ask_trees::dir();

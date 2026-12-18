@@ -1132,6 +1132,15 @@ fn shown_id(id: &Value) -> String {
     }
 }
 
+/// The files of a review's record an ask's prompt may name, by their names in the run directory,
+/// which a swarm agent on a provider gets a copy of (src/review/env_place.rs).
+pub fn ask_record_files() -> impl Iterator<Item = &'static str> {
+    ASK_RECORD
+        .iter()
+        .chain(&ASK_FAILURE_RECORD)
+        .map(|(name, _)| *name)
+}
+
 /// The end of an ask's prompt: the review's record files the run may read, earlier asks among them,
 /// and for a review that did not finish its agent's output and the findings that did not fit too; the
 /// finding the question is about; and the question, not filled in, so braces stay as written.
