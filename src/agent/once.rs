@@ -37,7 +37,7 @@ use super::{Job, Start, answered, github};
 use crate::config::{ReviewLevel, Whooper};
 use crate::fsx::{self, Result};
 use crate::proc::{self, Ended};
-use crate::review::env_place::{BRIDGE_BROKE, Step};
+use crate::review::env_place::Step;
 
 /// One job's run as eevee takes it, and where its transcript files go once it ends.
 pub(super) struct Once {
@@ -98,14 +98,24 @@ pub(super) fn schema(file: &Path) -> Result<Value> {
     Ok(serde_json::from_str(&fs::read_to_string(file)?)?)
 }
 
-/// once as an agent step on a provider runs it (src/review/env_place.rs): at level full, which the
-/// environment there bounds, with none of the user's settings, folders, or sessions, which exist only
-/// on this Mac, in an empty folder of the run's own, and with the tools that environment puts on its
-/// PATH rather than this Mac's.
-pub(super) fn on_provider(mut once: Once, s: &mut Start) -> Result<Once> {
-    once.profile.level = Level::Full;
+/// once as an agent step on a provider runs it (src/review/env_place.rs): at the level review_level
+/// gives it, as on this Mac (env_place::check_level refused what can't run there), starting in the
+/// head's checkout there (Step::start_in) and writing besides only in the run directory
+/// (Step::folders), which Devin, whose level there is full, needs no folder for; with none of the
+/// user's settings or sessions, which exist only on this Mac; and with the tools that environment
+/// puts on its PATH rather than this Mac's.
+pub(super) fn on_provider(mut once: Once, s: &mut Start, step: &Step) -> Result<Once> {
+    if once.profile.level == Level::Ask {
+        crate::fail!(
+            "whooper-review: a review on provider {} can't run at level ask, whose approvals nobody there answers",
+            step.name
+        )
+    }
     once.profile.settings = Settings::None;
-    once.profile.folders.clear();
+    once.profile.folders = match once.agent {
+        eevee::spec::Agent::Devin { .. } => Vec::new(),
+        _ => step.folders(),
+    };
     once.profile.keep_session = false;
     once.allow_full_locally = false;
     once.resume = None;
@@ -151,7 +161,9 @@ pub(super) fn run(
         Some(step) => provider_spec(&once, limit, broker, transcripts.path(), step),
         None => spec(s, &once, limit, broker, transcripts.path()),
     };
-    let broke = AtomicBool::new(false);
+    // On a provider the review's deadline ends the run, setup included (provider_spec).
+    let deadline = std::time::Instant::now() + limit;
+    let late = AtomicBool::new(false);
     let cancel = Arc::new(AtomicBool::new(false));
     if let Some(watch) = watch {
         watch.started_agent(cancel.clone());
@@ -160,15 +172,26 @@ pub(super) fn run(
     let done = AtomicBool::new(false);
     let (sender, events) = mpsc::channel();
     let result = std::thread::scope(|scope| {
-        let (done, cancel, clock, once, broke) = (&done, &cancel, &clock, &once, &broke);
+        let (done, cancel, clock, once, late) = (&done, &cancel, &clock, &once, &late);
         let remote = place.is_some();
         let transcripts = transcripts.path();
         scope.spawn(move || {
             let mut linked = false;
+            let mut listed = std::time::Instant::now();
             while !done.load(Ordering::SeqCst) {
                 linked = linked || link_live(transcripts, raw_name, once);
                 if proc::stopping() {
                     cancel.store(true, Ordering::SeqCst);
+                }
+                if let Some(step) = place {
+                    if std::time::Instant::now() >= deadline && !late.swap(true, Ordering::SeqCst) {
+                        cancel.store(true, Ordering::SeqCst);
+                    }
+                    // run.json records the step's environment while it lives, for whooper clean.
+                    if listed.elapsed() >= Duration::from_secs(1) {
+                        step.record_listed();
+                        listed = std::time::Instant::now();
+                    }
                 }
                 // The watchdog sees nothing of an agent in a provider's environment, whose output
                 // comes back only once it ends, so the step counts as active while it runs; the
@@ -177,12 +200,7 @@ pub(super) fn run(
                     clock.store(jiff::Timestamp::now().as_millisecond(), Ordering::SeqCst);
                 }
                 match events.recv_timeout(Duration::from_millis(20)) {
-                    Ok(event) => {
-                        if let eevee::events::Event::Status { text } = &event
-                            && text.starts_with(BRIDGE_BROKE)
-                        {
-                            broke.store(true, Ordering::SeqCst);
-                        }
+                    Ok(_) => {
                         if let Some(clock) = clock {
                             clock.store(jiff::Timestamp::now().as_millisecond(), Ordering::SeqCst);
                         }
@@ -204,9 +222,16 @@ pub(super) fn run(
             (clock.is_some() || remote).then_some(&sender),
         )
     });
-    if let (Ok(outcome), Some(step)) = (&result, place) {
-        step.take_outputs(&outcome.outputs)?;
+    if let Some(step) = place {
+        step.record_listed();
     }
+    let broke = result
+        .as_ref()
+        .is_ok_and(|outcome| !outcome.bridges_failed.is_empty());
+    let outputs = match &result {
+        Ok(outcome) if place.is_some() => outcome.outputs.clone(),
+        _ => Default::default(),
+    };
     let (ended, answer, transcript) = match result {
         Ok(outcome) => (
             Ended::Exited(status(outcome.exit_code, outcome.signal)),
@@ -216,6 +241,7 @@ pub(super) fn run(
         Err(e) => {
             let ended = match e.kind {
                 Kind::Timeout => Ended::TimedOut,
+                Kind::Cancelled if late.load(Ordering::SeqCst) => Ended::TimedOut,
                 Kind::Cancelled if proc::stopping() => Ended::Stopped,
                 // The watchdog stopped it to start it again (Watch::started_agent), as a TERM did.
                 Kind::Cancelled => Ended::Exited(128 + libc::SIGTERM),
@@ -237,7 +263,10 @@ pub(super) fn run(
         }
     };
     settle(transcript.as_ref(), &once);
-    if broke.load(Ordering::SeqCst) {
+    if let Some(step) = place {
+        step.take_outputs(&outputs)?;
+    }
+    if broke {
         crate::fail!(
             "whooper-review: the bridge from the provider's environment to Whooper's GitHub reader broke while the review's agent ran, so its GitHub reads failed from then on; see {}",
             once.stderr
@@ -278,6 +307,10 @@ fn provider_spec(
             mounts: vec![step.mount()],
             outputs: step.outputs(),
             from_snapshot: step.snapshot.clone(),
+            // The environment's setup shares the review's time limit with the agent: the run
+            // ends by the review's deadline, which run cancels it at.
+            setup_timeout: eevee::spec::DEFAULT_SETUP_TIMEOUT.min(limit),
+            start_in: Some(step.start_in()),
         }),
         login: Login::Secret,
         additions: Additions {

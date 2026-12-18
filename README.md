@@ -3122,48 +3122,88 @@ environment = "widgets-environment.json"
 {"image": "registry.example.com/widgets-review:1",
  "setup": "make deps", "setup_secrets": ["GITHUB_READ_TOKEN"],
  "setup_network": {"mode": "allow", "hosts": ["proxy.golang.org", "github.com"]},
- "start": "make db", "review_network": {"mode": "off"}}
+ "start": "make db", "teardown": "make db-stop", "review_network": {"mode": "off"}}
 ```
 
 - `image`, required: a registry reference holding the agent's CLI (`claude`, `codex`, or `devin`),
-  `git`, `perl` with its core modules, and `sh`; built and pushed by hand.
+  `git`, `perl` with its core modules, and `sh`, and the tools the PR's tests need, such as `go`;
+  built and pushed by hand.
 - `setup`: a command run once a review, in `/workspace`, after the checkouts, in a setup
   environment of its own, which alone holds `setup_secrets` (names the provider resolves, such as
-  a read-only GitHub token for Go modules) and reaches `setup_network` (`off`, `open`, or `allow`
-  with hosts). What it prints goes to the run's `setup.log`, and its standard output into the
-  prompt, as a setup script's does. Whooper then snapshots `/workspace` and deletes the
-  environment. A snapshot keeps only `/workspace`, so caches the setup fills must be under it:
-  `setup.log` warns when `GOMODCACHE` or `npm_config_cache` points elsewhere.
-- `start`: a command run in `/workspace` before each agent step, such as one starting the database
-  the repo's tests need.
-- `review_network`: the hosts each agent step reaches besides the agent's own service (`off` or
-  `allow`; never `open`).
+  a read-only GitHub token for Go modules), only when a setup command runs there, and reaches
+  `setup_network` (`off`, `open`, or `allow` with hosts). Its output stays in a file in that
+  environment until a step there replaced each secret's value, and each line of it, of at least 8
+  characters, with `[setup secret NAME]`; only that comes back, to the run's `setup.log`, to the
+  last lines `failure.txt` and `failure.json` keep when it fails, and, its standard output, into
+  the prompt. A value the setup transformed, such as base64, isn't recognized, so don't print one.
+  Then `grep -rlF` looks for each secret's value under `/workspace`, and a review whose setup left
+  one there, such as in an `.npmrc`, fails, naming the file and the secret, never the value, before
+  anything is snapshotted. Whooper then snapshots `/workspace` and deletes the environment. A
+  snapshot keeps only `/workspace`, so caches the setup fills must be under it: `setup.log` warns
+  when Go's module cache (`go env GOMODCACHE`) or npm's (`npm config get cache`) is elsewhere, as
+  they are by default, in the home folder.
+- `start`: a command run in `/workspace` before each agent step and in each step environment, such
+  as one starting the database the repo's tests need.
+- `teardown`: a command run in `/workspace` of each environment Whooper deletes itself, the setup's
+  and the steps', just before it does, but for a stop, which leaves no time for it. eevee deletes
+  the agent's environment itself, with no command after the agent's, so it doesn't run there.
+- `review_network`: the hosts each agent step and step environment reaches besides the agent's own
+  service (`off` or `allow`; never `open`).
 
 A review of a repo on a provider without an environment file fails at once, naming the repo and the
 setting. Each agent step runs in an environment of its own, from the setup's snapshot, holding only
 the agent's login secret, which the provider holds (eevee's README, Logins): the head's and merge
 base's checkouts are at `/workspace/head` and `/workspace/base`, and the run directory, with its
-inputs and skills, at `/whooper/run`, which the prompt names. The agent runs at level full there,
-whatever `review_level` says: the environment, which holds no GitHub login and reaches only its
-service and `review_network`, is its sandbox. It reads GitHub with `gh` and `ask-read`, which reach
-the review's broker on this Mac through an eevee socket bridge, for the same allowlisted reads as
-here; `ask-read pr`, whose checkout is on this Mac, is refused, and the audit log
+inputs and the skills the review loads, at `/whooper/run`, which the prompt names.
+
+The agent runs at the `review_level` its table says, as here. At `auto`, the default, it starts in
+`/workspace/head` and may write there and in `/whooper/run`, where it writes its findings, and
+nowhere else (Claude's `--add-dir`, Codex's writable roots). `full` stays your choice: the agent
+then runs every command it asks for in the environment, which holds its model login, so a prompt
+injection in the PR could send that login to a host `review_network` allows; the config check
+warns of that. A review that eevee can't run there as Whooper needs is refused before anything is
+made, naming the CLI, the level, and what to set: `ask`, whose approvals nobody in an environment
+can answer, and Devin at `auto`, which eevee gives no folder but the one it starts in, so it
+couldn't write its findings (set `[agents.devin] review_level = "full"`).
+
+The agent reads GitHub with `gh` and `ask-read`, which reach the review's broker on this Mac through
+an eevee socket bridge, for the same allowlisted reads as here; `ask-read pr`, whose checkout is on
+this Mac, is refused, and the prompt points the agent to `ask-read git` instead, for a stack's other
+PRs and, in a review that carries drafts, for what changed since the previous review's head, which
+the environment's repository, holding only the head and the merge base, lacks. The audit log
 (`github-reads.jsonl`) keeps what each read asked for and what came of it, but none of what the
-environment sent. A review fails when that bridge breaks. What the agent writes in its run
-directory (`findings.json`, `overview.json`, `log.md`, `examples.json`) comes back once it ends.
+environment sent. A review fails when that bridge breaks (eevee's `Outcome.bridges_failed`). What
+the agent writes in its run directory (`findings.json`, `overview.json`, `log.md`, `examples.json`,
+`whooper_examples_test.go`) comes back once it ends.
 
-The fetch, the checkouts, GitHub's reads, the connections step, and posting stay on this Mac. The
-repo's own setup and teardown scripts don't run, nor the test-gaps, examples, and mutation steps,
-which run the PR's code; the review runs one session. The watchdog sees nothing inside the
-environment, so an agent step counts as active while it runs, and the review's time limit ends it.
+The test-gaps, examples, and mutation steps, which run the PR's code, run in environments of their
+own from the same snapshot (`src/review/env_step.rs`): each reads the run directory and the
+checkouts' committed files on this Mac, which hold what the environment's checkouts hold, and runs
+each command, such as `go test` or `gremlins`, in its environment, with the paths of this Mac's
+checkouts and of its scratch folder given as the environment's, and its scratch folder's files put
+there before each command and brought back after it. The fetch, the checkouts on this Mac, GitHub's
+reads, the connections step, which only reads the code, and posting stay on this Mac; the repo's own
+setup and teardown scripts don't run, the environment file's commands taking their place; and the
+review runs one session. The setup and the agent share the review's time limit,
+`[review] timeout_minutes`: the agent's run gets what the setup left, eevee's `setup_timeout` for
+its own setup at most of that. The watchdog sees nothing inside the environment, so an agent step
+counts as active while it runs, and the review's time limit ends it.
 
-Every environment carries the labels `owner` (a hash of Whooper's state folder), `product=whooper`,
-`run=<run-id>`, `phase=setup` or `review`, and `job=review`, and `run.json`'s `place` names the
-provider and the environments of the review's own that live. A stop, the review's time limit, and
-Prompting Time's Stop delete them, and the snapshot, as the review ends; the provider runs in a
-session of its own, so the stop of a review's group leaves it to answer. `whooper clean` lists what
+Every environment carries the labels `owner` (a hash of Whooper's state folder's canonical path),
+`product=whooper`, `run=<run-id>`, `phase` (`setup`, `review`, `test-gaps`, `mutation`, or
+`examples`), and `job=review`. `run.json`'s `place` names the provider; the environments that may
+still live, the agent's included while it runs, and the snapshot, each until its delete succeeded,
+a failed delete being noted in the review's error output; and what ran where (`ran`, such as
+`{"setup": "provider", "connections": "this Mac"}`), which a section Whooper adds to `log.md`, Where
+this review ran, says too. The review's end deletes the snapshot and what the provider still lists
+of the run. A stop, a round's or Prompting Time's, gives the review 4 seconds before a SIGKILL ends
+it with its provider, so the stop also starts `whooper clean --run <run-id>` in a session of its
+own, which the SIGKILL doesn't reach: it deletes the run's environments, as the provider lists them,
+and its snapshot, within 30 seconds, waiting up to 10 seconds for the review to end so what it made
+as it stopped goes too, and logs to the run's `provider-cleanup.log`. `whooper clean` lists what
 reviews that no longer run left on the provider, by `run.json` and by the provider's list of
-Whooper's labels, and `whooper clean --yes` deletes it.
+Whooper's labels, and `whooper clean --yes` deletes it, keeping in `run.json` what it couldn't
+delete; a provider it can't reach fails the command once the rest of its summary is printed.
 
 Asks and swarms run on this Mac only for now: with eevee's config naming a provider for
 `[whooper] ask` or `swarm`, or as its `default`, they are refused, saying they run locally only for

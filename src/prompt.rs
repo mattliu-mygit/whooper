@@ -227,6 +227,9 @@ pub fn verify(
 /// in run: each PR with its head commit, the commands that read them, and what to do with a finding
 /// that something is missing, which a later PR may add. Empty for a PR alone or without a stack.json.
 /// head is the commit the review reads; fetched says the other PRs' heads are in Whooper's clone.
+/// On a provider (remote), the agent's environment holds no checkout ask-read pr could make, so the
+/// section names ask-read git alone.
+#[allow(clippy::too_many_arguments)]
 pub fn review_stack(
     whooper: &Whooper,
     agent: &str,
@@ -235,6 +238,7 @@ pub fn review_stack(
     pr: i64,
     head: &str,
     fetched: bool,
+    remote: bool,
 ) -> Result<String> {
     let prs: Vec<Value> = crate::stack::read(run)
         .and_then(|s| s["prs"].as_array().cloned())
@@ -317,6 +321,14 @@ pub fn review_stack(
         .into(),
     );
     values.insert("later_rule", later_rule);
+    let pr_checkout = match remote {
+        true => "- `ask-read pr` doesn't run here: this review runs on a provider, whose environment can't read the checkouts it makes on Whooper's Mac. Read the other PRs with `ask-read git` instead, such as `ask-read git {{repo}} show <later head>:<path>`.".replace("{{repo}}", repo),
+        false => format!(
+            "- `ask-read pr {repo} <n>` checks every file of PR n's head out read-only and prints the head's\n  commit on its first line and the folder on its second. Read and search that folder with\n  {}. A checkout of a large repo takes 10 seconds or more, so check out at most 10 PRs\n  in this review.",
+            words["file_tools"]
+        ),
+    };
+    values.insert("pr_checkout", pr_checkout);
     fill(&template("review-stack")?, &values)
 }
 
@@ -714,10 +726,13 @@ fn message_item(m: &Value, posted_github: Option<&Path>) -> String {
 /// the review carries in, prompts/review-carried.md filled in from carry (crate::carried): each draft
 /// with its ID, where it was, whether the user included it, who wrote it, and its text, and the
 /// previous review's head and merge base, with merge_base, this review's.
+/// On a provider (remote, the repo's name and the head), the agent's repository holds only the head
+/// and the merge base, so the section reads what changed since through ask-read git.
 pub fn review_carried(
     whooper: &Whooper,
     carry: &crate::carried::Carry,
     merge_base: &str,
+    remote: Option<(&str, &str)>,
 ) -> Result<String> {
     let short = |sha: &str| sha[..sha.len().min(12)].to_string();
     let (old_head, old_base) = (short(&carry.old_head), short(&carry.old_base));
@@ -761,6 +776,14 @@ pub fn review_carried(
             short(merge_base)
         )
     };
+    let diff_since = match remote {
+        Some((repo, head)) => format!(
+            "`ask-read git {repo} diff {old_head} {} -- <path>`, which runs in Whooper's clone of the repo, since the repository here holds only the head and the merge base,",
+            short(head)
+        ),
+        None => format!("`git diff {old_head} HEAD -- <path>` in the working directory"),
+    };
+    values.insert("diff_since", diff_since);
     values.insert("old_head", old_head);
     values.insert(
         "count",
@@ -1696,9 +1719,30 @@ notes = "notes.md"
                 pr,
                 &head,
                 true,
+                false,
             )
             .unwrap()
         };
+        // On a provider ask-read pr has no checkout to give, so the section names ask-read git alone.
+        let remote = review_stack(
+            &w,
+            "claude",
+            &run,
+            "example-org/example-repo",
+            101,
+            &head,
+            true,
+            true,
+        )
+        .unwrap();
+        assert!(
+            remote.contains("`ask-read pr` doesn't run here"),
+            "{remote}"
+        );
+        assert!(!remote.contains("ask-read pr example-org"), "{remote}");
+        assert!(
+            section(101).contains("`ask-read pr example-org/example-repo <n>` checks every file")
+        );
         let text = section(101);
         for want in [
             "search the 26 later PRs in the stack (#102 to #127) for it.",

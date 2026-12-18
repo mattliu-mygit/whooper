@@ -6,14 +6,17 @@
 //! {"image": "registry.example.com/core-review:1",
 //!  "setup": "make deps", "setup_secrets": ["GITHUB_READ_TOKEN"],
 //!  "setup_network": {"mode": "allow", "hosts": ["proxy.golang.org"]},
-//!  "start": "make db", "review_network": {"mode": "off"}}
+//!  "start": "make db", "teardown": "make db-stop", "review_network": {"mode": "off"}}
 //! ```
 //!
 //! `image` is a registry reference holding the agent's CLI, git, and perl. `setup` runs once a
 //! review, in /workspace of a setup environment of its own, which alone holds `setup_secrets` and
 //! reaches `setup_network`; `start` runs in /workspace before each agent step, in an environment
-//! made from the setup's snapshot, which reaches the agent's service and `review_network`'s hosts.
-//! Only `image` is required; a network left out is `off`. A review environment's network is
+//! made from the setup's snapshot, which reaches the agent's service and `review_network`'s hosts,
+//! and in each environment of the review's steps that run the PR's code (test-gaps, mutation,
+//! examples); `teardown` runs in /workspace of each environment Whooper deletes itself, the setup's and
+//! the steps', just before it does, as a repo's teardown script does on this Mac. Only `image` is
+//! required; a network left out is `off`. A review environment's network is
 //! always an allowlist (eevee keeps an agent to its service's hosts plus a list), so
 //! `review_network` can't be `open`.
 
@@ -25,12 +28,13 @@ use serde_json::Value;
 use crate::fsx::{Exit, Result};
 
 /// The keys an environment file may hold.
-const KEYS: [&str; 6] = [
+const KEYS: [&str; 7] = [
     "image",
     "setup",
     "setup_secrets",
     "setup_network",
     "start",
+    "teardown",
     "review_network",
 ];
 
@@ -42,6 +46,7 @@ pub struct EnvironmentFile {
     pub setup_secrets: Vec<String>,
     pub setup_network: Network,
     pub start: Option<String>,
+    pub teardown: Option<String>,
     /// The hosts review environments reach besides the agent's service.
     pub review_hosts: Vec<String>,
 }
@@ -112,6 +117,7 @@ pub fn read(path: &Path) -> Result<EnvironmentFile> {
         setup_secrets,
         setup_network: network("setup_network")?,
         start: text_of("start")?,
+        teardown: text_of("teardown")?,
         review_hosts,
     })
 }
@@ -133,12 +139,14 @@ mod tests {
         assert_eq!(env.image, "r/i:1");
         assert_eq!(env.setup_network, Network::Off);
         assert!(env.review_hosts.is_empty() && env.setup.is_none() && env.start.is_none());
+        assert!(env.teardown.is_none());
         let env = read_text(
-            r#"{"image": "r/i:1", "setup": "make", "setup_secrets": ["T"], "start": "db",
+            r#"{"image": "r/i:1", "setup": "make", "setup_secrets": ["T"], "start": "db", "teardown": "stop",
                 "setup_network": {"mode": "open"}, "review_network": {"mode": "allow", "hosts": ["pypi.org"]}}"#,
         )
         .unwrap();
         assert_eq!(env.setup_secrets, ["T"]);
+        assert_eq!(env.teardown.as_deref(), Some("stop"));
         assert_eq!(env.setup_network, Network::Open);
         assert_eq!(env.review_hosts, ["pypi.org"]);
         for (text, why) in [

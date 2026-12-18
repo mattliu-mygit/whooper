@@ -235,7 +235,8 @@ pub fn load_checked() -> Result<(Config, Limits)> {
         };
         lay_over(&mut config.values, &overlay);
     }
-    let limits = check(&config.values)?;
+    let mut limits = check(&config.values)?;
+    limits.warnings.extend(provider_warning(&config.values));
     // Once per process, which may load the config for each review it runs.
     static WARNED: std::sync::Once = std::sync::Once::new();
     WARNED.call_once(|| {
@@ -244,6 +245,25 @@ pub fn load_checked() -> Result<(Config, Limits)> {
         }
     });
     Ok((config, limits))
+}
+
+/// The warning for reviews that run on a provider at review_level full, where the agent runs every
+/// command with its model login in its environment, so a host review_network allows could receive
+/// the login; None when reviews run on this Mac or below full.
+fn provider_warning(values: &Object) -> Option<String> {
+    let agent = job_agent(values, "review", None);
+    let full = table(table(values, "agents"), &agent)
+        .get("review_level")
+        .and_then(Value::as_str)
+        == Some("full");
+    if !full {
+        return None;
+    }
+    let provider = provider_for("review").ok()??;
+    Some(format!(
+        "whooper: warning: reviews run on provider {} at [agents.{agent}] review_level full: the agent runs every command it asks for in the provider's environment, which holds its model login, so a prompt injection in the PR could send that login to any host the repo's environment file's review_network allows, which could receive the model login; set review_level = \"auto\" to keep the agent to its CLI's sandbox there",
+        provider.name
+    ))
 }
 
 /// A table of the config, or an empty one.

@@ -338,6 +338,10 @@ pub fn edited_files(tree: &Path, extensions: &[&str]) -> std::result::Result<Vec
 
 /// The program name on PATH, or None.
 pub fn which(name: &str) -> Option<PathBuf> {
+    // A step of a review on a provider runs its programs in an environment of its own.
+    if let Some(remote) = crate::review::env_step::remote() {
+        return remote.which(name);
+    }
     let path = std::env::var_os("PATH")?;
     std::env::split_paths(&path)
         .map(|d| d.join(name))
@@ -361,12 +365,24 @@ pub fn find_go_tool(name: &str) -> (Option<PathBuf>, Option<String>) {
     if let Some(found) = which(name) {
         return (Some(found), None);
     }
-    let out = Command::new("go")
-        .args(["env", "GOBIN", "GOPATH"])
-        .stdin(Stdio::null())
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-        .unwrap_or_default();
+    let out = match crate::review::env_step::remote() {
+        Some(remote) => remote
+            .run(
+                Path::new("go"),
+                &["env".into(), "GOBIN".into(), "GOPATH".into()],
+                Path::new(eevee::spec::SNAPSHOT_FOLDER),
+                &[],
+                std::time::Instant::now() + std::time::Duration::from_secs(60),
+            )
+            .map(|(_, out, _)| out)
+            .unwrap_or_default(),
+        None => Command::new("go")
+            .args(["env", "GOBIN", "GOPATH"])
+            .stdin(Stdio::null())
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .unwrap_or_default(),
+    };
     let mut lines = out.split('\n');
     let (gobin, gopath) = (lines.next().unwrap_or(""), lines.next().unwrap_or(""));
     let folder = if !gobin.is_empty() {
@@ -391,6 +407,9 @@ pub fn find_go_tool(name: &str) -> (Option<PathBuf>, Option<String>) {
 
 fn which_in(folder: &Path, name: &str) -> bool {
     use std::os::unix::fs::PermissionsExt;
+    if let Some(remote) = crate::review::env_step::remote() {
+        return remote.is_executable(&folder.join(name));
+    }
     fs::metadata(folder.join(name)).is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
 }
 

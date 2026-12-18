@@ -1,54 +1,61 @@
 //! A review on a provider: where eevee's config names a provider for `[whooper] review`, the review's
 //! agent steps run in that provider's environments, made from the repo's environment file
 //! (src/environment_file.rs), while the rest of the review (the fetch, the checkouts, GitHub's reads,
-//! the steps that read the code, and posting) stays on this Mac.
+//! the connections step, which only reads the code, and posting) stays on this Mac.
 //!
-//! Once a review (prepare), Whooper makes a setup environment from the file's image, with the file's
-//! setup_secrets and setup_network and /workspace as its folder; puts in a shallow git repository
-//! holding the head and merge-base commits (a git bundle can't hold commits without their history,
-//! which Whooper's blob-less clone lacks); checks them out as /workspace/head and /workspace/base;
-//! runs the file's setup command in /workspace, its output in the run directory's setup.log, which
-//! warns when GOMODCACHE or npm_config_cache points outside /workspace, since a snapshot keeps only
-//! that folder; snapshots /workspace; and deletes the environment.
+//! Once a review (prepare), Whooper makes a setup environment from the file's image, with /workspace as
+//! its folder; puts in a shallow git repository holding the head and merge-base commits (a git bundle
+//! can't hold commits without their history, which Whooper's blob-less clone lacks); checks them out
+//! as /workspace/head and /workspace/base; runs the file's setup command in /workspace, with the
+//! file's setup_secrets (given to that environment only when a setup command runs there) and
+//! setup_network; checks that no secret's value is left under /workspace; snapshots /workspace; runs
+//! the file's teardown command; and deletes the environment. The setup's output stays in a file
+//! there until a step there replaced each secret's value with `[setup secret NAME]` (SETUP_RUN); only
+//! that comes back, to the run directory's setup.log and the prompt. The setup also warns when Go's
+//! or npm's cache is outside /workspace, since a snapshot keeps only that folder.
 //!
 //! Each agent step (Step) is then an eevee provider run from that snapshot, holding only the agent's
-//! login secret. Its inputs, a copy of the run directory with its skills, Whooper's schemas, and the
-//! agent's gh and ask-read, go in at /whooper (stage); the prompt names /workspace/head,
-//! /workspace/base, and /whooper/run (shown). Before the agent, the repo's start command runs in
-//! /workspace, as for a database its tests need. The agent's gh and ask-read reach the review's
-//! broker on this Mac through an eevee socket bridge at /whooper/github.sock, which takes what comes
-//! through it as untrusted (src/agent/broker.rs). What the agent writes in /whooper/run (OUTPUTS)
-//! comes back into the run directory once it ends. The step runs at level full whatever review_level
-//! says: the environment, which holds no GitHub login and reaches only the agent's service and
-//! review_network's hosts, is its sandbox, and auto's sandboxes would keep the agent's writes to
-//! eevee's own folder, from which nothing comes back.
+//! login secret, at the review_level its CLI's table says (check_level refuses what eevee can't run
+//! there): it starts in /workspace/head and may write there and in /whooper/run, where it writes its
+//! findings. Its inputs, a copy of the run directory with the skills the review loads, Whooper's
+//! schemas, and the agent's gh and ask-read, go in at /whooper (stage); the prompt names
+//! /workspace/head, /workspace/base, and /whooper/run (shown). Before the agent, the repo's start
+//! command runs in /workspace, as for a database its tests need. The agent's gh and ask-read reach the
+//! review's broker on this Mac through an eevee socket bridge at /whooper/github.sock, which takes what
+//! comes through it as untrusted (src/agent/broker.rs). What the agent writes in /whooper/run (OUTPUTS)
+//! comes back into the run directory once it ends. The steps that run the PR's code (test-gaps,
+//! mutation, examples) run in environments of their own from the same snapshot
+//! (src/review/env_step.rs).
 //!
 //! Every environment carries the labels owner (a hash of Whooper's state folder), product=whooper,
-//! run, phase (setup or review), and job=review. run.json's place records the provider and the
-//! environments of Whooper's own that live, so whooper clean finds what a killed review left. A stop
-//! or the review's time limit ends the setup's command and deletes the environment at once; a step's
-//! is eevee's to delete, and the review's end (end) deletes the snapshot and any environment of the
-//! run's a provider still lists. The provider runs in a session of its own (whooper provider-serve),
-//! so the TERM a round or Prompting Time sends the review's group leaves it to answer those deletes.
+//! run, phase (setup, review, or the step's name), and job=review. run.json's place records the
+//! provider, the environments that may still live and the snapshot until their deletes succeed, so
+//! whooper clean finds what a killed review left, and what ran where (ran). A stop or the review's time
+//! limit ends the setup's command and deletes the environment at once; a step's is eevee's to delete,
+//! and the review's end (end) deletes the snapshot and any environment of the run's a provider still
+//! lists. A stop gives the review 4 seconds before a SIGKILL ends it with its provider, so the stop
+//! also starts whooper clean --run <id> in a session of its own, which outlives the review and deletes
+//! the run's environments and snapshot within 30 seconds (spawn_reaper).
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use eevee_sandbox::client::Provider;
 use eevee_sandbox::types::{
-    CreateRequest, EnvironmentDefinition, EnvironmentId, ExecRequest, Resources, SnapshotId, Stream,
+    CreateRequest, EnvironmentDefinition, EnvironmentId, ExecRequest, Network, Resources,
+    SnapshotId, Stream,
 };
 use serde_json::{Value, json};
 
-use crate::config::ReviewPlace;
+use crate::config::{ReviewLevel, ReviewPlace};
 use crate::environment_file::EnvironmentFile;
-use crate::fsx::{self, Exit, Result};
+use crate::fsx::{self, Exit, Object, Result};
 use crate::proc;
 
 /// Where the head's and the merge base's checkouts are in an environment.
@@ -59,13 +66,23 @@ const MOUNT_AT: &str = "/whooper";
 pub const RUN_AT: &str = "/whooper/run";
 /// The socket the agent's gh and ask-read reach the broker at, beside their folder.
 const SOCKET_AT: &str = "/whooper/github.sock";
-/// The files the agent writes in its run directory, which come back once it ends.
-const OUTPUTS: [&str; 4] = ["findings.json", "overview.json", "log.md", "examples.json"];
+/// The files the agent writes in its run directory, which come back once it ends: the examples step
+/// runs the test it writes.
+const OUTPUTS: [&str; 5] = [
+    "findings.json",
+    "overview.json",
+    "log.md",
+    "examples.json",
+    "whooper_examples_test.go",
+];
 /// What a reply check's agent starts its overview.json from, in the copy of the run directory.
 const OVERVIEW_START: &str = ".overview-start.json";
+/// What whooper clean --run, started by a stop, printed, in the run directory.
+pub const REAPER_LOG: &str = "provider-cleanup.log";
 /// The files of the run directory a step's copy leaves out: what the agent writes, Whooper's own
-/// records, and what the run's agents and steps write as they go.
-const LEFT_OUT: [&str; 11] = [
+/// records, what the run's agents and steps write as they go, and the skills, of which only those the
+/// review loads go in.
+const LEFT_OUT: [&str; 13] = [
     "tmp",
     crate::status::PROGRESS,
     "transcript.jsonl",
@@ -77,33 +94,146 @@ const LEFT_OUT: [&str; 11] = [
     "failure.txt",
     "failure.json",
     "places.patch",
+    REAPER_LOG,
+    crate::skill_source::FOLDER,
 ];
 /// Each environment's resources.
-const CPU: &str = "4";
-const MEMORY: &str = "8Gi";
-/// How long past the review's time limit an environment may live, which the provider enforces.
-const LIFETIME_MARGIN: Duration = Duration::from_secs(5 * 60);
+pub const CPU: &str = "4";
+pub const MEMORY: &str = "8Gi";
+/// How long past what a review or step may take an environment may live, which the provider enforces.
+pub const LIFETIME_MARGIN: Duration = Duration::from_secs(5 * 60);
 /// The checkouts' time limit in the setup environment.
 const CHECKOUT_LIMIT: Duration = Duration::from_secs(10 * 60);
 /// The most of the setup's standard output the prompt shows.
 const SETUP_SHOWN: usize = 4096;
+/// What of the review's time the setup leaves for reading its output back once its command ends.
+const SETUP_RESERVE: Duration = Duration::from_secs(30);
+/// The teardown command's time limit in each environment.
+pub const TEARDOWN_LIMIT: Duration = Duration::from_secs(2 * 60);
+/// How long whooper clean --run may take, which a stop starts: the 30 seconds a stopped review's
+/// environments may outlive it.
+pub const REAP_LIMIT: Duration = Duration::from_secs(28);
 
-/// What eevee's events say when the socket bridges broke while the agent ran.
-// TODO(eevee): read eevee's `Outcome.bridges_failed` (ruling W6) once it lands, instead of this text.
-pub const BRIDGE_BROKE: &str = "the socket bridges ended before";
-
-/// The setup command's wrapper, run in /workspace as `sh -c SETUP sh <setup>`: runs the setup in
-/// this shell, so what it exports is seen, then warns of a cache outside /workspace.
-const SETUP: &str = r#"status=0
+/// Runs the repo's setup command in its environment and prints what it printed with each setup
+/// secret's value replaced, so only that leaves the environment. Run in /workspace as
+/// `perl -e SETUP_RUN -- <seconds> <setup> <secret names>`: it runs `sh -c <setup>` in its own process
+/// group, which a provider's cancel stops whole, its output in files outside /workspace; stops it
+/// after seconds, exiting 124; then
+/// replaces, longest first, each secret's whole value and each line of it, trimmed, of at least 8
+/// characters, as written and as a JSON string escapes it, with `[setup secret NAME]`, and prints the
+/// setup's output on stdout and its errors on stderr, each its last 4 MiB, starting at a whole line.
+/// The setup runs in this shell's sh, so what it exports is seen after it: then it warns, on stderr,
+/// when Go's module cache or npm's cache, as go and npm report them, or as GOMODCACHE and
+/// npm_config_cache say where those tools are missing, is outside /workspace, which the snapshot keeps
+/// alone. It exits as the setup exited.
+const SETUP_RUN: &str = r#"use strict;
+use warnings;
+use File::Temp qw(tempfile);
+use POSIX ();
+my ($seconds, $setup, @names) = @ARGV;
+my $wrap = <<'SH';
+status=0
 eval "$1" || status=$?
-for name in GOMODCACHE npm_config_cache; do
-  eval "value=\${$name-}"
-  case "$value" in
+warn_outside() {
+  case "$2" in
     ''|/workspace|/workspace/*) ;;
-    *) echo "whooper: $name is $value, outside /workspace: the snapshot keeps only /workspace, so the review's agent won't find what the setup put there; set it under /workspace" >&2 ;;
+    *) echo "whooper: $1 is $2, outside /workspace: the snapshot keeps only /workspace, so the review's agent won't find what the setup put there; set $3 under /workspace" >&2 ;;
   esac
+}
+if command -v go >/dev/null 2>&1; then
+  warn_outside "go env GOMODCACHE" "$(go env GOMODCACHE 2>/dev/null)" GOMODCACHE
+else
+  warn_outside GOMODCACHE "${GOMODCACHE-}" GOMODCACHE
+fi
+if command -v npm >/dev/null 2>&1; then
+  warn_outside "npm config get cache" "$(npm config get cache 2>/dev/null)" npm_config_cache
+else
+  warn_outside npm_config_cache "${npm_config_cache-}" npm_config_cache
+fi
+exit $status
+SH
+my ($out_fh, $out) = tempfile();
+my ($err_fh, $err) = tempfile();
+my $pid = fork();
+exit 125 unless defined $pid;
+if ($pid == 0) {
+  open(STDIN, '<', '/dev/null');
+  open(STDOUT, '>&', $out_fh);
+  open(STDERR, '>&', $err_fh);
+  exec('sh', '-c', $wrap, 'sh', $setup) or POSIX::_exit(127);
+}
+my $deadline = time + $seconds;
+my ($status, $late) = (0, 0);
+while (1) {
+  my $done = waitpid($pid, POSIX::WNOHANG());
+  if ($done == $pid) { $status = $?; last; }
+  if (time >= $deadline) {
+    $SIG{TERM} = 'IGNORE';
+    kill('TERM', -getpgrp());
+    sleep 3;
+    kill('KILL', $pid);
+    waitpid($pid, 0);
+    $late = 1;
+    last;
+  }
+  select(undef, undef, undef, 0.2);
+}
+my @found;
+for my $name (@names) {
+  my $value = $ENV{$name};
+  next unless defined $value;
+  for my $text ($value, split(/\r?\n/, $value)) {
+    (my $trimmed = $text) =~ s/^\s+|\s+$//g;
+    next unless length($trimmed) >= 8;
+    push @found, [$trimmed, $name];
+    (my $json = $trimmed) =~ s/(["\\])/\\$1/g;
+    $json =~ s/([\x00-\x1f])/sprintf("\\u%04x", ord($1))/ge;
+    push @found, [$json, $name] if $json ne $trimmed;
+  }
+}
+@found = sort { length($b->[0]) <=> length($a->[0]) } @found;
+sub shown {
+  my ($path) = @_;
+  open(my $in, '<', $path) or return '';
+  binmode $in;
+  local $/;
+  my $text = <$in>;
+  close $in;
+  $text = '' unless defined $text;
+  my $most = 4 * 1024 * 1024;
+  if (length($text) > $most) {
+    $text = substr($text, -$most);
+    $text =~ s/\A[^\n]*\n?//;
+  }
+  for my $secret (@found) {
+    my ($value, $name) = @$secret;
+    $text =~ s/\Q$value\E/[setup secret $name]/g;
+  }
+  return $text;
+}
+binmode STDOUT;
+binmode STDERR;
+print STDOUT shown($out);
+print STDERR shown($err);
+unlink $out, $err;
+exit 124 if $late;
+exit(($status & 127) ? 128 + ($status & 127) : $status >> 8);
+"#;
+
+/// Lists the files under /workspace, the folder it runs in, that hold the value of a setup secret, as
+/// `NAME<tab>/workspace/<path>`, never the value: run as `sh -c SECRETS_LEFT sh <secret names>`. It
+/// looks for each line of a value of at least 8 characters with grep -rlF, which follows no link.
+const SECRETS_LEFT: &str = r#"patterns=$(mktemp) || exit 125
+for name; do
+  eval "value=\${$name-}"
+  printf '%s\n' "$value" | awk 'length($0) >= 8' > "$patterns"
+  if [ -s "$patterns" ]; then
+    grep -rlF -f "$patterns" -- . 2>/dev/null | while IFS= read -r file; do
+      printf '%s\t/workspace/%s\n' "$name" "${file#./}"
+    done
+  fi
 done
-exit $status"#;
+rm -f "$patterns""#;
 
 /// The checkouts, run in /workspace as `sh -c CHECKOUTS sh <head> <merge base>`.
 const CHECKOUTS: &str = r#"git -C head checkout -q -f --detach "$1" && git clone -q --no-checkout head base && git -C base checkout -q --detach "$2""#;
@@ -171,23 +301,47 @@ pub struct Place {
     snapshot: Option<SnapshotId>,
     /// The image's PATH, as the setup environment had it, behind the agent's gh and ask-read.
     path: String,
-    /// The review's time limit, which bounds the setup and each environment's lifetime.
+    /// The review's time limit, and when it passes: the setup and the agent's steps share it.
     limit: Duration,
+    deadline: Instant,
+    /// Set once the review's use of the provider ended, which ends the thread that watches for a stop.
+    ended: Arc<AtomicBool>,
+    /// Whether a stop started whooper clean --run for the run (spawn_reaper).
+    reaped: Arc<AtomicBool>,
 }
 
 /// A failure of the provider's, naming it and what Whooper asked of it.
-fn failed(name: &str, doing: &str, e: impl std::fmt::Display) -> Exit {
+pub fn failed(name: &str, doing: &str, e: impl std::fmt::Display) -> Exit {
     Exit::new(
         1,
         format!("whooper-review: provider {name} couldn't {doing}: {e}"),
     )
 }
 
-/// The owner label of the environments of Whooper's with state as its state folder.
+/// The owner label of the environments of Whooper's with state as its state folder: a hash of the
+/// folder's canonical path, so every path to it, such as through a link, gives one owner.
 pub fn owner(state: &Path) -> String {
     use sha2::{Digest, Sha256};
+    let state = fs::canonicalize(state).unwrap_or_else(|_| state.to_path_buf());
     let digest = Sha256::digest(state.display().to_string().as_bytes());
     crate::review::hex(&digest[..8])
+}
+
+/// The labels every environment of the review run_id of owner's carries, which list them all.
+pub fn run_labels(owner: &str, run_id: &str) -> BTreeMap<String, String> {
+    BTreeMap::from([
+        ("owner".to_string(), owner.to_string()),
+        ("product".to_string(), "whooper".to_string()),
+        ("run".to_string(), run_id.to_string()),
+    ])
+}
+
+/// The labels of the review run_id's environments in phase.
+pub fn phase_labels(owner: &str, run_id: &str, phase: &str) -> BTreeMap<String, String> {
+    let mut labels = run_labels(owner, run_id);
+    labels.insert("phase".into(), phase.into());
+    labels.insert("job".into(), "review".into());
+    labels
 }
 
 /// Starts provider in a session of its own (whooper provider-serve).
@@ -201,9 +355,58 @@ pub fn spawn(provider: &eevee_sandbox::config::ProviderSpec) -> Result<Provider>
         .map_err(|e| failed(&provider.name, "start", e))
 }
 
+/// Refuses, before anything is made, a review on provider name by agent at level that eevee can't run
+/// there as Whooper needs, naming the CLI, the level, and what to set: level ask, whose approvals
+/// nobody in an environment can answer; and Devin below full, which eevee gives no folder but the one
+/// it starts in, the head's checkout, so it couldn't write its findings in /whooper/run.
+pub fn check_level(agent: &str, level: ReviewLevel, name: &str) -> Result<()> {
+    let config = crate::config::config_path().display().to_string();
+    match (agent, level) {
+        (_, ReviewLevel::Ask) => crate::fail!(
+            "whooper-review: reviews run on provider {name}, where [agents.{agent}] review_level ask can't run: eevee runs level ask only on this Mac, where you answer the agent's approvals; set [agents.{agent}] review_level to auto (the default) or full in {config}, or run reviews locally with [whooper] review = \"local\" in eevee's config"
+        ),
+        ("devin", ReviewLevel::Auto) => crate::fail!(
+            "whooper-review: reviews run on provider {name}, where Devin can't review at [agents.devin] review_level auto: at auto Devin writes only in the folder it starts in, the head's checkout under /workspace, and eevee gives Devin no other folder, so it couldn't write its findings in /whooper/run; set [agents.devin] review_level = \"full\" in {config} to let Devin run every command in the provider's environment, or run reviews locally with [whooper] review = \"local\" in eevee's config"
+        ),
+        _ => Ok(()),
+    }
+}
+
+/// Starts whooper clean --run run_id in a session of its own, whose parent is gone once it starts, so
+/// stop_tree, which finds what to stop through parent process IDs, never reaches it: it deletes the
+/// run's environments and snapshot within REAP_LIMIT, after this review, which pid is, ends. What it
+/// prints goes to run's REAPER_LOG.
+pub fn spawn_reaper(run_id: &str, run: &Path) {
+    let Ok(me) = fsx::me() else {
+        return;
+    };
+    let mut command = Command::new("/bin/sh");
+    command
+        .args([
+            "-c",
+            "log=$1; shift; \"$@\" </dev/null >>\"$log\" 2>&1 &",
+            "sh",
+        ])
+        .arg(run.join(REAPER_LOG))
+        .arg(me)
+        .args(["clean", "--run", run_id, "--after"])
+        .arg(std::process::id().to_string())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    match proc::spawn(&mut command) {
+        Ok(mut child) => {
+            let _ = child.wait();
+        }
+        Err(e) => eprintln!(
+            "whooper-review: couldn't start whooper clean --run {run_id} to delete what the review made on its provider: {e}"
+        ),
+    }
+}
+
 impl Place {
     /// Starts the provider place names, in a session of its own, for the review run_id, whose run
-    /// directory is run and work folder work, with the review's time limit.
+    /// directory is run and work folder work, with the review's time limit, which runs from now.
     pub fn start(
         place: ReviewPlace,
         state: &Path,
@@ -212,6 +415,7 @@ impl Place {
         work: &Path,
         limit: Duration,
     ) -> Result<Place> {
+        let deadline = Instant::now() + limit;
         let name = place.provider.name.clone();
         let provider = spawn(&place.provider)?;
         let capabilities = provider.capabilities();
@@ -227,12 +431,14 @@ impl Place {
                 format!("it has no {what}, which a review on a provider needs"),
             ));
         }
-        if (limit + LIFETIME_MARGIN).as_secs() > capabilities.max_lifetime_seconds {
+        // The agent's environment lives its setup's time, eevee's at most, and its CLI's.
+        let longest = limit + eevee::spec::DEFAULT_SETUP_TIMEOUT + LIFETIME_MARGIN;
+        if longest.as_secs() > capabilities.max_lifetime_seconds {
             return Err(failed(
                 &name,
                 "run the review",
                 format!(
-                    "its environments live at most {} seconds, less than [review] timeout_minutes plus 5 minutes",
+                    "its environments live at most {} seconds, less than [review] timeout_minutes plus 15 minutes",
                     capabilities.max_lifetime_seconds
                 ),
             ));
@@ -251,31 +457,55 @@ impl Place {
             snapshot: None,
             path: String::new(),
             limit,
+            deadline,
+            ended: Arc::new(AtomicBool::new(false)),
+            reaped: Arc::new(AtomicBool::new(false)),
         };
-        place.record(&[])?;
+        update_place(run, &place.name, |_| {})?;
+        place.watch_stop();
         Ok(place)
     }
 
-    /// The labels of the review's environments in phase.
-    fn labels(&self, phase: &str) -> BTreeMap<String, String> {
-        BTreeMap::from([
-            ("owner".to_string(), self.owner.clone()),
-            ("product".to_string(), "whooper".to_string()),
-            ("run".to_string(), self.run_id.clone()),
-            ("phase".to_string(), phase.to_string()),
-            ("job".to_string(), "review".to_string()),
-        ])
+    /// Starts the thread that starts whooper clean --run once a stop comes, until the review's use
+    /// of the provider ends.
+    fn watch_stop(&self) {
+        let (ended, reaped) = (self.ended.clone(), self.reaped.clone());
+        let (run_id, run) = (self.run_id.clone(), self.run.clone());
+        std::thread::spawn(move || {
+            while !ended.load(Ordering::SeqCst) {
+                if proc::stopping() {
+                    if !reaped.swap(true, Ordering::SeqCst) {
+                        spawn_reaper(&run_id, &run);
+                    }
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        });
     }
 
-    /// Sets run.json's place: the provider, and the environments of the review's own that live.
-    fn record(&self, environments: &[&EnvironmentId]) -> Result<()> {
-        record_place(&self.run, &self.name, environments, self.snapshot.as_ref())
+    /// When the review's time limit passes, which the setup and the agent's steps share.
+    pub fn deadline(&self) -> Instant {
+        self.deadline
+    }
+
+    /// Records in run.json's place that step ran at where, such as "provider" or "this Mac".
+    pub fn note_ran(&self, step: &str, at: &str) {
+        let _ = update_place(&self.run, &self.name, |place| {
+            let ran = place
+                .entry("ran")
+                .or_insert_with(|| json!({}))
+                .as_object_mut();
+            if let Some(ran) = ran {
+                ran.insert(step.into(), json!(at));
+            }
+        });
     }
 
     /// Prepares the snapshot each agent step starts from, within the review's time limit: the
     /// checkouts of head_sha and merge_base from core, and, unless setup is false, the repo's setup
-    /// command, whose output goes in the run directory's setup.log. Returns what the setup printed
-    /// on its standard output, for the prompt.
+    /// command, whose output, its secrets replaced, goes in the run directory's setup.log. Returns
+    /// what the setup printed on its standard output, for the prompt.
     pub fn prepare(
         &mut self,
         core: &Path,
@@ -283,9 +513,10 @@ impl Place {
         merge_base: &str,
         setup: bool,
     ) -> Result<String> {
-        let deadline = Instant::now() + self.limit;
+        let deadline = self.deadline;
         let repo = self.shallow_repo(core, head_sha, merge_base)?;
         let env = &self.environment;
+        let command = env.setup.clone().filter(|_| setup);
         let created = self
             .provider
             .create(&CreateRequest {
@@ -299,37 +530,87 @@ impl Place {
                     },
                     lifetime_seconds: (self.limit + LIFETIME_MARGIN).as_secs(),
                     network: env.setup_network.clone(),
-                    secrets: env.setup_secrets.clone(),
+                    // The setup's secrets go only where its command runs.
+                    secrets: match command {
+                        Some(_) => env.setup_secrets.clone(),
+                        None => vec![],
+                    },
                     services: None,
                 },
-                labels: self.labels("setup"),
+                labels: phase_labels(&self.owner, &self.run_id, "setup"),
                 idempotency_key: format!("{}-setup-{}", self.run_id, self.owner),
                 from_snapshot: None,
             })
             .map_err(|e| failed(&self.name, "create the setup environment", e))?;
-        self.record(&[&created])?;
-        let result = self.set_up(&created, &repo, head_sha, merge_base, setup, deadline);
-        // However the setup ended, its environment, with the setup's secrets, goes now.
-        let deleted = self.provider.delete(&created);
-        self.record(&[])?;
-        let printed = result?;
-        if let Err(e) = deleted {
-            eprintln!(
-                "whooper-review: provider {} couldn't delete the setup environment {}: {e}",
-                self.name, created.0
-            );
+        add_environment(&self.run, &self.name, &created.0)?;
+        self.note_ran("checkouts", "provider");
+        let result = self.set_up(&created, &repo, head_sha, merge_base, command, deadline);
+        if self.snapshot.is_some() {
+            set_snapshot(&self.run, &self.name, self.snapshot.as_ref())?;
         }
-        Ok(printed)
+        // However the setup ended, its environment, with the setup's secrets, goes now, after the
+        // repo's teardown command but for a stop, which leaves no time for it.
+        if !proc::stopping() {
+            self.teardown(&created);
+        }
+        self.delete(&created);
+        result
     }
 
-    /// The steps of prepare in the setup environment id.
+    /// Runs the environment file's teardown command in /workspace of environment id, which goes next,
+    /// noting a failure without failing the review.
+    fn teardown(&self, id: &EnvironmentId) {
+        let Some(command) = &self.environment.teardown else {
+            return;
+        };
+        let deadline = Instant::now() + TEARDOWN_LIMIT;
+        match self.exec(
+            id,
+            vec!["sh".into(), "-c".into(), command.clone()],
+            deadline,
+            &mut |_, _| {},
+        ) {
+            Ok(0) => self.note_ran("teardown", "provider"),
+            Ok(code) => eprintln!(
+                "whooper-review: the repo's teardown command, in {}, exited {code} in environment {}",
+                self.environment.path.display(),
+                id.0
+            ),
+            Err(e) => eprintln!(
+                "whooper-review: the repo's teardown command, in {}, didn't end in environment {}: {}",
+                self.environment.path.display(),
+                id.0,
+                e.message.trim_start_matches("whooper-review: ")
+            ),
+        }
+    }
+
+    /// Deletes environment id, and its record in run.json once the delete succeeded; a failed delete
+    /// is noted, and stays recorded for whooper clean.
+    fn delete(&self, id: &EnvironmentId) {
+        match self.provider.delete(id) {
+            Ok(()) => {
+                let _ = remove_environment(&self.run, &self.name, &id.0);
+            }
+            Err(e) if e.kind == eevee_sandbox::error::ErrorKind::NotFound => {
+                let _ = remove_environment(&self.run, &self.name, &id.0);
+            }
+            Err(e) => eprintln!(
+                "whooper-review: provider {} couldn't delete environment {}, which run.json keeps for whooper clean: {e}",
+                self.name, id.0
+            ),
+        }
+    }
+
+    /// The steps of prepare in the setup environment id: put the repository, check it out, read the
+    /// image's PATH, run command, if any, check that no secret is left under /workspace, and snapshot.
     fn set_up(
         &mut self,
         id: &EnvironmentId,
         repo: &[u8],
         head_sha: &str,
         merge_base: &str,
-        setup: bool,
+        command: Option<String>,
         deadline: Instant,
     ) -> Result<String> {
         let stopped = || proc::stopping() || Instant::now() >= deadline;
@@ -378,33 +659,10 @@ impl Place {
         )?;
         self.path = String::from_utf8_lossy(&path).into_owned();
         let mut shown = String::new();
-        if let Some(command) = self.environment.setup.clone().filter(|_| setup) {
-            let log_path = self.run.join("setup.log");
-            let mut log = fs::File::create(&log_path)?;
-            let mut out = Vec::new();
-            let code = self.exec(
-                id,
-                vec!["sh".into(), "-c".into(), SETUP.into(), "sh".into(), command],
-                deadline,
-                &mut |stream, data| {
-                    let _ = log.write_all(data);
-                    if stream == Stream::Stdout && out.len() < SETUP_SHOWN {
-                        out.extend_from_slice(data);
-                    }
-                },
-            )?;
-            if code != 0 {
-                return Err(Exit::new(
-                    1,
-                    format!(
-                        "whooper-review: the repo's setup command, in {}, exited {code} in the setup environment",
-                        self.environment.path.display()
-                    ),
-                ));
-            }
-            shown = String::from_utf8_lossy(&out[..out.len().min(SETUP_SHOWN)])
-                .trim()
-                .to_string();
+        if let Some(command) = command {
+            shown = self.run_setup(id, command, deadline)?;
+            self.check_secrets(id, deadline)?;
+            self.note_ran("setup", "provider");
         }
         let snapshot = self
             .provider
@@ -415,6 +673,97 @@ impl Place {
             true => "the environment's setup printed nothing".into(),
             false => shown,
         })
+    }
+
+    /// Runs the repo's setup command in /workspace of environment id until deadline, less what
+    /// reading its output back takes (SETUP_RUN), and writes what it printed, each setup secret's
+    /// value replaced, to the run directory's setup.log, as a setup script's log is on this Mac.
+    /// Returns the start of its standard output, for the prompt.
+    fn run_setup(&self, id: &EnvironmentId, command: String, deadline: Instant) -> Result<String> {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left <= SETUP_RESERVE {
+            return Err(self.ended_by_time());
+        }
+        let seconds = (left - SETUP_RESERVE).as_secs().max(1);
+        let mut argv: Vec<String> = vec![
+            "perl".into(),
+            "-e".into(),
+            SETUP_RUN.into(),
+            "--".into(),
+            seconds.to_string(),
+            command,
+        ];
+        argv.extend(self.environment.setup_secrets.iter().cloned());
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = self.exec(id, argv, deadline, &mut |stream, data| match stream {
+            Stream::Stdout => out.extend_from_slice(data),
+            _ => err.extend_from_slice(data),
+        })?;
+        let (out, err) = (
+            String::from_utf8_lossy(&out).into_owned(),
+            String::from_utf8_lossy(&err).into_owned(),
+        );
+        let log = match out.is_empty() {
+            true => err.clone(),
+            false => format!(
+                "--- stdout ---\n{}\n--- stderr ---\n{err}",
+                out.trim_end_matches('\n')
+            ),
+        };
+        fs::write(self.run.join("setup.log"), &log)?;
+        if code == 124 && Instant::now() + SETUP_RESERVE >= deadline {
+            return Err(self.ended_by_time());
+        }
+        if code != 0 {
+            return Err(Exit::new(
+                1,
+                format!(
+                    "whooper-review: the repo's setup command, in {}, exited {code} in the setup environment",
+                    self.environment.path.display()
+                ),
+            ));
+        }
+        let mut end = out.len().min(SETUP_SHOWN);
+        while !out.is_char_boundary(end) {
+            end -= 1;
+        }
+        Ok(out[..end].trim().to_string())
+    }
+
+    /// Fails when a file under /workspace of the setup environment id holds a setup secret's value,
+    /// which the snapshot would give every review environment, naming the file and the secret, never
+    /// its value.
+    fn check_secrets(&self, id: &EnvironmentId, deadline: Instant) -> Result<()> {
+        if self.environment.setup_secrets.is_empty() {
+            return Ok(());
+        }
+        let mut argv: Vec<String> =
+            vec!["sh".into(), "-c".into(), SECRETS_LEFT.into(), "sh".into()];
+        argv.extend(self.environment.setup_secrets.iter().cloned());
+        let mut out = Vec::new();
+        self.exec(id, argv, deadline, &mut |stream, data| {
+            if stream == Stream::Stdout {
+                out.extend_from_slice(data)
+            }
+        })?;
+        let found: Vec<String> = String::from_utf8_lossy(&out)
+            .lines()
+            .filter_map(|line| {
+                let (name, file) = line.split_once('\t')?;
+                Some(format!("{file} holds the value of {name}"))
+            })
+            .collect();
+        if found.is_empty() {
+            return Ok(());
+        }
+        Err(Exit::new(
+            1,
+            format!(
+                "whooper-review: the repo's setup command, in {}, left a setup secret's value in /workspace, which the snapshot would give the review's agent: {}; have the setup keep secrets outside /workspace, such as in a file under /tmp or in its own environment variables",
+                self.environment.path.display(),
+                fsx::listed(&found, 5)
+            ),
+        ))
     }
 
     /// Runs argv in /workspace of environment id until deadline, a stop ending it at once.
@@ -517,8 +866,9 @@ impl Place {
         Ok(tar)
     }
 
-    /// An agent step of the review, whose run directory is run, from the snapshot prepare made.
-    pub fn step(&self, run: &Path) -> Step {
+    /// An agent step of the review, whose run directory is run, from the snapshot prepare made, with
+    /// skills, the skills the review loads, of the run directory's.
+    pub fn step(&self, run: &Path, skills: &[String]) -> Step {
         let mut env = BTreeMap::from([
             ("WHOOPER_RUN_ID".to_string(), self.run_id.clone()),
             ("WHOOPER_RUN".to_string(), RUN_AT.to_string()),
@@ -537,42 +887,68 @@ impl Place {
         );
         Step {
             provider: self.provider.clone(),
+            name: self.name.clone(),
             image: self.environment.image.clone(),
-            labels: self.labels("review"),
+            labels: phase_labels(&self.owner, &self.run_id, "review"),
             snapshot: self.snapshot.as_ref().map(|s| s.0.clone()),
             staging: self.staging.join("whooper"),
             env,
             hosts: self.environment.review_hosts.clone(),
             start: self.environment.start.clone(),
             run: run.to_path_buf(),
+            record: self.run.clone(),
+            skills: skills.to_vec(),
+            seen: Mutex::new(Vec::new()),
         }
+    }
+
+    /// The variable that runs a step of the review that runs the PR's code in an environment of its
+    /// own from the snapshot (src/review/env_step.rs), as its name and value.
+    pub fn step_variable(&self, head: &Path, base: &Path) -> (String, String) {
+        let place = crate::review::env_step::StepPlace {
+            provider: self.name.clone(),
+            image: self.environment.image.clone(),
+            snapshot: self
+                .snapshot
+                .as_ref()
+                .map(|s| s.0.clone())
+                .unwrap_or_default(),
+            owner: self.owner.clone(),
+            run_id: self.run_id.clone(),
+            record: self.run.clone(),
+            hosts: self.environment.review_hosts.clone(),
+            start: self.environment.start.clone(),
+            teardown: self.environment.teardown.clone(),
+            head: head.to_path_buf(),
+            base: base.to_path_buf(),
+        };
+        (crate::review::env_step::VAR.to_string(), place.to_json())
     }
 
     /// Ends the review's use of the provider: deletes the snapshot, and any environment of the run's
     /// the provider still lists, as one whose delete eevee left going when a stop ended its step.
+    /// run.json keeps each that a delete failed for, for whooper clean. A stop that came before this
+    /// and found no thread to see it starts whooper clean --run too.
     pub fn end(self) {
-        if let Some(snapshot) = &self.snapshot
-            && let Err(e) = self.provider.delete_snapshot(snapshot)
-        {
-            eprintln!(
-                "whooper-review: provider {} couldn't delete the snapshot {}: {e}",
-                self.name, snapshot.0
-            );
+        self.ended.store(true, Ordering::SeqCst);
+        if let Some(snapshot) = &self.snapshot {
+            match self.provider.delete_snapshot(snapshot) {
+                Ok(()) => {
+                    let _ = set_snapshot(&self.run, &self.name, None);
+                }
+                Err(e) if e.kind == eevee_sandbox::error::ErrorKind::NotFound => {
+                    let _ = set_snapshot(&self.run, &self.name, None);
+                }
+                Err(e) => eprintln!(
+                    "whooper-review: provider {} couldn't delete the snapshot {}, which run.json keeps for whooper clean: {e}",
+                    self.name, snapshot.0
+                ),
+            }
         }
-        let labels = BTreeMap::from([
-            ("owner".to_string(), self.owner.clone()),
-            ("product".to_string(), "whooper".to_string()),
-            ("run".to_string(), self.run_id.clone()),
-        ]);
-        match self.provider.list(&labels) {
+        match self.provider.list(&run_labels(&self.owner, &self.run_id)) {
             Ok(left) => {
                 for listed in left {
-                    if let Err(e) = self.provider.delete(&listed.id) {
-                        eprintln!(
-                            "whooper-review: provider {} couldn't delete environment {}: {e}",
-                            self.name, listed.id.0
-                        );
-                    }
+                    self.delete(&listed.id);
                 }
             }
             Err(e) => eprintln!(
@@ -580,36 +956,77 @@ impl Place {
                 self.name
             ),
         }
-        let _ = record_place(&self.run, &self.name, &[], None);
         let _ = fs::remove_dir_all(&self.staging);
+    }
+
+    /// Starts whooper clean --run for the review, once, when a stop came: for a stop the thread that
+    /// watches for one may not have seen before the review's cleanup cleared it.
+    pub fn reap_if_stopping(&self) {
+        if proc::stopping() && !self.reaped.swap(true, Ordering::SeqCst) {
+            spawn_reaper(&self.run_id, &self.run);
+        }
     }
 }
 
-/// Sets run's run.json place to the provider name, the environments that live, and the snapshot,
-/// while one lives.
-fn record_place(
-    run: &Path,
-    name: &str,
-    environments: &[&EnvironmentId],
-    snapshot: Option<&SnapshotId>,
-) -> Result<()> {
+/// Changes run's run.json place, for provider name, with change, holding a lock on run's folder so
+/// the review, its steps, and whooper clean --run never write it at once.
+pub fn update_place(run: &Path, name: &str, change: impl FnOnce(&mut Object)) -> Result<()> {
+    use std::os::fd::AsRawFd;
+    let folder = fs::File::open(run)?;
+    // SAFETY: flock takes the folder's open descriptor, which lives until the end of this call.
+    unsafe { libc::flock(folder.as_raw_fd(), libc::LOCK_EX) };
     let file = run.join("run.json");
     let mut ran = fsx::read_object(&file).unwrap_or_default();
-    let mut place = json!({
-        "provider": name,
-        "environments": environments.iter().map(|e| e.0.clone()).collect::<Vec<_>>(),
-    });
-    if let Some(snapshot) = snapshot {
-        place["snapshot"] = json!(snapshot.0);
-    }
-    ran.insert("place".into(), place);
+    let mut place = ran
+        .get("place")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    place.insert("provider".into(), json!(name));
+    place.entry("environments").or_insert_with(|| json!([]));
+    change(&mut place);
+    ran.insert("place".into(), Value::Object(place));
     fsx::write_file(&file, &(fsx::pretty(&Value::Object(ran)) + "\n"), false)?;
     Ok(())
+}
+
+/// Records environment id in run's place.
+pub fn add_environment(run: &Path, name: &str, id: &str) -> Result<()> {
+    update_place(run, name, |place| {
+        if let Some(list) = place["environments"].as_array_mut()
+            && !list.iter().any(|e| e == id)
+        {
+            list.push(json!(id));
+        }
+    })
+}
+
+/// Drops environment id from run's place.
+pub fn remove_environment(run: &Path, name: &str, id: &str) -> Result<()> {
+    update_place(run, name, |place| {
+        if let Some(list) = place["environments"].as_array_mut() {
+            list.retain(|e| e != id);
+        }
+    })
+}
+
+/// Sets, or with None drops, the snapshot in run's place.
+pub fn set_snapshot(run: &Path, name: &str, snapshot: Option<&SnapshotId>) -> Result<()> {
+    update_place(run, name, |place| match snapshot {
+        Some(s) => {
+            place.insert("snapshot".into(), json!(s.0));
+        }
+        None => {
+            place.remove("snapshot");
+        }
+    })
 }
 
 /// One agent step's environment, as eevee's provider run takes it (src/agent/once.rs).
 pub struct Step {
     pub provider: Arc<Provider>,
+    /// The provider's name in eevee's config.
+    pub name: String,
     pub image: String,
     pub labels: BTreeMap<String, String>,
     pub snapshot: Option<String>,
@@ -622,13 +1039,19 @@ pub struct Step {
     start: Option<String>,
     /// The run directory, which OUTPUTS come back into.
     run: PathBuf,
+    /// The review's run directory, whose run.json records the environments.
+    record: PathBuf,
+    /// The skills of the run directory's the review loads.
+    skills: Vec<String>,
+    /// The environments of the step's that run.json records, as listed.
+    seen: Mutex<Vec<String>>,
 }
 
 impl Step {
     /// Fills the folder that goes in at /whooper: a copy of the run directory, links followed, but
-    /// for what the agent writes and the run's own records; Whooper's schemas; and the agent's gh,
-    /// ask-read, and check-overview. A reply check's overview start goes in beside the copy, which
-    /// a before command makes the agent's overview.json.
+    /// for what the agent writes and the run's own records, with only the skills the review loads;
+    /// Whooper's schemas; and the agent's gh, ask-read, and check-overview. A reply check's overview
+    /// start goes in beside the copy, which a before command makes the agent's overview.json.
     pub fn stage(&self) -> Result<()> {
         let _ = fs::remove_dir_all(&self.staging);
         let run = self.staging.join("run");
@@ -639,6 +1062,13 @@ impl Step {
                 continue;
             }
             copy_followed(&entry, &run.join(&name))?;
+        }
+        let skills = self.run.join(crate::skill_source::FOLDER);
+        for skill in &self.skills {
+            let from = skills.join(skill);
+            if fs::symlink_metadata(&from).is_ok() {
+                copy_followed(&from, &run.join(crate::skill_source::FOLDER).join(skill))?;
+            }
         }
         if self.run.join("overview.json").is_file() {
             fs::copy(self.run.join("overview.json"), run.join(OVERVIEW_START))?;
@@ -662,6 +1092,17 @@ impl Step {
             fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o755))?;
         }
         Ok(())
+    }
+
+    /// Where the agent starts, and the before commands run: the head's checkout.
+    pub fn start_in(&self) -> PathBuf {
+        PathBuf::from(HEAD_AT)
+    }
+
+    /// The folders besides the one it starts in the agent may write: the run directory, where it
+    /// writes its findings.
+    pub fn folders(&self) -> Vec<PathBuf> {
+        vec![PathBuf::from(RUN_AT)]
     }
 
     /// Where /whooper's folder is on this Mac and in the environment.
@@ -706,35 +1147,68 @@ impl Step {
         format!("{pass}@{SOCKET_AT}")
     }
 
-    /// The commands run before the agent: the reply check's overview start, then the repo's start
-    /// command, in /workspace. eevee runs them in its run's own folder, /tmp/eevee-run-<random>/work,
-    /// so ../../.. is the environment's /, which holds on a provider and in a fake one whose / is a
-    /// folder.
+    /// The commands run before the agent, in the head's checkout, where it starts: the reply check's
+    /// overview start, then the repo's start command, in /workspace. The test provider's / is a
+    /// folder on this Mac, where only the paths relative to the head's checkout hold.
     pub fn before(&self) -> Vec<String> {
         let mut before = Vec::new();
         if self.staging.join("run").join(OVERVIEW_START).is_file() {
             before.push(format!(
-                "cd ../../.. && cp whooper/run/{OVERVIEW_START} whooper/run/overview.json"
+                "cp {RUN_AT}/{OVERVIEW_START} {RUN_AT}/overview.json 2>/dev/null || cp ../..{RUN_AT}/{OVERVIEW_START} ../..{RUN_AT}/overview.json"
             ));
         }
         if let Some(start) = &self.start {
-            before.push(format!("cd ../../../workspace || exit 1\n{start}"));
+            before.push(format!(
+                "cd /workspace 2>/dev/null || cd .. || exit 1\n{start}"
+            ));
         }
         before
     }
+
+    /// Records in run.json each environment of the step's that the provider lists now, and drops
+    /// those it recorded that the provider no longer lists.
+    pub fn record_listed(&self) {
+        let Ok(listed) = self.provider.list(&self.labels) else {
+            return;
+        };
+        let now: Vec<String> = listed.into_iter().map(|l| l.id.0).collect();
+        let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+        for id in now.iter().filter(|id| !seen.contains(id)) {
+            let _ = add_environment(&self.record, &self.name, id);
+        }
+        for id in seen.iter().filter(|id| !now.contains(id)) {
+            let _ = remove_environment(&self.record, &self.name, id);
+        }
+        *seen = now;
+    }
 }
 
-/// Copies from to to, following links, skipping what is neither a file nor a folder.
-fn copy_followed(from: &Path, to: &Path) -> std::io::Result<()> {
+/// Copies from to to, following links, skipping what is neither a file nor a folder, and refusing
+/// a link that leads back to a folder it is copying, which would never end.
+fn copy_followed(from: &Path, to: &Path) -> Result<()> {
+    copy_within(from, to, &mut Vec::new())
+}
+
+fn copy_within(from: &Path, to: &Path, above: &mut Vec<PathBuf>) -> Result<()> {
     let Ok(meta) = fs::metadata(from) else {
         return Ok(());
     };
     if meta.is_dir() {
+        let real = fs::canonicalize(from)?;
+        if above.contains(&real) {
+            crate::fail!(
+                "whooper-review: {} leads back to {}, a folder that holds it, so Whooper can't copy it to the provider",
+                from.display(),
+                real.display()
+            )
+        }
+        above.push(real);
         fs::create_dir_all(to)?;
         for entry in fs::read_dir(from)? {
             let entry = entry?;
-            copy_followed(&entry.path(), &to.join(entry.file_name()))?;
+            copy_within(&entry.path(), &to.join(entry.file_name()), above)?;
         }
+        above.pop();
     } else if meta.is_file() {
         fs::copy(from, to)?;
     }
@@ -766,4 +1240,83 @@ pub fn shown(text: &str, run: &Path, head: &Path, base: &Path) -> String {
         text = text.replace(&from, &to);
     }
     text
+}
+
+/// log.md's section on what of the review in run ran on its provider and what on this Mac, from
+/// run.json's place, or None for a review on this Mac.
+pub fn ran_where(run: &Path) -> Option<String> {
+    let ran = fsx::read_object(&run.join("run.json"))?;
+    let place = ran.get("place")?;
+    let provider = place["provider"].as_str()?;
+    let steps = place["ran"].as_object()?;
+    let words = |step: &str| match step {
+        "checkouts" => "the checkouts".to_string(),
+        "setup" => "the repo's setup command".to_string(),
+        "agent" => "the review's agent".to_string(),
+        "teardown" => "the repo's teardown command".to_string(),
+        other => format!("the {other} step"),
+    };
+    let at = |where_: &str| -> Vec<String> {
+        steps
+            .iter()
+            .filter(|(_, v)| *v == where_)
+            .map(|(k, _)| words(k))
+            .collect()
+    };
+    let (there, here) = (at("provider"), at("this Mac"));
+    let joined = |list: Vec<String>| {
+        let list: Vec<&str> = list.iter().map(String::as_str).collect();
+        match list.is_empty() {
+            true => "nothing".to_string(),
+            false => fsx::joined(&list, "and"),
+        }
+    };
+    Some(format!(
+        "\n## Where this review ran\n\nWhooper wrote this section. On provider {provider}, in environments made from the repo's environment file: {}. On this Mac: {}.\n",
+        joined(there),
+        joined(here)
+    ))
+}
+
+/// The network of an environment that reaches hosts alone.
+pub fn network(hosts: &[String]) -> Network {
+    match hosts.is_empty() {
+        true => Network::Off,
+        false => Network::Allow {
+            hosts: hosts.to_vec(),
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_owner_is_the_same_through_a_link_to_the_state_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state");
+        fs::create_dir(&state).unwrap();
+        std::os::unix::fs::symlink(&state, dir.path().join("link")).unwrap();
+        assert_eq!(owner(&state), owner(&dir.path().join("link")));
+    }
+
+    #[test]
+    fn a_copy_follows_links_but_refuses_one_that_leads_back_above_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let skill = dir.path().join("skill");
+        fs::create_dir_all(skill.join("refs")).unwrap();
+        fs::write(skill.join("SKILL.md"), "skill").unwrap();
+        fs::write(dir.path().join("shared.md"), "shared").unwrap();
+        std::os::unix::fs::symlink(dir.path().join("shared.md"), skill.join("refs/shared.md"))
+            .unwrap();
+        copy_followed(&skill, &dir.path().join("copy")).unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.path().join("copy/refs/shared.md")).unwrap(),
+            "shared"
+        );
+        std::os::unix::fs::symlink(&skill, skill.join("refs/loop")).unwrap();
+        let e = copy_followed(&skill, &dir.path().join("again")).unwrap_err();
+        assert!(e.message.contains("leads back to"), "{}", e.message);
+    }
 }

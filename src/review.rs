@@ -75,10 +75,11 @@ use crate::work::{list_failed, mark_new_commits, write_record};
 use crate::{agent, checkouts, lock, prompt};
 
 pub mod env_place;
+pub mod env_step;
 
-/// The steps a review on a provider leaves out: the repo's setup script, and the steps that run the
-/// PR's code, which only the environment's setup prepared for.
-const ON_THIS_MAC: [&str; 4] = ["setup", "gaps", "mutation", "examples"];
+/// The steps whose names the steps that run the PR's code run under, which on a provider run in
+/// environments of their own (src/review/env_step.rs).
+const PR_CODE_STEPS: [&str; 3] = ["test-gaps", "mutation", "examples"];
 
 /// How many reviews run the connections step, with its language servers, at once.
 const LANGUAGE_SERVERS: usize = 2;
@@ -1079,9 +1080,8 @@ impl Review {
     /// Whether the review leaves out step, one of config::STEPS: a local review by its [local] skip or
     /// --skip, a review of a PR by [review] skip.
     fn skips(&self, step: &str) -> bool {
-        // On a provider the environment's setup command replaces the repo's setup script, and the
-        // steps that run the PR's code, which the environment's setup prepared there, don't run here.
-        if self.place.is_some() && ON_THIS_MAC.contains(&step) {
+        // On a provider the environment's setup command replaces the repo's setup script.
+        if self.place.is_some() && step == "setup" {
             return true;
         }
         self.left_out(step)
@@ -1175,7 +1175,23 @@ impl Review {
     /// finds, and even if it fails, the review goes on.
     fn run_step_in(&self, name: &str, folder: &Path, what: &str) -> Result<()> {
         self.phase(name);
-        if self.run_script(self.step_command(name, folder)?, &self.env, None)? != 0 {
+        let mut env = self.env.clone();
+        // On a provider a step that runs the PR's code runs it in an environment of its own, from the
+        // setup's snapshot, with a scratch folder of its own on this Mac.
+        if let Some(place) = self
+            .place
+            .as_ref()
+            .filter(|_| PR_CODE_STEPS.contains(&name))
+        {
+            let (head, base) = crate::checkouts::worktrees(folder)?;
+            env.push(place.step_variable(&head, &base));
+            let scratch = self.work.join("step-scratch").join(name);
+            let _ = fs::remove_dir_all(&scratch);
+            fs::create_dir_all(&scratch)?;
+            env.push(("TMPDIR".into(), scratch.display().to_string()));
+            place.note_ran(name, "provider");
+        }
+        if self.run_script(self.step_command(name, folder)?, &env, None)? != 0 {
             eprintln!("whooper-review: the {name} step failed, so the review has no {what}");
         }
         Ok(())
@@ -1284,6 +1300,12 @@ impl Review {
             .review_place(&repo_name, &self.repo)
             .map_err(|e| die(e.message.trim_start_matches("whooper: ")))?
         {
+            let agent = self.whooper.agent("review");
+            env_place::check_level(
+                &agent,
+                self.whooper.review_level(&agent),
+                &chosen.provider.name,
+            )?;
             let limit = Duration::from_secs(self.whooper.limits.review as u64 * 60);
             self.place = Some(env_place::Place::start(
                 chosen,
@@ -1520,6 +1542,12 @@ impl Review {
         ran.insert(crate::skill_source::RECORD.into(), Value::Object(sources));
         // The skills this review loads, which the asks about it load too.
         ran.insert(crate::skills::RECORD.into(), json!(skills.all()));
+        // What a review on a provider recorded of its place so far, for whooper clean.
+        if let Some(place) =
+            read_object(&run.join("run.json")).and_then(|r| r.get("place").cloned())
+        {
+            ran.insert("place".into(), place);
+        }
         fs::write(
             run.join("run.json"),
             fsx::pretty(&Value::Object(ran)) + "\n",
@@ -1624,7 +1652,14 @@ impl Review {
             None => false,
         };
         let carried = match &self.carry {
-            Some(carry) => prompt::review_carried(&self.whooper, carry, &merge_base)?,
+            Some(carry) => prompt::review_carried(
+                &self.whooper,
+                carry,
+                &merge_base,
+                self.place
+                    .as_ref()
+                    .map(|_| (repo.as_str(), head_sha.as_str())),
+            )?,
             None => String::new(),
         };
 
@@ -1669,6 +1704,9 @@ impl Review {
         self.step = "review".into();
         self.step_log = None;
         if !self.skips("connections") {
+            if let Some(place) = &self.place {
+                place.note_ran("connections", "this Mac");
+            }
             self.start_connections()?;
         }
 
@@ -1838,6 +1876,7 @@ impl Review {
                     pr.as_i64().unwrap_or_default(),
                     &head_sha,
                     stack_fetched,
+                    self.place.is_some(),
                 )?,
             };
             let text = format!(
@@ -1856,9 +1895,16 @@ impl Review {
         }
 
         let minutes = self.whooper.limits.review;
-        let deadline = std::time::Instant::now() + Duration::from_secs(minutes as u64 * 60);
+        // On a provider the setup and the agent share the review's time limit.
+        let deadline = match &self.place {
+            Some(place) => place.deadline(),
+            None => std::time::Instant::now() + Duration::from_secs(minutes as u64 * 60),
+        };
         let approvals = self.approvals();
-        let step = self.place.as_ref().map(|p| p.step(&seats[0].folder));
+        let step = self.place.as_ref().map(|p| {
+            p.note_ran("agent", "provider");
+            p.step(&seats[0].folder, &skills.all())
+        });
         let ends: Vec<Ended> = if seats.len() == 1 {
             if let Some(watch) = &self.watch {
                 watch.phase("agent", true);
@@ -2090,6 +2136,14 @@ impl Review {
             .unwrap_or_default();
         proc::check()?;
         let item = read_object(&run.join("run.json")).unwrap_or_else(|| self.item.clone());
+        // What ran on the provider, for the page's log.
+        if self.place.is_some()
+            && let Some(section) = env_place::ran_where(&run)
+        {
+            let log = run.join("log.md");
+            let text = fsx::read_text(&log).unwrap_or_default();
+            fs::write(&log, format!("{}\n{section}", text.trim_end()))?;
+        }
         write_record(&state, &item, "done")?;
         if !head_now.is_empty() && head_now != head_sha {
             mark_new_commits(&state, &item, &head_now)?;
@@ -2678,6 +2732,10 @@ impl Review {
         // A review that stopped before its connections step ended stops the step before its worktrees go.
         if let Some(beside) = self.beside.take() {
             beside.end(true);
+        }
+        // A stop the provider's watch didn't see yet starts the cleanup that outlives the review.
+        if let Some(place) = &self.place {
+            place.reap_if_stopping();
         }
         // From now on a signal stops only the teardown script, so it cannot cut the cleanup short.
         proc::clear();

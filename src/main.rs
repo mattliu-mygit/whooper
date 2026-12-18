@@ -376,6 +376,14 @@ enum Command {
         /// Lists the Devin sessions Whooper's runs left in the user's session store.
         #[arg(long)]
         devin_sessions: bool,
+        /// Deletes what the review with this run ID made on its provider, as a stop of the review
+        /// starts it doing, within 30 seconds.
+        #[arg(long, hide = true)]
+        run: Option<String>,
+        /// The review's process, which it waits up to 10 seconds for, so what the review made as it
+        /// stopped goes too.
+        #[arg(long, hide = true)]
+        after: Option<i32>,
     },
     /// Fetches the file contents of the last [cache] history_days days of each repo's default branch
     /// into its clone, in batches, and drops the contents a clone fetched once it takes more than
@@ -602,8 +610,14 @@ fn run(cli: Cli) -> Result<()> {
         Command::Cache { action } if action == "clear" => return cache::clear(),
         Command::Cache { .. } => fail!("usage: whooper cache clear"),
         Command::Clean {
+            run: Some(run),
+            after,
+            ..
+        } => return clean::reap(&run, after),
+        Command::Clean {
             yes,
             devin_sessions: true,
+            ..
         } => return agent::clean_devin_sessions(yes),
         Command::Clean { yes, .. } => {
             proc::catch_signals();
@@ -659,7 +673,12 @@ fn run(cli: Cli) -> Result<()> {
             let Some((step, limit)) = review::steps().get(name.as_str()).copied() else {
                 fail!("whooper: no step {name}")
             };
-            return step(&run, seconds.unwrap_or(limit));
+            // A step of a review on a provider runs in an environment of its own, which goes once
+            // the step ends, however it ends.
+            review::env_step::init(&name)?;
+            let ended = step(&run, seconds.unwrap_or(limit));
+            review::env_step::end();
+            return ended;
         }
         Command::Fetch => {
             proc::catch_signals();

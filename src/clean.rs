@@ -480,12 +480,10 @@ pub(crate) fn shown(path: &Path) -> String {
     }
 }
 
-/// whooper clean [--yes]: prints what a sweep would remove and the sizes of the caches and the run
-/// folders; with --yes removes it and trims the Go build cache when it holds more than the cap.
 /// The environments and snapshots that reviews which no longer run left on the provider eevee's
 /// config names for Whooper's reviews (src/review/env_place.rs): those run.json's place records,
 /// and those the provider lists with Whooper's owner and product labels. With yes, deletes them and
-/// clears the records. Says what it found, or why it found nothing.
+/// drops from the records each whose delete succeeded. Says what it found, or why it found nothing.
 fn provider_leftovers(state: &Path, yes: bool) -> Result<()> {
     let Some(spec) = config::provider_for("review")? else {
         return Ok(());
@@ -499,9 +497,9 @@ fn provider_leftovers(state: &Path, yes: bool) -> Result<()> {
         return Ok(());
     }
     let provider = crate::review::env_place::spawn(&spec)?;
-    let mut environments: Vec<String> = Vec::new();
-    let mut snapshots: Vec<String> = Vec::new();
-    let mut records: Vec<PathBuf> = Vec::new();
+    // Each environment and snapshot, with the run folder that records it, if any.
+    let mut environments: Vec<(String, Option<PathBuf>)> = Vec::new();
+    let mut snapshots: Vec<(String, PathBuf)> = Vec::new();
     for run in fsx::entries(&state.join("runs")) {
         if live.runs.contains(&fsx::name_of(&run)) {
             continue;
@@ -515,17 +513,13 @@ fn provider_leftovers(state: &Path, yes: bool) -> Result<()> {
         else {
             continue;
         };
-        let before = (environments.len(), snapshots.len());
-        environments.extend(
-            place["environments"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|e| e.as_str().map(str::to_string)),
-        );
-        snapshots.extend(place["snapshot"].as_str().map(str::to_string));
-        if (environments.len(), snapshots.len()) != before {
-            records.push(run.join("run.json"));
+        for id in place["environments"].as_array().into_iter().flatten() {
+            if let Some(id) = id.as_str() {
+                environments.push((id.to_string(), Some(run.clone())));
+            }
+        }
+        if let Some(id) = place["snapshot"].as_str() {
+            snapshots.push((id.to_string(), run.clone()));
         }
     }
     let labels = std::collections::BTreeMap::from([
@@ -543,9 +537,10 @@ fn provider_leftovers(state: &Path, yes: bool) -> Result<()> {
     })?;
     for env in listed {
         if !env.labels.get("run").is_some_and(|r| live.runs.contains(r))
-            && !environments.contains(&env.id.0)
+            && !environments.iter().any(|(id, _)| *id == env.id.0)
         {
-            environments.push(env.id.0);
+            let run = env.labels.get("run").map(|r| state.join("runs").join(r));
+            environments.push((env.id.0, run));
         }
     }
     if environments.is_empty() && snapshots.is_empty() {
@@ -555,49 +550,141 @@ fn provider_leftovers(state: &Path, yes: bool) -> Result<()> {
         );
         return Ok(());
     }
-    println!(
-        "{} {} and {} on provider {} of reviews that no longer run{}",
-        if yes { "Deleted" } else { "Would delete" },
-        fsx::plural(environments.len(), "environment", "environments"),
-        fsx::plural(snapshots.len(), "snapshot", "snapshots"),
-        spec.name,
-        if yes {
-            "."
-        } else {
-            ": whooper clean --yes deletes them."
-        }
-    );
     if !yes {
+        println!(
+            "Would delete {} and {} on provider {} of reviews that no longer run: whooper clean --yes deletes them.",
+            fsx::plural(environments.len(), "environment", "environments"),
+            fsx::plural(snapshots.len(), "snapshot", "snapshots"),
+            spec.name,
+        );
         return Ok(());
     }
+    use crate::review::env_place::{remove_environment, set_snapshot};
     use eevee_sandbox::types::{EnvironmentId, SnapshotId};
-    for id in environments {
+    let (mut deleted, mut gone, mut failed) = (0, 0, 0);
+    for (id, run) in environments {
         // An environment its provider already ended is gone, as wanted.
-        if let Err(e) = provider.delete(&EnvironmentId(id.clone()))
-            && e.kind != eevee_sandbox::error::ErrorKind::NotFound
-        {
-            println!("  couldn't delete environment {id}: {e}");
+        match provider.delete(&EnvironmentId(id.clone())) {
+            Err(e) if e.kind != eevee_sandbox::error::ErrorKind::NotFound => {
+                eprintln!("whooper-clean: couldn't delete environment {id}: {e}");
+                failed += 1;
+            }
+            _ => {
+                deleted += 1;
+                if let Some(run) = run.filter(|r| r.join("run.json").is_file()) {
+                    let _ = remove_environment(&run, &spec.name, &id);
+                }
+            }
         }
     }
-    for id in snapshots {
-        if let Err(e) = provider.delete_snapshot(&SnapshotId(id.clone()))
-            && e.kind != eevee_sandbox::error::ErrorKind::NotFound
-        {
-            println!("  couldn't delete snapshot {id}: {e}");
+    for (id, run) in snapshots {
+        match provider.delete_snapshot(&SnapshotId(id.clone())) {
+            Err(e) if e.kind != eevee_sandbox::error::ErrorKind::NotFound => {
+                eprintln!("whooper-clean: couldn't delete snapshot {id}: {e}");
+                failed += 1;
+            }
+            _ => {
+                gone += 1;
+                let _ = set_snapshot(&run, &spec.name, None);
+            }
         }
     }
-    for record in records {
-        if let Some(mut ran) = fsx::read_object(&record) {
-            ran.insert(
-                "place".into(),
-                serde_json::json!({"provider": spec.name, "environments": []}),
-            );
-            fsx::write_file(
-                &record,
-                &(fsx::pretty(&serde_json::Value::Object(ran)) + "\n"),
-                false,
-            )?;
+    println!(
+        "Deleted {} and {} on provider {} of reviews that no longer run{}.",
+        fsx::plural(deleted, "environment", "environments"),
+        fsx::plural(gone, "snapshot", "snapshots"),
+        spec.name,
+        match failed {
+            0 => String::new(),
+            n => format!(
+                "; {n} deletes failed, which run.json keeps for the next whooper clean --yes"
+            ),
         }
+    );
+    if failed > 0 {
+        crate::fail!(
+            "whooper-clean: provider {} couldn't delete {failed} of the reviews' environments and snapshots",
+            spec.name
+        )
+    }
+    Ok(())
+}
+
+/// whooper clean --run <id> [--after <pid>], which a stop of the review run_id starts in a session of
+/// its own (env_place::spawn_reaper): deletes the environments of the run's its provider lists and
+/// the snapshot its run.json records, and the records of those it deleted, all within REAP_LIMIT;
+/// then, once the review, after, ended, or 10 seconds passed, does so again, for what the review made
+/// as it stopped. It ignores the signals that stop a review, so the stop that started it doesn't end it.
+pub fn reap(run_id: &str, after: Option<i32>) -> Result<()> {
+    use crate::review::env_place::{self, REAP_LIMIT};
+    use eevee_sandbox::types::SnapshotId;
+    use std::sync::Arc;
+    proc::ignore_signals();
+    let deadline = std::time::Instant::now() + REAP_LIMIT;
+    let state = config::state_dir();
+    let run = state.join("runs").join(run_id);
+    let Some(spec) = config::provider_for("review")? else {
+        return Ok(());
+    };
+    let provider = Arc::new(env_place::spawn(&spec)?);
+    let owner = env_place::owner(&state);
+    let pass = || {
+        let mut deleting = Vec::new();
+        match provider.list(&env_place::run_labels(&owner, run_id)) {
+            Ok(listed) => {
+                for env in listed {
+                    let (provider, run, name) = (provider.clone(), run.clone(), spec.name.clone());
+                    deleting.push(std::thread::spawn(move || match provider.delete(&env.id) {
+                        Err(e) if e.kind != eevee_sandbox::error::ErrorKind::NotFound => {
+                            eprintln!(
+                                "whooper-clean: couldn't delete environment {}: {e}",
+                                env.id.0
+                            )
+                        }
+                        _ => {
+                            let _ = env_place::remove_environment(&run, &name, &env.id.0);
+                            eprintln!("whooper-clean: deleted environment {}", env.id.0);
+                        }
+                    }));
+                }
+            }
+            Err(e) => eprintln!(
+                "whooper-clean: provider {} couldn't list run {run_id}'s environments: {e}",
+                spec.name
+            ),
+        }
+        let snapshot = fsx::read_object(&run.join("run.json"))
+            .and_then(|r| r.get("place")?["snapshot"].as_str().map(str::to_string));
+        if let Some(id) = snapshot {
+            let (provider, run, name) = (provider.clone(), run.clone(), spec.name.clone());
+            deleting.push(std::thread::spawn(move || {
+                match provider.delete_snapshot(&SnapshotId(id.clone())) {
+                    Err(e) if e.kind != eevee_sandbox::error::ErrorKind::NotFound => {
+                        eprintln!("whooper-clean: couldn't delete snapshot {id}: {e}")
+                    }
+                    _ => {
+                        let _ = env_place::set_snapshot(&run, &name, None);
+                        eprintln!("whooper-clean: deleted snapshot {id}");
+                    }
+                }
+            }));
+        }
+        // Each delete ends by the deadline, or this command does, its provider with it.
+        while !deleting.iter().all(|d| d.is_finished()) && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    pass();
+    let waited = std::time::Instant::now() + Duration::from_secs(10);
+    if let Some(pid) = after {
+        // SAFETY: kill with signal 0 only asks whether the process exists.
+        while unsafe { libc::kill(pid, 0) } == 0 && std::time::Instant::now() < waited.min(deadline)
+        {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    if std::time::Instant::now() < deadline {
+        pass();
     }
     Ok(())
 }
@@ -606,7 +693,11 @@ pub fn clean(yes: bool) -> Result<()> {
     let whooper = Whooper::load()?;
     let state = &whooper.state;
     let swept = sweep(state, yes)?;
-    provider_leftovers(state, yes)?;
+    // A provider's failure is reported once the rest of the summary is printed.
+    let provider_failed = provider_leftovers(state, yes).err();
+    if let Some(e) = &provider_failed {
+        eprintln!("{}", e.message);
+    }
     let total: u64 = swept.folders.iter().map(|(_, b)| b).sum();
     let runs = state.join("runs");
     if swept.folders.is_empty() {
@@ -757,6 +848,9 @@ pub fn clean(yes: bool) -> Result<()> {
         for (bytes, run, _) in folders.iter().take(5) {
             println!("  {:>8}  {}", size(*bytes), fsx::name_of(run));
         }
+    }
+    if provider_failed.is_some() {
+        return Err(fsx::Exit::new(1, ""));
     }
     Ok(())
 }
