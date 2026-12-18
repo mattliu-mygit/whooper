@@ -1418,19 +1418,20 @@ impl Review {
             });
         }
         // A follow-up's change since the PR's newest review, while the clone is this review's.
+        let base_at = format!("refs/whooper/{}/base", self.run_id);
         let follow_up = self
             .item
             .get("follow_up")
             .and_then(crate::follow_up::since_head)
             .filter(|_| str_of(&self.item, "kind") == Some(crate::follow_up::KIND))
             .map(|since| {
-                let base = format!("refs/whooper/{}/base", self.run_id);
                 let found = crate::follow_up::incremental_diff(
                     &core,
                     &run,
+                    crate::follow_up::PATCH,
                     since,
                     &head_sha,
-                    &base,
+                    &base_at,
                     &merge_base,
                 );
                 // What changed since each head an earlier follow-up judged the user's comments at,
@@ -1443,13 +1444,39 @@ impl Review {
                                 &core,
                                 &from,
                                 &head_sha,
-                                &base,
+                                &base_at,
                                 &merge_base,
                             );
                             (from, files)
                         })
                         .collect();
                 (found, changed)
+            });
+        // What the review reads: what changed since the review it builds on, a follow-up's diff above, or
+        // the whole PR (src/rereview.rs). A replay, local work, and a reply check read as they always did.
+        let scope =
+            (as_of.is_none() && self.local.is_none() && self.reply_check.is_none()).then(|| {
+                let earlier = crate::rereview::earlier_review(&state, &self.item, &self.run_id);
+                let since = earlier.as_ref().map(|e| match &follow_up {
+                    Some((found, _)) => *found,
+                    None => crate::follow_up::incremental_diff(
+                        &core,
+                        &run,
+                        crate::rereview::PATCH,
+                        &e.head,
+                        &head_sha,
+                        &base_at,
+                        &merge_base,
+                    ),
+                });
+                let reason = crate::rereview::full_review_reason(
+                    &self.item,
+                    earlier.as_ref().zip(since.as_ref()),
+                );
+                if reason.is_some() {
+                    let _ = fs::remove_file(run.join(crate::rereview::PATCH));
+                }
+                (earlier.map(|e| e.head), since, reason)
             });
         // The user's drafts from the PR's previous review, with how their files' lines moved since. A
         // replay of a past review carries none: they are from after it.
@@ -1476,6 +1503,12 @@ impl Review {
         ran.insert("as_of".into(), json!(as_of));
         ran.insert("agent".into(), json!(agent_name));
         ran.insert("worktrees".into(), worktrees.clone());
+        if let Some((since_head, _, reason)) = &scope {
+            ran.insert(
+                "scope".into(),
+                crate::rereview::scope(since_head.as_deref(), *reason),
+            );
+        }
         // Every skill the review can load, linked into the run, with a content hash and the source
         // (local or the repository's commit) of each, so a finding traces to the skill text behind it.
         let sources = crate::skill_source::prepare(&self.whooper.values, &run, &skills.all())?;
@@ -1757,12 +1790,32 @@ impl Review {
                 ),
                 _ => String::new(),
             };
+            let incremental = match &scope {
+                Some((Some(since_head), since, None)) => prompt::review_incremental(
+                    since_head,
+                    &head_sha,
+                    &folder.join(
+                        match str_of(&self.item, "kind") == Some(crate::follow_up::KIND) {
+                            true => crate::follow_up::PATCH,
+                            false => crate::rereview::PATCH,
+                        },
+                    ),
+                    // The follow-up's section says how its patch was made.
+                    since.filter(|_| !follow_up_saved),
+                )?,
+                _ => String::new(),
+            };
             let follow_up = if follow_up_saved {
                 let reply_check = self
                     .reply_check
                     .as_ref()
                     .map(|c| (c.earlier.as_path(), c.posted));
-                prompt::review_follow_up(&self.whooper, folder, reply_check)?
+                prompt::review_follow_up(
+                    &self.whooper,
+                    folder,
+                    reply_check,
+                    !incremental.is_empty(),
+                )?
             } else {
                 String::new()
             };
@@ -1787,7 +1840,7 @@ impl Review {
                 )?,
             };
             let text = format!(
-                "{review_prompt}\n## This run\n\n{subject}\n- Head: {head_sha}, checked out in {}, the working directory.\n- Merge base: {merge_base}, checked out in {}.\n- Run directory: {}. Write log.md and overview.json there.\n- github.json: {github}\n- Repository setup: {}{gaps}{stack_lines}{stack_map}\n{stack}{follow_up}{carried}",
+                "{review_prompt}\n## This run\n\n{subject}\n- Head: {head_sha}, checked out in {}, the working directory.\n- Merge base: {merge_base}, checked out in {}.\n- Run directory: {}. Write log.md and overview.json there.\n- github.json: {github}\n- Repository setup: {}{gaps}{stack_lines}{stack_map}\n{stack}{incremental}{follow_up}{carried}",
                 seat.head.display(),
                 seat.base.display(),
                 folder.display(),

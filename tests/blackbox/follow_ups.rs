@@ -343,9 +343,20 @@ esac"#,
             follow.join("follow-up.patch").display()
         ),
         "Add `follow_up` to `overview.json`".into(),
+        // It reviews what the author changed since, not the whole PR again.
+        format!(
+            "Whooper reviewed this PR before, at head `{}`",
+            &first[..12]
+        ),
+        format!(
+            "Your task is the change in `{}`",
+            follow.join("follow-up.patch").display()
+        ),
+        format!("3. Review what changed since `{}`", &first[..12]),
     ] {
         assert!(prompt.contains(&line), "{line}\n---\n{prompt}");
     }
+    assert!(!prompt.contains("Review the PR again"), "{prompt}");
     assert!(!prompt.contains("Looks fine."), "{prompt}");
     // The fetch of the posted head left no ref in the clone.
     let clone = r.w.root().join("cache/whooper/repos/sample-org-plain-repo");
@@ -528,7 +539,7 @@ esac"#,
             &second[..12]
         ),
         format!("holds `git diff {} {}`", &second[..12], &third[..12]),
-        format!("Look hardest at what changed since\n   `{}`", &second[..12]),
+        format!("3. Review what changed since `{}`", &second[..12]),
     ] {
         assert!(prompt.contains(&line), "{line}\n---\n{prompt}");
     }

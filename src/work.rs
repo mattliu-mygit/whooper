@@ -471,12 +471,13 @@ impl Rerun {
 /// that head goes on the recheck list, and the record at that head says retry, which select lets
 /// through whatever earlier reviews did there. Records keep the word retry from before the command
 /// became rerun, so a record an older Whooper wrote still counts. A parked PR is unparked, and a
-/// removed run unmarked. With force_full, as Review anyway passes, the item says force_full, and
-/// the review's prompt tells the agent the user asked for a full review, which it may not skip;
-/// without it, a rerun asks for none. A review that still runs is refused, unless its watchdog says
-/// it stalled: that one stops first, as whooper stop stops it. The caller asks whooper run to start
-/// it now (crate::round::start_now).
-pub fn rerun(state: &Path, run_id: &str, force_full: bool) -> Result<Rerun> {
+/// removed run unmarked. With full, as Review anyway passes, the item says force_full: the review
+/// reads the whole PR, not only what changed since its earlier review (src/rereview.rs), and its
+/// prompt tells the agent the user asked for a full review, which it may not skip; without it, a
+/// rerun asks for none. A review that still runs is refused, unless its watchdog says it stalled:
+/// that one stops first, as whooper stop stops it. The caller asks whooper run to start it now
+/// (crate::round::start_now).
+pub fn rerun(state: &Path, run_id: &str, full: bool) -> Result<Rerun> {
     let run = run_dir(state, run_id, "whooper-rerun")?;
     let Some(item) = item_of(state, &run) else {
         fail!(
@@ -505,14 +506,14 @@ pub fn rerun(state: &Path, run_id: &str, force_full: bool) -> Result<Rerun> {
     }
     at_head.insert("head_sha".into(), json!(head_now));
     at_head.remove("force_full");
-    if force_full {
+    if full {
         at_head.insert("force_full".into(), json!(true));
     }
     write_record(state, &at_head, "retry")?;
     list_again(state, &at_head, &head_now)?;
     let what = format!(
         "{} of {}#{} at {}",
-        if force_full {
+        if full {
             "a full review"
         } else {
             "another review"

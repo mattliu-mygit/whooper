@@ -646,6 +646,16 @@ export interface PostedMessage {
   edits: MessageEdit[];
 }
 
+/** run.json's scope: whether the review read only what changed since since_head, the head of the PR's
+ * earlier review it builds on, null when it has none, and else why it read the whole PR, such as "the
+ * reviewed head is gone" (src/rereview.rs). A replay, local work, a reply check, and a review by an older
+ * Whooper have none. */
+export interface ReviewScope {
+  incremental: boolean;
+  since_head: string | null;
+  reason: string | null;
+}
+
 /** `bin/whooper-show <run-id>`; its header describes each field. */
 export interface Shown {
   run_id: string;
@@ -654,7 +664,7 @@ export interface Shown {
    * GitHub since the review was queued, as after its parent PR merged, holds the note the review page
    * shows, such as "Base changed since queued: #4510 merged, now based on master"; an older Whooper
    * leaves it out. */
-  run: { repo: string; pr: number; head_sha?: string; agent?: string; base_change?: { note: string } | null; local?: LocalWork | null } | null;
+  run: { repo: string; pr: number; head_sha?: string; agent?: string; base_change?: { note: string } | null; local?: LocalWork | null; scope?: ReviewScope } | null;
   title: string | null;
   author: string | null;
   /** not_reviewed when GitHub merged or closed the PR before the review got its commits. */
@@ -1455,6 +1465,8 @@ export interface Review {
   head_sha: string | null;
   /** The AI that ran the review, run.json's agent, such as codex; null or left out when it has none. */
   agent?: string | null;
+  /** run.json's scope, what the review read; null or left out when it has none. */
+  scope?: ReviewScope | null;
   /** What run.json's base_change says, such as "Base changed since queued: #4510 merged, now based on
    * master", when the PR's base changed on GitHub after the review was queued; null or left out else. */
   base_change?: string | null;

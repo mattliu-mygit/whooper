@@ -21,9 +21,9 @@
 //! one never checked, as a comment of an earlier round the user posted outside Whooper, and one that
 //! something unsettled. prompts/review-follow-up.md shows them to the agent, which says in the
 //! overview's follow_up whether each was fixed, answered in its thread, or is still open, whether a fix
-//! or an answer holds, and re-reviews the PR at the head. The walkthrough's Your comments and the
-//! list's row ("follow-up · 3 of 8 open") read them together and count every round, settled items by
-//! the status that settled them.
+//! or an answer holds, and reviews what changed since (src/rereview.rs). The walkthrough's Your
+//! comments and the list's row ("follow-up · 3 of 8 open") read them together and count every round,
+//! settled items by the status that settled them.
 //!
 //! New replies queue a follow-up too, with no code change: each sync reads the review threads, the
 //! conversation comments, and the reviews of the open PRs whose newest posted review is a comment
@@ -423,6 +423,7 @@ pub fn git(clone: &Path, args: &[&str]) -> Option<String> {
 }
 
 /// How incremental_diff found what changed since the head it diffs from (since_head).
+#[derive(Clone, Copy)]
 pub enum Since {
     /// The base the PR builds on did not move: the diff from the old head to the new one.
     SameBase,
@@ -447,8 +448,9 @@ impl Since {
     }
 }
 
-/// For whooper-review, while it holds the clone's lock after its fetch: saves in run PATCH, what the
-/// author changed in the PR since `since`, the head the PR's newest review applied to (since_head), as
+/// For whooper-review, while it holds the clone's lock after its fetch: saves in run as patch, PATCH for
+/// a follow-up or rereview::PATCH for a re-review, what the author changed in the PR since `since`, the
+/// head the PR's newest review applied to (since_head), as
 /// git diff from that head to head with diff.patch's settings. When the PR's merge base moved from
 /// since's merge base with base (a ref of the base the review diffs against) to merge_base, since's
 /// change is first replayed onto merge_base with git merge-tree, so the diff leaves out what the new
@@ -457,6 +459,7 @@ impl Since {
 pub fn incremental_diff(
     clone: &Path,
     run: &Path,
+    patch: &str,
     since: &str,
     head: &str,
     base: &str,
@@ -484,7 +487,7 @@ pub fn incremental_diff(
     args.extend(crate::review::PLAIN_DIFF);
     args.extend(["--abbrev=12", &from, head]);
     match git(clone, &args) {
-        Some(patch) if fsx::write_file(&run.join(PATCH), &patch, false).is_ok() => found,
+        Some(diff) if fsx::write_file(&run.join(patch), &diff, false).is_ok() => found,
         _ => Since::Missing,
     }
 }

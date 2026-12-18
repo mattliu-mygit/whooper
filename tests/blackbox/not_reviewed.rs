@@ -1,5 +1,5 @@
 //! Black-box tests of reviews the review agent declined, which status lists as Not reviewed, of
-//! Review anyway (whooper rerun --force-full), which queues the full review they lack, and of the
+//! Review anyway (whooper rerun --full), which queues the full review they lack, and of the
 //! review prompt, which no longer lets the agent decline an untagged team ask for its size.
 
 use std::fs;
@@ -108,7 +108,7 @@ fn review_anyway_queues_a_full_review_whose_prompt_says_the_user_asked_for_it() 
     let (id, head) = declined_pull_request(&w);
     // As Prompting Time runs the manifest's review-anyway action for a row.
     assert_eq!(
-        w.ok(&["rerun", "--force-full", "--item", &id]),
+        w.ok(&["rerun", "--full", "--item", &id]),
         format!(
             "queued a full review of sample-org/plain-repo#12 at {}; whooper run is not running, and starts it once it runs\n",
             &head[..12]
@@ -163,12 +163,12 @@ fn review_anyway_queues_a_full_review_whose_prompt_says_the_user_asked_for_it() 
 fn a_plain_rerun_asks_for_no_full_review_and_new_commits_drop_it() {
     let w = Whooper::new();
     let (id, head) = declined_pull_request(&w);
-    w.ok(&["rerun", "--force-full", &id]);
+    w.ok(&["rerun", "--full", &id]);
     // A plain rerun replaces the forced item with one that asks for nothing more.
     w.ok(&["rerun", &id]);
     let listed = w.state.join("rechecks/sample-org-plain-repo-12.json");
     assert_eq!(read_json(&listed).get("force_full"), None);
-    w.ok(&["rerun", "--force-full", &id]);
+    w.ok(&["rerun", "--full", &id]);
     // A poll that lists the PR at a new head replaces the item without force_full.
     let mut polled = read_json(&listed);
     polled.as_object_mut().unwrap().remove("force_full");
@@ -186,7 +186,7 @@ fn a_plain_rerun_asks_for_no_full_review_and_new_commits_drop_it() {
         (None, &json!("c".repeat(40)))
     );
     // At the same head, the poll's item keeps it.
-    w.ok(&["rerun", "--force-full", &id]);
+    w.ok(&["rerun", "--full", &id]);
     polled["head_sha"] = json!(head);
     fs::write(
         w.state.join("poll/20310727T020000Z.json"),

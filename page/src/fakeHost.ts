@@ -991,7 +991,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         return how.word === "started" ? `started ${what}` : `queued ${what}${how.tail}`;
       }
       default: {
-        // retry, and review-anyway, which is whooper rerun --force-full.
+        // retry, and review-anyway, which is whooper rerun --full.
         const r = runOf(runId, "whooper-rerun");
         const forced = action === "review-anyway";
         removed.delete(runId);

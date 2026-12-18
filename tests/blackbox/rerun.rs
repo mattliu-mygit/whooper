@@ -200,7 +200,7 @@ fn retry_the_old_name_of_rerun_still_queues_a_review() {
             (
                 Some(1),
                 String::new(),
-                "usage: whooper rerun (<run-id> | --item <run-id>...) [--force-full]\n".into()
+                "usage: whooper rerun (<run-id> | --item <run-id>...) [--full]\n".into()
             ),
             "{args:?}"
         );
@@ -346,7 +346,7 @@ fn rerun_refuses_an_unknown_run_a_review_still_running_and_a_run_without_run_jso
             (
                 Some(1),
                 String::new(),
-                "usage: whooper rerun (<run-id> | --item <run-id>...) [--force-full]\n".into()
+                "usage: whooper rerun (<run-id> | --item <run-id>...) [--full]\n".into()
             ),
             "{args:?}"
         );

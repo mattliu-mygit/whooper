@@ -41,6 +41,7 @@ mod prompt;
 mod queue_order;
 mod rebase;
 mod request;
+mod rereview;
 mod review;
 mod review_decision;
 mod review_message;
@@ -149,9 +150,12 @@ enum Command {
         #[arg(long = "item")]
         item: Vec<String>,
         run_id: Option<String>,
-        /// Asks for a full review, which the review agent may not skip, as Review anyway does.
-        #[arg(long)]
-        force_full: bool,
+        /// Asks for a full review, of the whole PR rather than what changed since its earlier review,
+        /// which the review agent may not skip, as Review anyway does.
+        // --force-full, its old name, still works for a Prompting Time that read the manifest before
+        // the rename.
+        #[arg(long, alias = "force-full")]
+        full: bool,
     },
     /// Stops running reviews, which then show as stopped by you, and nothing retries on its own;
     /// Rerun review starts one again.
@@ -873,16 +877,12 @@ fn run(cli: Cli) -> Result<()> {
                         fsx::pretty(&status::list_reviews(&state, repos, &login, since)?)
                     )
                 }
-                Command::Rerun {
-                    item,
-                    run_id,
-                    force_full,
-                } => {
+                Command::Rerun { item, run_id, full } => {
                     // Each rerun is queued first, then whooper run is asked once to start them all.
                     let runs = runs_of(item, run_id, "rerun")?;
                     let queued: Vec<Result<work::Rerun>> = runs
                         .iter()
-                        .map(|run| work::rerun(&state, run, force_full))
+                        .map(|run| work::rerun(&state, run, full))
                         .collect();
                     let items: Vec<fsx::Object> = queued
                         .iter()
@@ -982,7 +982,7 @@ fn usage(command: &str) -> Option<&'static str> {
         "review-message" => {
             "usage: whooper review-message show <run-id> | edit <run-id> (<text> | --file <path>) [--was <sha256>] [--print] [--expect <fingerprint>] | comment <run-id> (<text> | --file <path>) [--print] [--expect <fingerprint>]"
         }
-        "rerun" | "retry" => "usage: whooper rerun (<run-id> | --item <run-id>...) [--force-full]",
+        "rerun" | "retry" => "usage: whooper rerun (<run-id> | --item <run-id>...) [--full]",
         "stop" => "usage: whooper stop (<run-id> | --item <run-id>...)",
         "park" => "usage: whooper park (<run-id> | --item <run-id>...) [--undo]",
         "remove" => "usage: whooper remove (<run-id> | --item <run-id>...) [--undo]",

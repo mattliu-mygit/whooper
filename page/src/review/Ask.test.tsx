@@ -175,6 +175,18 @@ describe("selecting text in a review", () => {
     expect(within(panel()!).getByText("AI: Devin")).toBeInTheDocument();
   }, 30_000);
 
+  it("says what a re-review read: what changed since the earlier review, or the whole PR and why", async () => {
+    const record = reviewRecords().find((r) => r.run_id === RUN)!;
+    const run = { repo: record.repo, pr: record.pr, head_sha: record.head_sha ?? undefined };
+    openReview(RUN, { run: { ...run, scope: { incremental: true, since_head: "abc1234def", reason: null } } });
+    await walkthrough();
+    expect(await screen.findByText("Reviewed what changed since abc1234", {}, SLOW)).toHaveClass("w-review-scope");
+    const reason = "the reviewed head is gone";
+    openReview(RUN, { run: { ...run, scope: { incremental: false, since_head: "abc1234def", reason } } });
+    await walkthrough();
+    expect(await screen.findByText(`Full review: ${reason}`, {}, SLOW)).toBeInTheDocument();
+  }, 30_000);
+
   it("comments on selected prose in the review's message, quoting it", async () => {
     const host = openReview(RUN);
     await walkthrough();

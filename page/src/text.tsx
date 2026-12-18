@@ -1,6 +1,6 @@
 import { createContext, createMemo, createSignal, For, Show, useContext } from "solid-js";
 import manifest from "../../prompting-time-plugin.json";
-import type { Decision, Finding, Progress, Verdict } from "./protocol";
+import type { Decision, Finding, Progress, ReviewScope, Verdict } from "./protocol";
 
 /** The page's name for Whooper in its sentences, from one place: the manifest's title. */
 export const TITLE = manifest.title;
@@ -29,6 +29,14 @@ const AI_NAMES: Record<string, string> = { claude: "Claude Code", devin: "Devin"
  * record from before Whooper saved its AI. */
 export function aiLabel(name: string | null | undefined): string | null {
   return name ? `AI: ${AI_NAMES[name] ?? name}` : null;
+}
+
+/** What a review that builds on an earlier one read, as its header says: "Reviewed what changed since
+ * abc1234", or "Full review: the reviewed head is gone"; null for a review with no earlier one to build
+ * on, or no scope. */
+export function scopeWords(scope: ReviewScope | null | undefined): string | null {
+  if (!scope?.since_head) return null;
+  return scope.incremental ? `Reviewed what changed since ${shortSha(scope.since_head)}` : `Full review: ${scope.reason}`;
 }
 
 /** A commit as the review header shows it: its first 7 characters. */

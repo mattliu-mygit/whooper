@@ -1563,10 +1563,11 @@ the manifest's `retry` action, titled Rerun review, adding the run ID; a review'
 `--item` before it. `--item` given more than once queues each review
 ([Act on several reviews](#act-on-several-reviews)).
 
-`bin/whooper rerun --force-full <run-id>` is Review anyway, for a review the review agent declined: the
-recheck list's item also says `force_full`, and the review's prompt says you asked for a full review of
-the PR at that head, which the agent may not skip. It holds at that head only: a poll's item at that
-head keeps it, a poll's item at a new head or a later plain rerun drops it. Until the review starts, its
+`bin/whooper rerun --full <run-id>` is Review anyway, for a review the review agent declined: the
+recheck list's item also says `force_full`, the review reads the whole PR rather than what changed since
+its earlier review ([Re-reviews](#re-reviews)), and its prompt says you asked for a full review of the
+PR at that head, which the agent may not skip. `--force-full`, its old name, still works. It holds
+at that head only: a poll's item at that head keeps it, a poll's item at a new head or a later plain rerun drops it. Until the review starts, its
 line says `Full review starting…` or `Full review queued · …`, and whooper-status gives it
 `rerun_forced` true. Prompting
 Time runs it as the manifest's `review-anyway` action, a row action of Not reviewed reviews.
@@ -2436,6 +2437,25 @@ the new one. For example, Whooper reviews #12 at `abc1234` and you read it but d
 pushes `def5678`, which changes a line; the next sync logs `1 with new commits, 1 re-review queued`,
 and the next round reviews `def5678`, or at once when you press Check now.
 
+A re-review, and a follow-up too, reviews what changed since the PR's earlier review, not the whole
+PR again (`src/rereview.rs`). The earlier review is the PR's newest run whose review finished with
+findings that fit, or for a follow-up the review its diff starts at. Before the run starts, Whooper
+saves `since.patch` in the run folder, what the author changed since that review's head, made as a
+follow-up's `follow-up.patch` is ([Follow-up reviews](#follow-up-reviews)), which leaves out what a
+moved base brought. `prompts/review-incremental.md` makes that change the agent's task, with the
+whole PR in the worktrees as context: it reports findings on the lines the change adds or alters, and
+on unchanged code whose behavior the change alters, such as a caller of a function whose result
+changed. The approval and the overview still cover the whole PR at the head. Whooper reviews the
+whole PR instead when there is no earlier review to build on, when the earlier review did not read the
+whole diff (its agent declined the PR), when it read this same head, as a rerun of it, when the
+reviewed head is gone from GitHub, when replaying the earlier change onto the moved base conflicts,
+and when you ask with `bin/whooper rerun --full` (Review anyway). `run.json`'s `scope` says which,
+`{"incremental": true, "since_head": "<sha>", "reason": null}` or with `incremental` false and the
+reason, such as `"the reviewed head is gone"`, and the review page's header shows it: `Reviewed what
+changed since abc1234`, or `Full review: the reviewed head is gone`. A replay, a review of local work,
+and a reply check have no `scope`. For example, the re-review of `def5678` above reads only the line
+the author changed since `abc1234`, and can still flag a caller of that line whose result changed.
+
 ### Follow-up reviews
 
 After you post a review with comments and the author pushes fixes, GitHub no longer asks you for a
@@ -2486,8 +2506,9 @@ word, whether each is `fixed`, with the file and line at the new head, `fixed_in
 that doesn't hold, `answered` in its thread, quoting the reply, `answer_wrong`, an answer that
 doesn't hold, or still `open`, in the overview's `follow_up`, with `problem`, what is still wrong,
 for the two that don't hold. For each of those with a link on GitHub, it drafts a reply in its thread
-in findings.json's `thread_replies` (`comment`, such as `r1-c2`, and `body`), whatever its round. It also reviews the PR
-again at the head for new findings, looking hardest at what changed since. Whooper leaves out an
+in findings.json's `thread_replies` (`comment`, such as `r1-c2`, and `body`), whatever its round. It also reviews what
+changed since `since_head` for new findings, as a re-review does ([Re-reviews](#re-reviews)), or the
+whole PR again when one of the reasons there holds. Whooper leaves out an
 entry of `follow_up` that does not fit `schemas/overview.json`, names no item of `follow-up.json`,
 names one twice, or doesn't hold without a `problem`, and all of `follow_up` in a review that is no
 follow-up; it skips a thread reply that does not fit, names no comment with a GitHub ID, or answers a
@@ -3645,6 +3666,8 @@ the recheck list while the commands above write to it.
   `rebased.patch` say a rebase that changed no code carried the review forward to a newer head
   ([No-op rebases](#no-op-rebases)). A follow-up's run holds `follow-up.json`, the comments it
   checks, and `follow-up.patch`, what changed since you commented ([Follow-up reviews](#follow-up-reviews)).
+  A re-review's run holds `since.patch`, what changed since the earlier review, which it reviewed, and
+  `run.json`'s `scope` says whether it reviewed only that change ([Re-reviews](#re-reviews)).
   `carried.json` holds the drafts a review carried in from the PR's previous review, and the entries
   of findings.json's `carried` Whooper could not use ([Drafts carried into the next review](#drafts-carried-into-the-next-review)).
   `run.json`'s `worktrees` names the review's worktrees, `head` and `base`, in its checkout folder,

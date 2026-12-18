@@ -316,7 +316,8 @@ esac"#,
         "- `fixed_incorrectly`:",
         "- `answer_wrong`:",
         "add it to `thread_replies` in\n   `findings.json`",
-        "3. Review the PR again at the head",
+        // With no new code, its review of what changed since finds the empty diff.
+        "3. Review what changed since",
     ] {
         assert!(prompt.contains(line), "{line}\n---\n{prompt}");
     }
