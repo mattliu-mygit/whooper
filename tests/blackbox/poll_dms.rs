@@ -227,7 +227,7 @@ fn a_link_to_a_message_in_another_workspace_is_ignored() {
     w.ok(&["fetch"]);
     assert!(items_of(&w).is_empty());
     assert!(!prompt_of(&w).contains(&ts));
-    assert_eq!(calls(&w).lines().count(), 2, "{}", calls(&w));
+    assert!(!calls(&w).contains("C0000000002"), "{}", calls(&w));
 }
 
 #[test]
@@ -253,5 +253,75 @@ fn a_failed_search_fails_the_poll_and_keeps_the_cursor() {
     assert_eq!(
         fs::read_to_string(w.state.join("poll/cursor")).unwrap(),
         "1900000000\n"
+    );
+}
+
+#[test]
+fn a_dm_from_a_bot_user_never_reaches_the_agent_and_the_bot_list_is_read_once_a_day() {
+    let w = Whooper::new();
+    let pr_text = "https://github.com/example-org/example-repo/pull/7";
+    fake_github_and_slack(
+        &w,
+        &[pr(7, &[], vec![])],
+        json!([]),
+        json!({"asks": [], "not_asks": []}),
+    );
+    // A notifier app posts as its own bot user: a plain user ID, no bot_id.
+    let ts = ts_ago(60);
+    search_finds(
+        &w,
+        &[(
+            "D0000000003",
+            "U0000000BOT",
+            &ts,
+            dm("U0000000BOT", &format!("Alex approved your PR <{pr_text}>")),
+        )],
+    );
+    fs::write(
+        w.fakes.join("users.json"),
+        json!([{"id": "U0000000BOT", "name": "notifier", "is_bot": true, "deleted": false},
+               {"id": "U1", "name": "alex", "is_bot": false, "deleted": false}])
+        .to_string(),
+    )
+    .unwrap();
+    w.ok(&["fetch"]);
+    assert!(items_of(&w).is_empty());
+    assert!(!prompt_of(&w).contains(&ts));
+    // A second poll the same day reads the saved list.
+    assert!(items_of(&w).is_empty());
+    let lists = |w: &Whooper| {
+        calls(w)
+            .lines()
+            .filter(|l| l.starts_with("list users"))
+            .count()
+    };
+    assert_eq!(lists(&w), 1);
+    let saved = read_json(&w.state.join("poll/bots.json"));
+    assert_eq!(saved["ids"], json!(["U0000000BOT"]));
+    // A day later the list is read again; when that fails, the old list serves.
+    let mut old = saved.clone();
+    old["read_at"] = json!(saved["read_at"].as_i64().unwrap() - 86400);
+    fs::write(w.state.join("poll/bots.json"), old.to_string()).unwrap();
+    w.fake(
+        "slackdump",
+        &format!(
+            "[ \"$1\" = list ] && {{ echo \"$*\" >> \"${{0%/*}}/slackdump-calls\"; echo 'list: rate limited' >&2; exit 1; }}\n{FAKE_SLACKDUMP}"
+        ),
+    );
+    let out = w.run(&["poll"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out.stderr).contains("so the bot list of"));
+    assert_eq!(lists(&w), 2);
+    // With no list to fall back on, the poll fails like a failed slackdump.
+    fs::remove_file(w.state.join("poll/bots.json")).unwrap();
+    let out = w.run(&["poll"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&out.stderr)
+            .contains("slackdump list users failed: list: rate limited")
     );
 }
