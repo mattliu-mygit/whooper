@@ -6,9 +6,19 @@ import { askStatus, type Shown, type StatusReview } from "./protocol";
 import type { PageStore } from "./store";
 import { answerMarkdown, shortSha, startedText, startOf, startWords, waitingText } from "./text";
 
-/** The PR as a heading names it: its title, or <owner>/<repo>#<number> without one. */
+/** The PR as a heading names it: its title, or <owner>/<repo>#<number> without one; local work, which
+ * has no PR, as its branch does in the header, "search-v2 · local work". */
 function prTitle(shown: Shown): string {
-  return shown.title ?? (shown.run ? `${shown.run.repo}#${shown.run.pr}` : shown.run_id);
+  const run = shown.run;
+  if (run?.local) return shown.title ?? `${run.local.branch} · local work`;
+  return shown.title ?? (run ? `${run.repo}#${run.pr}` : shown.run_id);
+}
+
+/** What a running review reviews: the PR, owner/repo#123, or "your local work on search-v2". */
+function reviewedWords(shown: Shown): string {
+  const run = shown.run;
+  if (run?.local) return `your local work on ${run.local.branch}`;
+  return run ? `${run.repo}#${run.pr}` : "this pull request";
 }
 
 /**
@@ -269,7 +279,7 @@ export function RunningReview(props: { shown: Shown }) {
           Reviewing…
         </h2>
         <p>
-          Whooper is reviewing {props.shown.run ? `${props.shown.run.repo}#${props.shown.run.pr}` : "this pull request"}
+          Whooper is reviewing {reviewedWords(props.shown)}
           {props.shown.head_sha ? ` at ${shortSha(props.shown.head_sha)}` : ""}. Its findings open here when it finishes.
         </p>
       </section>

@@ -177,7 +177,8 @@ function mergedReview(shown: Shown): Review | null {
   return {
     run_id: shown.run_id,
     repo: shown.run.repo,
-    pr: shown.run.pr,
+    // Local work has no PR; 0 names none, as Description reads it.
+    pr: shown.run.pr ?? 0,
     title: shown.title,
     author: shown.author,
     findings: shown.findings,

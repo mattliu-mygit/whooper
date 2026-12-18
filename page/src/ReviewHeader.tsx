@@ -2,7 +2,7 @@ import { createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 import { ArrowLeftIcon, Button, Menu, type MenuItem } from "solid-ditto";
 import { createFeedback, FeedbackLine, type Said } from "./feedback";
 import { readPatch } from "./patch";
-import type { Approval, Review, StatusReview } from "./protocol";
+import { CallError, type Approval, type Review, type StatusReview } from "./protocol";
 import type { ReviewMode } from "./review/OverviewReview";
 import { REVIEW_VIEWS, viewHasData, viewListed, type ReviewViews } from "./review/views";
 import type { PageStore } from "./store";
@@ -35,11 +35,13 @@ type ApprovalOption = Approval["options"][number];
 
 /**
  * An approval the review's agent waits on: a call its mode won't run on its own, at review_level ask,
- * or at auto on Devin, whose smart mode asks about such calls. Approve runs the call once, Reject
- * rejects it once and the agent goes on, and Guide rejects it once and gives the agent your text as
- * its next message. Each answer goes through Prompting Time's confirmation (answer-approval), which
- * shows the review, the call, the answer, and the guidance. An approval that offers neither an
- * allow-once nor a reject-once option shows its own options instead.
+ * or at auto on Devin, whose smart mode asks about such calls. It offers three answers, by the kind of
+ * the agent's option, never its label: Approve runs the call once (allow_once), Reject rejects it once
+ * and the agent goes on (reject_once), and Guide rejects it once and gives the agent your text as its
+ * next message. Options that allow the call for the session or always are never offered, so an answer
+ * here covers this one call alone. A request with no allow-once option offers Reject and Guide, and one
+ * with neither says so. Each answer goes through Prompting Time's confirmation (answer-approval), which
+ * shows the review, the call, the answer, and the guidance.
  */
 function ApprovalBanner(props: {
   approval: Approval;
@@ -60,25 +62,17 @@ function ApprovalBanner(props: {
   return (
     <div class="w-banner w-approval" role="alert" aria-label={`The agent asks: ${props.approval.title}`}>
       <div class="w-approval-row">
-        <span>
+        <span class="w-approval-call">
           <strong>The agent asks: {props.approval.title}</strong>
           <Show when={props.approval.detail && props.approval.detail !== props.approval.title ? props.approval.detail : null}>
             {(detail) => <> · <code>{detail()}</code></>}
           </Show>
         </span>
-        <span class="w-banner-actions">
-          <Show
-            when={allow() || reject()}
-            fallback={
-              <For each={props.approval.options}>
-                {(o) => (
-                  <Button disabled={props.busy} onClick={() => props.answer(`Answering ${o.label}…`, o)}>
-                    {o.label}
-                  </Button>
-                )}
-              </For>
-            }
-          >
+        <Show
+          when={allow() || reject()}
+          fallback={<span class="w-approval-none">It offers no answer for this call alone, so Whooper can't answer it here.</span>}
+        >
+          <span class="w-banner-actions">
             <Show when={allow()}>
               {(o) => (
                 <Button variant="primary" disabled={props.busy} onClick={() => props.answer("Approving the call…", o())}>
@@ -98,8 +92,8 @@ function ApprovalBanner(props: {
                 </>
               )}
             </Show>
-          </Show>
-        </span>
+          </span>
+        </Show>
       </div>
       <Show when={guiding() && reject()}>
         <div class="w-approval-guide">
@@ -433,11 +427,19 @@ export function ReviewHeader(props: {
                     <ApprovalBanner
                       approval={approval}
                       busy={busy()}
-                      answer={(pending, option, guidance) =>
-                        run(pending, () => store.answerApproval(approval.id, option.option_id, guidance), (printed) => ({
-                          text: printed.trim() || `Answered ${option.label}.`,
-                        }))
-                      }
+                      answer={(pending, option, guidance) => {
+                        if (store.heldNow()) return;
+                        void feedback.run(pending, async () => {
+                          try {
+                            const printed = await store.answerApproval(approval.id, option.option_id, guidance);
+                            return { text: printed.trim() || `Answered ${option.label}.` };
+                          } catch (e) {
+                            // Cancelling the confirmation is a choice, not a failure: the request waits on.
+                            if (e instanceof CallError && e.failure.stage === "cancelled") return {};
+                            throw e;
+                          }
+                        });
+                      }}
                     />
                   )}
                 </For>

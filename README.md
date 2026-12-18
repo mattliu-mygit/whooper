@@ -990,7 +990,10 @@ A review whose agent waits on your approval, at `review_level = "ask"` or a Devi
 on your approval since 3:42 PM · Run make test` with the dot of something to look at, and the
 review's header shows each request with **Approve**, the option of kind `allow_once`, **Reject**,
 the option of kind `reject_once`, and **Guide**, a text box whose **Send guidance** answers with the
-`reject_once` option and your text (a request that offers neither kind shows its own options).
+`reject_once` option and your text. The page never offers an option that allows the call for the
+session or always, so each answer covers one call; a request with no `allow_once` option offers
+Reject and Guide, one with neither says so, and cancelling Prompting Time's confirmation leaves the
+request waiting without an error.
 `bin/whooper approval <run-id> <id> <option-id> [--guide <text>]`, the buttons' action, answers it,
 and the agent goes on; with `--guide`, which takes only the `reject_once` option and some text, the
 agent's next message is `The user rejected the call you just tried (<title>). Their guidance about

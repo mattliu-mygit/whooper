@@ -674,8 +674,8 @@ export interface Shown {
   /** The review's work item (run.json). base_change, when the round found the PR's base changed on
    * GitHub since the review was queued, as after its parent PR merged, holds the note the review page
    * shows, such as "Base changed since queued: #4510 merged, now based on master"; an older Whooper
-   * leaves it out. */
-  run: { repo: string; pr: number; head_sha?: string; agent?: string; base_change?: { note: string } | null; local?: LocalWork | null; scope?: ReviewScope } | null;
+   * leaves it out. A review of local work has local and no pr. */
+  run: { repo: string; pr?: number; head_sha?: string; agent?: string; base_change?: { note: string } | null; local?: LocalWork | null; scope?: ReviewScope } | null;
   title: string | null;
   author: string | null;
   /** not_reviewed when GitHub merged or closed the PR before the review got its commits. */

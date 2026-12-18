@@ -1,6 +1,6 @@
 import { createContext, createMemo, createSignal, For, Show, useContext } from "solid-js";
 import manifest from "../../prompting-time-plugin.json";
-import type { Decision, Finding, Progress, ReviewScope, Verdict } from "./protocol";
+import type { Decision, Finding, Progress, ReviewScope, StatusReview, Verdict } from "./protocol";
 
 /** The page's name for Whooper in its sentences, from one place: the manifest's title. */
 export const TITLE = manifest.title;
@@ -102,6 +102,13 @@ export function recoveryWords(progress: Progress, verb = "restarted"): string | 
 /** "36 reviews waiting", "1 review waiting", or "no reviews waiting". */
 export function waitingText(count: number): string {
   return count === 0 ? "no reviews waiting" : `${count} ${count === 1 ? "review" : "reviews"} waiting`;
+}
+
+/** What a review reviewed, as a list names it: its PR, owner/repo#123, or for local work, which has
+ * no PR, its repo and checkout, "owner/repo · local work in /Users/sam/widgets". */
+export function reviewedRef(review: Pick<StatusReview, "repo" | "pr" | "local">): string {
+  if (review.local) return `${review.repo ?? ""} · local work in ${review.local.path}`;
+  return review.repo ? `${review.repo}#${review.pr}` : `#${review.pr}`;
 }
 
 /** A PR's size as a list row says it, "+78 −1 · 2 files", or null when Whooper gave none. */

@@ -15,7 +15,8 @@
 // covers none of the conversation, that small quiet text and every draft comment's text
 // keep 4.5:1 or more on their backgrounds in both themes, the settings search's count and the
 // words it marks included, and that a left-out draft comment's background differs from an included one's, and that a review waiting in Reviewing's queue drags
-// by its handle and moves with Alt+↑, and the next round's drags up into the running round's. Run
+// by its handle and moves with Alt+↑, and the next round's drags up into the running round's, and
+// that an approval's command and answers wrap inside its banner in a narrow pane. Run
 // `npx playwright install webkit` once, then `npm run check:webkit`.
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { createServer } from "node:http";
@@ -33,6 +34,8 @@ const PAGE_CSP =
 const REVIEW = { run: "20310727T010246Z-101", title: "refactor(cache): separate the cache configuration", file: "internal/cacheconfig/config_test.go" };
 // A fake host's review with an overview, which opens on its walkthrough of two files' code.
 const WALKTHROUGH_RUN = "20310727T020000Z-131";
+// The fake host's names review, which ?reviews=approval runs with its agent waiting on an approval.
+const NAME_RUN = "20310727T021000Z-133";
 const PROTOCOL_VERSION = Number(readFileSync(new URL("../src/protocol.ts", import.meta.url), "utf8").match(/PROTOCOL_VERSION = (\d+)/)[1]);
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2" };
 
@@ -180,6 +183,27 @@ async function main() {
     await narrow.reread();
     if ((await scrolled()) !== 60) throw new Error(`The diff's code went from scrollLeft 60 to ${await scrolled()} when the page read the review again.`);
     console.log("ok: in a narrow window, a long line scrolled right stays scrolled once the scroll ends and after the page reads the review again");
+
+    // A narrow pane: an approval's long command and its answers wrap inside the banner.
+    const asked = await open({ width: 380, height: 700 });
+    await asked.tab.goto(`${origin}/host/index.html?reviews=approval&review=${NAME_RUN}`);
+    const approval = asked.frame.getByRole("alert", { name: "The agent asks: Ran git, gh, echo" });
+    await approval.waitFor();
+    await approval.getByRole("button", { name: "Guide" }).click();
+    await approval.getByRole("textbox", { name: "Your guidance to the agent" }).waitFor();
+    const answers = await approval.getByRole("button").allTextContents();
+    if (answers.join(", ") !== "Approve, Reject, Guide, Send guidance") throw new Error(`The approval offers ${answers.join(", ")}, not Approve, Reject, Guide, and Send guidance.`);
+    const outside = await approval.evaluate((banner) => {
+      const edge = banner.getBoundingClientRect();
+      const out = [...banner.querySelectorAll("*")].filter((element) => {
+        const box = element.getBoundingClientRect();
+        return box.width > 0 && (box.right > edge.right + 0.5 || box.left < edge.left - 0.5);
+      });
+      return { banner: banner.scrollWidth > banner.clientWidth || edge.right > document.documentElement.clientWidth + 0.5, out: out.map((element) => element.textContent.trim().slice(0, 40)) };
+    });
+    if (outside.banner || outside.out.length > 0) throw new Error(`At 380 pixels wide the approval runs past its banner: ${JSON.stringify(outside)}.`);
+    await asked.tab.close();
+    console.log("ok: at 380 pixels wide an approval's command and its Approve, Reject, and Guide wrap inside its banner");
 
     // The walkthrough's code: a re-read that changes nothing keeps every line as drawn, and so where it is scrolled.
     const walk = await open({ width: 960, height: 600 });

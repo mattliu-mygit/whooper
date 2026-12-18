@@ -21,7 +21,7 @@ import { findKey } from "./review/find";
 import type { StackPanelState } from "./StackPanel";
 import { notReviewed, prUrl, wholeStack, type StackList, type StackPr } from "./stacks";
 import { TabHeader } from "./TabHeader";
-import { plural, PROGRESS_TICK_MS, progressWords, shortDate, sizeWords, startedText, startOf, startWords } from "./text";
+import { plural, PROGRESS_TICK_MS, progressWords, reviewedRef, shortDate, sizeWords, startedText, startOf, startWords } from "./text";
 
 /** Six dots, the handle that drags a row to another place, drawn as solid-ditto draws its icons. */
 function GripIcon() {
@@ -513,7 +513,7 @@ export function matches(query: string, text: string): boolean {
 }
 
 const searchText = (title: string, detail: string, review: StatusReview | undefined) =>
-  [title, detail, review?.repo, review ? `#${review.pr}` : null, review?.author ? `@${review.author}` : null].filter(Boolean).join(" ");
+  [title, detail, review?.repo, review?.pr != null ? `#${review.pr}` : null, review?.author ? `@${review.author}` : null].filter(Boolean).join(" ");
 
 const quoted = (title: string) => `“${title}”`;
 /** What the words for an action's reviews read of each: its title, and whether its review still runs. */
@@ -801,9 +801,7 @@ export function PastTab(props: { store: PageStore; filters: ListFilters; stackPa
   const rowOf = (review: ListedReview): Row => {
     const title = review.title ?? `${review.repo ?? ""}#${review.pr}`;
     const author = review.author ? `@${review.author}` : null;
-    // A review of local work names its repo and checkout, as it has no PR.
-    const what = review.local ? `${review.repo ?? ""} · local work in ${review.local.path}` : review.repo ? `${review.repo}#${review.pr}` : `#${review.pr}`;
-    const detail = [what, author, shortDate(review.ended_at ?? review.started_at)]
+    const detail = [reviewedRef(review), author, shortDate(review.ended_at ?? review.started_at)]
       .filter(Boolean)
       .join(" · ");
     return {

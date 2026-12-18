@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { NAME_RUN, status as fixtureStatus } from "./fixtures";
-import type { Approval, Progress, WhooperStatus } from "./protocol";
+import { approvalReviews, devinApproval, NAME_RUN } from "./fixtures";
+import type { Approval, WhooperStatus } from "./protocol";
 import { renderWithFakeHost } from "./test/connect";
 import { openReview, SLOW } from "./test/review";
 
@@ -24,35 +24,8 @@ const approval: Approval = {
   asked_at: ago(3 * 60_000),
 };
 
-const progress: Progress = {
-  phase: "agent",
-  label: "Agent",
-  phase_started_at: ago(12 * 60_000),
-  command: null,
-  last_activity_at: ago(1_000),
-  stall_minutes: 10,
-  stalled_since: null,
-  offline: false,
-  recoveries: [],
-  recoveries_left: 2,
-  approvals: [approval],
-};
-
 /** The fixtures' status with NAME_RUN's review running and waiting on the approval. */
-function waitingStatus(): Partial<WhooperStatus> {
-  const base = fixtureStatus();
-  const words = "Waiting on your approval since 11:58 AM · Run make test";
-  return {
-    reviews: base.reviews.map((r) =>
-      r.run_id === NAME_RUN ? { ...r, outcome: "running", ended_at: null, needs_you: false, verdict: null, findings: 0, progress } : r,
-    ),
-    items: base.items.map((item) =>
-      item.id === NAME_RUN
-        ? { ...item, group: "reviewing", dot: "attention", detail: `widgets#133 · @ana · ${words}`, progress_words: words, actions: ["skip"] }
-        : item,
-    ),
-  };
-}
+const waitingStatus = (waiting: Approval = approval): Partial<WhooperStatus> => approvalReviews(waiting, NOW);
 
 const row = () => document.querySelector<HTMLElement>(`[data-row="${NAME_RUN}"]`)!;
 
@@ -135,14 +108,44 @@ describe("a review that waits on an approval", () => {
     await waitFor(() => expect(screen.queryByRole("alert", { name: "The agent asks: Run make test" })).toBeNull());
   }, 30_000);
 
-  it("answers nothing when the confirmation is cancelled, and the request stays", async () => {
+  it("offers Devin's allow-once and reject-once options as Approve and Reject, and none that allows the call for the session or always", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+    const confirmApproval = vi.fn().mockResolvedValue(true);
+    const devin = devinApproval();
+    const host = openReview(NAME_RUN, {}, { status: waitingStatus(devin), confirmApproval });
+    const banner = await screen.findByRole("alert", { name: "The agent asks: Ran git, gh, echo" }, SLOW);
+    expect(within(banner).getAllByRole("button").map((b) => b.textContent)).toEqual(["Approve", "Reject", "Guide"]);
+    expect(banner).not.toHaveTextContent(/always|this session/i);
+    fireEvent.click(within(banner).getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(host.calls("answer-approval")).toEqual([[NAME_RUN, devin.id, "allow_once"]]));
+  }, 30_000);
+
+  it("offers Reject and Guide alone when the request has no allow-once option", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+    const devin = devinApproval();
+    openReview(NAME_RUN, {}, { status: waitingStatus({ ...devin, options: devin.options.filter((o) => o.kind !== "allow_once") }) });
+    const banner = await screen.findByRole("alert", { name: "The agent asks: Ran git, gh, echo" }, SLOW);
+    expect(within(banner).getAllByRole("button").map((b) => b.textContent)).toEqual(["Reject", "Guide"]);
+  }, 30_000);
+
+  it("offers no answer when the request has neither a one-time allow nor a one-time reject", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+    const devin = devinApproval();
+    openReview(NAME_RUN, {}, { status: waitingStatus({ ...devin, options: devin.options.filter((o) => o.kind === "allow_always") }) });
+    const banner = await screen.findByRole("alert", { name: "The agent asks: Ran git, gh, echo" }, SLOW);
+    expect(within(banner).queryAllByRole("button")).toEqual([]);
+    expect(banner).not.toHaveTextContent(/always|this session/i);
+  }, 30_000);
+
+  it("answers nothing and says nothing failed when the confirmation is cancelled, and the request stays", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: NOW });
     const confirmApproval = vi.fn().mockResolvedValue(false);
     openReview(NAME_RUN, {}, { status: waitingStatus(), confirmApproval });
     const banner = await screen.findByRole("alert", { name: "The agent asks: Run make test" }, SLOW);
     fireEvent.click(within(banner).getByRole("button", { name: "Approve" }));
     await waitFor(() => expect(confirmApproval).toHaveBeenCalledTimes(1));
-    expect(await screen.findByText(/Nothing ran: the confirmation was cancelled\./)).toBeInTheDocument();
+    await waitFor(() => expect(within(banner).getByRole("button", { name: "Approve" })).toBeEnabled());
+    expect(document.body).not.toHaveTextContent(/Failed|Nothing ran|cancelled/);
     expect(screen.getByRole("alert", { name: "The agent asks: Run make test" })).toBeInTheDocument();
   }, 30_000);
 });

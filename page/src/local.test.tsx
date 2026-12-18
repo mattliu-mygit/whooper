@@ -92,4 +92,44 @@ describe("a review of local work", () => {
     expect(within(panel).queryByRole("button", { name: "Swarm" })).toBeNull();
     expect(screen.queryByRole("button", { name: /Capture/ })).toBeNull();
   }, 30_000);
+
+  it("while it runs, is named by its branch as local work, never as a pull request", async () => {
+    const run = record();
+    const running = localStatus();
+    renderWithFakeHost({
+      openOnReady: `/reviews/${NAME_RUN}`,
+      status: { ...running, reviews: running.reviews!.map((r) => (r.run_id === NAME_RUN ? { ...r, outcome: "running", ended_at: null, verdict: null, findings: 0 } : r)) },
+      // A local review's run.json has no PR number.
+      shown: { [NAME_RUN]: { title: null, outcome: "running", findings: null, drafts: null, overview: null, run: { repo: run.repo, local: LOCAL } } },
+    });
+    const card = await screen.findByText(/Its findings open here when it finishes\./, {}, SLOW);
+    expect(card).toHaveTextContent(/^Whooper is reviewing your local work on search-v2 at [0-9a-f]{7}\. /);
+    expect(screen.getAllByRole("heading", { name: "search-v2 · local work" }).length).toBeGreaterThan(0);
+    expect(document.body).not.toHaveTextContent(/undefined|#null|#0\b/);
+  }, 30_000);
+
+  it("lists each branch's waiting review under the cause that holds it back, named as local work", async () => {
+    const all = status();
+    const docker = all.reviews.find((r) => r.cause?.id === "docker_unavailable")!.cause;
+    const held = (run_id: string, local: LocalWork) => ({
+      ...all.reviews.find((r) => r.run_id === NAME_RUN)!,
+      run_id,
+      pr: null,
+      url: null,
+      title: `${local.branch} · local work`,
+      outcome: "waiting" as const,
+      cause: docker,
+      local,
+    });
+    const LOCAL_B: LocalWork = { path: "/Users/sam/widgets-2", branch: "search-v3", snapshot: false };
+    renderWithFakeHost({
+      openOnReady: "/causes/docker_unavailable",
+      status: { reviews: [held("20310727T030000Z-local", LOCAL), held("20310727T020000Z-local", LOCAL_B)], items: all.items.filter((i) => i.id !== NAME_RUN) },
+    });
+    const list = await screen.findByRole("list", { name: "Reviews it holds back" }, SLOW);
+    expect(within(list).getAllByRole("button").map((b) => b.textContent)).toEqual([
+      "search-v2 · local workexample-org/widgets · local work in /Users/sam/widgets",
+      "search-v3 · local workexample-org/widgets · local work in /Users/sam/widgets-2",
+    ]);
+  }, 30_000);
 });

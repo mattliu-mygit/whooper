@@ -3,16 +3,18 @@ import { StatusDot } from "solid-ditto";
 import { RoundsChart } from "./RoundsChart";
 import type { PageStore } from "./store";
 import { TabHeader } from "./TabHeader";
-import { shortDate, waitingText } from "./text";
+import { reviewedRef, shortDate, waitingText } from "./text";
 
-/** The newest review of each PR that waits or failed at cause, which stops every review, newest first,
- * leaving out one the user removed: the reviews the cause holds back. */
+/** The newest review of each PR, or of each branch of local work, that waits or failed at cause,
+ * which stops every review, newest first, leaving out one the user removed: the reviews the cause
+ * holds back. */
 export function newestAtCause(store: PageStore, cause: string) {
   const seen = new Set<string>();
   return (store.state.status?.reviews ?? []).filter((review) => {
-    const pr = `${review.repo}#${review.pr}`;
-    if (seen.has(pr)) return false;
-    seen.add(pr);
+    // Local work has no PR: its newest review is that of its checkout and branch.
+    const key = review.local ? `${review.local.path} ${review.local.branch}` : `${review.repo}#${review.pr}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
     return (
       !review.removed_by_user &&
       review.submitted === null &&
@@ -75,11 +77,9 @@ function Cause(props: { store: PageStore; cause: string }) {
             {(review) => (
               <li>
                 <button type="button" class="w-cause-review" onClick={() => store.open(`/reviews/${review.run_id}`)}>
-                  <span>{review.title ?? `${review.repo}#${review.pr}`}</span>
+                  <span>{review.title ?? reviewedRef(review)}</span>
                   <Show when={review.title}>
-                    <span class="w-row-detail">
-                      {review.repo}#{review.pr}
-                    </span>
+                    <span class="w-row-detail">{reviewedRef(review)}</span>
                   </Show>
                 </button>
               </li>

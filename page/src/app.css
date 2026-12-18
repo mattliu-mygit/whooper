@@ -635,9 +635,29 @@ ul {
 
 .w-approval-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--s-space-8);
+  gap: var(--s-space-4) var(--s-space-8);
+}
+
+/* The call, whose command can be one long word, such as a path, breaks anywhere to fit. */
+.w-approval-call {
+  flex: 1 1 16rem;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.w-approval-call code {
+  white-space: pre-wrap;
+}
+
+.w-approval .w-banner-actions {
+  flex-wrap: wrap;
+}
+
+.w-approval-none {
+  color: var(--s-text-muted);
 }
 
 .w-approval-guide {

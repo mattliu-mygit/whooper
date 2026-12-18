@@ -1,4 +1,4 @@
-import type { Cause, Connections, DescriptionImage, Drafts, Dot, Examples, FindingsResult, Overview, PrDetails, QueuedReview, RequestedPr, SavedStack, Shown, StatusItem, StatusReview, TestGaps, WhooperStatus } from "./protocol";
+import type { Approval, Cause, Connections, DescriptionImage, Drafts, Dot, Examples, FindingsResult, Overview, PrDetails, QueuedReview, RequestedPr, SavedStack, Shown, StatusItem, StatusReview, TestGaps, WhooperStatus } from "./protocol";
 import { plural } from "./text";
 import REGIONS_PATCH_TEXT from "./regionsFixture.patch?raw";
 
@@ -1145,6 +1145,63 @@ export function queuedReviews(): Pick<WhooperStatus, "reviews" | "items" | "queu
     reviews: base.reviews,
     items: base.items,
     queued: [queuedReview(150, "this-round", 0), queuedReview(151, "this-round", 1), queuedReview(152, "this-round", 2), queuedReview(160, "next-round")],
+  };
+}
+
+/** An approval as Devin's smart mode asks for one (src/approvals.rs): a long command, and Devin's
+ * options, three of which would allow the call for the session or always. */
+export function devinApproval(): Approval {
+  return {
+    id: "5c0f9e2a7b1d4e3f8a6b9c0d1e2f3a4b",
+    title: "Ran git, gh, echo",
+    detail: 'cd /Users/sam/.cache/whooper/checkouts/example-org-widgets/0/head && git remote -v; gh api user; echo "EXIT:$?"',
+    options: [
+      { option_id: "allow_once", label: "Allow", kind: "allow_once" },
+      { option_id: "allow_session", label: "Yes, allow `git remote` commands (this session)", kind: "allow_always" },
+      { option_id: "allow_always", label: "Yes, always allow `git remote` commands in `head`", kind: "allow_always" },
+      { option_id: "allow_always_global", label: "Yes, always allow `git remote` commands in all projects", kind: "allow_always" },
+      { option_id: "reject_once", label: "Reject", kind: "reject_once" },
+    ],
+    asked_at: "2031-07-27T03:07:00Z",
+  };
+}
+
+/** The fixture's reviews with NAME_RUN's review running and its agent waiting on approval. */
+export function approvalReviews(approval: Approval = devinApproval(), now = new Date()): Pick<WhooperStatus, "reviews" | "items"> {
+  const base = status();
+  const ago = (ms: number) => new Date(now.getTime() - ms).toISOString();
+  const words = `Waiting on your approval since 11:58 AM · ${approval.title}`;
+  return {
+    reviews: base.reviews.map((r) =>
+      r.run_id === NAME_RUN
+        ? {
+            ...r,
+            outcome: "running",
+            ended_at: null,
+            needs_you: false,
+            verdict: null,
+            findings: 0,
+            progress: {
+              phase: "agent",
+              label: "Agent",
+              phase_started_at: ago(12 * 60_000),
+              command: null,
+              last_activity_at: ago(1_000),
+              stall_minutes: 10,
+              stalled_since: null,
+              offline: false,
+              recoveries: [],
+              recoveries_left: 2,
+              approvals: [approval],
+            },
+          }
+        : r,
+    ),
+    items: base.items.map((item) =>
+      item.id === NAME_RUN
+        ? { ...item, group: "reviewing", dot: "attention", detail: `widgets#133 · @ana · ${words}`, progress_words: words, actions: ["skip"] }
+        : item,
+    ),
   };
 }
 
