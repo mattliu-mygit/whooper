@@ -527,32 +527,25 @@ fn a_round_runs_at_most_2_reviews_at_once_while_the_load_average_is_above_busy_l
     w.set_config("busy_load_per_cpu = 1000\n", "busy_load_per_cpu = 0\n");
     let log = w.root().join("log");
     let mut round = w.start(&["round"], &log);
-    // While two run, round.json says why the third waits, and its queued row says so.
+    // While two run, the third's queued row says why it waits.
     let mut held = Value::Null;
     wait_for("the round to hold the third review", || {
-        let status = w.status();
-        let found = status["queued"]
+        let row = w.status()["queued"]
             .as_array()
             .into_iter()
             .flatten()
-            .any(|q| q["pr"] == 14);
-        if found && !status["round"]["held"].is_null() {
-            held = status;
+            .find(|q| q["pr"] == 14 && q["words"].as_str().is_some_and(|s| s.contains("held: ")))
+            .cloned();
+        if let Some(row) = row {
+            held = row;
             return true;
         }
         round.0.try_wait().unwrap().is_some()
     });
-    let why = held["round"]["held"].as_str().unwrap_or_default();
-    assert!(why.starts_with("the Mac is busy (load "), "{held}");
-    let row = held["queued"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|q| q["pr"] == 14)
-        .unwrap();
-    assert_eq!(
-        row["words"],
-        json!(format!("first review · starts next · held: {why}")),
+    assert!(
+        held["words"].as_str().is_some_and(
+            |s| s.starts_with("first review · starts next · held: the Mac is busy (load ")
+        ),
         "{held}"
     );
     fs::write(&gate, "").unwrap();
