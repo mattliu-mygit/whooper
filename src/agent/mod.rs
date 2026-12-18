@@ -166,8 +166,9 @@ pub enum Job<'a> {
     /// directory, the checkout folder it works in, when it has one (src/ask_workspace.rs), the
     /// session of its conversation it resumes, when it has one (ask_session), and, for a fix agent's
     /// (src/fixes.rs), the folder of the approvals it waits on at fixes_level ask (src/approvals.rs).
-    /// A swarm agent's on a provider runs in an environment of its own there, as a review's agent step
-    /// does (once::on_provider), at its AI's review_level (src/swarm_place.rs).
+    /// An ask on a provider runs in an environment of its own there, as a review's agent step does
+    /// (once::on_provider): a swarm agent's at its AI's review_level (src/swarm_place.rs), any other at
+    /// full (src/ask_place.rs), each resuming its conversation's carried session.
     Ask {
         prompt: &'a Path,
         answer: &'a Path,

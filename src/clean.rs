@@ -482,10 +482,11 @@ pub(crate) fn shown(path: &Path) -> String {
     }
 }
 
-/// The environments and snapshots that reviews and swarms which no longer run left on the providers
-/// eevee's config names for Whooper's reviews and swarms (src/review/env_place.rs,
-/// src/swarm_place.rs), each provider once. Fails once each provider was looked at, when one failed.
-fn provider_leftovers(state: &Path, yes: bool) -> Result<()> {
+/// The environments that reviews, swarms, and asks which no longer run left on the providers eevee's
+/// config names for Whooper's reviews and swarms (src/review/env_place.rs, src/swarm_place.rs,
+/// src/ask_place.rs), and the setup snapshots older than days, which reviews keep for their asks,
+/// each provider once. Fails once each provider was looked at, when one failed.
+fn provider_leftovers(state: &Path, days: i64, yes: bool) -> Result<()> {
     let mut specs: Vec<eevee_sandbox::config::ProviderSpec> = Vec::new();
     for job in ["review", "swarm"] {
         if let Some(spec) = config::provider_for(job)?
@@ -496,18 +497,25 @@ fn provider_leftovers(state: &Path, yes: bool) -> Result<()> {
     }
     let mut failed = Ok(());
     for spec in &specs {
-        if let Err(e) = leftovers_on(spec, state, yes) {
+        if let Err(e) = leftovers_on(spec, state, days, yes) {
             failed = Err(e);
         }
     }
     failed
 }
 
-/// What leftovers_on provider spec found: those run.json's place records, and those the provider lists
-/// with Whooper's owner and product labels, of runs no review runs and whose swarm snapshot no
-/// process uses. With yes, deletes them and drops from the records each whose delete succeeded. Says
-/// what it found, or why it found nothing.
-fn leftovers_on(spec: &eevee_sandbox::config::ProviderSpec, state: &Path, yes: bool) -> Result<()> {
+/// What leftovers_on provider spec found: the environments run.json's place records, and those the
+/// provider lists with Whooper's owner and product labels, of runs no review runs and whose snapshot
+/// no swarm agent or ask uses, and the snapshots of such runs made more than days ago, or at a time
+/// run.json doesn't record, as a review that was killed before Whooper kept snapshots left. With yes,
+/// deletes them and drops from the records each whose delete succeeded. Says what it found, or why it
+/// found nothing, and how many snapshots it keeps.
+fn leftovers_on(
+    spec: &eevee_sandbox::config::ProviderSpec,
+    state: &Path,
+    days: i64,
+    yes: bool,
+) -> Result<()> {
     let mut live = live_runs(state);
     if !live.complete {
         println!(
@@ -520,6 +528,8 @@ fn leftovers_on(spec: &eevee_sandbox::config::ProviderSpec, state: &Path, yes: b
     // Each environment and snapshot, with the run folder that records it, if any.
     let mut environments: Vec<(String, Option<PathBuf>)> = Vec::new();
     let mut snapshots: Vec<(String, PathBuf)> = Vec::new();
+    let mut kept = 0;
+    let old = jiff::Timestamp::now().as_second() - days * 24 * 3600;
     for run in fsx::entries(&state.join("runs")) {
         if live.runs.contains(&fsx::name_of(&run)) {
             continue;
@@ -544,7 +554,10 @@ fn leftovers_on(spec: &eevee_sandbox::config::ProviderSpec, state: &Path, yes: b
             }
         }
         if let Some(id) = place["snapshot"].as_str() {
-            snapshots.push((id.to_string(), run.clone()));
+            match place[crate::review::env_place::SNAPSHOT_AT].as_i64() {
+                Some(at) if at > old => kept += 1,
+                _ => snapshots.push((id.to_string(), run.clone())),
+            }
         }
     }
     let labels = std::collections::BTreeMap::from([
@@ -568,6 +581,13 @@ fn leftovers_on(spec: &eevee_sandbox::config::ProviderSpec, state: &Path, yes: b
             environments.push((env.id.0, run));
         }
     }
+    if kept > 0 {
+        println!(
+            "Kept {} on provider {} for asks about the reviews that made them, younger than [ask] provider_snapshot_days = {days} days.",
+            fsx::plural(kept, "setup snapshot", "setup snapshots"),
+            spec.name
+        );
+    }
     if environments.is_empty() && snapshots.is_empty() {
         println!(
             "No environments on provider {} of reviews and swarms that no longer run.",
@@ -577,14 +597,14 @@ fn leftovers_on(spec: &eevee_sandbox::config::ProviderSpec, state: &Path, yes: b
     }
     if !yes {
         println!(
-            "Would delete {} and {} on provider {} of reviews and swarms that no longer run: whooper clean --yes deletes them.",
+            "Would delete {} and {} on provider {} of reviews and swarms that no longer run, the snapshots older than {days} days: whooper clean --yes deletes them.",
             fsx::plural(environments.len(), "environment", "environments"),
             fsx::plural(snapshots.len(), "snapshot", "snapshots"),
             spec.name,
         );
         return Ok(());
     }
-    use crate::review::env_place::{remove_environment, set_snapshot};
+    use crate::review::env_place::{drop_snapshot, remove_environment};
     use eevee_sandbox::types::{EnvironmentId, SnapshotId};
     let (mut deleted, mut gone, mut failed) = (0, 0, 0);
     for (id, run) in environments {
@@ -610,7 +630,7 @@ fn leftovers_on(spec: &eevee_sandbox::config::ProviderSpec, state: &Path, yes: b
             }
             _ => {
                 gone += 1;
-                let _ = set_snapshot(&run, &spec.name, None);
+                let _ = drop_snapshot(&run, &spec.name);
             }
         }
     }
@@ -636,13 +656,15 @@ fn leftovers_on(spec: &eevee_sandbox::config::ProviderSpec, state: &Path, yes: b
 }
 
 /// whooper clean --run <id> [--after <pid>], which a stop of the review run_id starts in a session of
-/// its own (env_place::spawn_reaper): deletes the environments of the run's its provider lists and
-/// the snapshot its run.json records, and the records of those it deleted, all within REAP_LIMIT;
-/// then, once the review, after, ended, or 10 seconds passed, does so again, for what the review made
-/// as it stopped. It ignores the signals that stop a review, so the stop that started it doesn't end it.
-/// With --ask <n>, which a stop of a swarm agent's ask starts, it deletes only the environments of
-/// that ask's, on the swarm's provider, and in its last pass takes the ask, after, out of the users of
-/// the swarm's snapshot, deleting the snapshot once no other process uses it (src/swarm_place.rs).
+/// its own (env_place::spawn_reaper), as does Remove: deletes the environments of the run's its
+/// provider lists and the snapshot its run.json records, and the records of those it deleted, all
+/// within REAP_LIMIT; then, once the review, after, ended, or 10 seconds passed, does so again, for
+/// what the review made as it stopped. It ignores the signals that stop a review, so the stop that
+/// started it doesn't end it. With --ask <n>, which a stop of a swarm agent's or another ask's on a
+/// provider starts, it deletes only the environments of that ask's, and in its last pass takes the
+/// ask, after, out of the users of the run's snapshot, which stays (src/swarm_place.rs). The provider
+/// is the one run.json's place names, else the one eevee's config names for reviews, or swarms for
+/// --ask.
 pub fn reap(run_id: &str, after: Option<i32>, ask: Option<u64>) -> Result<()> {
     use crate::review::env_place::{self, REAP_LIMIT};
     use eevee_sandbox::types::SnapshotId;
@@ -651,15 +673,19 @@ pub fn reap(run_id: &str, after: Option<i32>, ask: Option<u64>) -> Result<()> {
     let deadline = std::time::Instant::now() + REAP_LIMIT;
     let state = config::state_dir();
     let run = state.join("runs").join(run_id);
-    let job = if ask.is_some() { "swarm" } else { "review" };
-    let Some(spec) = config::provider_for(job)? else {
+    let named = fsx::read_json(&run.join("run.json"))
+        .and_then(|r| r["place"]["provider"].as_str().map(str::to_string));
+    let spec = match named {
+        Some(name) => config::provider_named(&name)?,
+        None => config::provider_for(if ask.is_some() { "swarm" } else { "review" })?,
+    };
+    let Some(spec) = spec else {
         return Ok(());
     };
     let provider = Arc::new(env_place::spawn(&spec)?);
     let owner = env_place::owner(&state);
     let mut labels = env_place::run_labels(&owner, run_id);
     if let Some(n) = ask {
-        labels.insert("job".into(), "swarm".into());
         labels.insert("ask".into(), n.to_string());
     }
     let pass = || {
@@ -687,7 +713,7 @@ pub fn reap(run_id: &str, after: Option<i32>, ask: Option<u64>) -> Result<()> {
                 spec.name
             ),
         }
-        // A swarm's snapshot goes only once no agent uses it, which the last pass sees.
+        // An ask's stop leaves the snapshot to the run's other asks.
         let snapshot = fsx::read_object(&run.join("run.json"))
             .and_then(|r| r.get("place")?["snapshot"].as_str().map(str::to_string))
             .filter(|_| ask.is_none());
@@ -699,7 +725,7 @@ pub fn reap(run_id: &str, after: Option<i32>, ask: Option<u64>) -> Result<()> {
                         eprintln!("whooper-clean: couldn't delete snapshot {id}: {e}")
                     }
                     _ => {
-                        let _ = env_place::set_snapshot(&run, &name, None);
+                        let _ = env_place::drop_snapshot(&run, &name);
                         eprintln!("whooper-clean: deleted snapshot {id}");
                     }
                 }
@@ -723,16 +749,7 @@ pub fn reap(run_id: &str, after: Option<i32>, ask: Option<u64>) -> Result<()> {
         pass();
     }
     if let (Some(_), Some(pid)) = (ask, after) {
-        crate::swarm_place::release(&run, pid as i64, |id| match provider.delete_snapshot(id) {
-            Err(e) if e.kind != eevee_sandbox::error::ErrorKind::NotFound => {
-                eprintln!("whooper-clean: couldn't delete snapshot {}: {e}", id.0);
-                false
-            }
-            _ => {
-                eprintln!("whooper-clean: deleted snapshot {}", id.0);
-                true
-            }
-        });
+        crate::swarm_place::release(&run, pid as i64);
     }
     Ok(())
 }
@@ -742,7 +759,8 @@ pub fn clean(yes: bool) -> Result<()> {
     let state = &whooper.state;
     let swept = sweep(state, yes)?;
     // A provider's failure is reported once the rest of the summary is printed.
-    let provider_failed = provider_leftovers(state, yes).err();
+    let provider_failed =
+        provider_leftovers(state, whooper.limits.provider_snapshot_days, yes).err();
     if let Some(e) = &provider_failed {
         eprintln!("{}", e.message);
     }

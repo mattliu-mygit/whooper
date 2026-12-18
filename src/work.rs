@@ -805,12 +805,14 @@ pub fn remove(
     } else {
         queued()?.into_iter().find(|w| w.pr == name)
     };
+    let mut removed_run = None;
     let head = match &waiting {
         Some(waiting) => str_of(&waiting.item, "head_sha")
             .unwrap_or_default()
             .to_string(),
         None => {
             let run_id = pr.run("whooper-remove", "remove, and no review waiting to start")?;
+            removed_run = Some(run_id.to_string());
             ended_head(state, run_id, "whooper-remove", "remove")?
         }
     };
@@ -824,6 +826,9 @@ pub fn remove(
         at,
     };
     crate::intent::write(state, &pr.repo, pr.pr, &removed)?;
+    if let Some(run_id) = &removed_run {
+        crate::review::env_place::delete_snapshot_later(run_id, &state.join("runs").join(run_id));
+    }
     // The running round drops a review its queue holds; this waits for it, so whooper status agrees
     // once it ends.
     if waiting.is_some() {
@@ -849,6 +854,7 @@ fn remove_local(state: &Path, run_id: &str, undo: bool) -> Result<String> {
         return Ok(format!("{run_id} is already marked as removed"));
     }
     fs::write(&mark, "")?;
+    crate::review::env_place::delete_snapshot_later(run_id, &run);
     Ok(format!(
         "marked {run_id} as removed; its files stay, and bin/whooper remove {run_id} --undo unmarks it"
     ))

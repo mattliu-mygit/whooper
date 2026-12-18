@@ -1198,7 +1198,9 @@ the manifest's `done` action, Mark done in a row's ⋯ menu.
 it saves `{"state": "removed", "head": <commit>, "at": <Unix seconds>}` as the PR's `intent.json`, so
 whooper-status still lists the review, with `hold` `"removed"`, `removed_by_user` true, and
 `needs_you` false, and whooper-show gives `removed_by_user` true. The run's files and the records
-stay. `bin/whooper remove <run-id> --undo` deletes the file.
+stay, but for the setup snapshot a review on a provider keeps for its asks: Remove starts `whooper
+clean --run <run-id>`, which deletes it on the provider, so asks about the review run on this Mac
+from then on, even after an undo. `bin/whooper remove <run-id> --undo` deletes the file.
 
 `bin/whooper remove owner/repo#12` takes the PR off at the head of its review that waits to start, as
 whooper-status lists it under `queued`, such as a review you requested that has no run yet, or else at
@@ -1261,7 +1263,9 @@ whose `findings.json` is missing or holds no findings Whooper can read, such as 
 also names the review agent's `stderr.log` and `stdout.log`, which may say why, and
 `findings.invalid.json`, the findings that did not fit the schema.
 
-The run works as in a normal Claude Code, Devin, or Codex session at the PR's head, but in Claude's
+An ask about a review that ran on a provider runs on that provider, each message in an environment
+of its own, as [Asks on a provider](#asks-on-a-provider) says; the rest of this section is of an ask
+on this Mac. The run works as in a normal Claude Code, Devin, or Codex session at the PR's head, but in Claude's
 auto mode, Devin's smart mode, or Codex's workspace-write sandbox, and with GitHub only read, through
 Whooper ([Approvals](#approvals)): it may build, run the tests, write a test, break a line to see whether a
 test fails, and run scripts, and its answer says each command it ran and the result. Before it starts, whooper ask gives the conversation a workspace:
@@ -1358,7 +1362,8 @@ whose page the user leaves, by opening another review, reloading the page, or op
 Prompting Time's plugins, keeps running and saves its answer, since Prompting Time runs the command
 apart from the page. Each record holds `id`, its number, `thread`, the number of the ask that started
 its conversation (its own for a new one), `question`, `finding` (its ID or null), `quote` and `from`
-(or null), `agent`, `started_at`, and once it ends `ended_at`, both in UTC, and for an answer
+(or null), `agent`, `place` (the provider it ran on, if any) or `place_note` (why it ran on this Mac
+when its conversation ran on a provider) once it ends, `started_at`, and once it ends `ended_at`, both in UTC, and for an answer
 `transcript`, the transcript's path. `asks/<n>.prompt.md` is the run's prompt. A run that passes
 `[ask] timeout_minutes` (30 by default, at most 60) is stopped with everything it started, or kept from starting
 when the limit passes before it starts, and, like a run that fails, saves `failed`; its number is
@@ -3489,15 +3494,22 @@ of its remaining reviews, which wait for the next round with that cause, and eac
 says `held: the provider has no room`. The next round tries them again. Whooper asks the provider
 nothing before a review to check for room, since another client could take it in between. A step
 environment (connections, test-gaps, examples, mutation) the provider has no room for only leaves that step out,
-as any failed step does. The review's end deletes the snapshot and what the provider still lists
-of the run. A stop, a round's or Prompting Time's, gives the review 4 seconds before a SIGKILL ends
+as any failed step does. The review's end deletes what the provider still lists of the run's
+environments and keeps the setup snapshot, which `run.json`'s `place` records with the image's
+`PATH` the setup saw (`snapshot_path`) and when it was made (`snapshot_at`, Unix seconds), for the
+review's asks and swarms ([Asks on a provider](#asks-on-a-provider)). Remove deletes it, and so do
+`whooper clean --run <run-id>` and, once it is older than `[ask] provider_snapshot_days` (14 days by
+default), `whooper clean --yes`. A stop, a round's or Prompting Time's, gives the review 4 seconds before a SIGKILL ends
 it with its provider, so the stop also starts `whooper clean --run <run-id>` in a session of its
 own, which the SIGKILL doesn't reach: it deletes the run's environments, as the provider lists them,
 and its snapshot, within 30 seconds, waiting up to 10 seconds for the review to end so what it made
 as it stopped goes too, and logs to the run's `provider-cleanup.log`. `whooper clean` lists what
-reviews and swarms that no longer run left on the provider, by `run.json` and by the provider's list of
-Whooper's labels, and `whooper clean --yes` deletes it, keeping in `run.json` what it couldn't
-delete; a provider it can't reach fails the command once the rest of its summary is printed.
+reviews, swarms, and asks that no longer run left on the provider, by `run.json` and by the
+provider's list of Whooper's labels, with the setup snapshots older than `[ask]
+provider_snapshot_days`, or that `run.json` records without `snapshot_at`, and says how many younger
+ones it keeps; `whooper clean --yes` deletes them, keeping in `run.json` what it couldn't delete,
+and leaves a run alone while a swarm agent or an ask uses its snapshot. A provider it can't reach
+fails the command once the rest of its summary is printed.
 
 #### Swarms on a provider
 
@@ -3513,28 +3525,73 @@ Devin, with the same warning a review on a provider gives). Its answer comes bac
 eevee's redaction, and nothing else of the environment does. Its environments carry the labels
 `owner`, `product=whooper`, `run`, `job=swarm`, `angle`, `ask`, and `phase` (`setup` or `swarm`).
 
-A swarm's agents start from one setup snapshot. A local review on the same provider whose
-`review-local --swarm` starts the swarm hands its snapshot over rather than delete it; any other
-swarm, as one the page starts, or `review-local --swarm` while reviews run on this Mac, makes its
-own, as a review does, in a setup environment of the first agent's, while its other agents wait for
-it; what that setup prints goes to `swarm-setup.log`, beside the review's `setup.log`, which the
+A swarm's agents start from one setup snapshot: the one the review keeps when it ran on the same
+provider, as `review-local --swarm` with reviews on that provider has it; any other swarm, as one
+of a review that ran on this Mac, makes its own, as a review does, in a setup environment of the
+first agent's, while its other agents wait for it, and `run.json` keeps it as it keeps a review's; what that setup prints goes to `swarm-setup.log`, beside the review's `setup.log`, which the
 prompt names. When that setup fails, the agents that waited for it fail with its error rather than
 run it again; a later swarm tries again. A snapshot `run.json` still records from a review that
-was killed, or whose delete failed, is deleted, and the swarm makes its own. `run.json`'s `place` records the snapshot and the processes that use it, and `ran` records
+was killed before Whooper recorded its image's `PATH` is deleted, and the swarm makes its own.
+`run.json`'s `place` records the snapshot and the processes that use it, and `ran` records
 `"swarm": "provider"` (and `"swarm setup"` when the swarm made its own); each agent takes itself
-out as it ends, and the last one deletes the snapshot. The setup and the agent share the agent's
-time limit. A stop of an agent's ask starts `whooper clean --run <run-id> --ask <n>` in a session
-of its own, which deletes that agent's environments within 30 seconds, and the snapshot once no
-other agent uses it. `whooper clean` leaves a run alone while a process uses its snapshot, and
-deletes what a killed agent left once none does.
+out as it ends, and the snapshot stays for the agents' follow-ups. The setup and the agent share
+the agent's time limit. A stop of an agent's ask starts `whooper clean --run <run-id> --ask <n>` in
+a session of its own, which deletes that agent's environments within 30 seconds. `whooper clean`
+leaves a run alone while a process uses its snapshot, and deletes what a killed agent left once
+none does.
 
 A swarm's agents run all on the provider or all on this Mac, never some of each, as a review's
 steps do: an agent the provider has no room for fails, saying so, and Retry asks again there. A
-follow-up in a swarm agent's conversation is an ask, which runs on this Mac, in a swarm checkout
-folder, from the conversation so far: the agent's changes stayed in its environment, which is gone.
+follow-up in a swarm agent's conversation is an ask, which runs there too, resuming the agent's
+session with its changes to the checkouts ([Asks on a provider](#asks-on-a-provider)).
 
-Asks run on this Mac only for now: with eevee's config naming a provider for `[whooper] ask`, or as
-its `default`, an ask is refused, saying it runs locally only for now.
+#### Asks on a provider
+
+An ask runs where its review ran ([Ask about a review](#ask-about-a-review)): a new conversation
+about a review whose agent ran on a provider (`run.json`'s `place.ran.agent`) runs on that provider,
+and each later message of a conversation runs where its first did, which that ask's record names as
+`place`, such as `"place": "coreweave"`. A swarm agent's conversation runs where the swarm ran. The fix
+conversation ([Fix the comments](#fix-the-comments-fixes)) and a change capture's run on this Mac: the
+fix agent pushes with your git login, which never goes into a provider's environment, and a capture's
+frames are read from this Mac's checkout. `[whooper] ask` in eevee's config moves no ask; while it
+names a provider, `whooper ask --fixes` is refused, saying the fix conversation runs on this Mac only.
+
+Each message runs in an environment of its own from the review's setup snapshot, as a swarm agent
+does, after the repo's `start` command, reaching only `review_network`'s hosts and holding only the
+agent's login secret, with the review's record at `/whooper/run` and the checkouts at
+`/workspace/head`, where it starts, and `/workspace/base`. It runs at level `full` on every AI, the
+environment being what bounds it, as a review at `full` there: Devin runs `devin -p` in dangerous mode
+with `--resume`, never its ACP server, so the answer comes once the run ends. Its answer comes back
+through eevee's redaction, and the environment is deleted once it ends, so nothing is left on the
+provider between messages. What the conversation needs next time comes back to the run's `asks/`
+folder instead:
+
+- `<thread>.state.tar.gz`: the CLI's session, which eevee packs from the run's home after the CLI and
+  restores before the next message's CLI, never with its login (eevee's README, Session carry), with
+  the session's ID and the drafts as it started in `<thread>.state.json`. `<thread>` is the number of
+  the conversation's first ask.
+- `<thread>.workspace.tar.gz`: what the agent changed in the checkouts, as `head.patch` and
+  `base.patch`, binary `git diff`s of each checkout's files, untracked ones included and ignored
+  ones, such as builds, left out, against the snapshot's. Before the CLI, a command records each
+  checkout's files as the snapshot has them and applies the patches; after it, another writes them
+  again, each a file the redaction reads back. When either patch no longer applies, as when the
+  snapshot changed, neither is applied, and the answer starts with "The conversation's earlier
+  edits no longer apply to the review's checkouts, so this answer started from the PR's head."
+
+Builds, databases, and what `start` runs don't carry: the next message runs `start` again. A message
+holds the conversation's flock, `<thread>.state.lock`, while it runs, so of two follow-ups sent at once
+the second resumes what the first saved. A message that was stopped, timed out, or ended before its
+CLI did saves nothing, so the next resumes what the last whole message saved; Stop deletes the
+message's environment within 30 seconds, as a swarm agent's stop does. Each message waits for its
+environment to start, about 10 to 20 seconds on CoreWeave. Its environment carries the labels
+`owner`, `product=whooper`, `run`, `job=ask`, `ask`, and `phase=ask`.
+
+A message whose conversation can't go on there runs on this Mac, in a checkout folder of its
+conversation's, from the conversation so far, and its record's `place_note` says why, such as "This
+answer ran on this Mac, not on provider coreweave, where the review ran: the review's setup snapshot
+there is gone, as Remove and whooper clean delete it, so the conversation's earlier edits don't carry
+here."; so does one whose provider eevee's config no longer names, or whose repo has no environment
+file.
 
 ## Approvals
 

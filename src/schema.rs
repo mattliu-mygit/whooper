@@ -455,11 +455,10 @@ mod tests {
                 "section": "whooper",
                 "jobs": [
                     {"key": "review", "label": "Reviews"},
-                    {"key": "ask", "label": "Asks", "local_only": true},
                     {"key": "swarm", "label": "Swarms"}
                 ]
             }),
-            "the Settings screen lists the jobs config::provider_for reads, Asks local only"
+            "the Settings screen lists the jobs config::provider_for reads; an ask runs where its review ran"
         );
         let mut no_page = manifest.clone();
         no_page.as_object_mut().unwrap().remove("page");

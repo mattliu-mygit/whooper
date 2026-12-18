@@ -151,9 +151,10 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
             // session (session.rs): at full, the default, Claude's bypassPermissions mode; at ask,
             // its default mode, whose prompts wait on the user. At every level it is denied every
             // Slack tool and the deny rules (super::deny), which hold in bypassPermissions mode too.
-            // A swarm agent on a provider runs at review_level, denied what a fix agent is.
+            // On a provider a swarm agent runs at review_level and any other ask at full, denied
+            // what a fix agent is (once::ask_level).
             let (level, allow_full_locally) =
-                super::once::ask_level(whooper, "claude", fix.is_some(), place.is_some());
+                super::once::ask_level(whooper, "claude", fix.is_some(), place);
             let folder = s.empty_folder()?;
             s.path = Some(tools_path(&folder, s.env, &ASK_TOOLS)?);
             let trees = crate::ask_trees::dir();

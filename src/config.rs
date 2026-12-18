@@ -28,6 +28,9 @@ pub const ASK_TIMEOUT_MINUTES: i64 = 30;
 /// each starts in a session of its own, so the agent would keep running. This limit keeps each one
 /// stopping its agent itself first, with 30 minutes left for its checkout, stack reads, and cleanup.
 pub const MAX_ASK_MINUTES: f64 = 60.0;
+/// How many days whooper clean leaves a review's setup snapshot on its provider, for the review's
+/// asks there, when the config's [ask] leaves out provider_snapshot_days (src/clean.rs).
+pub const PROVIDER_SNAPSHOT_DAYS: i64 = 14;
 /// A fix agent's time limit (whooper fixes) when the config's [fixes] leaves out timeout_minutes.
 pub const FIXES_TIMEOUT_MINUTES: f64 = 30.0;
 /// How long a review, and an ask, may show no activity before its watchdog calls it stalled
@@ -311,6 +314,9 @@ pub struct Limits {
     /// [review] and [ask] stall_minutes.
     pub review_stall: f64,
     pub ask_stall: f64,
+    /// [ask] provider_snapshot_days: how many days whooper clean leaves a review's setup snapshot on
+    /// its provider for its asks.
+    pub provider_snapshot_days: i64,
     /// [review] local_parallel and provider_parallel: how many reviews a round runs at once on this
     /// Mac, and on a provider (round::parallel_for).
     pub local_parallel: usize,
@@ -550,6 +556,16 @@ pub fn check(values: &Object) -> Result<Limits> {
             config_path().display()
         )
     };
+    let provider_snapshot_days = match table(values, "ask").get("provider_snapshot_days") {
+        None => Some(PROVIDER_SNAPSHOT_DAYS),
+        given => whole(given),
+    };
+    let Some(provider_snapshot_days) = provider_snapshot_days.filter(|&n| n >= 1) else {
+        fail!(
+            "whooper: [ask] provider_snapshot_days takes a whole number of days, at least 1; see {}",
+            config_path().display()
+        )
+    };
     // [review] parallel, local_parallel's old name, counts while local_parallel is absent.
     let review_table = table(values, "review");
     let key = if review_table.contains_key("local_parallel") {
@@ -760,6 +776,7 @@ pub fn check(values: &Object) -> Result<Limits> {
         ask,
         review_stall,
         ask_stall,
+        provider_snapshot_days,
         local_parallel: local_parallel as usize,
         provider_parallel: provider_parallel as usize,
         sessions: sessions as usize,
@@ -1196,10 +1213,11 @@ pub fn read_settings(values: &Object) -> Result<Value> {
     );
     with(
         "ask",
-        json!({"timeout_minutes": ASK_TIMEOUT_MINUTES, "stall_minutes": ASK_STALL_MINUTES})
-            .as_object()
-            .cloned()
-            .unwrap(),
+        json!({"timeout_minutes": ASK_TIMEOUT_MINUTES, "stall_minutes": ASK_STALL_MINUTES,
+               "provider_snapshot_days": PROVIDER_SNAPSHOT_DAYS})
+        .as_object()
+        .cloned()
+        .unwrap(),
     );
     // As check reads it: agents left out starts one agent per angle, up to the default.
     let angles = table(values, "swarm")
@@ -1409,12 +1427,36 @@ pub fn provider_for(job: &str) -> Result<Option<eevee_sandbox::config::ProviderS
         .map_err(|e| fsx::Exit::new(1, format!("whooper: eevee's config: {}", e.message)))
 }
 
-/// Refuses job, an ask, when eevee's config names a provider for it: asks run on this Mac only for
-/// now.
-pub fn local_only(job: &str) -> Result<()> {
-    if let Some(provider) = provider_for(job)? {
+/// The provider named name in eevee's config, as a job on it runs it, or None when the config has no
+/// [providers.<name>] table, such as for a review that ran on a provider since removed.
+pub fn provider_named(name: &str) -> Result<Option<eevee_sandbox::config::ProviderSpec>> {
+    let config = eevee_sandbox::config::Config::load()
+        .map_err(|e| fsx::Exit::new(1, format!("whooper: eevee's config: {}", e.message)))?;
+    let read = || -> std::result::Result<_, eevee_sandbox::error::Error> {
+        Ok(
+            match (
+                config.provider_command(name)?,
+                config.provider_options(name)?,
+            ) {
+                (Some(command), Some(options)) => Some(eevee_sandbox::config::ProviderSpec {
+                    name: name.to_string(),
+                    command,
+                    options,
+                }),
+                _ => None,
+            },
+        )
+    };
+    read().map_err(|e| fsx::Exit::new(1, format!("whooper: eevee's config: {}", e.message)))
+}
+
+/// Refuses a fix agent's ask when eevee's config names a provider for [whooper] ask: the fix
+/// conversation runs on this Mac only, since it pushes with the user's git login, which never goes
+/// into a provider's environment.
+pub fn fixes_local() -> Result<()> {
+    if let Some(provider) = provider_for("ask")? {
         fail!(
-            "whooper: eevee's config runs whooper's {job} on provider {}, but a {job} runs locally only for now; set [whooper] {job} = \"local\" in {}",
+            "whooper: eevee's config runs whooper's asks on provider {}, but the fix conversation runs on this Mac only, since it pushes with your git login; set [whooper] ask = \"local\" in {}",
             provider.name,
             eevee_config_path().display()
         )
@@ -2470,6 +2512,7 @@ mod tests {
                 ask: 10.0,
                 review_stall: REVIEW_STALL_MINUTES,
                 ask_stall: ASK_STALL_MINUTES,
+                provider_snapshot_days: PROVIDER_SNAPSHOT_DAYS,
                 local_parallel: 3,
                 provider_parallel: 5,
                 sessions: 1,
@@ -2509,6 +2552,7 @@ mod tests {
                 ask: 10.0,
                 review_stall: REVIEW_STALL_MINUTES,
                 ask_stall: ASK_STALL_MINUTES,
+                provider_snapshot_days: PROVIDER_SNAPSHOT_DAYS,
                 local_parallel: 3,
                 provider_parallel: 5,
                 sessions: 1,

@@ -147,11 +147,10 @@ pub fn ask(args: &[String]) -> Result<()> {
             "--capture and --fixes start a conversation with their brief, so they take no question, --swarm, --finding, --quote, --thread, --retry, --stop, --resume, or --queue, nor each other",
         ));
     }
-    // Every form but a stop and a change to the queue runs an agent, which runs on this Mac only, but
-    // for a swarm agent's, which runs where [whooper] swarm says (src/swarm_place.rs); a retry is
-    // checked once its record is read.
-    if stop.is_none() && queue.is_none() && swarm.is_none() && retry.is_none() {
-        crate::config::local_only("ask")?;
+    // The fix conversation runs on this Mac only (src/ask_place.rs); a retry is checked once its
+    // record is read.
+    if fixes.is_some() {
+        crate::config::fixes_local()?;
     }
     let swarm = match swarm {
         None if fixes.is_some() => Some(&crate::swarm::FIXES),
@@ -340,23 +339,23 @@ pub fn ask(args: &[String]) -> Result<()> {
             run.display()
         )));
     }
-    // A swarm agent's own run, its first ask or a retry of it, runs where [whooper] swarm says; any
-    // other ask, a follow-up in its conversation too, on this Mac.
-    let swarm_agent = match &retry {
-        Some(n) => n
-            .parse::<u64>()
-            .ok()
-            .and_then(|n| read_ask(&run.join("asks").join(format!("{n}.json"))))
-            .is_some_and(|old| crate::swarm_place::is_agent(&old)),
+    // A swarm agent's own run, its first ask or a retry of it, runs where [whooper] swarm says, which
+    // refuses a repo or an AI that can't run there before any record is saved; every other ask runs
+    // where src/ask_place.rs says.
+    let old = retry
+        .as_ref()
+        .and_then(|n| n.parse::<u64>().ok())
+        .and_then(|n| read_ask(&run.join("asks").join(format!("{n}.json"))));
+    if old.as_ref().is_some_and(|old| old["fixes"].is_u64()) {
+        crate::config::fixes_local()?;
+    }
+    let swarm_agent = match &old {
+        Some(old) => crate::swarm_place::is_agent(old),
         None => swarm.is_some_and(|angle| crate::swarm::angle(angle.id).is_some()),
     };
-    if retry.is_some() && !swarm_agent {
-        crate::config::local_only("ask")?;
+    if swarm_agent {
+        crate::swarm_place::place(&whooper, &run, &agent)?;
     }
-    let chosen = match swarm_agent {
-        true => crate::swarm_place::place(&whooper, &run, &agent)?,
-        false => None,
-    };
     proc::catch_signals();
     let work = tempfile::tempdir()?;
     let asks = run.join("asks");
@@ -541,10 +540,11 @@ pub fn ask(args: &[String]) -> Result<()> {
     // A fix agent's conversation runs at fixes_level, its follow-ups too, which ask it to change a fix.
     let fix = record["fixes"].is_u64() || first.as_ref().is_some_and(|r| r["fixes"].is_u64());
     let mut workspace = None;
+    let mut placed = Placed::default();
     let outcome = run_ask(
         &whooper,
         &agent,
-        chosen,
+        &mut placed,
         work.path(),
         &AskRun {
             run: &run,
@@ -590,6 +590,12 @@ pub fn ask(args: &[String]) -> Result<()> {
     }
     let object = record.as_object_mut().expect("the record is an object");
     object.remove("pid");
+    if let Some(name) = placed.provider {
+        object.insert("place".into(), json!(name));
+    }
+    if let Some(note) = placed.note {
+        object.insert("place_note".into(), json!(note));
+    }
     object.insert("ended_at".into(), json!(fsx::utc_stamp()));
     match &outcome {
         Ok(text) => {
@@ -933,13 +939,14 @@ const CONTINUE: &str = "Your last turn was cut off: Whooper lost the connection 
 /// conversation so far, and its steps say so. The run's answer so far and steps stream to
 /// asks/<n>.partial.md and asks/<n>.steps.txt meanwhile.
 ///
-/// A swarm agent on a provider (chosen) runs in an environment of its own there instead, from the
-/// swarm's snapshot (src/swarm_place.rs), with work holding what goes in, and no workspace or
-/// session: a retry starts anew with the whole prompt.
+/// An ask on a provider runs in an environment of its own there instead (src/ask_place.rs), from the
+/// review's or the swarm's snapshot (src/swarm_place.rs), with work holding what goes in, and the
+/// conversation's session and edits carried from its last message; placed says where it ran, and
+/// why on this Mac when its conversation ran on a provider.
 fn run_ask(
     whooper: &Whooper,
     agent: &str,
-    chosen: Option<crate::config::ReviewPlace>,
+    placed: &mut Placed,
     work: &Path,
     ask: &AskRun,
     workspace: &mut Option<crate::ask_workspace::Workspace>,
@@ -963,7 +970,17 @@ fn run_ask(
     // On a provider the setup and the agent share the ask's time limit.
     let provider_deadline = std::time::Instant::now() + Duration::from_secs_f64(minutes * 60.0);
     let steps = asks.join(format!("{n}.steps.txt"));
-    let remote = match chosen {
+    let record = read_ask(&asks.join(format!("{n}.json"))).unwrap_or_default();
+    let first = read_ask(&asks.join(format!("{thread}.json"))).unwrap_or_else(|| record.clone());
+    let place = crate::ask_place::place(whooper, run, agent, &record, &first, n, thread)?;
+    let mut note = None;
+    if let Some(why) = place.why_here {
+        eprintln!("whooper-ask: {why}");
+        note = Some(why.clone());
+        placed.note = Some(why);
+    }
+    // On a provider the conversation's messages run one at a time, each resuming what the last saved.
+    let (remote, carried) = match place.provider {
         Some(chosen) => {
             let _ = fsx::write_file(
                 &steps,
@@ -973,18 +990,34 @@ fn run_ask(
                 ),
                 false,
             );
-            let record = read_ask(&asks.join(format!("{n}.json"))).unwrap_or_default();
-            Some(crate::swarm_place::start(
-                whooper,
-                chosen,
-                run,
-                n,
-                record["swarm"]["angle"].as_str().unwrap_or_default(),
-                work,
-                provider_deadline,
-            )?)
+            placed.provider = Some(chosen.provider.name.clone());
+            let conversation =
+                crate::ask_place::Conversation::take(asks, thread, provider_deadline)?;
+            let carry = conversation.carry(agent, work)?;
+            let remote = match crate::swarm_place::is_agent(&record) {
+                true => crate::swarm_place::start(
+                    whooper,
+                    chosen,
+                    run,
+                    n,
+                    record["swarm"]["angle"].as_str().unwrap_or_default(),
+                    work,
+                    provider_deadline,
+                    carry.clone(),
+                )?,
+                false => crate::swarm_place::start_ask(
+                    whooper,
+                    chosen,
+                    run,
+                    n,
+                    work,
+                    provider_deadline,
+                    carry.clone(),
+                )?,
+            };
+            (Some(remote), Some((conversation, carry)))
         }
-        None => None,
+        None => (None, None),
     };
     // The workspace is taken before the stack is read, not beside it: a program another thread starts
     // meanwhile would hold a copy of each folder's flock from its fork to its exec, so a folder the take
@@ -1032,8 +1065,10 @@ fn run_ask(
     // which drafts the user changed meanwhile, with their text: told only that drafts.json changed, a
     // resumed session judged the review's comment instead of the user's edit (2026-12-01).
     let drafts = crate::prompt::draft_comments(run);
-    let session = workspace.as_ref().and_then(|w| w.session(agent));
-    let mut note = None;
+    let session = match &carried {
+        Some((conversation, _)) => conversation.session(agent),
+        None => workspace.as_ref().and_then(|w| w.session(agent)),
+    };
     match &session {
         Some(s) => {
             // The conversation's quote, which its first ask took, says which draft it is about.
@@ -1044,21 +1079,17 @@ fn run_ask(
                 from: first["from"].as_str(),
                 conversation: &[],
             };
-            fsx::write_file(
-                &prompt,
-                &crate::prompt::ask_resumed(
-                    run,
-                    question,
-                    &context,
-                    s.asked_at,
-                    s.drafts.as_ref(),
-                )?,
-                false,
-            )?
+            let resumed =
+                crate::prompt::ask_resumed(run, question, &context, s.asked_at, s.drafts.as_ref())?;
+            let resumed = match &remote {
+                Some(_) => crate::swarm_place::shown(&resumed, run),
+                None => resumed,
+            };
+            fsx::write_file(&prompt, &resumed, false)?
         }
         None => {
-            if workspace.is_some() && thread != n {
-                note = Some(SESSION_EXPIRED);
+            if (workspace.is_some() || remote.is_some()) && thread != n && note.is_none() {
+                note = Some(SESSION_EXPIRED.to_string());
             }
             fsx::write_file(&prompt, &whole(), false)?;
         }
@@ -1164,7 +1195,7 @@ fn run_ask(
     };
     let mut ended = attempt(
         session.as_ref().map(|s| s.id.as_str()),
-        note.into_iter().map(String::from).collect(),
+        note.into_iter().collect(),
     );
     // The agent no longer has the session, as when Claude Code deleted it after 30 days: the run exits
     // at once, having started none (agent::ask_session).
@@ -1197,7 +1228,7 @@ fn run_ask(
             break;
         }
         let k = watch.recoveries();
-        // A session on a provider went with its environment.
+        // A cut run on a provider saved no session (src/ask_place.rs), so it starts anew.
         let cut_session = crate::agent::ask_session(agent, prefix).filter(|_| remote.is_none());
         for file in fsx::entries(asks) {
             let name = fsx::name_of(&file);
@@ -1228,11 +1259,27 @@ fn run_ask(
     let _ = fs::remove_file(asks.join(format!("{n}.{RESUME}")));
     // Whatever the run ended with, the conversation's next ask resumes the session it ran in; one
     // without a folder to keep it in starts anew each time, as before sessions were kept. A session
-    // on a provider went with its environment.
-    if let Some(id) = crate::agent::ask_session(agent, prefix).filter(|_| remote.is_none()) {
-        match workspace.as_ref() {
-            Some(w) => w.keep_session(whooper, agent, &id, started, drafts.as_ref()),
-            None => crate::agent::forget_session(whooper, agent, &id),
+    // on a provider comes back as an archive, with what the agent changed in the checkouts, whenever
+    // its CLI ended (src/ask_place.rs).
+    drop(remote);
+    let mut stale = false;
+    match &carried {
+        Some((conversation, carry)) => {
+            stale = conversation.keep(
+                carry,
+                agent,
+                crate::agent::ask_session(agent, prefix),
+                started,
+                drafts.as_ref(),
+            )?;
+        }
+        None => {
+            if let Some(id) = crate::agent::ask_session(agent, prefix) {
+                match workspace.as_ref() {
+                    Some(w) => w.keep_session(whooper, agent, &id, started, drafts.as_ref()),
+                    None => crate::agent::forget_session(whooper, agent, &id),
+                }
+            }
         }
     }
     let code = match ended? {
@@ -1258,7 +1305,18 @@ fn run_ask(
             prefix.display()
         )));
     }
-    Ok(text.trim().to_string())
+    Ok(match stale {
+        true => format!("{}\n\n{}", crate::ask_place::STALE, text.trim()),
+        false => text.trim().to_string(),
+    })
+}
+
+/// Where an ask ran: the provider, or with None this Mac, and why on this Mac when its conversation
+/// ran on a provider (src/ask_place.rs), for its record.
+#[derive(Default)]
+struct Placed {
+    provider: Option<String>,
+    note: Option<String>,
 }
 
 /// The checkout folder of the ask's conversation (ask_workspace::take), for the review's head and
