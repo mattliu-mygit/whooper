@@ -145,13 +145,14 @@ describe("an approval", () => {
     expect(rowOf(UPLOAD)).not.toHaveTextContent("Sending…");
   }, 30_000);
 
-  it("stays on the review, with the error there, when the confirmation is cancelled", async () => {
+  it("stays on the review, saying nothing of it, when the confirmation is cancelled", async () => {
     const confirmSubmit = vi.fn().mockResolvedValue(false);
     const host = await approveFromTheList({ confirmSubmit });
     const bar = screen.getByRole("group", { name: "Your decision" });
-    expect(await within(bar).findByRole("alert")).toHaveTextContent("Nothing ran: the confirmation was cancelled.");
+    await waitFor(() => expect(confirmSubmit).toHaveBeenCalledOnce());
+    await waitFor(() => expect(within(bar).getByRole("button", { name: "Submit review" })).toBeEnabled(), SLOW);
+    expect(within(bar).queryByRole("alert")).not.toBeInTheDocument();
     expect(back()).toBeInTheDocument();
-    expect(confirmSubmit).toHaveBeenCalledOnce();
     expect(host.calls("submit")).toEqual([[RETRY_RUN]]);
 
     // Back to the list keeps the list as it was too, with no word of an approval.

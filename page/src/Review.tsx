@@ -379,24 +379,22 @@ function SubmitBar(props: { store: PageStore }) {
         <span>{decision.counts()}</span>
         <span class="w-radios" role="radiogroup" aria-label="Review">
           <label>
-            <input type="radio" name="event" checked={event() === "COMMENT" && !withFixes()} disabled={busy() || locked()} onChange={() => decision.choose("COMMENT")} />
+            <input type="radio" name="event" checked={event() === "COMMENT"} disabled={busy() || locked()} onChange={() => decision.choose("COMMENT")} />
             Comment
           </label>
           <label>
-            <input type="radio" name="event" checked={event() === "APPROVE" && !withFixes()} disabled={busy() || locked()} onChange={() => decision.choose("APPROVE")} />
+            <input type="radio" name="event" checked={event() === "APPROVE"} disabled={busy() || locked()} onChange={() => decision.choose("APPROVE")} />
             Approve
           </label>
-          <Show when={decision.fixable()}>
-            <label>
-              <input type="radio" name="event" checked={event() === "COMMENT" && withFixes()} disabled={busy() || locked()} onChange={() => decision.choose("COMMENT", true)} />
-              Comment with fixes committed
-            </label>
-            <label>
-              <input type="radio" name="event" checked={event() === "APPROVE" && withFixes()} disabled={busy() || locked()} onChange={() => decision.choose("APPROVE", true)} />
-              Approve with fixes committed
-            </label>
-          </Show>
         </span>
+        <Show when={decision.fixable()}>
+          <span class="w-radios">
+            <label>
+              <input type="checkbox" checked={withFixes()} disabled={busy() || locked()} onChange={(e) => decision.commitFixes(e.currentTarget.checked)} />
+              {decision.fixesLabel()}
+            </label>
+          </span>
+        </Show>
         <input
           class="w-message"
           aria-label="Review message"
@@ -406,9 +404,12 @@ function SubmitBar(props: { store: PageStore }) {
           onInput={(e) => decision.typeMessage(e.currentTarget.value)}
           onChange={() => decision.saveMessage()}
         />
-        <Button variant="primary" disabled={busy() || store.held() || locked() || decision.nothing()} onClick={() => decision.submit()}>
-          {busy() ? "Submitting…" : "Submit review"}
-        </Button>
+        {/* A refusal's own buttons stand in for Submit review; changing the choice clears it. */}
+        <Show when={!decision.offersWayPast()}>
+          <Button variant="primary" disabled={busy() || store.held() || locked() || decision.nothing()} onClick={() => decision.submit()}>
+            {busy() ? "Submitting…" : "Submit review"}
+          </Button>
+        </Show>
         <SubmitRefusal store={store} decision={decision} class="w-submit-line" />
         <MessageMarkers store={store} />
         <FixesLine store={store} />
