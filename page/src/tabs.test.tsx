@@ -170,7 +170,7 @@ describe("the page's tabs", () => {
   it("reruns a removed review from Past reviews, which puts it back in the list", async () => {
     const host = renderWithFakeHost({ openOnReady: "/" });
     await list("Ready to approve");
-    await choose(TITLE, "Remove from the list");
+    await choose(TITLE, "Remove");
     await said("Removed “refactor(cache): separate the cache configuration” from the list.");
     fireEvent.click(tab("Past reviews"));
     const removed = await list("Removed");
@@ -187,7 +187,7 @@ describe("the page's tabs", () => {
     const host = renderWithFakeHost({ openOnReady: "/" });
     await list("Ready to approve");
     fireEvent.click(screen.getByRole("button", { name: `Actions for ${TITLE}` }));
-    expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toEqual(["Open", "Select", "Park", "Remove from the list", "Rerun"]);
+    expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toEqual(["Open", "Select", "Park", "Rerun", "Remove"]);
     fireEvent.click(screen.getByRole("menuitem", { name: "Park" }));
     await said("Parked “refactor(cache): separate the cache configuration”.");
     // A parked review moves to Parked.
@@ -197,7 +197,7 @@ describe("the page's tabs", () => {
     await waitFor(() => expect(within(screen.getByRole("list", { name: "Ready to approve" })).getByRole("button", { name: CACHE })).toBeInTheDocument());
     expect(host.calls("park")).toEqual([[RUN], [RUN, "--undo"]]);
 
-    await choose(TITLE, "Remove from the list");
+    await choose(TITLE, "Remove");
     await said("Removed “refactor(cache): separate the cache configuration” from the list.");
     await waitFor(() => expect(screen.queryByRole("button", { name: CACHE })).not.toBeInTheDocument());
     expect(tab("Reviews")).toHaveTextContent("Reviews4");
@@ -409,7 +409,7 @@ describe("selecting rows to act on several reviews at once", () => {
       expect(box(0)).toBeChecked();
       expect(boxes(reviews).every((b) => shown(b))).toBe(true);
       expect(bar()).toHaveTextContent("1 selected in Ready to approve");
-      expect(barButtons()).toEqual(["Park", "Remove from the list", "Rerun", "Clear"]);
+      expect(barButtons()).toEqual(["Park", "Rerun", "Remove", "Clear"]);
 
       // Shift and a click checks every row of its section from the last one checked to it, and unchecks the same way.
       shiftClick(box(2));
@@ -427,7 +427,7 @@ describe("selecting rows to act on several reviews at once", () => {
       // A running review offers only Park; the bar offers each action that fits any checked row, with how many it fits.
       fireEvent.click(box(5));
       expect(box(5).closest("ul")).toHaveAttribute("aria-label", "Reviewing");
-      expect(barButtons()).toEqual(["Park all 2", "Remove 1 of 2 from the list", "Rerun 1 of 2", "Clear"]);
+      expect(barButtons()).toEqual(["Park all 2", "Rerun 1 of 2", "Remove 1 of 2", "Clear"]);
       fireEvent.click(box(0));
       expect(barButtons()).toEqual(["Park", "Clear"]);
       // A click selects the row it checks or unchecks, and x then checks it again.
@@ -479,7 +479,7 @@ describe("selecting rows to act on several reviews at once", () => {
     expect(host.calls("park").slice(1)).toEqual([["--item", first, "--item", second, "--undo"]]);
 
     select(first, second);
-    fireEvent.click(await barButton("Remove all 2 from the list"));
+    fireEvent.click(await barButton("Remove all 2"));
     const confirm = await screen.findByRole("alertdialog", { name: "Remove 2 reviews from the list?" });
     fireEvent.click(within(confirm).getByRole("button", { name: "Remove 2 reviews" }));
     await said("Removed 2 reviews from the list.");

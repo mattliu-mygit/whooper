@@ -206,8 +206,8 @@ describe("stacks in the lists", () => {
     await opened();
     click(screen.getByRole("button", { name: `Actions for the 2 PRs of stack ${REPO}#11 in Needs a look` }));
     const items = await screen.findAllByRole("menuitem");
-    expect(items.map((item) => item.textContent)).toEqual(["Park all 2", "Remove all 2 from the list", "Rerun all 2", "Select whole stack"]);
-    const rerun = items[2];
+    expect(items.map((item) => item.textContent)).toEqual(["Park all 2", "Rerun all 2", "Remove all 2", "Select whole stack"]);
+    const rerun = items[1];
     await waitFor(() => expect(rerun).not.toHaveAttribute("data-disabled"));
     click(rerun);
     await said("Queued 2 reruns; they start as slots free.");

@@ -18,7 +18,8 @@
 // by its handle and moves with Alt+↑, and the next round's drags up into the running round's, and
 // that an approval's command and answers wrap inside its banner in a narrow pane, and that in a
 // 480-pixel pane the tabs fold so the list's buttons stay inside it, the Ask panel covers the
-// review, and the Diff is unified. Run
+// review and no longer says to select text in it, the walkthrough's scroller ends above the folded
+// Decide button, and the Diff is unified. Run
 // `npx playwright install webkit` once, then `npm run check:webkit`.
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { createServer } from "node:http";
@@ -687,11 +688,19 @@ async function main() {
       const [panel, body] = await Promise.all([ask.boundingBox(), pane.frame.locator(".w-page-body").boundingBox()]);
       if (Math.abs(panel.x - body.x) > 1 || Math.abs(panel.width - body.width) > 1)
         throw new Error(`In a 480-pixel pane the Ask panel spans ${panel.x}–${panel.x + panel.width} of the review's ${body.x}–${body.x + body.width}, not all of it.`);
+      // The panel covers the review, so it doesn't offer to select text in it.
+      const hint = ask.locator(".ask-select-hint");
+      if ((await hint.count()) !== 1 || (await hint.isVisible()))
+        throw new Error("In a 480-pixel pane the Ask panel covers the review but still says to select text in it and press A.");
       await pane.frame.getByRole("button", { name: "Fold the Ask panel" }).click();
+      // The walkthrough's scroller ends above the folded Decide button, so the button covers none of its text or buttons.
+      const [scroller, corner] = await Promise.all([pane.frame.locator(".walk-scroll").boundingBox(), pane.frame.locator(".decide-corner").boundingBox()]);
+      if (scroller.y + scroller.height > corner.y + 0.5)
+        throw new Error(`In a 480-pixel pane the walkthrough scrolls down to ${scroller.y + scroller.height}, under the Decide button, which starts at ${corner.y}.`);
       await pane.frame.getByRole("button", { name: "Diff", exact: true }).click();
       await pane.frame.getByRole("group", { name: "Diff layout" }).getByRole("button", { name: "Unified", pressed: true }).waitFor();
       await pane.tab.close();
-      console.log("ok: in a 480-pixel pane the list's buttons stay inside it, the Ask panel covers the review, and the Diff is unified");
+      console.log("ok: in a 480-pixel pane the list's buttons stay inside it, the Ask panel covers the review without its hint to select text in it, the walkthrough ends above the Decide button, and the Diff is unified");
     }
   } finally {
     await browser.close();

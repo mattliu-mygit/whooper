@@ -7,6 +7,7 @@ import type { Ask } from "../protocol";
 import { ASK_WIDTH, askWidth } from "./askWidth";
 import { DRAFT_PREFIX } from "./answerDrafts";
 import { threadName } from "./Ask";
+import { usePageCss } from "../test/layout";
 import { enabled, fireEvent, follows, openReview, press, SLOW, walkthrough } from "../test/review";
 
 const RUN = NAME_RUN;
@@ -598,6 +599,32 @@ describe("drafting comments from an answer", () => {
     const both = "My own note\n\nAI comment (vetted)\n\nApproving.";
     await waitFor(() => expect(messages(host).at(-1)).toEqual([RUN, "message", both]));
     await waitFor(() => expect(box.value).toBe(both));
+  }, 30_000);
+});
+
+// In a narrow pane the Ask panel covers the review, so its hint to select text in the review and
+// press A pointed at nothing the user could see.
+describe("the Ask panel in a narrow pane", () => {
+  it("hides the hint to select text in the review while the panel covers the review", async () => {
+    const removeCss = usePageCss();
+    try {
+      openReview(RUN);
+      await walkthrough();
+      press("a");
+      const hint = await within(panel()!).findByText(/select text in the review and press A/);
+      expect(hint).toHaveClass("ask-select-hint");
+      expect(hint.textContent).toBe(", or select text in the review and press A");
+      expect(hint.parentElement).toHaveTextContent(/^Ask anything about this pull request, or select text in the review and press A\. /);
+      // The rule that covers the review with the panel hides the hint too; jsdom applies no container
+      // query, so check:webkit checks that it hides.
+      const covering = [...document.styleSheets]
+        .flatMap((sheet) => [...sheet.cssRules])
+        .filter((rule): rule is CSSGroupingRule & { conditionText: string } => "conditionText" in rule && /w-page-body \(max-width: 44rem\)/.test(String(rule.conditionText)));
+      const hidden = covering.flatMap((rule) => [...rule.cssRules]).find((rule) => rule instanceof CSSStyleRule && rule.selectorText === ".ask-select-hint") as CSSStyleRule | undefined;
+      expect(hidden?.style.display).toBe("none");
+    } finally {
+      removeCss();
+    }
   }, 30_000);
 });
 

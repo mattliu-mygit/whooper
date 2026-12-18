@@ -87,6 +87,8 @@ describe("how the changed code connects", () => {
     expect(signup).toHaveTextContent("api.signup calls projects.ValidateName");
     expect(within(panel()).getByRole("region", { name: "Calls or uses" })).toHaveTextContent("projects.ValidateName uses projects.namePattern");
 
+    // A link that names a symbol keeps the code's font, as the symbol beside it does.
+    expect(within(signup).getByRole("button", { name: "api.signup" })).toHaveClass("walk-link", "walk-link-code");
     fireEvent.click(within(signup).getByRole("button", { name: "api.signup" }));
     expect(node(/^api\.signup,/)).toHaveAttribute("aria-pressed", "true");
     expect(panel()).toHaveTextContent("internal/api/users.go:30 · unchanged, so the diff has none of its lines");

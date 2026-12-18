@@ -1002,7 +1002,8 @@ export function AskPanel(props: { ask: AskState; width?: AskWidth }) {
           <Show when={!thread() && !quote() && !asked()}>
             <EmptyState>
               <Show when={!store.isLocal()} fallback="Your agent reviewed this local work. Its swarm and capture agents' conversations show here; ask from the agent with whooper review-local.">
-              Ask anything about this pull request, or select text in the review and press A. {TITLE}'s agent answers from the review's record. Swarm starts agents that each try to break the PR from one angle, as many as Settings sets. Nothing posts.
+              {/* A narrow pane's panel covers the review, where no text can be selected, so the hint hides there (review.css). */}
+              Ask anything about this pull request<span class="ask-select-hint">, or select text in the review and press A</span>. {TITLE}'s agent answers from the review's record. Swarm starts agents that each try to break the PR from one angle, as many as Settings sets. Nothing posts.
               </Show>
             </EmptyState>
           </Show>

@@ -318,7 +318,7 @@ export function ExplainRow(props: { store: PageStore; unit: ExplainUnit }) {
                       {(caller) => (
                         <li>
                           <code class="walk-code">{caller.name}</code>{" "}
-                          <button type="button" class="walk-link" onClick={() => goTo(caller.path, caller.line)}>
+                          <button type="button" class="walk-link walk-link-code" onClick={() => goTo(caller.path, caller.line)}>
                             {caller.path.split("/").at(-1)}:{caller.line}
                             {inPatch(review()?.patch ?? "", caller.path, caller.line) && scope.open ? "" : " on GitHub"}
                           </button>{" "}

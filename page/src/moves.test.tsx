@@ -142,7 +142,7 @@ describe("moving reviews between sections", () => {
     await waitFor(() => expect(within(screen.getByRole("list", { name: "Needs a look" })).getByText("fix(store): make writers honor version constraints")).toBeInTheDocument());
 
     // Once the buttons are free again.
-    await waitFor(() => expect(within(sectionOf("parked")).getByRole("button", { name: "Remove from the list" })).toBeEnabled());
+    await waitFor(() => expect(within(sectionOf("parked")).getByRole("button", { name: "Remove" })).toBeEnabled());
     drag(PARKED, "look")();
     // Unparked, it goes back to the section its review puts it in, whichever it was dropped on.
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Moved #101 back to Ready to approve."));
@@ -174,7 +174,7 @@ describe("moving reviews between sections", () => {
 
     // Parked again, its ⋯ menu unparks it or reruns it, and it moves only back into the queue, where
     // a drop reruns it.
-    const free = () => waitFor(() => expect(within(sectionOf("parked")).getByRole("button", { name: /from the list$/ })).toBeEnabled());
+    const free = () => waitFor(() => expect(within(sectionOf("parked")).getByRole("button", { name: /^Remove/ })).toBeEnabled());
     await free();
     drag(request, "parked")();
     await waitFor(() => expect(sectionOf("parked").querySelector(`[data-row="${request}"]`)).not.toBeNull());

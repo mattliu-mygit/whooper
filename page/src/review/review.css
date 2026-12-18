@@ -364,6 +364,13 @@
   overflow-y: auto;
 }
 
+/* In a narrow walkthrough the column spans it, so the folded Decide button would float over its text
+   and buttons wherever it is scrolled: the scroller ends above a strip as tall as the button, which
+   sits in it. A wider walkthrough keeps the button floating over its column and the column's full height. */
+.walkthrough[data-narrow] .walk-main:has(> .decide-corner) {
+  padding-block-end: calc(var(--decide-corner-size, 0px) + var(--s-space-32));
+}
+
 /* One track as wide as the column, never wider: an auto track would grow to its widest child's
    min-content, such as a code excerpt's longest line, and center the prose in that wider track, off
    to the right and clipped. A child that is wider scrolls itself instead. */
@@ -731,6 +738,8 @@
   font-size: var(--s-size-xs);
 }
 
+/* A link in the walkthrough, such as Explain this PR, is in the page's font; one that names code, such
+   as a caller's file and line or a symbol, is in the code's (.walk-link-code). */
 .walk-link,
 .decide-edit {
   min-block-size: var(--s-control-height-sm);
@@ -738,15 +747,15 @@
   border: 0;
   background: none;
   color: var(--s-text-secondary);
-  font-family: var(--s-code-font-family);
+  font-family: var(--s-font-body);
   font-size: var(--s-size-xs);
   text-decoration: underline;
   text-underline-offset: 0.2em;
   cursor: pointer;
 }
 
-.decide-edit {
-  font-family: inherit;
+.walk-link-code {
+  font-family: var(--s-code-font-family);
 }
 
 .walk-link:hover,
@@ -1885,6 +1894,11 @@ body.ask-resizing {
   }
 
   .ask-resize {
+    display: none;
+  }
+
+  /* No review shows beside the panel to select text in. */
+  .ask-select-hint {
     display: none;
   }
 }

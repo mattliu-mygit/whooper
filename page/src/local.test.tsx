@@ -30,7 +30,7 @@ describe("a review of local work", () => {
     expect(section.querySelector(".w-section-title")?.textContent).toBe("Your local work · 1");
     expect(within(section).getByText("search-v2 · local work")).toBeInTheDocument();
     fireEvent.click(within(section).getByRole("button", { name: "Actions for search-v2 · local work" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Remove from the list" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Remove" }));
     await waitFor(() => expect(host.calls("remove")).toEqual([[NAME_RUN]]));
   }, 30_000);
 
@@ -47,7 +47,7 @@ describe("a review of local work", () => {
     renderWithFakeHost({ openOnReady: "/", status: two });
     await waitFor(() => expect(document.querySelector('[data-section="local"]')).toBeTruthy(), SLOW);
     const section = document.querySelector<HTMLElement>('[data-section="local"]')!;
-    fireEvent.click(within(section).getByRole("button", { name: "Remove all 2 from the list" }));
+    fireEvent.click(within(section).getByRole("button", { name: "Remove all 2" }));
     const dialog = await screen.findByRole("alertdialog", { name: "Remove 2 reviews from the list?" });
     expect(dialog).toHaveTextContent("They move to Past reviews, where Restore puts them back. Their files stay.");
     expect(dialog).not.toHaveTextContent(/pull request|Rerun/);
