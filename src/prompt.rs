@@ -154,14 +154,28 @@ pub fn same_findings(pairs: &[(Value, Value)]) -> Result<String> {
 
 /// A review run's prompt, before the run's own facts. skills are the skill lists the PR's changed
 /// files take (skills::select), and skills_dir the run's folder of links to them (skill_source).
+/// On a provider (remote), the review runs tests by prompts/test-runs-provider.md, in an
+/// environment of its own, rather than by prompts/test-runs.md, on a Mac other reviews share.
 pub fn review(
     whooper: &Whooper,
     repo: &str,
     agent: &str,
     skills: &crate::skills::Selection,
     skills_dir: &Path,
+    remote: bool,
 ) -> Result<String> {
     let mut values = common(whooper)?;
+    if remote {
+        let mut sized = names(whooper)?;
+        sized.insert("cpu", crate::review::env_place::CPU.into());
+        sized.insert("memory", crate::review::env_place::MEMORY.into());
+        values.insert(
+            "test_runs",
+            fill(&template("test-runs-provider")?, &sized)?
+                .trim_end()
+                .to_string(),
+        );
+    }
     let notes = table(table(&whooper.values, "repos"), repo)
         .get("notes")
         .and_then(Value::as_str);
@@ -1666,6 +1680,7 @@ notes = "notes.md"
             "claude",
             &default_skills(&w),
             Path::new(SKILLS),
+            false,
         )
         .unwrap();
         let schemas = config::root().join("schemas");
@@ -1686,12 +1701,51 @@ notes = "notes.md"
                 "sample-org/plain-repo",
                 "claude",
                 &default_skills(&w),
-                Path::new(SKILLS)
+                Path::new(SKILLS),
+                false,
             )
             .unwrap()
             .contains("Notes for this repository:\n\nNone.")
         );
         assert!(!poll(&w).unwrap().contains("{{"));
+    }
+
+    /// A review on Whooper's Mac shares its cores with other reviews, so it runs only the test files
+    /// it needs; a review on a provider has an environment of its own, so it runs the full suites
+    /// the change touches.
+    #[test]
+    fn a_review_runs_tests_by_where_it_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let w = whooper(dir.path());
+        let at = |remote| {
+            review(
+                &w,
+                "example-org/example-repo",
+                "claude",
+                &default_skills(&w),
+                Path::new(SKILLS),
+                remote,
+            )
+            .unwrap()
+        };
+        let (mac, provider) = (at(false), at(true));
+        for want in [
+            "other reviews share this Mac",
+            "Never run a test command without a file",
+        ] {
+            assert!(mac.contains(want), "{want}");
+            assert!(!provider.contains(want), "{want}");
+        }
+        let own = format!(
+            "{} CPUs and {} of memory, which no other review shares",
+            crate::review::env_place::CPU,
+            crate::review::env_place::MEMORY
+        );
+        for want in [own.as_str(), "Run the full test suites of the packages"] {
+            assert!(provider.contains(want), "{want}");
+            assert!(!mac.contains(want), "{want}");
+        }
+        assert!(!provider.contains("{{"));
     }
 
     /// A review of a PR low in a long stack names its later PRs by the first and last, so a draft
@@ -1786,6 +1840,7 @@ notes = "notes.md"
                     "devin",
                     &default_skills(&w),
                     Path::new(SKILLS),
+                    false,
                 )
                 .unwrap(),
             ),
@@ -1810,6 +1865,7 @@ notes = "notes.md"
                 "claude",
                 &default_skills(&w),
                 Path::new(SKILLS),
+                false,
             )
             .unwrap(),
             rewrite_places(&w, &run, &[]).unwrap(),
@@ -1833,6 +1889,7 @@ notes = "notes.md"
                 "claude",
                 &default_skills(&w),
                 Path::new(SKILLS),
+                false,
             )
             .unwrap(),
             verify(&w, "claude", &dispute).unwrap(),
@@ -1841,7 +1898,8 @@ notes = "notes.md"
         }
         for entry in fs::read_dir(config::root().join("prompts")).unwrap() {
             let path = entry.unwrap().path();
-            // writing.md, purpose.md, places.md, explainer.md, test-runs.md, and the review's stack,
+            // writing.md, purpose.md, places.md, explainer.md, test-runs.md, test-runs-provider.md,
+            // and the review's stack,
             // follow-up, carried-drafts, and what-changed sections are parts the other prompts include.
             let part = [
                 "writing.md",
@@ -1849,6 +1907,7 @@ notes = "notes.md"
                 "places.md",
                 "explainer.md",
                 "test-runs.md",
+                "test-runs-provider.md",
                 "review-stack.md",
                 "review-follow-up.md",
                 "review-carried.md",
@@ -1918,6 +1977,7 @@ notes = "notes.md"
             "claude",
             &mixed,
             Path::new(SKILLS),
+            false,
         )
         .unwrap();
         assert!(text.contains(
@@ -1932,6 +1992,7 @@ notes = "notes.md"
             "claude",
             &backend,
             Path::new(SKILLS),
+            false,
         )
         .unwrap();
         assert!(text.contains(
@@ -2005,6 +2066,7 @@ notes = "notes.md"
             "claude",
             &default_skills(&w),
             Path::new(SKILLS),
+            false,
         )
         .unwrap();
         let schema: serde_json::Value = serde_json::from_str(
@@ -2055,6 +2117,7 @@ notes = "notes.md"
             "claude",
             &default_skills(&w),
             Path::new(SKILLS),
+            false,
         )
         .unwrap();
         let schema: serde_json::Value = serde_json::from_str(
@@ -2119,6 +2182,7 @@ notes = "notes.md"
             "claude",
             &default_skills(&w),
             Path::new(SKILLS),
+            false,
         )
         .unwrap();
         let explain_text = explain(&w, &run, &ran).unwrap();
@@ -2263,6 +2327,7 @@ notes = "notes.md"
             "claude",
             &default_skills(&w),
             Path::new(SKILLS),
+            false,
         )
         .unwrap();
         let schema: serde_json::Value = serde_json::from_str(
@@ -2289,6 +2354,7 @@ notes = "notes.md"
                 agent,
                 &default_skills(&w),
                 Path::new(SKILLS),
+                false,
             )
             .unwrap();
             assert!(!text.contains("{{"), "{agent}");
