@@ -214,7 +214,7 @@ export function SettingsTab(props: { store: PageStore }) {
 }
 
 interface FieldProps {
-  /** The search's words, which each title and description that takes markup marks. */
+  /** The search's words, which each field's title and description marks. */
   words: readonly string[];
   value: (field: LeafField) => FormValue;
   errors: Record<string, string>;
@@ -237,8 +237,7 @@ function FieldList(props: FieldProps & { fields: readonly SettingField[] }) {
 /**
  * One field with why its value would be refused, or a group of fields as a fieldset with its title as
  * the legend. A path keeps its kind, so the kind is read once; a group's fields change with the search.
- * The search's words are marked where the control takes markup: legends, checkbox labels, and the
- * list's label and hint. TextField, NumberField, and Select take their label and hint as text.
+ * The search's words are marked in each title and description: legends, labels, and hints.
  */
 function FieldView(props: FieldProps & { field: SettingField }) {
   const field = props.field;
@@ -266,9 +265,9 @@ function FieldView(props: FieldProps & { field: SettingField }) {
       return (
         <NumberField
           data-setting={fieldKey(field)}
-          label={field.title}
+          label={<Highlight text={field.title} words={props.words} />}
           unit={field.unit ?? undefined}
-          hint={hint}
+          hint={hint ? <Highlight text={hint} words={props.words} /> : undefined}
           error={error()}
           min={field.minimum ?? undefined}
           step={field.kind === "integer" ? 1 : "any"}
@@ -279,7 +278,7 @@ function FieldView(props: FieldProps & { field: SettingField }) {
       );
     case "text":
       return (
-        <TextField data-setting={fieldKey(field)} label={field.title} hint={hint} error={error()} value={props.value(field) as string} disabled={props.disabled} onInput={(event) => props.onChange(field, event.currentTarget.value)} />
+        <TextField data-setting={fieldKey(field)} label={<Highlight text={field.title} words={props.words} />} hint={hint ? <Highlight text={hint} words={props.words} /> : undefined} error={error()} value={props.value(field) as string} disabled={props.disabled} onInput={(event) => props.onChange(field, event.currentTarget.value)} />
       );
     case "choice": {
       // An unset choice shows as unset rather than as the first option, which would read as chosen.
@@ -288,7 +287,7 @@ function FieldView(props: FieldProps & { field: SettingField }) {
         ...field.options.map((option) => ({ value: option, label: optionLabel(option) })),
       ];
       return (
-        <Select data-setting={fieldKey(field)} label={field.title} hint={hint} error={error()} options={options()} value={props.value(field) as string} disabled={props.disabled} onChange={(event) => props.onChange(field, event.currentTarget.value)} />
+        <Select data-setting={fieldKey(field)} label={<Highlight text={field.title} words={props.words} />} hint={hint ? <Highlight text={hint} words={props.words} /> : undefined} error={error()} options={options()} value={props.value(field) as string} disabled={props.disabled} onChange={(event) => props.onChange(field, event.currentTarget.value)} />
       );
     }
     case "choices":

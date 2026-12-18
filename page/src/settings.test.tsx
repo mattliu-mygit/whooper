@@ -187,6 +187,26 @@ describe("the Settings tab", () => {
     expect([...screen.getByRole("group", { name: "Review runs" }).querySelectorAll("legend mark")].map((mark) => mark.textContent)).toEqual(["Review"]);
   });
 
+  it("marks the search's words in a text field's label and hint", async () => {
+    await openSettings();
+    search("script");
+    const input = field("Notification script");
+    const marks = (selector: string) => [...input.closest(".pt-field")!.querySelectorAll(`${selector} mark`)].map((mark) => mark.textContent);
+    expect(marks(".pt-field-label")).toEqual(["script"]);
+    expect(marks(".pt-field-hint")).toEqual(["script", "script"]);
+    // The marks are drawn in the label and hint, so the control's name and description stay their text.
+    expect(input).toHaveAccessibleName("Notification script");
+    expect(input).toHaveAccessibleDescription(/^A script whooper-round runs as <script> <title> <message>/);
+  });
+
+  it("marks the search's words in number and select fields' labels", async () => {
+    await openSettings();
+    search("review");
+    const labelMarks = (input: HTMLElement) => [...input.closest(".pt-field")!.querySelectorAll(".pt-field-label mark")].map((mark) => mark.textContent);
+    expect(labelMarks(field("Stop a review after"))).toEqual(["review"]);
+    expect(labelMarks(field("What a review may do", "Devin"))).toEqual(["review"]);
+  });
+
   it("an edit hidden by the search is still saved", async () => {
     const host = await openSettings();
     search("timeout");
