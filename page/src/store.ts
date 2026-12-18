@@ -1705,7 +1705,8 @@ export function createPageStore(link: HostLink) {
     park: (undo = false) => act("park", [runId(), ...(undo ? ["--undo"] : [])]),
     remove: (undo = false) => act("remove", [runId(), ...(undo ? ["--undo"] : [])]),
     retry: () => act("retry", [runId()]),
-    /** Stop: stops the open review, which stalled, and which then nothing retries on its own. */
+    /** Stop: stops the open review, which stalled; the next round retries it, as any failed review,
+     * until 3 reviews failed at its head. */
     stop: () => act("stop", [runId()]),
     /** Answers approval id that the open review's agent waits on with one of its options. */
     answerApproval: (id: string, option: string) => act("answer-approval", [runId(), id, option]),
@@ -1713,7 +1714,8 @@ export function createPageStore(link: HostLink) {
     startNow: () => act("start-now", [runId()]),
     /** Review anyway: queues a full review of the open review's PR, which the agent declined. */
     reviewAnyway: () => act("review-anyway", [runId()]),
-    /** Skip, Remove, Rerun, or Review anyway for the runs a list checked, or the one its row's ⋯ menu acts on. */
+    /** Park, Done, Stop, Remove, Rerun, Review anyway, Start now, or Unqueue for the runs a list
+     * checked, or the one its row's ⋯ menu acts on. */
     actOn,
     moveQueued,
     /** Shows the lists' reviews from span on, which reads them again. */

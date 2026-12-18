@@ -98,7 +98,8 @@
 //                              bin/whooper review-message comment, after Prompting Time's
 //                              confirmation: posts the text as a comment on the PR, in place of a
 //                              message for a review submitted without one
-//   stop <run-id>              bin/whooper stop: stops a stalled review, which nothing retries
+//   stop <run-id>              bin/whooper stop: stops a stalled review; the next round retries
+//                              it, as any failed review, until 3 reviews failed at its head
 //   park <run-id> [--undo], remove <run-id> [--undo], retry <run-id>
 //                              bin/whooper park, bin/whooper-remove, bin/whooper-rerun (retry is
 //                              Rerun's action, under its name from before the rename), which queue a
