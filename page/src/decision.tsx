@@ -1,4 +1,4 @@
-import { createSignal, For, Show } from "solid-js";
+import { createSignal, For, Show, untrack } from "solid-js";
 import { Button } from "solid-ditto";
 import { CallError } from "./protocol";
 import type { Review } from "./protocol";
@@ -106,19 +106,22 @@ export type Decision = ReturnType<typeof createDecision>;
  * first. After a refusal the page knows, `refusal` says why, and names the button that sends the
  * review again with the flag that lets it through, if one does. Before Prompting Time's confirmation,
  * whose only way past a refusal is Close, an approval of a run Whooper judges not safe to approve
- * shows `refusal` asking the user to approve anyway or post as a comment. An approval goes back to the list
- * once the user confirmed it (store.submit), so only its refusals and failures before then show here.
+ * shows `refusal` asking the user to approve anyway or post as a comment. A review goes back to the list
+ * once the user confirmed it (store.submit), so only its refusals and failures before then show here,
+ * and why posting failed after, when it opens again from there.
  */
 export function createDecision(store: PageStore) {
   const drafts = () => store.state.review!.drafts;
   // The draft comments and a follow-up's thread replies that go out.
   const comments = () =>
     [...draftFindings(store.state.review!), ...threadReplies(store.state.review!)].filter((f) => drafts().findings[f.id]?.included).length;
+  // A submit of this review that failed after the user confirmed it, which the decision starts from.
+  const failed = untrack(() => (store.state.submitFailure?.run_id === store.state.review!.run_id ? store.state.submitFailure : null));
   const [pendingEvent, setPendingEvent] = createSignal<"APPROVE" | "COMMENT" | null>(null);
   const event = () => pendingEvent() ?? drafts().event;
   // Whether the user chose a choice with fixes committed, which the page keeps, not the drafts; it
   // counts only while a fix is included.
-  const [fixesChosen, setFixesChosen] = createSignal(false);
+  const [fixesChosen, setFixesChosen] = createSignal(failed?.flags.includes(WITH_FIXES) ?? false);
   const fixed = () => includedFixes(store.state.review!);
   const withFixes = () => fixesChosen() && fixed().length > 0;
   // What the user typed in the message box since the drafts last held it, or null; otherwise the box
@@ -129,10 +132,10 @@ export function createDecision(store: PageStore) {
   // the save disables no button, which would swallow that click; the submit waits for it instead.
   let saving: Promise<unknown> = Promise.resolve();
   const [busy, setBusy] = createSignal(false);
-  const [error, setError] = createSignal("");
+  const [error, setError] = createSignal(failed?.message ?? "");
   // The flags the user added by pressing Approve anyway or Post anyway, which the next of
   // those buttons keeps, and the last submit's refusal.
-  const [flags, setFlags] = createSignal<string[]>([]);
+  const [flags, setFlags] = createSignal<string[]>(failed?.flags.filter((flag) => flag !== WITH_FIXES) ?? []);
   const [refusal, setRefusal] = createSignal<Refusal | null>(null);
   // Whether a comment review would post nothing, which whooper-submit refuses: no comment included
   // and no message.

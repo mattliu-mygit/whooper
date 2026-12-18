@@ -1350,13 +1350,6 @@ function WalkthroughView(props: Props) {
             onEditDrafts={() => props.onShowDiff()}
           />
         </Show>
-        <Show when={props.store.state.submitted}>
-          {(text) => (
-            <p class="decide-bar" role="status">
-              Submitted. {TITLE} says: {text()}
-            </p>
-          )}
-        </Show>
         <Show when={postedReview(props.store)}>
           {(submitted) => (
             <div class="decide-bar">

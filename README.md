@@ -999,7 +999,8 @@ SHA-256 of that file, as its last line, `fingerprint: <hex>`, and the submit aft
 confirmation passes it back as `--expect <hex>`, so drafts changed after the confirmation post
 nothing the user did not see.
 
-whooper-submit first runs the checks that need nothing from GitHub, then re-reads the PR's head.
+whooper-submit first runs the checks that need nothing from GitHub, then re-reads the PR's head,
+and reads the handles of exit 12 beside it, since each gh read takes most of a second.
 Each refusal posts nothing and exits with its own code, so Prompting Time can tell them apart:
 
 | Exit | Why | What then |
@@ -1589,11 +1590,13 @@ Approve with fixes committed, beside Comment and Approve, while at least one fix
 1. It reads the PR's head, branch, the repository that holds the branch, and whether a fork's author
    lets maintainers push, in one GitHub read, and refuses new commits since the review with exit 10,
    as every submit does. A fix that needs a fix left out (`depends_on`) refuses with exit 1.
-2. In the repo's clone, under its write flock, it checks out the head in a worktree of its own, which
-   it removes after, so the clone's branches and checkouts never change. It applies each fix's patch
-   with `git am`, after the fixes it needs, from the text the fingerprint hashed, which it gives git
-   on its standard input, so a patch file changed after the hash changes nothing pushed, and commits it again with your git identity as author and
-   committer, one commit per fix, with the fix's message. No git hook runs.
+2. In the repo's clone, under its write flock, it makes one commit per fix on the head, as `git am`
+   would, after the fixes it needs, but in a temporary index of its own rather than a checkout, so the
+   clone's branches and checkouts never change and no file is written out: checking out a large
+   repo took most of a submit's time. It reads each fix's patch from the text the fingerprint hashed,
+   which it gives git on its standard input, so a patch file changed after the hash changes nothing
+   pushed, and commits it with your git identity as author and committer, with the fix's message.
+   No git hook runs.
 3. It pushes to `https://github.com/<branch's repo>.git` without force, with your git credentials.
    - Pushed: the review posts at the new head, without a thread for each fixed comment, the other
      comments moved past the lines the fixes add or remove, and its message ends with
@@ -1616,7 +1619,7 @@ repository, the branch, and how many commits it pushes, which Prompting Time's c
 The not-safe-to-approve check (exit 11) counts a comment whose fix is pushed as addressed, and a
 look-first verdict as lifted once every finding but nits has a fix that pushes; it counts none
 when it already knows nothing will push, as for a fork whose author doesn't allow maintainers' edits,
-so `--print` refuses before the confirmation. An
+so `--print` refuses before the confirmation. Under `--print`, an
 approval with fixes reads the base branch's rules (`GET /repos/{repo}/rules/branches/{branch}`), and
 when a `pull_request` rule sets `require_last_push_approval`, `--print` warns that once you push, your
 approval won't count toward merging. Branch protection set the classic way needs admin rights to read,
@@ -2533,12 +2536,17 @@ message saves with whooper-draft when its box loses focus, and Submit review sav
 Prompting Time's confirmation shows it: an approval with no comments may say only `lgtm`, and a
 comment review with no comments posts its message alone. A comment review with neither can't be
 submitted, and the decision bar says why: "Add a comment or a message to submit a comment review".
-An approval, from either bar or Approve anyway, goes back to the list as soon as you confirm it and
-whooper-submit claims it, as Back to the list does: the list keeps its scroll, folds, span, and
-checked rows, the focus goes to the row after the approved one, and the list's line says "Posting
-approval for example-org/widgets#4187…", then "Approved example-org/widgets#4187." or "Failed:" in red and why. An
-approval refused or cancelled before then stays on the review with the reason there. A comment
-review stays on the review, which says what Whooper posted.
+A review you submit, from either bar, Approve anyway, or Post as comment, goes back to the list as
+soon as you confirm it and whooper-submit claims it, about a second later, once its checks and reads
+pass, as Back to the list does: the list keeps its scroll, folds, span, and checked rows, the focus
+goes to the row after the submitted one, its row says "Sending…" and offers no actions, the list's
+line says "Posting approval for example-org/widgets#4187…" or "Posting review for …", then
+"Approved example-org/widgets#4187." or "Posted review for …", and the other buttons work again while
+it posts. When posting fails after that, the review opens again where you left it, with why in its
+decision bar, its drafts and the choice to commit fixes as they were, if you are still on that
+list; otherwise the list's line says "Failed:" in red and why, and the row is back as it was. A
+review refused or cancelled before the claim stays on the review with the reason there. Prompting
+Time's confirmation stays open until whooper-submit ends, so the page goes back behind it.
 The header's Views menu turns
 each extra view off or on: how the changed code connects, changes no test would catch, and example
 inputs before and after each show a summary where its question comes up and open in full in the

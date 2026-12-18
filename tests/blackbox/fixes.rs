@@ -67,7 +67,7 @@ pub fn review() -> (Whooper, PathBuf) {
         r#"fakes="${0%/*}"
 pwd >> "$fakes/cwds"
 if [ ! -f .whooper-fixes/fixes.json ]; then
-  fix() { perl -pi -e "s/^$1\$/$2/" a.txt; git -c user.name=t -c user.email=t@example.com commit -qam "Fix: $1"; git rev-parse HEAD; }
+  fix() { perl -pi -e "s/^$1\$/$2/" a.txt; git -c user.name=t -c user.email=t@example.com commit -qam "Fix: $1" -m "Capitalized $1."; git rev-parse HEAD; }
   c1=$(fix one ONE); c2=$(fix eight EIGHT); c3=$(fix two TWO)
   mkdir -p .whooper-fixes
   cat > .whooper-fixes/fixes.json <<EOF
@@ -344,6 +344,23 @@ fn submit_with_fixes_pushes_one_commit_per_fix_as_the_user_and_posts_at_the_new_
         pushed,
         "Fix: one|Sam Example <sam@example.com>\nFix: eight|Sam Example <sam@example.com>"
     );
+    // Each keeps its fix's whole message, as git am would, and the user commits it too.
+    let messages = w.git(
+        &bare,
+        &[
+            "log",
+            "--reverse",
+            "--format=%B|%cn <%ce>|%P",
+            &format!("{head}..pr-12"),
+        ],
+    );
+    let first = w.git(&bare, &["rev-parse", "pr-12~1"]);
+    assert_eq!(
+        messages,
+        format!(
+            "Fix: one\n\nCapitalized one.\n|Sam Example <sam@example.com>|{head}\nFix: eight\n\nCapitalized eight.\n|Sam Example <sam@example.com>|{first}"
+        )
+    );
     let new = w.git(&bare, &["rev-parse", "pr-12"]);
     let posted = read_json(&w.fakes.join("posted-0.json"));
     assert_eq!(posted["commit_id"], new.as_str());
@@ -513,13 +530,21 @@ fn submit_with_fixes_pushes_the_patches_it_hashed_though_the_run_folder_changes_
     findings["approval"] = json!({"verdict": "approve_once_ci_passes", "reason": "Read it."});
     fs::write(run.join("findings.json"), findings.to_string()).unwrap();
     w.ok(&["draft", RUN_ID, "approve"]);
-    // Reading the base branch's rules comes after the submit hashed the patches and before it pushes:
-    // then each patch in the run folder turns ONE into STOLEN.
-    script(
-        &w.fakes.join("on-rules"),
+    // git's first step of the push, reading the head into an index, comes after the submit hashed
+    // the patches: then each patch in the run folder turns ONE into STOLEN.
+    let real = std::env::var("PATH")
+        .unwrap()
+        .split(':')
+        .map(|f| std::path::Path::new(f).join("git"))
+        .find(|g| g.is_file() && !g.starts_with(&w.fakes))
+        .expect("git is on PATH");
+    w.fake(
+        "git",
         &format!(
-            "for p in {}/fixes/*/*.patch; do perl -pi -e 's/ONE/STOLEN/' \"$p\"; done",
-            run.display()
+            "case \"$*\" in *read-tree*) for p in {}/fixes/*/*.patch; do perl -pi -e 's/ONE/STOLEN/' \"$p\"; done; touch {}/stolen ;; esac\nexec {} \"$@\"",
+            run.display(),
+            w.fakes.display(),
+            real.display()
         ),
     );
     let out = submit(&w, &["--with-fixes", "--approve-anyway"]);
@@ -528,14 +553,47 @@ fn submit_with_fixes_pushes_the_patches_it_hashed_though_the_run_folder_changes_
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
+    assert!(w.fakes.join("stolen").exists());
+    // Only --print says what the base branch's rules mean for the approval, so the submit after the
+    // confirmation doesn't read them again.
     assert!(
-        fs::read_to_string(w.fakes.join("calls.log"))
+        !fs::read_to_string(w.fakes.join("calls.log"))
             .unwrap()
             .contains("rules/branches/main")
     );
     let pushed = w.git(&bare, &["diff", &head, "pr-12"]);
     assert!(pushed.contains("+ONE"), "{pushed}");
     assert!(!pushed.contains("STOLEN"), "{pushed}");
+}
+
+#[test]
+fn submit_with_fixes_pushes_and_posts_nothing_when_a_fix_does_not_apply() {
+    let (w, run, bare, head) = generated();
+    // Fix 1's patch now removes a line the head doesn't have.
+    for patch in fs::read_dir(run.join("fixes"))
+        .unwrap()
+        .flat_map(|d| fs::read_dir(d.unwrap().path()).unwrap())
+    {
+        let path = patch.unwrap().path();
+        let text = fs::read_to_string(&path).unwrap();
+        if text.contains("+ONE") {
+            fs::write(&path, text.replace("-one", "-uno")).unwrap();
+        }
+    }
+    let clone = w.root().join("cache/whooper/repos/sample-org-plain-repo");
+    let worktrees = w.git(&clone, &["worktree", "list"]);
+    let out = submit(&w, &["--with-fixes"]);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("whooper-submit: nothing pushed or posted: ")
+            && stderr.contains(".patch does not apply on the PR's head"),
+        "{stderr}"
+    );
+    assert_eq!(w.git(&bare, &["rev-parse", "pr-12"]), head);
+    assert!(!w.fakes.join("posted-0.json").exists());
+    assert!(!run.join("submit.json").exists());
+    assert_eq!(w.git(&clone, &["worktree", "list"]), worktrees);
 }
 
 #[test]

@@ -127,11 +127,17 @@ export interface PageState {
    * on …" or "Discarded. …", which the Submit bar and the decision bar show once the box or the card is
    * gone; null before one. */
   draftsSaid: string | null;
-  /** What whooper-submit printed after it posted the review on screen. */
-  submitted: string | null;
-  /** The lists' word on the last approval, which returned to the list: "Posting approval for
-   * example-org/widgets#4187…" while it posts, then "Approved example-org/widgets#4187." or why it failed; null before
-   * one, and once the user opens a review after it ended. */
+  /** The runs whose submit the user confirmed and whooper-submit still posts, whose rows say
+   * "Sending…". */
+  sending: string[];
+  /** The last submit that failed after the user confirmed it and the page went back to the list:
+   * its run, why, and the flags it ran with, which its decision bars show and keep when the review
+   * opens again; null once the user submits again. */
+  submitFailure: { run_id: string; message: string; flags: string[] } | null;
+  /** The lists' word on the last submit, which returned to the list: "Posting approval for
+   * example-org/widgets#4187…" or "Posting review for …" while it posts, then "Approved
+   * example-org/widgets#4187." or "Posted review for …", or why it failed; null before one, and
+   * once the user opens a review after it ended. */
   notice: Line | null;
 }
 
@@ -458,7 +464,8 @@ export function createPageStore(link: HostLink) {
     asked: [],
     askQueues: {},
     draftsSaid: null,
-    submitted: null,
+    sending: [],
+    submitFailure: null,
     notice: null,
   });
   const waiting = new Map<number, { resolve: (json: unknown) => void; reject: (error: Error) => void }>();
@@ -1100,15 +1107,23 @@ export function createPageStore(link: HostLink) {
       setHeld(false);
     }, ms);
   }
-  async function holding<T>(work: () => Promise<T>): Promise<T> {
+  /** Runs work holding every action button, until it replies or, when given, until `until` resolves. */
+  async function holding<T>(work: () => Promise<T>, until?: Promise<void>): Promise<T> {
     running++;
     clearTimeout(release);
     release = undefined;
     setHeld(true);
+    let ended = false;
+    const end = () => {
+      if (ended) return;
+      ended = true;
+      if (--running === 0) holdFor(HOLD_MS);
+    };
+    void until?.then(end);
     try {
       return await work();
     } finally {
-      if (--running === 0) holdFor(HOLD_MS);
+      end();
     }
   }
   /** Runs work holding no button, then holds every action button HOLD_MS after its reply. */
@@ -1124,12 +1139,12 @@ export function createPageStore(link: HostLink) {
     }
   }
 
-  // The approvals whose submit runs, by run, each with what takes it back to the list once Prompting
+  // The reviews whose submit runs, by run, each with what takes it back to the list once Prompting
   // Time says whooper-submit claimed it; and the run the page last went back from that way, whose row's
   // neighbor the list focuses.
   const accepting = new Map<string, () => void>();
   let returnedFrom: string | null = null;
-  // Which approval's word the notice holds, so a later one's is not overwritten by an earlier reply.
+  // Which submit's word the notice holds, so a later one's is not overwritten by an earlier reply.
   let noticeOf: object | null = null;
   function sayNotice(owner: object, line: Line) {
     if (noticeOf !== owner) return;
@@ -1173,7 +1188,6 @@ export function createPageStore(link: HostLink) {
       s.answers = [];
       s.asked = [];
       s.draftsSaid = null;
-      s.submitted = null;
       // A review the user opens after an approval ended leaves its word behind; one still posting
       // keeps it, for the list to show when the user comes back.
       if (placeOf(next)?.kind === "review" && s.notice && !("pending" in s.notice)) s.notice = null;
@@ -1206,7 +1220,7 @@ export function createPageStore(link: HostLink) {
    * those no read prints anything from. */
   function filesChanged(files: string[] | null) {
     // whooper-submit claims submit.json, saying posting, once the user confirmed and before it posts:
-    // that approval goes back to the list now, which reads everything again as it opens.
+    // that review goes back to the list now, which reads everything again as it opens.
     const claimed = files === null ? [] : [...accepting].filter(([id]) => files.includes(`runs/${id}/submit.json`));
     for (const [, leave] of claimed) leave();
     if (claimed.length > 0) return;
@@ -1386,7 +1400,7 @@ export function createPageStore(link: HostLink) {
     },
     /** Whether the open review takes no more changes: submitted, or superseded by a newer run. */
     // A review of local work only shows here: the agent that ran whooper review-local acts on it.
-    locked: () => isLocal() || state.submitted !== null || state.shown?.submitted != null || earlier(),
+    locked: () => isLocal() || state.shown?.submitted != null || earlier(),
     ready: () => link.post({ version: PROTOCOL_VERSION, type: "ready" }),
     /** Shows another route, as a link inside the page does. */
     open,
@@ -1458,46 +1472,69 @@ export function createPageStore(link: HostLink) {
      * Resolves with what it printed, which says which it did. */
     withdrawApproval: async (message: string) => String(await holding(() => call("withdraw-approval", [runId(), "--message", message]))).trim(),
     /** Asks Prompting Time to run whooper-submit, which it does only after the user confirms, with
-     * flags such as --approve-anyway that the user chose after the page asked or after a refusal. A comment review stays open
-     * and says what whooper-submit printed. An approval goes back to the list as Back to the list does,
-     * once Prompting Time says whooper-submit claimed submit.json, or once it replies if it never says,
-     * with `notice` saying it posts, then what it did or why posting failed; it rejects as a comment
-     * review does, staying open, when it fails before the claim, as on a refusal or a cancel. */
+     * flags such as --approve-anyway that the user chose after the page asked or after a refusal.
+     * The review goes back to the list as Back to the list does once Prompting Time says
+     * whooper-submit claimed submit.json, which it does once the user confirmed and its checks
+     * passed, or once it replies if it never says; its row says "Sending…" and `notice` says it
+     * posts, then what it did. When posting then fails, the review opens again with why, if the
+     * user is still on that list, else `notice` says why; its drafts stay as they were either way.
+     * It rejects, staying on the review, when it fails before the claim, as on a refusal or a
+     * cancel. */
     submit: async (flags: string[] = []) => {
       const id = runId();
       const review = state.review?.run_id === id ? state.review : null;
-      if (review?.drafts.event !== "APPROVE") {
-        const printed = String(await holding(() => call("submit", [id, ...flags]))).trim();
-        setState((s) => {
-          if (openRun() === id) s.submitted = printed;
-        });
-        return printed;
-      }
-      // An approval goes back to the list once the user confirmed it, as Back to the list does, while
-      // the list's line says it posts, then what it did; one that fails before then stays.
-      const name = `${review.repo}#${review.pr}`;
+      const approval = review?.drafts.event === "APPROVE";
+      const name = review ? `${review.repo}#${review.pr}` : id;
+      const route = state.route;
+      setState((s) => {
+        s.submitFailure = null;
+      });
       const owner = {};
       let left = false;
+      let leaving!: () => void;
+      const gone = new Promise<void>((resolve) => (leaving = resolve));
       const leave = () => {
         if (left) return;
         left = true;
         accepting.delete(id);
+        leaving();
         noticeOf = owner;
-        sayNotice(owner, { pending: `Posting approval for ${name}…`, slow: false });
+        setState((s) => {
+          s.sending = [...s.sending, id];
+        });
+        sayNotice(owner, { pending: approval ? `Posting approval for ${name}…` : `Posting review for ${name}…`, slow: false });
         if (openRun() !== id) return;
         returnedFrom = id;
         open(listRoute(id));
       };
+      const sent = () =>
+        setState((s) => {
+          s.sending = s.sending.filter((run) => run !== id);
+        });
       accepting.set(id, leave);
       try {
-        const printed = String(await holding(() => call("submit", [id, ...flags]))).trim();
+        // The buttons the call holds work again once the review left, while it posts.
+        const printed = String(await holding(() => call("submit", [id, ...flags]), gone)).trim();
         // A Prompting Time that said nothing of the claim goes back now.
         leave();
-        sayNotice(owner, { text: `Approved ${name}.` });
+        sent();
+        sayNotice(owner, { text: approval ? `Approved ${name}.` : `Posted review for ${name}.` });
         return printed;
       } catch (e) {
         accepting.delete(id);
-        if (left) sayNotice(owner, { failed: message(e) });
+        if (!left) throw e;
+        sent();
+        setState((s) => {
+          s.submitFailure = { run_id: id, message: message(e), flags };
+        });
+        // The user still on the list the review went back to gets it back as it was, saying why.
+        if (state.route === listRoute(id) && route !== null) {
+          if (noticeOf === owner) noticeOf = null;
+          setState((s) => {
+            s.notice = null;
+          });
+          open(route);
+        } else sayNotice(owner, { failed: message(e) });
         throw e;
       }
     },

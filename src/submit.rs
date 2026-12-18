@@ -159,19 +159,45 @@ fn without_code_spans(text: &str) -> String {
 type Known = std::result::Result<bool, String>;
 
 /// Whether GitHub would notify anyone for handle, as gh reads it: a user for @login, a team of the
-/// org for @org/slug; Err with why when gh could not tell. known keeps each answer for the rest of
-/// the submit, so a handle written twice is read once.
+/// org for @org/slug; Err with why when gh could not tell.
+fn lookup(handle: &str) -> Known {
+    let name = handle.trim_start_matches('@');
+    match name.split_once('/') {
+        Some((org, team)) => gh::exists(&format!("orgs/{org}/teams/{team}")),
+        None => gh::exists(&format!("users/{name}")),
+    }
+}
+
+/// lookup of handle, kept in known for the rest of the submit, so a handle written twice, or read
+/// ahead by look_up_all, is read once.
 fn handle_exists(handle: &str, known: &mut HashMap<String, Known>) -> Known {
     known
         .entry(handle.to_string())
-        .or_insert_with(|| {
-            let name = handle.trim_start_matches('@');
-            match name.split_once('/') {
-                Some((org, team)) => gh::exists(&format!("orgs/{org}/teams/{team}")),
-                None => gh::exists(&format!("users/{name}")),
-            }
-        })
+        .or_insert_with(|| lookup(handle))
         .clone()
+}
+
+/// How many handles look_up_all reads from GitHub at once.
+const LOOKUPS_AT_ONCE: usize = 8;
+
+/// lookup of each handle that texts mention, read LOOKUPS_AT_ONCE at a time, each by its own gh
+/// call, since each takes most of a second.
+fn look_up_all<'a>(texts: impl Iterator<Item = &'a str>) -> HashMap<String, Known> {
+    let mut handles: Vec<String> = texts.flat_map(mentions).collect();
+    handles.sort();
+    handles.dedup();
+    let mut known = HashMap::new();
+    for batch in handles.chunks(LOOKUPS_AT_ONCE) {
+        std::thread::scope(|scope| {
+            let reads: Vec<_> = batch
+                .iter()
+                .map(|h| scope.spawn(move || (h.clone(), lookup(h))))
+                .collect();
+            // A read whose thread panicked is left out, and read again where it counts.
+            known.extend(reads.into_iter().filter_map(|r| r.join().ok()));
+        });
+    }
+    known
 }
 
 /// The findings.json of the review in run, for whooper-<command>, draft or submit, which read its
@@ -1121,17 +1147,37 @@ pub fn submit(state: &Path, run_id: &str, flags: &SubmitFlags) -> Result<()> {
         str_of(&item, "repo").unwrap_or_default().to_string(),
         item["pr"].to_string(),
     );
-    review_to_submit(state, &run)?;
-    // With fixes, one read of the PR gives its head and where its branch is.
-    let target = if flags.with_fixes {
-        Some(gh::pr_push_target(&repo, &pr)?)
+    let (_, first_drafts, first_comments, first_replies) = review_to_submit(state, &run)?;
+    // GitHub's answers the checks below need, read at once since each takes most of a second: the
+    // PR's head, which with fixes one read gives with where its branch is, on a thread of its own,
+    // and each handle the texts mention, unless --allow-mentions posts them either way.
+    let read = {
+        let (repo, pr, with_fixes) = (repo.clone(), pr.clone(), flags.with_fixes);
+        std::thread::spawn(move || -> Result<(String, Option<Value>)> {
+            if with_fixes {
+                let target = gh::pr_push_target(&repo, &pr)?;
+                let sha = target["sha"].as_str().unwrap_or_default().to_string();
+                Ok((sha, Some(target)))
+            } else {
+                Ok((gh::head(&repo, &pr)?, None))
+            }
+        })
+    };
+    let mut known = if flags.allow_mentions {
+        HashMap::new()
     } else {
-        None
+        look_up_all(
+            first_comments
+                .iter()
+                .chain(&first_replies)
+                .map(|(_, body)| body.as_str())
+                .chain(first_drafts["message"].as_str()),
+        )
     };
-    let head_now = match &target {
-        Some(t) => t["sha"].as_str().unwrap_or_default().to_string(),
-        None => gh::head(&repo, &pr)?,
-    };
+    let (head_now, target) = read
+        .join()
+        .unwrap_or_else(|_| fail!("whooper-submit: reading the PR's head from GitHub failed"))?;
+    // Checked again after the reads, which another submit may have claimed the run during.
     let (result, drafts, comments, replies) = review_to_submit(state, &run)?;
     let comments = on_carried_head(&run, comments)?;
     // A review a no-op rebase carried forward posts on the head it carried to.
@@ -1219,7 +1265,6 @@ pub fn submit(state: &Path, run_id: &str, flags: &SubmitFlags) -> Result<()> {
     // --allow-mentions nothing is read, since the review posts either way.
     let mut found = Vec::new();
     if !flags.allow_mentions {
-        let mut known = HashMap::new();
         let places = comments
             .iter()
             .map(|(f, body)| {
@@ -1320,7 +1365,9 @@ pub fn submit(state: &Path, run_id: &str, flags: &SubmitFlags) -> Result<()> {
             ),
         });
         let base = t["base"].as_str().unwrap_or_default();
-        if event == "APPROVE"
+        // Only --print says it, for the confirmation, so the submit after it reads nothing more.
+        if flags.print
+            && event == "APPROVE"
             && wont_push.is_none()
             && gh::last_push_approval(&repo, base) == Some(true)
         {

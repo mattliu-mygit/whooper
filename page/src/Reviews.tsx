@@ -591,17 +591,19 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters; stac
     if (actions.includes("review-anyway")) menu.push("anyway");
     if (actions.includes("start-now")) menu.push("start");
     if (actions.includes("rewrite-places")) menu.push("rewrite");
+    // A review whose submit the user confirmed says so, and offers nothing, until it posted.
+    const sending = store.state.sending.includes(review.run_id);
     return {
       id: item.id,
       stack: review.stack,
       route: item.route,
       title: item.title,
-      detail: item.detail ?? "",
+      detail: sending ? ["Sending…", item.detail].filter(Boolean).join(" · ") : (item.detail ?? ""),
       author: review.author,
       size: sizeWords(review),
       day: earlierDay(review.started_at),
       text: searchText(item.title, item.detail ?? "", review),
-      menu,
+      menu: sending ? [] : menu,
       running: review.outcome === "running",
       local: !!review.local,
       pr: review.local || !review.repo ? undefined : `${review.repo}#${review.pr}`,
@@ -615,7 +617,7 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters; stac
   // filters, not each review's fields, which for a long span number in the thousands.
   const derive = <T,>(compute: () => T) =>
     createMemo(() => {
-      void [store.state.listed, f.query(), f.older()];
+      void [store.state.listed, store.state.sending, f.query(), f.older()];
       return untrack(compute);
     });
   // The reviews of the span, and the older ones that wait on the user, that the search finds.

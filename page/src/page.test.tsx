@@ -406,7 +406,8 @@ describe("Whooper's page with the fake host", () => {
     fireEvent.input(message, { target: { value: "Thanks, nothing from me." } });
     fireEvent.change(message, { target: { value: "Thanks, nothing from me." } });
     fireEvent.click(await enabled(() => within(bar).getByRole("button", { name: "Submit review" })));
-    expect(await within(bar).findByText(/posted the review/)).toBeInTheDocument();
+    // It goes back to the list, which says it posted.
+    expect(await screen.findByText(/^Posted review for example-org\/widgets#\d+\.$/, {}, SLOW)).toBeInTheDocument();
     // The confirmation showed whooper-submit's request: the message alone, as a comment review.
     const shown = confirmSubmit.mock.calls[0][0] as string;
     const request = JSON.parse(shown.slice(shown.indexOf("{")));

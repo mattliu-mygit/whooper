@@ -424,14 +424,18 @@ fn an_at_mention_posts_only_with_allow_mentions() {
             assert!(err(&refused).contains(text), "{text}");
         }
     }
-    // An email address mentions nobody, so gh is asked only about the two handles.
+    // An email address mentions nobody, so gh is asked only about the two handles, in any order.
+    let mut lookups = s.lookups();
+    lookups.sort();
     assert_eq!(
-        s.lookups(),
-        ["users/alice", "orgs/example-org/teams/orders-team"]
-            .repeat(2)
-            .iter()
-            .map(|p| format!("api -i {p}"))
-            .collect::<Vec<_>>()
+        lookups,
+        [
+            "orgs/example-org/teams/orders-team",
+            "orgs/example-org/teams/orders-team",
+            "users/alice",
+            "users/alice"
+        ]
+        .map(|p| format!("api -i {p}"))
     );
     assert!(s.posted().is_empty());
     assert!(!s.run.join("submit-request.json").exists());
@@ -449,6 +453,28 @@ fn an_at_mention_posts_only_with_allow_mentions() {
 }
 
 #[test]
+fn the_head_and_the_handles_are_read_from_github_at_once() {
+    let s = Submit::new();
+    s.leave_all_out();
+    s.draft(&["message", "Thanks @alice and @bob."]);
+    // The head's read waits up to 5 seconds for a handle's read to start beside it.
+    let fakes = s.w.fakes.display();
+    fs::write(
+        s.w.fakes.join("on-head"),
+        format!(
+            "for i in $(seq 50); do grep -q 'api -i' {fakes}/calls.log && {{ touch {fakes}/overlapped; break; }}; sleep 0.1; done"
+        ),
+    )
+    .unwrap();
+    let posted = s.submit(&[]);
+    assert_eq!(code(&posted), Some(0), "{}", err(&posted));
+    assert!(s.w.fakes.join("overlapped").exists());
+    let mut lookups = s.lookups();
+    lookups.sort();
+    assert_eq!(lookups, ["api -i users/alice", "api -i users/bob"]);
+}
+
+#[test]
 fn a_handle_no_user_or_team_has_posts() {
     let s = Submit::new();
     s.leave_all_out();
@@ -458,9 +484,11 @@ fn a_handle_no_user_or_team_has_posts() {
     let posted = s.submit(&[]);
     assert_eq!(code(&posted), Some(0), "{}", err(&posted));
     assert_eq!(s.posted()[0]["body"], message);
-    // Each handle is read once, and the one in backticks not at all.
+    // Each handle is read once, and the one in backticks not at all, all at once in any order.
+    let mut lookups = s.lookups();
+    lookups.sort();
     assert_eq!(
-        s.lookups(),
+        lookups,
         [
             "api -i orgs/example-org/teams/components",
             "api -i users/nobody-here"

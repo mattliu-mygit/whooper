@@ -1,10 +1,12 @@
 //! whooper submit --with-fixes: replays the fixes the user included (src/fixes.rs) onto the PR's head
-//! in a worktree of the repo's clone of its own, one commit per fix with the user's git identity as
-//! author, and pushes them to the PR's branch without force, so a push the author made meanwhile makes
-//! it fail rather than lose their commits. The clone's own branches and checkouts never change. When
-//! GitHub refuses the push, as for a fork whose author doesn't allow maintainers' edits, each fix
-//! posts with its comment instead: as a suggestion GitHub can apply when it changes one range of lines
-//! the PR's diff shows, else as the patch in a code block.
+//! as git am would, one commit per fix with the user's git identity as author, and pushes them to the
+//! PR's branch without force, so a push the author made meanwhile makes it fail rather than lose their
+//! commits. It builds each commit in an index of its own, never a checkout, so the clone's own branches
+//! and checkouts never change and a large repo's files are not written out: checking out and removing
+//! a 29,000-file repo took about 13 seconds of a 20-second submit. When GitHub refuses
+//! the push, as for a fork whose author doesn't allow maintainers' edits, each fix posts with its
+//! comment instead: as a suggestion GitHub can apply when it changes one range of lines the PR's diff
+//! shows, else as the patch in a code block.
 
 use std::io::Write;
 use std::path::Path;
@@ -38,16 +40,19 @@ fn url(repo: &str) -> String {
 /// which belong to the user's own commits, and no prompt for a login; what it printed, or its error
 /// output and output.
 fn git(folder: &Path, args: &[&str]) -> std::result::Result<String, String> {
-    git_fed(folder, args, None)
+    git_fed(folder, args, None, None)
 }
 
-/// git as git runs it, with input, when given, on its standard input.
+/// git as git runs it, with input, when given, on its standard input, and index, when given, as its
+/// index file.
 fn git_fed(
     folder: &Path,
     args: &[&str],
     input: Option<&str>,
+    index: Option<&Path>,
 ) -> std::result::Result<String, String> {
-    let mut child = Command::new("git")
+    let mut command = Command::new("git");
+    command
         .arg("-C")
         .arg(folder)
         .args(["-c", "core.hooksPath=/dev/null"])
@@ -58,10 +63,13 @@ fn git_fed(
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(input.map_or_else(Stdio::null, |_| Stdio::piped()))
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| e.to_string())?;
-    // git am reads all its input before it prints anything, so writing it first cannot block on output.
+        .stderr(Stdio::piped());
+    if let Some(index) = index {
+        command.env("GIT_INDEX_FILE", index);
+    }
+    let mut child = command.spawn().map_err(|e| e.to_string())?;
+    // Each command fed here reads all its input before it prints much, so writing it first cannot
+    // block on output.
     if let (Some(text), Some(mut stdin)) = (input, child.stdin.take()) {
         stdin
             .write_all(text.as_bytes())
@@ -78,27 +86,15 @@ fn git_fed(
     }
 }
 
-/// Removes the worktree at tree from clone when dropped, so a failure on the way leaves none.
-struct Worktree<'a> {
-    clone: &'a Path,
-    tree: std::path::PathBuf,
-}
-
-impl Drop for Worktree<'_> {
-    fn drop(&mut self) {
-        let tree = self.tree.display().to_string();
-        let _ = git(self.clone, &["worktree", "remove", "--force", &tree]);
-        let _ = git(self.clone, &["worktree", "prune"]);
-    }
-}
-
-/// Replays patches, in order, onto commit head in a worktree of clone, each as its own commit with its
-/// message and the user's git identity as author and committer, and pushes them to branch of repo on
-/// GitHub without force, all under the clone's write flock. Each patch is its file in the run folder,
-/// which names it in errors, and the text the submit's fingerprint hashed, which git am reads on its
-/// standard input: anything that can write the run folder or the temporary folder, such as an ask's
-/// agent, could change a file after the hash. Fails, pushing nothing, when a patch does not apply or
-/// git has no identity for the user.
+/// Replays patches, in order, onto commit head in clone, each as its own commit with its message
+/// and the user's git identity as author and committer, and pushes them to branch of repo on GitHub
+/// without force, all under the clone's write flock. Each commit is made as git am makes it, with
+/// git mailinfo, git apply, and git commit-tree, but in an index of its own in a temporary folder,
+/// so nothing is checked out. Each patch is its file in the run folder, which names it in errors,
+/// and the text the submit's fingerprint hashed, which git reads on its standard input: anything
+/// that can write the run folder or the temporary folder, such as an ask's agent, could change a
+/// file after the hash. Fails, pushing nothing, when a patch does not apply or git has no identity
+/// for the user.
 pub fn push(
     clone: &Path,
     head: &str,
@@ -124,44 +120,54 @@ pub fn push(
         .map_err(|why| die("couldn't fetch the PR's head", why))?;
     }
     let dir = tempfile::tempdir()?;
-    let worktree = Worktree {
-        clone,
-        tree: dir.path().join("tree"),
-    };
-    let tree = worktree.tree.as_path();
-    git(
-        clone,
-        &[
-            "worktree",
-            "add",
-            "--quiet",
-            "--detach",
-            &tree.display().to_string(),
-            head,
-        ],
-    )
-    .map_err(|why| die("couldn't check out the PR's head", why))?;
+    let index = dir.path().join("index");
+    let (message, diff) = (dir.path().join("message"), dir.path().join("diff"));
+    let at = |path: &Path| path.display().to_string();
+    let in_index = |args: &[&str], input: Option<&str>| git_fed(clone, args, input, Some(&index));
+    in_index(&["read-tree", head], None).map_err(|why| die("couldn't read the PR's head", why))?;
+    let mut new = head.to_string();
     for (file, text) in patches {
-        git_fed(tree, &["am", "--quiet"], Some(text)).map_err(|why| {
+        let applies = |why| {
             die(
                 &format!("{} does not apply on the PR's head", file.display()),
                 why,
             )
-        })?;
-        git(
-            tree,
-            &[
-                "commit",
-                "--quiet",
-                "--amend",
-                "--no-edit",
-                "--reset-author",
-            ],
+        };
+        // mailinfo splits the patch into its message, without the subject, and its diff, and prints
+        // the subject; git am's message is the subject, a blank line, and the rest, tidied.
+        let info = git_fed(
+            clone,
+            &["mailinfo", &at(&message), &at(&diff)],
+            Some(text),
+            None,
         )
-        .map_err(|why| die("couldn't commit a fix as you", why))?;
+        .map_err(applies)?;
+        let subject = info
+            .lines()
+            .find_map(|line| line.strip_prefix("Subject: "))
+            .unwrap_or_default();
+        let rest = std::fs::read_to_string(&message)?;
+        let whole = git_fed(
+            clone,
+            &["stripspace"],
+            Some(&format!("{subject}\n\n{rest}")),
+            None,
+        )
+        .map_err(applies)?;
+        in_index(&["apply", "--cached", &at(&diff)], None).map_err(applies)?;
+        let tree = in_index(&["write-tree"], None).map_err(applies)?;
+        new = git_fed(
+            clone,
+            &["commit-tree", tree.trim(), "-p", &new, "-F", "-"],
+            Some(&whole),
+            None,
+        )
+        .map_err(|why| die("couldn't commit a fix as you", why))?
+        .trim()
+        .to_string();
     }
-    let refspec = format!("HEAD:refs/heads/{branch}");
-    if let Err(why) = git(tree, &["push", "--quiet", &url(repo), &refspec]) {
+    let refspec = format!("{new}:refs/heads/{branch}");
+    if let Err(why) = git(clone, &["push", "--quiet", &url(repo), &refspec]) {
         return if why.contains("[rejected]")
             || why.contains("non-fast-forward")
             || why.contains("fetch first")
@@ -188,14 +194,13 @@ pub fn push(
             Err(die(&format!("pushing to {repo} failed"), why))
         };
     }
-    let new = git(tree, &["rev-parse", "HEAD"]).map_err(|why| die("git failed", why))?;
     let log = git(
-        tree,
+        clone,
         &[
             "log",
             "--reverse",
             "--format=%h%x09%s",
-            &format!("{head}..HEAD"),
+            &format!("{head}..{new}"),
         ],
     )
     .map_err(|why| die("git failed", why))?;
@@ -204,10 +209,7 @@ pub fn push(
         .filter_map(|l| l.split_once('\t'))
         .map(|(sha, subject)| (sha.to_string(), subject.to_string()))
         .collect();
-    Ok(Pushed::Done {
-        head: new.trim().to_string(),
-        commits,
-    })
+    Ok(Pushed::Done { head: new, commits })
 }
 
 /// The head of branch of repo on GitHub now, as git reads it from clone, for a push git rejected; None

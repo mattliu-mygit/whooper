@@ -740,8 +740,10 @@ describe("a review's walkthrough", () => {
     fireEvent.click(await enabled(() => within(bar).getByRole("button", { name: "Submit review" })));
     expect(await within(bar).findByText(/Whooper flagged a bug on this PR: The delay overflows/)).toBeInTheDocument();
     fireEvent.click(await enabled(() => within(bar).getByRole("button", { name: "Post as comment" })));
-    expect(await screen.findByText(/Submitted\. Whooper says: posted the review/)).toBeInTheDocument();
-    // The decision bar's place then shows the review as posted, with its message to edit.
+    // It goes back to the list, which says it posted.
+    expect(await screen.findByText("Posted review for example-org/widgets#131.", {}, SLOW)).toBeInTheDocument();
+    // Opened again, the decision bar's place shows the review as posted, with its message to edit.
+    fireEvent.click(await screen.findByRole("button", { name: /^feat\(upload\): retry uploads with a policy/ }, SLOW));
     const posted = await screen.findByRole("region", { name: "Your review on GitHub" }, SLOW);
     expect(posted).toHaveTextContent("Your review on GitHub · Commented");
     expect(within(posted).getByRole("button", { name: "Add a comment" })).toBeInTheDocument();
@@ -834,7 +836,7 @@ describe("a review's walkthrough", () => {
     typeAndLeave(message, "Thanks, nothing from me.");
     expect(within(bar).queryByText(NOTHING_TO_SUBMIT)).not.toBeInTheDocument();
     fireEvent.click(await enabled(() => submit));
-    expect(await screen.findByText(/Submitted\. Whooper says: posted the review/)).toBeInTheDocument();
+    expect(await screen.findByText("Posted review for example-org/widgets#131.", {}, SLOW)).toBeInTheDocument();
     const request = confirmed(confirmSubmit);
     expect([request.event, request.body, request.comments]).toEqual(["COMMENT", "Thanks, nothing from me.", []]);
   }, 30_000);
