@@ -135,6 +135,7 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
             workspace,
             resume,
             fix,
+            place,
             ..
         } => {
             // Like the user's own session, but in auto mode: Claude's classifier approves the calls it
@@ -150,8 +151,9 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
             // session (session.rs): at full, the default, Claude's bypassPermissions mode; at ask,
             // its default mode, whose prompts wait on the user. At every level it is denied every
             // Slack tool and the deny rules (super::deny), which hold in bypassPermissions mode too.
+            // A swarm agent on a provider runs at review_level, denied what a fix agent is.
             let (level, allow_full_locally) =
-                super::once::ask_level(whooper, "claude", fix.is_some());
+                super::once::ask_level(whooper, "claude", fix.is_some(), place.is_some());
             let folder = s.empty_folder()?;
             s.path = Some(tools_path(&folder, s.env, &ASK_TOOLS)?);
             let trees = crate::ask_trees::dir();
@@ -168,11 +170,11 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
                     options: ClaudeOptions {
                         partial_messages: true,
                         disable_auto_memory: true,
-                        disallowed_tools: match fix {
-                            Some(_) => std::iter::once(SLACK.to_string())
+                        disallowed_tools: match fix.is_some() || place.is_some() {
+                            true => std::iter::once(SLACK.to_string())
                                 .chain(super::deny::claude(whooper))
                                 .collect(),
-                            None => Vec::new(),
+                            false => Vec::new(),
                         },
                         ..ClaudeOptions::default()
                     },

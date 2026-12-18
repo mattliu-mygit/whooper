@@ -166,6 +166,8 @@ pub enum Job<'a> {
     /// directory, the checkout folder it works in, when it has one (src/ask_workspace.rs), the
     /// session of its conversation it resumes, when it has one (ask_session), and, for a fix agent's
     /// (src/fixes.rs), the folder of the approvals it waits on at fixes_level ask (src/approvals.rs).
+    /// A swarm agent's on a provider runs in an environment of its own there, as a review's agent step
+    /// does (once::on_provider), at its AI's review_level (src/swarm_place.rs).
     Ask {
         prompt: &'a Path,
         answer: &'a Path,
@@ -174,6 +176,7 @@ pub enum Job<'a> {
         workspace: Option<&'a Path>,
         resume: Option<&'a str>,
         fix: Option<&'a crate::approvals::Place>,
+        place: Option<&'a crate::review::env_place::Step>,
     },
     /// A run that only reads a review's record, as whooper rewrite-places's: the prompt file, the
     /// answer file, the prefix of its record files, and the review's run directory. It may read what an
@@ -345,7 +348,7 @@ pub fn run_watched(
             Agent::Codex => codex::once(&mut s, job, folder)?,
         };
         let place = match *job {
-            Job::Review { place, .. } => place,
+            Job::Review { place, .. } | Job::Ask { place, .. } => place,
             _ => None,
         };
         if let Some(step) = place {
@@ -438,12 +441,13 @@ fn reader(job: &Job) -> Option<broker::Broker> {
     let log = match job {
         Job::Judge { .. } => None,
         // An agent on a provider reaches its broker through a bridge (src/review/env_place.rs).
-        Job::Review {
-            run,
-            place: Some(_),
-            ..
-        } => {
-            return match broker::Broker::start_bridged(run.join("github-reads.jsonl")) {
+        Job::Review { place: Some(_), .. } | Job::Ask { place: Some(_), .. } => {
+            let log = match job {
+                Job::Ask { prefix, .. } => with_suffix(prefix, ".github-reads.jsonl"),
+                Job::Review { run, .. } => run.join("github-reads.jsonl"),
+                _ => unreachable!("only a review and an ask run on a provider"),
+            };
+            return match broker::Broker::start_bridged(log) {
                 Ok(broker) => Some(broker),
                 Err(e) => {
                     eprintln!(

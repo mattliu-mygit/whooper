@@ -56,6 +56,11 @@ impl Processes {
         )
     }
 
+    /// Whether ps named no process, as when it failed.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// Whether process pid runs the Whooper command named, such as whooper-round, by its command
     /// line: bin/whooper-round, or bin/whooper round. Both spellings count, so a lock taken by a copy
     /// of Whooper from before its commands became subcommands still counts while that copy runs.

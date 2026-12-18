@@ -59,6 +59,7 @@ mod stack;
 mod status;
 mod submit;
 mod swarm;
+mod swarm_place;
 mod sync;
 mod watch;
 mod work;
@@ -411,6 +412,10 @@ enum Command {
         /// stopped goes too.
         #[arg(long, hide = true)]
         after: Option<i32>,
+        /// With --run, deletes only what that swarm agent's ask made (src/swarm_place.rs), and the
+        /// swarm's snapshot once no other agent uses it.
+        #[arg(long, hide = true)]
+        ask: Option<u64>,
     },
     /// Fetches the file contents of the last [cache] history_days days of each repo's default branch
     /// into its clone, in batches, and drops the contents a clone fetched once it takes more than
@@ -632,8 +637,9 @@ fn run(cli: Cli) -> Result<()> {
         Command::Clean {
             run: Some(run),
             after,
+            ask,
             ..
-        } => return clean::reap(&run, after),
+        } => return clean::reap(&run, after, ask),
         Command::Clean {
             yes,
             devin_sessions: true,

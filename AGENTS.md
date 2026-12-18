@@ -31,7 +31,11 @@ Devin and Claude (dangerous or `bypassPermissions` mode with Whooper's deny list
 and `auto` on Codex, which has no deny rules; at `ask` each call its mode wouldn't run waits for a
 confirmed `answer-approval`. Keep every other ask out of `bypassPermissions`, `dangerous` mode, and
 `--dangerously-bypass-approvals-and-sandbox`: an ask's prompt is the user's question plus the PR's
-text, and the page that sends it is not confirmed.
+text, and the page that sends it is not confirmed. The one other exception is a swarm agent on a
+provider (`src/swarm_place.rs`): its prompt is Whooper's fixed brief plus the PR's text, as a
+review's is, and it runs as a review's agent step does there, at its AI's `review_level` (`full` on
+Devin by default, which Matt approved with the review's warning), in an environment that holds only
+its model login and reaches only `review_network`, never on this Mac.
 
 ## Why `answer-approval` has confirmation
 
