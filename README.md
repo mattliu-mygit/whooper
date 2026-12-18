@@ -3576,7 +3576,12 @@ folder instead:
   checkout's files as the snapshot has them and applies the patches; after it, another writes them
   again, each a file the redaction reads back. When either patch no longer applies, as when the
   snapshot changed, neither is applied, and the answer starts with "The conversation's earlier
-  edits no longer apply to the review's checkouts, so this answer started from the PR's head."
+  edits no longer apply to the review's checkouts, so this answer started from the PR's head." The
+  after command never costs the answer: when git can't record a checkout's edits, as with a git
+  repository with no commit left in it, or the patches pass 32 MiB, which leaves the rest of
+  eevee's 64 MiB put for the next message's other files, the archive goes and the answer starts
+  with "This message's edits to the checkouts don't carry to the conversation's next message, which
+  starts from the PR's head:" and why.
 
 Builds, databases, and what `start` runs don't carry: the next message runs `start` again. A message
 holds the conversation's flock, `<thread>.state.lock`, while it runs, so of two follow-ups sent at once

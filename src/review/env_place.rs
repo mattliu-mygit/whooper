@@ -1247,9 +1247,9 @@ pub struct Carry {
 /// Where an ask's patches go in, under MOUNT_AT, and where the after command leaves this message's.
 const ASK_IN: &str = "ask";
 const ASK_OUT: &str = "/tmp/whooper-ask/out";
-/// The files an ask's step brings back from ASK_OUT: the checkouts' patches, and the note that the
-/// last message's patches no longer applied.
-const ASK_OUTPUTS: [&str; 3] = ["head.patch", "base.patch", "stale"];
+/// The files an ask's step brings back from ASK_OUT: the checkouts' patches, the note that the last
+/// message's patches no longer applied, and why this message's can't carry.
+const ASK_OUTPUTS: [&str; 4] = ["head.patch", "base.patch", "stale", "lost"];
 
 /// An ask's before command, in the head's checkout: records the tree of each checkout as the snapshot
 /// left it, untracked files included and ignored files left out, through an index of its own, then
@@ -1279,16 +1279,30 @@ fi"#;
 
 /// An ask's after command, in the head's checkout: writes each checkout's changes since BEFORE_ASK
 /// recorded its tree as a binary patch, so the patches hold every change of the conversation's
-/// messages so far, new files included, against the snapshot's checkouts.
-const AFTER_ASK: &str = r#"set -e
-top=$(cd ../.. && pwd); top=${top%/}
-work="$top/tmp/whooper-ask"; mkdir -p "$work/out"
+/// messages so far, new files included, against the snapshot's checkouts. It never fails, since the
+/// agent has answered by then: when git can't diff a checkout, as when the agent left a git
+/// repository with no commit in it, or the patches pass 32 MiB, which leaves the rest of eevee's
+/// 64 MiB put for the next message's other files, it empties them and says why in `lost`.
+const AFTER_ASK: &str = r#"top=$(cd ../.. && pwd); top=${top%/}
+work="$top/tmp/whooper-ask"; out="$work/out"; mkdir -p "$out" || exit 0
+lost=""
 for c in head base; do
-  : > "$work/out/$c.patch"
+  : > "$out/$c.patch"
   [ -s "$work/$c.tree" ] || continue
   idx="$work/$c.after-index"; rm -f "$idx"
-  (cd "../$c" && GIT_INDEX_FILE="$idx" git add -A && after=$(GIT_INDEX_FILE="$idx" git write-tree) && git diff --binary --no-color --no-ext-diff --no-renames --src-prefix=a/ --dst-prefix=b/ "$(cat "$work/$c.tree")" "$after") > "$work/out/$c.patch"
-done"#;
+  if ! (cd "../$c" && GIT_INDEX_FILE="$idx" git add -A && after=$(GIT_INDEX_FILE="$idx" git write-tree) && git diff --binary --no-color --no-ext-diff --no-renames --src-prefix=a/ --dst-prefix=b/ "$(cat "$work/$c.tree")" "$after") > "$out/$c.patch" 2> "$work/$c.err"; then
+    lost="git couldn't record the edits in the $c checkout: $(tail -c 300 "$work/$c.err" | tr '\n' ' ')"
+  fi
+done
+size=$(cat "$out/head.patch" "$out/base.patch" | wc -c | tr -d ' ')
+if [ -z "$lost" ] && [ "$size" -gt 33554432 ]; then
+  lost="they came to $size bytes of patches, over the 32 MiB Whooper carries"
+fi
+if [ -n "$lost" ]; then
+  : > "$out/head.patch"; : > "$out/base.patch"
+  printf '%s\n' "$lost" > "$out/lost"
+fi
+exit 0"#;
 
 /// One agent step's environment, as eevee's provider run takes it (src/agent/once.rs).
 pub struct Step {

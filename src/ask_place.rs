@@ -203,8 +203,9 @@ impl Conversation {
 
     /// Keeps what the message carried in carry, once it ended: the session archive eevee saved, with
     /// the session's id, which agent ran from asked_at, a Unix time in milliseconds, on, and the
-    /// review's draft comments then; and the patches that came back. Returns whether the last
-    /// message's patches no longer applied.
+    /// review's draft comments then; and the patches that came back. Returns the notes the answer
+    /// starts with: that the last message's patches no longer applied, and that this message's
+    /// can't carry, whose archive then goes, so the next message starts from the PR's head.
     pub fn keep(
         &self,
         carry: &Carry,
@@ -212,7 +213,7 @@ impl Conversation {
         session: Option<String>,
         asked_at: i64,
         drafts: Option<&Value>,
-    ) -> Result<bool> {
+    ) -> Result<Vec<String>> {
         if carry.save.is_file()
             && let Some(id) = session
         {
@@ -220,12 +221,22 @@ impl Conversation {
             let record = json!({"agent": agent, "id": id, "asked_at": asked_at, "drafts": drafts});
             fsx::write_file(&self.file("state.json"), &fsx::pretty(&record), false)?;
         }
-        if carry.back.join("head.patch").is_file() {
+        let mut notes = Vec::new();
+        if carry.back.join("stale").is_file() {
+            notes.push(STALE.to_string());
+        }
+        if let Some(why) = fsx::read_text(&carry.back.join("lost")) {
+            let _ = fs::remove_file(self.workspace());
+            notes.push(format!(
+                "This message's edits to the checkouts don't carry to the conversation's next message, which starts from the PR's head: {}.",
+                why.trim().trim_end_matches('.')
+            ));
+        } else if carry.back.join("head.patch").is_file() {
             let packed = self.file("workspace.tar.gz.new");
             pack(&carry.back, &packed)?;
             fs::rename(&packed, self.workspace())?;
         }
-        Ok(carry.back.join("stale").is_file())
+        Ok(notes)
     }
 }
 
