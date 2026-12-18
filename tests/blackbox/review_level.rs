@@ -420,6 +420,113 @@ fn an_answer_the_agent_plants_approves_nothing() {
     approvals_gone(&w, &run_id);
 }
 
+/// Each file under folder, at any depth.
+fn files_under(folder: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    let mut files = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        match entry.file_type() {
+            Ok(t) if t.is_dir() => files.extend(files_under(&path)),
+            Ok(t) if t.is_file() => files.push(path),
+            _ => {}
+        }
+    }
+    files
+}
+
+/// The folders the stand-in agent, whose environment `env > "$fakes/env"` and working folder
+/// `pwd > "$fakes/cwd"` saved before it asked, may write, as Whooper gave them to it: its working
+/// folder and the folder eevee's session/new named; each folder its command line lists, as an
+/// argument, after --add-dir, or in an Edit or Write rule of the config file after --config; and each
+/// folder in the test's root an environment variable names, such as the run folder, its tmp, the
+/// worktrees, and the cache, all but HOME and XDG_STATE_HOME, which say where the user's home and
+/// Whooper's state are, for the agent to read.
+fn writable_folders(w: &Whooper) -> Vec<PathBuf> {
+    let real = |path: &str| fs::canonicalize(path).ok().filter(|p| p.is_dir());
+    let mut folders: Vec<PathBuf> = Vec::new();
+    let cwd = fs::read_to_string(w.fakes.join("cwd")).unwrap();
+    folders.extend(real(cwd.trim()));
+    let received = fs::read_to_string(w.fakes.join("received")).unwrap();
+    for line in received.lines() {
+        let message: Value = serde_json::from_str(line).unwrap();
+        if let Some(cwd) = message["params"]["cwd"].as_str() {
+            folders.extend(real(cwd));
+        }
+    }
+    let args = fs::read_to_string(w.fakes.join("args")).unwrap();
+    let args: Vec<&str> = args.lines().collect();
+    for (at, arg) in args.iter().enumerate() {
+        folders.extend(real(arg));
+        let next = args.get(at + 1).copied().unwrap_or_default();
+        match *arg {
+            "--add-dir" => folders.extend(real(next)),
+            "--config" => {
+                let config = read_json(Path::new(next));
+                for rule in config["permissions"]["allow"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                {
+                    let named = ["Edit(", "Write("]
+                        .iter()
+                        .find_map(|tool| rule.strip_prefix(tool)?.strip_suffix(')'));
+                    folders.extend(named.and_then(|path| {
+                        real(path.trim_end_matches("/**").trim_end_matches("/*"))
+                    }));
+                }
+            }
+            _ => {}
+        }
+    }
+    let root = w.root();
+    let env = fs::read_to_string(w.fakes.join("env")).unwrap();
+    for (key, value) in env.lines().filter_map(|l| l.split_once('=')) {
+        if key == "HOME" || key == "XDG_STATE_HOME" {
+            continue;
+        }
+        folders.extend(real(value).filter(|f| f.starts_with(&root)));
+    }
+    folders.sort();
+    folders.dedup();
+    folders
+}
+
+#[test]
+fn an_ask_level_reviews_approvals_wait_outside_every_folder_its_agent_may_write() {
+    let (w, item) = on_devin();
+    let save = r#"env > "$fakes/env"; pwd > "$fakes/cwd""#;
+    let (mut review, log, run_id, id) = waiting_review(&w, &item, save);
+    let writable = writable_folders(&w);
+    let run = fs::canonicalize(only_run(&w)).unwrap();
+    let cache = fs::canonicalize(w.root().join("cache/whooper")).unwrap();
+    // The folders hold the run folder and Whooper's cache, with the worktrees, the asks' trees, and
+    // the tools' caches.
+    for folder in [&run, &cache] {
+        assert!(
+            writable.iter().any(|f| folder.starts_with(f)),
+            "{folder:?} not in {writable:#?}"
+        );
+    }
+    // Wherever the approval's files are, none is in a folder the agent may write.
+    let files: Vec<PathBuf> = files_under(&w.root())
+        .into_iter()
+        .filter(|f| name(f).starts_with(&id))
+        .collect();
+    assert!(!files.is_empty(), "no file of approval {id}");
+    for file in &files {
+        let file = fs::canonicalize(file).unwrap();
+        if let Some(folder) = writable.iter().find(|f| file.starts_with(f)) {
+            panic!("approval file {file:?} is in {folder:?}, which the agent may write");
+        }
+    }
+    confirm(&w, &run_id, &id, "no");
+    assert_eq!(ended(&mut review, &log), Some(0));
+}
+
 #[test]
 fn a_request_rewritten_after_it_is_shown_is_not_approved() {
     let (w, item) = on_devin();
