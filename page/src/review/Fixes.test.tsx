@@ -152,6 +152,27 @@ describe("fixes", () => {
     expect(await screen.findByText(/Whooper flagged a bug on this PR: The delay overflows/, {}, SLOW)).toBeInTheDocument();
   }, 30_000);
 
+  it("Approve with fixes committed asks to approve anyway when a comment the fixes don't address is left, and Approve anyway sends both flags", async () => {
+    const shown: string[] = [];
+    const open = findings();
+    open.approval = { verdict: "look_first", reason: "Ask why it retries forever." };
+    open.findings.push({ id: "2", path: "src/retry.rs", line: 9, side: "RIGHT", in_diff: true, title: "Why retry forever?", draft: "**question:** Why no cap?", kind: "question" });
+    const fixes: Fixes = { jobs: [{ id: 1, ask: 3, status: "done", problem: null }], comments: { "1": fixed } };
+    const host = openReview(RUN, { findings: open, fixes }, { confirmSubmit: (text) => (shown.push(text), true) });
+    await walkthrough();
+    fireEvent.click(screen.getByRole("button", { name: /^Decide / }));
+    const bar = () => screen.getByRole("group", { name: "Your decision" });
+    fireEvent.click(within(bar()).getByRole("radio", { name: "Approve with fixes committed" }));
+    await waitFor(() => expect(within(bar()).getByRole("radio", { name: "Approve with fixes committed" })).toBeChecked(), SLOW);
+    fireEvent.click(await enabled(() => within(bar()).getByRole("button", { name: "Submit review" })));
+    // The page asks first, so Prompting Time's confirmation, whose only way past is Close, never shows.
+    expect(await screen.findByText(/Whooper flagged a question on this PR: Why retry forever\?/, {}, SLOW)).toBeInTheDocument();
+    expect(host.calls("submit")).toEqual([]);
+    fireEvent.click(await enabled(() => within(bar()).getByRole("button", { name: "Approve anyway" })));
+    await waitFor(() => expect(host.calls("submit")).toEqual([[RUN, "--with-fixes", "--approve-anyway"]]), SLOW);
+    expect(shown).toHaveLength(1);
+  }, 30_000);
+
   it("leaving the only fix out takes the choices with fixes committed away", async () => {
     const fixes: Fixes = { jobs: [{ id: 1, ask: 3, status: "done", problem: null }], comments: { "1": fixed } };
     openReview(RUN, { findings: findings(), fixes });
