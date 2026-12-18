@@ -41,7 +41,7 @@ use serde_json::{Value, json};
 use crate::base_change::{BaseNow, Merged};
 use crate::config::SyncSettings;
 use crate::fsx::{self, Object, Result, read_object, str_of};
-use crate::status::{REMOVED_BY_USER, parse_run_id};
+use crate::status::parse_run_id;
 
 /// PRs a GraphQL read asks about at once, without their checks' lists: on 2026-12-01, 25 of example-org/widgets's
 /// PRs took GitHub about 3 seconds and 50 about 4.5, against its limit of about 10. Each PR asks for
@@ -124,22 +124,21 @@ fn targets(state: &Path) -> (Vec<Target>, std::collections::HashSet<String>) {
             .rev()
             .map(|run| {
                 let item = read_object(&run.join("run.json"));
-                let removed = run.join(REMOVED_BY_USER).exists();
-                (run, item, removed)
+                (run, item)
             }),
     )
 }
 
-/// targets from the run folders, newest first, each with its run.json and whether the user removed
-/// it, as whooper status already read them.
+/// targets from the run folders, newest first, each with its run.json, as whooper status already read
+/// them.
 fn targets_of(
     state: &Path,
-    runs: impl Iterator<Item = (PathBuf, Option<Object>, bool)>,
+    runs: impl Iterator<Item = (PathBuf, Option<Object>)>,
 ) -> (Vec<Target>, std::collections::HashSet<String>) {
     let mut seen = std::collections::HashSet::new();
     let mut found = vec![];
     let now = SystemTime::now();
-    for (run, item, removed) in runs {
+    for (run, item) in runs {
         let run_id = fsx::name_of(&run);
         let Some((_, pr)) = parse_run_id(&run_id) else {
             continue;
@@ -150,8 +149,12 @@ fn targets_of(
         let Some(repo) = str_of(&item, "repo").map(String::from) else {
             continue;
         };
-        if !seen.insert(key(&repo, pr))
-            || (removed && !follows_removed(state, &repo, pr, &run, now))
+        if !seen.insert(key(&repo, pr)) {
+            continue;
+        }
+        let head = str_of(&item, "head_sha").unwrap_or_default();
+        if crate::decide::hold_at(state, &repo, pr, head) == crate::decide::Hold::Removed
+            && !follows_removed(state, &repo, pr, &run, now)
         {
             continue;
         }
@@ -215,7 +218,7 @@ fn known_merged(entry: Option<&Object>, target: &Target) -> bool {
 
 /// How many PRs a sync would ask GitHub about now, for the page's "Syncing 6 PRs…", from the run
 /// folders as targets_of takes them.
-pub fn to_ask(state: &Path, runs: impl Iterator<Item = (PathBuf, Option<Object>, bool)>) -> usize {
+pub fn to_ask(state: &Path, runs: impl Iterator<Item = (PathBuf, Option<Object>)>) -> usize {
     let previous = previous(state);
     targets_of(state, runs)
         .0

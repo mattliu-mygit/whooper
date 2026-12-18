@@ -167,7 +167,7 @@ export function ReviewHeader(props: {
         const running = () => review().outcome === "running";
         // A running review whose watchdog saw no activity for [review] stall_minutes (src/watch.rs).
         const stalled = () => running() && !!review().progress?.stalled_since;
-        const stop = () => run("Stopping this review…", () => store.stop(), () => ({ text: "Stopped this review. Whooper won't retry it on its own." }));
+        const stop = () => run("Stopping this review…", () => store.stop(), () => ({ text: "Stopped this review. The next round retries it, as any failed review." }));
         const problem = () => review().outcome === "failed" || review().outcome === "waiting";
         const removed = () => !earlier() && review().removed_by_user;
         const canRerun = () => rerunnable(store);

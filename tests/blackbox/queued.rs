@@ -216,7 +216,8 @@ fn a_follow_up_of_a_posted_review_the_user_removed_is_listed() {
         "{q}"
     );
 
-    // Removed without posting, the review holds back its follow-up, as select does.
+    // Removed without posting, the review still lets the follow-up through, as select does: removing
+    // holds back only the head it was removed at, and the follow-up is at the new commits' head.
     fs::remove_file(run.join("submit.json")).unwrap();
-    assert_eq!(w.status()["queued"], json!([]));
+    assert_eq!(w.status()["queued"].as_array().unwrap().len(), 1);
 }

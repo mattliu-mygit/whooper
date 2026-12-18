@@ -1304,7 +1304,7 @@ export function createPageStore(link: HostLink) {
    * one after another, such as 32, 32, and 18 for "Remove all 82"; after each call but the last,
    * progress hears how many runs it has acted on of how many. */
   async function actOn(
-    action: "park" | "stop" | "remove" | "retry" | "review-anyway" | "start-now" | "queue-remove",
+    action: "park" | "done" | "stop" | "remove" | "retry" | "review-anyway" | "start-now" | "unqueue",
     ids: readonly string[],
     flags: string[] = [],
     progress?: (done: number, total: number) => void,

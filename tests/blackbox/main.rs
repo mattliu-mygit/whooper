@@ -31,6 +31,7 @@ mod gaps;
 mod lines;
 mod local;
 mod locks;
+mod moves;
 mod not_reviewed;
 mod parallel;
 mod park;

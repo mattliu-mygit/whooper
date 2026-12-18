@@ -6,42 +6,11 @@ use std::path::Path;
 
 use serde_json::Value;
 
+use crate::decide::Hold;
 use crate::fail;
 use crate::fsx::{self, Object, Result, read_object, str_of};
 use crate::lock;
-use crate::status::REMOVED_BY_USER;
-use crate::work::{MAX_FAILURES, newest_run, recheck_path, record_path, write_record};
-
-/// Whether item asks again for a review the user removed: the newest run of its PR is marked removed,
-/// and item has that run's head and kind and no Slack ask but the run's own. A GitHub request reads the
-/// same in every poll while it stands, so it is no new request, and neither is a post the poll reads
-/// again. A new post, new commits, or another kind is new, but for a follow-up, which removing the
-/// newest run ends, as a follow-up that waits or one the user read and did not post, unless that run
-/// is a review the user posted as a comment: removing it means done for now, and its follow-up runs.
-fn removed_request(state: &Path, item: &Object) -> bool {
-    let follow_up = str_of(item, "kind") == Some(crate::follow_up::KIND);
-    let Some((run, ran)) = newest_run(
-        state,
-        str_of(item, "repo").unwrap_or(""),
-        item["pr"].as_i64().unwrap_or(0),
-    ) else {
-        return false;
-    };
-    if !run.join(REMOVED_BY_USER).exists() {
-        return false;
-    }
-    if follow_up {
-        return crate::follow_up::commented_head(&run).is_none();
-    }
-    ran.get("head_sha") == item.get("head_sha")
-        && ran.get("kind") == item.get("kind")
-        && (item["slack"].is_null()
-            || item["slack"]["ts"]
-                == ran
-                    .get("slack")
-                    .map(|s| s["ts"].clone())
-                    .unwrap_or(Value::Null))
-}
+use crate::work::{MAX_FAILURES, recheck_path, record_path, write_record};
 
 /// What select_work decides: the work to start, each dropped item with why, and the recheck-list items
 /// that no longer wait.
@@ -59,14 +28,15 @@ pub struct Selection {
 /// SIGKILL: it becomes failed, with one more failure. A record that says retry, which whooper rerun
 /// writes, lets its item through whatever earlier reviews did.
 ///
-/// While the user parked the PR (crate::decide::hold), every item of the PR is dropped, and a
-/// recheck-list item stays listed, so the review comes back once the user unparks it. While the
-/// newest run of the PR is marked removed, an item that asks for the same review again is dropped,
-/// unless its record says retry.
+/// The user's intent holds first (crate::decide::hold), whatever the record says: while the user
+/// parked the PR, every item of the PR is dropped, and a recheck-list item stays listed, so the review
+/// comes back once the user unparks it; an item at the head the user marked the PR done or removed it
+/// at is dropped, and new commits bring the PR back.
 ///
-/// A recheck-list item no longer waits once the poll lists its PR, since the poll carries the head the PR has now, once its record is done or has failed
-/// MAX_FAILURES times, once its PR is merged or closed (closed maps such PRs' URLs to their state, from
-/// the fetch's look), or once the removal of its review drops it.
+/// A recheck-list item no longer waits once the poll lists its PR, since the poll carries the head the
+/// PR has now, once its record is done or has failed MAX_FAILURES times, once its PR is merged or
+/// closed (closed maps such PRs' URLs to their state, from the fetch's look), or once the user marked
+/// the PR done or removed it at the item's head.
 ///
 /// The work comes in the order a round starts it (queue_class): what the user asked for first, then
 /// GitHub review requests, then the rest of the recheck list, then Slack asks; while the user set an
@@ -139,15 +109,27 @@ pub fn select_work(
             .unwrap_or(0);
         let repo = str_of(item, "repo").unwrap_or("");
         let url = format!("https://github.com/{repo}/pull/{}", item["pr"]);
-        let hold = crate::decide::hold(
-            crate::intent::read(state, repo, item["pr"].as_i64().unwrap_or(0)).as_ref(),
+        let hold = crate::decide::hold_at(
+            state,
+            repo,
+            item["pr"].as_i64().unwrap_or(0),
+            str_of(item, "head_sha").unwrap_or_default(),
         );
         let mut reason = None;
         if let Some(state_on_github) = closed.get(&url).filter(|_| from_list) {
             reason = Some(format!("{} on GitHub", state_on_github.to_lowercase()));
             finished.push(item.clone());
-        } else if hold == crate::decide::Hold::Parked {
+        } else if hold == Hold::Parked {
             reason = Some("parked by you".into());
+        } else if matches!(hold, Hold::Done | Hold::Removed) {
+            reason = Some(if hold == Hold::Done {
+                "marked done by you at this head".into()
+            } else {
+                "taken off the list by you at this head".into()
+            });
+            if from_list {
+                finished.push(item.clone());
+            }
         } else if !repos.contains_key(repo) {
             reason = Some(format!("the config has no [repos.\"{repo}\"] table"));
         } else if status == Some("running") {
@@ -169,16 +151,6 @@ pub fn select_work(
                 "reviewed at this head; new commits came after, and the request runs once".into(),
             );
             finished.push(item.clone());
-        } else if status == Some(crate::work::UNQUEUED) {
-            reason = Some("taken off the queue by the user at this head".into());
-            if from_list {
-                finished.push(item.clone());
-            }
-        } else if removed_request(state, item) {
-            reason = Some("removed by the user".into());
-            if from_list {
-                finished.push(item.clone());
-            }
         }
         match reason {
             Some(reason) => drops.push((item.clone(), reason)),
@@ -496,15 +468,12 @@ mod tests {
             );
         }
 
-        /// Makes the run run_id of item, marked removed by the user as remove marks it.
-        fn make_run(&self, run_id: &str, item: &Object, mark: Option<&str>) -> PathBuf {
+        /// Makes the run run_id of item.
+        fn make_run(&self, run_id: &str, item: &Object) -> PathBuf {
             let run = self.path().join("runs").join(run_id);
             fs::create_dir_all(&run).unwrap();
             let ran = with(item, json!({"run_id": run_id, "agent": "claude"}));
             fs::write(run.join("run.json"), Value::Object(ran).to_string()).unwrap();
-            if let Some(mark) = mark {
-                fs::write(run.join(mark), "").unwrap();
-            }
             run
         }
 
@@ -827,63 +796,65 @@ mod tests {
     }
 
     #[test]
-    fn a_removed_review_holds_back_the_request_it_had_until_a_new_one() {
+    fn a_pr_done_or_removed_at_a_head_holds_back_that_head_until_new_commits() {
+        use crate::intent::Intent;
         let state = State::new();
         let listed = listed_again();
-        let removed = state.make_run("20310801T150000Z-12", &listed, Some(REMOVED_BY_USER));
-        state.record("head3.first_review.json", "failed", 1);
         let standing = with(&item(), json!({"source": "github_request"}));
         let mut new_ask = listed.clone();
         new_ask["slack"]["ts"] = json!("1943198437.000200");
-        for (polled, want) in [
-            // A GitHub request reads the same in every poll while it stands, and a Slack post the poll
-            // reads again, as after an edit, is the same ask.
-            (standing.clone(), false),
-            (listed.clone(), false),
-            // A new Slack post asks again, or the PR has new commits.
-            (new_ask, true),
-            (with(&standing, json!({"head_sha": "head4"})), true),
-        ] {
-            let s = got(state.select(std::slice::from_ref(&polled), &[]));
-            if want {
-                assert_eq!(s, (vec![polled], vec![], vec![]));
-            } else {
-                assert_eq!(s, (vec![], dropped(&polled, "removed by the user"), vec![]));
-            }
-        }
-        // The recheck list's item for the PR leaves the list.
-        assert_eq!(
-            got(state.select(&[], std::slice::from_ref(&listed))),
+        let (repo, pr) = ("example-org/example-repo", 12);
+        for (intent, why) in [
             (
-                vec![],
-                dropped(&listed, "removed by the user"),
-                vec![listed.clone()]
-            )
-        );
-        // whooper rerun marks the record at the head retry: the user asked for the review.
-        state.record("head3.first_review.json", "retry", 1);
-        let only = |s: &State| got(s.select(std::slice::from_ref(&standing), &[]));
-        assert_eq!(only(&state), (vec![standing.clone()], vec![], vec![]));
-        state.record("head3.first_review.json", "failed", 1);
-        // Only the PR's newest run counts, and a PR of another repo with the same number is another PR.
-        state.make_run(
-            "20310801T170000Z-12",
-            &with(&listed, json!({"repo": "sample-org/plain-repo"})),
-            Some(REMOVED_BY_USER),
-        );
-        let newer = state.make_run("20310801T160000Z-12", &standing, None);
-        assert_eq!(only(&state), (vec![standing.clone()], vec![], vec![]));
-        // Unmarked, as remove --undo leaves it, the newest run holds nothing back either.
-        fs::remove_dir_all(newer).unwrap();
-        fs::remove_file(removed.join(REMOVED_BY_USER)).unwrap();
-        assert_eq!(only(&state), (vec![standing.clone()], vec![], vec![]));
+                Intent::Done {
+                    head: "head3".into(),
+                    at: 1,
+                },
+                "marked done by you at this head",
+            ),
+            (
+                Intent::Removed {
+                    head: "head3".into(),
+                    at: 1,
+                },
+                "taken off the list by you at this head",
+            ),
+        ] {
+            crate::intent::write(state.path(), repo, pr, &intent).unwrap();
+            // A GitHub request, a Slack ask, or a new Slack post at that head, and a record that says
+            // retry, as one the user queued and then took off, are held back.
+            state.record("head3.first_review.json", "retry", 0);
+            for polled in [standing.clone(), listed.clone(), new_ask.clone()] {
+                assert_eq!(
+                    got(state.select(std::slice::from_ref(&polled), &[])),
+                    (vec![], dropped(&polled, why), vec![])
+                );
+            }
+            // The recheck list's item at that head leaves the list.
+            assert_eq!(
+                got(state.select(&[], std::slice::from_ref(&listed))),
+                (vec![], dropped(&listed, why), vec![listed.clone()])
+            );
+            // New commits are another head, which the intent does not hold.
+            let newer = with(&standing, json!({"head_sha": "head4"}));
+            assert_eq!(
+                got(state.select(std::slice::from_ref(&newer), &[])),
+                (vec![newer], vec![], vec![])
+            );
+            // Cleared, as --undo and whooper rerun leave it, nothing is held back.
+            crate::intent::clear(state.path(), repo, pr).unwrap();
+            assert_eq!(
+                got(state.select(std::slice::from_ref(&standing), &[])),
+                (vec![standing.clone()], vec![], vec![])
+            );
+        }
     }
 
     #[test]
     fn a_parked_pr_holds_back_every_review_of_it_until_unparked() {
         let state = State::new();
         let listed = listed_again();
-        state.make_run("20310801T150000Z-12", &listed, None);
+        state.make_run("20310801T150000Z-12", &listed);
         let (repo, pr) = ("example-org/example-repo", 12);
         crate::intent::write(
             state.path(),
@@ -924,33 +895,6 @@ mod tests {
         assert_eq!(
             got(state.select(&[], std::slice::from_ref(&listed))),
             (vec![listed.clone()], vec![], vec![])
-        );
-    }
-
-    #[test]
-    fn a_review_taken_off_the_queue_is_dropped_at_its_head_until_new_commits_or_a_new_request() {
-        let state = State::new();
-        let standing = with(&item(), json!({"source": "github_request"}));
-        state.record("head3.first_review.json", crate::work::UNQUEUED, 0);
-        assert_eq!(
-            got(state.select(std::slice::from_ref(&standing), &[])),
-            (
-                vec![],
-                dropped(&standing, "taken off the queue by the user at this head"),
-                vec![]
-            )
-        );
-        // New commits are another head, with no record yet.
-        let newer = with(&standing, json!({"head_sha": "head4"}));
-        assert_eq!(
-            got(state.select(std::slice::from_ref(&newer), &[])),
-            (vec![newer], vec![], vec![])
-        );
-        // A new request writes retry over it, as whooper request does.
-        state.record("head3.first_review.json", "retry", 0);
-        assert_eq!(
-            got(state.select(std::slice::from_ref(&standing), &[])),
-            (vec![standing], vec![], vec![])
         );
     }
 

@@ -1,35 +1,63 @@
 //! What the user's intent (crate::intent) does to a PR, the one rule whooper status and select both
 //! apply (hold), and the section of the lists a PR's newest review goes in (section).
 
+use std::path::Path;
+
 use serde_json::Value;
 
-use crate::fsx::Object;
+use crate::fsx::{Object, read_object, str_of};
 use crate::intent::Intent;
 
-/// What the user's intent does to a PR: nothing, or parked, held out of the reviews at every head.
+/// What the user's intent does to a PR at one head: nothing; parked, held out of the reviews at every
+/// head; done, finished at this head; or removed, off the lists at this head.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hold {
     None,
     Parked,
+    Done,
+    Removed,
 }
 
 impl Hold {
-    /// How whooper status, whooper reviews, and whooper show give it in a review's hold: null, or
-    /// "parked".
+    /// How whooper status, whooper reviews, and whooper show give it in a review's hold: null,
+    /// "parked", "done", or "removed".
     pub fn to_json(self) -> Value {
         match self {
             Hold::None => Value::Null,
             Hold::Parked => "parked".into(),
+            Hold::Done => "done".into(),
+            Hold::Removed => "removed".into(),
         }
     }
 }
 
-/// What intent, a PR's, does to the PR: status reads it for the review's section and whether it
-/// needs the user, and select for whether a round reviews the PR.
-pub fn hold(intent: Option<&Intent>) -> Hold {
+/// What intent, a PR's, does to the PR at head: status reads it at a review's head for the review's
+/// section and whether it needs the user, and select at a work item's head for whether a round reviews
+/// it. Parked holds at every head; done and removed only at the head the user marked, so new commits
+/// bring the PR back.
+pub fn hold(intent: Option<&Intent>, head: &str) -> Hold {
     match intent {
         Some(Intent::Parked { .. }) => Hold::Parked,
-        None => Hold::None,
+        Some(Intent::Done { head: at, .. }) if at == head => Hold::Done,
+        Some(Intent::Removed { head: at, .. }) if at == head => Hold::Removed,
+        _ => Hold::None,
+    }
+}
+
+/// hold for repo's PR pr at head, from its intent.json.
+pub fn hold_at(state: &Path, repo: &str, pr: i64, head: &str) -> Hold {
+    hold(crate::intent::read(state, repo, pr).as_ref(), head)
+}
+
+/// hold for the run folder run's PR at the run's head, by its run.json; None for a run that names no
+/// PR, such as local work's.
+pub fn hold_of_run(state: &Path, run: &Path) -> Hold {
+    let Some(ran) = read_object(&run.join("run.json")) else {
+        return Hold::None;
+    };
+    match (str_of(&ran, "repo"), ran.get("pr").and_then(Value::as_i64)) {
+        (Some(repo), Some(pr)) => hold_at(state, repo, pr, str_of(&ran, "head_sha").unwrap_or("")),
+        _ => Hold::None,
     }
 }
 
@@ -54,9 +82,9 @@ fn closed(review: &Object) -> bool {
 /// the run it reruns no longer needs the user; done when GitHub merged or closed the PR, before the
 /// review started, which left nothing to review, or after; not-reviewed when the review agent declined
 /// to review the PR, until the user submits it; ready or look while it waits on the user's decision;
-/// done once the user is finished with it; reviewing while it runs or waits without a cause that stops
-/// every review; waiting while it waits or failed at such a cause; and failed when it failed at a cause
-/// of its own PR's.
+/// done once the user is finished with it, by posting it or marking it done at its head; reviewing
+/// while it runs or waits without a cause that stops every review; waiting while it waits or failed at
+/// such a cause; and failed when it failed at a cause of its own PR's.
 pub fn section(review: &Object) -> Option<&'static str> {
     if review["removed_by_user"] == true {
         return None;
@@ -69,6 +97,8 @@ pub fn section(review: &Object) -> Option<&'static str> {
         return Some("parked");
     }
     let closed = closed(review);
+    // Marked done at its head, which holds once the review no longer runs, as merged or closed does.
+    let done = review["hold"] == "done" && review["outcome"] != "running";
     if !closed && rerun_queued(review) {
         return Some("reviewing");
     }
@@ -76,11 +106,13 @@ pub fn section(review: &Object) -> Option<&'static str> {
         return Some("done");
     }
     let reviewed = review["outcome"] == "reviewed";
-    if reviewed && review["skipped"] == true && review["submitted"].is_null() && !closed {
+    if reviewed && review["skipped"] == true && review["submitted"].is_null() && !closed && !done {
         return Some("not-reviewed");
     }
-    let finished =
-        !review["submitted"].is_null() || closed || reviewed && review["needs_you"] == false;
+    let finished = !review["submitted"].is_null()
+        || closed
+        || done
+        || reviewed && review["needs_you"] == false;
     if reviewed && review["needs_you"] == true && !finished {
         return Some(if review["safe_to_approve"] == true {
             "ready"
@@ -107,9 +139,21 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn hold_parks_a_pr_the_user_parked() {
-        assert_eq!(hold(None), Hold::None);
-        assert_eq!(hold(Some(&Intent::Parked { at: 1 })), Hold::Parked);
+    fn hold_parks_a_pr_at_every_head_and_marks_it_done_or_removed_at_one() {
+        assert_eq!(hold(None, "h1"), Hold::None);
+        assert_eq!(hold(Some(&Intent::Parked { at: 1 }), "h1"), Hold::Parked);
+        let done = Intent::Done {
+            head: "h1".into(),
+            at: 1,
+        };
+        assert_eq!(hold(Some(&done), "h1"), Hold::Done);
+        assert_eq!(hold(Some(&done), "h2"), Hold::None);
+        let removed = Intent::Removed {
+            head: "h1".into(),
+            at: 1,
+        };
+        assert_eq!(hold(Some(&removed), "h1"), Hold::Removed);
+        assert_eq!(hold(Some(&removed), "h2"), Hold::None);
     }
 
     #[test]
@@ -169,6 +213,21 @@ mod tests {
                 Some("reviewing"),
             ),
             (json!({"rerun_queued_at": "t"}), Some("reviewing")),
+            // Done at its head: in Done, a failed review's too, no longer waiting on the user; a
+            // review that runs at that head is in Reviewing.
+            (json!({"hold": "done", "needs_you": false}), Some("done")),
+            (
+                json!({"hold": "done", "outcome": "failed", "needs_you": false}),
+                Some("done"),
+            ),
+            (
+                json!({"hold": "done", "skipped": true, "needs_you": false}),
+                Some("done"),
+            ),
+            (
+                json!({"hold": "done", "outcome": "running", "needs_you": false}),
+                Some("reviewing"),
+            ),
             (
                 json!({"skipped": true, "needs_you": false}),
                 Some("not-reviewed"),

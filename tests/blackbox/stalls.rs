@@ -402,7 +402,7 @@ fn only_run(w: &Whooper) -> PathBuf {
 }
 
 #[test]
-fn a_review_says_its_step_and_the_command_its_setup_waits_on_and_a_stall_offers_stop_which_is_not_retried()
+fn a_review_says_its_step_and_the_command_its_setup_waits_on_and_a_stall_offers_stop_which_is_retried()
  {
     let w = Whooper::new();
     w.set_config("[review]\n", &format!("[review]\n{STALL}\n"));
@@ -451,7 +451,7 @@ fn a_review_says_its_step_and_the_command_its_setup_waits_on_and_a_stall_offers_
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(
-        String::from_utf8_lossy(&out.stdout).contains("Whooper won't retry it on its own"),
+        String::from_utf8_lossy(&out.stdout).contains("the next round retries it"),
         "{}",
         String::from_utf8_lossy(&out.stdout)
     );
@@ -466,12 +466,8 @@ fn a_review_says_its_step_and_the_command_its_setup_waits_on_and_a_stall_offers_
             .unwrap()
             .starts_with("you stopped the review")
     );
-    // Not on the recheck list, so no round retries it.
-    assert!(
-        fs::read_dir(w.state.join("rechecks"))
-            .map(|d| d.count() == 0)
-            .unwrap_or(true)
-    );
+    // On the recheck list, so the next round retries it, as any failed review.
+    assert_eq!(fs::read_dir(w.state.join("rechecks")).unwrap().count(), 1);
     let row = status_item(&w.status());
     assert!(row.is_none(), "{row:?}");
     let failed = w.status()["items"][0].clone();
@@ -480,7 +476,7 @@ fn a_review_says_its_step_and_the_command_its_setup_waits_on_and_a_stall_offers_
         failed["detail"]
             .as_str()
             .unwrap()
-            .contains("You stopped the review · won't retry on its own"),
+            .contains("You stopped the review · retries next round (1 of 3)"),
         "{failed}"
     );
 }

@@ -146,14 +146,15 @@ enum Command {
         #[arg(long)]
         since: Option<String>,
     },
-    /// Queues another review of each run's PR and asks whooper run to start it now.
+    /// Queues another review of each PR, by a run ID or owner/repo#123, and asks whooper run to start
+    /// it now; it unparks the PR, and unmarks it as done or removed.
     // retry, its old name, still works for scripts and for a Prompting Time that read the manifest
     // before the rename.
     #[command(alias = "retry")]
     Rerun {
         #[arg(long = "item")]
         item: Vec<String>,
-        run_id: Option<String>,
+        pr_ref: Option<String>,
         /// Asks for a full review, of the whole PR rather than what changed since its earlier review,
         /// which the review agent may not skip, as Review anyway does.
         // --force-full, its old name, still works for a Prompting Time that read the manifest before
@@ -161,29 +162,48 @@ enum Command {
         #[arg(long, alias = "force-full")]
         full: bool,
     },
-    /// Stops running reviews, which then show as stopped by you, and nothing retries on its own;
-    /// Rerun review starts one again.
+    /// Stops running reviews, by a run ID or owner/repo#123, which then show as stopped by you, and
+    /// fail as any review does: the next round retries each, at most 3 times at its head.
     Stop {
         #[arg(long = "item")]
         item: Vec<String>,
-        run_id: Option<String>,
+        pr_ref: Option<String>,
     },
-    /// Parks the reviews' PRs, stopping a review that runs, so Whooper reviews none of them until
-    /// --undo unparks them or a rerun.
+    /// Parks PRs, by a run ID or owner/repo#123, stopping a review that runs, so Whooper reviews none
+    /// of them until --undo unparks them or a rerun.
     Park {
         #[arg(long = "item")]
         item: Vec<String>,
-        run_id: Option<String>,
+        pr_ref: Option<String>,
         #[arg(long)]
         undo: bool,
     },
-    /// Marks reviews removed from the lists, or with --undo unmarks them.
+    /// Marks PRs done, by a run ID or owner/repo#123, at the head their review reviewed, without
+    /// posting it, so no round reviews them at that head; new commits bring a re-review. --undo
+    /// unmarks them.
+    Done {
+        #[arg(long = "item")]
+        item: Vec<String>,
+        pr_ref: Option<String>,
+        #[arg(long)]
+        undo: bool,
+    },
+    /// Takes PRs off the lists, by a run ID or owner/repo#123, at the head of their review, or of
+    /// their review that waits to start, so no round reviews them at that head; new commits or a new
+    /// request bring them back. --undo puts them back.
     Remove {
         #[arg(long = "item")]
         item: Vec<String>,
-        run_id: Option<String>,
+        pr_ref: Option<String>,
         #[arg(long)]
         undo: bool,
+    },
+    /// Takes PRs' reviews that wait to start off the queue, by owner/repo#123 or a run ID, holding
+    /// nothing back: the next poll, sync, or request may queue them again.
+    Unqueue {
+        #[arg(long = "item")]
+        item: Vec<String>,
+        pr_ref: Option<String>,
     },
     /// Finds the pull requests a request names and the rest of their stacks, as JSON; with --queue,
     /// queues reviews of them and asks whooper run to start them now. Reads GitHub; posts nothing.
@@ -224,17 +244,16 @@ enum Command {
         #[arg(long, hide = true)]
         no_start: bool,
     },
-    /// Starts now the review the recheck list holds for each run's PR, such as a re-review a sync
-    /// queued, keeping the list's holds.
+    /// Starts now the review the recheck list holds for each PR, by a run ID or owner/repo#123, such
+    /// as a re-review a sync queued, keeping the list's holds.
     Start {
         #[arg(long = "item")]
         item: Vec<String>,
-        run_id: Option<String>,
+        pr_ref: Option<String>,
     },
     /// Changes the order the reviews that wait start in: move <owner/repo#123> --before
     /// <owner/repo#123> | --top | --bottom. Running reviews go on; the holds, the hours, and
-    /// which round starts a review stay as they were. remove <owner/repo#123> takes a PR's waiting
-    /// review off the queue.
+    /// which round starts a review stay as they were.
     Queue {
         #[command(subcommand)]
         action: QueueAction,
@@ -539,19 +558,12 @@ enum QueueAction {
         #[arg(long)]
         json: bool,
     },
-    /// Takes PRs' waiting reviews off the queue, so they don't start; new commits a sync finds, or a
-    /// new request, queue a PR again.
-    Remove {
-        #[arg(long = "item")]
-        item: Vec<String>,
-        /// The PR whose waiting review leaves the queue, as owner/repo#123.
-        pr: Option<String>,
-    },
 }
 
-/// The runs rerun, start, park, or remove acts on: the one run ID, or each --item once, in order.
-fn runs_of(mut items: Vec<String>, run_id: Option<String>, command: &str) -> Result<Vec<String>> {
-    match run_id {
+/// The refs a command such as rerun, park, or done acts on, each a run ID or owner/repo#123
+/// (work::PrRef): the one given, or each --item once, in order.
+fn refs_of(mut items: Vec<String>, pr_ref: Option<String>, command: &str) -> Result<Vec<String>> {
+    match pr_ref {
         Some(id) if items.is_empty() => Ok(vec![id]),
         None if !items.is_empty() => {
             let mut seen = std::collections::HashSet::new();
@@ -562,7 +574,7 @@ fn runs_of(mut items: Vec<String>, run_id: Option<String>, command: &str) -> Res
     }
 }
 
-/// Runs act on each run, one after another, and prints what it did (print_each).
+/// Runs act on each ref, one after another, and prints what it did (print_each).
 fn each(runs: &[String], act: impl Fn(&str) -> Result<String>) -> Result<()> {
     print_each(runs, runs.iter().map(|run| act(run)).collect())
 }
@@ -712,8 +724,8 @@ fn run(cli: Cli) -> Result<()> {
             proc::catch_signals();
             return sync::command(&config::Whooper::load()?, run.as_deref(), no_start);
         }
-        Command::Start { item, run_id } => {
-            let runs = runs_of(item, run_id, "start")?;
+        Command::Start { item, pr_ref } => {
+            let runs = refs_of(item, pr_ref, "start")?;
             return print_each(&runs, work::start(&config::Whooper::load()?, &runs)?);
         }
         Command::Select => {
@@ -902,9 +914,9 @@ fn run(cli: Cli) -> Result<()> {
                         fsx::pretty(&status::list_reviews(&state, repos, &login, since)?)
                     )
                 }
-                Command::Rerun { item, run_id, full } => {
+                Command::Rerun { item, pr_ref, full } => {
                     // Each rerun is queued first, then whooper run is asked once to start them all.
-                    let runs = runs_of(item, run_id, "rerun")?;
+                    let runs = refs_of(item, pr_ref, "rerun")?;
                     let queued: Vec<Result<work::Rerun>> = runs
                         .iter()
                         .map(|run| work::rerun(&state, run, full))
@@ -929,24 +941,29 @@ fn run(cli: Cli) -> Result<()> {
                         .collect();
                     print_each(&runs, done)?
                 }
-                Command::Stop { item, run_id } => each(&runs_of(item, run_id, "stop")?, |run| {
-                    work::stop(&state, run)
-                })?,
-                Command::Park { item, run_id, undo } => {
-                    each(&runs_of(item, run_id, "park")?, |run| {
-                        work::park(&state, run, undo)
+                Command::Stop { item, pr_ref } => {
+                    each(&refs_of(item, pr_ref, "stop")?, |r| work::stop(&state, r))?
+                }
+                Command::Park { item, pr_ref, undo } => {
+                    each(&refs_of(item, pr_ref, "park")?, |r| {
+                        work::park(&state, r, undo)
                     })?
                 }
-                Command::Remove { item, run_id, undo } => {
-                    each(&runs_of(item, run_id, "remove")?, |run| {
-                        work::remove(&state, run, undo)
+                Command::Done { item, pr_ref, undo } => {
+                    each(&refs_of(item, pr_ref, "done")?, |r| {
+                        work::done(&state, r, undo)
                     })?
                 }
-                Command::Queue {
-                    action: QueueAction::Remove { item, pr },
-                } => each(&runs_of(item, pr, "queue")?, |pr| {
-                    queue_order::remove(&state, pr, || status::queued(&state, repos))
-                })?,
+                Command::Remove { item, pr_ref, undo } => {
+                    each(&refs_of(item, pr_ref, "remove")?, |r| {
+                        work::remove(&state, r, undo, &|| status::queued(&state, repos))
+                    })?
+                }
+                Command::Unqueue { item, pr_ref } => {
+                    each(&refs_of(item, pr_ref, "unqueue")?, |r| {
+                        queue_order::unqueue(&state, r, || status::queued(&state, repos))
+                    })?
+                }
                 Command::Queue {
                     action:
                         QueueAction::Move {
@@ -1007,17 +1024,33 @@ fn usage(command: &str) -> Option<&'static str> {
         "review-message" => {
             "usage: whooper review-message show <run-id> | edit <run-id> (<text> | --file <path>) [--was <sha256>] [--print] [--expect <fingerprint>] | comment <run-id> (<text> | --file <path>) [--print] [--expect <fingerprint>]"
         }
-        "rerun" | "retry" => "usage: whooper rerun (<run-id> | --item <run-id>...) [--full]",
-        "stop" => "usage: whooper stop (<run-id> | --item <run-id>...)",
-        "park" => "usage: whooper park (<run-id> | --item <run-id>...) [--undo]",
-        "remove" => "usage: whooper remove (<run-id> | --item <run-id>...) [--undo]",
+        "rerun" | "retry" => {
+            "usage: whooper rerun (<ref> | --item <ref>...) [--full], a ref being a run ID or owner/repo#123"
+        }
+        "stop" => {
+            "usage: whooper stop (<ref> | --item <ref>...), a ref being a run ID or owner/repo#123"
+        }
+        "park" => {
+            "usage: whooper park (<ref> | --item <ref>...) [--undo], a ref being a run ID or owner/repo#123"
+        }
+        "done" => {
+            "usage: whooper done (<ref> | --item <ref>...) [--undo], a ref being a run ID or owner/repo#123"
+        }
+        "remove" => {
+            "usage: whooper remove (<ref> | --item <ref>...) [--undo], a ref being a run ID or owner/repo#123"
+        }
+        "unqueue" => {
+            "usage: whooper unqueue (<ref> | --item <ref>...), a ref being owner/repo#123 or a run ID"
+        }
         "queue" => {
-            "usage: whooper queue move <owner/repo#123> (--before <owner/repo#123> | --after <owner/repo#123> | --top | --bottom) [--json] | remove (<owner/repo#123> | --item <owner/repo#123>...)"
+            "usage: whooper queue move <owner/repo#123> (--before <owner/repo#123> | --after <owner/repo#123> | --top | --bottom) [--json]"
         }
         "settings" => "usage: whooper settings get | set <json>",
         "sync" => "usage: whooper sync [--run <run-id>]",
         "check" => "usage: whooper check",
-        "start" => "usage: whooper start (<run-id> | --item <run-id>...)",
+        "start" => {
+            "usage: whooper start (<ref> | --item <ref>...), a ref being a run ID or owner/repo#123"
+        }
         "cache" => "usage: whooper cache clear",
         "check-overview" => "usage: whooper check-overview <overview.json or run directory>",
         "clean" => "usage: whooper clean [--devin-sessions] [--yes]",

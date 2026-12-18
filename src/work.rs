@@ -1,5 +1,5 @@
 //! Review work: the PR records under prs/, the recheck list under rechecks/, and the commands that
-//! change what a run means: rerun, stop, park, remove, and a review that waits.
+//! change what a run means: rerun, stop, park, done, remove, and a review that waits.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -8,8 +8,9 @@ use serde_json::{Value, json};
 
 use crate::fail;
 use crate::fsx::{self, Object, Result, read_object, str_of};
+use crate::intent::Intent;
 use crate::status::{
-    PROGRESS, REMOVED_BY_USER, STOPPED_BY_USER, parse_run_id, run_dir, running_runs,
+    LOCAL_REMOVED, PROGRESS, STOPPED_BY_USER, parse_run_id, run_dir, running_runs,
 };
 
 /// Records fail at most this many times at one head before select stops retrying it.
@@ -69,16 +70,6 @@ pub fn write_record(state: &Path, item: &Object, status: &str) -> Result<()> {
     let record = json!({"status": status, "failures": failures, "started_at": started});
     fsx::write_file(&path, &serde_json::to_string(&record)?, false)?;
     Ok(())
-}
-
-/// The record status whooper queue remove writes at a queued review's head: no round starts that
-/// review, and select drops the PR's work at that head, while new commits or a new request queue it
-/// again.
-pub const UNQUEUED: &str = "unqueued";
-
-/// Whether the user took item's review off the queue (UNQUEUED) at its head.
-pub fn unqueued(state: &Path, item: &Object) -> bool {
-    read_object(&record_path(state, item)).is_some_and(|r| str_of(&r, "status") == Some(UNQUEUED))
 }
 
 /// The recheck list's file for the item's PR: rechecks/<owner>-<repo>-<pr>.json.
@@ -237,7 +228,8 @@ pub fn start_path(state: &Path, item: &Object) -> PathBuf {
 }
 
 /// Asks for item, the recheck list's item of its PR, to start now (start_asked). Unlike a rerun's retry
-/// record, it lifts no hold: select still drops the item of a skipped or removed review. With
+/// record, it lifts no hold: select still drops the item of a PR the user parked, marked done, or
+/// removed. With
 /// skips_settle, as for Start now and a drag into the running round, the review does not wait for its
 /// PR to settle either (src/settle.rs); a sync the user runs leaves that wait.
 pub fn ask_start(state: &Path, item: &Object, skips_settle: bool) -> Result<()> {
@@ -350,14 +342,83 @@ fn run_to_change(state: &Path, run_id: &str, command: &str, verb: &str) -> Resul
     Ok(run)
 }
 
+/// The PR a command such as whooper done acts on, from a ref: a run ID, or owner/repo#12. run is the
+/// run named, or for owner/repo#12 the PR's newest run, None while it has none, as for a review a
+/// request queued.
+pub struct PrRef {
+    pub repo: String,
+    pub pr: i64,
+    pub run: Option<String>,
+}
+
+impl PrRef {
+    /// Reads a ref for command; refuses a run ID that names no run folder, or a run whose PR no
+    /// run.json names, such as local work's.
+    pub fn resolve(state: &Path, r: &str, command: &str) -> Result<PrRef> {
+        if let Some((repo, pr)) = r.rsplit_once('#')
+            && let Ok(pr) = pr.parse::<i64>()
+            && repo.split('/').count() == 2
+        {
+            let run = newest_run(state, repo, pr).map(|(run, _)| fsx::name_of(&run));
+            return Ok(PrRef {
+                repo: repo.to_string(),
+                pr,
+                run,
+            });
+        }
+        let run = run_dir(state, r, command)?;
+        let Some(item) = item_of(state, &run) else {
+            fail!(
+                "{command}: {} has no run.json, which names the PR, and no other run of PR {} has one",
+                run.display(),
+                parse_run_id(r).map_or(0, |(_, pr)| pr)
+            )
+        };
+        Ok(PrRef {
+            repo: str_of(&item, "repo").unwrap_or_default().to_string(),
+            pr: item["pr"].as_i64().unwrap_or(0),
+            run: Some(r.to_string()),
+        })
+    }
+
+    /// The PR as a work item holds it, {repo, pr}, as recheck_path and record_path read it.
+    fn key(&self) -> Object {
+        json!({"repo": self.repo, "pr": self.pr})
+            .as_object()
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// The PR as owner/repo#12, as whooper status's queue names it.
+    pub fn name(&self) -> String {
+        format!("{}#{}", self.repo, self.pr)
+    }
+
+    /// The run, refused with why when the PR has none.
+    fn run(&self, command: &str, what: &str) -> Result<&str> {
+        match &self.run {
+            Some(run) => Ok(run),
+            None => fail!("{command}: {} has no review to {what}", self.name()),
+        }
+    }
+}
+
 /// How long whooper stop waits for a review it stopped to end: its cleanup runs the teardown script
 /// and cleans its checkouts, and its agent gets 4 seconds to end before a SIGKILL (proc::stop_tree).
 const STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// whooper stop: stops a running review, which then says the user stopped it, and which nothing
-/// retries on its own (it leaves STOPPED_BY_USER, which the review's cleanup reads), and waits up to
-/// STOP_WAIT for it to end. Rerun review starts it again.
-pub fn stop(state: &Path, run_id: &str) -> Result<String> {
+/// whooper stop: stops a running review, which then says the user stopped it (it leaves
+/// STOPPED_BY_USER, which the review's cleanup reads), and waits up to STOP_WAIT for it to end. It
+/// fails as any review does: the next round retries it, until it failed MAX_FAILURES times at its head.
+pub fn stop(state: &Path, r: &str) -> Result<String> {
+    // A run ID as it is, local work's too, which names no PR.
+    let pr = (!crate::status::is_run_id(r))
+        .then(|| PrRef::resolve(state, r, "whooper-stop"))
+        .transpose()?;
+    let run_id = match &pr {
+        Some(pr) => pr.run("whooper-stop", "stop")?,
+        None => r,
+    };
     let run = run_dir(state, run_id, "whooper-stop")?;
     let item = read_object(&run.join("run.json")).unwrap_or_default();
     let name = named(run_id, &item);
@@ -374,7 +435,7 @@ pub fn stop(state: &Path, run_id: &str) -> Result<String> {
         fail!("whooper-stop: asked {name} to stop, but it still cleans up after a minute");
     }
     Ok(format!(
-        "stopped {name}; Whooper won't retry it on its own, and bin/whooper rerun {run_id} starts it again"
+        "stopped {name}; the next round retries it, as any failed review, and bin/whooper park {run_id} holds it back"
     ))
 }
 
@@ -420,13 +481,11 @@ fn named(run_id: &str, item: &Object) -> String {
 }
 
 /// A rerun whooper-rerun queued: the work item it put on the recheck list, which review it asked for,
-/// "another review of owner/repo#12 at 0123456789ab", whether it unparked the PR, and whether it
-/// unmarked the run as removed first.
+/// "another review of owner/repo#12 at 0123456789ab", and the intent it cleared first, if any.
 pub struct Rerun {
     pub item: Object,
     what: String,
-    unparked: bool,
-    unmarked: Option<String>,
+    cleared: Option<Intent>,
 }
 
 /// How whooper rerun and whooper start say a review they asked for starts (crate::round::start_now),
@@ -454,15 +513,12 @@ impl Rerun {
     /// The line whooper-rerun prints once it knows how the review starts (crate::round::start_now).
     pub fn line(&self, start: crate::round::Start) -> String {
         let did = start_line(&self.what, start);
-        let did = match &self.unmarked {
-            Some(run_id) => format!("unmarked {run_id} as removed, and {did}"),
+        let pr = crate::round::pr_of(&self.item);
+        match &self.cleared {
+            Some(Intent::Parked { .. }) => format!("unparked {pr}, and {did}"),
+            Some(Intent::Done { .. }) => format!("unmarked {pr} as done, and {did}"),
+            Some(Intent::Removed { .. }) => format!("put {pr} back on the list, and {did}"),
             None => did,
-        };
-        if self.unparked {
-            let pr = crate::round::pr_of(&self.item);
-            format!("unparked {pr}, and {did}")
-        } else {
-            did
         }
     }
 }
@@ -470,34 +526,29 @@ impl Rerun {
 /// whooper-rerun: queues another review of the run's PR at the head it has now: the work item at
 /// that head goes on the recheck list, and the record at that head says retry, which select lets
 /// through whatever earlier reviews did there. Records keep the word retry from before the command
-/// became rerun, so a record an older Whooper wrote still counts. A parked PR is unparked, and a
-/// removed run unmarked. With full, as Review anyway passes, the item says force_full: the review
-/// reads the whole PR, not only what changed since its earlier review (src/rereview.rs), and its
-/// prompt tells the agent the user asked for a full review, which it may not skip; without it, a
-/// rerun asks for none. A review that still runs is refused, unless its watchdog says it stalled:
-/// that one stops first, as whooper stop stops it. The caller asks whooper run to start it now
-/// (crate::round::start_now).
-pub fn rerun(state: &Path, run_id: &str, full: bool) -> Result<Rerun> {
+/// became rerun, so a record an older Whooper wrote still counts. The PR's intent is cleared: a parked
+/// PR is unparked, and one marked done or removed is so no longer. With full, as Review anyway passes,
+/// the item says force_full: the review reads the whole PR, not only what changed since its earlier
+/// review (src/rereview.rs), and its prompt tells the agent the user asked for a full review, which it
+/// may not skip; without it, a rerun asks for none. A review that still runs is refused, unless its
+/// watchdog says it stalled: that one stops first, as whooper stop stops it. The caller asks whooper
+/// run to start it now (crate::round::start_now).
+pub fn rerun(state: &Path, r: &str, full: bool) -> Result<Rerun> {
+    let pr = PrRef::resolve(state, r, "whooper-rerun")?;
+    let run_id = pr.run("whooper-rerun", "rerun; whooper request queues one")?;
     let run = run_dir(state, run_id, "whooper-rerun")?;
-    let Some(item) = item_of(state, &run) else {
-        fail!(
-            "whooper-rerun: {} has no run.json, which names the PR to review again, and no other run of PR {} has one",
-            run.display(),
-            parse_run_id(&fsx::name_of(&run)).map_or(0, |(_, pr)| pr)
-        )
-    };
+    // resolve read it, or for owner/repo#12 newest_run, which only takes a run with one.
+    let item = item_of(state, &run).unwrap_or_default();
     let head_now = crate::gh::head(
         str_of(&item, "repo").unwrap_or_default(),
         &item["pr"].to_string(),
     )?;
     // A stalled review stops first, as whooper stop stops it, and is then rerun.
-    let run = match run_dir(state, run_id, "whooper-rerun")? {
-        run if running_runs(state).contains_key(run_id) && stalled(&run) => {
-            stop(state, run_id)?;
-            run
-        }
-        _ => run_to_change(state, run_id, "whooper-rerun", "rerun")?,
-    };
+    if running_runs(state).contains_key(run_id) && stalled(&run) {
+        stop(state, run_id)?;
+    } else {
+        run_to_change(state, run_id, "whooper-rerun", "rerun")?;
+    }
     let mut at_head = item.clone();
     // The parent's head a request reviewed against holds only at the head it was asked at.
     if str_of(&item, "head_sha") != Some(&head_now) {
@@ -522,23 +573,16 @@ pub fn rerun(state: &Path, run_id: &str, full: bool) -> Result<Rerun> {
         item["pr"],
         &head_now[..head_now.len().min(12)]
     );
-    let unparked = crate::intent::clear(
-        state,
+    let (repo, number) = (
         str_of(&item, "repo").unwrap_or_default(),
         item["pr"].as_i64().unwrap_or(0),
-    )?;
-    let mark = run.join(REMOVED_BY_USER);
-    let unmarked = if mark.exists() {
-        fs::remove_file(mark)?;
-        Some(run_id.to_string())
-    } else {
-        None
-    };
+    );
+    let cleared = crate::intent::read(state, repo, number);
+    crate::intent::clear(state, repo, number)?;
     Ok(Rerun {
         item: at_head,
         what,
-        unparked,
-        unmarked,
+        cleared,
     })
 }
 
@@ -576,14 +620,11 @@ pub fn start(whooper: &crate::config::Whooper, runs: &[String]) -> Result<Vec<Re
     let state = &whooper.state;
     let prs: Vec<Result<Object>> = runs
         .iter()
-        .map(|run_id| {
-            let run = run_dir(state, run_id, "whooper-start")?;
-            let item = read_object(&run.join("run.json"))
-                .filter(|i| i.contains_key("repo") && i.contains_key("pr"));
-            let listed = item.and_then(|i| read_object(&recheck_path(state, &i)));
-            match listed {
+        .map(|r| {
+            let pr = PrRef::resolve(state, r, "whooper-start")?;
+            match read_object(&recheck_path(state, &pr.key())) {
                 Some(listed) => Ok(listed),
-                None => fail!("whooper-start: no review of {run_id}'s PR waits to start"),
+                None => fail!("whooper-start: no review of {r}'s PR waits to start"),
             }
         })
         .collect();
@@ -623,26 +664,17 @@ pub fn start(whooper: &crate::config::Whooper, runs: &[String]) -> Result<Vec<Re
         .collect())
 }
 
-/// whooper park: parks the run's PR, so no round reviews it at any head, whatever new commits or
+/// whooper park: parks the ref's PR, so no round reviews it at any head, whatever new commits or
 /// requests come, until park --undo or a rerun, and stops the PR's review that runs with a TERM to
 /// its process, without waiting for it to end. With undo, unparks the PR.
-pub fn park(state: &Path, run_id: &str, undo: bool) -> Result<String> {
-    let run = run_dir(state, run_id, "whooper-park")?;
-    let Some(item) = item_of(state, &run) else {
-        fail!(
-            "whooper-park: {} has no run.json, which names the PR to park",
-            run.display()
-        )
-    };
-    let (repo, pr) = (
-        str_of(&item, "repo").unwrap_or_default(),
-        item["pr"].as_i64().unwrap_or(0),
-    );
-    let name = format!("{repo}#{pr}");
+pub fn park(state: &Path, r: &str, undo: bool) -> Result<String> {
+    let pr = PrRef::resolve(state, r, "whooper-park")?;
+    let (repo, pr, name) = (pr.repo.as_str(), pr.pr, pr.name());
     if undo {
-        if !crate::intent::clear(state, repo, pr)? {
+        if !crate::intent::parked(state, repo, pr) {
             return Ok(format!("{name} is not parked"));
         }
+        crate::intent::clear(state, repo, pr)?;
         return Ok(format!(
             "unparked {name}; the next round reviews it when there is work"
         ));
@@ -658,10 +690,10 @@ pub fn park(state: &Path, run_id: &str, undo: bool) -> Result<String> {
     // The intent comes first, so the stopped review neither lists as a failure nor goes on the
     // recheck list.
     let at = jiff::Timestamp::now().as_second();
-    crate::intent::write(state, repo, pr, &crate::intent::Intent::Parked { at })?;
+    crate::intent::write(state, repo, pr, &Intent::Parked { at })?;
     let stopped = pid.is_some_and(|pid| unsafe { libc::kill(pid as i32, libc::SIGTERM) } == 0);
     Ok(format!(
-        "parked {name}{}; Whooper starts no review of it until bin/whooper park {run_id} --undo",
+        "parked {name}{}; Whooper starts no review of it until bin/whooper park {r} --undo",
         if stopped {
             ", and stopped its review"
         } else {
@@ -670,50 +702,149 @@ pub fn park(state: &Path, run_id: &str, undo: bool) -> Result<String> {
     ))
 }
 
-/// whooper-remove: marks the run removed from the user's lists, or with undo unmarks it. Undone, a
-/// review that waits and is still its PR's newest run goes back on the recheck list unless the list
-/// holds its PR.
-pub fn remove(state: &Path, run_id: &str, undo: bool) -> Result<String> {
-    let run = run_to_change(state, run_id, "whooper-remove", "remove")?;
-    let item = read_object(&run.join("run.json")).unwrap_or_default();
-    let name = named(run_id, &item);
-    let mark = run.join(REMOVED_BY_USER);
+/// The head of the review run_id reviewed, from its run.json, for command; refuses a review that still
+/// runs, with verb, as run_to_change does, and one whose run.json names no head.
+fn ended_head(state: &Path, run_id: &str, command: &str, verb: &str) -> Result<String> {
+    let run = run_to_change(state, run_id, command, verb)?;
+    match read_object(&run.join("run.json")).and_then(|r| str_of(&r, "head_sha").map(String::from))
+    {
+        Some(head) => Ok(head),
+        None => fail!("{command}: {run_id} has no run.json, which names the head"),
+    }
+}
+
+/// whooper done: marks the ref's PR done at the head its review reviewed, without posting it: the
+/// review moves to Done and no longer needs the user, and no round reviews the PR at that head, while
+/// new commits bring a re-review as for any finished review. It replaces the PR's intent, a park too.
+/// Refuses a review that still runs. With undo, unmarks it, and the review goes back to the section it
+/// had.
+pub fn done(state: &Path, r: &str, undo: bool) -> Result<String> {
+    let pr = PrRef::resolve(state, r, "whooper-done")?;
+    let name = pr.name();
+    let marked = crate::intent::read(state, &pr.repo, pr.pr);
     if undo {
-        if !mark.exists() {
-            return Ok(format!("{name} is not marked as removed"));
+        if !matches!(marked, Some(Intent::Done { .. })) {
+            return Ok(format!("{name} is not marked done"));
         }
-        fs::remove_file(mark)?;
-        if run.join("waiting.json").exists()
-            && item.contains_key("repo")
+        crate::intent::clear(state, &pr.repo, pr.pr)?;
+        return Ok(format!(
+            "unmarked {name} as done; its review is back in the section it had"
+        ));
+    }
+    let run_id = pr.run("whooper-done", "mark done")?;
+    let head = ended_head(state, run_id, "whooper-done", "mark it done")?;
+    let short = &head[..head.len().min(12)];
+    if matches!(&marked, Some(Intent::Done { head: at, .. }) if *at == head) {
+        return Ok(format!("{name} is already marked done at {short}"));
+    }
+    let at = jiff::Timestamp::now().as_second();
+    let done = Intent::Done {
+        head: head.clone(),
+        at,
+    };
+    crate::intent::write(state, &pr.repo, pr.pr, &done)?;
+    Ok(format!(
+        "marked {name} done at {short}; new commits bring a re-review, and bin/whooper done {r} --undo unmarks it"
+    ))
+}
+
+/// whooper-remove: takes the ref's PR off the user's lists at a head: the run's, or for owner/repo#12,
+/// the head of its review that waits to start, as whooper status lists in queued, else its newest
+/// run's. No round reviews the PR at that head, while new commits or a new request bring it back. It
+/// replaces the PR's intent, a park too. Refuses a review that still runs. With undo, puts it back: a
+/// review that waits and is still its PR's newest run goes back on the recheck list unless the list
+/// holds its PR. Local work, which has no PR, is marked in its run folder (LOCAL_REMOVED).
+pub fn remove(
+    state: &Path,
+    r: &str,
+    undo: bool,
+    queued: &dyn Fn() -> Result<Vec<crate::queue_order::Waiting>>,
+) -> Result<String> {
+    if crate::status::parse_local_run_id(r).is_some() {
+        return remove_local(state, r, undo);
+    }
+    let pr = PrRef::resolve(state, r, "whooper-remove")?;
+    let name = pr.name();
+    let marked = crate::intent::read(state, &pr.repo, pr.pr);
+    let by_run = crate::status::is_run_id(r);
+    if by_run {
+        run_to_change(state, r, "whooper-remove", "remove")?;
+    }
+    if undo {
+        let Some(Intent::Removed { head, .. }) = marked else {
+            return Ok(format!("{name} is not marked as removed"));
+        };
+        crate::intent::clear(state, &pr.repo, pr.pr)?;
+        if let Some((run, item)) = newest_run(state, &pr.repo, pr.pr)
+            && run.join("waiting.json").exists()
+            && str_of(&item, "head_sha") == Some(&head)
             && !recheck_path(state, &item).exists()
         {
-            let newest = newest_run(
-                state,
-                str_of(&item, "repo").unwrap_or_default(),
-                item["pr"].as_i64().unwrap_or(0),
-            );
-            if newest.is_some_and(|(r, _)| r == run) {
-                list_again(state, &item, str_of(&item, "head_sha").unwrap_or_default())?;
-                return Ok(format!(
-                    "unmarked {name} as removed, and put it back on the recheck list for the next round"
-                ));
-            }
+            list_again(state, &item, &head)?;
+            return Ok(format!(
+                "put {name} back on the list, and its waiting review back on the recheck list for the next round"
+            ));
         }
-        return Ok(format!("unmarked {name} as removed"));
+        return Ok(format!("put {name} back on the list"));
+    }
+    let waiting = if by_run {
+        None
+    } else {
+        queued()?.into_iter().find(|w| w.pr == name)
+    };
+    let head = match &waiting {
+        Some(waiting) => str_of(&waiting.item, "head_sha")
+            .unwrap_or_default()
+            .to_string(),
+        None => {
+            let run_id = pr.run("whooper-remove", "remove, and no review waiting to start")?;
+            ended_head(state, run_id, "whooper-remove", "remove")?
+        }
+    };
+    let short = &head[..head.len().min(12)];
+    if matches!(&marked, Some(Intent::Removed { head: at, .. }) if *at == head) {
+        return Ok(format!("{name} is already marked as removed at {short}"));
+    }
+    let at = jiff::Timestamp::now().as_second();
+    let removed = Intent::Removed {
+        head: head.clone(),
+        at,
+    };
+    crate::intent::write(state, &pr.repo, pr.pr, &removed)?;
+    // The running round drops a review its queue holds; this waits for it, so whooper status agrees
+    // once it ends.
+    if waiting.is_some() {
+        crate::round::wait_dropped(state, &name);
+    }
+    Ok(format!(
+        "removed {name} from the list at {short}; its files stay, and bin/whooper remove {r} --undo puts it back"
+    ))
+}
+
+/// whooper-remove for local work: marks the run removed from the user's lists, or with undo unmarks it.
+fn remove_local(state: &Path, run_id: &str, undo: bool) -> Result<String> {
+    let run = run_to_change(state, run_id, "whooper-remove", "remove")?;
+    let mark = run.join(LOCAL_REMOVED);
+    if undo {
+        if !mark.exists() {
+            return Ok(format!("{run_id} is not marked as removed"));
+        }
+        fs::remove_file(mark)?;
+        return Ok(format!("unmarked {run_id} as removed"));
     }
     if mark.exists() {
-        return Ok(format!("{name} is already marked as removed"));
+        return Ok(format!("{run_id} is already marked as removed"));
     }
     fs::write(&mark, "")?;
     Ok(format!(
-        "marked {name} as removed; its files stay, and bin/whooper remove {run_id} --undo unmarks it"
+        "marked {run_id} as removed; its files stay, and bin/whooper remove {run_id} --undo unmarks it"
     ))
 }
 
 /// Records, for whooper-round, that it did not start the review of item because an earlier review in
 /// its round stopped at cause, which stops every review: a run folder whose waiting.json holds the
 /// cause, or the PR's newest run when it already waits at the item's head and kind and the user did
-/// not remove it. The item goes on the recheck list unless the list holds the PR already.
+/// not remove it at that head. The item goes on the recheck list unless the list holds the PR already.
 pub fn wait_review(state: &Path, item: &Object, cause: &Value, agent: &str) -> Result<PathBuf> {
     if !recheck_path(state, item).exists() {
         list_again(state, item, str_of(item, "head_sha").unwrap_or_default())?;
@@ -724,7 +855,7 @@ pub fn wait_review(state: &Path, item: &Object, cause: &Value, agent: &str) -> R
         str_of(item, "repo").unwrap_or_default(),
         item["pr"].as_i64().unwrap_or(0),
     ) && run.join("waiting.json").exists()
-        && !run.join(REMOVED_BY_USER).exists()
+        && crate::decide::hold_of_run(state, &run) != crate::decide::Hold::Removed
         && ran.get("head_sha") == item.get("head_sha")
         && ran.get("kind") == item.get("kind")
     {
@@ -772,7 +903,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_request_for_a_removed_review_that_waits_waits_in_a_run_of_its_own() {
+    fn a_review_that_waits_at_a_head_the_user_removed_waits_in_a_run_of_its_own() {
         let state = tempfile::tempdir().unwrap();
         let cause =
             json!({"id": "docker_unavailable", "summary": "Docker isn't running", "scope": "all"});
@@ -783,7 +914,11 @@ mod tests {
             wait_review(state.path(), &ask("1943194837.000100"), &cause, "claude").unwrap(),
             waits
         );
-        fs::write(waits.join(REMOVED_BY_USER), "").unwrap();
+        let removed = Intent::Removed {
+            head: "h7".into(),
+            at: 1,
+        };
+        crate::intent::write(state.path(), "example-org/example-repo", 13, &removed).unwrap();
         let again_ask = ask("1943198437.000200");
         let again = wait_review(state.path(), &again_ask, &cause, "claude").unwrap();
         assert_ne!(again, waits);
@@ -791,7 +926,8 @@ mod tests {
             read_object(&again.join("run.json")).unwrap()["slack"],
             again_ask["slack"]
         );
-        assert!(waits.join(REMOVED_BY_USER).exists());
+        // Put back on the list, the newest run that waits is reused again.
+        crate::intent::clear(state.path(), "example-org/example-repo", 13).unwrap();
         assert_eq!(
             wait_review(state.path(), &again_ask, &cause, "claude").unwrap(),
             again

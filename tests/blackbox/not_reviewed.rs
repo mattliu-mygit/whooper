@@ -67,7 +67,7 @@ fn a_review_the_agent_skipped_is_not_reviewed_with_its_reason_and_waits_on_no_on
             &json!(
                 "example-repo#12 · This untagged team ask is not small or mechanical: it rewrites the publisher."
             ),
-            &json!(["review-anyway", "park", "remove"]),
+            &json!(["review-anyway", "park", "done", "remove"]),
         )
     );
     // Not waiting on you: whooper reviews leaves it out once it is older than the span.

@@ -3,8 +3,8 @@
 //! goes on; whooper status lists the queue in the new order at once; the order never lets a review
 //! past the [schedule] hours; and Start now takes its PR off the order. A review that waits for the
 //! next round, moved among the running round's queue, joins that round and starts there, unless a
-//! pause or the hours hold it back, which the move says. whooper queue remove takes a waiting review
-//! off the queue, so neither the running round nor a later one starts it at that head.
+//! pause or the hours hold it back, which the move says. whooper unqueue takes a waiting review off
+//! the running round's queue, and whooper remove holds it back at that head in later rounds too.
 
 use std::fs;
 
@@ -308,7 +308,7 @@ fn a_later_review_that_a_pause_or_the_hours_hold_back_stays_out_of_the_running_r
 }
 
 #[test]
-fn a_review_taken_off_the_queue_never_starts_nor_does_a_later_rounds_at_that_head() {
+fn unqueue_takes_a_review_off_the_running_rounds_queue_and_remove_also_holds_back_its_head() {
     let w = Whooper::new();
     let agents = w.root().join("agents");
     let gate = w.root().join("gate");
@@ -319,9 +319,9 @@ fn a_review_taken_off_the_queue_never_starts_nor_does_a_later_rounds_at_that_hea
         lines(&agents.join("order")).len() == 1
     });
     assert_eq!(
-        w.ok(&["queue", "remove", &name(13)]),
+        w.ok(&["unqueue", &name(13)]),
         format!(
-            "took {}'s review off the queue; a new request, or new commits a sync finds, queue it again\n",
+            "took {}'s review off the queue; the next poll, sync, or request may queue it again\n",
             name(13)
         )
     );
@@ -330,22 +330,31 @@ fn a_review_taken_off_the_queue_never_starts_nor_does_a_later_rounds_at_that_hea
         queue(&w.status()),
         vec![entry(14, "this-round", "waits", 0)]
     );
+    // A queued review with no run yet is taken off the list at the head it waits at.
+    let removed = w.ok(&["remove", &name(14)]);
+    assert!(
+        removed.starts_with(&format!("removed {} from the list at ", name(14))),
+        "{removed}"
+    );
+    assert_eq!(w.intent("sample-org/plain-repo", 14)["state"], "removed");
+    assert_eq!(queue(&w.status()), vec![]);
     // The review that runs, and a PR with nothing queued, have no review to take off.
     for pr in [12, 13] {
-        let refused = w.run(&["queue", "remove", &name(pr)]);
+        let refused = w.run(&["unqueue", &name(pr)]);
         assert_eq!(
             String::from_utf8_lossy(&refused.stderr),
             format!(
-                "whooper queue remove: {} has no review waiting to start; whooper status lists those under queued\n",
+                "whooper-unqueue: {} has no review waiting to start; whooper status lists those under queued\n",
                 name(pr)
             )
         );
     }
     fs::write(&gate, "").unwrap();
     wait_for("the round to end", || !history(&w).is_empty());
-    // GitHub still requests PR 13 at the same head, which a later round leaves alone.
+    // GitHub still requests PRs 13 and 14 at the same heads: a later round reviews 13, which unqueue
+    // held back from the running round only, and leaves 14 alone at the head it was removed at.
     w.ok(&["check"]);
     wait_for("the check's round to end", || history(&w).len() >= 2);
     let text = fs::read_to_string(&log).unwrap();
-    assert_eq!(started_reviews(&text), [name(12), name(14)], "{text}");
+    assert_eq!(started_reviews(&text), [name(12), name(13)], "{text}");
 }

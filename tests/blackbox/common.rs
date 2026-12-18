@@ -509,6 +509,15 @@ pub fn park(run: &Path) {
     fs::write(path, r#"{"state": "parked", "at": 1}"#).unwrap();
 }
 
+/// Takes the PR of the run folder run off the lists at the run's head, as whooper remove does.
+pub fn remove(run: &Path) {
+    let path = intent_of(run);
+    let head = read_json(&run.join("run.json"))["head_sha"].clone();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let removed = serde_json::json!({"state": "removed", "head": head, "at": 1});
+    fs::write(path, removed.to_string()).unwrap();
+}
+
 /// Unparks the PR of the run folder run, as whooper park --undo does.
 pub fn unpark(run: &Path) {
     fs::remove_file(intent_of(run)).unwrap();
