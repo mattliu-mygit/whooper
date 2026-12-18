@@ -12,6 +12,7 @@ use sha2::{Digest, Sha256};
 use crate::fail;
 use crate::follow_up::{is_message, named};
 use crate::fsx::{self, Exit, Object, Result, read_object, str_of};
+use crate::push::Pushed;
 use crate::status::{findings_schema, run_dir, running_runs};
 use crate::{gh, work};
 
@@ -366,7 +367,7 @@ pub fn read_drafts(run: &Path) -> Result<Value> {
 pub fn first_drafts(run: &Path) -> Result<Value> {
     let result: Value = serde_json::from_slice(&fs::read(run.join("findings.json"))?)?;
     let mut drafts = starting_choices(run, &result);
-    drafts["event"] = json!(if concerns(run, &result, &drafts).is_empty() {
+    drafts["event"] = json!(if concerns(run, &result, &drafts, &[]).is_empty() {
         "APPROVE"
     } else {
         "COMMENT"
@@ -451,11 +452,12 @@ pub fn draft_comments(result: &Value, drafts: &Value) -> Object {
 pub fn run_concerns(run: &Path, result: &Value) -> Vec<String> {
     let drafts =
         fsx::read_json(&run.join("drafts.json")).unwrap_or_else(|| starting_choices(run, result));
-    concerns(run, result, &drafts)
+    concerns(run, result, &drafts, &[])
 }
 
-/// run_concerns with the drafts given.
-fn concerns(run: &Path, result: &Value, drafts: &Value) -> Vec<String> {
+/// run_concerns with the drafts given, but for the comments in addressed, whose fixes whooper submit
+/// --with-fixes pushes.
+fn concerns(run: &Path, result: &Value, drafts: &Value, addressed: &[String]) -> Vec<String> {
     let mut concerns = Vec::new();
     if let Some(text) = fsx::read_text(&run.join("failure.txt")) {
         // Its first line is the reason; any lines after it are the output of the step that failed.
@@ -478,8 +480,9 @@ fn concerns(run: &Path, result: &Value, drafts: &Value) -> Vec<String> {
             approval["reason"].as_str().unwrap_or_default()
         ));
     }
+    let fixed = |f: &Value| addressed.iter().any(|id| f["id"] == id.as_str());
     for f in result["findings"].as_array().into_iter().flatten() {
-        if f["kind"] != "nit" {
+        if f["kind"] != "nit" && !fixed(f) {
             concerns.push(format!(
                 "finding {} is a {}: {} ({}:{})",
                 f["id"].as_str().unwrap_or_default(),
@@ -506,7 +509,7 @@ fn concerns(run: &Path, result: &Value, drafts: &Value) -> Vec<String> {
     {
         let id = d["id"].as_str().unwrap_or_default();
         let choice = &drafts["findings"][id];
-        if choice["included"] != true {
+        if choice["included"] != true || fixed(d) {
             continue;
         }
         let text = choice["text"]
@@ -1063,11 +1066,15 @@ pub struct SubmitFlags {
     pub allow_mentions: bool,
     pub approve_anyway: bool,
     pub expect: Option<String>,
+    /// Push the included fixes to the PR's branch first (src/push.rs).
+    pub with_fixes: bool,
 }
 
 /// whooper-submit: checks the review, reads the PR's head, refuses with the exit codes Prompting Time
 /// tells apart, writes submit-request.json, and unless --print, claims submit.json saying posting,
-/// posts the request with gh, and marks submit.json posted with GitHub's response.
+/// posts the request with gh, and marks submit.json posted with GitHub's response. With --with-fixes it
+/// pushes the included fixes first (src/push.rs) and posts at the head they make, or, when GitHub
+/// refuses the push, posts each fix with its comment.
 pub fn submit(state: &Path, run_id: &str, flags: &SubmitFlags) -> Result<()> {
     let given = run_dir(state, run_id, "whooper-submit")?;
     let run = fs::canonicalize(&given).unwrap_or(given.clone());
@@ -1090,33 +1097,61 @@ pub fn submit(state: &Path, run_id: &str, flags: &SubmitFlags) -> Result<()> {
         item["pr"].to_string(),
     );
     review_to_submit(state, &run)?;
-    let head_now = gh::head(&repo, &pr)?;
+    // With fixes, one read of the PR gives its head and where its branch is.
+    let target = if flags.with_fixes {
+        Some(gh::pr_push_target(&repo, &pr)?)
+    } else {
+        None
+    };
+    let head_now = match &target {
+        Some(t) => t["sha"].as_str().unwrap_or_default().to_string(),
+        None => gh::head(&repo, &pr)?,
+    };
     let (result, drafts, comments, replies) = review_to_submit(state, &run)?;
     let comments = on_carried_head(&run, comments)?;
     // A review a no-op rebase carried forward posts on the head it carried to.
     let head = crate::rebase::applies_to(&run, &item).unwrap_or_default();
     let head = head.as_str();
-    if head_now != head {
+    // The refusal for new commits on the PR since head, the head they make now.
+    let new_commits = |head_now: &str, nothing: &str| -> Result<Exit> {
         let mut at_head = item.clone();
         at_head.insert("head_sha".into(), json!(head));
-        work::mark_new_commits(state, &at_head, &head_now)?;
+        work::mark_new_commits(state, &at_head, head_now)?;
         let next = if crate::request::runs_once(&item) {
             "It was requested to run once, so ask again with whooper request for a review of them."
         } else {
             "Whooper reviews them in its next round; bin/whooper round runs that round now."
         };
-        return Err(refuse(
+        Ok(refuse(
             NEW_COMMITS_EXIT,
             format!(
-                "whooper-submit: nothing posted: the PR has new commits since the review (head {}, now {}). {next}",
+                "whooper-submit: {nothing}: the PR has new commits since the review (head {}, now {}). {next}",
                 &head[..head.len().min(12)],
                 &head_now[..head_now.len().min(12)]
             ),
-        ));
+        ))
+    };
+    if head_now != head {
+        return Err(new_commits(&head_now, "nothing posted")?);
     }
+    // The fixes it pushes, and the comments they address, which post no thread once pushed.
+    let fixes = if flags.with_fixes {
+        crate::fixes::included(&run)?
+    } else {
+        vec![]
+    };
+    if flags.with_fixes && fixes.is_empty() {
+        fail!(
+            "whooper-submit: nothing pushed or posted: --with-fixes, but the drafts include no fix; generate fixes with bin/whooper fixes <run-id>, or include one with bin/whooper draft <run-id> include-fix <id>"
+        );
+    }
+    let addressed: Vec<String> = fixes.iter().map(|f| f.comment.clone()).collect();
+    let (fixed, kept): (Vec<_>, Vec<_>) = comments
+        .iter()
+        .partition(|(f, _)| addressed.iter().any(|id| f["id"] == id.as_str()));
     let event = drafts["event"].as_str().unwrap_or("COMMENT");
     let mut message = drafts["message"].as_str().unwrap_or_default().to_string();
-    // A comment with no line comment and no message posts no review, only its thread replies.
+    // A comment with no line comment, no fix, and no message posts no review, only its thread replies.
     let posts_review = !comments.is_empty() || event != "COMMENT" || !message.trim().is_empty();
     if !posts_review && replies.is_empty() {
         fail!(
@@ -1131,7 +1166,7 @@ pub fn submit(state: &Path, run_id: &str, flags: &SubmitFlags) -> Result<()> {
         };
     }
     if event == "APPROVE" && !flags.approve_anyway {
-        let concerns = run_concerns(&run, &result);
+        let concerns = concerns(&run, &result, &drafts, &addressed);
         if !concerns.is_empty() {
             let listed: String = concerns.iter().map(|c| format!("  {c}\n")).collect();
             return Err(refuse(
@@ -1194,7 +1229,7 @@ pub fn submit(state: &Path, run_id: &str, flags: &SubmitFlags) -> Result<()> {
         "commit_id": head,
         "event": event,
         "body": message,
-        "comments": comments.iter().map(|(f, text)| json!({"path": f["path"], "line": f["line"], "side": f["side"], "body": text})).collect::<Vec<_>>(),
+        "comments": kept.iter().map(|(f, text)| json!({"path": f["path"], "line": f["line"], "side": f["side"], "body": text})).collect::<Vec<_>>(),
     });
     // The thread replies are part of what the fingerprint names, and post apart from the review, each
     // as a reply to its comment, and the reply to the review message as a comment in the PR's
@@ -1211,6 +1246,55 @@ pub fn submit(state: &Path, run_id: &str, flags: &SubmitFlags) -> Result<()> {
                 _ => json!({"comment_id": r["github_id"], "body": body}),
             })
             .collect();
+    }
+    // The push the fingerprint names too: where to, each fix's patch, and the comments that post in
+    // place of the fixed ones' when GitHub refuses it; and what --print says of it, for the
+    // confirmation, with why it won't push at all, when GitHub's read of the PR tells.
+    let mut said = vec![];
+    let mut wont_push = None;
+    if let Some(t) = &target {
+        let files =
+            crate::diff::diff_files(&fsx::read_text(&run.join("diff.patch")).unwrap_or_default());
+        // The patches name lines of the reviewed head, which a no-op rebase's head may not have.
+        let suggest = str_of(&item, "head_sha") == Some(head);
+        let (mut commits, mut instead) = (vec![], vec![]);
+        for fix in &fixes {
+            let patch = fs::read_to_string(&fix.patch)?;
+            let sha = format!("{:x}", Sha256::digest(patch.as_bytes()));
+            commits.push(json!({"comment": fix.comment, "patch_sha256": sha}));
+            if let Some((f, body)) = fixed.iter().find(|(f, _)| f["id"] == fix.comment.as_str()) {
+                instead.push(crate::push::fallback(f, body, &patch, &files, suggest));
+            }
+        }
+        let (to, branch) = (t["repo"].as_str(), t["branch"].as_str().unwrap_or_default());
+        request["fixes"] =
+            json!({"repo": to, "branch": branch, "commits": commits, "if_refused": instead});
+        wont_push = match to {
+            None => Some("GitHub no longer has the repository of the PR's branch".to_string()),
+            Some(to) if to != repo && t["maintainer_can_modify"] != true => Some(format!(
+                "the PR's branch is in the fork {to}, whose author doesn't let maintainers push to it"
+            )),
+            Some(_) => None,
+        };
+        let count = fsx::plural(fixes.len(), "fix commit", "fix commits");
+        said.push(match (&wont_push, to) {
+            (Some(why), _) => format!(
+                "won't push the {count}: {why}; each fix posts with its comment instead, as a suggestion when it can be one"
+            ),
+            (None, to) => format!(
+                "pushes {count} to {} branch {branch}, then posts the review at the new head; if GitHub refuses the push, each fix posts with its comment instead",
+                to.unwrap_or_default()
+            ),
+        });
+        let base = t["base"].as_str().unwrap_or_default();
+        if event == "APPROVE"
+            && wont_push.is_none()
+            && gh::last_push_approval(&repo, base) == Some(true)
+        {
+            said.push(format!(
+                "warning: {base}'s rules require approval of the most recent push by someone other than its pusher, so once you push the fixes your approval won't count toward merging"
+            ));
+        }
     }
     // The fingerprint names these exact bytes, so the submit Prompting Time runs after its
     // confirmation, with --expect, posts nothing the user did not see.
@@ -1233,6 +1317,9 @@ pub fn submit(state: &Path, run_id: &str, flags: &SubmitFlags) -> Result<()> {
             "printed the request to {}; nothing posted",
             request_file.display()
         );
+        for line in &said {
+            println!("{line}");
+        }
         println!("fingerprint: {fingerprint}");
         return Ok(());
     }
@@ -1244,13 +1331,103 @@ pub fn submit(state: &Path, run_id: &str, flags: &SubmitFlags) -> Result<()> {
             run.display()
         );
     }
-    let response = if posts_review {
-        let mut review = request.clone();
-        if let Some(r) = review.as_object_mut() {
-            r.remove("replies");
+    let mut review = request.clone();
+    if let Some(r) = review.as_object_mut() {
+        r.remove("replies");
+        r.remove("fixes");
+    }
+    // What the push did, for submit.json: the commits it made, or why GitHub refused it.
+    let mut pushed = Value::Null;
+    if let Some(t) = &target {
+        let unclaim = || fs::remove_file(run.join("submit.json"));
+        let (to, branch) = (
+            t["repo"].as_str().unwrap_or_default(),
+            t["branch"].as_str().unwrap_or_default(),
+        );
+        let clone = crate::config::repo_clone(&repo);
+        let outcome = match wont_push {
+            Some(why) => Pushed::Refused(why),
+            None => {
+                let patches: Vec<&Path> = fixes.iter().map(|f| f.patch.as_path()).collect();
+                crate::push::push(&clone, head, &patches, to, branch).inspect_err(|_| {
+                    let _ = unclaim();
+                })?
+            }
+        };
+        match outcome {
+            Pushed::Rejected => {
+                let _ = unclaim();
+                let now = match crate::push::branch_head(&clone, to, branch) {
+                    Some(now) => now,
+                    None => gh::head(&repo, &pr)?,
+                };
+                return Err(new_commits(&now, "nothing pushed or posted")?);
+            }
+            Pushed::Refused(why) => {
+                let without = concerns(&run, &result, &drafts, &[]);
+                if event == "APPROVE" && !flags.approve_anyway && !without.is_empty() {
+                    let _ = unclaim();
+                    let listed: String = without.iter().map(|c| format!("  {c}\n")).collect();
+                    return Err(refuse(
+                        NOT_SAFE_EXIT,
+                        format!(
+                            "whooper-submit: nothing posted: GitHub refused the push of the fixes ({why}), and without them Whooper judges the PR not safe to approve:\n{listed}Press Approve anyway or Post as comment on the review's page, or pass --approve-anyway."
+                        ),
+                    ));
+                }
+                if let Some(comments) = review["comments"].as_array_mut() {
+                    comments.extend(
+                        request["fixes"]["if_refused"]
+                            .as_array()
+                            .cloned()
+                            .unwrap_or_default(),
+                    );
+                }
+                println!("couldn't push the fixes ({why}); each posts with its comment instead");
+                pushed = json!({"refused": why});
+            }
+            Pushed::Done { head: new, commits } => {
+                // The remaining comments' lines, at the new head, which the fixes may have moved.
+                let changes = crate::push::changes(&clone, head, &new);
+                for c in review["comments"].as_array_mut().into_iter().flatten() {
+                    if c["side"] != "LEFT" {
+                        let path = c["path"].as_str().unwrap_or_default().to_string();
+                        let line = c["line"].as_i64().unwrap_or_default();
+                        c["line"] = json!(crate::push::moved_line(&changes, &path, line));
+                    }
+                }
+                let listed: String = commits
+                    .iter()
+                    .map(|(sha, subject)| format!("\n- {sha} {subject}"))
+                    .collect();
+                let body = review["body"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .trim_end()
+                    .to_string();
+                let gap = if body.is_empty() { "" } else { "\n\n" };
+                review["body"] = json!(format!("{body}{gap}Pushed fixes:{listed}"));
+                review["commit_id"] = json!(new);
+                println!(
+                    "pushed {} to {to} branch {branch}",
+                    fsx::plural(commits.len(), "commit", "commits")
+                );
+                pushed = json!({"head": new, "commits": commits.iter().zip(&fixes).map(|((sha, subject), f)| json!({"sha": sha, "subject": subject, "comment": f.comment})).collect::<Vec<_>>()});
+            }
         }
+    }
+    let response = if posts_review {
         match gh::post_review(&repo, &pr, &review) {
             Ok(response) => response,
+            Err(printed) if !pushed["head"].is_null() => {
+                // The commits are on the PR, so submit.json stays, saying posting, which keeps a second
+                // submit from pushing them again.
+                let claim = json!({"status": "posting", "request": request, "fixes": pushed});
+                fsx::write_file(&run.join("submit.json"), &fsx::pretty(&claim), false)?;
+                fail!(
+                    "whooper-submit: pushed the fixes, but posting the review failed; check the PR, post the review on GitHub by hand, then delete submit.json:\n{printed}"
+                )
+            }
             Err(printed) => {
                 let _ = fs::remove_file(run.join("submit.json"));
                 fail!(
@@ -1312,6 +1489,9 @@ pub fn submit(state: &Path, run_id: &str, flags: &SubmitFlags) -> Result<()> {
             .iter()
             .map(|(what, why)| json!({"thread_of": what, "error": why}))
             .collect();
+    }
+    if !pushed.is_null() {
+        posted["fixes"] = pushed;
     }
     fsx::write_file(&run.join("submit.json"), &fsx::pretty(&posted), false)?;
     if posts_review {

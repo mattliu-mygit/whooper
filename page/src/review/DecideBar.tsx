@@ -20,7 +20,7 @@ import { FixesLine } from "./Fixes";
 export function DecideBar(props: { store: PageStore; active: boolean; open: boolean; onOpen(): void; onHide(): void; onEditDrafts(): void }) {
   const store = props.store;
   const decision = createDecision(store);
-  const { busy, error, event } = decision;
+  const { busy, error, event, withFixes } = decision;
   const total = () => draftFindings(store.state.review!).length + threadReplies(store.state.review!).length;
   const name = () => `decide-${store.state.review!.run_id}`;
   const nothingId = createUniqueId();
@@ -70,11 +70,21 @@ export function DecideBar(props: { store: PageStore; active: boolean; open: bool
           {plural(total(), "draft comment")}: {decision.counts()}
         </span>
         <label class="decide-choice">
-          <input type="radio" name={name()} checked={event() === "COMMENT"} disabled={busy()} onChange={() => decision.choose("COMMENT")} /> Comment
+          <input type="radio" name={name()} checked={event() === "COMMENT" && !withFixes()} disabled={busy()} onChange={() => decision.choose("COMMENT")} /> Comment
         </label>
         <label class="decide-choice">
-          <input type="radio" name={name()} checked={event() === "APPROVE"} disabled={busy()} onChange={() => decision.choose("APPROVE")} /> Approve
+          <input type="radio" name={name()} checked={event() === "APPROVE" && !withFixes()} disabled={busy()} onChange={() => decision.choose("APPROVE")} /> Approve
         </label>
+        <Show when={decision.fixable()}>
+          <label class="decide-choice">
+            <input type="radio" name={name()} checked={event() === "COMMENT" && withFixes()} disabled={busy()} onChange={() => decision.choose("COMMENT", true)} />{" "}
+            Comment with fixes committed
+          </label>
+          <label class="decide-choice">
+            <input type="radio" name={name()} checked={event() === "APPROVE" && withFixes()} disabled={busy()} onChange={() => decision.choose("APPROVE", true)} />{" "}
+            Approve with fixes committed
+          </label>
+        </Show>
         <button type="button" class="decide-edit" onClick={() => props.onEditDrafts()}>
           Edit drafts in Diff
         </button>

@@ -2,7 +2,7 @@ import { screen, waitFor, within } from "@testing-library/dom";
 import { describe, expect, it } from "vitest";
 import { RETRY_RUN } from "../fixtures";
 import type { Fix, Fixes, FindingsResult } from "../protocol";
-import { fireEvent, openReview, SLOW, walkthrough } from "../test/review";
+import { enabled, fireEvent, openReview, SLOW, walkthrough } from "../test/review";
 
 // Fixes on the retry review, whose one finding, 1, is a nit at src/retry.rs:7.
 
@@ -86,5 +86,33 @@ describe("fixes", () => {
     const found = await card();
     expect(found).toHaveTextContent("No fix: needs a schema change");
     expect(within(found).queryByRole("checkbox", { name: "Include fix" })).toBeNull();
+    // With no fix included, the decision offers no choice with fixes committed.
+    fireEvent.click(screen.getByRole("button", { name: /^Decide / }));
+    expect(screen.getByRole("radio", { name: "Comment" })).toBeInTheDocument();
+    expect(screen.queryByRole("radio", { name: "Comment with fixes committed" })).toBeNull();
+  }, 30_000);
+
+  it("Comment with fixes committed submits with --with-fixes, and the confirmation names the push", async () => {
+    const shown: string[] = [];
+    const fixes: Fixes = { jobs: [{ id: 1, ask: 3, status: "done", problem: null }], comments: { "1": fixed } };
+    const host = openReview(RUN, { findings: findings(), fixes }, { confirmSubmit: (text) => (shown.push(text), true) });
+    await walkthrough();
+    fireEvent.click(screen.getByRole("button", { name: /^Decide / }));
+    const bar = screen.getByRole("group", { name: "Your decision" });
+    expect(within(bar).getByRole("radio", { name: "Approve with fixes committed" })).not.toBeChecked();
+    fireEvent.click(within(bar).getByRole("radio", { name: "Comment with fixes committed" }));
+    await waitFor(() => expect(within(bar).getByRole("radio", { name: "Comment with fixes committed" })).toBeChecked(), SLOW);
+    fireEvent.click(await enabled(() => within(screen.getByRole("group", { name: "Your decision" })).getByRole("button", { name: "Submit review" })));
+    await waitFor(() => expect(host.calls("submit")).toEqual([[RUN, "--with-fixes"]]), SLOW);
+    await waitFor(() => expect(shown[0]).toMatch(/pushes 1 fix commit to \S+ branch pr-\d+, then posts the review at the new head/), SLOW);
+  }, 30_000);
+
+  it("leaving the only fix out takes the choices with fixes committed away", async () => {
+    const fixes: Fixes = { jobs: [{ id: 1, ask: 3, status: "done", problem: null }], comments: { "1": fixed } };
+    openReview(RUN, { findings: findings(), fixes });
+    await walkthrough();
+    fireEvent.click(within(await card()).getByRole("checkbox", { name: "Include fix" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Decide / }));
+    await waitFor(() => expect(screen.queryByRole("radio", { name: "Approve with fixes committed" })).toBeNull(), SLOW);
   }, 30_000);
 });

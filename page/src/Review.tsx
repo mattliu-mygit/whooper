@@ -366,7 +366,7 @@ function DiffProblem(props: { problem: string; patch: string; reload?: boolean }
 function SubmitBar(props: { store: PageStore }) {
   const store = props.store;
   const decision = createDecision(store);
-  const { event, busy, error } = decision;
+  const { event, withFixes, busy, error } = decision;
   const locked = () => store.locked();
 
   return (
@@ -377,13 +377,23 @@ function SubmitBar(props: { store: PageStore }) {
         <span>{decision.counts()}</span>
         <span class="w-radios" role="radiogroup" aria-label="Review">
           <label>
-            <input type="radio" name="event" checked={event() === "COMMENT"} disabled={busy() || locked()} onChange={() => decision.choose("COMMENT")} />
+            <input type="radio" name="event" checked={event() === "COMMENT" && !withFixes()} disabled={busy() || locked()} onChange={() => decision.choose("COMMENT")} />
             Comment
           </label>
           <label>
-            <input type="radio" name="event" checked={event() === "APPROVE"} disabled={busy() || locked()} onChange={() => decision.choose("APPROVE")} />
+            <input type="radio" name="event" checked={event() === "APPROVE" && !withFixes()} disabled={busy() || locked()} onChange={() => decision.choose("APPROVE")} />
             Approve
           </label>
+          <Show when={decision.fixable()}>
+            <label>
+              <input type="radio" name="event" checked={event() === "COMMENT" && withFixes()} disabled={busy() || locked()} onChange={() => decision.choose("COMMENT", true)} />
+              Comment with fixes committed
+            </label>
+            <label>
+              <input type="radio" name="event" checked={event() === "APPROVE" && withFixes()} disabled={busy() || locked()} onChange={() => decision.choose("APPROVE", true)} />
+              Approve with fixes committed
+            </label>
+          </Show>
         </span>
         <input
           class="w-message"
