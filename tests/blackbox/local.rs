@@ -206,7 +206,7 @@ fn options_leave_out_uncommitted_work_and_set_the_reviews_model_and_skills() {
     let diff = fs::read_to_string(run.join("diff.patch")).unwrap();
     assert!(diff.contains("+two") && !diff.contains("+sting"), "{diff}");
     let args = fs::read_to_string(w.fakes.join("args")).unwrap();
-    assert!(args.contains("\n--model\nlocal-model\n"), "{args}");
+    assert!(args.contains("\n--model=local-model\n"), "{args}");
     let ran = read_json(&run.join("run.json"));
     assert_eq!(ran["review_skills"], json!(["frontend-review"]));
     assert_eq!(ran["local"]["skip"], json!(["gaps", "mutation"]));
@@ -578,8 +578,8 @@ fn capture_runs_a_capture_agent_once_the_review_ends_and_lists_its_frames() {
     let capture = json!({"status": "captured", "summary": "The count goes up.", "frames": [
         {"title": "Count", "kind": "text", "base": "base/1.txt", "head": "head/1.txt", "how": "widgets count"}]});
     fs::write(w.fakes.join("capture.json"), capture.to_string()).unwrap();
-    script(
-        &w.fakes.join("claude"),
+    w.fake(
+        "claude",
         &format!(
             r#"case "$*" in
   *--json-schema*) ;;

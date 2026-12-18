@@ -114,6 +114,10 @@ struct State {
     phase_started: Timestamp,
     /// The process the step runs, when one runs, from which the command it waits on is found.
     root: Option<i32>,
+    /// An agent eevee runs (agent::run_watched), which tells no process ID: when it started, and
+    /// the flag that stops it. The watchdog counts the processes below this command's that started
+    /// TOOL_AFTER later as its tools, as it does a root's, and stops it by its flag.
+    agent: Option<(Instant, Arc<AtomicBool>)>,
     /// Whether the watchdog may stop and restart the step: only an agent's.
     recoverable: bool,
     command: Option<String>,
@@ -181,6 +185,7 @@ impl Watch {
                 phase: String::new(),
                 phase_started: now,
                 root: None,
+                agent: None,
                 recoverable: false,
                 command: None,
                 last_activity: now,
@@ -222,6 +227,7 @@ impl Watch {
         s.phase = phase.to_string();
         s.phase_started = now;
         s.root = None;
+        s.agent = None;
         s.recoverable = recoverable;
         s.command = None;
         s.last_activity = now;
@@ -237,6 +243,15 @@ impl Watch {
     pub fn started(&self, pid: i32) {
         let mut s = self.inner.lock();
         s.root = Some(pid);
+        s.agent = None;
+        s.last_activity = Timestamp::now();
+    }
+
+    /// Says the step's agent started, run by eevee, which tells no process ID: cancel stops it.
+    pub fn started_agent(&self, cancel: Arc<AtomicBool>) {
+        let mut s = self.inner.lock();
+        s.root = None;
+        s.agent = Some((Instant::now(), cancel));
         s.last_activity = Timestamp::now();
     }
 
@@ -278,6 +293,7 @@ impl Watch {
             }
             // No agent runs meanwhile, so the watchdog's own recovery has nothing to stop.
             s.root = None;
+            s.agent = None;
         }
         loop {
             if proc::stopping() || Instant::now() >= deadline {
@@ -531,9 +547,15 @@ impl Inner {
                 break;
             }
             let all = processes();
-            let (excluded, files, root, recoverable) = {
+            let (excluded, files, root, agent, recoverable) = {
                 let s = self.lock();
-                (s.excluded.clone(), s.files.clone(), s.root, s.recoverable)
+                (
+                    s.excluded.clone(),
+                    s.files.clone(),
+                    s.root,
+                    s.agent.clone(),
+                    s.recoverable,
+                )
             };
             let mine = below(&all, me, &excluded);
             // Activity: CPU, files, the transcript's progress.
@@ -547,22 +569,28 @@ impl Inner {
             let changed = !seen.is_empty() && now_seen != seen;
             seen = now_seen;
             let progressed = self.progress.load(Ordering::SeqCst);
-            // The command the step waits on, and for an agent whether it runs one of its own.
+            // The command the step waits on, and for an agent whether it runs one of its own: a
+            // process below this command's that started TOOL_AFTER after the agent did.
+            let tools_of = |age: i64, agent: Option<i32>| {
+                let after = age - TOOL_AFTER.as_secs() as i64;
+                let tools: Vec<&Process> = mine
+                    .iter()
+                    .filter(|p| Some(p.pid) != agent && p.age < after)
+                    .collect();
+                // The newest of the tools whose parent is no tool.
+                let top = tools
+                    .iter()
+                    .filter(|p| !tools.iter().any(|q| q.pid == p.ppid))
+                    .min_by_key(|p| p.age);
+                (top.map(|p| waiting_on(&all, p)), top.is_some())
+            };
             let (command, tool) = match root.and_then(|r| all.iter().find(|p| p.pid == r)) {
-                Some(agent) if recoverable => {
-                    let after = agent.age - TOOL_AFTER.as_secs() as i64;
-                    let tools: Vec<&Process> = mine
-                        .iter()
-                        .filter(|p| p.pid != agent.pid && p.age < after)
-                        .collect();
-                    // The newest of the tools whose parent is no tool.
-                    let top = tools
-                        .iter()
-                        .filter(|p| !tools.iter().any(|q| q.pid == p.ppid))
-                        .min_by_key(|p| p.age);
-                    (top.map(|p| waiting_on(&all, p)), top.is_some())
-                }
+                Some(agent) if recoverable => tools_of(agent.age, Some(agent.pid)),
                 Some(top) => (Some(waiting_on(&all, top)), false),
+                None if recoverable && agent.is_some() => {
+                    let since = agent.as_ref().map(|(at, _)| at.elapsed().as_secs() as i64);
+                    tools_of(since.unwrap_or_default(), None)
+                }
                 None => (
                     mine.iter()
                         .filter(|p| p.ppid == me)
@@ -623,7 +651,10 @@ impl Inner {
             }
             // The recovery: on the user's Retry, or once stalled while online, when the connection
             // dropped meanwhile or the agent only waits on the model.
-            let can = recoverable && root.is_some() && s.restart.is_none() && !proc::stopping();
+            let can = recoverable
+                && (root.is_some() || agent.is_some())
+                && s.restart.is_none()
+                && !proc::stopping();
             let why = if !can {
                 None
             } else if resume_asked {
@@ -658,6 +689,8 @@ impl Inner {
                 self.write(true);
                 if let Some(pid) = root {
                     proc::stop_tree(pid);
+                } else if let Some((_, cancel)) = &agent {
+                    cancel.store(true, Ordering::SeqCst);
                 }
                 continue;
             }
@@ -709,8 +742,19 @@ pub fn read(file: &Path) -> Value {
 
 /// What a step's progress says in words that do not change by the minute, for Prompting Time's
 /// sidebar, which reads the status only now and then: "Agent since 3:42", "No progress since 3:42 ·
-/// waiting on git fetch", or "Offline · will retry when back".
+/// waiting on git fetch", "Offline · will retry when back", or, while the agent waits on an approval
+/// the status added (src/approvals.rs), "Waiting on your approval since 3:42 · Run make test".
 pub fn words(progress: &Value, now: &jiff::Zoned) -> Option<String> {
+    if let Some(approval) = progress["approvals"].as_array().and_then(|a| a.first()) {
+        let since = approval["asked_at"]
+            .as_str()
+            .map(|t| crate::status::short_time(t, now))
+            .unwrap_or_default();
+        return Some(format!(
+            "Waiting on your approval since {since} · {}",
+            approval["title"].as_str().unwrap_or_default()
+        ));
+    }
     let label = progress["label"].as_str()?;
     let waiting = progress["command"]
         .as_str()

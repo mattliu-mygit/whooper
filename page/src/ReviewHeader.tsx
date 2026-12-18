@@ -319,6 +319,41 @@ export function ReviewHeader(props: {
                 </div>
               )}
             </Show>
+            {/* Each approval the review's agent waits on at review_level ask (src/approvals.rs): an
+                option answers it, and the agent goes on. */}
+            <Show when={running() && !earlier() ? (review().progress?.approvals ?? null) : null}>
+              {(approvals) => (
+                <For each={approvals()}>
+                  {(approval) => (
+                    <div class="w-banner" role="alert" aria-label={`The agent asks: ${approval.title}`}>
+                      <span>
+                        <strong>The agent asks: {approval.title}</strong>
+                        <Show when={approval.detail && approval.detail !== approval.title ? approval.detail : null}>
+                          {(detail) => <> · <code>{detail()}</code></>}
+                        </Show>
+                      </span>
+                      <span class="w-banner-actions">
+                        <For each={approval.options}>
+                          {(option) => (
+                            <Button
+                              variant={option.kind === "allow_once" ? "primary" : "plain"}
+                              disabled={busy()}
+                              onClick={() =>
+                                run(`Answering ${option.label}…`, () => store.answerApproval(approval.id, option.option_id), (printed) => ({
+                                  text: printed.trim() || `Answered ${option.label}.`,
+                                }))
+                              }
+                            >
+                              {option.label}
+                            </Button>
+                          )}
+                        </For>
+                      </span>
+                    </div>
+                  )}
+                </For>
+              )}
+            </Show>
             <Show when={removed()}>
               <div class="w-banner" role="note">
                 <span>

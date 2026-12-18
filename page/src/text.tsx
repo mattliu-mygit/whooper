@@ -73,6 +73,8 @@ export function spanWords(ms: number): string {
  * 20 s ago"; once it stalled, "No progress for 12 min · waiting on git fetch --quiet origin"; while the
  * Mac is offline meanwhile, "Offline · will retry when back". */
 export function progressWords(progress: Progress, now: number): string {
+  const approval = progress.approvals?.[0];
+  if (approval) return `Waiting on your approval · ${approval.title} · ${spanWords(now - Date.parse(approval.asked_at))}`;
   if (progress.offline) return "Offline · will retry when back";
   const quiet = now - Date.parse(progress.last_activity_at);
   if (progress.stalled_since) {

@@ -10,8 +10,18 @@ description = "Whooper's command-line program: polls for review work, runs revie
 name = "whooper"
 path = "src/main.rs"
 
+# eevee-sandbox's fake provider, which the black-box tests name as a provider's command. It serves the
+# contract with each environment as a folder on the Mac; scripts/build-release ships only whooper.
+[[bin]]
+name = "whooper-fake-provider"
+path = "src/bin/whooper-fake-provider.rs"
+
 [dependencies]
 clap = { version = "4", features = ["derive"] }
+# A git dependency pinned by rev; bump the rev to take a new eevee. Feature `fake` builds the fake
+# provider into the whooper-fake-provider test binary; bins can't use dev-dependencies.
+eevee = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "261e31324ef78cdf632efdc448552b450e3d3143" }
+eevee-sandbox = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "261e31324ef78cdf632efdc448552b450e3d3143", features = ["fake"] }
 jiff = "0.2"
 jsonschema = { version = "0.63", default-features = false }
 libc = "0.2"
@@ -20,6 +30,8 @@ regex = "1"
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"
 signal-hook = "0.4"
+# The tar a provider's put unpacks; the version eevee pins (0.4.47 was published on 2026-12-14).
+tar = { version = "=0.4.46", default-features = false }
 tempfile = "3"
 toml_edit = "0.25"
 

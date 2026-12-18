@@ -63,6 +63,30 @@ pub struct Broker {
 impl Broker {
     /// Starts a broker whose reads go on lines of log.
     pub fn start(log: PathBuf) -> std::io::Result<Broker> {
+        Broker::start_as(log, false)
+    }
+
+    /// Starts a broker for an agent in a provider's environment, which reaches it through eevee's
+    /// socket bridge (src/review/env_place.rs). What comes through the bridge is the environment's,
+    /// so the broker takes it as untrusted: it answers the same allowlisted reads, but refuses
+    /// ask-read pr, whose checkout is on this Mac where the environment can't read it, and its audit
+    /// log keeps none of a request's bytes, only which action it asked for and what came of it, since
+    /// an agent there may send its login.
+    pub fn start_bridged(log: PathBuf) -> std::io::Result<Broker> {
+        Broker::start_as(log, true)
+    }
+
+    /// The socket the broker listens at.
+    pub fn socket(&self) -> &Path {
+        &self.socket
+    }
+
+    /// The job's pass, which a request must carry.
+    pub fn pass(&self) -> &str {
+        &self.pass
+    }
+
+    fn start_as(log: PathBuf, bridged: bool) -> std::io::Result<Broker> {
         let folder = user_temp_dir().join("whooper-readers");
         fs::create_dir_all(&folder)?;
         let meta = fs::symlink_metadata(&folder)?;
@@ -89,7 +113,7 @@ impl Broker {
         let stop = Arc::new(AtomicBool::new(false));
         let thread = {
             let (pass, stop) = (pass.clone(), stop.clone());
-            std::thread::spawn(move || serve(listener, pass, log, stop))
+            std::thread::spawn(move || serve(listener, pass, log, stop, bridged))
         };
         Ok(Broker {
             socket,
@@ -145,7 +169,7 @@ fn random_hex(bytes: usize) -> std::io::Result<String> {
 }
 
 /// Answers each connection in a thread of its own until stop, then waits for them all.
-fn serve(listener: UnixListener, pass: String, log: PathBuf, stop: Arc<AtomicBool>) {
+fn serve(listener: UnixListener, pass: String, log: PathBuf, stop: Arc<AtomicBool>, bridged: bool) {
     let log = Arc::new(Mutex::new(log));
     let mut answering: Vec<JoinHandle<()>> = vec![];
     for stream in listener.incoming() {
@@ -159,7 +183,7 @@ fn serve(listener: UnixListener, pass: String, log: PathBuf, stop: Arc<AtomicBoo
         answering.retain(|t| !t.is_finished());
         let (pass, log, stop) = (pass.clone(), log.clone(), stop.clone());
         answering.push(std::thread::spawn(move || {
-            answer(stream, &pass, &log, &stop)
+            answer(stream, &pass, &log, &stop, bridged)
         }));
     }
     for thread in answering {
@@ -193,11 +217,28 @@ fn closed(stream: &UnixStream) -> bool {
 }
 
 /// Adds a line to the audit log: the read's arguments, what came of it, its exit code, and how many
-/// bytes it sent.
-fn audit(log: &Mutex<PathBuf>, args: &[String], result: &str, code: i32, out: usize, err: usize) {
+/// bytes it sent. A bridged broker's line names only the read's action, when it is one of ACTIONS,
+/// in place of its arguments, which hold whatever the environment sent.
+#[allow(clippy::too_many_arguments)]
+fn audit(
+    log: &Mutex<PathBuf>,
+    args: &[String],
+    bridged: bool,
+    result: &str,
+    code: i32,
+    out: usize,
+    err: usize,
+) {
     let path = log.lock().unwrap_or_else(|e| e.into_inner());
-    let line = json!({"at": fsx::utc_stamp(), "args": args, "result": result, "code": code,
+    let mut line = json!({"at": fsx::utc_stamp(), "args": args, "result": result, "code": code,
         "stdout_bytes": out, "stderr_bytes": err});
+    if bridged {
+        line.as_object_mut().map(|l| l.remove("args"));
+        line["action"] = args
+            .first()
+            .filter(|a| ACTIONS.contains(&a.as_str()))
+            .map_or(Value::Null, |a| json!(a));
+    }
     if let Ok(mut file) = fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -208,7 +249,7 @@ fn audit(log: &Mutex<PathBuf>, args: &[String], result: &str, code: i32, out: us
 }
 
 /// Reads one request, {"pass": ..., "args": [...]}, and answers it.
-fn answer(stream: UnixStream, pass: &str, log: &Mutex<PathBuf>, stop: &AtomicBool) {
+fn answer(stream: UnixStream, pass: &str, log: &Mutex<PathBuf>, stop: &AtomicBool, bridged: bool) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
     let mut line = String::new();
     let _ = BufReader::new((&stream).take(MOST_REQUEST)).read_line(&mut line);
@@ -235,6 +276,7 @@ fn answer(stream: UnixStream, pass: &str, log: &Mutex<PathBuf>, stop: &AtomicBoo
         audit(
             log,
             &args,
+            bridged,
             &format!("refused: {why}"),
             REFUSED,
             0,
@@ -253,6 +295,11 @@ fn answer(stream: UnixStream, pass: &str, log: &Mutex<PathBuf>, stop: &AtomicBoo
     }
     if !args.first().is_some_and(|a| ACTIONS.contains(&a.as_str())) {
         return refuse("it runs only ask-read github, pr, and git");
+    }
+    if bridged && args[0] == "pr" {
+        return refuse(
+            "ask-read pr runs only on this Mac, where it checks the PR out, and an agent on a provider can't read that checkout; read the PR's files with ask-read git <owner/repo> show <commit>:<path> instead",
+        );
     }
     let me = match fsx::me() {
         Ok(me) => me,
@@ -374,6 +421,7 @@ fn answer(stream: UnixStream, pass: &str, log: &Mutex<PathBuf>, stop: &AtomicBoo
     audit(
         log,
         &args,
+        bridged,
         result,
         code,
         counts[0].load(Ordering::SeqCst),

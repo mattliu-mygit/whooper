@@ -148,7 +148,7 @@ fn two_sessions_merge_their_findings_by_place_and_a_check_settles_a_disputed_one
     fs::write(w.fakes.join("overview-one.json"), claimed.to_string()).unwrap();
     w.fake(
         "claude",
-        "case \"$*\" in\n  *\"check-1. Write\"*) f=check ;;\n  *\"sessions/1. Write\"*) f=one ;;\n  *\"sessions/2. Write\"*) f=two ;;\n  *) exit 1 ;;\nesac\nif [ $f = one ]; then cp \"${0%/*}/overview-one.json\" \"$WHOOPER_RUN/overview.json\"; fi\necho \"# log of $f\" > \"$WHOOPER_RUN/log.md\"\npwd > \"$WHOOPER_RUN/cwd.txt\"\ncat \"${0%/*}/$f.json\"",
+        "case \"$(cat)\" in\n  *\"check-1. Write\"*) f=check ;;\n  *\"sessions/1. Write\"*) f=one ;;\n  *\"sessions/2. Write\"*) f=two ;;\n  *) exit 1 ;;\nesac\nif [ $f = one ]; then cp \"${0%/*}/overview-one.json\" \"$WHOOPER_RUN/overview.json\"; fi\necho \"# log of $f\" > \"$WHOOPER_RUN/log.md\"\npwd > \"$WHOOPER_RUN/cwd.txt\"\ncat \"${0%/*}/$f.json\"",
     );
     let out = w.run(&["review", item.to_str().unwrap()]);
     let err = String::from_utf8_lossy(&out.stderr).into_owned();
@@ -280,7 +280,7 @@ fn checks_of_disputed_findings_run_at_once_one_in_each_sessions_worktrees() {
     w.fake(
         "claude",
         &format!(
-            "r='{}'\ncase \"$*\" in\n  *\"check-1. Write\"*) f=check; n=1; other=2 ;;\n  *\"check-2. Write\"*) f=check; n=2; other=1 ;;\n  *\"check-3. Write\"*) f=check; n=3; other= ;;\n  *\"sessions/1. Write\"*) f=one ;;\n  *\"sessions/2. Write\"*) f=two ;;\n  *) exit 1 ;;\nesac\nif [ -n \"$n\" ]; then touch \"$r/$n\"; ls \"$r\" | wc -l | tr -d ' ' >> \"$r.counts\"; if [ -n \"$other\" ]; then for i in $(seq 200); do [ -e \"$r/$other\" ] || [ -e \"$r.done-$other\" ] && break; sleep 0.05; done; fi; pwd > \"$WHOOPER_RUN/cwd.txt\"; fi\necho \"# log of $f\" > \"$WHOOPER_RUN/log.md\"\ncat \"${{0%/*}}/$f.json\"\n[ -n \"$n\" ] && rm \"$r/$n\" && touch \"$r.done-$n\"\nexit 0",
+            "r='{}'\ncase \"$(cat)\" in\n  *\"check-1. Write\"*) f=check; n=1; other=2 ;;\n  *\"check-2. Write\"*) f=check; n=2; other=1 ;;\n  *\"check-3. Write\"*) f=check; n=3; other= ;;\n  *\"sessions/1. Write\"*) f=one ;;\n  *\"sessions/2. Write\"*) f=two ;;\n  *) exit 1 ;;\nesac\nif [ -n \"$n\" ]; then touch \"$r/$n\"; ls \"$r\" | wc -l | tr -d ' ' >> \"$r.counts\"; if [ -n \"$other\" ]; then for i in $(seq 200); do [ -e \"$r/$other\" ] || [ -e \"$r.done-$other\" ] && break; sleep 0.05; done; fi; pwd > \"$WHOOPER_RUN/cwd.txt\"; fi\necho \"# log of $f\" > \"$WHOOPER_RUN/log.md\"\ncat \"${{0%/*}}/$f.json\"\n[ -n \"$n\" ] && rm \"$r/$n\" && touch \"$r.done-$n\"\nexit 0",
             running.display()
         ),
     );
@@ -350,7 +350,7 @@ fn a_check_starts_without_the_untracked_files_a_session_left_in_its_worktrees() 
     // check lists what the base worktree holds when it starts.
     w.fake(
         "claude",
-        "case \"$*\" in\n  *\"check-1. Write\"*) f=check; ls ../base > \"$WHOOPER_RUN/base.txt\" ;;\n  *\"sessions/1. Write\"*) f=one; echo probe > ../base/probe_test.py ;;\n  *\"sessions/2. Write\"*) f=two ;;\n  *) exit 1 ;;\nesac\necho \"# log of $f\" > \"$WHOOPER_RUN/log.md\"\ncat \"${0%/*}/$f.json\"",
+        "case \"$(cat)\" in\n  *\"check-1. Write\"*) f=check; ls ../base > \"$WHOOPER_RUN/base.txt\" ;;\n  *\"sessions/1. Write\"*) f=one; echo probe > ../base/probe_test.py ;;\n  *\"sessions/2. Write\"*) f=two ;;\n  *) exit 1 ;;\nesac\necho \"# log of $f\" > \"$WHOOPER_RUN/log.md\"\ncat \"${0%/*}/$f.json\"",
     );
     let out = w.run(&["review", item.to_str().unwrap()]);
     assert!(
@@ -387,7 +387,7 @@ fn the_poll_model_decides_whether_near_comments_the_rules_leave_apart_are_the_sa
     }
     w.fake(
         "claude",
-        "case \"$*\" in\n  *\"Two sessions of one code review\"*) printf '%s\\n' \"$@\" > \"${0%/*}/judge-args\"; f=same ;;\n  *\"sessions/1. Write\"*) f=one ;;\n  *\"sessions/2. Write\"*) f=two ;;\n  *) exit 1 ;;\nesac\necho \"# log\" > \"$WHOOPER_RUN/log.md\" 2>/dev/null\ncat \"${0%/*}/$f.json\"",
+        "case \"$(cat)\" in\n  *\"Two sessions of one code review\"*) printf '%s\\n' \"$@\" > \"${0%/*}/judge-args\"; f=same ;;\n  *\"sessions/1. Write\"*) f=one ;;\n  *\"sessions/2. Write\"*) f=two ;;\n  *) exit 1 ;;\nesac\necho \"# log\" > \"$WHOOPER_RUN/log.md\" 2>/dev/null\ncat \"${0%/*}/$f.json\"",
     );
     let out = w.run(&["review", item.to_str().unwrap()]);
     let err = String::from_utf8_lossy(&out.stderr).into_owned();
@@ -407,7 +407,7 @@ fn the_poll_model_decides_whether_near_comments_the_rules_leave_apart_are_the_sa
     );
     // It ran on the poll model, with the pair in its prompt, which stays with the review.
     let args = fs::read_to_string(w.fakes.join("judge-args")).unwrap();
-    assert!(args.contains("\npoll-model\n"), "{args}");
+    assert!(args.contains("\n--model=poll-model\n"), "{args}");
     let prompt = fs::read_to_string(run.join("sessions/same-findings.prompt.md")).unwrap();
     assert!(
         prompt.contains("app.py line 14 (RIGHT), kind `other`"),

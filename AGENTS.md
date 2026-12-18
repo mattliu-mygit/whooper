@@ -28,3 +28,17 @@ one sent by a page that a compromised npm package took over, or an instruction i
 the ask's mode instead: Claude's auto mode, Devin's smart mode, or Codex's workspace-write sandbox
 (`src/agent/`). Keep asks out of `bypassPermissions`, `dangerous` mode, and
 `--dangerously-bypass-approvals-and-sandbox`.
+
+## Why `answer-approval` has confirmation
+
+A review at `[agents.<cli>] review_level = "ask"` waits on the user for each call its mode doesn't
+run on its own, and `answer-approval` (`bin/whooper approval`) sends the user's answer. Unlike `ask`,
+it is marked `confirm: true` and takes `--print` and `--expect`, as `submit` does: Prompting Time's
+dialog shows the review, what the agent asks to run, and the chosen option, and runs only that
+request. An approval is the very decision `ask` level exists for, so a page alone, such as one a
+compromised npm package took over, must never be able to grant one. Keep it confirmed.
+
+The approval files live in Whooper's state (`<state>/approvals/<run-id>/`), never in the run folder
+or any other folder a review's agent may write, under 128-bit random ids, and the session sends only
+an answer that matches the request it holds in memory (`src/approvals.rs`). Keep them there: an agent
+that could write an answer file could approve itself.

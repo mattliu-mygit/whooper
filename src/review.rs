@@ -74,6 +74,12 @@ use crate::status::{NOT_REVIEWED, PROGRESS, SKIPPED_BY_USER, STOPPED_BY_USER, fa
 use crate::work::{list_failed, mark_new_commits, write_record};
 use crate::{agent, checkouts, lock, prompt};
 
+pub mod env_place;
+
+/// The steps a review on a provider leaves out: the repo's setup script, and the steps that run the
+/// PR's code, which only the environment's setup prepared for.
+const ON_THIS_MAC: [&str; 4] = ["setup", "gaps", "mutation", "examples"];
+
 /// How many reviews run the connections step, with its language servers, at once.
 const LANGUAGE_SERVERS: usize = 2;
 
@@ -559,6 +565,9 @@ struct Review {
     local: Option<Local>,
     /// For a reply check, the earlier run whose review of this same head stands (reply_check_of).
     reply_check: Option<ReplyCheck>,
+    /// The provider the review's agent steps run on, when eevee's config names one
+    /// (src/review/env_place.rs).
+    place: Option<env_place::Place>,
 }
 
 /// For a reply check of earlier's head, which reviews no new code and so reports no findings of its
@@ -715,7 +724,9 @@ fn script_env(
 /// agent's runs together: one watch stopped as stalled, or whose CLI gave up reaching the model,
 /// starts again from its prompt with the time left once the Mac is online (src/watch.rs). A review's
 /// agent writes findings.json and overview.json only at its end, so the files a cut run left go first,
-/// and overview, a reply check's start (Review::start_overview), is written again.
+/// and overview, a reply check's start (Review::start_overview), is written again. On a provider,
+/// place is the environment each run of the agent gets (src/review/env_place.rs).
+#[allow(clippy::too_many_arguments)]
 fn run_agent(
     whooper: &Whooper,
     agent_name: &str,
@@ -723,6 +734,8 @@ fn run_agent(
     watch: Option<&crate::watch::Watch>,
     deadline: std::time::Instant,
     overview: Option<&str>,
+    approvals: &crate::approvals::Place,
+    place: Option<&env_place::Step>,
 ) -> Result<Ended> {
     let folder = &seat.folder;
     if let Some(overview) = overview {
@@ -744,6 +757,8 @@ fn run_agent(
                 run: folder,
                 base: &seat.base,
                 work: &seat.work,
+                approvals,
+                place,
             },
             left,
             Some(&seat.head),
@@ -909,6 +924,7 @@ pub fn review(item_path: &Path, as_of: Option<&str>) -> Result<()> {
         extras: vec![],
         reply_check: None,
         local,
+        place: None,
     };
     if review.local.is_none() && as_of.is_none() {
         review.reply_check = reply_check_of(&state, &review.item);
@@ -942,6 +958,17 @@ impl Review {
 
     /// What a watchdog of the review is set up with: its progress file, and whether it notifies of a
     /// stall, as the review's own does and a session's does not.
+    /// Where the approvals of the review's agent wait at review_level ask, in Whooper's state, and the
+    /// review as their confirmation names it: owner/repo#12, or owner/repo and the branch of local work.
+    fn approvals(&self) -> crate::approvals::Place {
+        let repo = str_of(&self.item, "repo").unwrap_or_default();
+        let review = match &self.local {
+            Some(local) => format!("{repo} {}", local.branch),
+            None => format!("{repo}#{}", self.item["pr"]),
+        };
+        crate::approvals::Place::of(&self.whooper.state, &self.run_id, review)
+    }
+
     fn watch_setup(&self, file: PathBuf, notify: bool) -> crate::watch::Setup {
         crate::watch::Setup {
             file,
@@ -1051,6 +1078,16 @@ impl Review {
     /// Whether the review leaves out step, one of config::STEPS: a local review by its [local] skip or
     /// --skip, a review of a PR by [review] skip.
     fn skips(&self, step: &str) -> bool {
+        // On a provider the environment's setup command replaces the repo's setup script, and the
+        // steps that run the PR's code, which the environment's setup prepared there, don't run here.
+        if self.place.is_some() && ON_THIS_MAC.contains(&step) {
+            return true;
+        }
+        self.left_out(step)
+    }
+
+    /// Whether the review leaves out step by its own settings, whether or not it runs on a provider.
+    fn left_out(&self, step: &str) -> bool {
         // A reply check reads code it already reviewed, so it runs neither the setup script nor a step.
         if self.reply_check.is_some() {
             return true;
@@ -1237,6 +1274,25 @@ impl Review {
             write_record(&state, &self.item, "running")?;
         }
         proc::check()?;
+        // Where the review's agent runs: on this Mac, or on the provider eevee's config names, which
+        // starts now, so a review that can't run there fails at once, saying why.
+        self.step = "provider".into();
+        let repo_name = str_of(&self.item, "repo").unwrap_or("").to_string();
+        if let Some(chosen) = self
+            .whooper
+            .review_place(&repo_name, &self.repo)
+            .map_err(|e| die(e.message.trim_start_matches("whooper: ")))?
+        {
+            let limit = Duration::from_secs(self.whooper.limits.review as u64 * 60);
+            self.place = Some(env_place::Place::start(
+                chosen,
+                &state,
+                &self.run_id,
+                &run,
+                &work,
+                limit,
+            )?);
+        }
 
         // Checked only now, so a review of a repo without a clone leaves its run directory and failure.
         self.step = "clone".into();
@@ -1343,9 +1399,10 @@ impl Review {
         // Each further session of the agent reviews in a checkout folder of its own, so no session reads
         // another's probe edits (src/sessions.rs).
         // A reply check judges replies in one session.
-        let sessions = match self.reply_check {
-            Some(_) => 1,
-            None => self.whooper.limits.sessions,
+        // A review on a provider runs one session, in an environment of its own.
+        let sessions = match (&self.reply_check, &self.place) {
+            (None, None) => self.whooper.limits.sessions,
+            _ => 1,
         };
         for n in 2..=sessions {
             let slot = checkouts::take(&repo)?;
@@ -1545,7 +1602,26 @@ impl Review {
         let changed = work.join("changed.txt");
         self.env = script_env(&self.run_id, &run, &head, &base, &work, &changed, &go_cache)?;
         let mut setup = "none".to_string();
-        if self.skips("setup") {
+        if let Some(mut place) = self.place.take() {
+            // The checkouts and the environment's setup command, in the provider's setup environment.
+            self.step = "setup".into();
+            self.phase("setup");
+            self.step_log = Some(run.join("setup.log"));
+            let prepared = place.prepare(&core, &head_sha, &merge_base, !self.left_out("setup"));
+            self.place = Some(place);
+            match prepared {
+                Ok(_) if self.left_out("setup") => setup = self.setup_skipped(),
+                Ok(printed) => setup = printed,
+                Err(e) => {
+                    let printed = fsx::read_text(&run.join("setup.log")).unwrap_or_default();
+                    let lines = tail(&printed, TAIL_LINES);
+                    if !lines.is_empty() {
+                        self.failure_detail = Some(("setup.log".into(), lines));
+                    }
+                    return Err(e);
+                }
+            }
+        } else if self.skips("setup") {
             setup = self.setup_skipped();
         } else if let Some(script) = self.repo.setup.clone() {
             // What the script leaves running, such as a database the run uses, stays until the teardown
@@ -1717,11 +1793,18 @@ impl Review {
                 folder.display(),
                 seat.setup,
             );
+            // On a provider the agent finds its files at the environment's paths.
+            let text = match &self.place {
+                Some(_) => env_place::shown(&text, folder, &seat.head, &seat.base),
+                None => text,
+            };
             fs::write(folder.join("prompt.md"), text)?;
         }
 
         let minutes = self.whooper.limits.review;
         let deadline = std::time::Instant::now() + Duration::from_secs(minutes as u64 * 60);
+        let approvals = self.approvals();
+        let step = self.place.as_ref().map(|p| p.step(&seats[0].folder));
         let ends: Vec<Ended> = if seats.len() == 1 {
             if let Some(watch) = &self.watch {
                 watch.phase("agent", true);
@@ -1734,6 +1817,8 @@ impl Review {
                 self.watch.as_ref(),
                 deadline,
                 self.start_overview().as_deref(),
+                &approvals,
+                step.as_ref(),
             )?]
         } else {
             // The sessions run at once. Each has a watchdog of its own, which restarts its agent alone;
@@ -1748,7 +1833,7 @@ impl Review {
                 );
                 watch.watch_files(files);
             }
-            let (whooper, agent_name) = (&self.whooper, agent_name.as_str());
+            let (whooper, agent_name, approvals) = (&self.whooper, agent_name.as_str(), &approvals);
             let watches: Vec<crate::watch::Setup> = seats
                 .iter()
                 .map(|s| self.watch_setup(s.folder.join(PROGRESS), false))
@@ -1762,8 +1847,16 @@ impl Review {
                             let watch = crate::watch::Watch::start(setup);
                             watch.watch_files(vec![seat.folder.clone(), seat.folder.join("tmp")]);
                             watch.phase("agent", true);
-                            let ended =
-                                run_agent(whooper, agent_name, seat, Some(&watch), deadline, None);
+                            let ended = run_agent(
+                                whooper,
+                                agent_name,
+                                seat,
+                                Some(&watch),
+                                deadline,
+                                None,
+                                approvals,
+                                None,
+                            );
                             if let Ok(e) = &ended {
                                 eprintln!(
                                     "whooper-review: session {} of the review ended: {e:?}",
@@ -1785,6 +1878,8 @@ impl Review {
             });
             ended.into_iter().collect::<Result<Vec<Ended>>>()?
         };
+        // The agents ended, and what waits in their approvals' folder is no request of theirs.
+        let _ = fs::remove_dir_all(&approvals.folder);
         if ends.contains(&Ended::Stopped) {
             return Err(proc::stopped());
         }
@@ -2412,6 +2507,8 @@ impl Review {
             Some(&watch),
             deadline,
             None,
+            &self.approvals(),
+            None,
         )?;
         let id = dispute.finding["id"].as_str().unwrap_or_default();
         let schema = crate::status::findings_schema()?;
@@ -2525,6 +2622,10 @@ impl Review {
         }
         // From now on a signal stops only the teardown script, so it cannot cut the cleanup short.
         proc::clear();
+        // The snapshot, and any environment of the review's a provider still has, go first.
+        if let Some(place) = self.place.take() {
+            place.end();
+        }
         // Each session whose setup script got its environment, the first's in the run directory, with
         // its number and checkout folder.
         let first = self.slot.as_ref().map(|s| s.folder.clone());

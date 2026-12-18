@@ -4,7 +4,9 @@
 //! stdin and stdout), whose messages say what the agent does as it goes, so the ask shows its steps
 //! and its answer so far (converse). Every other job runs `devin -p`, which writes its answer as a file
 //! in the folder it starts in, and findings.json itself for a review; its transcript, exported once the
-//! run ends, has no answer to show as it is written. Devin Desktop sets ACP_BACKEND and
+//! run ends, has no answer to show as it is written. A review and a poll run `devin -p` through eevee
+//! (super::once), which writes the prompt and the config in a folder of the run's own and deletes
+//! the session once the run ends, but with `keep`. Devin Desktop sets ACP_BACKEND and
 //! WINDSURF_EXT_HOST_PID in its shells; the CLI ignores its own login while ACP_BACKEND is set, and
 //! quits once the process WINDSURF_EXT_HOST_PID names exits, so Devin runs without both.
 //!
@@ -25,6 +27,9 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use eevee::spec::{DevinOptions, Level, Profile, Settings};
+
+use super::once::Once;
 use super::{
     ASK_TOOLS, Event, GH_ASK_READS, GH_READS, Job, Start, answered, file, home, tools_path,
     with_suffix,
@@ -77,8 +82,9 @@ pub(super) const SESSIONS_DIR: &str = "DEVIN_SESSIONS_DIR";
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Sessions {
     /// In Whooper's own store (store), which Devin Desktop does not list; deleted when done. A run
-    /// stopped or past its limit leaves its session there, since only a run that exits deletes its own
-    /// (finish), and nothing deletes those yet: about 20 of 440 reviews left one in the user's store by
+    /// stopped or past its limit before Devin exported its session leaves it there, since only the
+    /// session an export names is deleted (finish, or eevee for a review or a poll), and nothing
+    /// deletes those yet: about 20 of 440 reviews left one in the user's store by
     /// 2026-12-08, some 20 MB each. Sweep this store of sessions no conversation keeps once it holds
     /// more than a few GB.
     Separate,
@@ -109,12 +115,16 @@ fn store(whooper: &Whooper) -> PathBuf {
     whooper.state.join("devin-sessions")
 }
 
+/// The variables Devin Desktop sets in its shells, which no devin Whooper runs gets (see the module's
+/// comment).
+pub(super) const DESKTOP_ENV: [&str; 2] = ["ACP_BACKEND", "WINDSURF_EXT_HOST_PID"];
+
 /// The devin command, signed in as the user and with the user's session store.
 pub(super) fn cli() -> Command {
     let mut command = Command::new("devin");
-    command
-        .env_remove("ACP_BACKEND")
-        .env_remove("WINDSURF_EXT_HOST_PID");
+    for name in DESKTOP_ENV {
+        command.env_remove(name);
+    }
     command
 }
 
@@ -139,6 +149,182 @@ fn mode(command: &mut Command, mode: &str, transcript: &Path) {
             "--export",
         ])
         .arg(transcript);
+}
+
+/// Where a run of Whooper's keeps its session, and whether it keeps it once it ends: with
+/// `separate`, in Whooper's own store; else in the user's, which DEVIN_SESSIONS_DIR may move; and
+/// only with `keep` does it stay.
+fn session_store(whooper: &Whooper) -> (Option<PathBuf>, bool) {
+    let dir = match sessions(whooper) {
+        Sessions::Separate => Some(store(whooper)),
+        Sessions::Delete | Sessions::Keep => std::env::var_os(SESSIONS_DIR)
+            .filter(|dir| !dir.is_empty())
+            .map(PathBuf::from),
+    };
+    (dir, sessions(whooper) == Sessions::Keep)
+}
+
+/// A review's, a judgment's, and an ask's `devin -p` run, as eevee runs it (super::once).
+pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<Once> {
+    let model = |key: &str| s.whooper.agent_required("devin", key);
+    let (sessions_dir, keep_session) = session_store(s.whooper);
+    match *job {
+        Job::Review {
+            prompt,
+            run,
+            work: review_work,
+            ..
+        } => {
+            // [agents.devin] review_level: smart mode by default, where a fast model runs the calls
+            // it judges safe and nobody approves the rest; ask, Devin's accept-edits mode on its ACP
+            // server, whose approvals wait on the review's page (session.rs); or dangerous mode, which
+            // approves every call but those the deny rules name. Every Slack tool is denied, and
+            // ask-read allowed, at each. The user's config is as it is otherwise.
+            let model = model("review_model")?;
+            let (level, allow_full_locally) = super::once::review_level(s.whooper, "devin");
+            s.path = Some(tools_path(review_work, s.env, &["ask-read"])?);
+            Ok(Once {
+                agent: eevee::spec::Agent::Devin {
+                    model: Some(model),
+                    options: DevinOptions {
+                        allow: vec!["Exec(ask-read)".into()],
+                        deny: SLACK.map(String::from).to_vec(),
+                        sessions_dir,
+                        ..DevinOptions::default()
+                    },
+                },
+                profile: Profile {
+                    level,
+                    settings: Settings::User,
+                    folders: Vec::new(),
+                    network: true,
+                    web: true,
+                    effort: None,
+                    keep_session,
+                },
+                workdir: super::once::workdir(folder)?,
+                answer_schema: None,
+                resume: None,
+                allow_full_locally,
+                prompt: fs::read_to_string(prompt)?,
+                raw: Some(run.join("stdout.log")),
+                stderr: Some(run.join("stderr.log")),
+                export: Some(run.join("transcript.json")),
+            })
+        }
+        Job::Judge {
+            prompt,
+            prefix,
+            schema,
+            ..
+        } => {
+            // accept-edits in an empty folder, where it writes its answer, with none of the user's
+            // allow rules, so anything else needs an approval nobody gives.
+            let model = model("poll_model")?;
+            let text = format!(
+                "{}\nWrite your answer to answer.json in the working directory with your file-writing tool, and nothing else. This run rejects shell commands, so write out the whole JSON yourself instead of generating it with a script. It must be JSON that fits this JSON Schema:\n\n{}",
+                fs::read_to_string(prompt)?,
+                fs::read_to_string(schema)?
+            );
+            Ok(Once {
+                agent: eevee::spec::Agent::Devin {
+                    model: Some(model),
+                    options: DevinOptions {
+                        answer_file: Some("answer.json".into()),
+                        sessions_dir,
+                        ..DevinOptions::default()
+                    },
+                },
+                profile: Profile {
+                    level: Level::ReadOnly,
+                    settings: Settings::User,
+                    folders: Vec::new(),
+                    network: false,
+                    web: false,
+                    effort: None,
+                    keep_session,
+                },
+                workdir: s.empty_folder()?,
+                answer_schema: None,
+                resume: None,
+                allow_full_locally: false,
+                prompt: text,
+                raw: None,
+                stderr: Some(with_suffix(prefix, ".stderr.log")),
+                export: Some(with_suffix(prefix, ".transcript.json")),
+            })
+        }
+        Job::Ask {
+            prompt,
+            prefix,
+            workspace,
+            resume,
+            ..
+        } => {
+            // Like the user's own session, but in smart mode on the ACP server and for `devin -p`:
+            // workspace edits run, a fast model runs any other call it judges safe, and the rest is
+            // refused, since no one answers a prompt; the user's config is as it is. It starts in
+            // its workspace (src/ask_workspace.rs). The ask runs on Devin's ACP server (converse,
+            // with s.acp), which says what it does as it goes, its config beside the ask's record
+            // because the CLI rewrites the file it is given. The `devin -p` run returned here, which
+            // eevee runs, and which writes its answer as a file in its own folder, outside the PR's
+            // code, runs only when the server does not start. Either keeps its session, for the
+            // conversation's next ask, as Claude's does.
+            let config_file = with_suffix(prefix, ".devin-config.json");
+            fsx::write_file(&config_file, &fsx::pretty(&config(false, &[])), false)?;
+            let folder = s.empty_folder()?;
+            let asked = fs::read_to_string(prompt)?;
+            s.path = Some(tools_path(&folder, s.env, &ASK_TOOLS)?);
+            let cwd = workspace.map_or(folder.clone(), |w| w.join("head"));
+            let model = s.whooper.ask_model("devin")?;
+            let answer = folder.join("answer.md");
+            s.acp = Some(Acp {
+                config: config_file,
+                model: model.clone(),
+                // A session an earlier ask ran with `devin -p` wrote its answers to a file.
+                prompt: format!(
+                    "{asked}\nGive your answer as the text of your last message, and write it to no file.\n"
+                ),
+                resume: resume.map(str::to_string),
+                cwd: cwd.clone(),
+                transcript: with_suffix(prefix, ".transcript.jsonl"),
+                stderr: with_suffix(prefix, ".stderr.log"),
+                answer: answer.clone(),
+            });
+            Ok(Once {
+                // With --resume, --model switches the resumed session to this model.
+                agent: eevee::spec::Agent::Devin {
+                    model: Some(model),
+                    options: DevinOptions {
+                        answer_file: Some(answer.clone()),
+                        sessions_dir,
+                        ..DevinOptions::default()
+                    },
+                },
+                profile: Profile {
+                    level: Level::Auto,
+                    settings: Settings::User,
+                    folders: Vec::new(),
+                    network: true,
+                    web: true,
+                    effort: None,
+                    keep_session: true,
+                },
+                workdir: cwd,
+                answer_schema: None,
+                resume: resume.map(str::to_string),
+                allow_full_locally: false,
+                prompt: format!(
+                    "{asked}\nWrite your answer to {} with your file-writing tool.\n",
+                    answer.display()
+                ),
+                raw: None,
+                stderr: Some(with_suffix(prefix, ".stderr.log")),
+                export: Some(with_suffix(prefix, ".transcript.json")),
+            })
+        }
+        _ => unreachable!("only a review, a judgment, and an ask run through eevee"),
+    }
 }
 
 pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
@@ -172,125 +358,8 @@ pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
                 .stdout(Stdio::null())
                 .stderr(file(&with_suffix(prefix, ".stderr.log"))?);
         }
-        Job::Review {
-            prompt,
-            run,
-            work: review_work,
-            ..
-        } => {
-            // Deny rules hold in dangerous mode, which approves every other call, ask-read among them;
-            // its allow rule says so for a mode that asks. The config goes in the run directory because
-            // the CLI rewrites the file it is given.
-            let config_file = run.join("devin-config.json");
-            let mut settings = config(false, &SLACK);
-            let mut allowed = settings["permissions"]["allow"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default();
-            allowed.push(json!("Exec(ask-read)"));
-            settings["permissions"]["allow"] = Value::Array(allowed);
-            fsx::write_file(&config_file, &fsx::pretty(&settings), false)?;
-            s.path = Some(tools_path(review_work, s.env, &["ask-read"])?);
-            command
-                .args(["-p", "--prompt-file"])
-                .arg(prompt)
-                .arg("--config")
-                .arg(&config_file)
-                .args(["--model", &model("review_model")?]);
-            mode(&mut command, "dangerous", &run.join("transcript.json"));
-            command
-                .stdout(file(&run.join("stdout.log"))?)
-                .stderr(file(&run.join("stderr.log"))?);
-        }
-        Job::Judge {
-            prompt,
-            prefix,
-            schema,
-            ..
-        } => {
-            // accept-edits lets it write files in its empty folder only, and anything else needs an
-            // approval nobody gives.
-            let text = format!(
-                "{}\nWrite your answer to answer.json in the working directory with your file-writing tool, and nothing else. This run rejects shell commands, so write out the whole JSON yourself instead of generating it with a script. It must be JSON that fits this JSON Schema:\n\n{}",
-                fs::read_to_string(prompt)?,
-                fs::read_to_string(schema)?
-            );
-            let folder = s.empty_folder()?;
-            fs::write(folder.join("prompt.md"), text)?;
-            command
-                .current_dir(&folder)
-                .args(["-p", "--prompt-file", "prompt.md"])
-                .args(["--model", &model("poll_model")?]);
-            mode(
-                &mut command,
-                "accept-edits",
-                &with_suffix(prefix, ".transcript.json"),
-            );
-            command
-                .stdout(Stdio::null())
-                .stderr(file(&with_suffix(prefix, ".stderr.log"))?);
-        }
-        Job::Ask {
-            prompt,
-            prefix,
-            workspace,
-            resume,
-            ..
-        } => {
-            // Like the user's own session, but in smart mode on the ACP server and for `devin -p`:
-            // workspace edits run, a fast model runs any other call it judges safe, and the rest is
-            // refused, since no one answers a prompt; the user's config is as it is. It
-            // starts in its workspace (src/ask_workspace.rs). The config goes beside the ask's record
-            // because the CLI rewrites the file it is given. The ask runs on Devin's ACP server
-            // (converse), which says what it does as it goes; the `devin -p` command, which writes
-            // its answer as a file in its own folder, outside the PR's code, runs only when the server
-            // does not start.
-            let config_file = with_suffix(prefix, ".devin-config.json");
-            fsx::write_file(&config_file, &fsx::pretty(&config(false, &[])), false)?;
-            let folder = s.empty_folder()?;
-            let asked = fs::read_to_string(prompt)?;
-            let text = format!(
-                "{asked}\nWrite your answer to {} with your file-writing tool.\n",
-                folder.join("answer.md").display()
-            );
-            fs::write(folder.join("prompt.md"), text)?;
-            s.path = Some(tools_path(&folder, s.env, &ASK_TOOLS)?);
-            let cwd = workspace.map_or(folder.clone(), |w| w.join("head"));
-            let model = s.whooper.ask_model("devin")?;
-            s.acp = Some(Acp {
-                config: config_file.clone(),
-                model: model.clone(),
-                // A session an earlier ask ran with `devin -p` wrote its answers to a file.
-                prompt: format!(
-                    "{asked}\nGive your answer as the text of your last message, and write it to no file.\n"
-                ),
-                resume: resume.map(str::to_string),
-                cwd: cwd.clone(),
-                transcript: with_suffix(prefix, ".transcript.jsonl"),
-                stderr: with_suffix(prefix, ".stderr.log"),
-                answer: folder.join("answer.md"),
-            });
-            command
-                .current_dir(&cwd)
-                .arg("-p")
-                .arg("--prompt-file")
-                .arg(folder.join("prompt.md"))
-                .arg("--config")
-                .arg(&config_file)
-                // With --resume, --model switches the resumed session to this model.
-                .args(["--model", &model]);
-            mode(
-                &mut command,
-                "smart",
-                &with_suffix(prefix, ".transcript.json"),
-            );
-            command
-                .stdout(Stdio::null())
-                .stderr(file(&with_suffix(prefix, ".stderr.log"))?);
-            // The session stays, for the conversation's next ask, as Claude's does.
-            if let Some(id) = resume {
-                command.args(["--resume", id]);
-            }
+        Job::Review { .. } | Job::Judge { .. } | Job::Ask { .. } => {
+            unreachable!("eevee runs these (once)")
         }
         Job::Read {
             prompt,
@@ -354,7 +423,7 @@ fn rm(whooper: &Whooper, transcript: &Path) {
     }
 }
 
-/// Logs a review's cost and deletes its session, or moves another job's answer file to its answer.
+/// Logs a review's cost, or deletes another job's session and moves its answer file to its answer.
 pub(super) fn finish(s: &Start, job: &Job, status: i32) -> Result<Ended> {
     match *job {
         Job::Review { run, .. } => {
@@ -375,16 +444,16 @@ pub(super) fn finish(s: &Start, job: &Job, status: i32) -> Result<Ended> {
                     turns.len()
                 );
             }
-            if transcript.exists() {
-                rm(s.whooper, &transcript);
-            }
+            // eevee deleted its session, but with `keep` (session_store).
             // `devin -p` that gave up reaching the model exits 1 and says so on its error output.
             let dropped = status != 0
                 && fsx::read_text(&run.join("stderr.log")).is_some_and(|e| e.contains(GAVE_UP));
             Ok(Ended::Exited(if dropped { super::DROPPED } else { status }))
         }
-        Job::Judge { answer, prefix, .. }
-        | Job::Ask { answer, prefix, .. }
+        Job::Judge { .. } => {
+            unreachable!("a judgment's answer comes from eevee (once::answered_with)")
+        }
+        Job::Ask { answer, prefix, .. }
         | Job::Read { answer, prefix, .. }
         | Job::Resolve { answer, prefix, .. } => {
             // An ask's session stays for its conversation's next ask; src/ask_workspace.rs deletes it
@@ -395,16 +464,11 @@ pub(super) fn finish(s: &Start, job: &Job, status: i32) -> Result<Ended> {
             if status != 0 {
                 return Ok(Ended::Exited(status));
             }
-            let name = if matches!(job, Job::Judge { .. }) {
-                "answer.json"
-            } else {
-                "answer.md"
-            };
             Ok(answered(
                 status,
                 s.work
                     .as_ref()
-                    .is_some_and(|work| fs::rename(work.path().join(name), answer).is_ok()),
+                    .is_some_and(|work| fs::rename(work.path().join("answer.md"), answer).is_ok()),
             ))
         }
     }
@@ -434,11 +498,14 @@ pub(super) fn forget(whooper: &Whooper, id: &str) {
     if sessions(whooper) == Sessions::Keep {
         return;
     }
-    let _ = devin(whooper)
+    let mut command = devin(whooper);
+    command
         .args(["rm", id, "--force"])
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
+        .stderr(Stdio::null());
+    // The environment an agent gets, without GitHub credentials, which deleting a session needs none of.
+    super::github::seal(&mut command, whooper, None);
+    let _ = command.status();
 }
 
 /// What one message of an ask's ACP server says the agent did: a chunk of its reply's text, or a tool
@@ -511,7 +578,7 @@ pub(super) struct Acp {
     cwd: PathBuf,
     pub(super) transcript: PathBuf,
     stderr: PathBuf,
-    answer: PathBuf,
+    pub(super) answer: PathBuf,
 }
 
 /// How long the server may take to start and to create or load the session: it connects the user's

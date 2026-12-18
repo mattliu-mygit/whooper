@@ -335,6 +335,21 @@ export interface Progress {
   offline: boolean;
   recoveries: { at: string; why: string }[];
   recoveries_left: number;
+  /** A running review's approvals its agent waits on at [agents.<agent>] review_level ask, oldest
+   * first (src/approvals.rs), which whooper-status adds; an ask's progress and an older Whooper leave
+   * it out. */
+  approvals?: Approval[];
+}
+
+/** One approval a review's agent waits on: Whooper's id for it, what the agent asks to do, its
+ * details when the agent gives any, the options the user picks from, and when it asked, in UTC.
+ * `bin/whooper approval <run-id> <id> <option_id>` answers it. */
+export interface Approval {
+  id: string;
+  title: string;
+  detail: string | null;
+  options: { option_id: string; label: string; kind: "allow_once" | "allow_always" | "reject_once" | "reject_always" }[];
+  asked_at: string;
 }
 
 /** One review in the reviews of `bin/whooper-status --json`. */

@@ -214,6 +214,27 @@ while reviews stay on `review_model`. A follow-up passes the model too, so a con
 started on another model moves to `ask_model`. Request lookups, rewriting places, and explaining a PR stay on
 `review_model`. In Prompting Time it is **Model for Ask** under each AI's models.
 
+`[agents.<ai>] review_level` says how much a review's agent may do without asking you (**What a
+review may do** in Prompting Time):
+
+- `"auto"`, the default: the AI's own safe mode. Claude Code runs in auto mode, Devin in smart mode,
+  and Codex in its `workspace-write` sandbox; what the mode doesn't allow is refused, since nobody
+  answers.
+- `"ask"`: the agent asks you before what its mode doesn't run on its own. Devin, in its
+  accept-edits mode, asks before each command its rules don't allow; Codex asks before anything but
+  the reads it trusts. Each request shows on the review's page with the AI's options, such as Yes,
+  Always, and No, and the queue's row says `Waiting on your approval since 3:42 PM · Run make test`.
+  Prompting Time confirms your answer before the agent gets it, showing the review, what the agent
+  asks to run, and the option you chose. The review waits for your answer, within `[review]
+  timeout_minutes`, which keeps running.
+- `"full"`: everything allowed without asking, on this Mac: Devin's dangerous mode, or Codex with no
+  sandbox. Every command says `whooper: warning: [agents.<ai>] review_level is full ...` once, so the
+  setting isn't forgotten.
+
+Claude Code takes only `"auto"`: its review returns its findings as a structured answer, which only
+a one-shot run gives, and eevee runs a one-shot Claude only at auto on this Mac. Asks, polls, and the
+other jobs keep their own levels.
+
 To run one job on another AI, name it in `[jobs]`: `review`, `ask` (answers your questions about a
 review), `poll` (reads the Slack ask channel), or `rewrite_places` (which also runs `whooper explain`). The settings form shows these
 under **Advanced**, each "Same as above" until you pick one. A config from before `ai` keeps
@@ -932,6 +953,36 @@ the agent and starts it again from its prompt, at most twice per review, within 
 timeout_minutes`. While the Mac is offline the row says `Offline · will retry when back` and no
 restart is used. A `devin -p` that gives up on the connection (`send a message to continue
 retrying`) starts again the same way once online.
+
+A review at `review_level = "ask"` whose agent waits on your approval is not stalled: whooper-status
+adds each waiting request to its `progress` as `approvals` (each with its `id`, `review`, `title`,
+`detail`, `options`, and `asked_at`), its row says `Waiting on your approval since 3:42 PM · Run
+make test` with the dot of something to look at, and the review's header shows each request with
+one button per option. `bin/whooper approval <run-id> <id> <option-id>`, the buttons' action,
+answers it, and the agent goes on. Prompting Time confirms it as it confirms a submit: `--print`
+writes what the confirmation shows (the review, the run ID, what the agent asks to run and its
+detail, and the answer with its option ID and kind) and prints its fingerprint, answering nothing,
+and the answer after the confirmation passes `--expect <fingerprint>`, which answers nothing and
+exits 13 when the request rebuilt now differs, as when the agent's request was answered or
+cancelled meanwhile. An approval is the call `ask` exists for, so a page alone never grants one.
+
+The approvals wait in Whooper's state, `approvals/<run-id>/` under the state folder, never in the
+run directory, which the review's agent writes in, with folders only you may open and files only
+you may read: `<id>.json`, the request the review's session wrote, `<id>.request.json`, what
+`--print` showed, and `<id>.answer`, the confirmed answer. Each id is 128 random bits, so an agent
+can't guess the next one. The session keeps each request in memory and sends an answer only when
+it names one of that request's options and the fingerprint of that request with it: an answer the
+agent planted, or one confirmed for a request rewritten after the session wrote it, approves
+nothing, and the session writes its own request back and waits. It deletes any answer before it
+writes a request. Once a stop or the watchdog interrupts the agent, the session reads no answer,
+and what still waits is denied; the time limit denies it the same way. The files go once answered,
+and the review's folder once its agents end. A multi-session
+review's own watchdog sees only its files, so it may still notify that the review stalled while a
+session waits on you. A Devin review at `ask` runs on Devin's ACP server, which exports no
+`transcript.json`, so the review logs no cost in ACUs, and it doesn't tell a connection Devin gave up
+on (which `devin -p` reports and Whooper restarts once online) from any other failed turn. A stop, or
+`[review] timeout_minutes`, reached while eevee opens the session takes effect once eevee's setup
+returns, which waits up to 180 seconds for each of Devin's or Codex's answers.
 
 An ask works the same way with `[ask] stall_minutes` (5), in `asks/<n>.progress.json`, which
 whooper show gives as the ask's `progress`; it resumes its session, told its last turn was cut, and
@@ -2820,12 +2871,14 @@ Whooper's claude review run (`src/agent/claude.rs`) runs `claude -p`, which retu
 `log.md` and `overview.json` in the run directory, which `--add-dir` opens to its file edits, as it
 opens the merge base's worktree (the run starts in the head's), and
 reports the run's cost in dollars, capped by `[agents.claude] budget_usd` when the config sets one.
-Whooper's devin review run (`src/agent/devin.rs`) runs `devin -p` in `dangerous` permission mode, so no tool call waits for an
-approval; the run writes `findings.json` and `overview.json` itself, and the cost line is in ACUs,
-Devin's billing unit. Its config for the run, saved as `devin-config.json`, is your
-`~/.config/devin/config.json` plus Whooper's hook and deny rules for every Slack tool, which hold in
-that mode. The run keeps its session in Whooper's own session store ([`[agents.devin]
-sessions`](#choosing-the-ai)), and when it ends, the launcher deletes it with `devin rm`;
+Whooper's devin review run (`src/agent/devin.rs`) runs `devin -p` in smart mode, where a fast model
+runs the calls it judges safe and the rest are refused, or in `dangerous` mode with `[agents.devin]
+review_level = "full"`; with `"ask"` it runs on Devin's ACP server instead, whose permission requests
+wait on the review's page (`src/agent/session.rs`). The run writes `findings.json` and `overview.json` itself, and the cost line is in ACUs,
+Devin's billing unit. Its config for the run, which eevee writes in a folder of the run's own, is
+your `~/.config/devin/config.json` plus Whooper's hook and deny rules for every Slack tool, which
+hold at every level. The run keeps its session in Whooper's own session store ([`[agents.devin]
+sessions`](#choosing-the-ai)), and when it ends, eevee deletes it with `devin rm`;
 `transcript.json` keeps the conversation. An ask's session stays
 until its conversation ends ([Ask about a review](#ask-about-a-review)). Whooper's devin poll run (`src/agent/devin.rs`)
 does the same for each poll.
@@ -2836,7 +2889,25 @@ the Go build cache, and the clone's `.git`, where `ask-read pr` fetches, and rea
 sandbox keeps the head worktree's git folder read-only, so `git add` or `git stash` there fails. The
 run writes `findings.json` and `overview.json` itself; `transcript.jsonl` holds Codex's events, and
 the cost line counts tokens. MCP servers of `~/.codex/config.toml` whose names hold "slack" are
-turned off for the run, and the run is not saved as a Codex session (`--ephemeral`).
+turned off for the run, and the run is not saved as a Codex session (`--ephemeral`). With
+`[agents.codex] review_level = "ask"` or `"full"` the review runs on Codex's app-server instead,
+whose `transcript.jsonl` holds the app-server's messages: at `ask` in the same sandbox, asking on the
+review's page before anything but the reads Codex trusts; at `full` with no sandbox and no
+approvals.
+
+Reviews, polls, and asks run their CLI through eevee, the shared library that runs coding-agent CLIs
+([github.com/mattliu-mygit/rust-eevee](https://github.com/mattliu-mygit/rust-eevee)), which gives
+the CLI its prompt on stdin (Devin's in a file), keeps the CLI's output in a temporary folder of the
+run's own, which the run directory's files link to while the run goes and which Whooper moves into
+the run directory once it ends, ends what the CLI started, detached commands included, whenever the run ends, and first checks
+the CLI's version: it
+refuses a Claude Code older than 2.1.314, a Codex older than 0.153.4, or a Devin older than
+3000.11.234. A Devin ask runs on Devin's ACP server itself, and through eevee only when the server
+does not start ([Ask about a review](#ask-about-a-review)). A review, a poll, or an ask also fails as
+its agent would start, saying why, when
+`[agents.claude] effort` or `[agents.codex] effort` is not `minimal`, `low`, `medium`, `high`,
+`xhigh`, or `max` (only Codex takes `minimal`, and Codex takes no `max`), or when
+`[agents.claude] budget_usd` is not a number.
 
 The run holds no GitHub login and reads GitHub through Whooper, and the repo's setup and teardown
 scripts and the steps, which run the PR's code, get no GitHub access at all
@@ -2932,6 +3003,80 @@ newer Go can fail a module's tests, as Go 1.27's unicode tables fail a package t
 `go` keeps the toolchains it downloads. Whooper downloads none, so with neither the step does not run it
 there and says which Go it needs and how to download it once, such as `GOTOOLCHAIN=go1.26.10 go version`.
 
+### Reviews on a provider
+
+A review can run its agent in a provider's environment, such as a CoreWeave sandbox, instead of on
+this Mac. eevee's config, `~/.config/eevee/config.toml` or the file `$EEVEE_CONFIG` names, says
+which provider runs Whooper's reviews:
+
+```toml
+[providers.coreweave]
+command = ["/path/to/coreweave-provider"]
+team = "my-forge-team"
+
+[whooper]
+review = "coreweave"
+```
+
+A review of a repo then needs the repo's environment file, which its table names, relative to the
+config's folder:
+
+```toml
+[repos."example-org/widgets"]
+environment = "widgets-environment.json"
+```
+
+```json
+{"image": "registry.example.com/widgets-review:1",
+ "setup": "make deps", "setup_secrets": ["GITHUB_READ_TOKEN"],
+ "setup_network": {"mode": "allow", "hosts": ["proxy.golang.org", "github.com"]},
+ "start": "make db", "review_network": {"mode": "off"}}
+```
+
+- `image`, required: a registry reference holding the agent's CLI (`claude`, `codex`, or `devin`),
+  `git`, `perl` with its core modules, and `sh`; built and pushed by hand.
+- `setup`: a command run once a review, in `/workspace`, after the checkouts, in a setup
+  environment of its own, which alone holds `setup_secrets` (names the provider resolves, such as
+  a read-only GitHub token for Go modules) and reaches `setup_network` (`off`, `open`, or `allow`
+  with hosts). What it prints goes to the run's `setup.log`, and its standard output into the
+  prompt, as a setup script's does. Whooper then snapshots `/workspace` and deletes the
+  environment. A snapshot keeps only `/workspace`, so caches the setup fills must be under it:
+  `setup.log` warns when `GOMODCACHE` or `npm_config_cache` points elsewhere.
+- `start`: a command run in `/workspace` before each agent step, such as one starting the database
+  the repo's tests need.
+- `review_network`: the hosts each agent step reaches besides the agent's own service (`off` or
+  `allow`; never `open`).
+
+A review of a repo on a provider without an environment file fails at once, naming the repo and the
+setting. Each agent step runs in an environment of its own, from the setup's snapshot, holding only
+the agent's login secret, which the provider holds (eevee's README, Logins): the head's and merge
+base's checkouts are at `/workspace/head` and `/workspace/base`, and the run directory, with its
+inputs and skills, at `/whooper/run`, which the prompt names. The agent runs at level full there,
+whatever `review_level` says: the environment, which holds no GitHub login and reaches only its
+service and `review_network`, is its sandbox. It reads GitHub with `gh` and `ask-read`, which reach
+the review's broker on this Mac through an eevee socket bridge, for the same allowlisted reads as
+here; `ask-read pr`, whose checkout is on this Mac, is refused, and the audit log
+(`github-reads.jsonl`) keeps what each read asked for and what came of it, but none of what the
+environment sent. A review fails when that bridge breaks. What the agent writes in its run
+directory (`findings.json`, `overview.json`, `log.md`, `examples.json`) comes back once it ends.
+
+The fetch, the checkouts, GitHub's reads, the connections step, and posting stay on this Mac. The
+repo's own setup and teardown scripts don't run, nor the test-gaps, examples, and mutation steps,
+which run the PR's code; the review runs one session. The watchdog sees nothing inside the
+environment, so an agent step counts as active while it runs, and the review's time limit ends it.
+
+Every environment carries the labels `owner` (a hash of Whooper's state folder), `product=whooper`,
+`run=<run-id>`, `phase=setup` or `review`, and `job=review`, and `run.json`'s `place` names the
+provider and the environments of the review's own that live. A stop, the review's time limit, and
+Prompting Time's Stop delete them, and the snapshot, as the review ends; the provider runs in a
+session of its own, so the stop of a review's group leaves it to answer. `whooper clean` lists what
+reviews that no longer run left on the provider, by `run.json` and by the provider's list of
+Whooper's labels, and `whooper clean --yes` deletes it.
+
+Asks and swarms run on this Mac only for now: with eevee's config naming a provider for
+`[whooper] ask` or `swarm`, or as its `default`, they are refused, saying they run locally only for
+now.
+
 ## Approvals
 
 The poll's run gets the channel's posts in its prompt and no way to act: Claude gets no tools, and
@@ -2981,7 +3126,11 @@ request lookups, and the poll, with `ask-read` and `ask-setup`, and also a revie
 teardown scripts and its steps, since those run the PR's code. Whooper sets this up for each of them
 (`src/agent/github.rs`):
 
-- `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, and `GITHUB_ENTERPRISE_TOKEN` are removed.
+- `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, and `GITHUB_ENTERPRISE_TOKEN` are removed. A
+  Every other variable of Whooper's environment reaches the agent, with the review's own variables
+  (`WHOOPER_RUN` and the rest, and what the setup script adds) and those below over it; a Codex
+  poll, which eevee runs in a home of its own holding only Codex's login, gets all of it but `HOME`,
+  `CODEX_HOME`, `DEVIN_SESSIONS_DIR`, `XDG_CONFIG_HOME`, and `XDG_DATA_HOME`.
 - `GH_CONFIG_DIR` is an empty folder gh can't write in, `~/.local/state/whooper/agent-github/gh`, so
   gh finds no account and so not your keychain login.
 - git reads Whooper's own config, `~/.local/state/whooper/agent-github/gitconfig`

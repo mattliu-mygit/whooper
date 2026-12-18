@@ -33,7 +33,11 @@
 //! - A request's resolution may only run gh pr list, gh pr view, and gh search prs, which read GitHub
 //!   through its broker, and writes nothing but its answer.
 //!
-//! Each CLI runs in a session of its own (proc::spawn), so a time limit or a stop ends it with
+//! A review, a judgment on the poll model, and an ask run through eevee (once.rs), each adapter saying
+//! the job as eevee takes it: a level, whose settings load, and the CLI's own options; an ask also
+//! names the session it resumes. A Devin ask runs on Devin's ACP server instead (devin::converse), and
+//! through eevee only when the server does not start. Every other job, and Devin's ACP server, runs
+//! in a session of its own (proc::spawn). Either way a time limit or a stop ends the CLI with
 //! everything it started.
 
 pub mod broker;
@@ -42,6 +46,8 @@ mod codex;
 mod devin;
 mod devin_clean;
 pub mod github;
+mod once;
+mod session;
 
 pub use devin::SESSIONS as DEVIN_SESSIONS;
 pub use devin_clean::clean as clean_devin_sessions;
@@ -120,14 +126,19 @@ pub fn names() -> String {
 
 /// What a job runs, with its files.
 pub enum Job<'a> {
-    /// A review: the prompt file, the run directory, the merge base's worktree, and the review's work
-    /// folder, which goes with its lock, where its ask-read script goes; it starts in the head's
-    /// worktree.
+    /// A review: the prompt file, the run directory, the merge base's worktree, the review's work
+    /// folder, which goes with its lock, where its ask-read script goes, and the folder of the
+    /// approvals its agent waits on at review_level ask (src/approvals.rs), the review's own for each of
+    /// its sessions; it starts in the head's worktree, or, on a provider, in an environment of its
+    /// own (once::on_provider).
     Review {
         prompt: &'a Path,
         run: &'a Path,
         base: &'a Path,
         work: &'a Path,
+        approvals: &'a crate::approvals::Place,
+        /// On a provider, the environment the agent runs in (src/review/env_place.rs).
+        place: Option<&'a crate::review::env_place::Step>,
     },
     /// A judgment on the agent's poll model with no tools: the prompt file, the answer file, the prefix
     /// of its record files, and the JSON Schema its answer fits, as a poll's choice of Slack asks
@@ -211,8 +222,8 @@ struct Start<'a> {
     /// The PATH of a run that runs ask-read by its short name (tools_path), set after env, which may
     /// set a PATH of its own, as a repo's setup script may for a review.
     path: Option<OsString>,
-    /// An ask's turn on Devin's ACP server, which run drives instead of the command, which it runs
-    /// only when the server does not start (devin::converse).
+    /// An ask's turn on Devin's ACP server, which run drives instead of eevee's `devin -p` run,
+    /// which it runs only when the server does not start (devin::converse).
     acp: Option<devin::Acp>,
     started: Instant,
 }
@@ -291,31 +302,8 @@ pub fn run_watched(
         acp: None,
         started: Instant::now(),
     };
-    let mut command = match agent {
-        Agent::Claude => claude::command(&mut s, job)?,
-        Agent::Devin => devin::command(&mut s, job)?,
-        Agent::Codex => codex::command(&mut s, job)?,
-    };
-    let acp = s.acp.take();
-    // The job's GitHub reader (broker.rs), which stops once the agent ends. A poll, whose prompt holds
-    // Slack posts, gets none.
-    let log = match job {
-        Job::Judge { .. } => None,
-        Job::Review { run, .. } => Some(run.join("github-reads.jsonl")),
-        Job::Resolve { prefix, .. } | Job::Ask { prefix, .. } | Job::Read { prefix, .. } => {
-            Some(with_suffix(prefix, ".github-reads.jsonl"))
-        }
-    };
-    let broker = log.and_then(|log| match broker::Broker::start(log) {
-        Ok(broker) => Some(broker),
-        Err(e) => {
-            eprintln!(
-                "whooper: could not start the agent's GitHub reader, so it reads no GitHub: {e}"
-            );
-            None
-        }
-    });
-    let prepare = |command: &mut std::process::Command| {
+    let broker = reader(job);
+    let prepare = |s: &Start, command: &mut std::process::Command| {
         if let Some(folder) = folder {
             command.current_dir(folder);
         }
@@ -328,7 +316,6 @@ pub fn run_watched(
         github::seal(command, whooper, broker.as_ref());
         command.stdin(Stdio::null());
     };
-    prepare(&mut command);
     let spawn_and_wait = |command: &mut std::process::Command| match proc::spawn(command) {
         Ok(mut child) => {
             started(child.id());
@@ -339,21 +326,80 @@ pub fn run_watched(
             Ended::Exited(127)
         }
     };
-    let ended = match acp {
-        Some(acp) => {
-            let mut server = acp.command(whooper);
-            prepare(&mut server);
-            match devin::converse(&acp, server, limit, &started) {
-                Some(ended) => ended,
-                None => {
-                    eprintln!("whooper: devin acp did not start; running devin -p instead");
-                    let _ = fs::remove_file(&acp.transcript);
-                    spawn_and_wait(&mut command)
-                }
-            }
+    // A review, a judgment, and an ask run through eevee (once.rs), but for a Devin ask whose ACP
+    // server starts.
+    if matches!(
+        job,
+        Job::Review { .. } | Job::Judge { .. } | Job::Ask { .. }
+    ) {
+        let mut once = match agent {
+            Agent::Claude => claude::once(&mut s, job, folder)?,
+            Agent::Devin => devin::once(&mut s, job, folder)?,
+            Agent::Codex => codex::once(&mut s, job, folder)?,
+        };
+        let place = match *job {
+            Job::Review { place, .. } => place,
+            _ => None,
+        };
+        if let Some(step) = place {
+            once = once::on_provider(once, &mut s)?;
+            step.stage()?;
         }
-        None => spawn_and_wait(&mut command),
+        if let Some(acp) = s.acp.take() {
+            let mut server = acp.command(whooper);
+            prepare(&s, &mut server);
+            if let Some(ended) = devin::converse(&acp, server, limit, &started) {
+                drop(broker);
+                let Ended::Exited(status) = ended else {
+                    return Ok(ended);
+                };
+                return devin::finish(&s, job, status);
+            }
+            eprintln!("whooper: devin acp did not start; running devin -p instead");
+            // eevee refuses a run whose answer file is there already, as one a server that
+            // started and quit could leave; `devin -p` wrote over it before eevee.
+            let _ = fs::remove_file(&acp.transcript);
+            let _ = fs::remove_file(&acp.answer);
+        }
+        // A review at review_level ask, or Codex's at full, runs as a session (session.rs).
+        if let Job::Review { run, approvals, .. } = *job
+            && place.is_none()
+            && session::needed(&once)
+        {
+            let ended = session::run(
+                &s,
+                agent_name,
+                once,
+                run,
+                approvals,
+                limit,
+                broker.as_ref(),
+                watch,
+            )?;
+            drop(broker);
+            return Ok(ended);
+        }
+        let ran = once::run(&s, agent_name, once, limit, broker.as_ref(), watch, place)?;
+        drop(broker);
+        let Ended::Exited(status) = ran.ended else {
+            return Ok(ran.ended);
+        };
+        return match (agent, job) {
+            (Agent::Claude, _) => claude::finish(&s, job, status),
+            (Agent::Codex | Agent::Devin, Job::Judge { .. } | Job::Ask { .. }) => {
+                once::answered_with(job, status, &ran.answer)
+            }
+            (Agent::Codex, _) => codex::finish(&s, job, status),
+            (Agent::Devin, _) => devin::finish(&s, job, status),
+        };
+    }
+    let mut command = match agent {
+        Agent::Claude => claude::command(&mut s, job)?,
+        Agent::Devin => devin::command(&mut s, job)?,
+        Agent::Codex => codex::command(&mut s, job)?,
     };
+    prepare(&s, &mut command);
+    let ended = spawn_and_wait(&mut command);
     drop(broker);
     let Ended::Exited(status) = ended else {
         return Ok(ended);
@@ -363,6 +409,43 @@ pub fn run_watched(
         Agent::Devin => devin::finish(&s, job, status),
         Agent::Codex => codex::finish(&s, job, status),
     }
+}
+
+/// The job's GitHub reader (broker.rs), which stops once it is dropped as the agent ends. A poll,
+/// whose prompt holds Slack posts, gets none.
+fn reader(job: &Job) -> Option<broker::Broker> {
+    let log = match job {
+        Job::Judge { .. } => None,
+        // An agent on a provider reaches its broker through a bridge (src/review/env_place.rs).
+        Job::Review {
+            run,
+            place: Some(_),
+            ..
+        } => {
+            return match broker::Broker::start_bridged(run.join("github-reads.jsonl")) {
+                Ok(broker) => Some(broker),
+                Err(e) => {
+                    eprintln!(
+                        "whooper: could not start the agent's GitHub reader, so it reads no GitHub: {e}"
+                    );
+                    None
+                }
+            };
+        }
+        Job::Review { run, .. } => Some(run.join("github-reads.jsonl")),
+        Job::Resolve { prefix, .. } | Job::Ask { prefix, .. } | Job::Read { prefix, .. } => {
+            Some(with_suffix(prefix, ".github-reads.jsonl"))
+        }
+    };
+    log.and_then(|log| match broker::Broker::start(log) {
+        Ok(broker) => Some(broker),
+        Err(e) => {
+            eprintln!(
+                "whooper: could not start the agent's GitHub reader, so it reads no GitHub: {e}"
+            );
+            None
+        }
+    })
 }
 
 /// The session an ask's run started or resumed, which the next ask of its conversation resumes. None
@@ -381,7 +464,7 @@ pub fn forget_session(whooper: &Whooper, agent: &str, id: &str) {
     match Agent::from_name(agent) {
         Some(Agent::Claude) => claude::forget(id),
         Some(Agent::Devin) => devin::forget(whooper, id),
-        Some(Agent::Codex) => codex::forget(id),
+        Some(Agent::Codex) => codex::forget(whooper, id),
         None => {}
     }
 }

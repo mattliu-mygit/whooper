@@ -3,6 +3,7 @@
 //! `whooper status`.
 
 mod agent;
+mod approvals;
 mod ask;
 mod ask_read;
 mod ask_trees;
@@ -22,6 +23,7 @@ mod connections;
 mod description;
 mod details;
 mod diff;
+mod environment_file;
 mod examples;
 mod follow_up;
 mod fsx;
@@ -324,6 +326,23 @@ enum Command {
         #[arg(allow_hyphen_values = true, num_args = 1.., trailing_var_arg = true, required = true)]
         args: Vec<String>,
     },
+    /// Answers an approval a review's agent waits on at [agents.<agent>] review_level ask, with one of
+    /// its options, as the review's page does: <run-id> <id> <option-id>. whooper status lists them
+    /// in the running review's progress. Posts nothing.
+    /// Prompting Time confirms it first, as a submit: --print writes the request and prints its
+    /// fingerprint, answering nothing, and --expect <sha256> answers only that request.
+    Approval {
+        run_id: String,
+        id: String,
+        option: String,
+        /// Writes what the confirmation shows to the approval's request file in Whooper's state and
+        /// prints its fingerprint; answers nothing.
+        #[arg(long)]
+        print: bool,
+        /// Answers only when the request rebuilt now has this fingerprint.
+        #[arg(long)]
+        expect: Option<String>,
+    },
     /// Checks a review's overview.json, given it or its run directory, against the diff.patch beside
     /// it, as Whooper will once the review ends, and prints each part it would leave out or change;
     /// fails when it finds any. Reads only.
@@ -368,6 +387,14 @@ enum Command {
         as_of: Option<String>,
         #[arg(long = "dry-run", hide = true)]
         dry_run: bool,
+    },
+    /// Starts a provider's command (`<command> serve`) in a session of its own and becomes it, so the
+    /// TERM a round or Prompting Time sends a review's group leaves the provider to delete the
+    /// review's environments (src/review/env_place.rs).
+    #[command(name = "provider-serve", hide = true)]
+    ProviderServe {
+        #[arg(allow_hyphen_values = true, num_args = 1.., trailing_var_arg = true, required = true)]
+        args: Vec<String>,
     },
     /// Runs one of a review's steps on its run directory: connections, test-gaps, examples, or mutation.
     #[command(hide = true)]
@@ -579,10 +606,33 @@ fn run(cli: Cli) -> Result<()> {
         Command::AskSetup { args } => return ask_workspace::ask_setup(&args),
         Command::Cleanup { args } => return cleanups::cleanup(&args),
         Command::AgentEnv { args } => return agent::github::agent_env(&args),
+        Command::ProviderServe { args } => {
+            use std::os::unix::process::CommandExt;
+            // SAFETY: setsid takes no arguments and touches no memory of ours.
+            unsafe { libc::setsid() };
+            let e = std::process::Command::new(&args[0]).args(&args[1..]).exec();
+            fail!("whooper-provider-serve: can't start {}: {e}", args[0])
+        }
         Command::RewritePlaces { args } => return rewrite::rewrite_places(&args),
         Command::Explain { args } => return rewrite::explain(&args),
         Command::ExplainCode { args } => return code_explain::explain_code(&args),
         Command::CheckOverview { path } => return diff::check_command(&path),
+        Command::Approval {
+            run_id,
+            id,
+            option,
+            print,
+            expect,
+        } => {
+            return approvals::command(
+                &config::state_dir(),
+                &run_id,
+                &id,
+                &option,
+                print,
+                expect.as_deref(),
+            );
+        }
         Command::Review { item, as_of, .. } => {
             proc::catch_signals();
             return review::review(&item, as_of.as_deref());

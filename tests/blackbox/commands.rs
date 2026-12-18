@@ -268,8 +268,9 @@ fn the_manifest_names_only_bin_whooper_and_files_in_the_checkout() {
     assert_eq!(manifest["start"], json!(["bin/whooper", "run"]));
     for action in manifest["actions"].as_array().unwrap() {
         assert_eq!(action["command"][0], "bin/whooper");
-        // The actions that write to GitHub, and only they, ask the user to confirm first.
-        let posts = matches!(
+        // The actions that write to GitHub, and the answer to an approval a review's agent asks
+        // for, which lets the agent run the call, and only they, ask the user to confirm first.
+        let confirms = matches!(
             action["name"].as_str(),
             Some(
                 "submit"
@@ -277,9 +278,10 @@ fn the_manifest_names_only_bin_whooper_and_files_in_the_checkout() {
                     | "comment-on-pr"
                     | "approve-review"
                     | "withdraw-approval"
+                    | "answer-approval"
             )
         );
-        assert_eq!(action["confirm"], posts, "{}", action["name"]);
+        assert_eq!(action["confirm"], confirms, "{}", action["name"]);
     }
     assert!(root.join(manifest["settings"].as_str().unwrap()).is_file());
     let commands: Vec<&str> = manifest["prerequisites"]

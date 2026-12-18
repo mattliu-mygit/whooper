@@ -219,10 +219,10 @@ fn the_claude_ask_run_runs_with_full_access() {
     let trees = a.w.root().join("cache/whooper/ask-trees");
     assert_eq!(args[add + 3], trees.display().to_string());
     // The session is kept, for the conversation's follow-ups; with no workspace to keep its ID in,
-    // none resumes it.
-    assert_eq!(args[add + 4], "--output-format");
+    // none resumes it. eevee puts --add-dir's folders last.
+    assert_eq!(args.len(), add + 4, "{args:?}");
     assert!(!args.contains(&"--no-session-persistence".to_string()));
-    assert!(!args.contains(&"--resume".to_string()));
+    assert!(!args.iter().any(|a| a.starts_with("--resume")), "{args:?}");
     assert!(trees.is_dir());
     // Without a workspace it starts in the tools folder, which holds ask-read and ask-setup, first on
     // the shell's PATH.
@@ -451,10 +451,7 @@ fn a_review_has_no_spending_limit_unless_the_config_sets_one() {
             .collect();
         let at = args.iter().position(|a| a == "--max-budget-usd");
         assert_eq!(at.map(|i| args[i + 1].as_str()), want);
-        assert_eq!(
-            args[args.iter().position(|a| a == "--model").unwrap() + 1],
-            "review-model"
-        );
+        assert_eq!(model(&args, "--model"), "review-model");
     }
 }
 
@@ -509,11 +506,7 @@ echo '{{"session_id": "s", "steps": []}}' > "$export""#
         } else {
             "devin-review-model"
         };
-        assert_eq!(
-            args[args.iter().position(|a| a == "--model").unwrap() + 1],
-            want,
-            "{agent}"
-        );
+        assert_eq!(model(&args, "--model"), want, "{agent}");
     }
 }
 
@@ -677,6 +670,67 @@ fn devin_sessions_delete_and_keep_use_the_users_store() {
     }
 }
 
+/// An ask's agent, on each CLI, gets none of the GitHub credentials Whooper's own environment holds,
+/// and the rest of that environment, as before eevee: Claude's and Codex's, and Devin's on its ACP
+/// server and with `devin -p`, which eevee runs when the server does not start.
+#[test]
+fn no_github_credential_in_whoopers_environment_reaches_an_asks_agent_on_any_cli() {
+    use crate::agent_github::{no_credentials, passed_through, with_credentials};
+    for cli in ["claude", "devin", "codex"] {
+        let a = Ask::new();
+        let mut ran = read_json(&a.run.join("run.json"));
+        ran["agent"] = json!(cli);
+        fs::write(a.run.join("run.json"), ran.to_string()).unwrap();
+        let env = a.w.root().join("env");
+        let saved = env.display().to_string();
+        let body = match cli {
+            "claude" => format!(
+                r#"env > '{saved}'
+printf '{{"type": "result", "subtype": "success", "result": "%s"}}\n' "$(cat "${{0%/*}}/answer")""#
+            ),
+            "devin" => format!(
+                r#"if [ "$1" = rm ]; then env > '{saved}.forget'; exit 0; fi
+case " $* " in *" acp "*) env > '{saved}.acp'; exit 2 ;; esac
+while [ $# -gt 1 ]; do case "$1" in --prompt-file) prompt="$2" ;; --export) export="$2" ;; esac; shift; done
+env > '{saved}'
+to=$(sed -n 's/^Write your answer to \(.*\) with your file-writing tool\.$/\1/p' "$prompt")
+cp "${{0%/*}}/answer" "$to"
+echo '{{"session_id": "s", "steps": []}}' > "$export""#
+            ),
+            _ => format!(
+                r#"if [ "$1" = delete ]; then env > '{saved}.forget'; exit 0; fi
+env > '{saved}'
+prev=
+for arg in "$@"; do [ "$prev" = -o ] && cp "${{0%/*}}/answer" "$arg"; prev="$arg"; done
+echo '{{"type":"thread.started","thread_id":"t"}}'
+echo '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_tokens":1}}}}'"#
+            ),
+        };
+        a.w.fake(cli, &body);
+        let out = with_credentials(&a.w, &["ask", RUN_ID, QUESTION]);
+        assert_eq!(
+            text(&out).1,
+            "They hide a change from the reader.\n",
+            "{cli}: {}",
+            text(&out).2
+        );
+        no_credentials(&env);
+        passed_through(&env);
+        if cli == "devin" {
+            let acp = a.w.root().join("env.acp");
+            no_credentials(&acp);
+            passed_through(&acp);
+        }
+        // Deleting the ask's session, which no conversation keeps, runs the CLI without them too.
+        if cli != "claude" {
+            let forget = a.w.root().join("env.forget");
+            assert!(forget.exists(), "{cli} deleted no session");
+            no_credentials(&forget);
+            passed_through(&forget);
+        }
+    }
+}
+
 #[test]
 fn a_devin_ask_runs_devin_p_when_the_acp_server_does_not_start() {
     let a = Ask::new();
@@ -699,17 +753,15 @@ fn a_devin_ask_runs_devin_p_when_the_acp_server_does_not_start() {
     );
     assert_eq!(a.recorded("args.1")[2], "acp");
     // `devin -p` in smart mode, which writes its answer to answer.md in its own folder, as its
-    // prompt says, and exports its transcript.
+    // prompt says, and exports its transcript, which eevee runs with its prompt and export in a
+    // folder of eevee's, and which the ask's record then keeps (below).
     let args = a.recorded("args.2");
     let after = |flag: &str| args[args.iter().position(|a| a == flag).unwrap() + 1].clone();
     let prefix = a.run.join("asks/1");
     assert_eq!(after("--permission-mode"), "smart");
-    assert_eq!(after("--model"), "devin-review-model");
-    assert_eq!(
-        after("--export"),
-        format!("{}.transcript.json", prefix.display())
-    );
-    assert_eq!(a.recorded("files.2"), ["bin", "prompt.md"]);
+    assert_eq!(model(&args, "--model"), "devin-review-model");
+    assert!(after("--export").ends_with("/export.json"), "{args:?}");
+    assert_eq!(a.recorded("files.2"), ["bin"]);
     let prompt = fs::read_to_string(a.w.fakes.join("prompt.2")).unwrap();
     let folder = a.recorded("cwd.2")[0]
         .rsplit('/')
@@ -1415,11 +1467,12 @@ case " $* " in
   *)
     session=
     while [ $# -gt 1 ]; do
-      case "$1" in --prompt-file) prompt="$2" ;; --export) export="$2" ;; --resume) session="$2" ;; esac
+      case "$1" in --prompt-file) prompt="$2" ;; --export) export="$2" ;; --resume=*) session="${{1#--resume=}}" ;; esac
       shift
     done
     cp "$prompt" "$fakes/prompt.$n"
-    cp "$fakes/answer" "${{prompt%/*}}/answer.md"
+    to=$(sed -n 's/^Write your answer to \(.*\) with your file-writing tool\.$/\1/p' "$prompt")
+    cp "$fakes/answer" "$to"
     echo "{{\"session_id\": \"${{session:-devin-$n}}\", \"steps\": []}}" > "$export"
     exit 0 ;;
 esac
@@ -1637,9 +1690,8 @@ echo '{"session_id": "s", "steps": []}' > "$export""#,
     let seen = a.partials_until(2, &DELTAS.concat());
     assert!(seen.len() >= 3, "{seen:?}");
     let args = a.recorded("args");
-    let after = |flag: &str| args[args.iter().position(|a| a == flag).unwrap() + 1].clone();
     assert_claude_ask_args(&args);
-    assert_eq!(after("--model"), "review-model");
+    assert_eq!(model(&args, "--model"), "review-model");
     assert!(args.contains(&"--include-partial-messages".to_string()));
     fs::write(a.w.fakes.join("go"), "").unwrap();
     let out = child.wait_with_output().unwrap();
@@ -2302,16 +2354,20 @@ wait"#,
     );
 }
 
-/// The model a run's arguments name after flag, --model or -m.
+/// The value a run's arguments join to flag, as eevee passes it: `--model=<model>`.
 fn model(args: &[String], flag: &str) -> String {
-    args[args.iter().position(|a| a == flag).unwrap() + 1].clone()
+    let prefix = format!("{flag}=");
+    args.iter()
+        .find_map(|a| a.strip_prefix(&prefix))
+        .unwrap_or_else(|| panic!("no {prefix} in {args:?}"))
+        .to_string()
 }
 
 /// The session a run's arguments resume, if any.
 fn resumed(args: &[String]) -> Option<String> {
     args.iter()
-        .position(|a| a == "--resume")
-        .map(|i| args[i + 1].clone())
+        .find_map(|a| a.strip_prefix("--resume="))
+        .map(str::to_string)
 }
 
 /// A claude that records each call's arguments as args.<call>, and the steps whooper ask wrote before
@@ -2326,10 +2382,9 @@ n=$(($(cat "$fakes/calls" 2>/dev/null || echo 0) + 1))
 echo "$n" > "$fakes/calls"
 printf '%s\n' "$@" > "$fakes/args.$n"
 cat "$WHOOPER_RUN"/asks/*.steps.txt > "$fakes/steps.$n" 2>/dev/null
-session= prev=
+session=
 for arg in "$@"; do
-  if [ "$prev" = --resume ]; then session="$arg"; fi
-  prev="$arg"
+  case "$arg" in --resume=*) session="${arg#--resume=}" ;; esac
 done
 if [ -n "$session" ] && grep -qx "$session" "$fakes/lost" 2>/dev/null; then
   echo "No conversation found with session ID: $session" >&2
@@ -2488,7 +2543,12 @@ fn a_devin_conversation_resumes_its_session_on_its_ask_model_and_deletes_it_once
     };
 
     assert_eq!(text(&a.ask(&[RUN_ID, QUESTION])).0, Some(0));
-    assert_eq!(model(&a.recorded("args.1"), "--model"), "devin-ask-model");
+    // Whooper starts `devin acp` itself, with the model as the flag's next argument.
+    let args = a.recorded("args.1");
+    assert_eq!(
+        args[args.iter().position(|a| a == "--model").unwrap() + 1],
+        "devin-ask-model"
+    );
     assert_eq!(
         a.recorded("cwd.1")[0],
         fs::canonicalize(folder.join("head"))
@@ -2743,10 +2803,10 @@ fn a_resumed_session_is_told_the_text_of_each_draft_the_user_changed_since_its_l
     assert!(section.len() < 6000, "{}", section.len());
 }
 
-/// A codex that records each call's arguments as args.<call> and its working directory as
-/// cwd.<call>, prints the thread.started event of the session it resumes, or of a new one,
-/// codex-<call>, and a step, and writes the file answer where -o says; codex delete --force records
-/// what it deletes.
+/// A codex that records each call's arguments as args.<call>, its prompt, which it reads on stdin, as
+/// prompt.<call>, and its working directory as cwd.<call>, prints the thread.started event of the
+/// session it resumes, or of a new one, codex-<call>, a step, and the turn's end, and writes the file
+/// answer where -o says; codex delete --force records what it deletes.
 fn session_codex(a: &Ask) {
     a.w.fake(
         "codex",
@@ -2755,23 +2815,26 @@ if [ "$1" = delete ]; then echo "$@" >> "$fakes/deleted"; exit 0; fi
 n=$(($(cat "$fakes/calls" 2>/dev/null || echo 0) + 1))
 echo "$n" > "$fakes/calls"
 printf '%s\n' "$@" > "$fakes/args.$n"
+cat > "$fakes/prompt.$n"
 pwd > "$fakes/cwd.$n"
-session= prev= out= rest=
+session= prev= out= last=
 for arg in "$@"; do
   if [ "$prev" = -o ]; then out="$arg"; fi
-  if [ "$rest" = 1 ] && [ "$2" = resume ] && [ -z "$session" ]; then session="$arg"; fi
-  if [ "$arg" = -- ]; then rest=1; fi
+  last="$prev"
   prev="$arg"
 done
+if [ "$2" = resume ]; then session="$last"; fi
 printf '{"type":"thread.started","thread_id":"%s"}\n' "${session:-codex-$n}"
 echo '{"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"/bin/zsh -lc '"'"'cat diff.patch'"'"'"}}'
-cp "$fakes/answer" "$out""#,
+cp "$fakes/answer" "$out"
+echo '{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}'"#,
     );
 }
 
-/// The session a codex call resumed: the argument after `--` of codex exec resume.
+/// The session a codex call resumed: the argument of codex exec resume before `-`, which says its
+/// prompt is on stdin.
 fn codex_resumed(args: &[String]) -> Option<String> {
-    (args[1] == "resume").then(|| args[args.iter().position(|a| a == "--").unwrap() + 1].clone())
+    (args[1] == "resume").then(|| args[args.len() - 2].clone())
 }
 
 #[test]
@@ -2797,7 +2860,7 @@ fn the_codex_ask_run_runs_with_full_access_and_its_conversation_resumes_one_sess
     );
     let args = a.recorded("args.1");
     assert_eq!(&args[..2], ["exec", "--json"]);
-    assert_eq!(model(&args, "-m"), "codex-ask-model");
+    assert_eq!(model(&args, "--model"), "codex-ask-model");
     // The workspace-write sandbox, as config, with no approvals and the network on.
     assert!(!args.contains(&"--dangerously-bypass-approvals-and-sandbox".to_string()));
     let configs: Vec<&String> = args
@@ -2828,8 +2891,11 @@ fn the_codex_ask_run_runs_with_full_access_and_its_conversation_resumes_one_sess
         fs::canonicalize(&a.recorded("cwd.1")[0]).unwrap(),
         fs::canonicalize(folder.join("head")).unwrap()
     );
-    let prompt_at = args.iter().position(|a| a == "--").unwrap() + 1;
-    assert!(a.prompt(1).starts_with(&args[prompt_at]));
+    assert_eq!(args.last().unwrap(), "-");
+    assert_eq!(
+        fs::read_to_string(a.w.fakes.join("prompt.1")).unwrap(),
+        a.prompt(1)
+    );
     assert_eq!(read_json(&a.run.join("asks/1.json"))["agent"], "codex");
     assert_eq!(
         read_json(&folder.join("ask.json"))["session"]["id"],
@@ -2843,7 +2909,7 @@ fn the_codex_ask_run_runs_with_full_access_and_its_conversation_resumes_one_sess
     );
     let args = a.recorded("args.2");
     assert_eq!(&args[..3], ["exec", "resume", "--json"]);
-    assert_eq!(model(&args, "-m"), "codex-ask-model");
+    assert_eq!(model(&args, "--model"), "codex-ask-model");
     assert_eq!(codex_resumed(&args), Some("codex-1".into()));
     // exec resume takes no --sandbox or --add-dir, so the sandbox goes in as config again.
     assert!(!args.contains(&"--add-dir".to_string()));
@@ -3144,8 +3210,8 @@ fn model_claude(a: &Ask) {
     a.w.fake(
         "claude",
         r#"fakes="${0%/*}"
-model=none; prev=""
-for arg in "$@"; do [ "$prev" = "--model" ] && model="$arg"; prev="$arg"; done
+model=none
+for arg in "$@"; do case "$arg" in --model=*) model="${arg#--model=}" ;; esac; done
 echo "$model" >> "$fakes/models"
 printf '{"type": "result", "subtype": "success", "result": "%s"}\n' "Nothing broke.""#,
     );

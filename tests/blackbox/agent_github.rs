@@ -453,3 +453,169 @@ fn a_read_that_prints_over_64_mb_fails_and_says_so() {
     let log = audit(&w.state.join("agent-github/agent-env.github-reads.jsonl"));
     assert_eq!(log[0]["result"], "too large", "{log:?}");
 }
+
+/// Checks that the environment an agent saved in file, an `env` output, holds none of the user's
+/// GitHub credentials that Whooper's own environment held.
+pub(crate) fn no_credentials(file: &Path) {
+    let env = lines(file);
+    assert!(!env.is_empty(), "{} is empty", file.display());
+    for gone in [
+        "GH_TOKEN=",
+        "GITHUB_TOKEN=",
+        "GH_ENTERPRISE_TOKEN=",
+        "SSH_AUTH_SOCK=",
+    ] {
+        assert!(
+            !env.iter().any(|l| l.starts_with(gone)),
+            "{gone} in {}: {env:?}",
+            file.display()
+        );
+    }
+    assert!(
+        !env.iter().any(|l| l.contains(USER_TOKEN)),
+        "{}: {env:?}",
+        file.display()
+    );
+}
+
+/// Checks that the environment an agent saved in file holds WHOOPER_TEST_PASSTHROUGH, an ordinary
+/// variable of Whooper's environment, which reaches every agent as before eevee.
+pub(crate) fn passed_through(file: &Path) {
+    let env = lines(file);
+    assert!(
+        env.iter().any(|l| l == "WHOOPER_TEST_PASSTHROUGH=1"),
+        "{}: {env:?}",
+        file.display()
+    );
+}
+
+/// The command args runs with the user's GitHub credentials, and an ordinary variable, in Whooper's
+/// environment.
+pub(crate) fn with_credentials(w: &Whooper, args: &[&str]) -> Output {
+    w.command(args)
+        .env("WHOOPER_TEST_PASSTHROUGH", "1")
+        .env("GH_TOKEN", USER_TOKEN)
+        .env("GITHUB_TOKEN", USER_TOKEN)
+        .env("GH_ENTERPRISE_TOKEN", USER_TOKEN)
+        .env("SSH_AUTH_SOCK", w.root().join("user-agent.sock"))
+        .output()
+        .unwrap()
+}
+
+/// Fakes each CLI to save its environment in env-<cli> under the test's root and write findings.
+fn review_fakes(w: &Whooper) {
+    let root = w.root();
+    let findings = serde_json::json!({"status": "reviewed", "skip_reason": "", "findings": [],
+        "approval": {"verdict": "approve_once_ci_passes", "reason": "Read the diff."}});
+    fs::write(w.fakes.join("findings.json"), findings.to_string()).unwrap();
+    w.fake_claude(&format!("env > '{}/env-claude';", root.display()));
+    w.fake(
+        "devin",
+        &format!(
+            r#"if [ "$1" = rm ]; then exit 0; fi
+while [ $# -gt 1 ]; do case "$1" in --export) export="$2" ;; esac; shift; done
+env > '{}/env-devin'
+cp "${{0%/*}}/findings.json" "$WHOOPER_RUN/findings.json"
+echo '{{"session_id": "s", "steps": []}}' > "$export""#,
+            root.display()
+        ),
+    );
+    w.fake(
+        "codex",
+        &format!(
+            r#"env > '{}/env-codex'
+cp "${{0%/*}}/findings.json" "$WHOOPER_RUN/findings.json"
+echo '{{"type":"thread.started","thread_id":"t"}}'
+echo '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_tokens":1}}}}'"#,
+            root.display()
+        ),
+    );
+}
+
+/// Runs a review of item on each CLI, with the user's GitHub credentials and an ordinary variable in
+/// Whooper's environment, and checks each agent's saved environment.
+fn review_on_each_cli(w: &Whooper, item: &Path, check: fn(&Path)) {
+    let root = w.root();
+    let mut on = "claude";
+    for cli in ["claude", "devin", "codex"] {
+        w.set_config(
+            &format!("review = \"{on}\""),
+            &format!("review = \"{cli}\""),
+        );
+        on = cli;
+        let out = with_credentials(w, &["review", item.to_str().unwrap()]);
+        assert!(
+            out.status.success(),
+            "{cli}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        check(&root.join(format!("env-{cli}")));
+    }
+}
+
+/// A review's agent, on each CLI eevee runs, gets none of the GitHub credentials Whooper's own
+/// environment holds.
+#[test]
+fn no_github_credential_in_whoopers_environment_reaches_a_reviews_agent_on_any_cli() {
+    let w = Whooper::new();
+    let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
+    review_fakes(&w);
+    review_on_each_cli(&w, &item, no_credentials);
+}
+
+/// A review's agent, on each CLI eevee runs, gets the rest of Whooper's environment, as before eevee.
+#[test]
+fn an_ordinary_variable_of_whoopers_environment_reaches_a_reviews_agent_on_any_cli() {
+    let w = Whooper::new();
+    let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
+    review_fakes(&w);
+    review_on_each_cli(&w, &item, passed_through);
+}
+
+/// A poll's agent, on each CLI eevee runs, gets none of the GitHub credentials Whooper's own
+/// environment holds.
+#[test]
+fn no_github_credential_in_whoopers_environment_reaches_a_polls_agent_on_any_cli() {
+    for cli in ["claude", "devin", "codex"] {
+        let w = Whooper::new();
+        w.set_config("poll = \"claude\"", &format!("poll = \"{cli}\""));
+        let ts = format!("{}.000100", jiff::Timestamp::now().as_second());
+        let url = "https://github.com/example-org/example-repo/pull/7";
+        let posts = serde_json::json!([{"ts": ts, "user": "U1", "text": format!("<@U0000000000> please look at {url}")}]);
+        let answer = serde_json::json!({"asks": [{"ts": ts, "pr_urls": [url], "reason": "asked"}], "not_asks": []});
+        crate::runs::fake_github_and_slack(&w, &[pr(7, &[], vec![])], posts, answer.clone());
+        fs::write(w.fakes.join("answer"), answer.to_string()).unwrap();
+        let env = w.root().join("env");
+        let body = match cli {
+            "claude" => format!("env > '{}'\ncat \"${{0%/*}}/answer.json\"", env.display()),
+            "devin" => format!(
+                r#"if [ "$1" = rm ]; then exit 0; fi
+while [ $# -gt 1 ]; do case "$1" in --export) export="$2" ;; esac; shift; done
+env > '{}'
+cp "${{0%/*}}/answer" answer.json
+echo '{{"session_id": "s", "steps": []}}' > "$export""#,
+                env.display()
+            ),
+            _ => format!(
+                r#"env > '{}'
+prev=
+for arg in "$@"; do [ "$prev" = -o ] && cp "${{0%/*}}/answer" "$arg"; prev="$arg"; done
+echo '{{"type":"thread.started","thread_id":"t"}}'
+echo '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_tokens":1}}}}'"#,
+                env.display()
+            ),
+        };
+        w.fake(cli, &body);
+        w.ok(&["fetch"]);
+        let out = with_credentials(&w, &["poll"]);
+        assert!(
+            out.status.success(),
+            "{cli}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        no_credentials(&env);
+        // The rest of Whooper's environment reaches it, as before eevee, the Codex poll's in its
+        // home of its own too.
+        passed_through(&env);
+    }
+}

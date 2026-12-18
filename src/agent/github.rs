@@ -20,6 +20,8 @@
 //! GH_CONFIG_DIR, read gh's token from the keychain with `security`, or run ssh with the user's key
 //! files. Only an OS sandbox closes that (README.md, GitHub access of agents).
 
+use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -52,21 +54,66 @@ const REMOVED: [&str; 9] = [
 /// so nothing put back a credential. Each file it needs is made when missing; one it can't make
 /// leaves gh or git with no config, which reads no login either.
 pub fn seal(command: &mut Command, whooper: &Whooper, broker: Option<&Broker>) {
+    for name in REMOVED {
+        command.env_remove(name);
+    }
+    let set = |key: &str| {
+        command
+            .get_envs()
+            .find(|(k, _)| *k == key)
+            .and_then(|(_, v)| v.map(|v| v.to_os_string()))
+            .or_else(|| std::env::var_os(key))
+    };
+    let (path, zdotdir) = (set("PATH"), set("ZDOTDIR"));
+    for (key, value) in sealed(whooper, broker, path, zdotdir) {
+        command.env(key, value);
+    }
+}
+
+/// What seal does to a command, done to env, the variables an agent job's run that eevee starts adds
+/// to eevee's minimal environment (this process's, with the job's own over them): without any that
+/// hands gh or git a credential, with those seal sets laid over them. env's PATH and ZDOTDIR, else
+/// this process's, are the ones Whooper's gh goes ahead of and the user's zsh startup files are in.
+pub fn additions(whooper: &Whooper, broker: Option<&Broker>, env: &mut BTreeMap<String, String>) {
+    for name in REMOVED {
+        env.remove(name);
+    }
+    let set = |key: &str| {
+        env.get(key)
+            .map(OsString::from)
+            .or_else(|| std::env::var_os(key))
+    };
+    let (path, zdotdir) = (set("PATH"), set("ZDOTDIR"));
+    for (key, value) in sealed(whooper, broker, path, zdotdir) {
+        env.insert(key.to_string(), value.to_string_lossy().into_owned());
+    }
+}
+
+/// The variables seal sets, given the PATH and ZDOTDIR a program would otherwise have: gh's and
+/// git's config and the broker, and, once Whooper's gh is written, PATH with it first and zsh's
+/// startup files that keep it so.
+fn sealed(
+    whooper: &Whooper,
+    broker: Option<&Broker>,
+    path: Option<OsString>,
+    zdotdir: Option<OsString>,
+) -> Vec<(&'static str, OsString)> {
     let folder = whooper.state.join("agent-github");
     let gh = folder.join("gh");
     let gitconfig = folder.join("gitconfig");
     let _ = prepare(&gh, &gitconfig);
-    for name in REMOVED {
-        command.env_remove(name);
-    }
-    command
-        .env("GH_CONFIG_DIR", &gh)
-        .env("GH_PROMPT_DISABLED", "1")
-        .env("GIT_CONFIG_GLOBAL", &gitconfig)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_SSH_COMMAND", "false")
-        .env(broker::VAR, broker.map(Broker::value).unwrap_or_default());
+    let mut vars: Vec<(&'static str, OsString)> = vec![
+        ("GH_CONFIG_DIR", gh.into()),
+        ("GH_PROMPT_DISABLED", "1".into()),
+        ("GIT_CONFIG_GLOBAL", gitconfig.into()),
+        ("GIT_CONFIG_NOSYSTEM", "1".into()),
+        ("GIT_TERMINAL_PROMPT", "0".into()),
+        ("GIT_SSH_COMMAND", "false".into()),
+        (
+            broker::VAR,
+            broker.map(Broker::value).unwrap_or_default().into(),
+        ),
+    ];
     let bin = folder.join("bin");
     let zsh = folder.join("zsh");
     let shim = crate::fsx::me().map(|me| {
@@ -78,34 +125,25 @@ pub fn seal(command: &mut Command, whooper: &Whooper, broker: Option<&Broker>) {
     if let Ok(shim) = shim
         && write_once(&bin.join("gh"), &shim, 0o755).is_ok()
     {
-        let path = command
-            .get_envs()
-            .find(|(k, _)| *k == "PATH")
-            .and_then(|(_, v)| v.map(|v| v.to_os_string()))
-            .or_else(|| std::env::var_os("PATH"))
-            .unwrap_or_default();
         let mut paths = vec![bin.clone()];
-        paths.extend(std::env::split_paths(&path));
+        paths.extend(std::env::split_paths(&path.unwrap_or_default()));
         if let Ok(joined) = std::env::join_paths(paths) {
-            command.env("PATH", joined);
+            vars.push(("PATH", joined));
         }
         if zsh_startup(&zsh, &bin).is_ok() {
             // The user's own ZDOTDIR, unless it is a Whooper's already, this one's or another's with
             // a state folder of its own, as in an agent's program that runs whooper: its
             // WHOOPER_USER_ZDOTDIR then still names the user's, and naming the other Whooper's would
             // make that folder's .zshenv read itself.
-            let user = command
-                .get_envs()
-                .find(|(k, _)| *k == "ZDOTDIR")
-                .and_then(|(_, v)| v.map(|v| v.to_os_string()))
-                .or_else(|| std::env::var_os("ZDOTDIR"))
+            let user = zdotdir
                 .filter(|z| Path::new(z) != zsh && !Path::new(z).ends_with("agent-github/zsh"));
             if let Some(user) = user {
-                command.env(USER_ZDOTDIR, user);
+                vars.push((USER_ZDOTDIR, user));
             }
-            command.env("ZDOTDIR", &zsh);
+            vars.push(("ZDOTDIR", zsh.into()));
         }
     }
+    vars
 }
 
 /// The variable that names the folder of the user's own zsh startup files while ZDOTDIR names

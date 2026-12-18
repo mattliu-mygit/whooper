@@ -92,7 +92,7 @@ fn stream_line(event: Value) -> String {
 
 /// A streaming claude in session s1 that writes "Half an answer" and then hangs, until the call
 /// numbered in fakes/answer-from, which writes the whole answer and its result. Each call saves its
-/// arguments as args.<call>.
+/// arguments as args.<call>, and its prompt, which it reads on stdin, as prompt.<call>.
 fn hanging_claude(w: &Whooper, answer_from: u32) {
     fs::write(w.fakes.join("answer-from"), answer_from.to_string()).unwrap();
     let start = stream_line(json!({"type": "message_start", "message": {"role": "assistant"}}));
@@ -108,6 +108,7 @@ fn hanging_claude(w: &Whooper, answer_from: u32) {
 n=$(($(cat "$fakes/calls" 2>/dev/null || echo 0) + 1))
 echo "$n" > "$fakes/calls"
 printf '%s\n' "$@" > "$fakes/args.$n"
+cat > "$fakes/prompt.$n"
 printf '%s\n' '{{"type":"system","subtype":"init","session_id":"s1"}}'
 {start}
 if [ "$n" -ge "$(cat "$fakes/answer-from")" ]; then
@@ -180,12 +181,9 @@ fn an_ask_that_stalls_offline_says_so_once_and_resumes_its_session_when_the_conn
     );
     assert_eq!(calls(&w), 2);
     let args = args_of(&w, 2);
-    assert!(args.windows(2).any(|a| a == ["--resume", "s1"]), "{args:?}");
-    assert!(
-        args.iter()
-            .any(|a| a.starts_with("Your last turn was cut off")),
-        "{args:?}"
-    );
+    assert!(args.iter().any(|a| a == "--resume=s1"), "{args:?}");
+    let prompt = fs::read_to_string(w.fakes.join("prompt.2")).unwrap();
+    assert!(prompt.starts_with("Your last turn was cut off"), "{prompt}");
     let record = read_json(&folder.join("asks/1.json"));
     assert_eq!(
         (&record["status"], &record["answer"]),
@@ -274,7 +272,7 @@ fn retry_on_an_answer_that_runs_resumes_its_session_at_once_without_using_a_reco
         "{}",
         fs::read_to_string(&log).unwrap()
     );
-    assert!(args_of(&w, 2).windows(2).any(|a| a == ["--resume", "s1"]));
+    assert!(args_of(&w, 2).iter().any(|a| a == "--resume=s1"));
     // An answer that is not being answered cannot resume.
     let out = run(&w, &["ask", RUN_ID, "--resume", "1"]);
     assert!(!out.status.success());
@@ -604,5 +602,39 @@ fn rerun_of_a_stalled_review_stops_it_first_and_rerun_of_a_review_at_work_is_ref
     assert_eq!(
         read_json(&only_run(&w).join("failure.json"))["id"],
         "stopped_by_user"
+    );
+}
+
+#[test]
+fn a_reviews_transcript_and_stderr_grow_in_its_run_folder_while_it_runs() {
+    let w = Whooper::new();
+    let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
+    // The agent prints a line to each, and notes when it reads both back from the run folder, where
+    // the watchdog of a review with several sessions looks for growth.
+    w.fake_claude(
+        r#"echo '{"type":"system","subtype":"init"}'; echo working >&2;
+    i=0; until grep -q init "$WHOOPER_RUN/transcript.jsonl" 2>/dev/null && grep -q working "$WHOOPER_RUN/stderr.log" 2>/dev/null; do i=$((i+1)); [ $i -gt 200 ] && break; /bin/sleep 0.05; done;
+    [ $i -le 200 ] && echo seen > "${0%/*}/live";"#,
+    );
+    let out = w.run(&["review", item.to_str().unwrap()]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        w.fakes.join("live").exists(),
+        "the agent never read its output back"
+    );
+    // Once the run ends, they are the files, not links.
+    let run = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+    for name in ["transcript.jsonl", "stderr.log"] {
+        let meta = fs::symlink_metadata(run.join(name)).unwrap();
+        assert!(meta.file_type().is_file(), "{name}");
+    }
+    assert!(
+        fs::read_to_string(run.join("transcript.jsonl"))
+            .unwrap()
+            .contains("\"init\"")
     );
 }

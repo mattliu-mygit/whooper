@@ -107,6 +107,24 @@ pub fn script(path: &Path, body: &str) {
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
+/// What each agent CLI prints for --version, as the real one does, at the oldest version eevee runs,
+/// which reads it before every run.
+const VERSIONS: [(&str, &str); 3] = [
+    ("claude", "2.1.314 (Claude Code)"),
+    ("codex", "codex-cli 0.162.1"),
+    ("devin", "devin 3000.11.234 (0123abc)"),
+];
+
+/// body for the fake name: an agent CLI's answers --version first.
+fn stand_in(name: &str, body: &str) -> String {
+    match VERSIONS.iter().find(|(cli, _)| *cli == name) {
+        Some((_, version)) => {
+            format!("if [ \"$1\" = --version ]; then echo '{version}'; exit 0; fi\n{body}")
+        }
+        None => body.to_string(),
+    }
+}
+
 pub fn read_json(path: &Path) -> Value {
     serde_json::from_str(
         &fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display())),
@@ -120,7 +138,7 @@ impl Whooper {
         let root = fs::canonicalize(tmp.path()).unwrap();
         let fakes = root.join("bin");
         for name in ["gh", "slackdump", "devin", "claude", "curl"] {
-            script(&fakes.join(name), "exit 1");
+            script(&fakes.join(name), &stand_in(name, "exit 1"));
         }
         let config = root.join("config/config.toml");
         fs::create_dir_all(config.parent().unwrap()).unwrap();
@@ -220,7 +238,7 @@ impl Whooper {
     }
 
     pub fn fake(&self, name: &str, body: &str) {
-        script(&self.fakes.join(name), body);
+        script(&self.fakes.join(name), &stand_in(name, body));
     }
 
     /// Fakes a go that is Go local, such as 1.99.1, and finds the toolchains cached, such as go1.21.5,
@@ -476,10 +494,13 @@ impl std::ops::DerefMut for Holder {
 impl Drop for Whooper {
     /// Fails the test if it left a process running whose command line or environment names the
     /// throwaway folder, and kills it; then gives back write permission on the asks' read-only
-    /// checkouts, without which TempDir could not delete them.
+    /// checkouts, without which TempDir could not delete them. A test may end while background
+    /// commands it started still end on their own, as a swarm's asks do, so it waits for them up to
+    /// 15 seconds: 3 was too few for a swarm's asks on a loaded Mac. Only a test that leaves a process
+    /// waits that long.
     fn drop(&mut self) {
         let root = self.root();
-        let deadline = Instant::now() + Duration::from_secs(3);
+        let deadline = Instant::now() + Duration::from_secs(15);
         let mut left = running_in(&root);
         while !left.is_empty() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(100));

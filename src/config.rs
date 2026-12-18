@@ -234,6 +234,13 @@ pub fn load_checked() -> Result<(Config, Limits)> {
         lay_over(&mut config.values, &overlay);
     }
     let limits = check(&config.values)?;
+    // Once per process, which may load the config for each review it runs.
+    static WARNED: std::sync::Once = std::sync::Once::new();
+    WARNED.call_once(|| {
+        for warning in &limits.warnings {
+            eprintln!("{warning}");
+        }
+    });
     Ok((config, limits))
 }
 
@@ -283,6 +290,71 @@ pub struct Limits {
     pub node_modules_gb: f64,
     pub history_days: i64,
     pub clone_gb: f64,
+    /// What the config's settings risk, which load_checked prints once: a review_level of full.
+    pub warnings: Vec<String>,
+}
+
+/// How much a review's agent may do without asking, [agents.<agent>] review_level: auto (the
+/// default), the CLI's own safe mode, which refuses what it doesn't allow since nobody answers; ask,
+/// where each approval the agent asks for waits on the review's page for the user's answer; or full,
+/// everything allowed, which eevee runs on this Mac only because the setting says so.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReviewLevel {
+    Auto,
+    Ask,
+    Full,
+}
+
+impl ReviewLevel {
+    const NAMES: [(&str, ReviewLevel); 3] = [
+        ("auto", ReviewLevel::Auto),
+        ("ask", ReviewLevel::Ask),
+        ("full", ReviewLevel::Full),
+    ];
+
+    fn from_name(name: &str) -> Option<ReviewLevel> {
+        ReviewLevel::NAMES
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|(_, level)| *level)
+    }
+}
+
+/// Fails for a review_level an agent's table names that Whooper can't run, and returns the warning
+/// for each full one (ReviewLevel).
+fn review_levels(values: &Object) -> Result<Vec<String>> {
+    let mut warnings = Vec::new();
+    for agent in Agent::ALL {
+        let Some(given) = table(table(values, "agents"), agent.name()).get("review_level") else {
+            continue;
+        };
+        let name = agent.name();
+        let Some(level) = given.as_str().and_then(ReviewLevel::from_name) else {
+            fail!(
+                "whooper: [agents.{name}] review_level is {}; it takes auto, ask, or full; see {}",
+                shown(given),
+                config_path().display()
+            )
+        };
+        match (agent, level) {
+            (_, ReviewLevel::Auto) => {}
+            // eevee runs a one-shot Claude (run_once) at full only on a provider, and a Claude
+            // session takes no answer schema, which the review's findings need.
+            (Agent::Claude, _) => fail!(
+                "whooper: [agents.claude] review_level is {}, but Claude Code reviews run only at auto on this Mac: a Claude review returns its findings as a structured answer, which only a one-shot run gives, and eevee runs a one-shot Claude only at auto here; see {}",
+                given.as_str().unwrap_or_default(),
+                config_path().display()
+            ),
+            (_, ReviewLevel::Ask) => {}
+            (Agent::Devin, ReviewLevel::Full) => warnings.push(
+                "whooper: warning: [agents.devin] review_level is full: Devin's reviews run in its dangerous mode on this Mac, which runs every command the agent asks for without asking you (eevee's allow_full_locally)".to_string(),
+            ),
+            (Agent::Codex, ReviewLevel::Full) => warnings.push(
+                "whooper: warning: [agents.codex] review_level is full: Codex CLI's reviews run with no sandbox and no approvals on this Mac, so every command the agent asks for runs (eevee's allow_full_locally)".to_string(),
+            ),
+        }
+    }
+    Ok(warnings)
 }
 
 /// An integer, not a float or a bool, as the whole-number settings take.
@@ -530,6 +602,7 @@ pub fn check(values: &Object) -> Result<Limits> {
         },
     };
     let local = local_settings(values)?;
+    let warnings = review_levels(values)?;
     let review_skip = steps("review", table(values, "review").get("skip"), &REVIEW_SKIP)?;
     for (table, agents) in [
         ("[swarm] agents", swarm_agents as usize),
@@ -561,6 +634,7 @@ pub fn check(values: &Object) -> Result<Limits> {
         node_modules_gb,
         history_days,
         clone_gb,
+        warnings,
     })
 }
 
@@ -1171,6 +1245,46 @@ pub struct Repo {
     pub clone: PathBuf,
     pub setup: Option<PathBuf>,
     pub teardown: Option<PathBuf>,
+    /// The environment file a review of the repo on a provider makes its environments by
+    /// (src/environment_file.rs), relative to the config's folder in the config.
+    pub environment: Option<PathBuf>,
+}
+
+/// Where a review runs when eevee's config (`~/.config/eevee/config.toml`, or `$EEVEE_CONFIG`)
+/// names a provider for `[whooper] review`: the provider, and the repo's environment file.
+pub struct ReviewPlace {
+    pub provider: eevee_sandbox::config::ProviderSpec,
+    pub environment: crate::environment_file::EnvironmentFile,
+}
+
+/// The provider eevee's config names for Whooper's job (review, ask, or swarm), or None when the
+/// job runs on this Mac.
+pub fn provider_for(job: &str) -> Result<Option<eevee_sandbox::config::ProviderSpec>> {
+    let config = eevee_sandbox::config::Config::load()
+        .map_err(|e| fsx::Exit::new(1, format!("whooper: eevee's config: {}", e.message)))?;
+    config
+        .provider_for("whooper", job)
+        .map_err(|e| fsx::Exit::new(1, format!("whooper: eevee's config: {}", e.message)))
+}
+
+/// Refuses job, an ask or a swarm, when eevee's config names a provider for it: those run on this
+/// Mac only for now.
+pub fn local_only(job: &str) -> Result<()> {
+    if let Some(provider) = provider_for(job)? {
+        fail!(
+            "whooper: eevee's config runs whooper's {job} on provider {}, but a {job} runs locally only for now; set [whooper] {job} = \"local\" in {}",
+            provider.name,
+            eevee_config_path().display()
+        )
+    }
+    Ok(())
+}
+
+/// The eevee config file Whooper reads, for messages.
+fn eevee_config_path() -> PathBuf {
+    eevee_sandbox::config::Config::load()
+        .map(|c| c.path().to_path_buf())
+        .unwrap_or_else(|_| PathBuf::from("~/.config/eevee/config.toml"))
 }
 
 impl Whooper {
@@ -1233,6 +1347,14 @@ impl Whooper {
             Some(model) => Ok(model),
             None => self.agent_required(agent, "review_model"),
         }
+    }
+
+    /// The level an agent's reviews run at, [agents.<agent>] review_level, else auto; check refused
+    /// any other.
+    pub fn review_level(&self, agent: &str) -> ReviewLevel {
+        self.agent_setting(agent, "review_level")
+            .and_then(|name| ReviewLevel::from_name(&name))
+            .unwrap_or(ReviewLevel::Auto)
     }
 
     /// How hard an agent thinks, which Claude Code takes as --effort and Codex as
@@ -1316,7 +1438,28 @@ impl Whooper {
             clone: repo_clone(repo),
             setup: script("setup"),
             teardown: script("teardown"),
+            environment: script("environment"),
         })
+    }
+
+    /// Where a review of repo runs: None on this Mac, else the provider eevee's config names for
+    /// `[whooper] review`, with the repo's environment file, which a review on a provider needs.
+    pub fn review_place(&self, name: &str, repo: &Repo) -> Result<Option<ReviewPlace>> {
+        let Some(provider) = provider_for("review")? else {
+            return Ok(None);
+        };
+        let Some(path) = &repo.environment else {
+            fail!(
+                "a review of {name} runs on provider {}, as [whooper] review says in {}, but [repos.\"{name}\"] environment names no environment file in {}; see README.md, Reviews on a provider",
+                provider.name,
+                eevee_config_path().display(),
+                config_path().display()
+            )
+        };
+        Ok(Some(ReviewPlace {
+            provider,
+            environment: crate::environment_file::read(path)?,
+        }))
     }
 }
 
@@ -1672,6 +1815,61 @@ mod tests {
     }
 
     #[test]
+    fn a_review_runs_at_auto_unless_its_cli_takes_the_review_level_the_config_names() {
+        let with = |agent: &str, level: Value| {
+            let v = values(json!({"review": {"timeout_minutes": 45},
+                                  "agents": {agent: {"review_level": level}}}));
+            check(&v)
+                .map(|limits| limits.warnings)
+                .map_err(|e| e.message)
+        };
+        for agent in ["claude", "devin", "codex"] {
+            assert_eq!(with(agent, json!("auto")), Ok(vec![]), "{agent}");
+            assert_eq!(
+                with(agent, json!("always")).unwrap_err(),
+                format!(
+                    "whooper: [agents.{agent}] review_level is 'always'; it takes auto, ask, or full; see {}",
+                    config_path().display()
+                )
+            );
+        }
+        assert_eq!(with("devin", json!("ask")), Ok(vec![]));
+        assert_eq!(with("codex", json!("ask")), Ok(vec![]));
+        assert_eq!(
+            with("devin", json!("full")).unwrap(),
+            [
+                "whooper: warning: [agents.devin] review_level is full: Devin's reviews run in its dangerous mode on this Mac, which runs every command the agent asks for without asking you (eevee's allow_full_locally)"
+            ]
+        );
+        assert_eq!(
+            with("codex", json!("full")).unwrap(),
+            [
+                "whooper: warning: [agents.codex] review_level is full: Codex CLI's reviews run with no sandbox and no approvals on this Mac, so every command the agent asks for runs (eevee's allow_full_locally)"
+            ]
+        );
+        for level in ["ask", "full"] {
+            assert_eq!(
+                with("claude", json!(level)).unwrap_err(),
+                format!(
+                    "whooper: [agents.claude] review_level is {level}, but Claude Code reviews run only at auto on this Mac: a Claude review returns its findings as a structured answer, which only a one-shot run gives, and eevee runs a one-shot Claude only at auto here; see {}",
+                    config_path().display()
+                )
+            );
+        }
+        let whooper = |agents: Value| Whooper {
+            values: values(json!({"agents": agents})),
+            dir: PathBuf::new(),
+            limits: check(&values(json!({"review": {"timeout_minutes": 45}}))).unwrap(),
+            state: PathBuf::new(),
+            login: String::new(),
+            orgs: vec![],
+        };
+        let w = whooper(json!({"devin": {"review_level": "ask"}}));
+        assert_eq!(w.review_level("devin"), ReviewLevel::Ask);
+        assert_eq!(w.review_level("codex"), ReviewLevel::Auto);
+    }
+
+    #[test]
     fn the_time_limits_take_what_their_commands_can_keep() {
         let base = || {
             values(
@@ -1954,6 +2152,7 @@ mod tests {
                 swarm_timeout: None,
                 local: Default::default(),
                 review_skip: Vec::new(),
+                warnings: Vec::new(),
             },
             state: PathBuf::new(),
             login: String::new(),
@@ -1990,6 +2189,7 @@ mod tests {
                 swarm_timeout: None,
                 local: Default::default(),
                 review_skip: Vec::new(),
+                warnings: Vec::new(),
             },
             state: PathBuf::new(),
             login: String::new(),

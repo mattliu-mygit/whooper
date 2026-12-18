@@ -533,9 +533,15 @@ fn a_review_in_a_stack_reads_its_other_prs_with_ask_read_on_any_ai_and_its_promp
     );
     checked_out("claude");
     let args = fs::read_to_string(w.fakes.join("claude-args")).unwrap();
+    // The run folder, the merge base's worktree, the checkouts, and the skills, as eevee passes
+    // them: one --add-dir with each.
     assert!(
         args.contains(&format!(
-            "\n--add-dir\n{}\n--add-dir\n{}\n--allowedTools\nBash(ask-read *)\nBash({} ask-read *)\n--disallowedTools\nmcp__claude_ai_Slack__*\n",
+            "\n--add-dir\n{}\n{}\n{}\n{}\n--allowedTools\nBash(ask-read *)\nBash({} ask-read *)\n--disallowedTools\nmcp__claude_ai_Slack__*\n",
+            run.display(),
+            w.root()
+                .join("cache/whooper/checkouts/sample-org-plain-repo/0/base")
+                .display(),
             trees.display(),
             w.home.join(".claude/skills").display(),
             whooper.display()
@@ -617,6 +623,7 @@ echo '{{"session_id": "s", "steps": []}}' > "$export""#,
         &format!(
             r#"f="${{0%/*}}"
 printf '%s\n' "$@" > "$f/codex-args"
+cat > "$f/codex-stdin"
 {}
 cp "$f/findings.json" "$WHOOPER_RUN/findings.json"
 echo '{{"type":"thread.started","thread_id":"t"}}'
@@ -672,8 +679,13 @@ echo '{{"type":"turn.completed","usage":{{"input_tokens":10,"output_tokens":2}}}
         assert_eq!(args[i], *arg, "{args:?}");
     }
     let prompt = fs::read_to_string(run.join("prompt.md")).unwrap();
+    // The prompt goes on stdin, and the run starts in the head's worktree (-C).
     let text = fs::read_to_string(w.fakes.join("codex-args")).unwrap();
-    assert!(text.ends_with(&format!("\n--\n{prompt}\n")), "{text}");
+    assert!(text.ends_with("\n-\n"), "{text}");
+    assert_eq!(
+        fs::read_to_string(w.fakes.join("codex-stdin")).unwrap(),
+        prompt
+    );
     assert!(
         prompt.contains("Run each as its own shell call"),
         "{prompt}"
