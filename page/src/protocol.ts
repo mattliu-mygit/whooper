@@ -206,8 +206,10 @@ export interface WhooperStatus {
     cause: Cause | null;
     head_sha: string | null;
     pr_head_sha: string | null;
-    /** "parked" while the user parked the review's PR (whooper park), else null. */
-    hold: "parked" | null;
+    /** "parked" while the user parked the review's PR (whooper park); "done" or "removed" while the user
+     * marked it done (whooper done) or took it off the lists (whooper remove) at this review's head; else
+     * null. */
+    hold: "parked" | "done" | "removed" | null;
     removed_by_user: boolean;
     /** The PR's state as the last sync read it, or null. */
     pr_state?: "open" | "merged" | "closed" | null;
@@ -699,8 +701,10 @@ export interface Shown {
   /** rebased.json, with where each finding and added comment sits at the new head by ID, or null for
    * one whose line has no place there; null when no rebase carried the review. */
   rebased?: (Rebased & { lines: Record<string, { path: string; side: "LEFT" | "RIGHT"; line: number } | null> }) | null;
-  /** "parked" while the user parked the review's PR (whooper park), else null. */
-  hold: "parked" | null;
+  /** "parked" while the user parked the review's PR (whooper park); "done" or "removed" while the user
+   * marked it done (whooper done) or took it off the lists (whooper remove) at this review's head; else
+   * null. */
+  hold: "parked" | "done" | "removed" | null;
   removed_by_user: boolean;
   overview: Overview | null;
   /** Each part of overview.json Whooper left out or trimmed; left out by an older Whooper. */

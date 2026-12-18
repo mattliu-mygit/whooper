@@ -372,7 +372,7 @@ fn status_lists_each_prs_newest_review_as_an_item_of_status_format_2() {
     );
     let removed = r.run(6 * HOUR, 18);
     r.finish(&removed, "look_first", vec![], "");
-    fs::write(removed.join("removed-by-user"), "").unwrap();
+    remove(&removed);
     let reviewing = r.run(10 * MIN, 15);
     r.fetched(&reviewing);
     r.hold(&reviewing, None);
@@ -406,7 +406,10 @@ fn status_lists_each_prs_newest_review_as_an_item_of_status_format_2() {
         "example-repo#16 · waiting · Docker isn't running"
     );
     assert_eq!(items[2]["detail"], "example-repo#12 · @alice · 1 finding");
-    assert_eq!(items[2]["actions"], json!(["retry", "park", "remove"]));
+    assert_eq!(
+        items[2]["actions"],
+        json!(["retry", "park", "done", "remove"])
+    );
     assert_eq!(
         items[2]["route"],
         format!("/reviews/{}", Reviews::name(&ready))
@@ -1362,8 +1365,7 @@ fn parking_a_review_moves_its_pr_to_parked_without_submitting_it_until_unparked(
     let out = text(&r.command(&["park", &sid]));
     assert_eq!(out.0, Some(1));
     assert!(
-        out.2
-            .contains("has no run.json, which names the PR to park"),
+        out.2.contains("has no run.json, which names the PR,"),
         "{}",
         out.2
     );
@@ -1376,7 +1378,7 @@ fn parking_a_review_moves_its_pr_to_parked_without_submitting_it_until_unparked(
     assert_eq!(
         actions,
         vec![
-            json!([id, ["retry", "park", "remove"]]),
+            json!([id, ["retry", "park", "done", "remove"]]),
             json!([sid, ["remove"]])
         ]
     );
@@ -1487,7 +1489,7 @@ fn park_refuses_an_unknown_run_and_signals_no_other_program() {
             (
                 Some(1),
                 String::new(),
-                "usage: whooper park (<run-id> | --item <run-id>...) [--undo]\n".into()
+                "usage: whooper park (<ref> | --item <ref>...) [--undo], a ref being a run ID or owner/repo#123\n".into()
             ),
             "{all:?}"
         );
@@ -1501,9 +1503,9 @@ fn removing_a_review_takes_it_out_of_the_lists_until_undone() {
     let run = r.run(HOUR, 12);
     r.finish(&run, "look_first", vec![bug()], "");
     let id = Reviews::name(&run);
-    let name = format!("{id} (example-org/example-repo#12)");
+    let name = "example-org/example-repo#12";
     let marked = format!(
-        "marked {name} as removed; its files stay, and bin/whooper remove {id} --undo unmarks it\n"
+        "removed {name} from the list at h1; its files stay, and bin/whooper remove {id} --undo puts it back\n"
     );
     assert_eq!(
         text(&r.command(&["remove", &id])),
@@ -1513,20 +1515,24 @@ fn removing_a_review_takes_it_out_of_the_lists_until_undone() {
         r.reviews(),
         json!([r.review(
             &run,
-            json!({"findings": 1, "removed_by_user": true, "needs_you": false})
+            json!({"findings": 1, "hold": "removed", "removed_by_user": true, "needs_you": false})
         )])
     );
     assert_eq!(r.shown(&run)["removed_by_user"], true);
-    assert_eq!(fs::read_to_string(run.join("removed-by-user")).unwrap(), "");
+    let intent = r.w.intent("example-org/example-repo", 12);
+    assert_eq!(
+        (&intent["state"], &intent["head"]),
+        (&json!("removed"), &json!("h1"))
+    );
     assert_eq!(
         text(&r.command(&["remove", &id])).1,
-        format!("{name} is already marked as removed\n")
+        format!("{name} is already marked as removed at h1\n")
     );
     assert_eq!(
         text(&r.command(&["remove", &id, "--undo"])),
         (
             Some(0),
-            format!("unmarked {name} as removed\n"),
+            format!("put {name} back on the list\n"),
             String::new()
         )
     );
@@ -1538,7 +1544,14 @@ fn removing_a_review_takes_it_out_of_the_lists_until_undone() {
     assert_eq!(text(&r.command(&["remove", "--item", &id])).1, marked);
     assert_eq!(
         text(&r.command(&["remove", "--undo", "--item", &id])).1,
-        format!("unmarked {name} as removed\n")
+        format!("put {name} back on the list\n")
+    );
+    // A PR's ref, owner/repo#12, takes it off at its newest run's head, as the run ID does.
+    assert_eq!(
+        text(&r.command(&["remove", name])).1,
+        format!(
+            "removed {name} from the list at h1; its files stay, and bin/whooper remove {name} --undo puts it back\n"
+        )
     );
 }
 
@@ -1591,12 +1604,12 @@ fn remove_refuses_an_unknown_run_and_a_review_still_running() {
             (
                 Some(1),
                 String::new(),
-                "usage: whooper remove (<run-id> | --item <run-id>...) [--undo]\n".into()
+                "usage: whooper remove (<ref> | --item <ref>...) [--undo], a ref being a run ID or owner/repo#123\n".into()
             ),
             "{all:?}"
         );
     }
-    assert!(!run.join("removed-by-user").exists());
+    assert!(r.w.intent("example-org/example-repo", 12).is_null());
 }
 
 #[test]
@@ -1844,7 +1857,7 @@ fn a_pr_lists_as_one_review_its_newest_run_and_its_earlier_failed_attempts_are_n
     // The run without run.json offers Rerun review, which reruns its PR from the run that names it,
     // and its line, without the head it reviewed, says nothing of retries.
     let item = item_of(&status, &cut).unwrap();
-    assert_eq!(item["actions"], json!(["retry", "park", "remove"]));
+    assert_eq!(item["actions"], json!(["retry", "park", "done", "remove"]));
     assert_eq!(
         item["detail"],
         "example-repo#21 · The review stopped unexpectedly"
@@ -1939,7 +1952,7 @@ fn a_failed_reviews_line_says_whether_a_later_round_retries_it() {
     for run in [&once, &thrice, &asked, &moved, &killed] {
         assert_eq!(
             item_of(&status, run).unwrap()["actions"],
-            json!(["retry", "park", "remove"])
+            json!(["retry", "park", "done", "remove"])
         );
     }
 }
@@ -1992,22 +2005,27 @@ fn park_and_remove_act_on_each_item_given_and_report_each_run() {
     assert_eq!(
         printed,
         json!({"format": 1, "results": [
-            {"item": a, "result": format!("marked {a} (example-org/example-repo#12) as removed; its files stay, and bin/whooper remove {a} --undo unmarks it")},
-            {"item": b, "result": format!("marked {b} (example-org/example-repo#13) as removed; its files stay, and bin/whooper remove {b} --undo unmarks it")},
+            {"item": a, "result": format!("removed example-org/example-repo#12 from the list at h1; its files stay, and bin/whooper remove {a} --undo puts it back")},
+            {"item": b, "result": format!("removed example-org/example-repo#13 from the list at h1; its files stay, and bin/whooper remove {b} --undo puts it back")},
             {"item": c, "error": "whooper-remove: the review is still running; remove it once it ends"},
             {"item": "../x", "error": format!("whooper-remove: no run ../x in {}", runs.display())},
         ]})
     );
-    assert!(first.join("removed-by-user").exists() && second.join("removed-by-user").exists());
-    assert!(!running.join("removed-by-user").exists());
+    for pr in [12, 13] {
+        assert_eq!(
+            r.w.intent("example-org/example-repo", pr)["state"],
+            "removed"
+        );
+    }
+    assert!(r.w.intent("example-org/example-repo", 14).is_null());
     // Undo in one call; one --item prints its line, as the run ID alone does.
     let undone: Value =
         serde_json::from_str(&r.w.ok(&["remove", "--undo", "--item", &a, "--item", &b])).unwrap();
     assert_eq!(
         undone["results"],
         json!([
-            {"item": a, "result": format!("unmarked {a} (example-org/example-repo#12) as removed")},
-            {"item": b, "result": format!("unmarked {b} (example-org/example-repo#13) as removed")},
+            {"item": a, "result": "put example-org/example-repo#12 back on the list"},
+            {"item": b, "result": "put example-org/example-repo#13 back on the list"},
         ])
     );
     assert_eq!(

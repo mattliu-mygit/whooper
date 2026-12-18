@@ -2178,7 +2178,8 @@ impl Review {
             }
             let stopped_by_user = self.run.join(STOPPED_BY_USER).exists();
             let reason = if e.code == 130 && stopped_by_user {
-                "you stopped the review; Rerun review starts it again".to_string()
+                "you stopped the review; the next round retries it, as any failed review"
+                    .to_string()
             } else if e.code == 130 {
                 "the review was interrupted".to_string()
             } else if let Some(reason) = e.message.strip_prefix("whooper-review: ") {
@@ -2203,14 +2204,14 @@ impl Review {
             if this.local.is_none() {
                 let _ = write_record(&this.whooper.state, &this.item, "failed");
             }
-            // A review the user parked or stopped is not retried; any other goes on the recheck
-            // list.
+            // A review the user parked is not retried; any other, one the user stopped too, goes on
+            // the recheck list.
             let parked = crate::intent::parked(
                 &this.whooper.state,
                 str_of(&this.item, "repo").unwrap_or_default(),
                 this.item["pr"].as_i64().unwrap_or(0),
             );
-            if this.local.is_none() && !parked && !stopped_by_user {
+            if this.local.is_none() && !parked {
                 let _ = list_failed(&this.whooper.state, &this.item);
             }
             this.finish();

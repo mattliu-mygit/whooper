@@ -394,6 +394,8 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
   // parks a run, where Whooper parks the run's PR.
   const start = { ...fixtures.status(), ...options.status }.reviews;
   const parked = new Set(start.filter((review) => review.hold === "parked").map((review) => review.run_id));
+  /** The runs whose PRs the page marked done at the run's head (whooper done). */
+  const done = new Set(start.filter((review) => review.hold === "done").map((review) => review.run_id));
   const removed = new Set(start.filter((review) => review.removed_by_user).map((review) => review.run_id));
   /** The runs whose PRs the fake check's sync found merged. */
   const merged = new Set<string>();
@@ -594,7 +596,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     const base: WhooperStatus = { ...fixtures.status(), ...structuredClone(options.status) };
     if (base.cleanups) base.cleanups = base.cleanups.filter((c) => !cleaned.has(c.id));
     for (const review of base.reviews) {
-      review.hold = parked.has(review.run_id) ? "parked" : null;
+      review.hold = parked.has(review.run_id) ? "parked" : done.has(review.run_id) ? "done" : null;
       if (merged.has(review.run_id)) review.pr_state = "merged";
       review.removed_by_user = removed.has(review.run_id);
       if (submitted.has(review.run_id)) review.submitted = { event: decisionChanges.get(review.run_id)?.at(-1)?.to ?? draftsOf(review.run_id).event, at: "2031-07-27T15:40:00-07:00" };
@@ -655,14 +657,15 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       item.actions = item.actions?.filter((action) => action !== "start-now");
     }
     for (const item of base.items) {
-      const standing = parked.has(item.id) ? "parked" : merged.has(item.id) ? "merged" : submitted.has(item.id) ? "submitted" : null;
+      const standing = parked.has(item.id) ? "parked" : merged.has(item.id) ? "merged" : submitted.has(item.id) ? "submitted" : done.has(item.id) ? "done" : null;
       if (!standing) continue;
       item.group = standing === "parked" ? "parked" : "done";
       item.dot = "idle";
       if (standing === "parked") item.actions = item.actions?.filter((action) => action !== "park");
       if (standing === "submitted") item.actions = item.actions?.filter((action) => action !== "park");
+      if (standing === "done" || standing === "submitted") item.actions = item.actions?.filter((action) => action !== "done");
       // As review_item words it, a parked review and a merged PR's say so in place of the standing.
-      if (standing !== "submitted" && item.detail) item.detail = [...item.detail.split(" · ").slice(0, -1), standing].join(" · ");
+      if (standing !== "submitted" && standing !== "done" && item.detail) item.detail = [...item.detail.split(" · ").slice(0, -1), standing].join(" · ");
     }
     if (lastSync) base.sync = lastSync;
     if (roundStep) base.round = { ...base.round, running: true, step: roundStep };
@@ -927,9 +930,28 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       return `unparked ${name}; the next round reviews it when there is work`;
     }
     if (parked.has(runId)) return `${name} is already parked`;
+    done.delete(runId);
     parked.add(runId);
     changed([intent]);
     return `parked ${name}; Whooper starts no review of it until bin/whooper park ${runId} --undo`;
+  }
+
+  /** Marks the run's PR done at its head, or unmarks it, as whooper done does, and prints what it did.
+   * The fake marks a run, where Whooper marks the run's PR. */
+  function markDone(runId: string, ...flags: string[]): string {
+    const r = runOf(runId, "whooper-done");
+    const name = `${r.repo}#${r.pr}`;
+    const intent = `prs/${r.repo.replace("/", "-")}-${r.pr}/intent.json`;
+    if (flags.includes("--undo")) {
+      if (!done.delete(runId)) return `${name} is not marked done`;
+      changed([intent]);
+      return `unmarked ${name} as done; its review is back in the section it had`;
+    }
+    if (r.outcome === "running") throw new Error("whooper-done: the review is still running; mark it done once it ends");
+    parked.delete(runId);
+    done.add(runId);
+    changed([intent]);
+    return `marked ${name} done; new commits bring a re-review, and bin/whooper done ${runId} --undo unmarks it`;
   }
 
   /** Marks or unmarks a run as whooper-remove does, and prints what it did. */
@@ -974,20 +996,22 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         return park(runId, ...flags);
       case "remove":
         return mark(removed, "whooper-remove", "removed", runId, ...flags);
+      case "done":
+        return markDone(runId, ...flags);
       case "stop":
         stopped.add(runId);
         changed([`runs/${runId}/stopped-by-user`]);
-        return `stopped ${runId}; Whooper won't retry it on its own, and bin/whooper rerun ${runId} starts it again`;
-      case "queue-remove": {
-        // As whooper queue remove: the PR's waiting review, a request or one the queue lists, leaves.
+        return `stopped ${runId}; the next round retries it, as any failed review, and bin/whooper park ${runId} holds it back`;
+      case "unqueue": {
+        // As whooper unqueue: the PR's waiting review, a request or one the queue lists, leaves.
         const queued = options.status?.queued ?? [];
         const listed = queued.some((q) => `${q.repo}#${q.pr}` === runId);
         if (!requested.has(runId) && !listed)
-          throw new Error(`whooper queue remove: ${runId} has no review waiting to start; whooper status lists those under queued`);
+          throw new Error(`whooper-unqueue: ${runId} has no review waiting to start; whooper status lists those under queued`);
         requested.delete(runId);
         if (listed) options.status = { ...options.status, queued: queued.filter((q) => `${q.repo}#${q.pr}` !== runId) };
         changed(["rechecks"]);
-        return `took ${runId}'s review off the queue; a new request, or new commits a sync finds, queue it again`;
+        return `took ${runId}'s review off the queue; the next poll, sync, or request may queue it again`;
       }
       case "start-now": {
         const all = marked();
@@ -1374,7 +1398,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     if (action === "explain-code") return explainCode(args);
     if (action === "check") return check();
     await options.wait?.(action, args);
-    if (action === "park" || action === "stop" || action === "remove" || action === "retry" || action === "review-anyway" || action === "start-now" || action === "queue-remove")
+    if (action === "park" || action === "done" || action === "stop" || action === "remove" || action === "retry" || action === "review-anyway" || action === "start-now" || action === "unqueue")
       return actOnRuns(action, args);
     const refusal = options.refuse?.(action, args);
     if (refusal) throw new Error(refusal);

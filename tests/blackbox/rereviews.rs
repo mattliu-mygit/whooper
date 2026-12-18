@@ -130,7 +130,7 @@ fn no_re_review_for_a_rebase_a_posted_or_removed_review_a_parked_or_merged_pr_or
         }),
         ("a PR the user parked", "OPEN", |_, run, _, _| park(run)),
         ("a review the user removed", "OPEN", |_, run, _, _| {
-            fs::write(run.join("removed-by-user"), "").unwrap()
+            remove(run)
         }),
         ("a merged PR", "MERGED", |_, _, _, _| {}),
         ("a head reviewed already", "OPEN", |r, _, _, second| {

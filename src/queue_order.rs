@@ -192,36 +192,39 @@ pub fn move_pr(
     Ok(Moved { saved: prs, pulled })
 }
 
-/// whooper queue remove: takes pr's review that waits to start off the queue, under the state folder's
-/// lock, as whooper status lists it in queued: its record at its head says UNQUEUED, so the round
-/// that holds it drops it before it starts (crate::round) and select drops the PR's work at that head;
-/// it leaves the recheck list and the order the user set. New commits a sync finds, or a new request,
-/// queue the PR again. Waits for the running round to drop it, so whooper status agrees once it ends.
-/// Fails when pr has no review waiting to start, as one that runs.
-pub fn remove(
+/// whooper unqueue: takes the ref's PR's review that waits to start off the queue, as whooper status
+/// lists it in queued, under the state folder's lock: it leaves the recheck list, with an ask to start
+/// it now, the order the user set, and the running round's queue (crate::round::unqueue). It holds
+/// nothing back: the next poll, sync, or request may queue the PR again. Waits for the running round
+/// to drop it, so whooper status agrees once it ends. Fails when the PR has no review waiting to
+/// start, as one that runs.
+pub fn unqueue(
     state: &Path,
-    pr: &str,
+    r: &str,
     queued: impl FnOnce() -> Result<Vec<Waiting>>,
 ) -> Result<String> {
+    let pr = crate::work::PrRef::resolve(state, r, "whooper-unqueue")?.name();
     std::fs::create_dir_all(state)?;
     {
         let _lock = fsx::folder_lock(state)?;
         let Some(waiting) = queued()?.into_iter().find(|w| w.pr == pr) else {
             fail!(
-                "whooper queue remove: {pr} has no review waiting to start; whooper status lists those under queued"
+                "whooper-unqueue: {pr} has no review waiting to start; whooper status lists those under queued"
             );
         };
-        crate::work::write_record(state, &waiting.item, crate::work::UNQUEUED)?;
         crate::work::unlist(state, &waiting.item)?;
+        if waiting.when == "this-round" {
+            crate::round::unqueue(state, &waiting.item)?;
+        }
         let mut prs = read(state);
-        if prs.iter().any(|p| p == pr) {
-            prs.retain(|p| p != pr);
+        if prs.contains(&pr) {
+            prs.retain(|p| *p != pr);
             save(state, &prs)?;
         }
     }
-    crate::round::wait_dropped(state, pr);
+    crate::round::wait_dropped(state, &pr);
     Ok(format!(
-        "took {pr}'s review off the queue; a new request, or new commits a sync finds, queue it again"
+        "took {pr}'s review off the queue; the next poll, sync, or request may queue it again"
     ))
 }
 

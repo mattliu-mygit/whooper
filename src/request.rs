@@ -997,6 +997,9 @@ pub fn request(
                     // limit on failures does not hold it.
                     write_record(state, &work, "retry")?;
                     list_again(state, &work, &pr.head_sha)?;
+                    // A new request brings back a PR the user marked done or removed; a parked one
+                    // is not queueable.
+                    crate::intent::clear(state, &pr.repo, pr.number)?;
                     queued += 1;
                     started.push((listed.len(), work));
                 }

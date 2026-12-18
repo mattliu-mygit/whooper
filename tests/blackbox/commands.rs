@@ -126,7 +126,7 @@ fn submit_refuses_a_mention_and_new_commits() {
 }
 
 #[test]
-fn park_and_remove_mark_a_pr_and_a_run_until_undone() {
+fn park_done_and_remove_mark_a_pr_until_undone() {
     let w = Whooper::new();
     let id = "20310727T010246Z-12";
     let run = w.finished_run(
@@ -139,10 +139,14 @@ fn park_and_remove_mark_a_pr_and_a_run_until_undone() {
     assert_eq!(w.intent("sample-org/plain-repo", 12)["state"], "parked");
     w.ok(&["park", id, "--undo"]);
     assert!(w.intent("sample-org/plain-repo", 12).is_null());
-    w.ok(&["remove", id]);
-    assert!(run.join("removed-by-user").exists());
-    w.ok(&["remove", id, "--undo"]);
-    assert!(!run.join("removed-by-user").exists());
+    let head = read_json(&run.join("run.json"))["head_sha"].clone();
+    for (command, state) in [("done", "done"), ("remove", "removed")] {
+        w.ok(&[command, id]);
+        let intent = w.intent("sample-org/plain-repo", 12);
+        assert_eq!((&intent["state"], &intent["head"]), (&json!(state), &head));
+        w.ok(&[command, id, "--undo"]);
+        assert!(w.intent("sample-org/plain-repo", 12).is_null());
+    }
 }
 
 fn poll_output(w: &Whooper, items: Vec<Value>) {

@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 
 use crate::diff::{self, FileDiff};
 use crate::fsx::{self, Object, read_object, str_of};
-use crate::status::{REMOVED_BY_USER, parse_run_id};
+use crate::status::parse_run_id;
 
 /// The drafts a review carried in, in its run folder.
 pub const FILE: &str = "carried.json";
@@ -127,7 +127,7 @@ fn source(state: &Path, repo: &str, pr: i64, own: &str) -> Option<(PathBuf, Vec<
         }
         let reviewed = crate::submit::read_valid_findings(&run, "review")
             .is_ok_and(|r| r["status"] == "reviewed");
-        if run.join(REMOVED_BY_USER).exists() || !reviewed {
+        if crate::decide::hold_of_run(state, &run) == crate::decide::Hold::Removed || !reviewed {
             continue;
         }
         let drafts = earlier_drafts(&run);

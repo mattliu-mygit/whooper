@@ -289,7 +289,7 @@ function groupStacks(sections: Section[], whole: (id: string) => StackPr[] | nul
   });
 }
 
-export type RowAction = "park" | "unpark" | "stop" | "remove" | "restore" | "retry" | "anyway" | "start" | "unqueue" | "rewrite";
+export type RowAction = "park" | "unpark" | "done" | "undone" | "stop" | "remove" | "restore" | "retry" | "anyway" | "start" | "unqueue" | "rewrite";
 
 /** What each row action calls, and how its notice words what it did: `what` is the review's quoted
  * title, or "3 reviews". Park and Remove offer Undo, which is Unpark and Restore. `counted` puts how
@@ -305,7 +305,7 @@ export const ACTIONS: Record<
     asks: string;
     /** What `asks` says instead when every review it runs on is of local work, which has no PR. */
     asksLocal?: string;
-    command: "park" | "stop" | "remove" | "retry" | "review-anyway" | "start-now" | "queue-remove" | "rewrite-places";
+    command: "park" | "done" | "stop" | "remove" | "retry" | "review-anyway" | "start-now" | "unqueue" | "rewrite-places";
     flags: string[];
     done(what: string, outcomes: Outcome[]): string;
     /** What the list's line says the moment the action is pressed, for `what` of `count` reviews. */
@@ -338,12 +338,38 @@ export const ACTIONS: Record<
     pending: (what) => `Unparking ${what}…`,
     row: "unparking…",
   },
-  // Stop, for a review that stalled: whooper stop stops it, and nothing retries it on its own.
+  // Mark done, for a review the user is finished with without posting it: whooper done holds its PR
+  // at the head it reviewed, and new commits bring a re-review.
+  done: {
+    label: "Mark done",
+    counted: (count) => `Mark ${count} done`,
+    verb: "Mark done",
+    asks: "They move to Done with nothing posted to GitHub, and Whooper reviews their pull requests again only after new commits or a Rerun.",
+    command: "done",
+    flags: [],
+    done: (what) => `Marked ${what} done.`,
+    pending: (what) => `Marking ${what} done…`,
+    row: "marking done…",
+    undo: "undone",
+  },
+  undone: {
+    label: "Not done",
+    counted: (count) => `Mark ${count} not done`,
+    verb: "Mark not done",
+    asks: "They go back to the sections they were in before they were marked done.",
+    command: "done",
+    flags: ["--undo"],
+    done: (what, outcomes) => `${what} ${outcomes.length === 1 ? "is" : "are"} no longer marked done.`,
+    pending: (what) => `Unmarking ${what} as done…`,
+    row: "unmarking done…",
+  },
+  // Stop, for a review that stalled: whooper stop stops it, and the next round retries it, as any
+  // failed review.
   stop: {
     label: "Stop",
     counted: (count) => `Stop ${count}`,
     verb: "Stop",
-    asks: "Their reviews stop and move to Review failed, and Whooper doesn't retry them on its own; Rerun starts one again.",
+    asks: "Their reviews stop and move to Review failed, and the next round retries them, as any failed review; Park holds one back instead.",
     command: "stop",
     flags: [],
     done: (what) => `Stopped ${what}.`,
@@ -413,14 +439,14 @@ export const ACTIONS: Record<
     pending: (what, count) => (count === 1 ? `Starting the queued review of ${what}…` : `Starting ${plural(count, "queued review")}…`),
     row: "starting…",
   },
-  // Take off the queue, for a review that waits to start: it doesn't start, and new commits a sync
-  // finds, or a new request, queue its PR again.
+  // Take off the queue, for a review that waits to start: it doesn't start now, and the next poll,
+  // sync, or request may queue its PR again.
   unqueue: {
     label: "Take off the queue",
     counted: (count) => `Take ${count} off the queue`,
     verb: "Take off",
-    asks: "Their reviews don't start. New commits a sync finds, or a new request, queue them again.",
-    command: "queue-remove",
+    asks: "Their reviews don't start now. The next poll, sync, or request may queue them again.",
+    command: "unqueue",
     flags: [],
     done: (what) => `Took ${what} off the queue.`,
     pending: (what) => `Taking ${what} off the queue…`,
@@ -535,6 +561,8 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters; stac
     const menu: RowAction[] = [];
     if (actions.includes("park")) menu.push("park");
     else if (review.hold === "parked") menu.push("unpark");
+    if (actions.includes("done")) menu.push("done");
+    else if (review.hold === "done") menu.push("undone");
     if (actions.includes("stop")) menu.push("stop");
     if (actions.includes("remove")) menu.push("remove");
     if (actions.includes("retry")) menu.push("retry");
