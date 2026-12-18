@@ -462,7 +462,10 @@ fn several_items_rewrite_each_and_say_which_could_not() {
 #[test]
 fn a_queued_rewrite_that_is_stopped_never_starts() {
     let r = Rewrite::new();
-    r.w.set_config("timeout_minutes = 45", "timeout_minutes = 45\nparallel = 1");
+    r.w.set_config(
+        "timeout_minutes = 45",
+        "timeout_minutes = 45\nlocal_parallel = 1",
+    );
     r.answer(json!([words("p1"), words("p2"), words("p3")]));
     let second = "20310727T020246Z-13";
     let other = r.w.state.join("runs").join(second);

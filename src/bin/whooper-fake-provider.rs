@@ -7,7 +7,9 @@
 //! appends each line Whooper sends to the log as `> <line>` and each line the provider sends as
 //! `< <line>`, so a test can read what was created and check that no message held a secret. With
 //! `$FAKE_PROVIDER_DELETE_SECONDS` set too, it holds back each delete that many seconds, as a slow
-//! provider's.
+//! provider's. With `$FAKE_PROVIDER_QUOTA` set to a file's path too, it answers each `create`
+//! with a `quota` error while that file exists, or, when the file says `snapshot`, each `create` from a
+//! snapshot alone, such as an agent step's, as a provider whose quota is used up.
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
@@ -63,6 +65,7 @@ fn recorded(log: &Path) -> std::io::Result<ExitCode> {
         .ok()
         .and_then(|s| s.parse::<u64>().ok())
         .map(std::time::Duration::from_secs);
+    let quota = std::env::var_os("FAKE_PROVIDER_QUOTA").map(std::path::PathBuf::from);
     let mut held = Vec::new();
     let from_child = child.stdout.take().expect("stdout is piped");
     let out = std::thread::spawn({
@@ -88,12 +91,24 @@ fn recorded(log: &Path) -> std::io::Result<ExitCode> {
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { break };
         record(&file, '>', &line);
-        let method = serde_json::from_str::<serde_json::Value>(&line)
-            .ok()
-            .and_then(|m| m["method"].as_str().map(str::to_string));
-        if let Some(delay) =
-            delay.filter(|_| matches!(method.as_deref(), Some("delete" | "delete_snapshot")))
-        {
+        let message = serde_json::from_str::<serde_json::Value>(&line).unwrap_or_default();
+        if let Some(answer) = quota.as_deref().and_then(|file| no_room(file, &message)) {
+            record(&file, '<', &answer);
+            let mut stdout = std::io::stdout();
+            if writeln!(stdout, "{answer}")
+                .and_then(|()| stdout.flush())
+                .is_err()
+            {
+                break;
+            }
+            continue;
+        }
+        if let Some(delay) = delay.filter(|_| {
+            matches!(
+                message["method"].as_str(),
+                Some("delete" | "delete_snapshot")
+            )
+        }) {
             let to_child = to_child.clone();
             held.push(std::thread::spawn(move || {
                 std::thread::sleep(delay);
@@ -116,6 +131,19 @@ fn recorded(log: &Path) -> std::io::Result<ExitCode> {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
+    })
+}
+
+/// The `quota` error the provider answers message with while the file quota exists: to each
+/// `create`, or, when the file says `snapshot`, each `create` from a snapshot.
+fn no_room(quota: &Path, message: &serde_json::Value) -> Option<String> {
+    let from_snapshot = !message["params"]["from_snapshot"].is_null();
+    let only_snapshots = std::fs::read_to_string(quota).ok()?.trim() == "snapshot";
+    (message["method"] == "create" && (from_snapshot || !only_snapshots)).then(|| {
+        serde_json::json!({"jsonrpc": "2.0", "id": message["id"], "error": {"code": -32000,
+            "message": "the fake provider's quota is used up",
+            "data": {"kind": "quota", "retry_after_seconds": null}}})
+        .to_string()
     })
 }
 

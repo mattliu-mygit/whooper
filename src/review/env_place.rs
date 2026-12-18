@@ -37,6 +37,10 @@
 //! lists. A stop gives the review 4 seconds before a SIGKILL ends it with its provider, so the stop
 //! also starts whooper clean --run <id> in a session of its own, which outlives the review and deletes
 //! the run's environments and snapshot within 30 seconds (spawn_reaper).
+//!
+//! A provider with no room for an environment, which answers `quota` to the setup's create or, past
+//! eevee's retries, to an agent step's, ends the review with QUOTA's exit: no failure, the review
+//! waits for a later round (src/review.rs, src/round.rs).
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -311,12 +315,27 @@ pub struct Place {
     reaped: Arc<AtomicBool>,
 }
 
+/// What whooper-review exits with when its provider had no room for an environment it asked for (a
+/// `quota` error, after eevee's own retries for an agent step's): the review is no failure, and goes
+/// back on the queue for a later round (src/review.rs, src/round.rs). EX_TEMPFAIL, "try again later".
+pub const QUOTA: i32 = 75;
+
 /// A failure of the provider's, naming it and what Whooper asked of it.
 pub fn failed(name: &str, doing: &str, e: impl std::fmt::Display) -> Exit {
     Exit::new(
         1,
         format!("whooper-review: provider {name} couldn't {doing}: {e}"),
     )
+}
+
+/// A provider call's error while doing: failed's, with QUOTA's exit for a `quota` error.
+fn call_failed(name: &str, doing: &str, e: eevee_sandbox::error::Error) -> Exit {
+    let quota = e.kind == eevee_sandbox::error::ErrorKind::Quota;
+    let mut exit = failed(name, doing, e);
+    if quota {
+        exit.code = QUOTA;
+    }
+    exit
 }
 
 /// The owner label of the environments of Whooper's with state as its state folder: a hash of the
@@ -542,7 +561,7 @@ impl Place {
                 idempotency_key: format!("{}-setup-{}", self.run_id, self.owner),
                 from_snapshot: None,
             })
-            .map_err(|e| failed(&self.name, "create the setup environment", e))?;
+            .map_err(|e| call_failed(&self.name, "create the setup environment", e))?;
         add_environment(&self.run, &self.name, &created.0)?;
         self.note_ran("checkouts", "provider");
         let result = self.set_up(&created, &repo, head_sha, merge_base, command, deadline);
@@ -668,7 +687,7 @@ impl Place {
         let snapshot = self
             .provider
             .snapshot(id)
-            .map_err(|e| failed(&self.name, "snapshot the setup environment", e))?;
+            .map_err(|e| call_failed(&self.name, "snapshot the setup environment", e))?;
         self.snapshot = Some(snapshot);
         Ok(match shown.is_empty() {
             true => "the environment's setup printed nothing".into(),
@@ -803,7 +822,7 @@ impl Place {
         {
             self.ended_by_time()
         } else {
-            failed(&self.name, doing, e)
+            call_failed(&self.name, doing, e)
         }
     }
 

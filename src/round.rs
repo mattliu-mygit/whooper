@@ -1,13 +1,17 @@
 //! whooper round and whooper run.
 //!
 //! A round syncs (src/sync.rs), fetches, polls, and selects, then reviews the selected items, up to
-//! [review] parallel at once, or fewer (parallel_for), starting them in the order select chose them,
-//! or the order the user set (src/queue_order.rs), which it reads again before each start, and runs [schedule] notify
+//! [review] local_parallel at once, or provider_parallel on a provider, or fewer (parallel_for),
+//! starting them in the order select chose them, or the order the user set (src/queue_order.rs),
+//! which it reads again before each start, and runs [schedule] notify
 //! as <notify> <title> <message> when a review finishes or fails, unless whooper park stopped it; a
 //! finished follow-up (src/follow_up.rs) says so, with how many of the user's comments were addressed.
 //! When a review stops at a cause that stops every review, such as a setup script that cannot reach Docker,
 //! the round starts none of its remaining reviews: each waits, with that cause, and goes on the recheck
-//! list, while the reviews already running go on to their end. Right before reviews start, it asks
+//! list, while the reviews already running go on to their end. So does a review on a provider that had
+//! no room for it (env_place::QUOTA), which is no failure: it waits, as do the rest, with the cause
+//! provider_full, whose rows say "held: the provider has no room", and a later round tries again.
+//! Right before reviews start, it asks
 //! GitHub in one read whether their PRs are still open, and what each one's base is now (look_now): a
 //! merged or closed PR's review does not start, which is no failure and sends no notification, and a
 //! review whose base changed since it was queued, as after its parent PR merged, fetches the base
@@ -169,12 +173,16 @@ fn finishing(state: &Path, item: &Object) -> bool {
 /// How many reviews a round runs at once while a busy Mac holds it lower.
 const LIGHT_PARALLEL: usize = 2;
 
-/// How many reviews may run now, with why when that is fewer than [review] parallel: at most
-/// LIGHT_PARALLEL when the 1-minute load average is above [review] busy_load_per_cpu times the CPU
-/// cores, since then reviews running at once slow each other down, and the connections step's
-/// language servers run out of time.
+/// How many reviews may run now, with why when that is fewer than the limit: [review]
+/// provider_parallel when eevee's config runs reviews on a provider, whose environments hold their
+/// load; else [review] local_parallel, or at most LIGHT_PARALLEL when the 1-minute load average is
+/// above [review] busy_load_per_cpu times the CPU cores, since then reviews running at once slow each
+/// other down, and the connections step's language servers run out of time.
 fn parallel_for(whooper: &Whooper) -> (usize, Option<String>) {
-    let parallel = whooper.limits.parallel;
+    if config::provider_for("review").is_ok_and(|p| p.is_some()) {
+        return (whooper.limits.provider_parallel, None);
+    }
+    let parallel = whooper.limits.local_parallel;
     if parallel <= LIGHT_PARALLEL {
         return (parallel, None);
     }
@@ -1291,6 +1299,13 @@ pub fn round(user: bool) -> Result<()> {
                 {
                     println!("review of {pr} stopped: parked by the user");
                     "failed"
+                }
+                // The provider had no room for it, which is no failure: it waits for a later round,
+                // as the rest of the queue does, with the cause provider_full.
+                Ended::Exited(crate::review::env_place::QUOTA) => {
+                    println!("review of {pr} held: {}", status::NO_ROOM);
+                    blocked = blocked.or_else(|| Some(status::failure_cause("quota", "")));
+                    "waiting"
                 }
                 Ended::Exited(_) => {
                     println!("review of {pr} failed");

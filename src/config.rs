@@ -35,11 +35,19 @@ pub const FIXES_TIMEOUT_MINUTES: f64 = 30.0;
 /// the user waits on it, and Devin gives up a silent stream after 4 minutes on its own.
 pub const REVIEW_STALL_MINUTES: f64 = 10.0;
 pub const ASK_STALL_MINUTES: f64 = 5.0;
-/// How many reviews a round runs at once when the config's [review] leaves out parallel, and the most
-/// it may set: each review holds two worktrees and its setup script's services, such as databases, and
-/// its steps start language servers and test runs.
+/// How many reviews a round runs at once on this Mac when the config's [review] leaves out
+/// local_parallel, and the most it may set: each review holds two worktrees and its setup script's
+/// services, such as databases, and its steps start language servers and test runs.
 pub const REVIEW_PARALLEL: i64 = 3;
 pub const MAX_REVIEW_PARALLEL: i64 = 8;
+/// How many reviews a round runs at once when they run on a provider and the config's [review] leaves
+/// out provider_parallel, and the most it may set. The provider's environments hold the setup and the
+/// agents, so the Mac keeps only each review's fetch, checkouts, GitHub reads, and connections step;
+/// each review still holds a setup environment, then the agent's and one for each step that runs the
+/// PR's code, at 4 CPUs each, so 5 stays within a small team's quota, and a quota refusal holds the
+/// rest (src/round.rs). 32 bounds what the Mac's side of the reviews still runs at once.
+pub const PROVIDER_PARALLEL: i64 = 5;
+pub const MAX_PROVIDER_PARALLEL: i64 = 32;
 /// How many sessions of the review agent each review runs at once, when the config's [review] leaves
 /// out sessions, and the most it may set (src/sessions.rs). Two sessions of one model catch findings a
 /// single bad session leaks; each extra session holds its own two worktrees and setup script's services.
@@ -297,7 +305,10 @@ pub struct Limits {
     /// [review] and [ask] stall_minutes.
     pub review_stall: f64,
     pub ask_stall: f64,
-    pub parallel: usize,
+    /// [review] local_parallel and provider_parallel: how many reviews a round runs at once on this
+    /// Mac, and on a provider (round::parallel_for).
+    pub local_parallel: usize,
+    pub provider_parallel: usize,
     /// [review] sessions: the review agent's sessions per review, merged by code (src/sessions.rs).
     pub sessions: usize,
     /// [swarm] agents, angles, and timeout_minutes: how many agents whooper swarm starts, the angles
@@ -398,8 +409,10 @@ fn shown(value: &Value) -> String {
 
 /// Fails unless the config's `ai`, when it has one, and each AI its [jobs] names for one of JOBS, is
 /// one Whooper runs, and each of [poll],
-/// [review], and [ask] timeout_minutes is a time limit its command can use, [review] parallel a
-/// whole number from 1 to MAX_REVIEW_PARALLEL, [review] busy_load_per_cpu a number, 0 or more,
+/// [review], and [ask] timeout_minutes is a time limit its command can use, [review] local_parallel
+/// (or parallel, its old name, which the check warns to rename) a whole number from 1 to
+/// MAX_REVIEW_PARALLEL, [review] provider_parallel one from 1 to MAX_PROVIDER_PARALLEL, [review]
+/// busy_load_per_cpu a number, 0 or more,
 /// [review] go_cache a folder's path, [review] go_cache_gb and node_modules_gb numbers above 0,
 /// [cache] history_days a
 /// whole number, 0 or more, [cache] clone_gb a number above 0, each [[review.skill_sets]] a
@@ -494,13 +507,33 @@ pub fn check(values: &Object) -> Result<Limits> {
             config_path().display()
         )
     };
-    let parallel = match table(values, "review").get("parallel") {
+    // [review] parallel, local_parallel's old name, counts while local_parallel is absent.
+    let review_table = table(values, "review");
+    let key = if review_table.contains_key("local_parallel") {
+        "local_parallel"
+    } else {
+        "parallel"
+    };
+    let local_parallel = match review_table.get(key) {
         None => Some(REVIEW_PARALLEL),
         given => whole(given),
     };
-    let Some(parallel) = parallel.filter(|n| (1..=MAX_REVIEW_PARALLEL).contains(n)) else {
+    let Some(local_parallel) = local_parallel.filter(|n| (1..=MAX_REVIEW_PARALLEL).contains(n))
+    else {
         fail!(
-            "whooper: [review] parallel takes a whole number of reviews from 1 to {MAX_REVIEW_PARALLEL}; see {}",
+            "whooper: [review] {key} takes a whole number of reviews from 1 to {MAX_REVIEW_PARALLEL}; see {}",
+            config_path().display()
+        )
+    };
+    let provider_parallel = match review_table.get("provider_parallel") {
+        None => Some(PROVIDER_PARALLEL),
+        given => whole(given),
+    };
+    let Some(provider_parallel) =
+        provider_parallel.filter(|n| (1..=MAX_PROVIDER_PARALLEL).contains(n))
+    else {
+        fail!(
+            "whooper: [review] provider_parallel takes a whole number of reviews from 1 to {MAX_PROVIDER_PARALLEL}; see {}",
             config_path().display()
         )
     };
@@ -657,7 +690,13 @@ pub fn check(values: &Object) -> Result<Limits> {
     let swarm_timeout = minutes("swarm")?;
     let fixes_timeout = minutes("fixes")?.unwrap_or(FIXES_TIMEOUT_MINUTES);
     let local = local_settings(values)?;
-    let warnings = review_levels(values)?;
+    let mut warnings = review_levels(values)?;
+    if review_table.contains_key("parallel") {
+        warnings.push(format!(
+            "whooper: warning: [review] parallel is now named local_parallel; rename it in {}",
+            config_path().display()
+        ));
+    }
     let review_skip = steps("review", table(values, "review").get("skip"), &REVIEW_SKIP)?;
     for (table, agents) in [
         ("[swarm] agents", swarm_agents as usize),
@@ -677,7 +716,8 @@ pub fn check(values: &Object) -> Result<Limits> {
         ask,
         review_stall,
         ask_stall,
-        parallel: parallel as usize,
+        local_parallel: local_parallel as usize,
+        provider_parallel: provider_parallel as usize,
         sessions: sessions as usize,
         swarm_agents: swarm_agents as usize,
         swarm_angles,
@@ -1082,6 +1122,7 @@ pub fn settings_schema() -> Result<Value> {
 
 /// The config's values for the settings in the schema, with Whooper's defaults for what it leaves
 /// out, and the AI choices as the form shows them (ai_settings). A setting with neither is left out.
+/// [review] parallel, local_parallel's old name, shows as local_parallel while that is absent.
 /// runs_on, which is no setting, gives the CLI each of JOBS runs on.
 pub fn read_settings(values: &Object) -> Result<Value> {
     let mut all = values.clone();
@@ -1102,7 +1143,9 @@ pub fn read_settings(values: &Object) -> Result<Value> {
     );
     with(
         "review",
-        json!({"parallel": REVIEW_PARALLEL, "sessions": REVIEW_SESSIONS, "stall_minutes": REVIEW_STALL_MINUTES, "skip": REVIEW_SKIP})
+        json!({"local_parallel": table(values, "review").get("parallel").cloned().unwrap_or(json!(REVIEW_PARALLEL)),
+               "provider_parallel": PROVIDER_PARALLEL, "sessions": REVIEW_SESSIONS,
+               "stall_minutes": REVIEW_STALL_MINUTES, "skip": REVIEW_SKIP})
             .as_object()
             .cloned()
             .unwrap(),
@@ -1199,6 +1242,14 @@ pub fn write_settings(values: &Value) -> Result<()> {
         .expect("the schema takes an object")
         .clone();
     let ai = values.remove("ai");
+    // A saved local_parallel takes the place of its old name, parallel.
+    if values
+        .get("review")
+        .is_some_and(|r| r.get("local_parallel").is_some())
+        && let Some(review) = document.get_mut("review").and_then(Item::as_table_mut)
+    {
+        review.remove("parallel");
+    }
     merge(document.as_table_mut(), &values);
     if let Some(Value::Object(ai)) = ai {
         save_ai(&mut document, &parse(&before, &path)?, &ai);
@@ -2043,50 +2094,83 @@ mod tests {
     }
 
     #[test]
-    fn a_round_runs_3_reviews_at_once_unless_review_parallel_says_1_to_8() {
-        let with = |parallel: Option<Value>| {
+    fn a_round_runs_3_reviews_at_once_here_and_5_on_a_provider_unless_review_says_otherwise() {
+        let with = |key: &str, parallel: Option<Value>| {
             let mut review = json!({"timeout_minutes": 45});
             if let Some(p) = parallel {
-                review["parallel"] = p;
+                review[key] = p;
             }
             check(&values(
                 json!({"jobs": {"review": "claude", "poll": "claude"}, "review": review}),
             ))
         };
-        assert_eq!(with(None).unwrap().parallel, 3);
-        for good in [1, 2, 8] {
-            assert_eq!(with(Some(json!(good))).unwrap().parallel, good as usize);
-        }
-        for bad in [
-            json!(0),
-            json!(9),
-            json!(-1),
-            json!(2.0),
-            json!("2"),
-            json!(true),
+        let limits = with("local_parallel", None).unwrap();
+        assert_eq!((limits.local_parallel, limits.provider_parallel), (3, 5));
+        assert!(limits.warnings.is_empty(), "{:?}", limits.warnings);
+        for (key, most) in [
+            ("local_parallel", MAX_REVIEW_PARALLEL),
+            ("parallel", MAX_REVIEW_PARALLEL),
+            ("provider_parallel", MAX_PROVIDER_PARALLEL),
         ] {
-            let e = with(Some(bad.clone())).err().expect("refused");
-            assert!(
-                e.message
-                    .contains("[review] parallel takes a whole number of reviews from 1 to 8"),
-                "{bad}: {}",
-                e.message
-            );
+            for good in [1, 2, most] {
+                let limits = with(key, Some(json!(good))).unwrap();
+                let got = match key {
+                    "provider_parallel" => limits.provider_parallel,
+                    _ => limits.local_parallel,
+                };
+                assert_eq!(got, good as usize, "{key}");
+            }
+            for bad in [
+                json!(0),
+                json!(most + 1),
+                json!(-1),
+                json!(2.0),
+                json!("2"),
+                json!(true),
+            ] {
+                let e = with(key, Some(bad.clone())).err().expect("refused");
+                assert!(
+                    e.message.contains(&format!(
+                        "[review] {key} takes a whole number of reviews from 1 to {most}"
+                    )),
+                    "{key} {bad}: {}",
+                    e.message
+                );
+            }
+            // The settings form's schema gives the same bounds.
+            if key != "parallel" {
+                let schema = &settings_schema().unwrap()["properties"]["review"]["properties"][key];
+                assert_eq!(
+                    (&schema["minimum"], &schema["maximum"], &schema["type"]),
+                    (&json!(1), &json!(most), &json!("integer"))
+                );
+            }
         }
-        // The settings form's schema gives the same bounds and the same default.
-        let parallel =
-            &settings_schema().unwrap()["properties"]["review"]["properties"]["parallel"];
+        // parallel, local_parallel's old name, still counts with a warning to rename it, and gives
+        // way to local_parallel.
+        let old = with("parallel", Some(json!(2))).unwrap();
+        assert!(
+            old.warnings[0].contains("[review] parallel is now named local_parallel"),
+            "{:?}",
+            old.warnings
+        );
+        let both = check(&values(json!({"jobs": {"review": "claude", "poll": "claude"},
+                                       "review": {"timeout_minutes": 45, "parallel": 2, "local_parallel": 4}})))
+        .unwrap();
+        assert_eq!(both.local_parallel, 4);
+        let read = |review: Value| read_settings(&values(json!({ "review": review }))).unwrap();
+        let defaults = read(json!({"timeout_minutes": 45}));
         assert_eq!(
             (
-                &parallel["minimum"],
-                &parallel["maximum"],
-                &parallel["type"]
+                &defaults["review"]["local_parallel"],
+                &defaults["review"]["provider_parallel"]
             ),
-            (&json!(1), &json!(MAX_REVIEW_PARALLEL), &json!("integer"))
+            (&json!(REVIEW_PARALLEL), &json!(PROVIDER_PARALLEL))
         );
+        assert_eq!(read(json!({"parallel": 2}))["review"]["local_parallel"], 2);
         assert_eq!(
-            read_settings(&values(json!({"review": {"timeout_minutes": 45}}))).unwrap()["review"]["parallel"],
-            json!(REVIEW_PARALLEL)
+            read(json!({"parallel": 2, "local_parallel": 4}))["review"]["local_parallel"],
+            4
         );
     }
 
@@ -2256,7 +2340,8 @@ mod tests {
                 ask: 10.0,
                 review_stall: REVIEW_STALL_MINUTES,
                 ask_stall: ASK_STALL_MINUTES,
-                parallel: 3,
+                local_parallel: 3,
+                provider_parallel: 5,
                 sessions: 1,
                 busy_load_per_cpu: 1.5,
                 go_cache_gb: 20.0,
@@ -2294,7 +2379,8 @@ mod tests {
                 ask: 10.0,
                 review_stall: REVIEW_STALL_MINUTES,
                 ask_stall: ASK_STALL_MINUTES,
-                parallel: 3,
+                local_parallel: 3,
+                provider_parallel: 5,
                 sessions: 1,
                 busy_load_per_cpu: 1.5,
                 go_cache_gb: 20.0,

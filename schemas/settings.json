@@ -139,12 +139,19 @@
           "type": "number",
           "exclusiveMinimum": 0
         },
-        "parallel": {
-          "title": "Reviews at once",
-          "description": "How many reviews a round runs at the same time, in the order it chose them. Each holds two checkouts of the repository and whatever its setup script starts, such as databases. From 1 to 8; 3 when left out.",
+        "local_parallel": {
+          "title": "Reviews at once on this Mac",
+          "description": "How many reviews a round runs at the same time on this Mac, in the order it chose them. Each holds two checkouts of the repository and whatever its setup script starts, such as databases. From 1 to 8; 3 when left out.",
           "type": "integer",
           "minimum": 1,
           "maximum": 8
+        },
+        "provider_parallel": {
+          "title": "Reviews at once on a provider",
+          "description": "How many reviews a round runs at the same time when eevee's config runs reviews on a provider. Each holds a setup environment, then the agent's and one for each step that runs the PR's code, so size it to your team's quota there; a review the provider has no room for waits for a later round. From 1 to 32; 5 when left out.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 32
         },
         "sessions": {
           "title": "Agent sessions per review",

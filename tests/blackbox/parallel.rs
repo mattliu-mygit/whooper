@@ -1,4 +1,4 @@
-//! Black-box tests of a round that runs reviews at once ([review] parallel): how many run together and
+//! Black-box tests of a round that runs reviews at once ([review] local_parallel): how many run together and
 //! in which order they start, a stop of every one, within Prompting Time's bounds, and what a stopped
 //! round reports, a setup script that fails at a cause that stops
 //! every review, and the clone's fetches and checkouts, which the reviews take turns at.
@@ -24,7 +24,7 @@ pub(crate) fn fake_prs(w: &Whooper, prs: &[i64], parallel: usize, review: &str) 
     w.set_config(
         "timeout_minutes = 45\n",
         // The Mac's own load never holds the round below parallel here: busy_load_per_cpu is far above it.
-        &format!("timeout_minutes = 45\nparallel = {parallel}\nbusy_load_per_cpu = 1000\n"),
+        &format!("timeout_minutes = 45\nlocal_parallel = {parallel}\nbusy_load_per_cpu = 1000\n"),
     );
     let mut urls = String::new();
     for &number in prs {

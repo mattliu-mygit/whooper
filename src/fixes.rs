@@ -400,37 +400,46 @@ fn applies(folder: &Path, head: &str, patches: &[&Path]) -> bool {
 }
 
 /// The run's fixes for whooper show: `jobs`, each generation oldest first, with its number, the ask
-/// that makes it, and its status: fixing until Whooper read its fixes.json, then done, or failed with
-/// why when the ask ended without one it could read; and `comments`, by comment ID, the
+/// that makes it, and its status: fixing while the newest ask that collects into it asks (its own, or
+/// a follow-up in its conversation), then done once Whooper read its fixes.json, or failed with why
+/// when that ask ended without one it could read; and `comments`, by comment ID, the
 /// newest fix of each, with its status, reason, commit, tests_run, patch (the patch's text), whether
 /// it applies alone and what it depends on, whether it is stale, made for a text the comment no longer
 /// has, and whether it is included: the user's choice in drafts.json (fix_included), else whether it
 /// is fixed, current, and applies alone.
 pub fn read_all(run: &Path) -> Value {
-    let asks: Vec<Value> = crate::ask::ask_files(run)
+    let all: Vec<Value> = crate::ask::ask_files(run)
         .iter()
         .filter_map(|p| crate::ask::read_ask(p))
-        .filter(|a| a["fixes"].is_u64())
         .collect();
     let drafts = crate::submit::read_drafts(run).unwrap_or_default();
     let now = crate::prompt::draft_comments(run).unwrap_or_default();
     let (mut jobs, mut comments) = (Vec::new(), Object::new());
     for n in generations(run) {
-        let Some(ask) = asks.iter().find(|a| a["fixes"] == json!(n)) else {
+        let Some(ask) = all.iter().find(|a| a["fixes"] == json!(n)) else {
             continue;
         };
+        // The newest ask that collects into this generation: a follow-up in the fix conversation
+        // collects into the newest one, so its status is the generation's while it asks.
+        let latest = all
+            .iter()
+            .rfind(|a| {
+                let root = all.iter().find(|r| r["id"] == a["thread"]);
+                collects_into(run, a, root) == Some(n)
+            })
+            .unwrap_or(ask);
         let into = folder(run, n);
         let result = fsx::read_json(&into.join(RESULT));
-        let (status, problem) = match (&result, ask["status"].as_str()) {
+        let (status, problem) = match (&result, latest["status"].as_str()) {
+            (_, Some("asking")) => ("fixing", Value::Null),
             // Whooper reads fixes.json just before the ask's record says it ended.
             (Some(r), _) if r["problem"].is_null() => ("done", Value::Null),
             (Some(r), _) => ("failed", r["problem"].clone()),
-            (None, Some("asking")) => ("fixing", Value::Null),
             (None, Some("stopped")) => ("failed", json!("the fix agent was stopped")),
             (None, _) => (
                 "failed",
                 json!(
-                    ask["error"]
+                    latest["error"]
                         .as_str()
                         .unwrap_or("the fix agent ended without its fixes")
                 ),

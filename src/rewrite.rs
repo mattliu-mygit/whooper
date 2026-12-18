@@ -131,9 +131,9 @@ const WORDS: [&str; 6] = [
 ];
 
 /// whooper rewrite-places <run-id>: rewrites the places to look of a finished review in plain words
-/// and prints what it did; --item <run-id> several times rewrites each, at most [review] parallel at
-/// once, the rest queued, and prints one result for each. <run-id> --stop stops a rewrite that runs, or
-/// one still queued.
+/// and prints what it did; --item <run-id> several times rewrites each, at most [review]
+/// local_parallel at once, the rest queued, and prints one result for each. <run-id> --stop stops a
+/// rewrite that runs, or one still queued.
 pub fn rewrite_places(args: &[String]) -> Result<()> {
     command(Job::Places, args)
 }
@@ -228,8 +228,8 @@ fn write_record(job: Job, run: &Path, record: &Value) -> Result<()> {
 }
 
 /// Runs the job on several reviews, each in a whooper <command> of its own, so --stop stops one
-/// without the rest: each is queued first, and at most [review] parallel run at once. A review the job
-/// already runs on, or stopped while queued, is left alone with why.
+/// without the rest: each is queued first, and at most [review] local_parallel run at once. A review
+/// the job already runs on, or stopped while queued, is left alone with why.
 fn batch(job: Job, whooper: &Whooper, runs: &[String]) -> Result<Vec<Result<String>>> {
     let mut done: Vec<Option<Result<String>>> = runs.iter().map(|_| None).collect();
     let mut todo = Vec::new();
@@ -252,7 +252,7 @@ fn batch(job: Job, whooper: &Whooper, runs: &[String]) -> Result<Vec<Result<Stri
     let results = std::sync::Mutex::new(Vec::new());
     let me = fsx::me()?;
     std::thread::scope(|scope| {
-        for _ in 0..whooper.limits.parallel.max(1) {
+        for _ in 0..whooper.limits.local_parallel.max(1) {
             scope.spawn(|| {
                 loop {
                     if proc::stopping() {

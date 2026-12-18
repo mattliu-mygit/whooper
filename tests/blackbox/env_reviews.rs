@@ -1322,3 +1322,207 @@ fn without_node_in_the_image_the_connections_step_links_typescript_by_name_searc
         "{graph}"
     );
 }
+
+/// Has w's rounds review PRs prs on the fake provider (crate::parallel::fake_prs, whose agent
+/// runs review, lines of sh, in each review run), at most provider_parallel at once, with
+/// local_parallel 1 and busy_load_per_cpu 0, which hold a round on this Mac to 1 review at once and
+/// which a round on a provider uses neither of.
+fn provider_round(w: &Whooper, prs: &[i64], provider_parallel: usize, review: &str) {
+    crate::parallel::fake_prs(w, prs, 1, review);
+    w.set_config(
+        "busy_load_per_cpu = 1000\n",
+        &format!("busy_load_per_cpu = 0\nprovider_parallel = {provider_parallel}\n"),
+    );
+    fs::write(
+        w.root().join("eevee.toml"),
+        format!(
+            "[providers.fake]\ncommand = [\"{}\"]\n\n[whooper]\nreview = \"fake\"\n",
+            env!("CARGO_BIN_EXE_whooper-fake-provider")
+        ),
+    )
+    .unwrap();
+    fs::write(
+        w.config.parent().unwrap().join("env.json"),
+        json!({"image": "registry.example.com/whooper-review:1", "review_network": {"mode": "off"}})
+            .to_string(),
+    )
+    .unwrap();
+    w.set_config(
+        "[repos.\"sample-org/plain-repo\"]\n",
+        "[repos.\"sample-org/plain-repo\"]\nenvironment = \"env.json\"\n",
+    );
+}
+
+/// whooper round for provider_round's Whooper, whose provider answers quota while <root>/quota
+/// exists (whooper-fake-provider's FAKE_PROVIDER_QUOTA).
+fn provider_round_command(w: &Whooper) -> std::process::Command {
+    let root = w.root();
+    let mut command = w.command(&["round"]);
+    command
+        .env("EEVEE_CONFIG", root.join("eevee.toml"))
+        .env("FAKE_PROVIDER_STATE", root.join("provider"))
+        .env("FAKE_PROVIDER_LOG", root.join("provider.log"))
+        .env("FAKE_PROVIDER_QUOTA", root.join("quota"))
+        .env(
+            "FAKE_PROVIDER_SECRET_CLAUDE_CODE_OAUTH_TOKEN",
+            CLAUDE_SECRET,
+        );
+    command
+}
+
+/// Each review in last-round.json as (PR number, outcome), sorted.
+fn round_outcomes(w: &Whooper) -> Vec<(i64, String)> {
+    let mut all: Vec<(i64, String)> = read_json(&w.state.join("last-round.json"))["reviews"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            let pr = r["pr"].as_str().unwrap().rsplit('#').next().unwrap();
+            (pr.parse().unwrap(), r["outcome"].as_str().unwrap().into())
+        })
+        .collect();
+    all.sort();
+    all
+}
+
+#[test]
+fn a_round_on_a_provider_runs_provider_parallel_reviews_at_once_whatever_the_macs_load() {
+    let w = Whooper::new();
+    let agents = w.root().join("agents");
+    let (d, gate) = (agents.display(), agents.join("gate"));
+    let g = gate.display();
+    // Each agent runs until the gate exists, so the test sees the three at once however slowly they
+    // start; its process ID names it, since the environment has no WHOOPER_RUN_ID.
+    provider_round(
+        &w,
+        &[12, 13, 14],
+        3,
+        &format!(
+            "mkdir -p '{d}/running'\ntouch \"{d}/running/$$\"\nls '{d}/running' | wc -l | tr -d ' ' >> '{d}/counts'\nn=0; while [ ! -e '{g}' ] && [ $n -lt 600 ]; do sleep 0.1; n=$((n+1)); done\nrm \"{d}/running/$$\""
+        ),
+    );
+    let log = w.root().join("log");
+    let mut round = Started::spawn(
+        provider_round_command(&w)
+            .stdout(fs::File::create(&log).unwrap())
+            .stderr(fs::File::create(w.root().join("log.err")).unwrap()),
+    );
+    wait_for("three reviews to run at once", || {
+        fs::read_dir(agents.join("running")).map_or(0, |d| d.count()) == 3
+            || round.0.try_wait().unwrap().is_some()
+    });
+    fs::write(&gate, "").unwrap();
+    let ended = ends(&mut round, 120);
+    let text =
+        fs::read_to_string(&log).unwrap() + &fs::read_to_string(w.root().join("log.err")).unwrap();
+    assert_eq!(ended, Some(0), "{text}");
+    assert!(!text.contains("the Mac is busy"), "{text}");
+    assert_eq!(
+        round_outcomes(&w),
+        [12, 13, 14].map(|n| (n, "reviewed".to_string())),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_provider_with_no_room_holds_the_round_and_a_later_round_reviews_without_a_failure() {
+    let w = Whooper::new();
+    provider_round(&w, &[12, 13], 1, "true");
+    let quota = w.root().join("quota");
+    fs::write(&quota, "").unwrap();
+    let out = provider_round_command(&w).output().unwrap();
+    let text =
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{text}");
+    // #12's setup environment found no room, which is no failure; #13 never started.
+    assert_eq!(
+        round_outcomes(&w),
+        [(12, "waiting".to_string()), (13, "waiting".to_string())],
+        "{text}"
+    );
+    assert!(
+        text.contains("review of sample-org/plain-repo#12 held: the provider has no room"),
+        "{text}"
+    );
+    let head = fs::read_to_string(w.fakes.join("head")).unwrap();
+    let record = read_json(&w.state.join(format!(
+        "prs/sample-org-plain-repo-12/{}.first_review.json",
+        head.trim()
+    )));
+    assert_eq!(
+        (&record["status"], &record["failures"]),
+        (&json!("waiting"), &json!(0))
+    );
+    for pr in [12, 13] {
+        assert!(
+            w.state
+                .join(format!("rechecks/sample-org-plain-repo-{pr}.json"))
+                .exists()
+        );
+    }
+    let status = w.status();
+    for pr in [12, 13] {
+        let row = status["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| {
+                i["detail"]
+                    .as_str()
+                    .is_some_and(|d| d.contains(&format!("#{pr} ·")))
+            })
+            .cloned()
+            .unwrap_or(Value::Null);
+        assert!(
+            row["detail"]
+                .as_str()
+                .is_some_and(|d| d.ends_with(" · held: the provider has no room")),
+            "{row}"
+        );
+        assert_eq!(row["group"], "reviewing", "{row}");
+    }
+    // The provider has room again: the next round reviews both.
+    fs::remove_file(&quota).unwrap();
+    let out = provider_round_command(&w).output().unwrap();
+    let text =
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{text}");
+    assert_eq!(
+        round_outcomes(&w),
+        [(12, "reviewed".to_string()), (13, "reviewed".to_string())],
+        "{text}"
+    );
+}
+
+/// eevee retries an agent step's quota, three times, before the review ends as held.
+#[test]
+fn an_agent_step_the_provider_has_no_room_for_waits_instead_of_failing() {
+    let p = OnProvider::new(Some(
+        json!({"image": "registry.example.com/whooper-review:1",
+                                         "review_network": {"mode": "off"}}),
+    ));
+    agent(&p.w, "");
+    fs::write(p.w.root().join("quota"), "snapshot").unwrap();
+    let out = p
+        .command()
+        .env("FAKE_PROVIDER_QUOTA", p.w.root().join("quota"))
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(75), "{err}");
+    assert!(
+        err.contains("has no room for the review agent's environment"),
+        "{err}"
+    );
+    let run = only_run(&p);
+    assert_eq!(
+        read_json(&run.join("waiting.json")),
+        json!({"id": "provider_full", "summary": "The provider has no room", "scope": "pr"})
+    );
+    assert!(!run.join("failure.txt").exists());
+    assert!(
+        p.w.state
+            .join("rechecks/sample-org-plain-repo-12.json")
+            .exists()
+    );
+}

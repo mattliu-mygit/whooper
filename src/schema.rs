@@ -467,7 +467,7 @@ mod tests {
     }
 
     /// The actions that run until their work ends, which can't be bounded: rewrite-places and explain
-    /// run a batch of --items in waves of [review] parallel agents. Prompting Time gives them its
+    /// run a batch of --items in waves of [review] local_parallel agents. Prompting Time gives them its
     /// 6-hour backstop. check returns once its round started its reviews, and a kill leaves the round,
     /// whooper run's, going.
     const UNBOUNDED: [&str; 2] = ["rewrite-places", "explain"];

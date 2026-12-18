@@ -41,7 +41,8 @@ describe("the Settings tab", () => {
     expect(field("Reviews", "Advanced")).toHaveValue("Same as above");
     expect(field("Review model", "Devin")).toHaveValue("claude-opus-4-high");
     expect(field("Review skills")).toHaveValue("code-review");
-    expect(field("Reviews at once")).toHaveValue(3);
+    expect(field("Reviews at once on this Mac")).toHaveValue(3);
+    expect(field("Reviews at once on a provider")).toHaveValue(5);
     // Left out of config.toml with no default, so it shows empty and saves nothing.
     expect(field("Most one review may spend")).toHaveValue(null);
     expect(save()).toBeDisabled();
@@ -140,17 +141,27 @@ describe("the Settings tab", () => {
     expect(field("Reviews", "Advanced")).toHaveValue("Codex CLI");
   });
 
-  it("takes 1 to 8 reviews at once, and saves only that change", async () => {
+  it("takes 1 to 8 reviews at once on this Mac, and saves only that change", async () => {
     const host = await openSettings();
     for (const [value, problem] of [["0", "Enter 1 or more."], ["9", "Enter 8 or less."], ["2.5", "Enter a whole number."]]) {
-      fireEvent.input(field("Reviews at once"), value);
+      fireEvent.input(field("Reviews at once on this Mac"), value);
       expect(screen.getByText(problem)).toBeInTheDocument();
       expect(save()).toBeDisabled();
     }
-    fireEvent.input(field("Reviews at once"), "5");
+    fireEvent.input(field("Reviews at once on this Mac"), "5");
     fireEvent.click(save());
-    await waitFor(() => expect(host.calls("save-settings")).toEqual([[JSON.stringify({ review: { parallel: 5 } })]]));
-    expect(await screen.findByText("Saved. The next round runs up to 5 reviews at once; a round already running keeps its number.")).toBeInTheDocument();
+    await waitFor(() => expect(host.calls("save-settings")).toEqual([[JSON.stringify({ review: { local_parallel: 5 } })]]));
+    expect(await screen.findByText("Saved. The next round on this Mac runs up to 5 reviews at once; a round already running keeps its number.")).toBeInTheDocument();
+  });
+
+  it("takes 1 to 32 reviews at once on a provider", async () => {
+    const host = await openSettings();
+    fireEvent.input(field("Reviews at once on a provider"), "33");
+    expect(screen.getByText("Enter 32 or less.")).toBeInTheDocument();
+    fireEvent.input(field("Reviews at once on a provider"), "12");
+    fireEvent.click(save());
+    await waitFor(() => expect(host.calls("save-settings")).toEqual([[JSON.stringify({ review: { provider_parallel: 12 } })]]));
+    expect(await screen.findByText("Saved. The next round on a provider runs up to 12 reviews at once; a round already running keeps its number.")).toBeInTheDocument();
   });
 
   it("reverts unsaved changes", async () => {
@@ -231,8 +242,8 @@ describe("the Settings tab", () => {
   it("words when each kind of change applies", () => {
     expect(appliesWhen({ ask: { timeout_minutes: 5 } }, null)).toBe("Saved. The next question you ask uses the new time limit.");
     expect(appliesWhen({ schedule: { start: "09:00" } }, null)).toBe("Saved. The new schedule times the next round whooper-run sets.");
-    expect(appliesWhen({ review: { timeout_minutes: 30, parallel: 2 } }, null)).toBe(
-      "Saved. Each poll and review that starts from now on uses the new settings; one already running keeps the old ones. The next round runs up to 2 reviews at once; a round already running keeps its number.",
+    expect(appliesWhen({ review: { timeout_minutes: 30, local_parallel: 2 } }, null)).toBe(
+      "Saved. Each poll and review that starts from now on uses the new settings; one already running keeps the old ones. The next round on this Mac runs up to 2 reviews at once; a round already running keeps its number.",
     );
   });
 });

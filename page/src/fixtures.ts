@@ -1338,7 +1338,7 @@ export function settings(): Record<string, unknown> {
       claude: { review_model: "opus", poll_model: "sonnet" },
       devin: { review_model: "claude-opus-4-high", poll_model: "claude-sonnet-4" },
     },
-    review: { timeout_minutes: 60, parallel: 3, skills: ["code-review"] },
+    review: { timeout_minutes: 60, local_parallel: 3, provider_parallel: 5, skills: ["code-review"] },
     ask: { timeout_minutes: 10 },
     sync: { interval_minutes: 15 },
     runs_on: { review: "claude", ask: "claude", poll: "claude", rewrite_places: "claude", swarm: "claude" },

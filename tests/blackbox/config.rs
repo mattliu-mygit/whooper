@@ -100,7 +100,7 @@ fn settings_get_fills_in_whoopers_defaults() {
             "ai": {"use": "Claude Code", "advanced": {"review": "Claude Code", "ask": SAME, "poll": "Claude Code", "rewrite_places": SAME, "swarm": SAME}},
             "agents": {"claude": {"review_model": "review-model", "poll_model": "poll-model", "budget_usd": 15},
                        "devin": {"review_model": "devin-review-model", "poll_model": "devin-poll-model"}},
-            "review": {"timeout_minutes": 45, "parallel": 3, "sessions": 1, "stall_minutes": 10.0, "skip": ["gaps", "mutation"], "skills": ["review-skill", "language-skill"]},
+            "review": {"timeout_minutes": 45, "local_parallel": 3, "provider_parallel": 5, "sessions": 1, "stall_minutes": 10.0, "skip": ["gaps", "mutation"], "skills": ["review-skill", "language-skill"]},
             "ask": {"timeout_minutes": 30, "stall_minutes": 5.0},
             "sync": {"interval_minutes": 15, "settle_minutes": 5},
             "swarm": {"agents": 4, "angles": ["inputs", "failures", "concurrency", "callers", "trust", "tests"]},
@@ -435,7 +435,7 @@ fn a_save_takes_the_ask_limits_whooper_ask_starts_on_and_refuses_the_rest() {
 #[test]
 fn a_save_takes_1_to_8_reviews_at_once_and_every_command_refuses_the_rest() {
     let w = Whooper::new();
-    let line = "parallel = 3                       # how many";
+    let line = "local_parallel = 3                 # how many";
     for (text, works) in [
         ("1", true),
         ("8", true),
@@ -444,13 +444,13 @@ fn a_save_takes_1_to_8_reviews_at_once_and_every_command_refuses_the_rest() {
         ("2.0", false),
     ] {
         use_config(&w, &example());
-        let values = format!(r#"{{"review": {{"parallel": {text}}}}}"#);
+        let values = format!(r#"{{"review": {{"local_parallel": {text}}}}}"#);
         let edited = example().replacen(line, &line.replace("3 ", &format!("{text} ")), 1);
         if works {
             w.ok(&["settings", "set", &values]);
             assert_eq!(config_text(&w), edited);
             assert_eq!(
-                settings(&w)["review"]["parallel"],
+                settings(&w)["review"]["local_parallel"],
                 text.parse::<i64>().unwrap()
             );
         } else {
@@ -458,12 +458,41 @@ fn a_save_takes_1_to_8_reviews_at_once_and_every_command_refuses_the_rest() {
             assert_eq!(config_text(&w), example());
             use_config(&w, &edited);
             assert!(
-                refused(&w, &["status"])
-                    .contains("[review] parallel takes a whole number of reviews from 1 to 8"),
+                refused(&w, &["status"]).contains(
+                    "[review] local_parallel takes a whole number of reviews from 1 to 8"
+                ),
                 "{text}"
             );
         }
     }
+}
+
+#[test]
+fn the_old_parallel_key_still_sets_reviews_at_once_here_with_a_warning_until_a_save_renames_it() {
+    let w = Whooper::new();
+    let line = "local_parallel = 3                 # how many";
+    use_config(
+        &w,
+        &example().replacen(line, "parallel = 2                       # how many", 1),
+    );
+    let out = w.run(&["status"]);
+    assert!(out.status.success(), "{}", err(&out));
+    assert!(
+        err(&out).contains(&format!(
+            "whooper: warning: [review] parallel is now named local_parallel; rename it in {}",
+            w.config.display()
+        )),
+        "{}",
+        err(&out)
+    );
+    assert_eq!(settings(&w)["review"]["local_parallel"], 2);
+    // A save of local_parallel takes the old line's place, and the warning goes.
+    w.ok(&["settings", "set", r#"{"review": {"local_parallel": 4}}"#]);
+    let text = config_text(&w);
+    assert!(!text.contains("\nparallel ="), "{text}");
+    assert!(text.contains("local_parallel = 4"), "{text}");
+    let out = w.run(&["status"]);
+    assert!(!err(&out).contains("warning"), "{}", err(&out));
 }
 
 #[test]

@@ -33,7 +33,8 @@
 //! failure, and exits 0. On exit, any other run that did not finish first counts as
 //! a failure in its record and leaves why as failure.txt, with the cause in failure.json, and its work
 //! item goes on the recheck list unless the list holds the PR or the user skipped the review, so later
-//! rounds retry it until a review at its head is done or has failed 3 times there; then the
+//! rounds retry it until a review at its head is done or has failed 3 times there; one whose provider
+//! had no room (env_place::QUOTA) counts no failure and waits instead, with waiting.json; then the
 //! repo's teardown script runs (the run directory keeps what the setup and teardown scripts print as
 //! setup.log and teardown.log), the worktrees are put back as committed for the next review, and the
 //! lock, with work/, goes away. A review killed before then, as when its round stops and the review has
@@ -53,10 +54,10 @@
 //! merge in code, a check session settling each disputed one (src/sessions.rs); the review is still one
 //! of the reviews a round runs at once.
 //!
-//! Reviews of different PRs run side by side, as whooper round runs up to [review] parallel at once:
-//! each has its own run directory, checkout folder, lock, and environment for its setup script. They
-//! take turns at the repo's clone for the fetch and checkouts and for cleaning them, and at most
-//! LANGUAGE_SERVERS run the connections step at a time.
+//! Reviews of different PRs run side by side, as whooper round runs up to [review] local_parallel at
+//! once, or provider_parallel on a provider: each has its own run directory, checkout folder, lock,
+//! and environment for its setup script. They take turns at the repo's clone for the fetch and
+//! checkouts and for cleaning them, and at most LANGUAGE_SERVERS run the connections step at a time.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -2237,6 +2238,27 @@ impl Review {
                 self.not_reviewed(&state_on_github);
                 self.finish();
                 return Ok(());
+            }
+            // A provider with no room for the review's environments is no failure: the review waits
+            // for a later round, on the recheck list, its record's failures as they were, with
+            // waiting.json written after the list, so its row reads no rerun the user queued.
+            if e.code == env_place::QUOTA && self.local.is_none() {
+                let state = &self.whooper.state;
+                let _ = write_record(state, &self.item, "waiting");
+                if !crate::intent::parked(
+                    state,
+                    str_of(&self.item, "repo").unwrap_or_default(),
+                    self.item.get("pr").and_then(Value::as_i64).unwrap_or(0),
+                ) {
+                    let _ = list_failed(state, &self.item);
+                }
+                if self.has_run {
+                    let cause = failure_cause("quota", "");
+                    let _ =
+                        fsx::write_file(&self.run.join("waiting.json"), &cause.to_string(), false);
+                }
+                self.finish();
+                return Err(Exit::new(e.code, ""));
             }
             let stopped_by_user = self.run.join(STOPPED_BY_USER).exists();
             let reason = if e.code == 130 && stopped_by_user {
