@@ -6,6 +6,7 @@ import { NAME_RUN, reviewRecords } from "../fixtures";
 import type { Ask } from "../protocol";
 import { ASK_WIDTH, askWidth } from "./askWidth";
 import { DRAFT_PREFIX } from "./answerDrafts";
+import { threadName } from "./Ask";
 import { enabled, fireEvent, follows, openReview, press, SLOW, walkthrough } from "../test/review";
 
 const RUN = NAME_RUN;
@@ -368,6 +369,13 @@ describe("swarm mode", () => {
     for (const title of ["Failure paths", "Concurrency and ordering", "Callers and stored data"])
       expect(within(panel()!).getByRole("button", { name: new RegExp(`Swarm · ${title}`) })).toBeInTheDocument();
   }, 30_000);
+
+  it("names the change capture's and the fix agent's conversations by what they do, not as swarm agents", () => {
+    const first = (angle: string, title: string): Ask => ({ id: 1, thread: 1, finding: null, question: "brief", swarm: { angle, title } });
+    expect(threadName(first("inputs", "Edge-case inputs"))).toBe("Swarm · Edge-case inputs");
+    expect(threadName(first("capture", "Change capture"))).toBe("Change capture");
+    expect(threadName(first("fixes", "Fixes"))).toBe("Fixes");
+  });
 
   it("says why when the swarm cannot start", async () => {
     openReview(RUN, {}, { refuse: (action) => (action === "swarm" ? "whooper-swarm: the inputs agent's ask ended before it started (exit 1): the review is still running" : null) });

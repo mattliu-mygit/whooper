@@ -4,7 +4,7 @@ import { Composer, EmptyState, ErrorNotice, Message, Queue, Quote, StatusLine, S
 import { createFeedback, FeedbackLine, SLOW_MS } from "../feedback";
 import { overlayOpen, typing } from "../keys";
 import { readPatch, showsLine } from "../patch";
-import { askStatus, type Ask, type Review } from "../protocol";
+import { askStatus, type Ask, type Review, type SwarmAngle } from "../protocol";
 import { createSameMemo } from "../same";
 import { askThreads, type AskQueue, type PageStore } from "../store";
 import { aiLabel, answerMarkdown, PROGRESS_TICK_MS, progressWords, TITLE } from "../text";
@@ -553,7 +553,7 @@ function AskItem(props: { store: PageStore; ask: Ask; quote: string | null; from
         >
           {(swarm) => (
             <details class="ask-swarm-brief">
-              <summary>{`Swarm agent · ${swarm().title}: try to break this PR`}</summary>
+              <summary>{agentHeading(swarm())}</summary>
               <p class="sc-plain">{props.ask.question}</p>
             </details>
           )}
@@ -695,7 +695,18 @@ export function ResizeHandle(props: { width: AskWidth; shown: () => number; max:
 /** What a conversation in the panel's list says beside its first question: how many questions it
  * has, and how its last one stands when it has no answer. */
 /** How a conversation is named in the panel's list: a swarm agent's by its angle, a question by its text. */
-export const threadName = (first: Ask) => (first.swarm ? `Swarm · ${first.swarm.title}` : first.question);
+/** What each agent that runs as a swarm's does, by its angle: the change capture's and the fix agent's
+ * (src/swarm.rs CAPTURE, FIXES) aren't the swarm's, which each try to break the PR. */
+const OWN_AGENTS: Record<string, { heading: string; thread: string }> = {
+  capture: { heading: "Change capture: run the change at the base and the head, and show what differs", thread: "Change capture" },
+  fixes: { heading: "Fix agent: fix each included comment that has one clear answer", thread: "Fixes" },
+};
+
+const agentHeading = (swarm: SwarmAngle) =>
+  OWN_AGENTS[swarm.angle]?.heading ?? `Swarm agent · ${swarm.title}: try to break this PR`;
+
+export const threadName = (first: Ask) =>
+  first.swarm ? (OWN_AGENTS[first.swarm.angle]?.thread ?? `Swarm · ${first.swarm.title}`) : first.question;
 
 function otherLabel(thread: Ask[]): string {
   const count = thread.length === 1 ? "1 question" : `${thread.length} questions`;
