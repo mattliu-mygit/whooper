@@ -383,9 +383,9 @@ export function ConnectionsView(props: ViewProps) {
                               <p>
                                 <Show
                                   when={group.incoming}
-                                  fallback={<><code>{item().name}</code> {verb} <button type="button" class="walk-link" onClick={go}>{other().name}</button></>}
+                                  fallback={<><code>{item().name}</code> {verb} <button type="button" class="walk-link walk-link-code" onClick={go}>{other().name}</button></>}
                                 >
-                                  <button type="button" class="walk-link" onClick={go}>{other().name}</button> {verb} <code>{item().name}</code>
+                                  <button type="button" class="walk-link walk-link-code" onClick={go}>{other().name}</button> {verb} <code>{item().name}</code>
                                 </Show>
                               </p>
                               <p class="map-found">

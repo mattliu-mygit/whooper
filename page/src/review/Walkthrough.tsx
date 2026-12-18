@@ -924,7 +924,7 @@ function WalkthroughView(props: Props) {
   }
 
   return (
-    <div class="walkthrough" ref={fit.observe} hidden={!props.active} data-rail={railed() ? "" : undefined}>
+    <div class="walkthrough" ref={fit.observe} hidden={!props.active} data-rail={railed() ? "" : undefined} data-narrow={fit.narrow() ? "" : undefined}>
       <nav class="walk-nav" aria-label="Walkthrough">
         <Show
           when={!railed()}

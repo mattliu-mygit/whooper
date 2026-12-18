@@ -43,6 +43,23 @@ describe("the page's layout around code", () => {
   }, 30_000);
 });
 
+// The walkthrough's links, such as Explain this PR, were in the code's font, as if they were code.
+describe("the walkthrough's links", () => {
+  it("are in the page's font, and only a link that names code, such as a file and line, is in the code's", async () => {
+    openReview(RETRY_RUN);
+    await walkthrough();
+    const explain = await screen.findByRole("button", { name: "Explain this PR" }, SLOW);
+    const links = [explain, ...document.querySelectorAll<HTMLElement>(".walk-link:not(.walk-more)")];
+    expect(links.length).toBeGreaterThan(1);
+    for (const link of links) expect(getComputedStyle(link).fontFamily, link.textContent!).toBe("var(--s-font-body)");
+    const code = document.createElement("button");
+    code.className = "walk-link walk-link-code";
+    document.body.append(code);
+    expect(getComputedStyle(code).fontFamily).toBe("var(--s-code-font-family)");
+    code.remove();
+  }, 30_000);
+});
+
 // A long command in Checked once ran on past its column and over the words in Didn't check. jsdom
 // measures nothing, so this checks the rules that keep it in its column: the columns stack once
 // both don't fit at 16rem, each column and item may shrink below its longest word, and the words
@@ -253,6 +270,28 @@ describe("the outline beside a narrow review", () => {
     expect(view).toHaveAttribute("data-rail");
     resize(view, 1000);
     expect(view).not.toHaveAttribute("data-rail");
+  }, 30_000);
+
+  // In a narrow pane the column spans the walkthrough, so the folded Decide button floated over its
+  // text and buttons, such as Capture the change, wherever the walkthrough was scrolled.
+  it("leaves a strip under the walkthrough for the folded Decide button below 52rem, and none above it or once the bar opens", async () => {
+    openReview(RETRY_RUN);
+    await walkthrough();
+    const view = document.querySelector(".walkthrough")!;
+    const button = await screen.findByRole("button", { name: /^Decide/ }, SLOW);
+    const corner = button.closest(".decide-corner")!;
+    const main = corner.parentElement!;
+    Object.defineProperty(corner, "offsetHeight", { configurable: true, value: 52 });
+    for (const observed of observers) if (observed.elements.includes(corner)) observed.callback([], {} as ResizeObserver);
+    const strip = () => getComputedStyle(main).getPropertyValue("padding-block-end");
+    resize(view, 1000);
+    expect(strip()).not.toContain("--decide-corner-size");
+    resize(view, 500);
+    expect(strip()).toBe("calc(var(--decide-corner-size, 0px) + var(--s-space-32))");
+    // The opened bar sits under the walkthrough, not over it, so it needs no strip.
+    fireEvent.click(button);
+    expect(main.querySelector(".decide-corner")).toBeNull();
+    expect(strip()).not.toContain("--decide-corner-size");
   }, 30_000);
 
   it("stacks Places to look's list above the selected place below 44rem, and puts it back beside the place above", async () => {

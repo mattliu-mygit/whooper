@@ -201,7 +201,7 @@ function TitleRow(props: { store: PageStore; entry: StatusReview | null; onOpen(
  * The open review's header, which Prompting Time drew itself before page protocol 2: its version and
  * the commit it reviewed, then the PR's title (TitleRow), its place in its stack, "Stack · 2 of 5",
  * which opens the stack's panel, the PR's other versions (an earlier one only shows, since only the newest
- * can be submitted), Park with Undo, which also stops a review that runs, Remove, Rerun review, and
+ * can be submitted), Park with Undo, which also stops a review that runs, Rerun review, then Remove, and
  * banners for a removed review, an earlier version, new commits since the review, or a rebase that changed no code, and
  * the re-review or follow-up queued for the PR, with when it starts and Start now. Each button
  * runs the manifest's action for the run. Under the bar, a line says at once what the pressed button
@@ -367,17 +367,17 @@ export function ReviewHeader(props: {
                   </Button>
                 </Show>
               </Show>
+              <Show when={canRerun() && !stalled()}>
+                <Button variant={problem() || newCommits() ? "primary" : "plain"} disabled={busy()} onClick={rerun}>
+                  Rerun review
+                </Button>
+              </Show>
               <Show when={canRemove()}>
                 <Button
                   disabled={busy()}
                   onClick={() => run("Removing this review from the list…", () => store.remove(), () => ({ text: "Removed this review from the list." }))}
                 >
                   Remove
-                </Button>
-              </Show>
-              <Show when={canRerun() && !stalled()}>
-                <Button variant={problem() || newCommits() ? "primary" : "plain"} disabled={busy()} onClick={rerun}>
-                  Rerun review
                 </Button>
               </Show>
               <Show when={props.modes}>

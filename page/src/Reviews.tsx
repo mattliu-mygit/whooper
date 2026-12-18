@@ -297,13 +297,15 @@ export type RowAction = "park" | "unpark" | "done" | "undone" | "stop" | "remove
 /** What each row action calls, and how its notice words what it did: `what` is the review's quoted
  * title, or "3 reviews". Park and Remove offer Undo, which is Unpark and Restore. `counted` puts how
  * many it acts on into its label, as countedLabel words it. When the page asks before it runs on
- * several reviews, the question is `counted`'s, "Rerun 4 reviews?", under it `asks` says what it does,
+ * several reviews, the question is `question`'s, else `counted`'s, "Rerun 4 reviews?", under it `asks` says what it does,
  * and the button is `verb` and the count, "Rerun 4 reviews". */
 export const ACTIONS: Record<
   RowAction,
   {
     label: string;
     counted(count: string): string;
+    /** The confirmation's question, "Remove 4 reviews from the list?", where `counted` and "?" says too little. */
+    question?(count: string): string;
     verb: string;
     asks: string;
     /** What `asks` says instead when every review it runs on is of local work, which has no PR. */
@@ -378,19 +380,6 @@ export const ACTIONS: Record<
     done: (what) => `Stopped ${what}.`,
     pending: (what) => `Stopping ${what}…`,
     row: "stopping…",
-  },
-  remove: {
-    label: "Remove from the list",
-    counted: (count) => `Remove ${count} from the list`,
-    verb: "Remove",
-    asks: "They move to Past reviews, where Restore puts them back, and Whooper reviews their pull requests again only after a new review request or a Rerun. Their files stay.",
-    asksLocal: "They move to Past reviews, where Restore puts them back. Their files stay.",
-    command: "remove",
-    flags: [],
-    done: (what) => `Removed ${what} from the list.`,
-    pending: (what) => `Removing ${what} from the list…`,
-    row: "removing…",
-    undo: "restore",
   },
   restore: {
     label: "Restore to the list",
@@ -468,6 +457,22 @@ export const ACTIONS: Record<
     done: (what) => `Rewrote the places of ${what} in plain words.`,
     pending: (what, count) => (count === 1 ? `Rewriting the places of ${what}…` : `Rewriting the places of ${plural(count, "review")}, a few at a time…`),
     row: "rewriting places…",
+  },
+  // Remove, which takes reviews off the lists, comes last in each menu and bar, after the actions
+  // that keep them there.
+  remove: {
+    label: "Remove",
+    counted: (count) => `Remove ${count}`,
+    question: (count) => `Remove ${count} from the list?`,
+    verb: "Remove",
+    asks: "They move to Past reviews, where Restore puts them back, and Whooper reviews their pull requests again only after a new review request or a Rerun. Their files stay.",
+    asksLocal: "They move to Past reviews, where Restore puts them back. Their files stay.",
+    command: "remove",
+    flags: [],
+    done: (what) => `Removed ${what} from the list.`,
+    pending: (what) => `Removing ${what} from the list…`,
+    row: "removing…",
+    undo: "restore",
   },
 };
 const ORDER = Object.keys(ACTIONS) as RowAction[];
@@ -570,7 +575,7 @@ function Nothing(props: { store: PageStore; filters: ListFilters; filtered: bool
  * each newest first, with a search by title, repo, PR number, or author. The reviews from before the
  * span that still wait on the user fold to one line that counts them, which Show them opens into their
  * sections, so the span leaves none out unsaid. Each row opens its review, and its ⋯ menu parks it or
- * unparks it, removes it from the list, or reruns it, as a section's link and menu do for all of
+ * unparks it, reruns it, or removes it from the list, as a section's link and menu do for all of
  * its reviews and the bar for the reviews the user selects. Removed reviews move to Past reviews, which
  * restores them.
  */
@@ -586,11 +591,11 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters; stac
     if (actions.includes("done")) menu.push("done");
     else if (review.hold === "done") menu.push("undone");
     if (actions.includes("stop")) menu.push("stop");
-    if (actions.includes("remove")) menu.push("remove");
     if (actions.includes("retry")) menu.push("retry");
     if (actions.includes("review-anyway")) menu.push("anyway");
     if (actions.includes("start-now")) menu.push("start");
     if (actions.includes("rewrite-places")) menu.push("rewrite");
+    if (actions.includes("remove")) menu.push("remove");
     // A review whose submit the user confirmed says so, and offers nothing, until it posted.
     const sending = store.state.sending.includes(review.run_id);
     return {
@@ -1864,7 +1869,7 @@ function RowList(props: {
         {(asked) => (
           <ConfirmDialog
             open
-            title={`${ACTIONS[asked().action].counted(plural(asked().rows.length, "review"))}?`}
+            title={ACTIONS[asked().action].question?.(plural(asked().rows.length, "review")) ?? `${ACTIONS[asked().action].counted(plural(asked().rows.length, "review"))}?`}
             confirmLabel={`${ACTIONS[asked().action].verb} ${plural(asked().rows.length, "review")}`}
             onConfirm={() => {
               const { action, rows, left } = asked();

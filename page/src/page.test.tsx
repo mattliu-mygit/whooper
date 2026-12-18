@@ -454,6 +454,9 @@ describe("Whooper's page with the fake host", () => {
   it("parks and removes the review from its header, and undoes either", async () => {
     const host = renderWithFakeHost(OPEN);
     await thread("config_test.go:18");
+    // Remove, which takes the review off the lists, comes after the actions that keep it there.
+    const actions = [...document.querySelectorAll(".w-review-header-bar button")].map((button) => button.textContent).filter((text) => ["Park", "Rerun review", "Remove"].includes(text!));
+    expect(actions).toEqual(["Park", "Rerun review", "Remove"]);
     fireEvent.click(await screen.findByRole("button", { name: "Park" }));
     expect(await screen.findByText("Parked")).toBeInTheDocument();
     fireEvent.click(await enabled(() => screen.getByRole("button", { name: "Undo" })));

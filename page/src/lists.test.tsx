@@ -286,13 +286,13 @@ describe("the sections, one per status", () => {
       if (menu.length > 0) await closeMenu();
       return { link: link(id)?.textContent ?? null, menu };
     };
-    expect(await offers("ready", "Ready to approve")).toEqual({ link: null, menu: ["Park all 6", "Remove all 6 from the list", "Rerun all 6"] });
-    expect(await offers("look", "Needs a look")).toEqual({ link: null, menu: ["Park all 9", "Remove all 9 from the list", "Rerun all 9"] });
-    expect(await offers("failed", "Review failed")).toEqual({ link: "Rerun all 4", menu: ["Park all 4", "Remove all 4 from the list"] });
+    expect(await offers("ready", "Ready to approve")).toEqual({ link: null, menu: ["Park all 6", "Rerun all 6", "Remove all 6"] });
+    expect(await offers("look", "Needs a look")).toEqual({ link: null, menu: ["Park all 9", "Rerun all 9", "Remove all 9"] });
+    expect(await offers("failed", "Review failed")).toEqual({ link: "Rerun all 4", menu: ["Park all 4", "Remove all 4"] });
     // Two of Reviewing's three still run, which only Park fits.
-    expect(await offers("reviewing", "Reviewing")).toEqual({ link: "Park all 3", menu: ["Remove 1 of 3 from the list", "Rerun 1 of 3"] });
-    expect(await offers("waiting", "Waiting")).toEqual({ link: "Park all 3", menu: ["Remove all 3 from the list", "Rerun all 3"] });
-    expect(await offers("done", "Done")).toEqual({ link: "Remove all 64 from the list", menu: ["Park 24 of 64", "Rerun all 64"] });
+    expect(await offers("reviewing", "Reviewing")).toEqual({ link: "Park all 3", menu: ["Rerun 1 of 3", "Remove 1 of 3"] });
+    expect(await offers("waiting", "Waiting")).toEqual({ link: "Park all 3", menu: ["Rerun all 3", "Remove all 3"] });
+    expect(await offers("done", "Done")).toEqual({ link: "Remove all 64", menu: ["Park 24 of 64", "Rerun all 64"] });
 
     // Past reviews' Removed restores them all from its link, which is its only action, so it has no ⋯ menu.
     click(link("done")!);
@@ -323,8 +323,8 @@ describe("the sections, one per status", () => {
     expect(bar()).toHaveTextContent("1 selected in Needs a look");
 
     // A running review fits Park alone, so the menu's Remove runs on the other review only, without asking first.
-    expect(await sectionMenu("Reviewing")).toEqual(["Remove 1 of 2 from the list", "Rerun 1 of 2"]);
-    await choose("Remove 1 of 2 from the list");
+    expect(await sectionMenu("Reviewing")).toEqual(["Rerun 1 of 2", "Remove 1 of 2"]);
+    await choose("Remove 1 of 2");
     await said("Removed “Change number 21” from the list. Left “Change number 20” alone: still running.");
     expect(host.calls("remove")).toEqual([[expect.stringMatching(/Z-21$/)]]);
 
@@ -398,7 +398,7 @@ describe("the sections, one per status", () => {
     expect(host.calls("park")).toEqual([queuedRuns, [...queuedRuns, "--undo"]]);
 
     // A link on one review says its plain label, and runs without asking.
-    expect(link("parked")).toHaveTextContent(/^Remove from the list$/);
+    expect(link("parked")).toHaveTextContent(/^Remove$/);
     click(await enabled(() => link("parked")!));
     await said(/^Removed “Change number 30” from the list\.Undo$/);
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
@@ -416,7 +416,7 @@ describe("the sections, one per status", () => {
     press("x");
     for (const title of ["Change number 3", "Change number 4", "Change number 90"]) click(rowBox(title));
     expect(bar()).toHaveTextContent("4 selected in 3 sections");
-    expect(barButtons()).toEqual(["Park all 4", "Remove 3 of 4 from the list", "Rerun 3 of 4", "Clear"]);
+    expect(barButtons()).toEqual(["Park all 4", "Rerun 3 of 4", "Remove 3 of 4", "Clear"]);
 
     click(await enabled(() => within(bar()!).getByRole("button", { name: "Rerun 3 of 4" })));
     await said("Queued 2 reruns; they start as slots free. Left “Change number 90” alone: still running.");
@@ -433,10 +433,10 @@ describe("the sections, one per status", () => {
 
     // A removal of more than one says in its confirmation which selected review stays.
     click(rowBox("Change number 1"));
-    expect(barButtons()).toEqual(["Park all 3", "Remove 2 of 3 from the list", "Rerun 2 of 3", "Clear"]);
-    click(await enabled(() => within(bar()!).getByRole("button", { name: "Remove 2 of 3 from the list" })));
+    expect(barButtons()).toEqual(["Park all 3", "Rerun 2 of 3", "Remove 2 of 3", "Clear"]);
+    click(await enabled(() => within(bar()!).getByRole("button", { name: "Remove 2 of 3" })));
     const ask = await screen.findByRole("alertdialog", { name: "Remove 2 reviews from the list?" });
-    expect(ask).toHaveTextContent("1 other review stays, since Remove from the list doesn't apply to it.");
+    expect(ask).toHaveTextContent("1 other review stays, since Remove doesn't apply to it.");
     click(within(ask).getByRole("button", { name: "Remove 2 reviews" }));
     await said("Removed 2 reviews from the list. Left “Change number 90” alone: still running.");
     // The reruns of 2 and 4 wait in Reviewing beside 90.
@@ -456,7 +456,7 @@ describe("the sections, one per status", () => {
     });
     await list("Needs a look");
     for (const title of ["Change number 1", "Change number 3", "Change number 4"]) click(rowBox(title));
-    expect(barButtons()).toEqual(["Park all 3", "Remove all 3 from the list", "Rerun all 3", "Rewrite places of 2 of 3", "Clear"]);
+    expect(barButtons()).toEqual(["Park all 3", "Rerun all 3", "Rewrite places of 2 of 3", "Remove all 3", "Clear"]);
 
     click(await enabled(() => within(bar()!).getByRole("button", { name: "Rewrite places of 2 of 3" })));
     await waitFor(() => expect(host.calls("rewrite-places")).toEqual([["--item", expect.stringMatching(/Z-4$/), "--item", expect.stringMatching(/Z-3$/)]]));

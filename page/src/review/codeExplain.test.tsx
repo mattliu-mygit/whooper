@@ -92,6 +92,8 @@ describe("Explain this code", () => {
     expect(explained).toHaveTextContent(/Explained at \w{7}\./);
 
     // A caller the diff shows jumps to its line; one it doesn't opens on GitHub at the review's head.
+    // Each link names a file and line, so it keeps the code's font.
+    expect(within(explained).getByRole("button", { name: "handler.go:54" })).toHaveClass("walk-link", "walk-link-code");
     fireEvent.click(within(explained).getByRole("button", { name: "handler.go:54" }));
     await waitFor(() => expect(cssOf()).toContain('[data-line="54"]'));
     fireEvent.click(within(explained).getByRole("button", { name: "export.go:12 on GitHub" }));
