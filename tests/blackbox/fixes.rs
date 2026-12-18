@@ -266,6 +266,7 @@ case "$*" in
     [ -x "$fakes/on-rules" ] && "$fakes/on-rules"
     cat "$fakes/rules" ;;
   "api --method POST repos/sample-org/plain-repo/pulls/12/reviews --input "*)
+    [ -f "$fakes/on-post" ] && sh "$fakes/on-post"
     for arg; do [ "$previous" = --input ] && input="$arg"; previous="$arg"; done
     n=$(ls "$fakes" | grep -c '^posted-')
     cp "$input" "$fakes/posted-$n.json"
@@ -624,4 +625,60 @@ fn approving_with_fixes_lifts_a_look_first_verdict_once_every_finding_but_nits_i
     let out = submit(&w, &["--with-fixes", "--print"]);
     assert_eq!(out.status.code(), Some(11));
     assert!(String::from_utf8_lossy(&out.stderr).contains("the run's verdict is look_first"));
+}
+
+#[test]
+fn submit_with_fixes_says_each_step_in_prompting_times_progress_file() {
+    let (w, _run, bare, _head) = generated();
+    let progress = w.root().join("progress");
+    let seen = w.root().join("seen");
+    // What the progress file says as GitHub takes the push, and as the review posts.
+    let hook = bare.join("hooks/pre-receive");
+    fs::write(
+        &hook,
+        format!(
+            "#!/bin/sh\ncat \"$PROMPTING_TIME_PROGRESS\" >> {0}\necho >> {0}\n",
+            seen.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(
+        &hook,
+        <fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o755),
+    )
+    .unwrap();
+    fs::write(
+        w.fakes.join("on-post"),
+        format!(
+            "cat \"$PROMPTING_TIME_PROGRESS\" >> {0}\necho >> {0}\n",
+            seen.display()
+        ),
+    )
+    .unwrap();
+    let printed_out = |args: &[&str]| {
+        let mut command = w.command(&[&["submit", RUN_ID][..], args].concat());
+        for name in [
+            "GIT_AUTHOR_NAME",
+            "GIT_AUTHOR_EMAIL",
+            "GIT_COMMITTER_NAME",
+            "GIT_COMMITTER_EMAIL",
+        ] {
+            command.env_remove(name);
+        }
+        command
+            .env("PROMPTING_TIME_PROGRESS", &progress)
+            .output()
+            .unwrap()
+    };
+    let (_, fingerprint) = printed(&printed_out(&["--with-fixes", "--print"]));
+    let out = printed_out(&["--with-fixes", "--expect", &fingerprint]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(&seen).unwrap(),
+        "Pushing to sample-org/plain-repo branch pr-12\nPosting the review\n"
+    );
 }

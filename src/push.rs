@@ -120,6 +120,7 @@ pub fn push(
     }
     let _held = crate::lock::clone_write(&clone.join(".git"))?;
     if git(clone, &["cat-file", "-e", &format!("{head}^{{commit}}")]).is_err() {
+        crate::fsx::progress("Fetching the PR's head");
         git(
             clone,
             &["fetch", "--quiet", "--no-write-fetch-head", "origin", head],
@@ -132,6 +133,7 @@ pub fn push(
         tree: dir.path().join("tree"),
     };
     let tree = worktree.tree.as_path();
+    crate::fsx::progress("Checking out the PR's head");
     git(
         clone,
         &[
@@ -144,7 +146,8 @@ pub fn push(
         ],
     )
     .map_err(|why| die("couldn't check out the PR's head", why))?;
-    for (file, text) in patches {
+    for (i, (file, text)) in patches.iter().enumerate() {
+        crate::fsx::progress(&format!("Committing fix {} of {}", i + 1, patches.len()));
         git_fed(tree, &["am", "--quiet"], Some(text)).map_err(|why| {
             die(
                 &format!("{} does not apply on the PR's head", file.display()),
@@ -164,6 +167,7 @@ pub fn push(
         .map_err(|why| die("couldn't commit a fix as you", why))?;
     }
     let refspec = format!("HEAD:refs/heads/{branch}");
+    crate::fsx::progress(&format!("Pushing to {repo} branch {branch}"));
     if let Err(why) = git(tree, &["push", "--quiet", &url(repo), &refspec]) {
         return if why.contains("[rejected]")
             || why.contains("non-fast-forward")
