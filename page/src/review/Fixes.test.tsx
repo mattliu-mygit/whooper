@@ -58,9 +58,10 @@ describe("fixes", () => {
     await walkthrough();
     fireEvent.click(screen.getByRole("button", { name: /^Decide / }));
     fireEvent.click(within(await fixesLine()).getByRole("button", { name: "Generate fixes" }));
-    expect(await within(await fixesLine()).findByText("Started fixing 1 comment; follow it as Fixes in the Ask panel.", {}, SLOW)).toBeInTheDocument();
+    // One line says it runs and where to follow it, with no notice box beside it.
+    await waitFor(async () => expect(await fixesLine()).toHaveTextContent("Fixing the included comments… Follow it as Fixes in the Ask panel."), SLOW);
     expect(host.calls("fixes")).toEqual([[RUN, "--json"]]);
-    await waitFor(async () => expect(await fixesLine()).toHaveTextContent("An agent is fixing the included comments…"), SLOW);
+    await waitFor(async () => expect((await fixesLine()).querySelector(".w-notice")).toBeNull(), SLOW);
     expect(within(await fixesLine()).queryByRole("button", { name: /Generate/ })).toBeNull();
   }, 30_000);
 
@@ -88,7 +89,7 @@ describe("fixes", () => {
     await waitFor(() => expect(confirmApproval).toHaveBeenCalledTimes(1));
     expect(JSON.parse(confirmApproval.mock.calls[0][0] as string)).toMatchObject({ review: expect.stringMatching(/ fix agent$/), agent_asks: "Run git commit", option_id: "yes-once" });
     await waitFor(() => expect(screen.queryByRole("alert", { name: "The fix agent asks: Run git commit" })).toBeNull(), SLOW);
-    expect(await fixesLine()).toHaveTextContent("An agent is fixing the included comments…");
+    expect(await fixesLine()).toHaveTextContent("Fixing the included comments…");
   }, 30_000);
 
   it("shows a fix under its comment with its diff, and Include fix leaves it out", async () => {

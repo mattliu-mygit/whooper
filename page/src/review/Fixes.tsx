@@ -3,7 +3,6 @@ import { Button, Diff, parsePatchFiles } from "solid-ditto";
 import { createFeedback, FeedbackLine } from "../feedback";
 import type { Fix, FixJob } from "../protocol";
 import type { PageStore } from "../store";
-import { plural } from "../text";
 
 /** How the line under a comment names a fix's status. */
 const STATUS: Record<Fix["status"], string> = { fixed: "Fix", declined: "No fix", doesnt_hold: "Doesn't hold" };
@@ -11,7 +10,8 @@ const STATUS: Record<Fix["status"], string> = { fixed: "Fix", declined: "No fix"
 /** What the newest fix job says: that it runs, what it made, or why it failed. */
 function jobText(job: FixJob, fixes: Fix[]): string {
   if (job.status === "fixing" && job.approvals?.length) return "The fix agent waits on your approval, at the top of the review.";
-  if (job.status === "fixing") return "An agent is fixing the included comments…";
+  // The panel lists the conversation as "Fixes" (OWN_AGENTS in Ask.tsx), not by its number.
+  if (job.status === "fixing") return "Fixing the included comments… Follow it as Fixes in the Ask panel.";
   if (job.status === "failed") return `The fix agent failed: ${job.problem ?? "it stopped."}`;
   const count = (status: Fix["status"]) => fixes.filter((f) => f.status === status).length;
   return `Fixes: ${count("fixed")} fixed, ${count("declined")} declined, ${count("doesnt_hold")} don't hold. Each shows under its comment.`;
@@ -28,10 +28,10 @@ export function FixesLine(props: { store: PageStore }) {
   const fixes = () => props.store.state.review?.fixes ?? { jobs: [], comments: {} };
   const last = () => fixes().jobs[fixes().jobs.length - 1] ?? null;
   const start = () =>
+    // The job's own line says it runs and where to follow it, so a start that worked says nothing more.
     void feedback.run("Starting a fix agent…", async () => {
-      const started = await props.store.startFixes();
-      // The panel lists the conversation as "Fixes" (OWN_AGENTS in Ask.tsx), not by its number.
-      return { text: `Started fixing ${plural(started.comments, "comment")}; follow it as Fixes in the Ask panel.` };
+      await props.store.startFixes();
+      return { text: "" };
     });
   return (
     <Show when={!props.store.locked() || last()}>
