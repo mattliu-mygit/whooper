@@ -2258,14 +2258,15 @@ impl Review {
             if this.local.is_none() {
                 let _ = write_record(&this.whooper.state, &this.item, "failed");
             }
-            // A review the user parked is not retried; any other, one the user stopped too, goes on
-            // the recheck list.
-            let parked = crate::intent::parked(
-                &this.whooper.state,
-                str_of(&this.item, "repo").unwrap_or_default(),
-                this.item["pr"].as_i64().unwrap_or(0),
-            );
-            if this.local.is_none() && !parked {
+            // A review the user parked is not retried; any other PR's, one the user stopped too, goes
+            // on the recheck list. A local review has no PR to park or retry.
+            if this.local.is_none()
+                && !crate::intent::parked(
+                    &this.whooper.state,
+                    str_of(&this.item, "repo").unwrap_or_default(),
+                    this.item.get("pr").and_then(Value::as_i64).unwrap_or(0),
+                )
+            {
                 let _ = list_failed(&this.whooper.state, &this.item);
             }
             this.finish();

@@ -660,3 +660,34 @@ fn a_failed_local_review_leaves_status_and_the_lists_readable_and_is_never_retri
             .any(|i| i["id"] == run_id.as_str())
     );
 }
+
+#[test]
+fn a_local_review_whose_agent_leaves_no_findings_fails_with_why_and_does_not_crash() {
+    let w = Whooper::new();
+    let top = checkout(&w);
+    reviewing_claude(&w);
+    // The review's agent exits 0 but prints no result, so it leaves no findings.
+    w.fake_claude("exit 0;");
+    let out = w.run(&["review-local", top.to_str().unwrap(), "--wait", "--json"]);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let run_id = result["run_id"].as_str().unwrap().to_string();
+    let run = w.state.join("runs").join(&run_id);
+    let failure = fs::read_to_string(run.join("failure.txt")).unwrap();
+    assert!(failure.contains("without findings"), "{failure}");
+    let log = fs::read_to_string(run.join("whooper-review.log")).unwrap();
+    assert!(!log.contains("panicked"), "{log}");
+    let reviews: Value = serde_json::from_str(&w.ok(&["reviews"])).unwrap();
+    let listed = reviews["reviews"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["run_id"] == run_id.as_str())
+        .unwrap();
+    assert_eq!(listed["outcome"], "failed", "{listed}");
+}
