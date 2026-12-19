@@ -220,31 +220,36 @@ impl Remote {
             Err(e) => return Err(e.message),
         };
         let provider = Arc::new(env_place::spawn(&spec).map_err(|e| e.message)?);
-        let id = provider
-            .create(&CreateRequest {
-                definition: EnvironmentDefinition {
-                    image: place.image.clone(),
-                    install: None,
-                    workdir: eevee::spec::SNAPSHOT_FOLDER.to_string(),
-                    resources: Resources {
-                        cpu: env_place::CPU.into(),
-                        memory: env_place::MEMORY.into(),
-                    },
-                    lifetime_seconds: LIFETIME.as_secs(),
-                    network: env_place::network(&place.hosts),
-                    secrets: vec![],
-                    services: None,
+        let request = CreateRequest {
+            definition: EnvironmentDefinition {
+                image: place.image.clone(),
+                install: None,
+                workdir: eevee::spec::SNAPSHOT_FOLDER.to_string(),
+                resources: Resources {
+                    cpu: env_place::CPU.into(),
+                    memory: env_place::MEMORY.into(),
                 },
-                labels: env_place::phase_labels(&place.owner, &place.run_id, &self.phase),
-                idempotency_key: format!("{}-{}-{}", place.run_id, self.phase, place.owner),
-                from_snapshot: Some(eevee_sandbox::types::SnapshotId(place.snapshot.clone())),
-            })
-            .map_err(|e| {
-                format!(
-                    "provider {} couldn't create the step's environment: {e}",
-                    place.provider
-                )
-            })?;
+                lifetime_seconds: LIFETIME.as_secs(),
+                network: env_place::network(&place.hosts),
+                secrets: vec![],
+                services: None,
+            },
+            labels: env_place::phase_labels(&place.owner, &place.run_id, &self.phase),
+            idempotency_key: format!("{}-{}-{}", place.run_id, self.phase, place.owner),
+            from_snapshot: Some(eevee_sandbox::types::SnapshotId(place.snapshot.clone())),
+        };
+        let id = env_place::create_retrying(
+            &provider,
+            &request,
+            &format!("the {} step", self.phase),
+            &proc::stopping,
+        )
+        .map_err(|e| {
+            format!(
+                "provider {} couldn't create the step's environment: {e}",
+                place.provider
+            )
+        })?;
         let _ = env_place::add_environment(&place.record, &place.provider, &id.0);
         env_place::note_ran(&place.record, &place.provider, &self.phase, "provider");
         if let Some(start) = &place.start {

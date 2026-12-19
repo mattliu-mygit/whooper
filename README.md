@@ -3423,7 +3423,7 @@ environment = "widgets-environment.json"
 ```
 
 - `image`, required: a registry reference holding the agent's CLI (`claude`, `codex`, or `devin`),
-  `git`, `perl` with its core modules, and `sh`, and the tools the PR's tests need, such as `go`;
+  `git`, `perl` with its core modules, `sh`, and `tar`, and the tools the PR's tests need, such as `go`;
   built and pushed by hand. For a full connections map it also needs `gopls` for Go, on `PATH` or
   where `go install` puts it, and `node` for JavaScript and TypeScript, with the TypeScript the
   setup installs; without them those files' links come from name search, and `connections.json`'s
@@ -3435,7 +3435,9 @@ environment = "widgets-environment.json"
   public tools: Devin, Go, Bun, Node, uv with Python, gopls, gremlins, and MySQL and ClickHouse
   servers, which each repo's environment file fills and starts.
 - `setup`: a command run once a review, in `/workspace`, after the checkouts, in a setup
-  environment of its own, which alone holds `setup_secrets` (names the provider resolves, such as
+  environment of its own (the head's and merge base's commits go in as a shallow git repository,
+  in puts of at most 64 MiB, the most one carries, so a large repository such as `example-org/example-monorepo`,
+  about 109 MB, takes two), which alone holds `setup_secrets` (names the provider resolves, such as
   a read-only GitHub token for Go modules), only when a setup command runs there, and reaches
   `setup_network` (`off`, `open`, or `allow` with hosts). Its output stays in a file in that
   environment until a step there replaced each secret's value, and each line of it, of at least 8
@@ -3504,7 +3506,9 @@ checkouts on this Mac, GitHub's reads, and posting stay on this Mac; the repo's 
 setup and teardown scripts don't run, the environment file's commands taking their place; and the
 review runs one session. The setup and the agent share the review's time limit,
 `[review] timeout_minutes`: the agent's run gets what the setup left, eevee's `setup_timeout` for
-its own setup at most of that. The watchdog sees nothing inside the environment, so an agent step
+its own setup at most of that. The setup environment, from its create to its snapshot, may take at
+most 20 minutes of it, so a setup that hangs, as when the provider never answers a command, fails
+the review then, saying what it was doing, rather than taking the whole limit. The watchdog sees nothing inside the environment, so an agent step
 counts as active while it runs, and the review's time limit ends it.
 
 Every environment carries the labels `owner` (a hash of Whooper's state folder's canonical path),
@@ -3519,7 +3523,12 @@ to `log.md`, Where this review ran, says too.
 Reviews run all on this Mac or all on the provider, never mixed, so a round on a provider runs
 `[review] provider_parallel` reviews at once (5 by default, at most 32), whatever this Mac's load:
 size it to your team's quota there, as each review holds a setup environment, then the agent's
-and one for each step that runs the PR's code, at 4 CPUs and 8 GiB each. A provider that answers `quota`, to Whooper's create of the
+and one for each step that runs the PR's code, at 4 CPUs and 8 GiB each. A create the provider
+answers `no_response`, as CoreWeave does when a sandbox didn't reach running within about a minute
+or its API was briefly unavailable, is tried twice more, after 5 and then 15 seconds, with the same
+idempotency key, so the provider hands back and waits on the environment the first create made:
+Whooper does this for the setup environment and each step's, and eevee for an agent step's (three
+retries). Reviews never move to this Mac when the provider fails. A provider that answers `quota`, to Whooper's create of the
 setup environment or, after eevee's three retries, to an agent step's, has no room: the review
 isn't a failure and counts none toward its 3 at a head. It writes `waiting.json` with the cause
 `provider_full`, goes back on the recheck list, and whooper-review exits 75; the round starts none

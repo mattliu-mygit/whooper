@@ -9,7 +9,10 @@
 //! `$FAKE_PROVIDER_DELETE_SECONDS` set too, it holds back each delete that many seconds, as a slow
 //! provider's. With `$FAKE_PROVIDER_QUOTA` set to a file's path too, it answers each `create`
 //! with a `quota` error while that file exists, or, when the file says `snapshot`, each `create` from a
-//! snapshot alone, such as an agent step's, as a provider whose quota is used up.
+//! snapshot alone, such as an agent step's, as a provider whose quota is used up. With
+//! `$FAKE_PROVIDER_NO_START` set to a file's path too, it answers each `create` with a `no_response`
+//! error, as CoreWeave's when a sandbox didn't reach running in time, while the file holds a number
+//! above 0, which each such answer counts down.
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
@@ -66,6 +69,7 @@ fn recorded(log: &Path) -> std::io::Result<ExitCode> {
         .and_then(|s| s.parse::<u64>().ok())
         .map(std::time::Duration::from_secs);
     let quota = std::env::var_os("FAKE_PROVIDER_QUOTA").map(std::path::PathBuf::from);
+    let no_start = std::env::var_os("FAKE_PROVIDER_NO_START").map(std::path::PathBuf::from);
     let mut held = Vec::new();
     let from_child = child.stdout.take().expect("stdout is piped");
     let out = std::thread::spawn({
@@ -92,7 +96,15 @@ fn recorded(log: &Path) -> std::io::Result<ExitCode> {
         let Ok(line) = line else { break };
         record(&file, '>', &line);
         let message = serde_json::from_str::<serde_json::Value>(&line).unwrap_or_default();
-        if let Some(answer) = quota.as_deref().and_then(|file| no_room(file, &message)) {
+        if let Some(answer) = quota
+            .as_deref()
+            .and_then(|file| no_room(file, &message))
+            .or_else(|| {
+                no_start
+                    .as_deref()
+                    .and_then(|file| not_started(file, &message))
+            })
+        {
             record(&file, '<', &answer);
             let mut stdout = std::io::stdout();
             if writeln!(stdout, "{answer}")
@@ -145,6 +157,29 @@ fn no_room(quota: &Path, message: &serde_json::Value) -> Option<String> {
             "data": {"kind": "quota", "retry_after_seconds": null}}})
         .to_string()
     })
+}
+
+/// The `no_response` error the provider answers a `create` with while the file no_start holds a
+/// number above 0, which it counts down.
+fn not_started(no_start: &Path, message: &serde_json::Value) -> Option<String> {
+    if message["method"] != "create" {
+        return None;
+    }
+    let left: u32 = std::fs::read_to_string(no_start)
+        .ok()?
+        .trim()
+        .parse()
+        .ok()?;
+    if left == 0 {
+        return None;
+    }
+    std::fs::write(no_start, (left - 1).to_string()).ok()?;
+    Some(
+        serde_json::json!({"jsonrpc": "2.0", "id": message["id"], "error": {"code": -32000,
+            "message": "Timed out waiting for sandbox to reach status 'running'.",
+            "data": {"kind": "no_response", "retry_after_seconds": null}}})
+        .to_string(),
+    )
 }
 
 /// Appends `<way> <line>` to the log in one write, so the lines of two providers that share the log,
