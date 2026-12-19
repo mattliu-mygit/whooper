@@ -5,16 +5,20 @@
 #
 # - Node 24.22.1 on Debian bookworm, with perl, python3, a C toolchain (cgo and `go test -race`),
 #   git, zsh, and Devin's CLI.
-# - Go 1.26.10 and 1.27.0, and Bun 1.3.13 and 1.4.4. `go`, `gofmt`, `bun`, and `bunx` are one
-#   wrapper that runs the version the nearest `.go-version` or `.bun-version` above the current
-#   folder names, else the newest here, so a repo that bumps its pin needs a new build to match it
-#   exactly. It also defaults Go's and Bun's caches to /workspace, which
-#   a review's snapshot keeps alone, and Go to the toolchain here (GOTOOLCHAIN=local), since a
-#   review's environment reaches no download host. Each line `NAME=value` of
-#   /workspace/.whooper-setup-env, which an environment file's setup may write, is set for a Go or
-#   Bun command that doesn't already have NAME, so a setup can hand later steps the variables their
-#   tests read, such as where their databases listen.
-# - gopls and gremlins, for Whooper's connections and mutation steps, and golangci-lint.
+# - Go 1.26.2, 1.26.10, and 1.27.0, and Bun 1.3.13 and 1.4.4: example-org/example-monorepo's `.go-version` on main,
+#   the one its commits from May to October 2026 pin, and example-org/example-app's. `go`, `gofmt`,
+#   `golangci-lint`, `bun`, and `bunx` are one wrapper that runs the version the nearest
+#   `.go-version` or `.bun-version` above the current folder names, else the newest here, so a repo
+#   that bumps its pin needs a new build to match it exactly: Whooper's test-gaps step measures
+#   nothing with a Go other than the pinned one. It also defaults Go's and Bun's caches to
+#   /workspace, which a review's snapshot keeps alone, and Go to the toolchain here
+#   (GOTOOLCHAIN=local), since a review's environment reaches no download host. Each line
+#   `NAME=value` of /workspace/.whooper-setup-env, which an environment file's setup may write, is
+#   set for a Go or Bun command that doesn't already have NAME, so a setup can hand later steps the
+#   variables their tests read, such as where their databases listen.
+# - gopls and gremlins, for Whooper's connections and mutation steps, and golangci-lint 2.12.2, the
+#   version example-org/example-monorepo's CI pins, built from source by each Go here: golangci-lint crashes on code
+#   for a Go newer than the one that built it, as its release (built by Go 1.26.2) does on Go 1.27.
 # - uv, with Python 3.11.11 as python3; uv fetches other Pythons a project pins into /workspace.
 # - MySQL 8.4.0 and ClickHouse 26.4 servers and clients, with no data or users: a setup makes them
 #   under /workspace and an environment file's `start` runs them.
@@ -40,12 +44,11 @@ FROM node:24.22.1-bookworm
 # The npm package carries Devin's Linux binaries; it is the version Whooper's other images pin.
 ARG DEVIN_VERSION=3000.11.234
 # version:sha256 of each linux-amd64 archive; the last is the default.
-ARG GO_VERSIONS="1.26.10:ccfe7ae822d2c2f41f4fe7c956199967a4dac22d0ee0d2b2bfdb440aab3b20c5 1.27.0:675c26c449cbb18fc24b74650de1eabbae6e16f64326fd85a283fb3b58280685"
+ARG GO_VERSIONS="1.26.2:990e6b4bbba816dc3ee129eaeaf4b42f17c2800b88a2166c265ac1a200262282 1.26.10:ccfe7ae822d2c2f41f4fe7c956199967a4dac22d0ee0d2b2bfdb440aab3b20c5 1.27.0:675c26c449cbb18fc24b74650de1eabbae6e16f64326fd85a283fb3b58280685"
 ARG BUN_VERSIONS="1.3.13:79c0771fa8b92c33aae41e15a0e0d307ea99d0e2f00317c71c6c53237a78e25a 1.4.4:bf8ccbfb2b0b80159e0f9a6d15c55317add8077534dbc6130a3edb52fccb395c"
 ARG GOPLS_VERSION=v0.25.0
 ARG GREMLINS_VERSION=v0.6.0
 ARG GOLANGCI_LINT_VERSION=2.12.2
-ARG GOLANGCI_LINT_SHA256=8df580d2670fed8fa984aac0507099af8df275e665215f5c7a2ae3943893a553
 ARG UV_VERSION=0.13.4
 ARG UV_SHA256=2b428396f12572d4429cf210ca234dd599a33b3af0958a4d5ed569d63e3f344f
 ARG PYTHON_VERSION=3.11.11
@@ -81,9 +84,9 @@ SH
 
 COPY <<'SH' /usr/local/libexec/versioned-tool
 #!/bin/sh
-# go, gofmt, bun, and bunx: runs the version the nearest .go-version or .bun-version above the
-# current folder names, else /usr/local/<go|bun>-default, with the caches under /workspace and the
-# variables of /workspace/.whooper-setup-env a command doesn't already have.
+# go, gofmt, golangci-lint, bun, and bunx: runs the version the nearest .go-version or .bun-version
+# above the current folder names, else /usr/local/<go|bun>-default, with the caches under /workspace
+# and the variables of /workspace/.whooper-setup-env a command doesn't already have.
 : "${HOME:=/root}"
 : "${PATH:=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin}"
 : "${GOPATH:=/workspace/.go}"
@@ -103,7 +106,7 @@ if [ -r /workspace/.whooper-setup-env ]; then
 fi
 tool=${0##*/}
 case "$tool" in
-  go|gofmt) kind=go ;;
+  go|gofmt|golangci-lint) kind=go ;;
   bun|bunx) kind=bun ;;
   *) echo "versioned-tool: no tool named $tool" >&2; exit 127 ;;
 esac
@@ -121,7 +124,7 @@ done
 home=/usr/local/$kind-$version
 if [ -z "$version" ] || [ ! -d "$home" ]; then home=/usr/local/$kind-default; fi
 case "$tool" in
-  go|gofmt) exec "$home/bin/$tool" "$@" ;;
+  go|gofmt|golangci-lint) exec "$home/bin/$tool" "$@" ;;
   bun) exec "$home/bun" "$@" ;;
   bunx) exec "$home/bun" x "$@" ;;
 esac
@@ -160,6 +163,9 @@ RUN --mount=type=secret,id=extra_ca --mount=type=tmpfs,target=/run/build-ca . /u
       && mkdir "/usr/local/go-${version}" \
       && tar -xzf /tmp/go.tar.gz -C "/usr/local/go-${version}" --strip-components=1 \
       && rm /tmp/go.tar.gz \
+      && GOBIN="/usr/local/go-${version}/bin" GOMODCACHE=/tmp/gomod GOCACHE=/tmp/gocache \
+         "/usr/local/go-${version}/bin/go" install \
+         "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v${GOLANGCI_LINT_VERSION}" \
       && ln -sfn "/usr/local/go-${version}" /usr/local/go-default || exit 1; \
     done \
  && for pair in $BUN_VERSIONS; do \
@@ -172,17 +178,11 @@ RUN --mount=type=secret,id=extra_ca --mount=type=tmpfs,target=/run/build-ca . /u
       && rm -rf /tmp/bun /tmp/bun.zip \
       && ln -sfn "/usr/local/bun-${version}" /usr/local/bun-default || exit 1; \
     done \
- && for tool in go gofmt bun bunx; do ln -s /usr/local/libexec/versioned-tool "/usr/local/bin/$tool"; done \
+ && for tool in go gofmt golangci-lint bun bunx; do ln -s /usr/local/libexec/versioned-tool "/usr/local/bin/$tool"; done \
  && for module in "golang.org/x/tools/gopls@${GOPLS_VERSION}" "github.com/go-gremlins/gremlins/cmd/gremlins@${GREMLINS_VERSION}"; do \
       GOBIN=/usr/local/bin GOMODCACHE=/tmp/gomod GOCACHE=/tmp/gocache /usr/local/go-default/bin/go install "$module" || exit 1; \
     done \
- && rm -rf /tmp/gomod /tmp/gocache \
- && curl -fsSL -o /tmp/golangci-lint.tar.gz \
-      "https://github.com/golangci/golangci-lint/releases/download/v${GOLANGCI_LINT_VERSION}/golangci-lint-${GOLANGCI_LINT_VERSION}-linux-amd64.tar.gz" \
- && echo "${GOLANGCI_LINT_SHA256}  /tmp/golangci-lint.tar.gz" | sha256sum -c - \
- && tar -xzf /tmp/golangci-lint.tar.gz -C /usr/local/bin --strip-components=1 \
-      "golangci-lint-${GOLANGCI_LINT_VERSION}-linux-amd64/golangci-lint" \
- && rm /tmp/golangci-lint.tar.gz
+ && rm -rf /tmp/gomod /tmp/gocache
 
 # uv, and Python 3.11.11 from uv's builds as python3, python3.11, and python, ahead of Debian's
 # 3.11.2 on PATH, for uv to find.
@@ -223,7 +223,9 @@ RUN --mount=type=secret,id=extra_ca --mount=type=tmpfs,target=/run/build-ca . /u
     done \
  && mkdir -p /tmp/pick/a/b && printf '1.26.10\n' > /tmp/pick/.go-version && printf '1.3.13\n' > /tmp/pick/.bun-version \
  && env -i /bin/sh -c 'cd /tmp/pick/a/b && go version | grep -q "go1.26.10 " && bun --version | grep -qx 1.3.13' \
+ && env -i /bin/sh -c 'cd /tmp/pick/a/b && golangci-lint version | grep -q "built with go1.26.10 "' \
  && env -i /bin/sh -c 'cd / && go version | grep -q "go1.27.0 " && bun --version | grep -qx 1.4.4 && [ "$(go env GOMODCACHE)" = /workspace/.go/mod ]' \
+ && env -i /bin/sh -c 'cd / && golangci-lint version | grep -q "built with go1.27.0 "' \
  && printf 'PICK_CHECK=from-file\n' > /workspace/.whooper-setup-env \
  && printf 'package main\n\nimport (\n\t"fmt"\n\t"os"\n)\n\nfunc main() { fmt.Print(os.Getenv("PICK_CHECK")) }\n' > /tmp/pick/main.go \
  && printf 'module pick\n\ngo 1.26.10\n' > /tmp/pick/go.mod \
