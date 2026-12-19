@@ -3499,10 +3499,13 @@ Mac, which hold what the environment's checkouts hold, and runs each command, su
 checkouts and of its scratch folder given as the environment's, and its scratch folder's files and
 folders put there before each command and brought back after it. The test-gaps, examples, and
 mutation steps' time limits start once their environment is ready, so restoring the snapshot and
-the `start` command don't count against them. The environment's repository holds the head and
-the merge base without their history, where git finds no merge base, so the mutation step runs
-gremlins there with a `git` first on `PATH` that answers its `git diff --merge-base <merge base>` as
-`git diff <merge base>`, the same diff, since Whooper already knows the merge base. gopls runs there for the whole step, spoken to
+the `start` command don't count against them. The mutation step runs gremlins there with a `git`
+and a `go` first on `PATH` that answer two of its commands: the environment's repository holds the
+head and the merge base without their history, where git finds no merge base, so `git diff
+--merge-base <merge base>` runs as `git diff <merge base>`, the same diff, since Whooper already knows
+the merge base; and `go mod download`, which needs the modules' zips that a setup may delete to keep
+the snapshot small, and the network the environment lacks, does nothing, since the setup already
+fetched the modules. gopls runs there for the whole step, spoken to
 over its stdin, which the provider must keep open. The connections step makes its environment only
 for a diff with Go, JavaScript, or TypeScript files, and doesn't wait, as a local review does, until
 fewer than 2 reviews run gopls or TypeScript on this Mac; its name search, `git grep`, reads this Mac's

@@ -2367,7 +2367,7 @@ esac"#,
 }
 
 #[test]
-fn mutation_on_a_provider_measures_in_the_shallow_repository_where_git_finds_no_merge_base() {
+fn mutation_on_a_provider_measures_where_git_finds_no_merge_base_and_go_downloads_nothing() {
     let base = [
         ("go.mod", GO_MOD),
         ("prices/prices.go", PRICES),
@@ -2383,10 +2383,12 @@ fn mutation_on_a_provider_measures_in_the_shallow_repository_where_git_finds_no_
     );
     agent(&p.w, "");
     // go answers as Go 1.99.1 would in the environment and writes the coverage go test is asked for:
-    // the PR's line 5 runs, line 6 doesn't.
+    // the PR's line 5 runs, line 6 doesn't. As there, where the setup kept the modules' sources but
+    // not their zips, go mod download fails without the network.
     p.w.fake(
         "go",
         r#"case "$1" in
+  mod) echo "go: module lookup disabled by GOPROXY=off" >&2; exit 1 ;;
   env) [ "$2" = GOWORK ] && echo; echo go1.99.1 ;;
   list) echo '{"ImportPath": "example.com/shop/prices", "Dir": "/workspace/head/prices", "GoFiles": ["prices.go"]}' ;;
   test)
@@ -2396,8 +2398,9 @@ fn mutation_on_a_provider_measures_in_the_shallow_repository_where_git_finds_no_
 esac"#,
     );
     // gremlins as 0.6.0 is: it reads the changed lines from `git diff --merge-base <--diff's ref>`
-    // in the folder it starts in, and fails as it does when git does. It notes whether git alone finds
-    // the merge base there, and reports the line it saw added as a surviving change.
+    // in the folder it starts in, then runs go mod download before its coverage run, and fails as it
+    // does when either fails. It notes whether git alone finds the merge base there, and reports the
+    // line it saw added as a surviving change.
     let seen = p.w.root().join("gremlins-seen");
     p.w.fake(
         "gremlins",
@@ -2406,6 +2409,7 @@ esac"#,
 {{ git rev-parse --is-shallow-repository; git merge-base "$ref" HEAD >/dev/null 2>&1 && echo found || echo none; }} > '{seen}'
 diff=$(git diff --merge-base "$ref" 2>&1) || {{ echo "ERROR: an error occured while calling git diff: exit status 128" >&2; exit 1; }}
 case "$diff" in *'+	if n > 100 {{'*) ;; *) echo "ERROR: no change" >&2; exit 1 ;; esac
+go mod download || {{ echo "ERROR: failed to gather coverage: impossible to download modules: exit status 1" >&2; exit 1; }}
 echo '{{"files": [{{"file_name": "prices.go", "mutations": [{{"type": "CONDITIONALS_BOUNDARY", "status": "LIVED", "line": 5, "column": 7}}]}}]}}' > "$FAKE_PROVIDER_ROOT$out""#,
             seen = seen.display()
         ),

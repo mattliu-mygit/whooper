@@ -1313,13 +1313,18 @@ const MUTATION_GIT: [(&str, &str); 20] = [
     ("core.abbrev", "12"),
 ];
 
-/// Runs `sh -c GIVEN_BASE sh <merge base> <gremlins> <args>`: gremlins with a git first on PATH that
-/// answers gremlins' `git diff --merge-base <merge base>` as `git diff <merge base>`, which is the same
-/// diff when the merge base is the head's, as the review's is, and needs no history to find it. Every
-/// other git command runs as it is.
-const GIVEN_BASE: &str = r#"base=$1
+/// How gremlins runs in a review's environment on a provider: `sh -c ON_PROVIDER sh <merge base>
+/// <gremlins> <args>`, with a git and a go first on PATH that answer two of its commands, and run every
+/// other as it is. The environment's repository holds the head and the merge base without their
+/// history, where git finds no merge base, so gremlins' `git diff --merge-base <merge base>` runs as
+/// `git diff <merge base>`, the same diff, since the merge base is Whooper's own. And the setup fetched
+/// the modules there, with no network since, whose zips it may have deleted, which only `go mod
+/// download` reads; so gremlins' `go mod download`, which it runs only so the download's time stays out
+/// of its coverage run's, does nothing, and a module the build lacks fails its tests instead.
+const ON_PROVIDER: &str = r#"base=$1
 shift
 git=$(command -v git) || { echo "ERROR: git is not on PATH" >&2; exit 127; }
+go=$(command -v go) || { echo "ERROR: go is not on PATH" >&2; exit 127; }
 shim=$(mktemp -d) || exit 125
 trap 'rm -rf "$shim"' EXIT
 trap 'exit 143' HUP INT TERM
@@ -1330,8 +1335,15 @@ if [ "$#" = 3 ] && [ "$1" = diff ] && [ "$2" = --merge-base ] && [ "$3" = "$WHOO
 fi
 exec "$WHOOPER_GIT" "$@"
 SHIM
-chmod +x "$shim/git" || exit 125
-WHOOPER_MERGE_BASE=$base WHOOPER_GIT=$git PATH=$shim:$PATH "$@""#;
+cat > "$shim/go" <<'SHIM' || exit 125
+#!/bin/sh
+if [ "$#" = 2 ] && [ "$1" = mod ] && [ "$2" = download ]; then
+  exit 0
+fi
+exec "$WHOOPER_GO" "$@"
+SHIM
+chmod +x "$shim/git" "$shim/go" || exit 125
+WHOOPER_MERGE_BASE=$base WHOOPER_GIT=$git WHOOPER_GO=$go PATH=$shim:$PATH "$@""#;
 
 /// What gremlins changed at line and column, a byte offset counted from 1, of text, in a change of kind,
 /// in words, such as `>` to `>=`, or the kind's name when Whooper does not know what it changes there.
@@ -1355,7 +1367,7 @@ pub fn mutation_change(text: &str, line: i64, column: i64, kind: &str) -> String
 /// whooper step mutation: adds to test_gaps.json which of the changed Go lines tests ran gremlins
 /// changed in one small way with the tests of the line's package passing all the same, survived, or one
 /// failing, caught. gremlins runs once in the folder of each changed Go file, but for one inside another
-/// such folder, with --diff at the merge base, which on a provider reaches it through GIVEN_BASE, so it
+/// such folder, with --diff at the merge base, which on a provider reaches it through ON_PROVIDER, so it
 /// changes only lines the diff adds and its own coverage run finds a test runs; first the Go files the
 /// run changed or added in the head's worktree get their committed text back, or go. A line shows one
 /// change, a surviving one first, and a file at most MUTATION_LINES_PER_FILE lines. Without a
@@ -1490,12 +1502,11 @@ pub fn mutation_within(run: &Path, seconds: f64) -> Result<()> {
             ];
             args.push(report.display().to_string());
             args.extend(options.iter().cloned());
-            // The environment's repository holds only the head and the merge base, each without its
-            // parents, so git finds no merge base there: gremlins gets Whooper's own.
+            // On a provider gremlins gets the merge base Whooper knows, and no download.
             let (run_program, run_args) = if on_provider() {
                 let mut given = vec![
                     "-c".to_string(),
-                    GIVEN_BASE.to_string(),
+                    ON_PROVIDER.to_string(),
                     "sh".into(),
                     merge_base.clone(),
                     program.display().to_string(),
