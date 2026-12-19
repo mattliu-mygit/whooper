@@ -578,9 +578,9 @@ pub fn check(values: &Object) -> Result<Limits> {
         Some(v) if v.is_number() => v.as_f64(),
         Some(_) => None,
     };
-    let Some(provider_idle) = provider_idle.filter(|&n| n > 0.0) else {
+    let Some(provider_idle) = provider_idle.filter(|&n| n > 0.0 && n <= 1440.0) else {
         fail!(
-            "whooper: [ask] provider_idle_minutes takes a number of minutes above 0; see {}",
+            "whooper: [ask] provider_idle_minutes takes a number of minutes above 0, at most 1440 (a day); see {}",
             config_path().display()
         )
     };

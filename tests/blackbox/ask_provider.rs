@@ -363,6 +363,114 @@ fn stop_on_an_ask_deletes_its_environment() {
 }
 
 #[test]
+fn a_follow_up_sent_as_a_stop_closes_the_host_waits_for_it() {
+    let (p, run) = provider_review();
+    answered(&ask(&p, &run, "EDIT a.txt, please.", None));
+    let host_pid = host(&run, 1).unwrap();
+    let id = run_id(&run);
+    let mut asking = whooper(&p, &["ask", &id, "SLEEP now.", "--thread", "1", "--json"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    wait_for("the agent to start", || {
+        p.w.fakes.join("asleep.pid").is_file()
+    });
+    let out = whooper(&p, &["ask", &id, "--stop", "2"]).output().unwrap();
+    assert!(out.status.success());
+    let _ = asking.wait();
+    // At once, while the host may still be saving and deleting.
+    let next = answered(&ask(&p, &run, "Still there?", Some(1)));
+    assert!(
+        next["answer"]
+            .as_str()
+            .unwrap()
+            .ends_with("loaded s1, a.txt 2 edited, new.txt yes"),
+        "{next}"
+    );
+    assert!(!alive(host_pid));
+    stop_host(&p, &run, 1);
+}
+
+#[test]
+fn resume_restarts_a_turn_in_the_live_session() {
+    let (p, run) = provider_review();
+    answered(&ask(&p, &run, "First.", None));
+    let id = run_id(&run);
+    let asking = whooper(&p, &["ask", &id, "SLEEP now.", "--thread", "1", "--json"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    wait_for("the agent to start", || {
+        p.w.fakes.join("asleep.pid").is_file()
+    });
+    let out = whooper(&p, &["ask", &id, "--resume", "2"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let record = answered(&asking.wait_with_output().unwrap());
+    // The turn started again in the same session, from where it was cut.
+    assert!(
+        record["answer"]
+            .as_str()
+            .unwrap()
+            .starts_with("turns 2, agent 1, loaded none"),
+        "{record}"
+    );
+    let restarted = fs::read_to_string(p.w.fakes.join("asks/3.prompt")).unwrap();
+    assert!(restarted.contains("cut off"), "{restarted}");
+    assert_eq!(ask_creates(&p).len(), 1);
+    stop_host(&p, &run, 1);
+}
+
+#[test]
+fn a_provider_without_room_at_resume_keeps_the_archive_for_the_next_message() {
+    let (p, run) = provider_review();
+    answered(&ask(&p, &run, "EDIT a.txt, please.", None));
+    stop_host(&p, &run, 1);
+    let archive = fs::read(run.join("asks/1.state.tar.gz")).unwrap();
+    let quota = p.w.root().join("quota");
+    fs::write(&quota, "snapshot").unwrap();
+    let out = whooper(
+        &p,
+        &[
+            "ask",
+            &run_id(&run),
+            "Still there?",
+            "--thread",
+            "1",
+            "--json",
+        ],
+    )
+    .env("FAKE_PROVIDER_QUOTA", &quota)
+    .output()
+    .unwrap();
+    assert_eq!(out.status.code(), Some(75));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("provider fake has no room for the ask agent's environment"),
+        "{err}"
+    );
+    wait_for("the host to end", || host(&run, 1).is_none());
+    assert_eq!(fs::read(run.join("asks/1.state.tar.gz")).unwrap(), archive);
+    fs::remove_file(&quota).unwrap();
+    let next = answered(&ask(&p, &run, "And now?", Some(1)));
+    assert!(
+        next["answer"]
+            .as_str()
+            .unwrap()
+            .ends_with("loaded s1, a.txt 2 edited, new.txt yes"),
+        "{next}"
+    );
+    stop_host(&p, &run, 1);
+}
+
+#[test]
 fn fixes_on_a_provider_is_refused() {
     let (p, run) = provider_review();
     p.place("review = \"fake\"\nask = \"fake\"\n");

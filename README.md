@@ -3603,9 +3603,9 @@ follow-ups sent at once the second waits for the first. The first message waits 
 to start, about 30 to 60 seconds on CoreWeave; a follow-up goes to the live environment and takes a
 few seconds plus the agent's own time.
 
-After `[ask] provider_idle_minutes` (15 by default) without a message, the conversation pauses: the
-agent stops, and what it needs next time comes back to the run's `asks/` folder before its
-environment is deleted:
+After `[ask] provider_idle_minutes` (15 by default, at most 1440) without a message, the
+conversation pauses: the agent stops, and what it needs next time comes back to the run's `asks/`
+folder before its environment is deleted:
 
 - `<thread>.state.tar.gz`: the CLI's session, never with its login (eevee's README, Session carry),
   with the session's ID and the drafts as the last message started in `<thread>.state.json`.
@@ -3616,8 +3616,10 @@ environment is deleted:
 
 The next message resumes the session in a new environment, which takes as long as the first
 message's start: a command records each checkout's files as the snapshot has them and applies the
-patches. eevee also saves both after each answer, so an environment lost mid-answer costs only that
-answer. When either patch no longer applies, neither is applied, and the next answer starts with
+patches. eevee also saves both a second or so after each answer, so an environment lost mid-answer
+costs only that answer; a host killed before that save, as by a crash, loses that answer's turn, and
+the next message resumes from the save before it. A message whose provider has no room for the new
+environment fails, saying so, and leaves the archive for the next. When either patch no longer applies, neither is applied, and the next answer starts with
 "The conversation's earlier edits no longer applied to the review's checkouts when its environment
 started again, so it went on from the PR's head." When git can't record a checkout's edits, as with a
 git repository with no commit left in it, or the patches pass 32 MiB, which leaves the rest of eevee's
