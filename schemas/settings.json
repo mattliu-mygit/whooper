@@ -198,9 +198,16 @@
         },
         "provider_snapshot_days": {
           "title": "Keep a provider review's snapshot for its asks (days)",
-          "description": "A review that ran on a provider keeps its setup snapshot there, so asks about it run there too, each message in a fresh environment from the snapshot. whooper clean --yes deletes snapshots older than this, and Remove deletes a review's at once; an ask whose snapshot is gone runs on this Mac. A whole number of days, at least 1; 14 when left out.",
+          "description": "A review that ran on a provider keeps its setup snapshot there, so asks about it run there too, each conversation in an environment from the snapshot. whooper clean --yes deletes snapshots older than this, and Remove deletes a review's at once; an ask whose snapshot is gone runs on this Mac. A whole number of days, at least 1; 14 when left out.",
           "type": "integer",
           "minimum": 1
+        },
+        "provider_idle_minutes": {
+          "title": "Pause a provider conversation after (minutes)",
+          "description": "A conversation on a provider keeps its environment while you talk, so a follow-up takes seconds. After this long without a message it pauses: the agent's session and its edits to the checkouts are saved on this Mac and the environment is deleted, and the next message starts a new one from them, which takes about a minute. A number of minutes above 0, at most 1440 (a day); 15 when left out.",
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1440
         }
       }
     },

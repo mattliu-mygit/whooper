@@ -36,9 +36,11 @@ never on this Mac: a swarm agent (`src/swarm_place.rs`), whose prompt is Whooper
 the PR's text, as a review's is, runs as a review's agent step does there, at its AI's
 `review_level` (`full` on Devin by default, which Matt approved with the review's warning); and any
 other ask about a review that ran on a provider (`src/ask_place.rs`) runs there at `full`, which
-Matt decided on 2026-12-18. Both run in an environment that holds only the model login and reaches
+Matt decided on 2026-12-18, its conversation one eevee session that a host process holds between
+messages (`src/ask_host.rs`). Both run in an environment that holds only the model login and reaches
 only `review_network`, with no GitHub login and nothing of this Mac's; the fix conversation, which
-pushes with the user's git login, never runs there.
+pushes with the user's git login, never runs there. The host's socket, in a folder only the
+user can open, takes the same requests an ask's command line does.
 
 ## Why `answer-approval` has confirmation
 

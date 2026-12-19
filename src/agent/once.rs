@@ -168,9 +168,8 @@ pub(super) fn on_provider(mut once: Once, s: &mut Start, step: &Step) -> Result<
     };
     once.profile.keep_session = step.carry.is_some();
     once.allow_full_locally = false;
-    if step.carry.as_ref().is_none_or(|c| c.restore.is_none()) {
-        once.resume = None;
-    }
+    // A conversation's session resumes through eevee's Session (src/ask_host.rs).
+    once.resume = None;
     // A Devin ask's ACP server runs on this Mac only.
     s.acp = None;
     once.workdir = s.empty_folder()?;
@@ -373,7 +372,7 @@ pub(super) fn run(
 
 /// The spec eevee runs once in on a provider, from step's snapshot, within limit, with broker
 /// reached through a bridge, and its transcript in a folder of its own in transcripts.
-fn provider_spec(
+pub(super) fn provider_spec(
     once: &Once,
     limit: Duration,
     broker: Option<&Broker>,
@@ -396,7 +395,7 @@ fn provider_spec(
             cpu: "4".into(),
             memory: "8Gi".into(),
             read_only: Vec::new(),
-            mounts: vec![step.mount()],
+            mounts: step.mounts(),
             outputs: step.outputs(),
             from_snapshot: step.snapshot.clone(),
             // The environment's setup shares the review's time limit with the agent: the run
@@ -404,6 +403,7 @@ fn provider_spec(
             setup_timeout: eevee::spec::DEFAULT_SETUP_TIMEOUT.min(limit),
             start_in: Some(step.start_in()),
             session: step.session(),
+            idle: None,
         }),
         login: Login::Secret,
         additions: Additions {
