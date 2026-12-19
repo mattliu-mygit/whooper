@@ -283,7 +283,8 @@ impl Watch {
     /// For an agent that ended because its CLI gave up reaching the model (agent::DROPPED): waits
     /// until this Mac is online again, checking every Settings::net_every while the progress file
     /// says Offline, and returns why the agent starts again, "Connection dropped", counting it as an
-    /// automatic recovery; None once the recoveries ran out, deadline passed, or a stop came.
+    /// automatic recovery; None once the recoveries ran out, deadline passed, or a stop came, as soon
+    /// as either does.
     pub fn wait_online(&self, deadline: Instant) -> Option<String> {
         let inner = &self.inner;
         {
@@ -321,7 +322,7 @@ impl Watch {
                 s.stalled_since.get_or_insert(since);
             }
             inner.write(false);
-            let until = Instant::now() + inner.settings.net_every();
+            let until = (Instant::now() + inner.settings.net_every()).min(deadline);
             while Instant::now() < until && !proc::stopping() {
                 std::thread::sleep(Duration::from_millis(50));
             }

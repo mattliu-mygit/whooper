@@ -1313,6 +1313,26 @@ const MUTATION_GIT: [(&str, &str); 20] = [
     ("core.abbrev", "12"),
 ];
 
+/// Runs `sh -c GIVEN_BASE sh <merge base> <gremlins> <args>`: gremlins with a git first on PATH that
+/// answers gremlins' `git diff --merge-base <merge base>` as `git diff <merge base>`, which is the same
+/// diff when the merge base is the head's, as the review's is, and needs no history to find it. Every
+/// other git command runs as it is.
+const GIVEN_BASE: &str = r#"base=$1
+shift
+git=$(command -v git) || { echo "ERROR: git is not on PATH" >&2; exit 127; }
+shim=$(mktemp -d) || exit 125
+trap 'rm -rf "$shim"' EXIT
+trap 'exit 143' HUP INT TERM
+cat > "$shim/git" <<'SHIM' || exit 125
+#!/bin/sh
+if [ "$#" = 3 ] && [ "$1" = diff ] && [ "$2" = --merge-base ] && [ "$3" = "$WHOOPER_MERGE_BASE" ]; then
+  set -- diff "$3"
+fi
+exec "$WHOOPER_GIT" "$@"
+SHIM
+chmod +x "$shim/git" || exit 125
+WHOOPER_MERGE_BASE=$base WHOOPER_GIT=$git PATH=$shim:$PATH "$@""#;
+
 /// What gremlins changed at line and column, a byte offset counted from 1, of text, in a change of kind,
 /// in words, such as `>` to `>=`, or the kind's name when Whooper does not know what it changes there.
 pub fn mutation_change(text: &str, line: i64, column: i64, kind: &str) -> String {
@@ -1335,11 +1355,11 @@ pub fn mutation_change(text: &str, line: i64, column: i64, kind: &str) -> String
 /// whooper step mutation: adds to test_gaps.json which of the changed Go lines tests ran gremlins
 /// changed in one small way with the tests of the line's package passing all the same, survived, or one
 /// failing, caught. gremlins runs once in the folder of each changed Go file, but for one inside another
-/// such folder, with --diff at the merge base, so it changes only lines the diff adds and its own
-/// coverage run finds a test runs; first the Go files the run changed or added in the head's worktree get
-/// their committed text back, or go. A line shows one change, a surviving one first, and a file at most
-/// MUTATION_LINES_PER_FILE lines. Without a test_gaps.json that measured lines, or without changed Go
-/// lines, it changes nothing.
+/// such folder, with --diff at the merge base, which on a provider reaches it through GIVEN_BASE, so it
+/// changes only lines the diff adds and its own coverage run finds a test runs; first the Go files the
+/// run changed or added in the head's worktree get their committed text back, or go. A line shows one
+/// change, a surviving one first, and a file at most MUTATION_LINES_PER_FILE lines. Without a
+/// test_gaps.json that measured lines, or without changed Go lines, it changes nothing.
 pub fn mutation_within(run: &Path, seconds: f64) -> Result<()> {
     let Some(mut gaps) = read_object(&run.join("test_gaps.json")) else {
         return Ok(());
@@ -1470,13 +1490,29 @@ pub fn mutation_within(run: &Path, seconds: f64) -> Result<()> {
             ];
             args.push(report.display().to_string());
             args.extend(options.iter().cloned());
-            let (code, out, err) = match limit.run(program, &args, &head.join(folder), &env) {
-                Ok(r) => r,
-                Err(TimeLimit) => {
-                    problems.push(late);
-                    continue;
-                }
+            // The environment's repository holds only the head and the merge base, each without its
+            // parents, so git finds no merge base there: gremlins gets Whooper's own.
+            let (run_program, run_args) = if on_provider() {
+                let mut given = vec![
+                    "-c".to_string(),
+                    GIVEN_BASE.to_string(),
+                    "sh".into(),
+                    merge_base.clone(),
+                    program.display().to_string(),
+                ];
+                given.extend(args.iter().cloned());
+                (PathBuf::from("/bin/sh"), given)
+            } else {
+                (program.clone(), args.clone())
             };
+            let (code, out, err) =
+                match limit.run(&run_program, &run_args, &head.join(folder), &env) {
+                    Ok(r) => r,
+                    Err(TimeLimit) => {
+                        problems.push(late);
+                        continue;
+                    }
+                };
             match fs::read_to_string(&report) {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                     // gremlins writes no report when it finds nothing to change.

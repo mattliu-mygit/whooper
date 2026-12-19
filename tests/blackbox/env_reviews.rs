@@ -2365,3 +2365,63 @@ esac"#,
         "{gaps}"
     );
 }
+
+#[test]
+fn mutation_on_a_provider_measures_in_the_shallow_repository_where_git_finds_no_merge_base() {
+    let base = [
+        ("go.mod", GO_MOD),
+        ("prices/prices.go", PRICES),
+        (
+            "prices/prices_test.go",
+            "package prices\n\nimport \"testing\"\n\nfunc TestClamp(t *testing.T) {\n\tClamp(1)\n}\n",
+        ),
+    ];
+    let p = OnProvider::of(
+        &base,
+        &over(&base, &[("prices/prices.go", PRICES_PR)]),
+        Some(environment("true", "true")),
+    );
+    agent(&p.w, "");
+    // go answers as Go 1.99.1 would in the environment and writes the coverage go test is asked for:
+    // the PR's line 5 runs, line 6 doesn't.
+    p.w.fake(
+        "go",
+        r#"case "$1" in
+  env) [ "$2" = GOWORK ] && echo; echo go1.99.1 ;;
+  list) echo '{"ImportPath": "example.com/shop/prices", "Dir": "/workspace/head/prices", "GoFiles": ["prices.go"]}' ;;
+  test)
+    for arg; do case "$arg" in -coverprofile=*) profile="${arg#-coverprofile=}" ;; esac; done
+    printf 'mode: set\nexample.com/shop/prices/prices.go:4.23,5.13 1 1\nexample.com/shop/prices/prices.go:5.13,7.3 1 0\nexample.com/shop/prices/prices.go:8.2,8.10 1 1\n' > "$FAKE_PROVIDER_ROOT$profile" || exit 1
+    echo '{"Action": "pass", "Package": "example.com/shop/prices"}' ;;
+esac"#,
+    );
+    // gremlins as 0.6.0 is: it reads the changed lines from `git diff --merge-base <--diff's ref>`
+    // in the folder it starts in, and fails as it does when git does. It notes whether git alone finds
+    // the merge base there, and reports the line it saw added as a surviving change.
+    let seen = p.w.root().join("gremlins-seen");
+    p.w.fake(
+        "gremlins",
+        &format!(
+            r#"while [ $# -gt 0 ]; do case "$1" in --diff) ref="$2"; shift ;; --output) out="$2"; shift ;; esac; shift; done
+{{ git rev-parse --is-shallow-repository; git merge-base "$ref" HEAD >/dev/null 2>&1 && echo found || echo none; }} > '{seen}'
+diff=$(git diff --merge-base "$ref" 2>&1) || {{ echo "ERROR: an error occured while calling git diff: exit status 128" >&2; exit 1; }}
+case "$diff" in *'+	if n > 100 {{'*) ;; *) echo "ERROR: no change" >&2; exit 1 ;; esac
+echo '{{"files": [{{"file_name": "prices.go", "mutations": [{{"type": "CONDITIONALS_BOUNDARY", "status": "LIVED", "line": 5, "column": 7}}]}}]}}' > "$FAKE_PROVIDER_ROOT$out""#,
+            seen = seen.display()
+        ),
+    );
+    p.w.set_config("sessions = 1\n", "sessions = 1\nskip = []\n");
+    let run = reviewed(&p.review());
+    // The environment's repository is shallow, so git alone finds no merge base there.
+    assert_eq!(fs::read_to_string(&seen).unwrap(), "true\nnone\n");
+    let gaps = read_json(&run.join("test_gaps.json"));
+    assert!(
+        gaps["lines"]
+            .as_array()
+            .unwrap()
+            .contains(&json!({"path": "prices/prices.go", "line": 5,
+            "status": "survived", "change": "`>` to `>=`"})),
+        "{gaps}"
+    );
+    assert_eq!(gaps["summary"]["survived"], 1, "{gaps}");
+}

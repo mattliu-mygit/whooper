@@ -854,3 +854,43 @@ fn a_stop_while_an_ask_waits_to_be_online_stops_it_and_its_host() {
     assert!(ends_within(host_pid, 30), "the host ended");
     wait_for("the environment to go", || p.left().0.is_empty());
 }
+
+#[test]
+fn an_ask_whose_limit_passes_while_it_waits_to_be_online_times_out_on_time_and_stops_its_host() {
+    let (p, run) = provider_review();
+    answered(&ask(&p, &run, "Hello.", None));
+    // Offline, and checked only once a minute (a fifth of the stall time), far past the ask's limit.
+    p.w.set_config(
+        "[review]\n",
+        "[ask]\ntimeout_minutes = 0.25\nstall_minutes = 5\n\n[review]\n",
+    );
+    let offline = p.w.fakes.join("net-check");
+    script(&offline, "exit 1");
+    let started = Instant::now();
+    let out = whooper(
+        &p,
+        &[
+            "ask",
+            &run_id(&run),
+            "DROP then answer.",
+            "--thread",
+            "1",
+            "--json",
+        ],
+    )
+    .env("WHOOPER_NET_CHECK", &offline)
+    .output()
+    .unwrap();
+    let took = started.elapsed();
+    assert!(p.w.fakes.join("dropped").is_file());
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("passed its 0.25-minute limit"), "{err}");
+    assert!(!err.contains("lost its connection"), "{err}");
+    assert!(took < Duration::from_secs(30), "took {took:?}");
+    assert_eq!(p.ended_ask(&run, 2)["status"], "failed");
+    if let Some(pid) = host(&run, 1) {
+        assert!(ends_within(pid, 30), "the host ended");
+    }
+    wait_for("the environment to go", || p.left().0.is_empty());
+}

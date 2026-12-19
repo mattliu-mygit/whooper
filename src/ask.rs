@@ -1262,13 +1262,21 @@ fn run_ask(
                 match watch.wait_online(deadline) {
                     Some(why) => why,
                     None => {
-                        // A stop while it waits ends the ask as stopped, and a provider
-                        // conversation's host with it, as a stop during a turn does.
-                        if proc::stopping() {
+                        // A stop while it waits ends the ask as stopped, and its time limit
+                        // passing ends it as timed out, each with a provider conversation's host,
+                        // as they do during a turn.
+                        let why = if proc::stopping() {
+                            Some(Ended::Stopped)
+                        } else if std::time::Instant::now() >= deadline {
+                            Some(Ended::TimedOut)
+                        } else {
+                            None
+                        };
+                        if let Some(why) = why {
                             if let Some(host) = &host {
                                 host.borrow().signal();
                             }
-                            ended = Ok(Ended::Stopped);
+                            ended = Ok(why);
                         }
                         break;
                     }
