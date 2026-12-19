@@ -143,7 +143,7 @@ impl Drop for Broker {
 
 /// The user's own temporary folder, whatever TMPDIR says, which a review sets for its programs: on
 /// macOS the one confstr names, else temp_dir.
-fn user_temp_dir() -> PathBuf {
+pub(crate) fn user_temp_dir() -> PathBuf {
     #[cfg(target_os = "macos")]
     {
         let mut buffer = vec![0u8; 1024];
@@ -162,7 +162,7 @@ fn user_temp_dir() -> PathBuf {
     std::env::temp_dir()
 }
 
-fn random_hex(bytes: usize) -> std::io::Result<String> {
+pub(crate) fn random_hex(bytes: usize) -> std::io::Result<String> {
     let mut buffer = vec![0u8; bytes];
     fs::File::open("/dev/urandom")?.read_exact(&mut buffer)?;
     Ok(buffer.iter().map(|b| format!("{b:02x}")).collect())

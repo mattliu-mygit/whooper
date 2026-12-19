@@ -31,6 +31,10 @@ pub const MAX_ASK_MINUTES: f64 = 60.0;
 /// How many days whooper clean leaves a review's setup snapshot on its provider, for the review's
 /// asks there, when the config's [ask] leaves out provider_snapshot_days (src/clean.rs).
 pub const PROVIDER_SNAPSHOT_DAYS: i64 = 14;
+/// How long an ask conversation's session on a provider waits for its next message before eevee
+/// pauses it, deleting its environment (src/ask_host.rs), when the config's [ask] leaves out
+/// provider_idle_minutes.
+pub const PROVIDER_IDLE_MINUTES: f64 = 15.0;
 /// A fix agent's time limit (whooper fixes) when the config's [fixes] leaves out timeout_minutes.
 pub const FIXES_TIMEOUT_MINUTES: f64 = 30.0;
 /// How long a review, and an ask, may show no activity before its watchdog calls it stalled
@@ -317,6 +321,9 @@ pub struct Limits {
     /// [ask] provider_snapshot_days: how many days whooper clean leaves a review's setup snapshot on
     /// its provider for its asks.
     pub provider_snapshot_days: i64,
+    /// [ask] provider_idle_minutes: how long an ask conversation's session on a provider waits for
+    /// its next message before it pauses.
+    pub provider_idle: f64,
     /// [review] local_parallel and provider_parallel: how many reviews a round runs at once on this
     /// Mac, and on a provider (round::parallel_for).
     pub local_parallel: usize,
@@ -566,6 +573,17 @@ pub fn check(values: &Object) -> Result<Limits> {
             config_path().display()
         )
     };
+    let provider_idle = match table(values, "ask").get("provider_idle_minutes") {
+        None => Some(PROVIDER_IDLE_MINUTES),
+        Some(v) if v.is_number() => v.as_f64(),
+        Some(_) => None,
+    };
+    let Some(provider_idle) = provider_idle.filter(|&n| n > 0.0) else {
+        fail!(
+            "whooper: [ask] provider_idle_minutes takes a number of minutes above 0; see {}",
+            config_path().display()
+        )
+    };
     // [review] parallel, local_parallel's old name, counts while local_parallel is absent.
     let review_table = table(values, "review");
     let key = if review_table.contains_key("local_parallel") {
@@ -777,6 +795,7 @@ pub fn check(values: &Object) -> Result<Limits> {
         review_stall,
         ask_stall,
         provider_snapshot_days,
+        provider_idle,
         local_parallel: local_parallel as usize,
         provider_parallel: provider_parallel as usize,
         sessions: sessions as usize,
@@ -1214,7 +1233,8 @@ pub fn read_settings(values: &Object) -> Result<Value> {
     with(
         "ask",
         json!({"timeout_minutes": ASK_TIMEOUT_MINUTES, "stall_minutes": ASK_STALL_MINUTES,
-               "provider_snapshot_days": PROVIDER_SNAPSHOT_DAYS})
+               "provider_snapshot_days": PROVIDER_SNAPSHOT_DAYS,
+               "provider_idle_minutes": PROVIDER_IDLE_MINUTES})
         .as_object()
         .cloned()
         .unwrap(),
@@ -2513,6 +2533,7 @@ mod tests {
                 review_stall: REVIEW_STALL_MINUTES,
                 ask_stall: ASK_STALL_MINUTES,
                 provider_snapshot_days: PROVIDER_SNAPSHOT_DAYS,
+                provider_idle: PROVIDER_IDLE_MINUTES,
                 local_parallel: 3,
                 provider_parallel: 5,
                 sessions: 1,
@@ -2553,6 +2574,7 @@ mod tests {
                 review_stall: REVIEW_STALL_MINUTES,
                 ask_stall: ASK_STALL_MINUTES,
                 provider_snapshot_days: PROVIDER_SNAPSHOT_DAYS,
+                provider_idle: PROVIDER_IDLE_MINUTES,
                 local_parallel: 3,
                 provider_parallel: 5,
                 sessions: 1,

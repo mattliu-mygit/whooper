@@ -45,6 +45,7 @@
 //! way a time limit or a stop ends the CLI with everything it started.
 
 pub mod broker;
+pub(crate) use devin::GAVE_UP;
 mod claude;
 mod codex;
 mod deny;
@@ -434,6 +435,103 @@ pub fn run_watched(
         Agent::Devin => devin::finish(&s, job, status),
         Agent::Codex => codex::finish(&s, job, status),
     }
+}
+
+/// An ask conversation's eevee Session on a provider (src/ask_host.rs), with what it needs while it
+/// lives: its GitHub reader, which the agent reaches through a bridge in every environment the
+/// session starts or resumes in, the empty folder its spec starts in, which each of those
+/// environments is given again, and the folder of its transcript.
+pub struct ProviderSession {
+    pub session: eevee::session::Session,
+    _broker: Option<broker::Broker>,
+    _workdir: Option<tempfile::TempDir>,
+    _transcripts: tempfile::TempDir,
+}
+
+/// The ask job, an Ask with a place, as it runs on its provider: its run as eevee takes it
+/// (once::on_provider), with the step's staging filled, and the empty folder it starts in.
+fn provider_once(
+    whooper: &Whooper,
+    agent_name: &str,
+    job: &Job,
+) -> Result<(once::Once, Option<tempfile::TempDir>)> {
+    let Job::Ask {
+        place: Some(step), ..
+    } = *job
+    else {
+        unreachable!("only an ask with a place runs as a provider session")
+    };
+    let mut s = Start {
+        whooper,
+        env: &[],
+        schemas: config::root().join("schemas"),
+        work: None,
+        path: None,
+        acp: None,
+        started: Instant::now(),
+    };
+    let once = match agent(agent_name)? {
+        Agent::Claude => claude::once(&mut s, job, None)?,
+        Agent::Devin => devin::once(&mut s, job, None)?,
+        Agent::Codex => codex::once(&mut s, job, None)?,
+    };
+    let mut once = once::on_provider(once, &mut s, step)?;
+    step.stage()?;
+    once.resume = None;
+    Ok((once, s.work.take()))
+}
+
+/// The text a turn of an ask on a provider sends its conversation's session: its prompt, as the
+/// agent's adapter words it for a session.
+pub fn provider_ask_text(whooper: &Whooper, agent_name: &str, job: &Job) -> Result<String> {
+    Ok(provider_once(whooper, agent_name, job)?.0.prompt)
+}
+
+/// Opens the eevee Session of the ask job's conversation on its provider (job is an Ask with a
+/// place), each turn within limit, pausing after idle, with a GitHub reader whose log is reads:
+/// resuming session resume
+/// from the step's carry, or starting a new one. Err is Whooper's failure to prepare it; Ok(Err) is
+/// eevee's to open it.
+pub fn open_provider_session(
+    whooper: &Whooper,
+    agent_name: &str,
+    job: &Job,
+    limit: Duration,
+    reads: PathBuf,
+    idle: Duration,
+    resume: Option<&str>,
+) -> Result<std::result::Result<ProviderSession, eevee::error::Error>> {
+    let Job::Ask {
+        place: Some(step), ..
+    } = *job
+    else {
+        unreachable!("only an ask with a place runs as a provider session")
+    };
+    let (once, workdir) = provider_once(whooper, agent_name, job)?;
+    let broker = match broker::Broker::start_bridged(reads) {
+        Ok(broker) => Some(broker),
+        Err(e) => {
+            eprintln!(
+                "whooper: could not start the agent's GitHub reader, so it reads no GitHub: {e}"
+            );
+            None
+        }
+    };
+    let transcripts = tempfile::tempdir()?;
+    let mut spec = once::provider_spec(&once, limit, broker.as_ref(), transcripts.path(), step);
+    if let eevee::spec::Placement::Provider(placement) = &mut spec.placement {
+        placement.idle = Some(idle);
+    }
+    let opened = match resume {
+        Some(id) => eevee::session::Session::resume(&spec, id),
+        None => eevee::session::Session::start(&spec),
+    };
+    Ok(opened.map(|session| ProviderSession {
+        session,
+        _broker: broker,
+        _workdir: workdir,
+        _transcripts: transcripts,
+    }))
 }
 
 /// The job's GitHub reader (broker.rs), which stops once it is dropped as the agent ends. A poll,
