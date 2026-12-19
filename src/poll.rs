@@ -711,22 +711,15 @@ fn bot_ids(poll: &Path, workspace: &str, work: &Path, now: i64) -> Result<HashSe
 }
 
 /// The rows slackdump search wrote to found/slackdump.sqlite, read with sqlite3, which macOS has.
-/// slackdump leaves the database in WAL mode, which `-readonly` alone cannot open once slackdump has
-/// closed it, so sqlite3 opens it as an immutable file URI.
+/// slackdump leaves the database in WAL mode, which `-readonly` cannot open once slackdump has closed
+/// it, and an immutable open would miss rows still in its WAL, so sqlite3 opens it as a writer would:
+/// the database is in the poll's own temporary folder.
 fn search_rows(found: &Path) -> Result<Vec<Value>> {
     let db = found.join("slackdump.sqlite");
-    let uri = format!(
-        "file:{}?immutable=1",
-        db.display()
-            .to_string()
-            .replace('%', "%25")
-            .replace('?', "%3f")
-            .replace('#', "%23")
-    );
     let read = proc::run_captured(
         Command::new("sqlite3")
-            .args(["-readonly", "-json"])
-            .arg(&uri)
+            .arg("-json")
+            .arg(&db)
             .arg(SEARCH_ROWS),
         None,
     )?;
@@ -1012,6 +1005,43 @@ pub fn poll(whooper: &Whooper) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_rows_reads_rows_a_writer_left_in_the_wal() {
+        use std::io::{BufRead, BufReader, Write};
+        let tmp = tempfile::tempdir().unwrap();
+        let (work, found) = (tmp.path().join("work"), tmp.path().join("found"));
+        fs::create_dir_all(&work).unwrap();
+        fs::create_dir_all(&found).unwrap();
+        // A writer that keeps the database open: one row in the main file, one only in its WAL.
+        let mut writer = Command::new("sqlite3")
+            .arg(work.join("slackdump.sqlite"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = writer.stdin.take().unwrap();
+        stdin
+            .write_all(
+                b"pragma journal_mode=wal; pragma wal_autocheckpoint=0;\n\
+                  create table SEARCH_MESSAGE(CHANNEL_ID, CHANNEL_NAME, TS, DATA);\n\
+                  insert into SEARCH_MESSAGE values ('D1', 'dm', '1.1', '{}');\n\
+                  pragma wal_checkpoint(TRUNCATE);\n\
+                  insert into SEARCH_MESSAGE values ('D1', 'dm', '2.2', '{}');\n.print ready\n",
+            )
+            .unwrap();
+        stdin.flush().unwrap();
+        let mut out = BufReader::new(writer.stdout.take().unwrap());
+        let mut line = String::new();
+        while out.read_line(&mut line).unwrap() > 0 && !line.contains("ready") {}
+        // What it leaves when it exits without closing the database.
+        for name in ["slackdump.sqlite", "slackdump.sqlite-wal"] {
+            fs::copy(work.join(name), found.join(name)).unwrap();
+        }
+        drop(stdin);
+        writer.wait().unwrap();
+        assert_eq!(search_rows(&found).unwrap().len(), 2);
+    }
 
     fn pr(requested: &[&str], reviews: Value) -> Value {
         let requests: Vec<Value> = requested
