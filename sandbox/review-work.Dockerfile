@@ -10,7 +10,10 @@
 #   `golangci-lint`, `bun`, and `bunx` are one wrapper that runs the version the nearest
 #   `.go-version` or `.bun-version` above the current folder names, else the newest here, so a repo
 #   that bumps its pin needs a new build to match it exactly: Whooper's test-gaps step measures
-#   nothing with a Go other than the pinned one. It also defaults Go's and Bun's caches to
+#   nothing with a Go other than the pinned one. A Go tool given GOROOT, as a `go` gives the tools
+#   and commands it starts, such as `go test -cover`'s `go tool covdata` in a build folder, runs that
+#   Go's, and one run in a folder of a Go here runs that Go's: a `go` of one Go with another's
+#   GOROOT compiles nothing ("compile: version ... does not match go tool version ..."). It also defaults Go's and Bun's caches to
 #   /workspace, which a review's snapshot keeps alone, and Go to the toolchain here
 #   (GOTOOLCHAIN=local), since a review's environment reaches no download host. Each line
 #   `NAME=value` of /workspace/.whooper-setup-env, which an environment file's setup may write, is
@@ -86,7 +89,9 @@ COPY <<'SH' /usr/local/libexec/versioned-tool
 #!/bin/sh
 # go, gofmt, golangci-lint, bun, and bunx: runs the version the nearest .go-version or .bun-version
 # above the current folder names, else /usr/local/<go|bun>-default, with the caches under /workspace
-# and the variables of /workspace/.whooper-setup-env a command doesn't already have.
+# and the variables of /workspace/.whooper-setup-env a command doesn't already have. A Go tool given
+# a GOROOT that has it, as a go gives what it starts, runs that GOROOT's, and a tool run inside
+# /usr/local/<go|bun>-<version> runs that version's.
 : "${HOME:=/root}"
 : "${PATH:=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin}"
 : "${GOPATH:=/workspace/.go}"
@@ -110,17 +115,28 @@ case "$tool" in
   bun|bunx) kind=bun ;;
   *) echo "versioned-tool: no tool named $tool" >&2; exit 127 ;;
 esac
+if [ "$kind" = go ] && [ -n "${GOROOT-}" ] && [ -x "$GOROOT/bin/$tool" ]; then
+  exec "$GOROOT/bin/$tool" "$@"
+fi
 version=
 dir=$(pwd -P 2>/dev/null) || dir=/
-while :; do
-  if [ -r "$dir/.$kind-version" ]; then
-    version=$(tr -d ' \t\r\n' < "$dir/.$kind-version")
-    version=${version#v}
-    break
-  fi
-  [ "$dir" = / ] && break
-  dir=$(dirname "$dir")
-done
+case "$dir/" in
+  /usr/local/$kind-*/*)
+    version=${dir#/usr/local/$kind-}
+    version=${version%%/*}
+    ;;
+  *)
+    while :; do
+      if [ -r "$dir/.$kind-version" ]; then
+        version=$(tr -d ' \t\r\n' < "$dir/.$kind-version")
+        version=${version#v}
+        break
+      fi
+      [ "$dir" = / ] && break
+      dir=$(dirname "$dir")
+    done
+    ;;
+esac
 home=/usr/local/$kind-$version
 if [ -z "$version" ] || [ ! -d "$home" ]; then home=/usr/local/$kind-default; fi
 case "$tool" in
@@ -231,6 +247,10 @@ RUN --mount=type=secret,id=extra_ca --mount=type=tmpfs,target=/run/build-ca . /u
  && printf 'module pick\n\ngo 1.26.10\n' > /tmp/pick/go.mod \
  && [ "$(env -i /bin/sh -c 'cd /tmp/pick && go run .')" = from-file ] \
  && env -i /bin/sh -c 'cd /tmp/pick && flox activate -d /tmp/pick -- go version | grep -q go1.26.10' \
+ && env -i GOROOT=/usr/local/go-1.26.2 /bin/sh -c 'cd /tmp/pick && go version | grep -q "go1.26.2 "' \
+ && env -i /bin/sh -c 'cd /usr/local/go-1.26.2/src && go version | grep -q "go1.26.2 "' \
+ && mkdir /tmp/pick/untested && printf 'package untested\n\nfunc One() int { return 1 }\n' > /tmp/pick/untested/untested.go \
+ && env -i /bin/sh -c 'cd /tmp/pick && go test -cover -coverpkg=./... ./...' \
  && rm -rf /tmp/pick /workspace/.whooper-setup-env /workspace/.go /workspace/.cache \
  && env -i /bin/sh -c 'gopls version && gremlins --version && golangci-lint --version && uv --version' \
  && env -i /bin/sh -c 'export PATH; python3 --version | grep -qx "Python 3.11.11" && uv python find --no-python-downloads 3.11.11' \

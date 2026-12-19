@@ -2367,7 +2367,7 @@ esac"#,
 }
 
 #[test]
-fn mutation_on_a_provider_measures_with_the_merge_base_given_no_download_and_the_folders_go() {
+fn mutation_on_a_provider_measures_where_git_finds_no_merge_base_and_go_downloads_nothing() {
     let base = [
         ("go.mod", GO_MOD),
         ("prices/prices.go", PRICES),
@@ -2385,18 +2385,6 @@ fn mutation_on_a_provider_measures_with_the_merge_base_given_no_download_and_the
     // go answers as Go 1.99.1 would in the environment and writes the coverage go test is asked for:
     // the PR's line 5 runs, line 6 doesn't. As there, where the setup kept the modules' sources but
     // not their zips, go mod download fails without the network.
-    // A Go whose go notes what it runs.
-    let goroot = p.w.root().join("goroot");
-    fs::create_dir_all(goroot.join("bin")).unwrap();
-    let ran = p.w.root().join("goroot-ran");
-    script(
-        &goroot.join("bin/go"),
-        &format!(
-            "echo \"$*\" >> '{}'\nexec '{}' \"$@\"",
-            ran.display(),
-            p.w.fakes.join("go").display()
-        ),
-    );
     p.w.fake(
         "go",
         r#"case "$1" in
@@ -2405,16 +2393,14 @@ fn mutation_on_a_provider_measures_with_the_merge_base_given_no_download_and_the
   list) echo '{"ImportPath": "example.com/shop/prices", "Dir": "/workspace/head/prices", "GoFiles": ["prices.go"]}' ;;
   test)
     for arg; do case "$arg" in -coverprofile=*) profile="${arg#-coverprofile=}" ;; esac; done
-    [ -n "$profile" ] || exit 0
     printf 'mode: set\nexample.com/shop/prices/prices.go:4.23,5.13 1 1\nexample.com/shop/prices/prices.go:5.13,7.3 1 0\nexample.com/shop/prices/prices.go:8.2,8.10 1 1\n' > "$FAKE_PROVIDER_ROOT$profile" || exit 1
     echo '{"Action": "pass", "Package": "example.com/shop/prices"}' ;;
 esac"#,
     );
     // gremlins as 0.6.0 is: it reads the changed lines from `git diff --merge-base <--diff's ref>`
     // in the folder it starts in, then runs go mod download before its coverage run, and fails as it
-    // does when either fails; its go test's go tool covdata runs a go elsewhere with its GOROOT. It
-    // notes whether git alone finds the merge base there, and reports the line it saw added as a
-    // surviving change.
+    // does when either fails. It notes whether git alone finds the merge base there, and reports the
+    // line it saw added as a surviving change.
     let seen = p.w.root().join("gremlins-seen");
     p.w.fake(
         "gremlins",
@@ -2426,19 +2412,14 @@ diff=$(git diff --merge-base "$ref" 2>&1) || {{ echo "ERROR: an error occured wh
 [ "$(git -C . diff --relative --merge-base "$ref")" = "$diff" ] || {{ echo "ERROR: 0.7's git diff differs" >&2; exit 1; }}
 case "$diff" in *'+	if n > 100 {{'*) ;; *) echo "ERROR: no change" >&2; exit 1 ;; esac
 go mod download || {{ echo "ERROR: failed to gather coverage: impossible to download modules: exit status 1" >&2; exit 1; }}
-go test ./mutant || exit 1
-(cd / && GOROOT='{goroot}' go tool covdata percent) || exit 1
 echo '{{"files": [{{"file_name": "prices.go", "mutations": [{{"type": "CONDITIONALS_BOUNDARY", "status": "LIVED", "line": 5, "column": 7}}]}}]}}' > "$FAKE_PROVIDER_ROOT$out""#,
-            seen = seen.display(),
-            goroot = goroot.display()
+            seen = seen.display()
         ),
     );
     p.w.set_config("sessions = 1\n", "sessions = 1\nskip = []\n");
     let run = reviewed(&p.review());
     // The environment's repository is shallow, so git alone finds no merge base there.
     assert_eq!(fs::read_to_string(&seen).unwrap(), "true\nnone\n");
-    // A go that a go started, which gave it its GOROOT, was that Go's go; gremlins' own was PATH's.
-    assert_eq!(fs::read_to_string(&ran).unwrap(), "tool covdata percent\n");
     let gaps = read_json(&run.join("test_gaps.json"));
     assert!(
         gaps["lines"]

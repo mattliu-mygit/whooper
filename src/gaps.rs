@@ -1321,11 +1321,7 @@ const MUTATION_GIT: [(&str, &str); 20] = [
 /// `git -C <folder> diff --relative --merge-base <merge base>` too). And the setup fetched
 /// the modules there, with no network since, whose zips it may have deleted, which only `go mod
 /// download` reads; so gremlins' `go mod download`, which it runs only so the download's time stays out
-/// of its coverage run's, does nothing, and a module the build lacks fails its tests instead. A go
-/// that another go starts, such as the one `go tool covdata` builds covdata with, gets GOROOT from it,
-/// and runs that Go's go: an image's go may pick its Go by the folder it runs in, and a go of one Go
-/// with another's GOROOT fails to compile anything ("compile: version ... does not match go tool
-/// version ..."). Every other go runs as on PATH, which may set what the repo's setup chose.
+/// of its coverage run's, does nothing, and a module the build lacks fails its tests instead.
 const ON_PROVIDER: &str = r#"base=$1
 shift
 git=$(command -v git) || { echo "ERROR: git is not on PATH" >&2; exit 127; }
@@ -1351,9 +1347,6 @@ cat > "$shim/go" <<'SHIM' || fail
 #!/bin/sh
 if [ "$#" = 2 ] && [ "$1" = mod ] && [ "$2" = download ]; then
   exit 0
-fi
-if [ -n "${GOROOT-}" ] && [ -x "$GOROOT/bin/go" ]; then
-  exec "$GOROOT/bin/go" "$@"
 fi
 exec "$WHOOPER_GO" "$@"
 SHIM
