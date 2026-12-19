@@ -885,6 +885,46 @@ fn without_gremlins_the_limits_say_so_and_nothing_else_changes() {
 }
 
 #[test]
+fn a_coverage_run_that_fails_names_the_failing_test_or_else_the_failing_package() {
+    // gremlins prints its coverage run's go test output when that run fails. A failing test names
+    // itself; a package whose tests fail without one, as when TestMain exits or a test binary
+    // crashes, names only the package.
+    for (printed, named) in [
+        (
+            "--- FAIL: TestClamp (0.00s)\nFAIL\texample.com/mut/calc\t0.2s",
+            "--- FAIL: TestClamp (0.00s)",
+        ),
+        (
+            "setup: no database\nFAIL\texample.com/mut/calc\t0.2s\nFAIL",
+            "FAIL example.com/mut/calc 0.2s",
+        ),
+    ] {
+        let w = Whooper::new();
+        let run = w.run_dir(MUT, &mut_pr());
+        fs::write(
+            run.join("test_gaps.json"),
+            json!({"measured": true, "reason": null, "tool": "go test", "lines": [],
+                   "summary": {"changed_lines": 4, "run": 4, "not_run": 0}, "limits": []})
+            .to_string(),
+        )
+        .unwrap();
+        let env = gremlins_env(
+            &w,
+            Some(&format!(
+                "printf '%b\\n' '{printed}'\necho 'ERROR: failed to gather coverage: impossible to executeCoverage coverage: exit status 1' >&2\nexit 1"
+            )),
+        );
+        let gaps = mutation(&w, &run, None, &env);
+        assert_eq!(
+            gaps["limits"],
+            json!([format!(
+                "gremlins stopped in calc before it changed a line: failed to gather coverage: impossible to executeCoverage coverage: exit status 1 ({named})."
+            )])
+        );
+    }
+}
+
+#[test]
 fn gremlins_stops_at_the_steps_time_limit_and_leaves_nothing_running() {
     let w = Whooper::new();
     let run = w.run_dir(MUT, &mut_pr());

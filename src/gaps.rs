@@ -1540,10 +1540,18 @@ pub fn mutation_within(run: &Path, seconds: f64) -> Result<()> {
                                     .map(|l| l.trim().to_string())
                             })
                             .unwrap_or_else(|| format!("it exited with code {code}"));
-                        let failed = out
-                            .split('\n')
+                        // The failing test, or else the failing package, as when its TestMain
+                        // exits or its test binary crashes.
+                        let lines = || out.split('\n');
+                        let failed = lines()
                             .find(|l| l.starts_with("--- FAIL: "))
-                            .map(|l| format!(" ({})", l.trim()))
+                            .map(|l| l.trim().to_string())
+                            .or_else(|| {
+                                lines()
+                                    .find(|l| l.starts_with("FAIL\t"))
+                                    .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
+                            })
+                            .map(|l| format!(" ({l})"))
                             .unwrap_or_default();
                         problems.push(format!(
                             "gremlins stopped in {place} before it changed a line: {error}{failed}."
