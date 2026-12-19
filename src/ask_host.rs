@@ -341,8 +341,9 @@ impl Host {
                         eprintln!("whooper-ask: {text}");
                     }
                     if let Some(end) = line.get("end") {
-                        // No room on the provider ends the ask as open's does.
-                        if end["code"].as_i64() == Some(crate::review::env_place::QUOTA.into()) {
+                        // No room on the provider ends the ask as open's does. (Its exit code is
+                        // also agent::DROPPED's, which the ask resumes once online.)
+                        if end["how"] == "no_room" {
                             return Err(Exit::new(
                                 crate::review::env_place::QUOTA,
                                 format!("whooper-ask: {}", end["error"].as_str().unwrap_or("")),
@@ -863,13 +864,13 @@ impl Served<'_> {
                     }
                     // A paused session resuming in a new environment: no room ends the message as
                     // open's does, and the archive stays for the next.
-                    eevee::error::Kind::Sandbox(eevee_sandbox::error::ErrorKind::Quota) => failed(
-                        crate::review::env_place::QUOTA,
-                        format!(
+                    eevee::error::Kind::Sandbox(eevee_sandbox::error::ErrorKind::Quota) => json!({
+                        "how": "no_room",
+                        "error": format!(
                             "provider {provider} has no room for the ask agent's environment: {}",
                             e.message
                         ),
-                    ),
+                    }),
                     _ => failed(1, format!("the session couldn't start the turn: {e}")),
                 };
             }

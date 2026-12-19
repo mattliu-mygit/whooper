@@ -41,7 +41,9 @@ const DEVIN_SECRET: &str = "devin_api_key = \"devin-5ecret-1\"\n";
 /// the session it loaded, if any, a.txt in the folder it runs in, and whether new.txt is there. A
 /// prompt with EDIT appends a line to a.txt and adds new.txt; with NESTED, it leaves a git repository
 /// with no commit in nested/; with BIG, 36 MB of random bytes in big.bin; with WAIT, it waits 8
-/// seconds first, with SLOW 2; with SLEEP, it starts a sleeper whose pid goes in <fakes>/asleep.pid.
+/// seconds first, with SLOW 2; with SLEEP, it starts a sleeper whose pid goes in <fakes>/asleep.pid;
+/// the first prompt with DROP gets Devin's retryable "Connection error" instead, as when Devin gave
+/// up reaching the model, and leaves <fakes>/dropped.
 /// A session/cancel stops a child that still runs and ends the turn cancelled.
 const DEVIN_ACP: &str = r#"use strict;
 use JSON::PP;
@@ -71,6 +73,11 @@ sub answer {
     system("pwd -P > '$d/cwd'; ls '$root/workspace' > '$d/workspace'");
     open(my $f, '>', "$d/prompt"); print $f $text; close $f;
     ($child, $waiting, $answer) = (spawn(slurp("$fakes/swarm-ask")), $m->{id}, 'Nothing broke.');
+    return;
+  }
+  if ($text =~ /DROP/ && !-e "$fakes/dropped") {
+    open(my $d, '>', "$fakes/dropped"); close $d;
+    out({id => $m->{id}, error => {code => -32010, message => 'Connection error, send a message to continue retrying', data => {'cognition.ai/retryable' => JSON::PP::true}}});
     return;
   }
   my $turns = () = slurp("$store/sessions.db") =~ /\n/g;
