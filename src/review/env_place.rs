@@ -5,7 +5,8 @@
 //!
 //! Once a review (prepare), Whooper makes a setup environment from the file's image, with /workspace as
 //! its folder; puts in a shallow git repository holding the head and merge-base commits (a git bundle
-//! can't hold commits without their history, which Whooper's blob-less clone lacks); checks them out
+//! can't hold commits without their history, which Whooper's blob-less clone lacks), as a tar in parts
+//! of at most 64 MiB, one put's most, which the checkouts join and unpack; checks them out
 //! as /workspace/head and /workspace/base; runs the file's setup command in /workspace, with the
 //! file's setup_secrets (given to that environment only when a setup command runs there) and
 //! setup_network; checks that no secret's value is left under /workspace; snapshots /workspace; runs
@@ -40,9 +41,15 @@
 //! also starts whooper clean --run <id> in a session of its own, which outlives the review and deletes
 //! the run's environments and snapshot within 30 seconds (spawn_reaper).
 //!
-//! A provider with no room for an environment, which answers `quota` to the setup's create or, past
-//! eevee's retries, to an agent step's, ends the review with QUOTA's exit: no failure, the review
-//! waits for a later round (src/review.rs, src/round.rs).
+//! The setup, from its create to its snapshot, has a budget of its own within the review's time limit
+//! (SETUP_LIMIT), so one that hangs ends there, naming what it was doing.
+//!
+//! A create the provider answers `no_response`, as CoreWeave does when a sandbox didn't reach running
+//! in time, is tried twice more, with the same idempotency key (create_retrying), for the setup's
+//! environment and each step's; eevee retries an agent step's create itself. A provider with no room
+//! for an environment, which answers `quota` to the setup's create or, past eevee's retries, to an
+//! agent step's, ends the review with QUOTA's exit: no failure, the review waits for a later round
+//! (src/review.rs, src/round.rs).
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -113,6 +120,23 @@ pub const MEMORY: &str = "8Gi";
 pub const LIFETIME_MARGIN: Duration = Duration::from_secs(5 * 60);
 /// The checkouts' time limit in the setup environment.
 const CHECKOUT_LIMIT: Duration = Duration::from_secs(10 * 60);
+/// The setup's budget: how long the setup environment, from its create to its snapshot, may take
+/// within the review's time limit, so a setup that hangs, as when a provider's command never
+/// returns, ends there, naming what it was doing, and leaves the agent most of the review's time.
+/// The slowest setup seen took about 2 minutes (wandb/agent-lens's); raise it when a repo's setup
+/// needs longer.
+pub const SETUP_LIMIT: Duration = Duration::from_secs(20 * 60);
+/// The most of the repository's tar one put carries: the contract's 64 MiB for one put's tar,
+/// less room for the tar that wraps each part (its header, padding, and end).
+const PUT_PART: usize = 64 * 1024 * 1024 - 64 * 1024;
+/// Where the repository's tar goes, in parts, before the checkouts unpack it: in /workspace, the only
+/// folder every provider's commands and puts agree on, and removed before anything snapshots it.
+const PARTS_AT: &str = "/workspace/.whooper-repo";
+/// The waits before each retry of a create the provider answered `no_response`, as CoreWeave does
+/// when a sandbox didn't reach running in time or its API was briefly unavailable. A retry sends the
+/// same idempotency key, so it gets back the environment the failed create made, if any, which the
+/// provider waits on again, and leaves nothing behind.
+const CREATE_RETRY_WAITS: [Duration; 2] = [Duration::from_secs(5), Duration::from_secs(15)];
 /// The most of the setup's standard output the prompt shows.
 const SETUP_SHOWN: usize = 4096;
 /// What of the review's time the setup leaves for reading its output back once its command ends.
@@ -244,8 +268,10 @@ for name; do
 done
 rm -f "$patterns""#;
 
-/// The checkouts, run in /workspace as `sh -c CHECKOUTS sh <head> <merge base>`.
-const CHECKOUTS: &str = r#"git -C head checkout -q -f --detach "$1" && git clone -q --no-checkout head base && git -C base checkout -q --detach "$2""#;
+/// The checkouts, run in /workspace as `sh -c CHECKOUTS sh <head> <merge base>`: first unpacks the
+/// repository's tar, which came in parts under PARTS_AT, in order, as files of this user's (-o), and
+/// removes the parts.
+const CHECKOUTS: &str = r#"cat .whooper-repo/part-* | tar -x -p -o -f - && rm -rf .whooper-repo && git -C head checkout -q -f --detach "$1" && git clone -q --no-checkout head base && git -C base checkout -q --detach "$2""#;
 
 /// The agent's gh and ask-read in a step's environment: send the arguments, with gh's after
 /// `github`, and the pass in WHOOPER_GITHUB_READER, to the broker through the socket beside their
@@ -323,6 +349,8 @@ pub struct Place {
     /// The review's time limit, and when it passes: the setup and the agent's steps share it.
     limit: Duration,
     deadline: Instant,
+    /// When the setup's budget (SETUP_LIMIT) ends, once prepare started.
+    setup_deadline: Option<Instant>,
     /// Set once the review's use of the provider ended, which ends the thread that watches for a stop.
     ended: Arc<AtomicBool>,
     /// Whether a stop started whooper clean --run for the run (spawn_reaper).
@@ -350,6 +378,55 @@ fn call_failed(name: &str, doing: &str, e: eevee_sandbox::error::Error) -> Exit 
         exit.code = QUOTA;
     }
     exit
+}
+
+/// The tar of part n of the repository's tar, part, as the file part-NNNN, which sorts in order.
+fn part_tar(n: usize, part: &[u8]) -> Result<Vec<u8>> {
+    let mut header = tar::Header::new_gnu();
+    header.set_size(part.len() as u64);
+    header.set_mode(0o600);
+    header.set_cksum();
+    let mut tar = tar::Builder::new(Vec::new());
+    tar.append_data(&mut header, format!("part-{n:04}"), part)?;
+    Ok(tar.into_inner()?)
+}
+
+/// Creates the environment request asks for, for what (such as "the setup"), retrying a
+/// `no_response` after each of CREATE_RETRY_WAITS, saying so on stderr, unless stopped says to stop
+/// first or the provider's connection has closed. Returns the last error.
+pub fn create_retrying(
+    provider: &Provider,
+    request: &CreateRequest,
+    what: &str,
+    stopped: &dyn Fn() -> bool,
+) -> std::result::Result<EnvironmentId, eevee_sandbox::error::Error> {
+    let mut waits = CREATE_RETRY_WAITS.iter();
+    loop {
+        let e = match provider.create(request) {
+            Ok(id) => return Ok(id),
+            Err(e) => e,
+        };
+        let Some(wait) = waits.next() else {
+            return Err(e);
+        };
+        if e.kind != eevee_sandbox::error::ErrorKind::NoResponse || provider.is_closed() {
+            return Err(e);
+        }
+        eprintln!(
+            "whooper-review: the provider didn't start {what}'s environment ({e}); trying again in {} seconds",
+            wait.as_secs()
+        );
+        let until = Instant::now() + *wait;
+        while Instant::now() < until {
+            if stopped() {
+                return Err(e);
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        if stopped() {
+            return Err(e);
+        }
+    }
 }
 
 /// The owner label of the environments of Whooper's with state as its state folder: a hash of the
@@ -530,6 +607,7 @@ impl Place {
             path: String::new(),
             limit,
             deadline,
+            setup_deadline: None,
             ended: Arc::new(AtomicBool::new(false)),
             reaped: Arc::new(AtomicBool::new(false)),
         };
@@ -619,43 +697,49 @@ impl Place {
         merge_base: &str,
         setup: bool,
     ) -> Result<String> {
-        let deadline = self.deadline;
+        let deadline = self.deadline.min(Instant::now() + SETUP_LIMIT);
+        self.setup_deadline = Some(deadline);
         let repo = self.shallow_repo(core, head_sha, merge_base)?;
         let env = &self.environment;
         let command = env.setup.clone().filter(|_| setup);
-        let created = self
-            .provider
-            .create(&CreateRequest {
-                definition: EnvironmentDefinition {
-                    image: env.image.clone(),
-                    install: None,
-                    workdir: eevee::spec::SNAPSHOT_FOLDER.to_string(),
-                    resources: Resources {
-                        cpu: CPU.into(),
-                        memory: MEMORY.into(),
-                    },
-                    lifetime_seconds: (self.limit + LIFETIME_MARGIN).as_secs(),
-                    network: env.setup_network.clone(),
-                    // The setup's secrets go only where its command runs.
-                    secrets: match command {
-                        Some(_) => env.setup_secrets.clone(),
-                        None => vec![],
-                    },
-                    services: None,
+        let request = CreateRequest {
+            definition: EnvironmentDefinition {
+                image: env.image.clone(),
+                install: None,
+                workdir: eevee::spec::SNAPSHOT_FOLDER.to_string(),
+                resources: Resources {
+                    cpu: CPU.into(),
+                    memory: MEMORY.into(),
                 },
-                labels: self.labels("setup"),
-                idempotency_key: match self.job {
-                    Job::Review => format!("{}-setup-{}", self.run_id, self.owner),
-                    Job::Swarm { ask, .. } | Job::Ask { ask } => format!(
-                        "{}-swarm-{ask}-{}-setup-{}",
-                        self.run_id,
-                        std::process::id(),
-                        self.owner
-                    ),
+                lifetime_seconds: (self.limit + LIFETIME_MARGIN).as_secs(),
+                network: env.setup_network.clone(),
+                // The setup's secrets go only where its command runs.
+                secrets: match command {
+                    Some(_) => env.setup_secrets.clone(),
+                    None => vec![],
                 },
-                from_snapshot: None,
-            })
-            .map_err(|e| call_failed(&self.name, "create the setup environment", e))?;
+                services: None,
+            },
+            labels: self.labels("setup"),
+            idempotency_key: match self.job {
+                Job::Review => format!("{}-setup-{}", self.run_id, self.owner),
+                Job::Swarm { ask, .. } | Job::Ask { ask } => format!(
+                    "{}-swarm-{ask}-{}-setup-{}",
+                    self.run_id,
+                    std::process::id(),
+                    self.owner
+                ),
+            },
+            from_snapshot: None,
+        };
+        let stopped = || proc::stopping() || Instant::now() >= deadline;
+        let created =
+            create_retrying(&self.provider, &request, "the setup", &stopped).map_err(|e| {
+                match proc::stopping() {
+                    true => proc::stopped(),
+                    false => call_failed(&self.name, "create the setup environment", e),
+                }
+            })?;
         add_environment(&self.run, &self.name, &created.0)?;
         self.note_ran("checkouts", "provider");
         let result = self.set_up(&created, &repo, head_sha, merge_base, command, deadline);
@@ -682,6 +766,7 @@ impl Place {
             id,
             vec!["sh".into(), "-c".into(), command.clone()],
             deadline,
+            "end the repo's teardown command",
             &mut |_, _| {},
         ) {
             Ok(0) => self.note_ran("teardown", "provider"),
@@ -728,15 +813,19 @@ impl Place {
         deadline: Instant,
     ) -> Result<String> {
         let stopped = || proc::stopping() || Instant::now() >= deadline;
-        self.provider
-            .put_within(
-                id,
-                eevee::spec::SNAPSHOT_FOLDER,
-                repo,
-                deadline.saturating_duration_since(Instant::now()),
-                &stopped,
-            )
-            .map_err(|e| self.ended(e, deadline, "put the repository in the setup environment"))?;
+        // One put carries at most 64 MiB, and a repository's tar may be larger, as wandb/core's
+        // (109 MB), so it goes in parts, one after another, which the checkouts join and unpack.
+        for (n, part) in repo.chunks(PUT_PART).enumerate() {
+            self.provider
+                .put_within(
+                    id,
+                    PARTS_AT,
+                    &part_tar(n, part)?,
+                    deadline.saturating_duration_since(Instant::now()),
+                    &stopped,
+                )
+                .map_err(|e| self.ended(e, deadline, "put the repository"))?;
+        }
         let mut printed = Vec::new();
         let code = self.exec(
             id,
@@ -749,13 +838,14 @@ impl Place {
                 merge_base.into(),
             ],
             deadline.min(Instant::now() + CHECKOUT_LIMIT),
+            "check out the head and the merge base",
             &mut |_, data| printed.extend_from_slice(data),
         )?;
         if code != 0 {
             return Err(Exit::new(
                 1,
                 format!(
-                    "whooper-review: the checkouts in the setup environment failed, exiting {code}: {}; the image needs git",
+                    "whooper-review: the checkouts in the setup environment failed, exiting {code}: {}; the image needs git and tar",
                     String::from_utf8_lossy(&printed).trim()
                 ),
             ));
@@ -765,6 +855,7 @@ impl Place {
             id,
             vec!["sh".into(), "-c".into(), "printf %s \"$PATH\"".into()],
             deadline,
+            "read the image's PATH",
             &mut |stream, data| {
                 if stream == Stream::Stdout {
                     path.extend_from_slice(data)
@@ -794,9 +885,10 @@ impl Place {
     /// value replaced, to the run directory's setup.log, as a setup script's log is on this Mac.
     /// Returns the start of its standard output, for the prompt.
     fn run_setup(&self, id: &EnvironmentId, command: String, deadline: Instant) -> Result<String> {
+        let doing = "end the repo's setup command";
         let left = deadline.saturating_duration_since(Instant::now());
         if left <= SETUP_RESERVE {
-            return Err(self.ended_by_time());
+            return Err(self.ended_by_time(deadline, doing));
         }
         let seconds = (left - SETUP_RESERVE).as_secs().max(1);
         let mut argv: Vec<String> = vec![
@@ -809,10 +901,16 @@ impl Place {
         ];
         argv.extend(self.environment.setup_secrets.iter().cloned());
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let code = self.exec(id, argv, deadline, &mut |stream, data| match stream {
-            Stream::Stdout => out.extend_from_slice(data),
-            _ => err.extend_from_slice(data),
-        })?;
+        let code = self.exec(
+            id,
+            argv,
+            deadline,
+            doing,
+            &mut |stream, data| match stream {
+                Stream::Stdout => out.extend_from_slice(data),
+                _ => err.extend_from_slice(data),
+            },
+        )?;
         let (out, err) = (
             String::from_utf8_lossy(&out).into_owned(),
             String::from_utf8_lossy(&err).into_owned(),
@@ -826,7 +924,7 @@ impl Place {
         };
         fs::write(self.run.join(self.setup_log()), &log)?;
         if code == 124 && Instant::now() + SETUP_RESERVE >= deadline {
-            return Err(self.ended_by_time());
+            return Err(self.ended_by_time(deadline, doing));
         }
         if code != 0 {
             return Err(Exit::new(
@@ -855,11 +953,17 @@ impl Place {
             vec!["sh".into(), "-c".into(), SECRETS_LEFT.into(), "sh".into()];
         argv.extend(self.environment.setup_secrets.iter().cloned());
         let mut out = Vec::new();
-        self.exec(id, argv, deadline, &mut |stream, data| {
-            if stream == Stream::Stdout {
-                out.extend_from_slice(data)
-            }
-        })?;
+        self.exec(
+            id,
+            argv,
+            deadline,
+            "look for setup secrets left in /workspace",
+            &mut |stream, data| {
+                if stream == Stream::Stdout {
+                    out.extend_from_slice(data)
+                }
+            },
+        )?;
         let found: Vec<String> = String::from_utf8_lossy(&out)
             .lines()
             .filter_map(|line| {
@@ -880,17 +984,19 @@ impl Place {
         ))
     }
 
-    /// Runs argv in /workspace of environment id until deadline, a stop ending it at once.
+    /// Runs argv, which is doing what, in /workspace of environment id until deadline, a stop ending
+    /// it at once.
     fn exec(
         &self,
         id: &EnvironmentId,
         argv: Vec<String>,
         deadline: Instant,
+        doing: &str,
         output: &mut dyn FnMut(Stream, &[u8]),
     ) -> Result<i32> {
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
-            return Err(self.ended_by_time());
+            return Err(self.ended_by_time(deadline, doing));
         }
         let request = ExecRequest {
             argv,
@@ -903,38 +1009,50 @@ impl Place {
             .exec(id, &request, output, &|| {
                 proc::stopping() || Instant::now() >= deadline
             })
-            .map_err(|e| self.ended(e, deadline, "run a command in the setup environment"))
+            .map_err(|e| self.ended(e, deadline, doing))
     }
 
-    /// The error of a provider call that failed while doing: a stop, the time limit, or the
-    /// provider's own.
+    /// The error of a provider call that failed while doing what, before deadline: a stop, the
+    /// time limit, or the provider's own.
     fn ended(&self, e: eevee_sandbox::error::Error, deadline: Instant, doing: &str) -> Exit {
         if proc::stopping() {
             proc::stopped()
         } else if Instant::now() >= deadline
             || e.kind == eevee_sandbox::error::ErrorKind::CommandTimeout
         {
-            self.ended_by_time()
+            self.ended_by_time(deadline, doing)
         } else {
-            call_failed(&self.name, doing, e)
+            call_failed(&self.name, &format!("{doing} in the setup environment"), e)
         }
     }
 
-    fn ended_by_time(&self) -> Exit {
-        Exit::new(
-            1,
+    /// The error of a setup that didn't get doing done by deadline: the job's own time limit, the
+    /// setup's budget (SETUP_LIMIT), or a limit of the command's own, such as the checkouts'.
+    fn ended_by_time(&self, deadline: Instant, doing: &str) -> Exit {
+        let message = if deadline != self.deadline && Some(deadline) == self.setup_deadline {
+            format!(
+                "whooper-review: the setup environment on provider {} didn't {doing} within the setup's {}-minute budget, so the review stopped",
+                self.name,
+                SETUP_LIMIT.as_secs() / 60
+            )
+        } else if deadline != self.deadline {
+            format!(
+                "whooper-review: the setup environment on provider {} didn't {doing} within that command's time limit",
+                self.name
+            )
+        } else {
             match self.job {
                 Job::Review => format!(
-                    "whooper-review: the setup environment passed the review's {}-minute limit",
+                    "whooper-review: the setup environment passed the review's {}-minute limit before it could {doing}",
                     self.limit.as_secs() / 60
                 ),
                 // A swarm agent's limit runs from its ask's start, which may be well before this.
-                Job::Swarm { .. } | Job::Ask { .. } => {
-                    "whooper-review: the setup environment passed the swarm agent's time limit"
-                        .to_string()
-                }
-            },
-        )
+                Job::Swarm { .. } | Job::Ask { .. } => format!(
+                    "whooper-review: the setup environment passed the swarm agent's time limit before it could {doing}"
+                ),
+            }
+        };
+        Exit::new(1, message)
     }
 
     /// A tar of a shallow git repository holding head_sha and merge_base, as head/.git, made from

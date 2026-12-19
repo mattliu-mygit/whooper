@@ -45,7 +45,16 @@ impl OnProvider {
         head: &[(&str, &str)],
         environment: Option<Value>,
     ) -> OnProvider {
-        let w = Whooper::new();
+        OnProvider::on(Whooper::new(), base, head, environment)
+    }
+
+    /// of, with w, whose origin folder may already hold files for the base commit.
+    pub(crate) fn on(
+        w: Whooper,
+        base: &[(&str, &str)],
+        head: &[(&str, &str)],
+        environment: Option<Value>,
+    ) -> OnProvider {
         let (item, _) = w.pull_request(base, head);
         fs::write(
             w.root().join("eevee.toml"),
@@ -691,6 +700,80 @@ pub(crate) fn only_run(p: &OnProvider) -> PathBuf {
         .collect();
     assert_eq!(runs.len(), 1, "{runs:?}");
     runs[0].clone()
+}
+
+#[test]
+fn a_repository_over_one_puts_64_mib_goes_in_parts_that_the_checkouts_join() {
+    // 65 MiB of bytes git can't compress, in the merge base and so the head, puts the shallow
+    // repository's tar over the 64 MiB one put may carry.
+    let w = Whooper::new();
+    let origin = w.root().join("origin");
+    fs::create_dir_all(&origin).unwrap();
+    let mut x: u64 = 0x9E37_79B9_7F4A_7C15;
+    let big: Vec<u8> = (0..65 * 1024 * 1024 / 8)
+        .flat_map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x.to_le_bytes()
+        })
+        .collect();
+    fs::write(origin.join("big.bin"), &big).unwrap();
+    // The setup sees the whole file in both checkouts and no parts left, then fails, so nothing
+    // copies the large /workspace further.
+    let p = OnProvider::on(
+        w,
+        &[("a.txt", "1\n")],
+        &[("a.txt", "2\n")],
+        Some(environment(
+            "wc -c < head/big.bin; cmp -s head/big.bin base/big.bin && echo same; ls -A; exit 3",
+            "true",
+        )),
+    );
+    let out = p.review();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success() && err.contains("exited 3 in the setup environment"),
+        "{err}"
+    );
+    let setup = fs::read_to_string(only_run(&p).join("setup.log")).unwrap();
+    assert!(setup.contains(&big.len().to_string()), "{setup}");
+    assert!(setup.contains("same\n"), "{setup}");
+    assert!(!setup.contains(".whooper-repo"), "{setup}");
+    // Each put carried at most 64 MiB, which the fake provider holds them to, as the contract says.
+    let log = fs::read_to_string(p.w.root().join("provider.log")).unwrap();
+    let parts = log
+        .lines()
+        .filter(|l| l.starts_with("> ") && l.contains(r#""method":"put""#))
+        .filter(|l| l.contains(r#""path":"/workspace/.whooper-repo""#))
+        .count();
+    assert_eq!(parts, 2);
+    assert_eq!(p.left(), (vec![], vec![]));
+}
+
+#[test]
+fn a_setup_environment_the_provider_didnt_start_is_created_again_with_the_same_key() {
+    let p = OnProvider::new(Some(environment("true", "true")));
+    agent(&p.w, "");
+    let no_start = p.w.root().join("no-start");
+    fs::write(&no_start, "1").unwrap();
+    let out = p
+        .command()
+        .env("FAKE_PROVIDER_NO_START", &no_start)
+        .output()
+        .unwrap();
+    let run = reviewed(&out);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("the provider didn't start the setup's environment (no_response: Timed out waiting for sandbox to reach status 'running'.); trying again in 5 seconds"),
+        "{err}"
+    );
+    let created = p.sent("create");
+    assert_eq!(created.len(), 3, "{created:?}");
+    assert_eq!(created[0]["labels"]["phase"], "setup");
+    assert_eq!(created[0], created[1]);
+    assert_eq!(created[2]["labels"]["phase"], "review");
+    kept_only_the_snapshot(&p, &run);
 }
 
 #[test]
