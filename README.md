@@ -3430,7 +3430,10 @@ environment = "widgets-environment.json"
   `limits` says why. `sandbox/review-oss.Dockerfile` builds the image Whooper's own repo and the
   author's other public Rust repos (Golem, Prompting Time, rust-eevee) share,
   `ghcr.io/mattliu-mygit/whooper-review-oss`, with Devin, Rust, Node, and pnpm; its header says how
-  to build and push it.
+  to build and push it. `sandbox/review-work.Dockerfile` builds the one the author's work repos
+  (`example-org/example-monorepo`, `example-org/example-app`) share, `ghcr.io/mattliu-mygit/whooper-review-work`, with only
+  public tools: Devin, Go, Bun, Node, uv with Python, gopls, gremlins, and MySQL and ClickHouse
+  servers, which each repo's environment file fills and starts.
 - `setup`: a command run once a review, in `/workspace`, after the checkouts, in a setup
   environment of its own, which alone holds `setup_secrets` (names the provider resolves, such as
   a read-only GitHub token for Go modules), only when a setup command runs there, and reaches
