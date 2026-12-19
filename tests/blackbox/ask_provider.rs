@@ -894,3 +894,39 @@ fn an_ask_whose_limit_passes_while_it_waits_to_be_online_times_out_on_time_and_s
     }
     wait_for("the environment to go", || p.left().0.is_empty());
 }
+
+#[test]
+fn an_ask_whose_limit_passes_during_the_online_check_still_times_out_and_stops_its_host() {
+    let (p, run) = provider_review();
+    answered(&ask(&p, &run, "Hello.", None));
+    let pid = host(&run, 1).unwrap();
+    p.w.set_config(
+        "[review]\n",
+        "[ask]\ntimeout_minutes = 0.25\nstall_minutes = 5\n\n[review]\n",
+    );
+    // The check starts before the 15-second limit and answers online after it, as a slow curl does.
+    let slow = p.w.fakes.join("net-check");
+    script(&slow, "sleep 20; exit 0");
+    let out = whooper(
+        &p,
+        &[
+            "ask",
+            &run_id(&run),
+            "DROP then answer.",
+            "--thread",
+            "1",
+            "--json",
+        ],
+    )
+    .env("WHOOPER_NET_CHECK", &slow)
+    .output()
+    .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("passed its 0.25-minute limit"), "{err}");
+    assert!(!err.contains("resumed"), "{err}");
+    assert!(
+        ends_within(pid, 30),
+        "the host ended; the ask printed: {err}"
+    );
+    wait_for("the environment to go", || p.left().0.is_empty());
+}

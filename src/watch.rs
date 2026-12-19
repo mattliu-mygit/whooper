@@ -300,7 +300,12 @@ impl Watch {
             if proc::stopping() || Instant::now() >= deadline {
                 return None;
             }
-            if online(&inner.hosts) {
+            // A check that answers once the deadline passed is too late to start again.
+            let online = online(&inner.hosts);
+            if proc::stopping() || Instant::now() >= deadline {
+                return None;
+            }
+            if online {
                 let mut s = inner.lock();
                 let now = Timestamp::now();
                 s.automatic += 1;

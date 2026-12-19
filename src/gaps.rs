@@ -1326,10 +1326,10 @@ const ON_PROVIDER: &str = r#"base=$1
 shift
 git=$(command -v git) || { echo "ERROR: git is not on PATH" >&2; exit 127; }
 go=$(command -v go) || { echo "ERROR: go is not on PATH" >&2; exit 127; }
-shim=$(mktemp -d) || exit 125
+fail() { echo "ERROR: Whooper could not make the git and go it runs gremlins with" >&2; exit 125; }
+shim=$(mktemp -d) || fail
 trap 'rm -rf "$shim"' EXIT
-trap 'exit 143' HUP INT TERM
-cat > "$shim/git" <<'SHIM' || exit 125
+cat > "$shim/git" <<'SHIM' || fail
 #!/bin/sh
 n=$#
 while [ "$n" -gt 0 ]; do
@@ -1343,14 +1343,14 @@ while [ "$n" -gt 0 ]; do
 done
 exec "$WHOOPER_GIT" "$@"
 SHIM
-cat > "$shim/go" <<'SHIM' || exit 125
+cat > "$shim/go" <<'SHIM' || fail
 #!/bin/sh
 if [ "$#" = 2 ] && [ "$1" = mod ] && [ "$2" = download ]; then
   exit 0
 fi
 exec "$WHOOPER_GO" "$@"
 SHIM
-chmod +x "$shim/git" "$shim/go" || exit 125
+chmod +x "$shim/git" "$shim/go" || fail
 WHOOPER_MERGE_BASE=$base WHOOPER_GIT=$git WHOOPER_GO=$go PATH=$shim:$PATH "$@""#;
 
 /// What gremlins changed at line and column, a byte offset counted from 1, of text, in a change of kind,
