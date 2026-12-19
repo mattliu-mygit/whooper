@@ -798,3 +798,29 @@ fn a_follow_up_waiting_behind_a_stopped_one_goes_to_the_next_host() {
     );
     stop_host(&p, &run, 1);
 }
+
+#[test]
+fn a_turn_whose_devin_gave_up_on_the_model_resumes_once_online_not_as_no_room() {
+    let (p, run) = provider_review();
+    answered(&ask(&p, &run, "Hello.", None));
+    let online = p.w.fakes.join("net-check");
+    fs::write(&online, "#!/bin/sh\nexit 0\n").unwrap();
+    fs::set_permissions(&online, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let out = whooper(
+        &p,
+        &[
+            "ask",
+            &run_id(&run),
+            "DROP then answer.",
+            "--thread",
+            "1",
+            "--json",
+        ],
+    )
+    .env("WHOOPER_NET_CHECK", &online)
+    .output()
+    .unwrap();
+    assert!(p.w.fakes.join("dropped").is_file());
+    answered(&out);
+    stop_host(&p, &run, 1);
+}
