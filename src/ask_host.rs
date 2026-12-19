@@ -8,7 +8,8 @@
 //! Unix socket in the user's temporary folder (the run folder's path can pass the 104 bytes macOS lets
 //! a socket's path hold), named in asks/<thread>.host.json. One host runs per conversation, holding
 //! asks/<thread>.host.lock; it answers one message at a time, so a follow-up sent meanwhile waits
-//! for the one before.
+//! for the one before, and goes to the next host when this one ends before taking it, as it does
+//! once the message before is stopped.
 //!
 //! A message opens the conversation (`open`): the host, holding none yet, takes its place on the
 //! provider (src/swarm_place.rs; a swarm agent's own run makes the swarm's snapshot when there is
@@ -164,6 +165,7 @@ pub struct Host {
     /// How many turns this connection sent, which numbers each turn and its interrupt, so an
     /// interrupt that comes late never cuts the next turn.
     turns: u64,
+    run_id: String,
     asks: PathBuf,
     thread: u64,
 }
@@ -201,6 +203,7 @@ impl Host {
                     stream,
                     pid: *pid,
                     turns: 0,
+                    run_id: run_id.to_string(),
                     asks: asks.to_path_buf(),
                     thread,
                 });
@@ -219,7 +222,9 @@ impl Host {
                     file(asks, thread, "host.log").display()
                 )
             }
-            if !started && !closing {
+            // Only once no host runs: one that runs but takes no connection is closing, though
+            // host.json may not say so yet, and holds the lock a new host would exit without.
+            if !started && live.is_none() {
                 spawn_host(run_id, asks, thread)?;
                 started = true;
             }
@@ -263,11 +268,19 @@ impl Host {
         unsafe { libc::kill(self.pid, libc::SIGTERM) };
     }
 
-    /// Opens the conversation for ask n (open's request), until deadline.
+    /// Opens the conversation for ask n (open's request), until deadline. A host that ends before
+    /// it answers, as one does once the message ahead of this one is stopped, never took this one,
+    /// which goes to the next host.
     pub fn open(&mut self, request: Value, deadline: Instant) -> Result<Opened> {
-        send(&mut self.stream, &json!({"open": request}))?;
-        let Some(reply) = self.next(deadline)? else {
-            return Err(self.ended());
+        let reply = loop {
+            let reply = match send(&mut self.stream, &json!({"open": request})) {
+                Ok(()) => self.next(deadline)?,
+                Err(_) => None,
+            };
+            if let Some(reply) = reply {
+                break reply;
+            }
+            *self = Host::connect(&self.run_id, &self.asks, self.thread, deadline)?;
         };
         if let Some(error) = reply["error"].as_str() {
             let code = reply["code"].as_i64().filter(|&c| c > 0).unwrap_or(1) as i32;
@@ -328,6 +341,13 @@ impl Host {
                         eprintln!("whooper-ask: {text}");
                     }
                     if let Some(end) = line.get("end") {
+                        // No room on the provider ends the ask as open's does.
+                        if end["code"].as_i64() == Some(crate::review::env_place::QUOTA.into()) {
+                            return Err(Exit::new(
+                                crate::review::env_place::QUOTA,
+                                format!("whooper-ask: {}", end["error"].as_str().unwrap_or("")),
+                            ));
+                        }
                         return Ok(turn_end(end));
                     }
                 }
@@ -608,8 +628,11 @@ impl Served<'_> {
         {
             conversation.close();
         }
-        let limit = Duration::from_secs_f64(minutes * 60.0);
-        let deadline = Instant::now() + limit;
+        let deadline = Instant::now() + Duration::from_secs_f64(minutes * 60.0);
+        // The session outlives this message, and each turn comes with its own limit (limit_ms),
+        // which the host enforces: eevee's limit for every turn is the longest an ask may have, so
+        // a follow-up sent after [ask] timeout_minutes rose isn't cut at this message's.
+        let limit = Duration::from_secs_f64(crate::config::MAX_ASK_MINUTES * 60.0);
         if self.conversation.is_none() {
             let record =
                 crate::ask::read_ask(&self.asks.join(format!("{n}.json"))).unwrap_or_default();
@@ -801,6 +824,7 @@ impl Served<'_> {
         let Some(place) = conversation.place.as_ref() else {
             return failed(1, "the conversation has no place".into());
         };
+        let provider = place.provider.clone();
         let path = |key: &str| PathBuf::from(request[key].as_str().unwrap_or_default());
         let (prompt, answer, prefix) = (path("prompt"), path("answer"), path("prefix"));
         let job = Job::Ask {
@@ -837,6 +861,15 @@ impl Served<'_> {
                     eevee::error::Kind::Timeout => {
                         json!({"how": "timed_out", "error": e.to_string()})
                     }
+                    // A paused session resuming in a new environment: no room ends the message as
+                    // open's does, and the archive stays for the next.
+                    eevee::error::Kind::Sandbox(eevee_sandbox::error::ErrorKind::Quota) => failed(
+                        crate::review::env_place::QUOTA,
+                        format!(
+                            "provider {provider} has no room for the ask agent's environment: {}",
+                            e.message
+                        ),
+                    ),
                     _ => failed(1, format!("the session couldn't start the turn: {e}")),
                 };
             }
