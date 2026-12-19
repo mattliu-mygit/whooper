@@ -978,6 +978,53 @@ done"#,
     assert_eq!(review["outcome"], "reviewed", "{review}");
 }
 
+#[test]
+fn a_review_whose_limit_passes_while_it_waits_to_be_online_ends_timed_out() {
+    let (w, item) = on_devin();
+    w.set_config(
+        "[agents.devin]\n",
+        "[agents.devin]\nreview_level = \"ask\"\n",
+    );
+    w.set_config("timeout_minutes = 45", "timeout_minutes = 1");
+    // `devin acp`, whose turn gives up reaching the model.
+    w.fake(
+        "devin",
+        r#"case "$1" in rm) exit 0 ;; list) echo '[]'; exit 0 ;; esac
+reply() { printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$1" "$2"; }
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*) reply "$id" '{"protocolVersion":1}' ;;
+    *'"method":"session/new"'*) reply "$id" '{"sessionId":"s1"}' ;;
+    *'"method":"session/set_mode"'*) reply "$id" null ;;
+    *'"method":"session/prompt"'*)
+      printf '%s\n' "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":-32010,\"message\":\"Connection error, send a message to continue retrying\",\"data\":{\"cognition.ai/retryable\":true}}}" ;;
+  esac
+done"#,
+    );
+    // Offline, and checked again only past the limit.
+    let check = w.fakes.join("net-check");
+    script(&check, "exit 1");
+    let started = std::time::Instant::now();
+    let out = w
+        .command(&["review", item.to_str().unwrap()])
+        .env("WHOOPER_NET_CHECK", &check)
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(!out.status.success(), "{err}");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(90),
+        "{err}"
+    );
+    assert_eq!(
+        read_json(&only_run(&w).join("failure.json"))["id"],
+        "time_limit",
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
 /// The allow rules of the Devin config the session of a review that waits on an approval runs with.
 fn allowed(w: &Whooper) -> Vec<String> {
     let config = read_json(Path::new(&after(w, "--config")));

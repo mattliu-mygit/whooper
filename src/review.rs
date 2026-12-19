@@ -788,6 +788,14 @@ fn run_agent(
                     fs::write(folder.join("overview.json"), overview)?;
                 }
             }
+            // A CLI that gave up reaching the model while the limit passed waiting for the Mac to
+            // be online ran out of time.
+            None if ended == Ended::Exited(agent::DROPPED)
+                && !proc::stopping()
+                && std::time::Instant::now() >= deadline =>
+            {
+                return Ok(Ended::TimedOut);
+            }
             _ => return Ok(ended),
         }
     }
