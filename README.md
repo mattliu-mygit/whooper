@@ -3505,10 +3505,9 @@ head and the merge base without their history, where git finds no merge base, so
 --merge-base <merge base>` runs as `git diff <merge base>`, the same diff, since Whooper already knows
 the merge base; and `go mod download`, which needs the modules' zips that a setup may delete to keep
 the snapshot small, and the network the environment lacks, does nothing, since the setup already
-fetched the modules; every other go it starts, and each go those start, runs the Go that `go env
-GOROOT` names in the folder it starts in, as one `go` does on this Mac, since gremlins tests each
-change in a copy of the module elsewhere, and an image's `go` may pick its Go by the folder it runs in.
-gopls runs there for the whole step, spoken to
+fetched the modules; and a `go` that another `go` starts, such as the one `go tool covdata` builds
+covdata with, runs the `go` of the `GOROOT` it gets from it, since an image's `go` may pick its Go by
+the folder it runs in, and a `go` of one Go with another's `GOROOT` compiles nothing. gopls runs there for the whole step, spoken to
 over its stdin, which the provider must keep open. The connections step makes its environment only
 for a diff with Go, JavaScript, or TypeScript files, and doesn't wait, as a local review does, until
 fewer than 2 reviews run gopls or TypeScript on this Mac; its name search, `git grep`, reads this Mac's
