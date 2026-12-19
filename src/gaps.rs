@@ -1321,11 +1321,16 @@ const MUTATION_GIT: [(&str, &str); 20] = [
 /// `git -C <folder> diff --relative --merge-base <merge base>` too). And the setup fetched
 /// the modules there, with no network since, whose zips it may have deleted, which only `go mod
 /// download` reads; so gremlins' `go mod download`, which it runs only so the download's time stays out
-/// of its coverage run's, does nothing, and a module the build lacks fails its tests instead.
+/// of its coverage run's, does nothing, and a module the build lacks fails its tests instead. Every
+/// other go command it starts, and each go those start, such as the one `go tool covdata` builds
+/// covdata with, runs the Go the folder's go is, as on this Mac, where go is one program: the image's
+/// go may pick its Go by the folder it runs in, and gremlins runs the tests of each change in a copy of
+/// the module elsewhere, and a go started by a go of another Go fails to compile with the other's tools.
 const ON_PROVIDER: &str = r#"base=$1
 shift
 git=$(command -v git) || { echo "ERROR: git is not on PATH" >&2; exit 127; }
-go=$(command -v go) || { echo "ERROR: go is not on PATH" >&2; exit 127; }
+goroot=$(go env GOROOT) && [ -x "$goroot/bin/go" ] ||
+  { echo "ERROR: go env GOROOT names no Go with a bin/go" >&2; exit 127; }
 fail() { echo "ERROR: Whooper could not make the git and go it runs gremlins with" >&2; exit 125; }
 shim=$(mktemp -d) || fail
 trap 'rm -rf "$shim"' EXIT
@@ -1348,10 +1353,10 @@ cat > "$shim/go" <<'SHIM' || fail
 if [ "$#" = 2 ] && [ "$1" = mod ] && [ "$2" = download ]; then
   exit 0
 fi
-exec "$WHOOPER_GO" "$@"
+exec "$WHOOPER_GOROOT/bin/go" "$@"
 SHIM
 chmod +x "$shim/git" "$shim/go" || fail
-WHOOPER_MERGE_BASE=$base WHOOPER_GIT=$git WHOOPER_GO=$go PATH=$shim:$PATH "$@""#;
+WHOOPER_MERGE_BASE=$base WHOOPER_GIT=$git WHOOPER_GOROOT=$goroot PATH=$shim:$PATH "$@""#;
 
 /// What gremlins changed at line and column, a byte offset counted from 1, of text, in a change of kind,
 /// in words, such as `>` to `>=`, or the kind's name when Whooper does not know what it changes there.
