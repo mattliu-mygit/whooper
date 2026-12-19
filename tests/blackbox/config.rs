@@ -316,6 +316,17 @@ fn set_refuses_a_save_that_leaves_a_time_limit_whooper_refuses_to_start_on() {
             "timeout_minutes = 0               # whooper-ask",
             "[ask] timeout_minutes takes a number of minutes above 0, at most 60",
         ),
+        // So long its seconds don't fit a Duration, which would end every conversation's host.
+        (
+            "provider_idle_minutes = 15 ",
+            "provider_idle_minutes = 1e18 ",
+            "[ask] provider_idle_minutes takes a number of minutes above 0, at most 1440 (a day)",
+        ),
+        (
+            "provider_idle_minutes = 15 ",
+            "provider_idle_minutes = 0 ",
+            "[ask] provider_idle_minutes takes a number of minutes above 0, at most 1440 (a day)",
+        ),
     ] {
         let edited = example().replacen(old, new, 1);
         assert_ne!(edited, example());

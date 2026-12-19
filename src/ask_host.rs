@@ -98,12 +98,15 @@ fn keep(asks: &Path, thread: u64, agent: &str, id: &str, asked_at: i64, drafts: 
     );
 }
 
-/// The host's process ID and socket, as asks/<thread>.host.json names them.
-fn host_info(asks: &Path, thread: u64) -> Option<(i32, PathBuf)> {
+/// The host's process ID and socket, as asks/<thread>.host.json names them, and whether it is
+/// closing: no longer listening, its session saving and its environment going, while it still
+/// holds the conversation's lock.
+fn host_info(asks: &Path, thread: u64) -> Option<(i32, PathBuf, bool)> {
     let info = fsx::read_json(&file(asks, thread, "host.json"))?;
     Some((
         info["pid"].as_i64()? as i32,
         PathBuf::from(info["socket"].as_str()?),
+        info["closing"].as_bool().unwrap_or(false),
     ))
 }
 
@@ -120,7 +123,7 @@ fn is_host(pid: i32, run_id: &str) -> bool {
 /// Stops the host of conversation thread, if one runs: its session's last save, then its
 /// environment's delete. For a conversation that moved to this Mac.
 pub fn stop_host(asks: &Path, run_id: &str, thread: u64) {
-    if let Some((pid, _)) = host_info(asks, thread)
+    if let Some((pid, _, _)) = host_info(asks, thread)
         && is_host(pid, run_id)
     {
         unsafe { libc::kill(pid, libc::SIGTERM) };
@@ -158,6 +161,9 @@ pub struct Host {
     stream: UnixStream,
     lines: Receiver<Value>,
     pid: i32,
+    /// How many turns this connection sent, which numbers each turn and its interrupt, so an
+    /// interrupt that comes late never cuts the next turn.
+    turns: u64,
     asks: PathBuf,
     thread: u64,
 }
@@ -181,22 +187,28 @@ pub struct TurnEnd {
 
 impl Host {
     /// Connects to the host of conversation thread of run run_id, whose asks folder is asks, starting
-    /// one when none runs, until deadline.
+    /// one when none runs, until deadline; a host that is closing is waited for, then replaced.
     pub fn connect(run_id: &str, asks: &Path, thread: u64, deadline: Instant) -> Result<Host> {
-        let gave_up = Instant::now() + HOST_START;
+        let mut gave_up = Instant::now() + HOST_START;
         let mut started = false;
         loop {
-            if let Some((pid, socket)) = host_info(asks, thread)
-                && is_host(pid, run_id)
-                && let Ok(stream) = UnixStream::connect(&socket)
+            let live = host_info(asks, thread).filter(|(pid, _, _)| is_host(*pid, run_id));
+            if let Some((pid, socket, false)) = &live
+                && let Ok(stream) = UnixStream::connect(socket)
             {
                 return Ok(Host {
                     lines: lines(&stream)?,
                     stream,
-                    pid,
+                    pid: *pid,
+                    turns: 0,
                     asks: asks.to_path_buf(),
                     thread,
                 });
+            }
+            // Its successor starts once it ends, which frees the conversation's lock.
+            let closing = live.as_ref().is_some_and(|(_, _, closing)| *closing);
+            if closing {
+                gave_up = Instant::now() + HOST_START;
             }
             if proc::stopping() {
                 return Err(proc::stopped());
@@ -207,7 +219,7 @@ impl Host {
                     file(asks, thread, "host.log").display()
                 )
             }
-            if !started {
+            if !started && !closing {
                 spawn_host(run_id, asks, thread)?;
                 started = true;
             }
@@ -258,7 +270,8 @@ impl Host {
             return Err(self.ended());
         };
         if let Some(error) = reply["error"].as_str() {
-            return Err(Exit::new(1, format!("whooper-ask: {error}")));
+            let code = reply["code"].as_i64().filter(|&c| c > 0).unwrap_or(1) as i32;
+            return Err(Exit::new(code, format!("whooper-ask: {error}")));
         }
         let session = (!reply["session"].is_null())
             .then(|| {
@@ -295,6 +308,8 @@ impl Host {
     ) -> Result<TurnEnd> {
         use std::sync::atomic::Ordering;
         let mut request = request;
+        self.turns += 1;
+        request["seq"] = json!(self.turns);
         request["limit_ms"] = json!(
             deadline
                 .saturating_duration_since(Instant::now())
@@ -332,7 +347,7 @@ impl Host {
             }
             if cancel.load(Ordering::SeqCst) && !interrupted {
                 interrupted = true;
-                let _ = send(&mut self.stream, &json!({"interrupt": true}));
+                let _ = send(&mut self.stream, &json!({"interrupt": self.turns}));
             }
             if Instant::now() >= deadline + END_GRACE {
                 self.signal();
@@ -502,15 +517,21 @@ pub fn serve(run_id: &str, thread: &str) -> Result<()> {
         }
     }
     drop(listener);
-    // Gone before the session stops, so a new message starts a new host rather than wait.
-    if host_info(&asks, thread).is_some_and(|(pid, _)| pid == std::process::id() as i32) {
-        let _ = fs::remove_file(file(&asks, thread, "host.json"));
-    }
+    // Closing while the session stops, so a new message waits for this host to end, which frees the
+    // conversation's lock, and starts the next.
+    let _ = fsx::write_file(
+        &file(&asks, thread, "host.json"),
+        &fsx::pretty(&json!({"pid": std::process::id(), "socket": socket, "closing": true})),
+        false,
+    );
     let _ = fs::remove_file(&socket);
     if let Some(conversation) = host.conversation.take() {
         conversation.close();
     }
     let _ = fs::remove_dir_all(&work);
+    if host_info(&asks, thread).is_some_and(|(pid, _, _)| pid == std::process::id() as i32) {
+        let _ = fs::remove_file(file(&asks, thread, "host.json"));
+    }
     Ok(())
 }
 
@@ -529,7 +550,7 @@ struct Served<'a> {
 }
 
 impl Served<'_> {
-    /// Answers one ask: its open, then its turn.
+    /// Answers one ask: its open, then each of its turns, a restart of a cut turn included.
     fn client(&mut self, mut stream: UnixStream) -> Result<()> {
         let lines = lines(&stream)?;
         let next = |lines: &Receiver<Value>| loop {
@@ -548,22 +569,22 @@ impl Served<'_> {
         };
         let reply = match self.open(open) {
             Ok(reply) => reply,
-            Err(e) => {
-                json!({"error": e.message.trim_start_matches("whooper-ask: ").trim_start_matches("whooper-swarm: ").trim_start_matches("whooper-review: ")})
-            }
+            Err(e) => json!({
+                "error": e.message.trim_start_matches("whooper-ask: ").trim_start_matches("whooper-swarm: ").trim_start_matches("whooper-review: "),
+                "code": e.code,
+            }),
         };
         send(&mut stream, &reply)?;
         if reply.get("error").is_some() {
             return Ok(());
         }
-        let Some(turn) = next(&lines) else {
-            return Ok(());
-        };
-        let Some(turn) = turn.get("turn") else {
-            return Ok(());
-        };
-        let end = self.turn(turn, &lines, &mut stream);
-        let _ = send(&mut stream, &json!({"end": end}));
+        while let Some(line) = next(&lines) {
+            let Some(turn) = line.get("turn") else {
+                continue;
+            };
+            let end = self.turn(turn, &lines, &mut stream);
+            let _ = send(&mut stream, &json!({"end": end}));
+        }
         Ok(())
     }
 
@@ -611,6 +632,7 @@ impl Served<'_> {
                         .unwrap_or_else(|| "the conversation no longer runs on a provider".into())
                 )
             };
+            let place_name = chosen.provider.name.clone();
             let resume = kept(self.asks, self.thread, &agent);
             let saved = file(self.asks, self.thread, "workspace");
             fs::create_dir_all(&saved)?;
@@ -651,12 +673,18 @@ impl Served<'_> {
             };
             let opened = self.open_session(&conversation, request, limit, resume.as_ref());
             let opened = match opened {
-                // A session that can't resume starts anew, from the conversation so far.
-                Ok(Err(e)) if resume.is_some() => {
+                // A session that can't resume starts anew, from the conversation so far; one the
+                // provider failed or ran out of time for keeps its archive for the next message.
+                Ok(Err(e))
+                    if resume.is_some()
+                        && !matches!(
+                            e.kind,
+                            eevee::error::Kind::Sandbox(_) | eevee::error::Kind::Timeout
+                        ) =>
+                {
                     eprintln!(
                         "whooper-ask: the conversation's session couldn't resume, so a new one starts: {e}"
                     );
-                    let _ = fs::remove_file(state(self.asks, self.thread));
                     if let Some(place) = conversation.place.as_mut() {
                         place.step.carry = Some(Carry {
                             restore: false,
@@ -672,6 +700,18 @@ impl Served<'_> {
                 Ok(Ok(opened)) => opened,
                 Ok(Err(e)) => {
                     conversation.close();
+                    // A provider with no room ends the message as a review's agent step does
+                    // (env_place::QUOTA), so it can be sent again later.
+                    if e.kind == eevee::error::Kind::Sandbox(eevee_sandbox::error::ErrorKind::Quota)
+                    {
+                        return Err(Exit::new(
+                            crate::review::env_place::QUOTA,
+                            format!(
+                                "whooper-ask: provider {} has no room for the ask agent's environment: {}",
+                                place_name, e.message
+                            ),
+                        ));
+                    }
                     crate::fail!(
                         "whooper-ask: the conversation's session on the provider didn't open: {e}"
                     )
@@ -833,7 +873,7 @@ impl Served<'_> {
             }
             if !interrupted {
                 let asked = match lines.try_recv() {
-                    Ok(line) => line.get("interrupt").is_some(),
+                    Ok(line) => line.get("interrupt").is_some_and(|k| *k == request["seq"]),
                     Err(mpsc::TryRecvError::Disconnected) => true,
                     Err(mpsc::TryRecvError::Empty) => false,
                 };
