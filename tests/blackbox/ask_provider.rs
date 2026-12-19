@@ -1,12 +1,13 @@
-//! Asks on a provider (src/ask_place.rs): an ask about a review that ran on a provider runs there too,
-//! one message per environment, from the review's setup snapshot, which the review keeps for its
-//! asks until it is removed or cleaned. Between messages the conversation's state lives on this Mac:
-//! the CLI's session as asks/<n>.state.tar.gz, which eevee packs and restores, and what the agent
-//! changed in the checkouts as asks/<n>.workspace.tar.gz, which the next message applies.
+//! Asks on a provider (src/ask_place.rs, src/ask_host.rs): an ask about a review that ran on a provider
+//! runs there too, its conversation one eevee Session from the review's setup snapshot, which the
+//! review keeps for its asks until it is removed or cleaned. The conversation's host holds the
+//! session between messages, so a follow-up goes to the live environment; once the conversation sits
+//! idle, eevee pauses it, saving the session as asks/<n>.state.tar.gz and the checkouts' patches in
+//! asks/<n>.workspace/, and the next message resumes it in a new environment.
 //!
 //! The provider is whooper-fake-provider, as in env_reviews.rs: each environment is a folder on this
-//! Mac under $FAKE_PROVIDER_ROOT, and the stand-in claude finds its session store and the head's
-//! checkout there.
+//! Mac under $FAKE_PROVIDER_ROOT. The ask's AI is Devin, a stand-in `devin acp`
+//! (env_reviews::devin_acp).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -16,39 +17,22 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::common::*;
-use crate::env_reviews::{OnProvider, environment, reviewed};
+use crate::env_reviews::{OnProvider, devin_acp, environment, reviewed};
 
-/// A claude that reviews as env_reviews' agent does and answers each ask with what it found: how
-/// many turns its session store held, the session it resumed, a.txt in the folder it runs in, and
-/// whether new.txt is there. A prompt with EDIT appends a line to a.txt and adds new.txt; with
-/// NESTED, it leaves a git repository with no commit in nested/; with BIG, 36 MB of random bytes in
-/// big.bin. One with SLOW waits 2 seconds first, one with WAIT 8; one with SLEEP writes its pid and
-/// sleeps. Each ask keeps its
-/// arguments, prompt, and working folder in <fakes>/asks/<pid>/.
+/// A claude that reviews as env_reviews' agent does, and Devin answering the asks (DEVIN_ACP).
 fn asker(w: &Whooper) {
     w.fake_claude("");
     w.fake(
         "claude",
         r#"case "$*" in
   *--json-schema*) cat > /dev/null; echo '# Log' > "$FAKE_PROVIDER_ROOT$WHOOPER_RUN/log.md"; cat "${0%/*}/result.json" ;;
-  *) prompt=$(cat)
-     root="${FAKE_PROVIDER_ROOT-}"
-     d="${0%/*}/asks/$$"; mkdir -p "$d"; printf '%s' "$prompt" > "$d/prompt"; printf '%s\n' "$@" > "$d/args"; pwd -P > "$d/cwd"
-     store="$root$HOME/.claude/projects/whooper"
-     resumed=none
-     for a in "$@"; do case "$a" in --resume=*) resumed=${a#--resume=} ;; esac; done
-     case "$prompt" in *SLEEP*) echo $$ > "${0%/*}/asleep.pid"; sleep 600 ;; esac
-     case "$prompt" in *SLOW*) sleep 2 ;; esac
-     case "$prompt" in *WAIT*) sleep 8 ;; esac
-     turns=0; [ -f "$store/s1.jsonl" ] && turns=$(wc -l < "$store/s1.jsonl" | tr -d ' ')
-     mkdir -p "$store"; echo turn >> "$store/s1.jsonl"
-     case "$prompt" in *EDIT*) echo edited >> a.txt; echo new > new.txt ;; esac
-     case "$prompt" in *NESTED*) mkdir -p nested && git -C nested init -q ;; esac
-     case "$prompt" in *BIG*) head -c 36000000 /dev/urandom > big.bin ;; esac
-     a=$(tr '\n' ' ' < a.txt | sed 's/ *$//'); new=no; [ -f new.txt ] && new=yes
-     echo '{"type":"system","subtype":"init","session_id":"s1"}'
-     printf '{"type":"result","subtype":"success","result":"turns %s, resumed %s, a.txt %s, new.txt %s"}\n' "$turns" "$resumed" "$a" "$new" ;;
+  *) cat > /dev/null; echo '{"type":"result","subtype":"success","result":"claude"}' ;;
 esac"#,
+    );
+    devin_acp(w);
+    w.set_config(
+        "review = \"claude\"\n",
+        "review = \"claude\"\nask = \"devin\"\n",
     );
 }
 
@@ -60,8 +44,23 @@ fn provider_review() -> (OnProvider, PathBuf) {
     (p, run)
 }
 
+/// provider_review, with conversations pausing after idle minutes.
+fn pausing_review(idle: f64) -> (OnProvider, PathBuf) {
+    let (p, run) = provider_review();
+    p.w.set_config(
+        "[review]\n",
+        &format!("[ask]\nprovider_idle_minutes = {idle}\n\n[review]\n"),
+    );
+    (p, run)
+}
+
 fn run_id(run: &Path) -> String {
     run.file_name().unwrap().to_str().unwrap().to_string()
+}
+
+/// whooper with args, as the asks run.
+fn whooper(p: &OnProvider, args: &[&str]) -> std::process::Command {
+    p.whooper(args)
 }
 
 /// Asks question in run, a follow-up in conversation thread when given, and returns what whooper ask
@@ -73,7 +72,7 @@ fn ask(p: &OnProvider, run: &Path, question: &str, thread: Option<u64>) -> Outpu
     if let Some(t) = &thread {
         args.extend(["--thread", t.as_str()]);
     }
-    p.whooper(&args).output().unwrap()
+    whooper(p, &args).output().unwrap()
 }
 
 /// The record whooper ask --json printed, failing the test unless the ask was answered.
@@ -96,121 +95,173 @@ fn ask_creates(p: &OnProvider) -> Vec<Value> {
         .collect()
 }
 
-/// The arguments each ask's claude ran with, by the order they started.
-fn ask_args(w: &Whooper) -> Vec<String> {
-    let mut seen: Vec<(std::time::SystemTime, String)> = fs::read_dir(w.fakes.join("asks"))
-        .map(|d| {
-            d.map(|e| {
-                let path = e.unwrap().path().join("args");
-                (
-                    fs::metadata(&path).and_then(|m| m.modified()).unwrap(),
-                    fs::read_to_string(&path).unwrap(),
-                )
-            })
-            .collect()
-        })
-        .unwrap_or_default();
-    seen.sort();
-    seen.into_iter().map(|(_, args)| args).collect()
+/// The host of conversation thread of run, while one runs.
+fn host(run: &Path, thread: u64) -> Option<i32> {
+    let info = fs::read_to_string(run.join(format!("asks/{thread}.host.json"))).ok()?;
+    let pid = serde_json::from_str::<Value>(&info).ok()?["pid"].as_i64()? as i32;
+    alive(pid).then_some(pid)
+}
+
+/// Stops conversation thread's host, which saves the session and deletes its environment, and waits
+/// for both to be gone.
+fn stop_host(p: &OnProvider, run: &Path, thread: u64) {
+    if let Some(pid) = host(run, thread) {
+        unsafe { libc::kill(pid, libc::SIGTERM) };
+        assert!(ends_within(pid, 30), "the host ended");
+    }
+    wait_for("the conversation's environment to go", || {
+        p.left().0.is_empty()
+    });
+}
+
+/// Waits until the conversation's environment is gone, as eevee pauses it.
+fn paused(p: &OnProvider) {
+    let since = Instant::now();
+    while !p.left().0.is_empty() {
+        assert!(since.elapsed() < Duration::from_secs(60), "never paused");
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 #[test]
-fn a_follow_up_on_a_provider_resumes_from_the_state_archive() {
+fn a_follow_up_reuses_the_live_environment() {
     let (p, run) = provider_review();
     let first = answered(&ask(&p, &run, "What does a.txt hold?", None));
     assert_eq!(
         first["answer"],
-        "turns 0, resumed none, a.txt 2, new.txt no"
+        "turns 0, agent 1, loaded none, a.txt 2, new.txt no"
     );
     assert_eq!(first["place"], "fake", "{first}");
-    assert!(run.join("asks/1.state.tar.gz").is_file());
+    let host_pid = host(&run, 1).expect("the conversation's host runs");
     let second = answered(&ask(&p, &run, "And now?", Some(1)));
-    assert_eq!(second["answer"], "turns 1, resumed s1, a.txt 2, new.txt no");
+    assert_eq!(
+        second["answer"],
+        "turns 1, agent 1, loaded none, a.txt 2, new.txt no"
+    );
     assert_eq!(second["place"], "fake", "{second}");
+    assert_eq!(host(&run, 1), Some(host_pid));
 
-    // Each message ran in an environment of its own from the review's snapshot, in the head's
-    // checkout, and nothing of them is left: the snapshot stays for the conversation's next one.
+    // One environment from the review's snapshot, in the head's checkout, for both messages.
     let created = ask_creates(&p);
-    assert_eq!(created.len(), 2, "{created:?}");
+    assert_eq!(created.len(), 1, "{created:?}");
     let snapshot = read_json(&run.join("run.json"))["place"]["snapshot"].clone();
     assert!(snapshot.is_string());
-    for create in &created {
-        assert_eq!(create["from_snapshot"], snapshot);
-        assert_eq!(create["labels"]["product"], "whooper");
-        assert_eq!(create["labels"]["run"], run_id(&run).as_str());
-    }
-    assert_eq!(p.left().0, Vec::<String>::new());
-    assert_eq!(p.left().1.len(), 1);
-    // The follow-up's prompt names the environment's paths, not this Mac's.
-    let prompts: Vec<String> = fs::read_dir(p.w.fakes.join("asks"))
-        .unwrap()
-        .map(|e| fs::read_to_string(e.unwrap().path().join("prompt")).unwrap())
-        .collect();
-    for prompt in &prompts {
+    assert_eq!(created[0]["from_snapshot"], snapshot);
+    assert_eq!(created[0]["labels"]["product"], "whooper");
+    assert_eq!(created[0]["labels"]["run"], run_id(&run).as_str());
+    assert_eq!(created[0]["labels"]["ask"], "1");
+    let starts = fs::read_to_string(p.w.fakes.join("devin-starts")).unwrap();
+    assert!(starts.trim_end().ends_with("/workspace/head"), "{starts}");
+    assert!(starts.contains("acp"), "{starts}");
+    // The follow-up sent only its question, which names the environment's paths, not this Mac's.
+    let follow_up = fs::read_to_string(p.w.fakes.join("asks/2.prompt")).unwrap();
+    assert!(follow_up.contains("And now?"), "{follow_up}");
+    for k in [1, 2] {
+        let prompt = fs::read_to_string(p.w.fakes.join(format!("asks/{k}.prompt"))).unwrap();
         assert!(!prompt.contains(&run.display().to_string()), "{prompt}");
     }
+    // The transcript of each turn is the ask's own.
+    let transcript = fs::read_to_string(run.join("asks/2.transcript.jsonl")).unwrap();
+    assert!(transcript.contains("turns 1"), "{transcript}");
+    assert!(!transcript.contains("turns 0"), "{transcript}");
+
+    stop_host(&p, &run, 1);
+    assert_eq!(p.left().0, Vec::<String>::new());
+    assert_eq!(p.left().1.len(), 1, "the review's snapshot stays");
+    assert!(run.join("asks/1.state.tar.gz").is_file());
 }
 
 #[test]
-fn edits_carry_to_the_next_message() {
-    let (p, run) = provider_review();
+fn an_idle_conversation_pauses_and_resumes_with_its_edits() {
+    let (p, run) = pausing_review(0.02);
     let first = answered(&ask(&p, &run, "EDIT a.txt, please.", None));
     assert_eq!(
         first["answer"],
-        "turns 0, resumed none, a.txt 2 edited, new.txt yes"
+        "turns 0, agent 1, loaded none, a.txt 2 edited, new.txt yes"
     );
-    assert!(run.join("asks/1.workspace.tar.gz").is_file());
+    paused(&p);
+    assert!(run.join("asks/1.state.tar.gz").is_file());
+    let patch = fs::read_to_string(run.join("asks/1.workspace/head.patch")).unwrap();
+    assert!(patch.contains("+edited"), "{patch}");
+    // The host still runs: the next message resumes in a new environment.
+    assert!(host(&run, 1).is_some());
     let second = answered(&ask(&p, &run, "What does a.txt hold now?", Some(1)));
     assert_eq!(
         second["answer"],
-        "turns 1, resumed s1, a.txt 2 edited, new.txt yes"
+        "turns 1, agent 2, loaded s1, a.txt 2 edited, new.txt yes"
     );
+    assert_eq!(ask_creates(&p).len(), 2);
     // A new conversation starts from the PR's head.
     let other = answered(&ask(&p, &run, "And in a new conversation?", None));
-    assert_eq!(
-        other["answer"],
-        "turns 0, resumed none, a.txt 2, new.txt no"
+    assert!(
+        other["answer"]
+            .as_str()
+            .unwrap()
+            .ends_with("loaded none, a.txt 2, new.txt no"),
+        "{other}"
     );
+    stop_host(&p, &run, 1);
+    stop_host(&p, &run, 3);
+}
+
+#[test]
+fn a_new_host_resumes_the_conversation_from_its_archive() {
+    let (p, run) = provider_review();
+    answered(&ask(&p, &run, "EDIT a.txt, please.", None));
+    let first_host = host(&run, 1).unwrap();
+    stop_host(&p, &run, 1);
+    let second = answered(&ask(&p, &run, "Still there?", Some(1)));
+    assert_eq!(
+        second["answer"],
+        "turns 1, agent 2, loaded s1, a.txt 2 edited, new.txt yes",
+        "{}",
+        fs::read_to_string(run.join("asks/1.host.log")).unwrap_or_default()
+    );
+    assert_ne!(host(&run, 1), Some(first_host));
+    // It sent only the question, as to the session it resumed.
+    let resumed = fs::read_to_string(p.w.fakes.join("asks/2.prompt")).unwrap();
+    assert!(resumed.contains("Still there?"), "{resumed}");
+    assert!(!resumed.contains("## Your workspace"), "{resumed}");
+    stop_host(&p, &run, 1);
 }
 
 #[test]
 fn a_stale_workspace_patch_starts_clean_and_says_so() {
-    let (p, run) = provider_review();
+    let (p, run) = pausing_review(0.02);
     answered(&ask(&p, &run, "EDIT a.txt, please.", None));
+    paused(&p);
     // A patch that no longer applies to the snapshot's checkouts.
-    let patches = p.w.root().join("patches");
-    fs::create_dir_all(&patches).unwrap();
     fs::write(
-        patches.join("head.patch"),
+        run.join("asks/1.workspace/head.patch"),
         "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-nothing like this\n+x\n",
     )
     .unwrap();
-    let made = std::process::Command::new("tar")
-        .arg("-czf")
-        .arg(run.join("asks/1.workspace.tar.gz"))
-        .arg("-C")
-        .arg(&patches)
-        .arg("head.patch")
-        .status()
-        .unwrap();
-    assert!(made.success());
     let second = answered(&ask(&p, &run, "What does a.txt hold now?", Some(1)));
-    let answer = second["answer"].as_str().unwrap();
+    assert!(
+        second["answer"]
+            .as_str()
+            .unwrap()
+            .ends_with("loaded s1, a.txt 2, new.txt no"),
+        "{second}"
+    );
+    // The save after that turn brings the note back, which the next answer starts with.
+    wait_for("the checkpoint's note", || {
+        run.join("asks/1.workspace/stale").is_file()
+    });
+    let third = answered(&ask(&p, &run, "And now?", Some(1)));
+    let answer = third["answer"].as_str().unwrap();
     assert!(
         answer.starts_with(
-            "The conversation's earlier edits no longer apply to the review's checkouts, so this answer started from the PR's head."
+            "The conversation's earlier edits no longer applied to the review's checkouts when its environment started again, so it went on from the PR's head."
         ),
         "{answer}"
     );
-    assert!(
-        answer.ends_with("turns 1, resumed s1, a.txt 2, new.txt no"),
-        "{answer}"
-    );
+    stop_host(&p, &run, 1);
 }
 
 #[test]
-fn edits_that_cant_carry_keep_the_answer_and_say_so() {
-    let (p, run) = provider_review();
+fn edits_that_cant_carry_keep_the_answer_and_say_so_after_a_pause() {
+    let (p, run) = pausing_review(0.02);
     for (question, why) in [
         (
             "EDIT, and NESTED.",
@@ -219,39 +270,46 @@ fn edits_that_cant_carry_keep_the_answer_and_say_so() {
         ("EDIT, and BIG.", "over the 32 MiB Whooper carries"),
     ] {
         let first = answered(&ask(&p, &run, question, None));
-        let answer = first["answer"].as_str().unwrap();
         assert!(
-            answer.starts_with("This message's edits to the checkouts don't carry to the conversation's next message, which starts from the PR's head: "),
+            first["answer"]
+                .as_str()
+                .unwrap()
+                .ends_with("a.txt 2 edited, new.txt yes"),
+            "{first}"
+        );
+        let n = first["id"].as_u64().unwrap();
+        paused(&p);
+        assert!(run.join(format!("asks/{n}.workspace/lost")).is_file());
+        let next = answered(&ask(&p, &run, "And now?", Some(n)));
+        let answer = next["answer"].as_str().unwrap();
+        assert!(
+            answer.starts_with("The conversation's edits to the checkouts from before its environment paused didn't carry, so this answer started from the PR's head: "),
             "{answer}"
         );
         assert!(answer.contains(why), "{answer}");
-        assert!(answer.ends_with("a.txt 2 edited, new.txt yes"), "{answer}");
-        let n = first["id"].as_u64().unwrap();
-        assert!(!run.join(format!("asks/{n}.workspace.tar.gz")).exists());
-        // The next message resumes the session from the PR's head.
-        let next = answered(&ask(&p, &run, "And now?", Some(n)));
-        assert_eq!(next["answer"], "turns 1, resumed s1, a.txt 2, new.txt no");
+        assert!(
+            answer.ends_with("loaded s1, a.txt 2, new.txt no"),
+            "{answer}"
+        );
+        stop_host(&p, &run, n);
     }
 }
 
 #[test]
-fn two_follow_ups_at_once_resume_in_order() {
+fn two_follow_ups_at_once_run_in_order() {
     let (p, run) = provider_review();
     answered(&ask(&p, &run, "First.", None));
     let id = run_id(&run);
-    let mut slow = p
-        .whooper(&["ask", &id, "SLOW second.", "--thread", "1", "--json"])
+    let mut slow = whooper(&p, &["ask", &id, "SLOW second.", "--thread", "1", "--json"])
         .stdout(Stdio::null())
         .spawn()
         .unwrap();
     std::thread::sleep(Duration::from_millis(300));
-    let third = p
-        .whooper(&["ask", &id, "Third.", "--thread", "1", "--json"])
+    let third = whooper(&p, &["ask", &id, "Third.", "--thread", "1", "--json"])
         .output()
         .unwrap();
     assert!(slow.wait().unwrap().success());
     let third = answered(&third);
-    // The second held the conversation, so the third resumed the session the second saved.
     let second = read_json(&run.join("asks/2.json"));
     let mut turns: Vec<String> = [&second, &third]
         .iter()
@@ -259,17 +317,16 @@ fn two_follow_ups_at_once_resume_in_order() {
         .collect();
     turns.sort();
     assert_eq!(turns, ["turns 1", "turns 2"]);
+    assert_eq!(ask_creates(&p).len(), 1);
+    stop_host(&p, &run, 1);
 }
 
 #[test]
-fn stop_deletes_the_environment_and_keeps_the_archives() {
+fn stop_on_an_ask_deletes_its_environment() {
     let (p, run) = provider_review();
     answered(&ask(&p, &run, "EDIT a.txt, please.", None));
-    let state = fs::read(run.join("asks/1.state.tar.gz")).unwrap();
-    let workspace = fs::read(run.join("asks/1.workspace.tar.gz")).unwrap();
     let id = run_id(&run);
-    let mut asking = p
-        .whooper(&["ask", &id, "SLEEP now.", "--thread", "1", "--json"])
+    let mut asking = whooper(&p, &["ask", &id, "SLEEP now.", "--thread", "1", "--json"])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -279,41 +336,145 @@ fn stop_deletes_the_environment_and_keeps_the_archives() {
         fs::read_to_string(&pid).is_ok_and(|t| !t.trim().is_empty())
     });
     assert_eq!(p.left().0.len(), 1);
-    let stopped = Instant::now();
-    let out = p.whooper(&["ask", &id, "--stop", "2"]).output().unwrap();
+    let host_pid = host(&run, 1).unwrap();
+    let out = whooper(&p, &["ask", &id, "--stop", "2"]).output().unwrap();
     assert!(
         out.status.success(),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
     let _ = asking.wait();
-    while !p.left().0.is_empty() && stopped.elapsed() < Duration::from_secs(30) {
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    assert_eq!(p.left().0, Vec::<String>::new());
-    assert_eq!(p.left().1.len(), 1, "the review's snapshot stays");
     assert_eq!(p.ended_ask(&run, 2)["status"], "stopped");
-    let agent: i32 = fs::read_to_string(&pid).unwrap().trim().parse().unwrap();
-    assert!(ends_within(agent, 10));
-    assert_eq!(fs::read(run.join("asks/1.state.tar.gz")).unwrap(), state);
-    assert_eq!(
-        fs::read(run.join("asks/1.workspace.tar.gz")).unwrap(),
-        workspace
-    );
-    // The next follow-up resumes from what the first message saved.
+    assert!(ends_within(host_pid, 30), "the host ended");
+    wait_for("the environment to go", || p.left().0.is_empty());
+    assert_eq!(p.left().1.len(), 1, "the review's snapshot stays");
+    let sleeper: i32 = fs::read_to_string(&pid).unwrap().trim().parse().unwrap();
+    assert!(ends_within(sleeper, 10));
+    // The next follow-up resumes the session the stop saved, with the edits.
     let next = answered(&ask(&p, &run, "Still there?", Some(1)));
-    assert_eq!(
-        next["answer"],
-        "turns 1, resumed s1, a.txt 2 edited, new.txt yes"
+    assert!(
+        next["answer"]
+            .as_str()
+            .unwrap()
+            .ends_with("loaded s1, a.txt 2 edited, new.txt yes"),
+        "{next}"
     );
+    stop_host(&p, &run, 1);
+}
+
+#[test]
+fn a_follow_up_sent_as_a_stop_closes_the_host_waits_for_it() {
+    let (p, run) = provider_review();
+    answered(&ask(&p, &run, "EDIT a.txt, please.", None));
+    let host_pid = host(&run, 1).unwrap();
+    let id = run_id(&run);
+    let mut asking = whooper(&p, &["ask", &id, "SLEEP now.", "--thread", "1", "--json"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    wait_for("the agent to start", || {
+        p.w.fakes.join("asleep.pid").is_file()
+    });
+    let out = whooper(&p, &["ask", &id, "--stop", "2"]).output().unwrap();
+    assert!(out.status.success());
+    let _ = asking.wait();
+    // At once, while the host may still be saving and deleting.
+    let next = answered(&ask(&p, &run, "Still there?", Some(1)));
+    assert!(
+        next["answer"]
+            .as_str()
+            .unwrap()
+            .ends_with("loaded s1, a.txt 2 edited, new.txt yes"),
+        "{next}"
+    );
+    assert!(!alive(host_pid));
+    stop_host(&p, &run, 1);
+}
+
+#[test]
+fn resume_restarts_a_turn_in_the_live_session() {
+    let (p, run) = provider_review();
+    answered(&ask(&p, &run, "First.", None));
+    let id = run_id(&run);
+    let asking = whooper(&p, &["ask", &id, "SLEEP now.", "--thread", "1", "--json"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    wait_for("the agent to start", || {
+        p.w.fakes.join("asleep.pid").is_file()
+    });
+    let out = whooper(&p, &["ask", &id, "--resume", "2"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let record = answered(&asking.wait_with_output().unwrap());
+    // The turn started again in the same session, from where it was cut.
+    assert!(
+        record["answer"]
+            .as_str()
+            .unwrap()
+            .starts_with("turns 2, agent 1, loaded none"),
+        "{record}"
+    );
+    let restarted = fs::read_to_string(p.w.fakes.join("asks/3.prompt")).unwrap();
+    assert!(restarted.contains("cut off"), "{restarted}");
+    assert_eq!(ask_creates(&p).len(), 1);
+    stop_host(&p, &run, 1);
+}
+
+#[test]
+fn a_provider_without_room_at_resume_keeps_the_archive_for_the_next_message() {
+    let (p, run) = provider_review();
+    answered(&ask(&p, &run, "EDIT a.txt, please.", None));
+    stop_host(&p, &run, 1);
+    let archive = fs::read(run.join("asks/1.state.tar.gz")).unwrap();
+    let quota = p.w.root().join("quota");
+    fs::write(&quota, "snapshot").unwrap();
+    let out = whooper(
+        &p,
+        &[
+            "ask",
+            &run_id(&run),
+            "Still there?",
+            "--thread",
+            "1",
+            "--json",
+        ],
+    )
+    .env("FAKE_PROVIDER_QUOTA", &quota)
+    .output()
+    .unwrap();
+    assert_eq!(out.status.code(), Some(75));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("provider fake has no room for the ask agent's environment"),
+        "{err}"
+    );
+    wait_for("the host to end", || host(&run, 1).is_none());
+    assert_eq!(fs::read(run.join("asks/1.state.tar.gz")).unwrap(), archive);
+    fs::remove_file(&quota).unwrap();
+    let next = answered(&ask(&p, &run, "And now?", Some(1)));
+    assert!(
+        next["answer"]
+            .as_str()
+            .unwrap()
+            .ends_with("loaded s1, a.txt 2 edited, new.txt yes"),
+        "{next}"
+    );
+    stop_host(&p, &run, 1);
 }
 
 #[test]
 fn fixes_on_a_provider_is_refused() {
     let (p, run) = provider_review();
     p.place("review = \"fake\"\nask = \"fake\"\n");
-    let out = p
-        .whooper(&["ask", &run_id(&run), "--fixes", "1"])
+    let out = whooper(&p, &["ask", &run_id(&run), "--fixes", "1"])
         .output()
         .unwrap();
     assert!(!out.status.success());
@@ -336,85 +497,42 @@ fn a_review_on_the_mac_asks_on_the_mac() {
     let record = answered(&ask(&p, &run, "What does a.txt hold?", None));
     assert_eq!(record["place"], Value::Null, "{record}");
     assert!(p.sent("create").is_empty());
+    assert!(host(&run, 1).is_none());
     assert!(
         record["answer"]
             .as_str()
             .unwrap()
-            .ends_with("a.txt 2, new.txt no")
+            .ends_with("a.txt 2, new.txt no"),
+        "{record}"
     );
 }
 
 #[test]
-fn asks_on_a_provider_run_at_full_and_devin_without_acp() {
+fn asks_on_a_provider_run_devin_in_bypass_mode() {
     let (p, run) = provider_review();
-    answered(&ask(&p, &run, "Claude, at full?", None));
-    let args = ask_args(&p.w);
-    assert!(
-        args[0].contains("--dangerously-skip-permissions"),
-        "{args:?}"
-    );
-
-    // Devin's asks there run `devin -p` in dangerous mode, resuming its session, never `devin acp`.
-    let calls = p.w.root().join("devin-calls");
-    p.w.fake(
-        "devin",
-        &format!(
-            r#"echo "$*" >> '{}'
-if [ "$1" = rm ] || [ "$1" = acp ]; then exit 0; fi
-root="${{FAKE_PROVIDER_ROOT-}}"
-store="$root$HOME/.local/share/devin/cli"
-mkdir -p "$store"; echo turn >> "$store/sessions.db"
-while [ $# -gt 1 ]; do case "$1" in --export) export="$2" ;; esac; shift; done
-echo '{{"session_id": "d1", "steps": []}}' > "$root$export"
-echo "devin turns $(wc -l < "$store/sessions.db" | tr -d ' ')""#,
-            calls.display()
-        ),
-    );
-    p.w.set_config(
-        "review = \"claude\"\n",
-        "review = \"claude\"\nask = \"devin\"\n",
-    );
-    let first = p
-        .whooper(&["ask", &run_id(&run), "Devin?", "--json"])
-        .env(
-            "FAKE_PROVIDER_SECRET_DEVIN_CREDS",
-            "devin_api_key = \"devin-5ecret-1\"\n",
-        )
-        .output()
-        .unwrap();
-    let first = answered(&first);
-    assert_eq!(first["answer"], "devin turns 1");
-    let n = first["id"].as_u64().unwrap();
-    let second = p
-        .whooper(&[
-            "ask",
-            &run_id(&run),
-            "Devin again?",
-            "--thread",
-            &n.to_string(),
-            "--json",
-        ])
-        .env(
-            "FAKE_PROVIDER_SECRET_DEVIN_CREDS",
-            "devin_api_key = \"devin-5ecret-1\"\n",
-        )
-        .output()
-        .unwrap();
-    assert_eq!(answered(&second)["answer"], "devin turns 2");
-    let calls = fs::read_to_string(&calls).unwrap();
-    assert!(!calls.lines().any(|l| l.starts_with("acp")), "{calls}");
-    let asked: Vec<&str> = calls.lines().filter(|l| l.starts_with("-p")).collect();
-    assert_eq!(asked.len(), 2, "{calls}");
-    assert!(
-        asked
-            .iter()
-            .all(|l| l.contains("--permission-mode dangerous")),
-        "{calls}"
-    );
-    assert!(asked[1].contains("--resume=d1"), "{calls}");
+    answered(&ask(&p, &run, "Devin, at full?", None));
+    let config = run.join("asks/1.devin-config.json");
+    assert!(config.is_file(), "the ask's Devin config is kept");
+    let messages = p.messages();
+    let sent: Vec<&Value> = messages
+        .iter()
+        .filter(|(way, m)| {
+            *way == '>'
+                && m["method"] == "exec"
+                && m["params"]["stdin"] == true
+                && m["params"]["argv"].to_string().contains("acp")
+        })
+        .map(|(_, m)| m)
+        .collect();
+    assert_eq!(sent.len(), 1, "one agent started");
+    let argv = sent[0]["params"]["argv"].to_string();
+    assert!(argv.contains("acp"), "{argv}");
+    let modes = fs::read_to_string(p.w.fakes.join("devin-modes")).unwrap();
+    assert_eq!(modes, "bypass\n");
+    stop_host(&p, &run, 1);
 }
 
-// Task 4: the review's snapshot stays for its asks until the review is removed or cleaned.
+// The review's snapshot stays for its asks until the review is removed or cleaned.
 
 #[test]
 fn a_provider_review_keeps_its_snapshot_after_it_ends() {
@@ -427,7 +545,7 @@ fn a_provider_review_keeps_its_snapshot_after_it_ends() {
     assert!(place["snapshot_path"].is_string(), "{place}");
     assert!(place["snapshot_at"].is_i64(), "{place}");
     // whooper clean --yes leaves a young one alone.
-    let out = p.whooper(&["clean", "--yes"]).output().unwrap();
+    let out = whooper(&p, &["clean", "--yes"]).output().unwrap();
     assert!(
         out.status.success(),
         "{}",
@@ -439,7 +557,7 @@ fn a_provider_review_keeps_its_snapshot_after_it_ends() {
 #[test]
 fn remove_deletes_the_snapshot() {
     let (p, run) = provider_review();
-    let out = p.whooper(&["remove", &run_id(&run)]).output().unwrap();
+    let out = whooper(&p, &["remove", &run_id(&run)]).output().unwrap();
     assert!(
         out.status.success(),
         "{}",
@@ -461,14 +579,13 @@ fn remove_deletes_the_snapshot() {
 fn remove_during_an_ask_leaves_the_ask_to_answer() {
     let (p, run) = provider_review();
     let id = run_id(&run);
-    let asking = p
-        .whooper(&["ask", &id, "WAIT for it.", "--json"])
+    let asking = whooper(&p, &["ask", &id, "WAIT for it.", "--json"])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
     wait_for("the ask's environment", || !p.left().0.is_empty());
-    let out = p.whooper(&["remove", &id]).output().unwrap();
+    let out = whooper(&p, &["remove", &id]).output().unwrap();
     assert!(
         out.status.success(),
         "{}",
@@ -476,6 +593,7 @@ fn remove_during_an_ask_leaves_the_ask_to_answer() {
     );
     let out = asking.wait_with_output().unwrap();
     answered(&out);
+    stop_host(&p, &run, 1);
     wait_for("the snapshot to go", || p.left() == (vec![], vec![]));
 }
 
@@ -488,7 +606,7 @@ fn clean_deletes_snapshots_older_than_the_setting() {
     ran["place"]["snapshot_at"] = json!(days_ago(3));
     fs::write(&file, ran.to_string()).unwrap();
     let clean = |args: &[&str]| {
-        let out = p.whooper(args).output().unwrap();
+        let out = whooper(&p, args).output().unwrap();
         assert!(
             out.status.success(),
             "{}",
@@ -533,7 +651,7 @@ fn clean_deletes_an_old_snapshot_on_a_provider_reviews_no_longer_run_on() {
     let mut ran = read_json(&file);
     ran["place"]["snapshot_at"] = json!(jiff::Timestamp::now().as_second() - 30 * 24 * 3600);
     fs::write(&file, ran.to_string()).unwrap();
-    let out = p.whooper(&["clean", "--yes"]).output().unwrap();
+    let out = whooper(&p, &["clean", "--yes"]).output().unwrap();
     let said = String::from_utf8_lossy(&out.stdout);
     assert!(
         out.status.success(),
@@ -551,8 +669,8 @@ fn clean_deletes_an_old_snapshot_on_a_provider_reviews_no_longer_run_on() {
 fn a_follow_up_whose_snapshot_is_gone_runs_on_the_mac_saying_why() {
     let (p, run) = provider_review();
     answered(&ask(&p, &run, "First.", None));
-    let out = p
-        .whooper(&["clean", "--run", &run_id(&run)])
+    let host_pid = host(&run, 1).unwrap();
+    let out = whooper(&p, &["clean", "--run", &run_id(&run)])
         .output()
         .unwrap();
     assert!(
@@ -560,7 +678,7 @@ fn a_follow_up_whose_snapshot_is_gone_runs_on_the_mac_saying_why() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    assert_eq!(p.left(), (vec![], vec![]));
+    wait_for("the snapshot to go", || p.left().1.is_empty());
     let creates = p.sent("create").len();
     let second = answered(&ask(&p, &run, "And now?", Some(1)));
     assert_eq!(
@@ -574,11 +692,15 @@ fn a_follow_up_whose_snapshot_is_gone_runs_on_the_mac_saying_why() {
         note.contains("ran on this Mac") && note.contains("snapshot"),
         "{note}"
     );
+    // The conversation's host stopped, and its environment went.
+    assert!(ends_within(host_pid, 30), "the host ended");
+    wait_for("the environment to go", || p.left() == (vec![], vec![]));
     // It ran in the conversation's checkout folder on this Mac, from the PR's head.
     assert!(
         second["answer"]
             .as_str()
             .unwrap()
-            .ends_with("a.txt 2, new.txt no")
+            .ends_with("a.txt 2, new.txt no"),
+        "{second}"
     );
 }

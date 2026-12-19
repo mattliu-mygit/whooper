@@ -1,9 +1,9 @@
 //! A swarm on a provider: where eevee's config names a provider for `[whooper] swarm`, each swarm
 //! agent's ask (src/ask.rs) runs its agent in an environment of its own on that provider, made from
 //! the repo's environment file as a review's agent step is (src/review/env_place.rs), while its
-//! record, its GitHub reads, and its answer stay on this Mac. A follow-up in its conversation is an
-//! ask, and runs there too, from the same snapshot, resuming the conversation's carried state
-//! (src/ask_place.rs).
+//! record, its GitHub reads, and its answer stay on this Mac. Its conversation is one eevee session
+//! there, which the conversation's host holds (src/ask_host.rs), so a follow-up goes to the same
+//! environment, or resumes in a new one from the same snapshot after a pause (src/ask_place.rs).
 //!
 //! A swarm's agents share one setup snapshot: the review's, when the review ran on the same
 //! provider, which keeps its snapshot once it ends, else one the first agent makes as a review does,
@@ -19,9 +19,11 @@
 //! secret, reaching only the environment file's review_network hosts, after the repo's start
 //! command, in /workspace/head, at its AI's review_level (env_place::check_level refuses what can't
 //! run there), with the review's record at /whooper/run and GitHub read through the broker's bridge.
-//! Its answer comes back only through eevee's redaction, and nothing else of the environment does.
-//! Its environments carry the labels owner, product=whooper, run, job=swarm, angle, ask, and phase
-//! (setup or swarm). A stop of its ask starts whooper clean --run <id> --ask <n>, which deletes them
+//! Its output streams back only through eevee's line redactor, and its edits to the checkouts through
+//! eevee's redaction at each save; nothing else of the environment comes back. Its environments carry
+//! the labels owner, product=whooper, run, job=swarm, angle, ask (the conversation's number), and
+//! phase (setup or swarm). A stop of its ask stops the conversation's host, whose session saves and
+//! deletes its environment, then starts whooper clean --run <id> --ask <n>, which deletes what is left
 //! (src/clean.rs).
 
 use std::fs;
@@ -91,8 +93,8 @@ pub fn for_repo(whooper: &Whooper, repo: &str, agent: &str) -> Result<Option<Rev
 
 /// The prompt's workspace section for a swarm agent or another ask on provider name, in place of the
 /// section of an ask's checkout folder (ask_workspace::prompt_section); start says the environment file has a
-/// start command.
-pub fn prompt_section(name: &str, start: bool, setup_log: &str) -> String {
+/// start command, and idle is [ask] provider_idle_minutes.
+pub fn prompt_section(name: &str, start: bool, setup_log: &str, idle: f64) -> String {
     let services = match start {
         true => {
             " The environment's start command ran before you started, so the services the repository's tests need are up."
@@ -100,11 +102,15 @@ pub fn prompt_section(name: &str, start: bool, setup_log: &str) -> String {
         false => "",
     };
     format!(
-        "\n## Your workspace\n\nYou run in an environment of your own on provider {name}, not on Whooper's Mac, so none of the user's settings, MCP servers, or sessions load. Your working directory, `{}`, is a checkout of the PR's head, and `{}` one of its merge base, after the repository's setup ran there: build, run the tests, add a test, break a line to see a test fail, and run scripts.{services} What the setup printed is in `{}/{setup_log}`. `ask-setup` and `ask-read pr` are not there; use `ask-read git` to read other commits. The review's record is in `{}`. Whooper deletes the environment once you answer. What you change in the two checkouts carries to the conversation's next message, but builds and the services the start command runs don't, so put each test you wrote in your answer too.\n",
+        "\n## Your workspace\n\nYou run in an environment of your own on provider {name}, not on Whooper's Mac, so none of the user's settings, MCP servers, or sessions load. Your working directory, `{}`, is a checkout of the PR's head, and `{}` one of its merge base, after the repository's setup ran there: build, run the tests, add a test, break a line to see a test fail, and run scripts.{services} What the setup printed is in `{}/{setup_log}`. `ask-setup` and `ask-read pr` are not there; use `ask-read git` to read other commits. The review's record is in `{}`. The environment stays while the conversation goes on; after {} without a message Whooper pauses it and deletes it, and the next message starts a new one. What you change in the two checkouts carries across a pause, but builds, running processes, and the services the start command runs don't, so put each test you wrote in your answer too.\n",
         env_place::HEAD_AT,
         env_place::BASE_AT,
         env_place::RUN_AT,
-        env_place::RUN_AT
+        env_place::RUN_AT,
+        match idle == 1.0 {
+            true => "1 minute".to_string(),
+            false => format!("{} minutes", crate::fsx::number(idle)),
+        }
     )
 }
 
@@ -124,6 +130,15 @@ pub struct Agent {
     pub start: bool,
     /// The file in the run directory that keeps what the snapshot's setup printed.
     pub setup_log: &'static str,
+}
+
+impl Agent {
+    /// Leaves the clean a stop starts to the end of the agent's use (Place::reap_at_end).
+    pub fn reap_at_end(&self) {
+        if let Some(place) = &self.place {
+            place.reap_at_end();
+        }
+    }
 }
 
 impl Drop for Agent {

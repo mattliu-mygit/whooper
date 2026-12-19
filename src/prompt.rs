@@ -1658,6 +1658,7 @@ notes = "notes.md"
                 review_stall: config::REVIEW_STALL_MINUTES,
                 ask_stall: config::ASK_STALL_MINUTES,
                 provider_snapshot_days: config::PROVIDER_SNAPSHOT_DAYS,
+                provider_idle: config::PROVIDER_IDLE_MINUTES,
                 local_parallel: 3,
                 provider_parallel: 5,
                 sessions: 1,
