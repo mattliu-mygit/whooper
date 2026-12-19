@@ -486,7 +486,9 @@ impl Remote {
             .map_err(|e| format!("provider {} couldn't start it: {e}", self.place.provider))
     }
 
-    /// Puts the scratch folder's files at SCRATCH_AT, with the environment's paths in their text.
+    /// Puts the scratch folder's files and folders at SCRATCH_AT, with the environment's paths in their
+    /// text. An empty folder goes too: a step makes one for a command to write in, such as the folder
+    /// of go test's -coverprofile.
     fn push(
         &self,
         provider: &Provider,
@@ -495,15 +497,24 @@ impl Remote {
     ) -> std::result::Result<(), String> {
         let mut tar = tar::Builder::new(Vec::new());
         tar.follow_symlinks(false);
-        let mut add = |at: &Path, from: &Path| -> std::io::Result<()> {
-            let bytes = fs::read(from)?;
-            let bytes = match String::from_utf8(bytes) {
-                Ok(text) => self.to_remote(&text).into_bytes(),
-                Err(e) => e.into_bytes(),
-            };
+        // A folder at at when from is None, else from's file.
+        let mut add = |at: &Path, from: Option<&Path>| -> std::io::Result<()> {
             let mut header = tar::Header::new_gnu();
+            let bytes = match from {
+                None => {
+                    header.set_entry_type(tar::EntryType::Directory);
+                    header.set_mode(0o755);
+                    Vec::new()
+                }
+                Some(from) => {
+                    header.set_mode(0o644);
+                    match String::from_utf8(fs::read(from)?) {
+                        Ok(text) => self.to_remote(&text).into_bytes(),
+                        Err(e) => e.into_bytes(),
+                    }
+                }
+            };
             header.set_size(bytes.len() as u64);
-            header.set_mode(0o644);
             header.set_cksum();
             tar.append_data(&mut header, at, bytes.as_slice())
         };
@@ -512,8 +523,11 @@ impl Remote {
             for entry in crate::fsx::entries(&self.scratch.join(&folder)) {
                 let at = folder.join(entry.file_name().unwrap_or_default());
                 match fs::symlink_metadata(&entry) {
-                    Ok(m) if m.is_dir() => folders.push(at),
-                    Ok(m) if m.is_file() => add(&at, &entry).map_err(|e| e.to_string())?,
+                    Ok(m) if m.is_dir() => {
+                        add(&at, None).map_err(|e| e.to_string())?;
+                        folders.push(at);
+                    }
+                    Ok(m) if m.is_file() => add(&at, Some(&entry)).map_err(|e| e.to_string())?,
                     _ => {}
                 }
             }

@@ -2315,3 +2315,46 @@ fn test_gaps_on_a_provider_says_the_reviews_environment_lacks_the_go_the_reposit
         "The Go code at the repository's root needs Go 1.21.5, as the repository's .go-version says, and the review's environment on the provider has Go 1.99.1 but not Go 1.21.5; the image the repository's environment file names needs it."
     );
 }
+
+#[test]
+fn test_gaps_on_a_provider_gets_the_coverage_go_test_writes_in_its_scratch_folder() {
+    let base = [
+        ("go.mod", GO_MOD),
+        ("prices/prices.go", PRICES),
+        (
+            "prices/prices_test.go",
+            "package prices\n\nimport \"testing\"\n\nfunc TestClamp(t *testing.T) {\n\tClamp(1)\n}\n",
+        ),
+    ];
+    let p = OnProvider::of(
+        &base,
+        &over(&base, &[("prices/prices.go", PRICES_PR)]),
+        Some(environment("true", "true")),
+    );
+    agent(&p.w, "");
+    // A go that answers as Go 1.99.1 would in the environment, whose paths it prints, and writes the
+    // coverage profile go test is asked for, in the folder that must already be there.
+    p.w.fake(
+        "go",
+        r#"case "$1" in
+  env) [ "$2" = GOWORK ] && echo; echo go1.99.1 ;;
+  list) echo '{"ImportPath": "example.com/shop/prices", "Dir": "/workspace/head/prices", "GoFiles": ["prices.go"]}' ;;
+  test)
+    for arg; do case "$arg" in -coverprofile=*) profile="${arg#-coverprofile=}" ;; esac; done
+    printf 'mode: set\nexample.com/shop/prices/prices.go:4.23,5.13 1 1\nexample.com/shop/prices/prices.go:5.13,7.3 1 0\nexample.com/shop/prices/prices.go:8.2,8.10 1 1\n' > "$FAKE_PROVIDER_ROOT$profile" || exit 1
+    echo '{"Action": "output", "Package": "example.com/shop/prices", "Output": "coverage: 66.7% of statements\n"}'
+    echo '{"Action": "pass", "Package": "example.com/shop/prices"}' ;;
+esac"#,
+    );
+    p.w.set_config("sessions = 1\n", "sessions = 1\nskip = []\n");
+    let run = reviewed(&p.review());
+    let gaps = read_json(&run.join("test_gaps.json"));
+    assert_eq!(gaps["measured"], true, "{gaps}");
+    assert!(
+        gaps["lines"]
+            .as_array()
+            .unwrap()
+            .contains(&json!({"path": "prices/prices.go", "line": 6, "status": "not_run"})),
+        "{gaps}"
+    );
+}
