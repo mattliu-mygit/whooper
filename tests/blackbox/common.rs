@@ -52,6 +52,7 @@ mkdir -p "$out"
 if [ "$cmd" = search ]; then
   sqlite3 "$out/slackdump.sqlite" "CREATE TABLE SEARCH_MESSAGE (ID INTEGER PRIMARY KEY, CHUNK_ID INTEGER NOT NULL DEFAULT 1, CHANNEL_ID TEXT NOT NULL, CHANNEL_NAME TEXT, TS TEXT NOT NULL, TXT TEXT, IDX INTEGER NOT NULL DEFAULT 0, DATA BLOB NOT NULL);" || exit 1
   [ ! -f "$dir/search.sql" ] || sqlite3 "$out/slackdump.sqlite" < "$dir/search.sql"
+  sqlite3 "$out/slackdump.sqlite" "PRAGMA journal_mode=WAL;" > /dev/null || exit 1
 elif [ -f "$dir/dump-$1.json" ]; then cp "$dir/dump-$1.json" "$out/$1.json"
 else cp "$dir/dump.json" "$out/$1.json"; fi"#;
 

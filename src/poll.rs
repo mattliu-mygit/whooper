@@ -711,12 +711,22 @@ fn bot_ids(poll: &Path, workspace: &str, work: &Path, now: i64) -> Result<HashSe
 }
 
 /// The rows slackdump search wrote to found/slackdump.sqlite, read with sqlite3, which macOS has.
+/// slackdump leaves the database in WAL mode, which `-readonly` alone cannot open once slackdump has
+/// closed it, so sqlite3 opens it as an immutable file URI.
 fn search_rows(found: &Path) -> Result<Vec<Value>> {
     let db = found.join("slackdump.sqlite");
+    let uri = format!(
+        "file:{}?immutable=1",
+        db.display()
+            .to_string()
+            .replace('%', "%25")
+            .replace('?', "%3f")
+            .replace('#', "%23")
+    );
     let read = proc::run_captured(
         Command::new("sqlite3")
             .args(["-readonly", "-json"])
-            .arg(&db)
+            .arg(&uri)
             .arg(SEARCH_ROWS),
         None,
     )?;
