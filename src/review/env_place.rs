@@ -1098,6 +1098,13 @@ impl Place {
         }
     }
 
+    /// Leaves whooper clean --run, which a stop starts, to the end of the place's use
+    /// (reap_if_stopping) rather than the stop itself: for a conversation's host, whose session saves
+    /// in its environment before it deletes it (src/ask_host.rs), which the clean would cut short.
+    pub fn reap_at_end(&self) {
+        self.ended.store(true, Ordering::SeqCst);
+    }
+
     /// The provider, for a swarm agent's lease on the swarm's snapshot (src/swarm_place.rs).
     pub fn provider(&self) -> &Provider {
         &self.provider
@@ -1226,45 +1233,46 @@ pub enum StepKind {
     Ask,
 }
 
-/// What an ask's step on a provider carries from one message of its conversation to the next, with
-/// nothing left on the provider in between (src/ask_place.rs): the CLI's session, as an archive eevee
-/// restores before the CLI and saves after it (eevee's SessionCarry), and what the agent changed in
-/// the checkouts, as head.patch and base.patch, which the step's before command applies and its after
-/// command writes again (BEFORE_ASK, AFTER_ASK).
+/// What a conversation's session on a provider carries across a pause, when eevee deletes its
+/// environment (src/ask_host.rs): the CLI's session, as an archive eevee saves at each checkpoint,
+/// pause, and stop and restores when the session resumes (eevee's SessionCarry), and what the agent
+/// changed in the checkouts, as head.patch and base.patch, which AFTER_ASK writes before each save,
+/// eevee brings back into `saved`, and BEFORE_ASK applies when the next environment starts.
 #[derive(Clone, Debug)]
 pub struct Carry {
-    /// The session archive the conversation's last message saved, if any.
-    pub restore: Option<PathBuf>,
-    /// Where eevee saves this message's session archive.
-    pub save: PathBuf,
-    /// The folder of the patches the last message left, if any, which go in at /whooper/ask.
-    pub patches: Option<PathBuf>,
-    /// The folder this message's patches come back into, with `stale` when the last message's no
-    /// longer applied.
-    pub back: PathBuf,
+    /// The session archive.
+    pub state: PathBuf,
+    /// Whether the session resumes from the archive, which then goes in.
+    pub restore: bool,
+    /// The folder each save writes ASK_OUTPUTS into, which goes in at ASK_IN.
+    pub saved: PathBuf,
 }
 
-/// Where an ask's patches go in, under MOUNT_AT, and where the after command leaves this message's.
-const ASK_IN: &str = "ask";
-const ASK_OUT: &str = "/tmp/whooper-ask/out";
-/// The files an ask's step brings back from ASK_OUT: the checkouts' patches, the note that the last
-/// message's patches no longer applied, and why this message's can't carry.
-const ASK_OUTPUTS: [&str; 4] = ["head.patch", "base.patch", "stale", "lost"];
+/// Where the last save's patches go in.
+const ASK_IN: &str = "/whooper-ask";
+/// Where AFTER_ASK leaves the patches, beside the trees BEFORE_ASK records: in the snapshot's folder,
+/// which eevee gives the agent's user, as whom AFTER_ASK runs.
+const ASK_OUT: &str = "/workspace/.whooper-ask/out";
+/// The files a save brings back from ASK_OUT: the checkouts' patches, the note that the last
+/// save's patches no longer applied when the environment started, and why the edits can't carry.
+pub const ASK_OUTPUTS: [&str; 4] = ["head.patch", "base.patch", "stale", "lost"];
 
-/// An ask's before command, in the head's checkout: records the tree of each checkout as the snapshot
-/// left it, untracked files included and ignored files left out, through an index of its own, then
-/// applies the patches the conversation's last message left, both or, when either no longer applies,
-/// as when the snapshot changed, neither, leaving `stale` for Whooper to say so. Paths go through
-/// `../..`, the environment's /, since the test provider's / is a folder on this Mac.
+/// A conversation's before command, in the head's checkout, as each of its environments starts:
+/// records the tree of each checkout as the snapshot left it, untracked files included and ignored
+/// files left out, through an index of its own, then applies the patches the last save brought back,
+/// both or, when either no longer applies, neither, leaving `stale`, a mark of this environment's own,
+/// for AFTER_ASK to bring back.
+/// Paths go through `../..`, the environment's /, since the test provider's / is a folder on this
+/// Mac.
 const BEFORE_ASK: &str = r#"set -e
 top=$(cd ../.. && pwd); top=${top%/}
-work="$top/tmp/whooper-ask"; mkdir -p "$work/out"
+work="$top/workspace/.whooper-ask"; rm -rf "$work"; mkdir -p "$work/out"
 for c in head base; do
   [ -d "../$c" ] || continue
   idx="$work/$c.index"; rm -f "$idx"
   (cd "../$c" && GIT_INDEX_FILE="$idx" git add -A && GIT_INDEX_FILE="$idx" git write-tree) > "$work/$c.tree"
 done
-patches="$top/whooper/ask"
+patches="$top/whooper-ask"
 ok=1
 for c in head base; do
   if [ -s "$patches/$c.patch" ]; then (cd "../$c" && git apply --check --binary "$patches/$c.patch") >/dev/null 2>&1 || ok=0; fi
@@ -1274,17 +1282,20 @@ if [ "$ok" = 1 ]; then
     if [ -s "$patches/$c.patch" ]; then (cd "../$c" && git apply --binary "$patches/$c.patch"); fi
   done
 else
-  : > "$work/out/stale"
+  echo "$$-$(date +%s)" > "$work/stale"
 fi"#;
 
-/// An ask's after command, in the head's checkout: writes each checkout's changes since BEFORE_ASK
-/// recorded its tree as a binary patch, so the patches hold every change of the conversation's
-/// messages so far, new files included, against the snapshot's checkouts. It never fails, since the
-/// agent has answered by then: when git can't diff a checkout, as when the agent left a git
-/// repository with no commit in it, or the patches pass 32 MiB, which leaves the rest of eevee's
-/// 64 MiB put for the next message's other files, it empties them and says why in `lost`.
+/// A conversation's after command, which eevee runs as the agent's user before each save, in the
+/// head's checkout: writes each checkout's changes since BEFORE_ASK recorded its tree as a binary
+/// patch, so the patches hold every change of the conversation so far, new files included, against
+/// the snapshot's checkouts, and brings back BEFORE_ASK's `stale`. It never fails, which would
+/// fail the save: when git can't diff a checkout, as when the agent left a git repository with no
+/// commit in it, or the patches pass 32 MiB, which leaves the rest of eevee's 64 MiB put for the next
+/// environment's other files, it empties them and says why in `lost`.
 const AFTER_ASK: &str = r#"top=$(cd ../.. && pwd); top=${top%/}
-work="$top/tmp/whooper-ask"; out="$work/out"; mkdir -p "$out" || exit 0
+work="$top/workspace/.whooper-ask"; out="$work/out"; mkdir -p "$out" || exit 0
+rm -f "$out/stale" "$out/lost"
+if [ -f "$work/stale" ]; then cp "$work/stale" "$out/stale"; fi
 lost=""
 for c in head base; do
   : > "$out/$c.patch"
@@ -1328,7 +1339,7 @@ pub struct Step {
     skills: Vec<String>,
     /// The environments of the step's that run.json records, as listed.
     seen: Mutex<Vec<String>>,
-    /// What an ask's step carries from message to message.
+    /// What a conversation's session carries across a pause.
     pub carry: Option<Carry>,
 }
 
@@ -1392,9 +1403,6 @@ impl Step {
         if self.kind == StepKind::Review && self.run.join("overview.json").is_file() {
             fs::copy(self.run.join("overview.json"), run.join(OVERVIEW_START))?;
         }
-        if let Some(patches) = self.carry.as_ref().and_then(|c| c.patches.as_ref()) {
-            copy_followed(patches, &self.staging.join(ASK_IN))?;
-        }
         copy_followed(
             &crate::config::root().join("schemas"),
             &self.staging.join("schemas"),
@@ -1430,17 +1438,24 @@ impl Step {
         }
     }
 
-    /// Where /whooper's folder is on this Mac and in the environment.
-    pub fn mount(&self) -> eevee::spec::Mount {
-        eevee::spec::Mount {
+    /// Where /whooper's folder is on this Mac and in the environment, and a conversation's folder
+    /// of the last save's patches, at ASK_IN.
+    pub fn mounts(&self) -> Vec<eevee::spec::Mount> {
+        let mut mounts = vec![eevee::spec::Mount {
             local: self.staging.clone(),
             at: MOUNT_AT.into(),
             read_only: false,
-        }
+        }];
+        mounts.extend(self.carry.iter().map(|carry| eevee::spec::Mount {
+            local: carry.saved.clone(),
+            at: ASK_IN.into(),
+            read_only: true,
+        }));
+        mounts
     }
 
-    /// The paths of OUTPUTS in the environment, a review's; an ask's patches when it carries them
-    /// (ASK_OUTPUTS), beside its answer.
+    /// The paths of OUTPUTS in the environment, a review's; a conversation's patches (ASK_OUTPUTS),
+    /// which come back at each save of its session.
     pub fn outputs(&self) -> Vec<PathBuf> {
         if self.carry.is_some() {
             return ASK_OUTPUTS
@@ -1457,20 +1472,8 @@ impl Step {
             .collect()
     }
 
-    /// Writes what came back of OUTPUTS into the run directory, or an ask's patches into its carry's
-    /// back folder.
+    /// Writes what came back of OUTPUTS into the run directory.
     pub fn take_outputs(&self, outputs: &BTreeMap<PathBuf, Vec<u8>>) -> Result<()> {
-        if let Some(carry) = &self.carry {
-            fs::create_dir_all(&carry.back)?;
-            for (at, bytes) in outputs {
-                if let Ok(name) = at.strip_prefix(ASK_OUT)
-                    && ASK_OUTPUTS.iter().any(|o| Path::new(o) == name)
-                {
-                    fs::write(carry.back.join(name), bytes)?;
-                }
-            }
-            return Ok(());
-        }
         if self.kind != StepKind::Review {
             return Ok(());
         }
@@ -1514,16 +1517,18 @@ impl Step {
         before
     }
 
-    /// The commands run after the agent, in the head's checkout: an ask's, which writes its patches.
+    /// The commands eevee runs before each save of a conversation's session, in the head's checkout:
+    /// AFTER_ASK, which writes its patches.
     pub fn after(&self) -> Vec<String> {
         self.carry.iter().map(|_| AFTER_ASK.to_string()).collect()
     }
 
-    /// The session eevee carries for an ask's step.
+    /// The session eevee carries for a conversation's step.
     pub fn session(&self) -> Option<eevee::spec::SessionCarry> {
         self.carry.as_ref().map(|c| eevee::spec::SessionCarry {
-            restore: c.restore.clone(),
-            save: c.save.clone(),
+            restore: c.restore.then(|| c.state.clone()),
+            save: c.state.clone(),
+            outputs: Some(c.saved.clone()),
         })
     }
 

@@ -5,6 +5,7 @@
 mod agent;
 mod approvals;
 mod ask;
+mod ask_host;
 mod ask_place;
 mod ask_read;
 mod ask_trees;

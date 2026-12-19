@@ -26,6 +26,155 @@ const SETUP_SECRET: &str = "setup-only-5ecret-9417";
 /// The value of Claude's login secret, which the review's environments hold.
 pub(crate) const CLAUDE_SECRET: &str = "claude-login-5ecret-2203";
 
+/// The Devin login the fake provider holds.
+const DEVIN_SECRET: &str = "devin_api_key = \"devin-5ecret-1\"\n";
+
+/// A stand-in `devin acp`, in Perl, for sessions on the fake provider: it answers initialize,
+/// session/new (session s1, in smart mode, offering bypass), session/load, and the mode it is set to,
+/// which goes in <fakes>/devin-modes. Each prompt's text goes in <fakes>/asks/<k>.prompt, and each
+/// start's arguments and folder in <fakes>/devin-starts.
+///
+/// With <fakes>/swarm-ask there, a prompt is a swarm agent's: it keeps where it runs, the prompt, and
+/// what /workspace holds in <fakes>/swarm/<pid>/, runs that file as sh in a child, and answers
+/// "Nothing broke." once the child exits. Else it answers with what it found: how many turns its
+/// session store held (Devin's, which eevee carries across a pause), how many agents started so far,
+/// the session it loaded, if any, a.txt in the folder it runs in, and whether new.txt is there. A
+/// prompt with EDIT appends a line to a.txt and adds new.txt; with NESTED, it leaves a git repository
+/// with no commit in nested/; with BIG, 36 MB of random bytes in big.bin; with WAIT, it waits 8
+/// seconds first, with SLOW 2; with SLEEP, it starts a sleeper whose pid goes in <fakes>/asleep.pid.
+/// A session/cancel stops a child that still runs and ends the turn cancelled.
+const DEVIN_ACP: &str = r#"use strict;
+use JSON::PP;
+use IO::Select;
+use POSIX ':sys_wait_h';
+$| = 1;
+my $json = JSON::PP->new->canonical;
+(my $fakes = $0) =~ s{/[^/]*$}{};
+my $root = defined $ENV{FAKE_PROVIDER_ROOT} ? $ENV{FAKE_PROVIDER_ROOT} : '';
+my $store = "$root$ENV{HOME}/.local/share/devin/cli";
+system('mkdir', '-p', $store, "$fakes/asks");
+open(my $starts, '>>', "$fakes/devin-starts"); print $starts join(' ', @ARGV) . " in " . `pwd -P`; close $starts;
+my $started = `wc -l < "$fakes/devin-starts"`; $started =~ s/\s//g;
+my ($loaded, $child, $waiting, $answer) = ('none', 0, undef, '');
+my $modes = {currentModeId => 'smart', availableModes => [map { {id => $_, name => $_} } qw(smart bypass)]};
+sub out { my ($m) = @_; $m->{jsonrpc} = '2.0'; print $json->encode($m) . "\n"; }
+sub chunk { out({method => 'session/update', params => {sessionId => 's1', update => {sessionUpdate => 'agent_message_chunk', content => {type => 'text', text => $_[0]}}}}); }
+sub slurp { open(my $f, '<', $_[0]) or return ''; local $/; my $t = <$f>; return $t; }
+sub spawn { my $pid = fork; if (!$pid) { exec 'sh', '-c', $_[0]; } return $pid; }
+sub answer {
+  my ($m) = @_;
+  my $text = $m->{params}{prompt}[-1]{text};
+  my $k = 1; $k++ while -e "$fakes/asks/$k.prompt";
+  open(my $p, '>', "$fakes/asks/$k.prompt"); print $p $text; close $p;
+  if (-e "$fakes/swarm-ask") {
+    my $d = "$fakes/swarm/$$"; system('mkdir', '-p', $d);
+    system("pwd -P > '$d/cwd'; ls '$root/workspace' > '$d/workspace'");
+    open(my $f, '>', "$d/prompt"); print $f $text; close $f;
+    ($child, $waiting, $answer) = (spawn(slurp("$fakes/swarm-ask")), $m->{id}, 'Nothing broke.');
+    return;
+  }
+  my $turns = () = slurp("$store/sessions.db") =~ /\n/g;
+  open(my $db, '>>', "$store/sessions.db"); print $db "turn\n"; close $db;
+  if ($text =~ /SLEEP/) {
+    ($child, $waiting, $answer) = (spawn('exec sleep 600'), $m->{id}, 'slept');
+    open(my $f, '>', "$fakes/asleep.pid"); print $f "$child\n"; close $f;
+    return;
+  }
+  sleep 2 if $text =~ /SLOW/;
+  sleep 8 if $text =~ /WAIT/;
+  if ($text =~ /EDIT/) { open(my $a, '>>', 'a.txt'); print $a "edited\n"; close $a; open(my $n, '>', 'new.txt'); print $n "new\n"; close $n; }
+  system('mkdir -p nested && git -C nested init -q') if $text =~ /NESTED/;
+  system('head -c 36000000 /dev/urandom > big.bin') if $text =~ /BIG/;
+  (my $a = slurp('a.txt')) =~ s/\n/ /g; $a =~ s/ +$//;
+  my $new = -e 'new.txt' ? 'yes' : 'no';
+  chunk("turns $turns, agent $started, loaded $loaded, a.txt $a, new.txt $new");
+  out({id => $m->{id}, result => {stopReason => 'end_turn'}});
+}
+my $select = IO::Select->new(\*STDIN);
+my $buffer = '';
+while (1) {
+  if ($child && waitpid($child, WNOHANG) == $child) {
+    $child = 0;
+    chunk($answer);
+    out({id => $waiting, result => {stopReason => 'end_turn'}});
+    $waiting = undef;
+  }
+  next unless $select->can_read(0.1);
+  my $read = sysread(STDIN, $buffer, 65536, length $buffer);
+  last unless $read;
+  while ($buffer =~ s/^([^\n]*)\n//) {
+    my $m = eval { $json->decode($1) } or next;
+    my $method = defined $m->{method} ? $m->{method} : '';
+    if ($method eq 'initialize') {
+      out({id => $m->{id}, result => {protocolVersion => 1, agentCapabilities => {loadSession => JSON::PP::true}, authMethods => [], agentInfo => {name => 'devin', version => '3000.11.234'}}});
+    } elsif ($method eq 'session/new') {
+      out({id => $m->{id}, result => {sessionId => 's1', modes => $modes}});
+    } elsif ($method eq 'session/load') {
+      $loaded = $m->{params}{sessionId};
+      out({id => $m->{id}, result => {modes => $modes}});
+    } elsif ($method eq 'session/set_mode') {
+      open(my $f, '>>', "$fakes/devin-modes"); print $f "$m->{params}{modeId}\n"; close $f;
+      out({id => $m->{id}, result => {}});
+    } elsif ($method eq 'session/prompt') {
+      answer($m);
+    } elsif ($method eq 'session/cancel') {
+      if ($child) { kill 'KILL', $child; waitpid($child, 0); $child = 0; }
+      out({id => $waiting, result => {stopReason => 'cancelled'}}) if defined $waiting;
+      $waiting = undef;
+    } elsif (defined $m->{id} && $method ne '') {
+      out({id => $m->{id}, result => {}});
+    }
+  }
+}
+kill 'KILL', $child if $child;
+"#;
+
+/// Installs DEVIN_ACP as `devin`, with the stand-ins of what readies a session's agent user, which
+/// the fake provider, running commands as this test's user, can't do, as eevee's own tests have
+/// them: `id` says root, or the user `setpriv` switched to; `setpriv` runs its command as that user,
+/// giving the setup's check pid 0, which no process has; `chown` does nothing.
+pub(crate) fn devin_acp(w: &Whooper) {
+    fs::write(w.fakes.join("devin-acp.pl"), DEVIN_ACP).unwrap();
+    w.fake("devin", "exec perl \"${0%/*}/devin-acp.pl\" \"$@\"");
+    w.fake(
+        "id",
+        "case \"$1\" in -u|-g|-G) echo \"${STANDIN_UID:-0}\" ;; *) exit 1 ;; esac",
+    );
+    w.fake(
+        "setpriv",
+        "for arg; do
+  shift
+  case $arg in --reuid=*) STANDIN_UID=${arg#--reuid=}; export STANDIN_UID ;; --) break ;; esac
+done
+if [ $# -eq 6 ] && [ \"$1 $2 $4\" = 'sh -c sh' ]; then set -- \"$1\" \"$2\" \"$3\" sh \"$5\" 0; fi
+exec \"$@\"",
+    );
+    w.fake("chown", "exit 0");
+}
+
+/// Stops the hosts of run's conversations on the provider, which save their sessions and delete
+/// their environments, and waits for them to end.
+pub(crate) fn stop_hosts(run: &Path) {
+    for file in fs::read_dir(run.join("asks")).into_iter().flatten() {
+        let path = file.unwrap().path();
+        if !path.to_string_lossy().ends_with(".host.json") {
+            continue;
+        }
+        let Some(pid) = fs::read_to_string(&path)
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            .and_then(|v| v["pid"].as_i64())
+        else {
+            continue;
+        };
+        let pid = pid as i32;
+        if alive(pid) {
+            unsafe { libc::kill(pid, libc::SIGTERM) };
+            assert!(ends_within(pid, 30), "host {pid} ended");
+        }
+    }
+}
+
 /// A Whooper whose reviews run on the fake provider, with PR 12 to review.
 pub(crate) struct OnProvider {
     pub(crate) w: Whooper,
@@ -81,7 +230,8 @@ impl OnProvider {
                 "FAKE_PROVIDER_SECRET_CLAUDE_CODE_OAUTH_TOKEN",
                 CLAUDE_SECRET,
             )
-            .env("FAKE_PROVIDER_SECRET_GITHUB_READ_TOKEN", SETUP_SECRET);
+            .env("FAKE_PROVIDER_SECRET_GITHUB_READ_TOKEN", SETUP_SECRET)
+            .env("FAKE_PROVIDER_SECRET_DEVIN_CREDS", DEVIN_SECRET);
         command
     }
 
@@ -1588,24 +1738,23 @@ impl OnProvider {
     }
 }
 
-/// A claude that reviews as agent does, and answers each swarm agent's ask "Nothing broke.", first
-/// running ask, a line of sh, and keeping where it ran, its prompt, and what /workspace held in
-/// <fakes>/swarm/<pid>/.
+/// A claude that reviews as agent does, and Devin answering each swarm agent's ask "Nothing broke.",
+/// first running ask, a line of sh, and keeping where it ran, its prompt, and what /workspace held in
+/// <fakes>/swarm/<pid>/ (DEVIN_ACP).
 fn swarm_agent(w: &Whooper, ask: &str) {
     w.fake_claude("");
     w.fake(
         "claude",
-        &format!(
-            r#"case "$*" in
-  *--json-schema*) cat > /dev/null; echo '# Log' > "$FAKE_PROVIDER_ROOT$WHOOPER_RUN/log.md"; cat "${{0%/*}}/result.json" ;;
-  *) d="${{0%/*}}/swarm/$$"; mkdir -p "$d"; pwd -P > "$d/cwd"; cat > "$d/prompt"; ls "$FAKE_PROVIDER_ROOT/workspace" > "$d/workspace"; {ask}
-     echo '{{"type": "result", "subtype": "success", "result": "Nothing broke."}}' ;;
-esac"#
-        ),
+        r#"case "$*" in
+  *--json-schema*) cat > /dev/null; echo '# Log' > "$FAKE_PROVIDER_ROOT$WHOOPER_RUN/log.md"; cat "${0%/*}/result.json" ;;
+esac"#,
     );
+    devin_acp(w);
+    fs::write(w.fakes.join("swarm-ask"), ask).unwrap();
+    w.set_config("[jobs]\n", "[jobs]\nswarm = \"devin\"\n");
 }
 
-/// What each swarm agent's claude kept: its working directory, prompt, and /workspace's files.
+/// What each swarm agent kept: its working directory, prompt, and /workspace's files.
 fn swarm_seen(w: &Whooper) -> Vec<(String, String, String)> {
     fs::read_dir(w.fakes.join("swarm"))
         .map(|d| {
@@ -1923,11 +2072,15 @@ fn whooper_clean_leaves_a_running_swarm_alone_and_deletes_what_a_killed_one_left
         "{listed}"
     );
     assert_eq!(p.left().0.len(), 1);
-    // A SIGKILL leaves it.
+    // A SIGKILL of the ask and its conversation's host leaves it.
     let ask = read_json(&run.join(format!("asks/{}.json", asks[0])));
     let ask_pid = ask["pid"].as_i64().unwrap() as i32;
-    unsafe { libc::kill(ask_pid, libc::SIGKILL) };
-    assert!(ends_within(ask_pid, 5));
+    let host = read_json(&run.join(format!("asks/{}.host.json", asks[0])));
+    let host_pid = host["pid"].as_i64().unwrap() as i32;
+    for pid in [ask_pid, host_pid] {
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+        assert!(ends_within(pid, 5));
+    }
     let listed = clean(false);
     assert!(
         listed.contains("Would delete 1 environment and 0 snapshots on provider fake"),
@@ -2043,8 +2196,9 @@ fn a_snapshot_a_review_left_without_its_path_is_deleted_and_the_swarm_makes_its_
 }
 
 /// Fails unless the provider holds no environment and one snapshot, the one run's run.json records
-/// for its asks, with no environment.
+/// for its asks, with no environment, once the hosts of run's conversations stopped.
 fn kept_only_the_snapshot(p: &OnProvider, run: &Path) {
+    stop_hosts(run);
     let (environments, snapshots) = p.left();
     assert_eq!(environments, Vec::<String>::new());
     let place = read_json(&run.join("run.json"))["place"].clone();
