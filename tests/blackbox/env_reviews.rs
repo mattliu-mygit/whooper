@@ -2293,3 +2293,25 @@ fn kept_only_the_snapshot(p: &OnProvider, run: &Path) {
     assert_eq!(snapshots.len(), 1, "{snapshots:?}");
     assert!(place["snapshot"].is_string(), "{place}");
 }
+
+#[test]
+fn test_gaps_on_a_provider_says_the_reviews_environment_lacks_the_go_the_repository_names() {
+    let base = [
+        (".go-version", "1.21.5\n"),
+        ("go.mod", GO_MOD),
+        ("prices/prices.go", PRICES),
+    ];
+    let p = OnProvider::of(
+        &base,
+        &over(&base, &[("prices/prices.go", PRICES_PR)]),
+        Some(environment("true", "true")),
+    );
+    agent(&p.w, "");
+    p.w.fake_go("1.99.1", &[]);
+    p.w.set_config("sessions = 1\n", "sessions = 1\nskip = []\n");
+    let run = reviewed(&p.review());
+    assert_eq!(
+        read_json(&run.join("test_gaps.json"))["reason"],
+        "The Go code at the repository's root needs Go 1.21.5, as the repository's .go-version says, and the review's environment on the provider has Go 1.99.1 but not Go 1.21.5; the image the repository's environment file names needs it."
+    );
+}

@@ -366,8 +366,9 @@ struct GoRoot {
     toolchain: std::result::Result<String, MissingGo>,
 }
 
-/// The Go a folder's code asks for when this Mac has neither it on PATH nor in the module cache, which
-/// is where go keeps the toolchains it downloads, and Whooper downloads none.
+/// The Go a folder's code asks for when the place the step runs, this Mac or the review's environment
+/// on a provider, has neither it on PATH nor in the module cache, which is where go keeps the
+/// toolchains it downloads, and Whooper downloads none.
 #[derive(PartialEq, Clone, Debug)]
 pub struct MissingGo {
     wanted: String,
@@ -383,10 +384,22 @@ impl MissingGo {
             have,
             source,
         } = self;
-        format!(
-            "{subject} needs Go {wanted}, as {source} says, and this Mac has Go {have} but not Go {wanted}, which Whooper does not download; `GOTOOLCHAIN=go{wanted} go version` downloads it once."
-        )
+        if on_provider() {
+            // The environment reaches no download host, so only its image can hold that Go.
+            format!(
+                "{subject} needs Go {wanted}, as {source} says, and the review's environment on the provider has Go {have} but not Go {wanted}; the image the repository's environment file names needs it."
+            )
+        } else {
+            format!(
+                "{subject} needs Go {wanted}, as {source} says, and this Mac has Go {have} but not Go {wanted}, which Whooper does not download; `GOTOOLCHAIN=go{wanted} go version` downloads it once."
+            )
+        }
     }
+}
+
+/// Whether the step runs its commands in the review's environment on a provider, not on this Mac.
+fn on_provider() -> bool {
+    crate::review::env_step::remote().is_some()
 }
 
 impl GoRoot {
@@ -880,7 +893,12 @@ fn go_coverage(head: &Path, changed: &Changed, limit: &Limit, seconds: f64) -> P
     }
     if !left_out.is_empty() {
         limits.push(format!(
-            "The build on this Mac leaves out {}, so Whooper did not measure {}: {}.",
+            "The build {} leaves out {}, so Whooper did not measure {}: {}.",
+            if on_provider() {
+                "in the review's environment"
+            } else {
+                "on this Mac"
+            },
             plural(left_out.len(), "changed Go file", "changed Go files"),
             if left_out.len() == 1 { "it" } else { "them" },
             listed(&left_out, 5)

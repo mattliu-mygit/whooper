@@ -3524,8 +3524,8 @@ Reviews run all on this Mac or all on the provider, never mixed, so a round on a
 `[review] provider_parallel` reviews at once (5 by default, at most 32), whatever this Mac's load:
 size it to your team's quota there, as each review holds a setup environment, then the agent's
 and one for each step that runs the PR's code, at 4 CPUs and 8 GiB each. A create the provider
-answers `no_response`, as CoreWeave does when a sandbox didn't reach running within about a minute
-or its API was briefly unavailable, is tried twice more, after 5 and then 15 seconds, with the same
+answers `no_response`, as CoreWeave does when a sandbox didn't reach running within 9 minutes of
+its creation or its API was briefly unavailable, is tried twice more, after 5 and then 15 seconds, with the same
 idempotency key, so the provider hands back and waits on the environment the first create made:
 Whooper does this for the setup environment, within the setup's 20 minutes, and each step's,
 within 10 minutes of its first try, and eevee for an agent step's (three retries). Reviews never move to this Mac when the provider fails. A provider that answers `quota`, to Whooper's create of the
