@@ -3527,8 +3527,8 @@ and one for each step that runs the PR's code, at 4 CPUs and 8 GiB each. A creat
 answers `no_response`, as CoreWeave does when a sandbox didn't reach running within about a minute
 or its API was briefly unavailable, is tried twice more, after 5 and then 15 seconds, with the same
 idempotency key, so the provider hands back and waits on the environment the first create made:
-Whooper does this for the setup environment and each step's, and eevee for an agent step's (three
-retries). Reviews never move to this Mac when the provider fails. A provider that answers `quota`, to Whooper's create of the
+Whooper does this for the setup environment, within the setup's 20 minutes, and each step's,
+within 10 minutes of its first try, and eevee for an agent step's (three retries). Reviews never move to this Mac when the provider fails. A provider that answers `quota`, to Whooper's create of the
 setup environment or, after eevee's three retries, to an agent step's, has no room: the review
 isn't a failure and counts none toward its 3 at a head. It writes `waiting.json` with the cause
 `provider_full`, goes back on the recheck list, and whooper-review exits 75; the round starts none

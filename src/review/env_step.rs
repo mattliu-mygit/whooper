@@ -238,11 +238,14 @@ impl Remote {
             idempotency_key: format!("{}-{}-{}", place.run_id, self.phase, place.owner),
             from_snapshot: Some(eevee_sandbox::types::SnapshotId(place.snapshot.clone())),
         };
+        // Retries stop once a create's own deadline (10 minutes) has passed since the first, so a
+        // create that hangs costs the review no more than it did before retries.
+        let retry_until = Instant::now() + eevee_sandbox::client::Deadlines::default().create;
         let id = env_place::create_retrying(
             &provider,
             &request,
             &format!("the {} step", self.phase),
-            &proc::stopping,
+            &|| proc::stopping() || Instant::now() >= retry_until,
         )
         .map_err(|e| {
             format!(

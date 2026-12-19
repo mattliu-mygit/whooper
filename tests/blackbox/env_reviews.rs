@@ -756,7 +756,8 @@ fn a_setup_environment_the_provider_didnt_start_is_created_again_with_the_same_k
     let p = OnProvider::new(Some(environment("true", "true")));
     agent(&p.w, "");
     let no_start = p.w.root().join("no-start");
-    fs::write(&no_start, "1").unwrap();
+    // Two creates the provider didn't start, the most a setup survives: it tries three times.
+    fs::write(&no_start, "2").unwrap();
     let out = p
         .command()
         .env("FAKE_PROVIDER_NO_START", &no_start)
@@ -764,15 +765,18 @@ fn a_setup_environment_the_provider_didnt_start_is_created_again_with_the_same_k
         .unwrap();
     let run = reviewed(&out);
     let err = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        err.contains("the provider didn't start the setup's environment (no_response: Timed out waiting for sandbox to reach status 'running'.); trying again in 5 seconds"),
-        "{err}"
-    );
+    for wait in [5, 15] {
+        assert!(
+            err.contains(&format!("the provider didn't start the setup's environment (no_response: Timed out waiting for sandbox to reach status 'running'.); trying again in {wait} seconds")),
+            "{err}"
+        );
+    }
     let created = p.sent("create");
-    assert_eq!(created.len(), 3, "{created:?}");
+    assert_eq!(created.len(), 4, "{created:?}");
     assert_eq!(created[0]["labels"]["phase"], "setup");
     assert_eq!(created[0], created[1]);
-    assert_eq!(created[2]["labels"]["phase"], "review");
+    assert_eq!(created[0], created[2]);
+    assert_eq!(created[3]["labels"]["phase"], "review");
     kept_only_the_snapshot(&p, &run);
 }
 
