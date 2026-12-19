@@ -264,7 +264,7 @@ impl Host {
     }
 
     /// Stops the host, which stops the session as it ends.
-    fn signal(&self) {
+    pub fn signal(&self) {
         unsafe { libc::kill(self.pid, libc::SIGTERM) };
     }
 
@@ -864,8 +864,10 @@ impl Served<'_> {
                     }
                     // A paused session resuming in a new environment: no room ends the message as
                     // open's does, and the archive stays for the next.
+                    // Its code is for an ask from before no_room, which reads only the code.
                     eevee::error::Kind::Sandbox(eevee_sandbox::error::ErrorKind::Quota) => json!({
                         "how": "no_room",
+                        "code": crate::review::env_place::QUOTA,
                         "error": format!(
                             "provider {provider} has no room for the ask agent's environment: {}",
                             e.message

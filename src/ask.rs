@@ -1261,7 +1261,17 @@ fn run_ask(
             None if matches!(ended, Ok(Ended::Exited(crate::agent::DROPPED))) => {
                 match watch.wait_online(deadline) {
                     Some(why) => why,
-                    None => break,
+                    None => {
+                        // A stop while it waits ends the ask as stopped, and a provider
+                        // conversation's host with it, as a stop during a turn does.
+                        if proc::stopping() {
+                            if let Some(host) = &host {
+                                host.borrow().signal();
+                            }
+                            ended = Ok(Ended::Stopped);
+                        }
+                        break;
+                    }
                 }
             }
             None => break,

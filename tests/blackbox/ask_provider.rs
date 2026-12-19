@@ -804,8 +804,7 @@ fn a_turn_whose_devin_gave_up_on_the_model_resumes_once_online_not_as_no_room() 
     let (p, run) = provider_review();
     answered(&ask(&p, &run, "Hello.", None));
     let online = p.w.fakes.join("net-check");
-    fs::write(&online, "#!/bin/sh\nexit 0\n").unwrap();
-    fs::set_permissions(&online, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    script(&online, "exit 0");
     let out = whooper(
         &p,
         &[
@@ -823,4 +822,35 @@ fn a_turn_whose_devin_gave_up_on_the_model_resumes_once_online_not_as_no_room() 
     assert!(p.w.fakes.join("dropped").is_file());
     answered(&out);
     stop_host(&p, &run, 1);
+}
+
+#[test]
+fn a_stop_while_an_ask_waits_to_be_online_stops_it_and_its_host() {
+    let (p, run) = provider_review();
+    answered(&ask(&p, &run, "Hello.", None));
+    let offline = p.w.fakes.join("net-check");
+    script(&offline, "exit 1");
+    let id = run_id(&run);
+    let asking = whooper(
+        &p,
+        &["ask", &id, "DROP then answer.", "--thread", "1", "--json"],
+    )
+    .env("WHOOPER_NET_CHECK", &offline)
+    .stdout(Stdio::null())
+    .stderr(Stdio::null())
+    .spawn()
+    .unwrap();
+    wait_for("the drop", || p.w.fakes.join("dropped").is_file());
+    std::thread::sleep(Duration::from_secs(2));
+    let host_pid = host(&run, 1).unwrap();
+    let out = whooper(&p, &["ask", &id, "--stop", "2"]).output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let _ = asking.wait_with_output().unwrap();
+    assert_eq!(p.ended_ask(&run, 2)["status"], "stopped");
+    assert!(ends_within(host_pid, 30), "the host ended");
+    wait_for("the environment to go", || p.left().0.is_empty());
 }
