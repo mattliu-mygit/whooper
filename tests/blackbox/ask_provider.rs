@@ -704,3 +704,97 @@ fn a_follow_up_whose_snapshot_is_gone_runs_on_the_mac_saying_why() {
         "{second}"
     );
 }
+
+#[test]
+fn a_follow_up_after_a_pause_with_no_room_ends_as_no_room() {
+    let (p, run) = pausing_review(0.02);
+    // The conversation's host, which the first message starts, reads the quota file.
+    let quota = p.w.root().join("quota");
+    answered(
+        &whooper(&p, &["ask", &run_id(&run), "EDIT a.txt, please.", "--json"])
+            .env("FAKE_PROVIDER_QUOTA", &quota)
+            .output()
+            .unwrap(),
+    );
+    paused(&p);
+    fs::write(&quota, "snapshot").unwrap();
+    let out = whooper(
+        &p,
+        &[
+            "ask",
+            &run_id(&run),
+            "Still there?",
+            "--thread",
+            "1",
+            "--json",
+        ],
+    )
+    .env("FAKE_PROVIDER_QUOTA", &quota)
+    .output()
+    .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(75), "{err}");
+    assert!(
+        err.contains("provider fake has no room for the ask agent's environment"),
+        "{err}"
+    );
+    fs::remove_file(&quota).unwrap();
+    let next = answered(&ask(&p, &run, "And now?", Some(1)));
+    assert!(
+        next["answer"].as_str().unwrap().contains("a.txt 2 edited"),
+        "{next}"
+    );
+    stop_host(&p, &run, 1);
+}
+
+#[test]
+fn a_follow_up_runs_within_its_own_time_limit_after_the_setting_rises() {
+    let (p, run) = provider_review();
+    p.w.set_config("[review]\n", "[ask]\ntimeout_minutes = 0.15\n\n[review]\n");
+    answered(&ask(&p, &run, "Hello.", None));
+    // The live host's session opened with 9 s a turn; WAIT SLOW takes 10 s.
+    p.w.set_config("timeout_minutes = 0.15\n", "timeout_minutes = 1\n");
+    let next = answered(&ask(&p, &run, "WAIT SLOW then answer.", Some(1)));
+    assert!(
+        next["answer"].as_str().unwrap().starts_with("turns 1"),
+        "{next}"
+    );
+    stop_host(&p, &run, 1);
+}
+
+#[test]
+fn a_follow_up_waiting_behind_a_stopped_one_goes_to_the_next_host() {
+    let (p, run) = provider_review();
+    answered(&ask(&p, &run, "EDIT a.txt, please.", None));
+    let id = run_id(&run);
+    let mut asking = whooper(&p, &["ask", &id, "SLEEP now.", "--thread", "1", "--json"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    wait_for("the agent to start", || {
+        p.w.fakes.join("asleep.pid").is_file()
+    });
+    let queued = whooper(&p, &["ask", &id, "Still there?", "--thread", "1", "--json"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // Until the follow-up waits in the host's queue.
+    wait_for("the follow-up to start", || {
+        run.join("asks/3.json").is_file()
+    });
+    std::thread::sleep(Duration::from_secs(2));
+    let out = whooper(&p, &["ask", &id, "--stop", "2"]).output().unwrap();
+    assert!(out.status.success());
+    let _ = asking.wait();
+    let next = answered(&queued.wait_with_output().unwrap());
+    assert!(
+        next["answer"]
+            .as_str()
+            .unwrap()
+            .ends_with("a.txt 2 edited, new.txt yes"),
+        "{next}"
+    );
+    stop_host(&p, &run, 1);
+}
