@@ -1317,7 +1317,8 @@ const MUTATION_GIT: [(&str, &str); 20] = [
 /// <gremlins> <args>`, with a git and a go first on PATH that answer two of its commands, and run every
 /// other as it is. The environment's repository holds the head and the merge base without their
 /// history, where git finds no merge base, so gremlins' `git diff --merge-base <merge base>` runs as
-/// `git diff <merge base>`, the same diff, since the merge base is Whooper's own. And the setup fetched
+/// `git diff <merge base>`, the same diff, since the merge base is Whooper's own (gremlins 0.7's
+/// `git -C <folder> diff --relative --merge-base <merge base>` too). And the setup fetched
 /// the modules there, with no network since, whose zips it may have deleted, which only `go mod
 /// download` reads; so gremlins' `go mod download`, which it runs only so the download's time stays out
 /// of its coverage run's, does nothing, and a module the build lacks fails its tests instead.
@@ -1330,9 +1331,16 @@ trap 'rm -rf "$shim"' EXIT
 trap 'exit 143' HUP INT TERM
 cat > "$shim/git" <<'SHIM' || exit 125
 #!/bin/sh
-if [ "$#" = 3 ] && [ "$1" = diff ] && [ "$2" = --merge-base ] && [ "$3" = "$WHOOPER_MERGE_BASE" ]; then
-  set -- diff "$3"
-fi
+n=$#
+while [ "$n" -gt 0 ]; do
+  a=$1
+  shift
+  n=$((n - 1))
+  if [ "$a" = --merge-base ] && [ "$n" -gt 0 ] && [ "$1" = "$WHOOPER_MERGE_BASE" ]; then
+    continue
+  fi
+  set -- "$@" "$a"
+done
 exec "$WHOOPER_GIT" "$@"
 SHIM
 cat > "$shim/go" <<'SHIM' || exit 125

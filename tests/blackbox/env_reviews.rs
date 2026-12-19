@@ -2408,6 +2408,8 @@ esac"#,
             r#"while [ $# -gt 0 ]; do case "$1" in --diff) ref="$2"; shift ;; --output) out="$2"; shift ;; esac; shift; done
 {{ git rev-parse --is-shallow-repository; git merge-base "$ref" HEAD >/dev/null 2>&1 && echo found || echo none; }} > '{seen}'
 diff=$(git diff --merge-base "$ref" 2>&1) || {{ echo "ERROR: an error occured while calling git diff: exit status 128" >&2; exit 1; }}
+# As gremlins 0.7 asks.
+[ "$(git -C . diff --relative --merge-base "$ref")" = "$diff" ] || {{ echo "ERROR: 0.7's git diff differs" >&2; exit 1; }}
 case "$diff" in *'+	if n > 100 {{'*) ;; *) echo "ERROR: no change" >&2; exit 1 ;; esac
 go mod download || {{ echo "ERROR: failed to gather coverage: impossible to download modules: exit status 1" >&2; exit 1; }}
 echo '{{"files": [{{"file_name": "prices.go", "mutations": [{{"type": "CONDITIONALS_BOUNDARY", "status": "LIVED", "line": 5, "column": 7}}]}}]}}' > "$FAKE_PROVIDER_ROOT$out""#,
