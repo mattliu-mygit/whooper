@@ -735,9 +735,12 @@ impl Place {
         let stopped = || proc::stopping() || Instant::now() >= deadline;
         let created =
             create_retrying(&self.provider, &request, "the setup", &stopped).map_err(|e| {
-                match proc::stopping() {
-                    true => proc::stopped(),
-                    false => call_failed(&self.name, "create the setup environment", e),
+                if proc::stopping() {
+                    proc::stopped()
+                } else if Instant::now() >= deadline {
+                    self.ended_by_time(deadline, "create the setup environment")
+                } else {
+                    call_failed(&self.name, "create the setup environment", e)
                 }
             })?;
         add_environment(&self.run, &self.name, &created.0)?;
