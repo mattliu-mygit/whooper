@@ -83,7 +83,13 @@ pub struct Limit {
 }
 
 impl Limit {
+    /// A limit of seconds from now; on a provider, from once the step's environment is ready, so
+    /// restoring the review's snapshot and running the repo's start command, which can take
+    /// minutes, leave the step's own commands their whole limit.
     pub fn new(seconds: f64) -> Limit {
+        if let Some(remote) = crate::review::env_step::remote() {
+            remote.ready();
+        }
         Limit {
             deadline: Instant::now() + Duration::from_secs_f64(seconds),
         }

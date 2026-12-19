@@ -199,6 +199,12 @@ impl Remote {
 
     /// The step's environment, made from the snapshot, with the repo's start command run, the first
     /// time it is asked for; why there is none.
+    /// Makes the step's environment, unless it has one or tried; a failure is kept for its
+    /// commands to report.
+    pub fn ready(&self) {
+        let _ = self.environment();
+    }
+
     fn environment(&self) -> Made {
         let mut made = self.made.lock().unwrap_or_else(|e| e.into_inner());
         if made.is_none() {

@@ -3496,8 +3496,10 @@ whose language servers load it, run in environments of their own from the same s
 (`src/review/env_step.rs`): each reads the run directory and the checkouts' committed files on this
 Mac, which hold what the environment's checkouts hold, and runs each command, such as `go test`,
 `gremlins`, or `node lib/ts-callers.mjs`, in its environment, with the paths of this Mac's
-checkouts and of its scratch folder given as the environment's, and its scratch folder's files put
-there before each command and brought back after it. gopls runs there for the whole step, spoken to
+checkouts and of its scratch folder given as the environment's, and its scratch folder's files and
+folders put there before each command and brought back after it. The test-gaps, examples, and
+mutation steps' time limits start once their environment is ready, so restoring the snapshot and
+the `start` command don't count against them. gopls runs there for the whole step, spoken to
 over its stdin, which the provider must keep open. The connections step makes its environment only
 for a diff with Go, JavaScript, or TypeScript files, and doesn't wait, as a local review does, until
 fewer than 2 reviews run gopls or TypeScript on this Mac; its name search, `git grep`, reads this Mac's
