@@ -423,17 +423,18 @@ fn web_pr() -> Vec<(&'static str, &'static str)> {
     )
 }
 
-/// page/node_modules when npm ci in page/ installed Vitest and its V8 coverage there, or None, with a
-/// note, so the test is skipped.
-fn page_vitest() -> Option<PathBuf> {
+/// page/node_modules, where npm ci in page/ installs Vitest and its V8 coverage. Fails the test when
+/// they or node are missing, so a run without them doesn't pass by skipping these tests.
+fn page_vitest() -> PathBuf {
     let modules = Path::new(env!("CARGO_MANIFEST_DIR")).join("page/node_modules");
     let ok = modules.join(".bin/vitest").exists()
         && modules.join("@vitest/coverage-v8").is_dir()
         && connections_node();
-    if !ok {
-        eprintln!("skipped: no node or Vitest in page/node_modules; npm ci in page/ installs it");
-    }
-    ok.then_some(modules)
+    assert!(
+        ok,
+        "no node or Vitest in page/node_modules: run npm ci in page/ before cargo test"
+    );
+    modules
 }
 
 fn connections_node() -> bool {
@@ -456,7 +457,7 @@ fn install_vitest(package: &Path, modules: &Path) {
 
 #[test]
 fn lists_the_changed_lines_no_vitest_test_ran_in_each_package_whose_tests_run_with_it() {
-    let Some(modules) = page_vitest() else { return };
+    let modules = page_vitest();
     let w = Whooper::new();
     let run = w.run_dir(WEB, &web_pr());
     install_vitest(&run.join("head/web"), &modules);
@@ -634,7 +635,7 @@ fn nothing_is_measured_without_a_runner_installed_or_a_package() {
 
 #[test]
 fn the_tests_of_a_package_stop_at_the_steps_time_limit_and_the_go_lines_stay_measured() {
-    let Some(modules) = page_vitest() else { return };
+    let modules = page_vitest();
     let w = Whooper::new();
     let pid = w.root().join("test.pid");
     let waits = format!(

@@ -461,9 +461,9 @@ fn ts_shop_by_typescript() -> Value {
     })
 }
 
-/// page/node_modules, where npm ci in page/ installs TypeScript, or None, with a note, when it has
-/// none or node is missing, so the test is skipped.
-fn page_modules() -> Option<PathBuf> {
+/// page/node_modules, where npm ci in page/ installs TypeScript. Fails the test when it has none or
+/// node is missing, so a run without them doesn't pass by skipping these tests.
+fn page_modules() -> PathBuf {
     let modules = Path::new(env!("CARGO_MANIFEST_DIR")).join("page/node_modules");
     let ok = modules.join("typescript/lib/typescript.js").is_file()
         && Command::new("node")
@@ -471,10 +471,11 @@ fn page_modules() -> Option<PathBuf> {
             .stdout(Stdio::null())
             .status()
             .is_ok_and(|s| s.success());
-    if !ok {
-        eprintln!("skipped: no node or page/node_modules/typescript; npm ci in page/ installs it");
-    }
-    ok.then_some(modules)
+    assert!(
+        ok,
+        "no node or page/node_modules/typescript: run npm ci in page/ before cargo test"
+    );
+    modules
 }
 
 /// Installs page's TypeScript in package's node_modules, as the repo's setup script would.
@@ -529,9 +530,7 @@ fn leave_a_probe_and_an_edit(head: &Path) {
 
 #[test]
 fn typescript_5_and_6_link_through_ts_callers_to_the_code_that_calls_them() {
-    let Some(modules) = page_modules() else {
-        return;
-    };
+    let modules = page_modules();
     let w = Whooper::new();
     let run = w.run_dir(TS_SHOP, &ts_shop_pr());
     install_typescript(&run.join("head/shop"), &modules);
@@ -564,9 +563,7 @@ fn typescript_7_links_by_name_search_and_says_why() {
 
 #[test]
 fn typescript_stops_at_its_share_of_the_time_limit_and_name_search_finds_the_rest() {
-    let Some(modules) = page_modules() else {
-        return;
-    };
+    let modules = page_modules();
     let w = Whooper::new();
     let run = w.run_dir(TS_SHOP, &ts_shop_pr());
     // A TypeScript that lists declarations, and that waits for ever once asked to load a project.
@@ -608,9 +605,7 @@ fn typescript_stops_at_its_share_of_the_time_limit_and_name_search_finds_the_res
 
 #[test]
 fn moved_typescript_code_shows_the_callers_typescript_finds_at_each_commit() {
-    let Some(modules) = page_modules() else {
-        return;
-    };
+    let modules = page_modules();
     let w = Whooper::new();
     // discount moves from prices.ts to deals.ts, so checkout.ts imports it from there, and checkout,
     // which calls it and does not change, moves down a line. unrelated.ts has a discount of its own.
@@ -667,9 +662,7 @@ fn moved_typescript_code_shows_the_callers_typescript_finds_at_each_commit() {
 
 #[test]
 fn a_stopped_step_leaves_no_typescript_running() {
-    if page_modules().is_none() {
-        return;
-    }
+    page_modules();
     let w = Whooper::new();
     let run = w.run_dir(TS_SHOP, &ts_shop_pr());
     let pid = w.root().join("typescript.pid");
