@@ -80,8 +80,9 @@ allow rule can cover. So a Devin review and fix agent, and a Claude fix agent, d
 refused on this Mac at every level, in each CLI's own rule syntax; README.md's "What reviews and
 fixes may not do" says why each group is there. A denied call ends a `devin -p` run with no answer
 (exit 0, "without findings"; seen with `pkill` on 2026-12-19) rather than refusing that one call, so
-the agent's prompt names the same list (`deny::note`), and the rules and the note take the same
-switches, so they can't drift apart. On a provider (reviews, swarm agents, asks) Whooper's list is
+Devin gets the command and path rules as eevee's `reject` rules (`deny::DevinRules`), a hook that
+refuses the call and lets the agent go on, and the agent's prompt names the same list
+(`deny::note`); the rules and the note take the same switches, so they can't drift apart. On a provider (reviews, swarm agents, asks) Whooper's list is
 dropped and only the config's `<job>_deny` rules hold: it guards this Mac's keys, settings,
 processes, and Whooper's state, which the environment doesn't hold; the environment has no GitHub
 login and reaches only `review_network`, so it is the boundary there. Codex has no rules by name, so its fix agent defaults to `auto`,
