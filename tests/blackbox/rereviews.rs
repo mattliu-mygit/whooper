@@ -230,65 +230,89 @@ fn a_re_review_reviews_only_what_changed_since_the_earlier_review() {
     }
 }
 
-#[test]
-fn a_re_review_reads_the_whole_pr_when_it_cannot_build_on_the_earlier_review() {
-    type Setup = fn(&Path, &mut Value);
-    let gone = "f".repeat(40);
-    let cases: [(&str, Setup, Option<&str>); 6] = [
-        (
-            "you asked for a full review",
-            |_, item| item["force_full"] = json!(true),
-            None,
-        ),
-        (
-            "the earlier review did not read the whole diff",
-            |run, _| {
-                let mut found = read_json(&run.join("findings.json"));
-                (found["status"], found["skip_reason"]) = (json!("skipped"), json!("Too big."));
-                fs::write(run.join("findings.json"), found.to_string()).unwrap();
-            },
-            None,
-        ),
-        (
-            "the reviewed head is gone",
-            |run, _| {
-                let mut ran = read_json(&run.join("run.json"));
-                ran["head_sha"] = json!("f".repeat(40));
-                fs::write(run.join("run.json"), ran.to_string()).unwrap();
-            },
-            Some(&gone),
-        ),
-        (
-            "no earlier review to build on",
-            |run, _| fs::remove_dir_all(run).unwrap(),
-            None,
-        ),
-        // A review the user removed: its findings aren't carried, so nothing would cover the rest.
-        ("no earlier review to build on", |run, _| remove(run), None),
-        (
-            "the earlier review read this same head",
-            |run, item| item["head_sha"] = read_json(&run.join("run.json"))["head_sha"].clone(),
-            None,
-        ),
-    ];
-    for (reason, setup, since_head) in cases {
-        let (r, earlier, first, second) = changed_pr();
-        let mut item = r.item(12, &second, "main");
-        setup(&earlier, &mut item);
-        let since_head = match reason {
-            "no earlier review to build on" => Value::Null,
-            _ => json!(since_head.unwrap_or(&first)),
-        };
-        let run = rereview(&r, &item);
-        assert_eq!(
-            read_json(&run.join("run.json"))["scope"],
-            json!({"incremental": false, "since_head": since_head, "reason": reason})
-        );
-        assert!(!run.join("since.patch").exists(), "{reason}");
-        let prompt = fs::read_to_string(run.join("prompt.md")).unwrap();
-        assert!(!prompt.contains("## What this review reads"), "{reason}");
-    }
+/// A re-review of changed_pr's second head, after setup changed the earlier review's run folder or the
+/// item, reads the whole PR for reason, saying the head it would have built on: since_head, else the
+/// first head, or none when there is no earlier review.
+fn reads_the_whole_pr(reason: &str, setup: fn(&Path, &mut Value), since_head: Option<&str>) {
+    let (r, earlier, first, second) = changed_pr();
+    let mut item = r.item(12, &second, "main");
+    setup(&earlier, &mut item);
+    let since_head = match reason {
+        "no earlier review to build on" => Value::Null,
+        _ => json!(since_head.unwrap_or(&first)),
+    };
+    let run = rereview(&r, &item);
+    assert_eq!(
+        read_json(&run.join("run.json"))["scope"],
+        json!({"incremental": false, "since_head": since_head, "reason": reason})
+    );
+    assert!(!run.join("since.patch").exists(), "{reason}");
+    let prompt = fs::read_to_string(run.join("prompt.md")).unwrap();
+    assert!(!prompt.contains("## What this review reads"), "{reason}");
+}
 
+#[test]
+fn a_re_review_reads_the_whole_pr_when_you_asked_for_a_full_review() {
+    reads_the_whole_pr(
+        "you asked for a full review",
+        |_, item| item["force_full"] = json!(true),
+        None,
+    );
+}
+
+#[test]
+fn a_re_review_reads_the_whole_pr_when_the_earlier_review_skipped_the_diff() {
+    reads_the_whole_pr(
+        "the earlier review did not read the whole diff",
+        |run, _| {
+            let mut found = read_json(&run.join("findings.json"));
+            (found["status"], found["skip_reason"]) = (json!("skipped"), json!("Too big."));
+            fs::write(run.join("findings.json"), found.to_string()).unwrap();
+        },
+        None,
+    );
+}
+
+#[test]
+fn a_re_review_reads_the_whole_pr_when_the_reviewed_head_is_gone() {
+    let gone = "f".repeat(40);
+    reads_the_whole_pr(
+        "the reviewed head is gone",
+        |run, _| {
+            let mut ran = read_json(&run.join("run.json"));
+            ran["head_sha"] = json!("f".repeat(40));
+            fs::write(run.join("run.json"), ran.to_string()).unwrap();
+        },
+        Some(&gone),
+    );
+}
+
+#[test]
+fn a_re_review_reads_the_whole_pr_without_an_earlier_review() {
+    reads_the_whole_pr(
+        "no earlier review to build on",
+        |run, _| fs::remove_dir_all(run).unwrap(),
+        None,
+    );
+}
+
+#[test]
+fn a_re_review_reads_the_whole_pr_when_the_user_removed_the_earlier_review() {
+    // Its findings aren't carried, so nothing would cover the rest.
+    reads_the_whole_pr("no earlier review to build on", |run, _| remove(run), None);
+}
+
+#[test]
+fn a_re_review_reads_the_whole_pr_when_the_earlier_review_read_this_same_head() {
+    reads_the_whole_pr(
+        "the earlier review read this same head",
+        |run, item| item["head_sha"] = read_json(&run.join("run.json"))["head_sha"].clone(),
+        None,
+    );
+}
+
+#[test]
+fn a_re_review_reads_the_whole_pr_when_its_change_since_conflicts_with_a_merged_base() {
     // The author merges a base that changed the PR's line: its change since doesn't replay onto it.
     let (r, _, first, _) = changed_pr();
     r.commit(
