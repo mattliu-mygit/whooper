@@ -1,6 +1,7 @@
-//! What a Devin review and fix agent, and Claude Code's fix agent, are refused without asking, at
-//! every level: at full, the default, where nothing asks (config::ReviewLevel), these rules are all
-//! that stops the agent. README.md (What reviews and fixes may not do) says why each group is here.
+//! What a Devin review and fix agent, and Claude Code's fix agent, are refused without asking on
+//! this Mac, at every level: at full, the default, where nothing asks (config::ReviewLevel), these
+//! rules are all that stops the agent. README.md (What reviews and fixes may not do) says why each
+//! group is here.
 //!
 //! The rules are of two kinds. A command is refused by the words it starts with, as each CLI's rules
 //! match a command (Devin's `Exec(git push)`, Claude Code's `Bash(git push *)`). A file or folder is
@@ -9,6 +10,13 @@
 //! `rm -rf ~/.ssh` is stopped only when its words match a command rule. Deny rules beat allow rules,
 //! so a folder holding the review's own run folder, as Whooper's state does, can't be denied whole:
 //! each of the state's entries but `runs` is denied instead.
+//!
+//! A denied call ends a `devin -p` run at once, exit 0 with no answer (seen with `pkill` on
+//! 2026-12-19), rather than refusing that call and going on, so the agent's prompt names the same
+//! list (note) for it to stay clear of. On a provider an agent gets only the config's own rules: the
+//! list guards this Mac's keys, settings, processes, and Whooper's state, none of which the
+//! environment holds; it holds no GitHub login, and it reaches only review_network, so the
+//! environment itself is the boundary there.
 
 use std::path::Path;
 
@@ -126,10 +134,10 @@ fn fs_entries(folder: &Path) -> Vec<(String, bool)> {
         .collect()
 }
 
-/// The rules a Devin review (job `review`) or fix agent (`fixes`) is denied: Whooper's, unless
-/// [agents.devin] <job>_deny_replace drops them, then [agents.devin] <job>_deny.
-pub fn devin(whooper: &Whooper, job: &str) -> Vec<String> {
-    with_config(whooper, "devin", job, || {
+/// The rules a Devin review (job `review`) or fix agent (`fixes`) is denied: Whooper's, but on a
+/// provider or when [agents.devin] <job>_deny_replace drops them, then [agents.devin] <job>_deny.
+pub fn devin(whooper: &Whooper, job: &str, on_provider: bool) -> Vec<String> {
+    with_config(whooper, "devin", job, on_provider, || {
         let commands = COMMANDS.iter().map(|c| format!("Exec({c})"));
         let paths = paths(&whooper.state).into_iter().map(|p| {
             if p.folder {
@@ -146,8 +154,8 @@ pub fn devin(whooper: &Whooper, job: &str) -> Vec<String> {
 /// refuses each command that starts with the word `sudo`, and Claude Code checks each command of a
 /// compound one, such as `cd x && sudo y`; `Bash(sudo)` refuses the word alone. An absolute path
 /// starts with `//` in Claude Code's rules.
-pub fn claude(whooper: &Whooper) -> Vec<String> {
-    with_config(whooper, "claude", "fixes", || {
+pub fn claude(whooper: &Whooper, on_provider: bool) -> Vec<String> {
+    with_config(whooper, "claude", "fixes", on_provider, || {
         let commands = COMMANDS
             .iter()
             .flat_map(|c| [format!("Bash({c})"), format!("Bash({c} *)")]);
@@ -167,22 +175,72 @@ pub fn claude(whooper: &Whooper) -> Vec<String> {
     })
 }
 
-/// Whooper's rules, unless [agents.<agent>] <job>_deny_replace drops them, then the config's
-/// <job>_deny.
+/// What an agent's prompt says it is refused, as devin and claude deny it for agent's job (the same
+/// switches decide both), so it doesn't try them: a call they refuse ends a Devin run with no
+/// answer. Nothing when nothing is refused.
+pub fn note(whooper: &Whooper, agent: &str, job: &str, on_provider: bool) -> String {
+    let defaults = whoopers_rules(whooper, agent, job, on_provider);
+    let mut refused = Vec::new();
+    if defaults {
+        refused.push(format!(
+            "any command that starts with {}",
+            quoted(COMMANDS.iter())
+        ));
+        refused.push(format!(
+            "writes with your file-editing tools to {}, or to anything in `{}` but its `runs` folder",
+            quoted(HOME.iter().map(|p| format!("~/{p}"))),
+            whooper.state.display()
+        ));
+    }
+    let added = whooper.agent_list(agent, &format!("{job}_deny"));
+    if !added.is_empty() {
+        refused.push(format!("what these rules name: {}", quoted(added)));
+    }
+    if refused.is_empty() {
+        return String::new();
+    }
+    let kill = if defaults {
+        " To stop a process you started, `kill` its process ID."
+    } else {
+        ""
+    };
+    format!(
+        "\nThis run refuses you {}. A refused call can end your run before you answer, so don't run them, not even to see whether they work.{kill}\n",
+        refused.join("; and ")
+    )
+}
+
+/// items, each in backticks, separated by commas.
+fn quoted(items: impl IntoIterator<Item = impl std::fmt::Display>) -> String {
+    items
+        .into_iter()
+        .map(|i| format!("`{i}`"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Whooper's rules, unless the run is on a provider or [agents.<agent>] <job>_deny_replace drops
+/// them, then the config's <job>_deny.
 fn with_config(
     whooper: &Whooper,
     agent: &str,
     job: &str,
+    on_provider: bool,
     defaults: impl FnOnce() -> Vec<String>,
 ) -> Vec<String> {
-    let key = format!("{job}_deny");
-    let mut rules = if whooper.agent_flag(agent, &format!("{key}_replace")) {
-        Vec::new()
-    } else {
+    let mut rules = if whoopers_rules(whooper, agent, job, on_provider) {
         defaults()
+    } else {
+        Vec::new()
     };
-    rules.extend(whooper.agent_list(agent, &key));
+    rules.extend(whooper.agent_list(agent, &format!("{job}_deny")));
     rules
+}
+
+/// Whether agent's job is denied Whooper's rules: on this Mac, unless [agents.<agent>]
+/// <job>_deny_replace drops them.
+fn whoopers_rules(whooper: &Whooper, agent: &str, job: &str, on_provider: bool) -> bool {
+    !on_provider && !whooper.agent_flag(agent, &format!("{job}_deny_replace"))
 }
 
 #[cfg(test)]
@@ -211,7 +269,7 @@ mod tests {
         std::fs::create_dir_all(state.path().join("locks")).unwrap();
         std::fs::write(state.path().join("rounds.jsonl"), "").unwrap();
         let s = state.path().display();
-        let rules = devin(&whooper(state.path(), json!({})), "review");
+        let rules = devin(&whooper(state.path(), json!({})), "review", false);
         for rule in [
             "Exec(sudo)".to_string(),
             "Exec(git push)".into(),
@@ -244,7 +302,7 @@ mod tests {
     fn claude_is_denied_the_same_in_its_own_syntax() {
         let state = tempfile::tempdir().unwrap();
         let s = state.path().display();
-        let rules = claude(&whooper(state.path(), json!({})));
+        let rules = claude(&whooper(state.path(), json!({})), false);
         for rule in [
             "Bash(sudo)".to_string(),
             "Bash(sudo *)".into(),
@@ -265,12 +323,12 @@ mod tests {
             state.path(),
             json!({"devin": {"review_deny": ["Exec(terraform apply)"]}}),
         );
-        let rules = devin(&added, "review");
+        let rules = devin(&added, "review", false);
         assert!(rules.iter().any(|r| r == "Exec(terraform apply)"));
         assert!(rules.iter().any(|r| r == "Exec(sudo)"));
         // The review's list leaves the fix agent's alone.
         assert!(
-            !devin(&added, "fixes")
+            !devin(&added, "fixes", false)
                 .iter()
                 .any(|r| r == "Exec(terraform apply)")
         );
@@ -279,7 +337,66 @@ mod tests {
             json!({"devin": {"fixes_deny": ["Exec(make deploy)"], "fixes_deny_replace": true},
                    "claude": {"fixes_deny_replace": true}}),
         );
-        assert_eq!(devin(&replaced, "fixes"), ["Exec(make deploy)"]);
-        assert_eq!(claude(&replaced), Vec::<String>::new());
+        assert_eq!(devin(&replaced, "fixes", false), ["Exec(make deploy)"]);
+        assert_eq!(claude(&replaced, false), Vec::<String>::new());
+    }
+
+    #[test]
+    fn on_a_provider_only_the_configs_rules_are_denied() {
+        let state = tempfile::tempdir().unwrap();
+        let plain = whooper(state.path(), json!({}));
+        assert_eq!(devin(&plain, "review", true), Vec::<String>::new());
+        assert_eq!(claude(&plain, true), Vec::<String>::new());
+        let added = whooper(
+            state.path(),
+            json!({"devin": {"review_deny": ["Exec(terraform apply)"]}}),
+        );
+        assert_eq!(devin(&added, "review", true), ["Exec(terraform apply)"]);
+    }
+
+    #[test]
+    fn the_note_names_what_is_denied_and_on_a_provider_only_the_configs_rules() {
+        let state = tempfile::tempdir().unwrap();
+        let s = state.path().display();
+        let added = whooper(
+            state.path(),
+            json!({"devin": {"fixes_deny": ["Exec(terraform apply)"]}}),
+        );
+        let text = note(&added, "devin", "fixes", false);
+        for command in COMMANDS {
+            assert!(
+                text.contains(&format!("`{command}`")),
+                "no {command} in {text}"
+            );
+        }
+        for word in [
+            "`~/.ssh/`".to_string(),
+            "`~/.zshrc`".into(),
+            format!("`{s}`"),
+            "`runs`".into(),
+            "`Exec(terraform apply)`".into(),
+            "`kill`".into(),
+        ] {
+            assert!(text.contains(&word), "no {word} in {text}");
+        }
+        // On a provider only the config's rules are refused, and named.
+        let there = note(&added, "devin", "fixes", true);
+        assert!(there.contains("`Exec(terraform apply)`"), "{there}");
+        assert!(!there.contains("`pkill`"), "{there}");
+        assert_eq!(
+            note(&whooper(state.path(), json!({})), "devin", "fixes", true),
+            ""
+        );
+        // The review's list leaves the fix agent's note alone.
+        assert!(!note(&added, "devin", "review", false).contains("terraform"));
+        let replaced = whooper(
+            state.path(),
+            json!({"devin": {"fixes_deny": ["Exec(make deploy)"], "fixes_deny_replace": true},
+                   "claude": {"fixes_deny_replace": true}}),
+        );
+        let text = note(&replaced, "devin", "fixes", false);
+        assert!(text.contains("`Exec(make deploy)`"), "{text}");
+        assert!(!text.contains("`sudo`"), "{text}");
+        assert_eq!(note(&replaced, "claude", "fixes", false), "");
     }
 }

@@ -760,7 +760,11 @@ fn a_review_on_a_provider_runs_on_devin_and_codex_too() {
     p.w.fake(
         "devin",
         r#"if [ "$1" = rm ]; then exit 0; fi
-while [ $# -gt 1 ]; do case "$1" in --export) export="$2" ;; esac; shift; done
+while [ $# -gt 1 ]; do case "$1" in
+  --export) export="$2" ;;
+  --config) cp "$FAKE_PROVIDER_ROOT$2" "${0%/*}/provider-config.json" ;;
+  --prompt-file) cp "$FAKE_PROVIDER_ROOT$2" "${0%/*}/provider-prompt.txt" ;;
+esac; shift; done
 cp "${0%/*}/findings.json" "$FAKE_PROVIDER_ROOT$WHOOPER_RUN/findings.json"
 echo '{"session_id": "s", "steps": []}' > "$FAKE_PROVIDER_ROOT$export""#,
     );
@@ -802,6 +806,23 @@ echo '{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}'"#,
             "{cli}"
         );
         kept_only_the_snapshot(&p, &run);
+        if cli == "devin" {
+            // The environment is the boundary: none of the deny rules that keep a review off this
+            // Mac, which would end the run with no answer, and a prompt that names none.
+            let config = read_json(&p.w.fakes.join("provider-config.json"));
+            let deny = config["permissions"]["deny"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            assert!(
+                !deny.iter().any(|r| r
+                    .as_str()
+                    .is_some_and(|r| r.starts_with("Exec(") || r.starts_with("Write("))),
+                "{config}"
+            );
+            let prompt = fs::read_to_string(p.w.fakes.join("provider-prompt.txt")).unwrap();
+            assert!(!prompt.contains("`pkill`"), "{prompt}");
+        }
         // The next CLI's review leaves only its own.
         let id = run.file_name().unwrap().to_str().unwrap();
         assert!(

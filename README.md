@@ -219,7 +219,8 @@ review may do** in Prompting Time). Left out, a Devin review runs at `"full"` an
 Codex review at `"auto"`: either way the review asks you nothing.
 
 - `"full"`, Devin's default: everything allowed without asking, on this Mac, but what [Whooper's
-  deny list](#what-reviews-and-fixes-may-not-do) names, which Devin refuses without asking. Devin
+  deny list](#what-reviews-and-fixes-may-not-do) names, which Devin refuses without asking and the
+  review's prompt names; on a provider, everything but your own `review_deny` rules. Devin
   runs in its dangerous mode, so the scripts a review writes, such as `cd <run folder> && python3 -c
   "import json; ..."`, run without waiting on you, which smart mode can't promise. Codex runs with no
   sandbox and no deny list, since Codex has no rules by name, so it runs at `"full"` only when you
@@ -316,9 +317,22 @@ mode, before each command and edit its rules don't allow. `"full"` warns once pe
 
 ### What reviews and fixes may not do
 
-A Devin review and fix agent, and a Claude Code fix agent, are refused these at every level, without
-asking, by deny rules in the CLI's own syntax (`src/agent/deny.rs`). Deny beats every allow rule.
-At `"full"`, the default, they are all that stops the agent.
+A Devin review and fix agent, and a Claude Code fix agent, are refused these on this Mac at every
+level, without asking, by deny rules in the CLI's own syntax (`src/agent/deny.rs`). Deny beats every
+allow rule. At `"full"`, the default, they are all that stops the agent.
+
+A denied call doesn't just fail: `devin -p` ends the whole run there, exit 0 with no answer, so a
+review that tries `pkill` ends "without findings". So the agent's prompt ends with the same list,
+generated from `deny.rs` and your `review_deny` or `fixes_deny`, telling it not to run any of it,
+not even to see whether it works, and to `kill` a process it started by its ID instead.
+
+On a provider ([Reviews on a provider](#reviews-on-a-provider)) a review, a swarm agent, and an
+ask get none of this list, only your own `review_deny` or `fixes_deny` rules, and their prompts name
+only those. The list guards this Mac: its keys, settings, Keychain, and processes, and Whooper's
+state, none of which the environment holds. The environment holds no GitHub login, so a `git push`
+or `gh` write fails there anyway; it reaches only `review_network`'s hosts; and what the agent
+breaks there, with `rm -rf /` or `pkill`, is a throwaway environment, so the environment is the
+boundary. Keeping the list there would only end reviews that try a harmless `pkill`.
 
 - **Another user**: `sudo`, `su`, `doas`.
 - **Pushes and GitHub writes**: `git push`, `git remote add`, `git remote set-url`, `git config
@@ -345,8 +359,9 @@ mistake or an injected instruction that names the harm plainly, not an agent set
 it.
 
 `[agents.devin] review_deny` and `fixes_deny`, and `[agents.claude] fixes_deny`, add rules in the
-CLI's syntax, such as `review_deny = ["Exec(terraform apply)"]`; with `review_deny_replace = true`
-(or `fixes_deny_replace`) they replace Whooper's list. Every Slack tool stays denied either way.
+CLI's syntax, such as `review_deny = ["Exec(terraform apply)"]`, on this Mac and on a provider; with
+`review_deny_replace = true` (or `fixes_deny_replace`) they replace Whooper's list. Every Slack tool
+stays denied either way.
 
 To run one job on another AI, name it in `[jobs]`: `review`, `ask` (answers your questions about a
 review), `poll` (reads the Slack ask channel), or `rewrite_places` (which also runs `whooper explain`). The settings form shows these
@@ -3476,7 +3491,8 @@ The agent runs at the `review_level` its table says, as here (`full` on Devin wh
 nowhere else (Claude's `--add-dir`, Codex's writable roots). `full` stays your choice: the agent
 then runs every command it asks for in the environment, which holds its model login, so a prompt
 injection in the PR could send that login to a host `review_network` allows; the config check
-warns of that. A review that eevee can't run there as Whooper needs is refused before anything is
+warns of that. [Whooper's deny list](#what-reviews-and-fixes-may-not-do), which guards this Mac,
+doesn't apply there. A review that eevee can't run there as Whooper needs is refused before anything is
 made, naming the CLI, the level, and what to set: `ask`, whose approvals nobody in an environment
 can answer, and Devin at `auto`, which eevee gives no folder but the one it starts in, so it
 couldn't write its findings (set `[agents.devin] review_level = "full"`).

@@ -264,6 +264,7 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
             run,
             base,
             work: review_work,
+            place,
             ..
         } => {
             // [agents.devin] review_level: dangerous mode by default, which approves every call but
@@ -271,14 +272,17 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
             // it judges safe; or ask, Devin's accept-edits mode; both on its ACP server, where the
             // calls the mode won't run on its own wait on the review's page (session.rs). Every Slack
             // tool and the deny rules are denied, and ask-read allowed, at each; at auto, the reads,
-            // builds, and writes a review routinely makes are allowed too (review_allow). The user's
-            // config is as it is otherwise.
+            // builds, and writes a review routinely makes are allowed too (review_allow). The prompt
+            // names the deny rules, since a denied call ends the run with no answer. On a provider
+            // only the config's deny rules hold (super::deny). The user's config is as it is
+            // otherwise.
             let model = model("review_model")?;
             let (level, allow_full_locally) = super::once::review_level(s.whooper, "devin");
             s.path = Some(tools_path(review_work, s.env, &["ask-read"])?);
             let workdir = super::once::workdir(folder)?;
             let trees = crate::ask_trees::dir();
             let allow = review_allow(s.whooper, level, &workdir, run, &[base, &trees, &s.schemas]);
+            let on_provider = place.is_some();
             Ok(Once {
                 agent: eevee::spec::Agent::Devin {
                     model: Some(model),
@@ -287,7 +291,7 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
                         deny: SLACK
                             .map(String::from)
                             .into_iter()
-                            .chain(super::deny::devin(s.whooper, "review"))
+                            .chain(super::deny::devin(s.whooper, "review", on_provider))
                             .collect(),
                         sessions_dir,
                         ..DevinOptions::default()
@@ -306,7 +310,8 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
                 answer_schema: None,
                 resume: None,
                 allow_full_locally,
-                prompt: fs::read_to_string(prompt)?,
+                prompt: fs::read_to_string(prompt)?
+                    + &super::deny::note(s.whooper, "devin", "review", on_provider),
                 raw: Some(run.join("stdout.log")),
                 stderr: Some(run.join("stderr.log")),
                 export: Some(run.join("transcript.json")),
@@ -375,30 +380,33 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
             // fixes_level instead: at full, the default, or ask, as an eevee session on the ACP
             // server (session.rs), in bypass mode, or in accept-edits mode, whose permission requests
             // wait on the user, and answers with its last message, as on Whooper's own ACP client;
-            // at every level it is denied every Slack tool and the deny rules (super::deny).
-            // On a provider a swarm agent runs at review_level and any other ask at full, as
-            // `devin -p` with --resume rather than on the ACP server, denied what a review is
-            // (once::ask_level).
+            // at every level it is denied every Slack tool and the deny rules (super::deny), which
+            // its prompt names. On a provider a swarm agent runs at review_level and any other ask
+            // at full, as `devin -p` with --resume rather than on the ACP server, denied what a
+            // review is there (once::ask_level).
             let (level, allow_full_locally) =
                 super::once::ask_level(s.whooper, "devin", fix.is_some(), place);
-            let deny: Vec<String> = match (fix, place) {
-                (Some(_), _) => SLACK
-                    .map(String::from)
-                    .into_iter()
-                    .chain(super::deny::devin(s.whooper, "fixes"))
-                    .collect(),
-                (None, Some(_)) => SLACK
-                    .map(String::from)
-                    .into_iter()
-                    .chain(super::deny::devin(s.whooper, "review"))
-                    .collect(),
-                (None, None) => Vec::new(),
+            let on_provider = place.is_some();
+            let denied_as = match (fix, place) {
+                (Some(_), _) => Some("fixes"),
+                (None, Some(_)) => Some("review"),
+                (None, None) => None,
             };
+            let deny: Vec<String> = denied_as.map_or_else(Vec::new, |job| {
+                SLACK
+                    .map(String::from)
+                    .into_iter()
+                    .chain(super::deny::devin(s.whooper, job, on_provider))
+                    .collect()
+            });
             let config_file = with_suffix(prefix, ".devin-config.json");
             let denied: Vec<&str> = deny.iter().map(String::as_str).collect();
             fsx::write_file(&config_file, &fsx::pretty(&config(false, &denied)), false)?;
             let folder = s.empty_folder()?;
-            let asked = fs::read_to_string(prompt)?;
+            let note = denied_as.map_or_else(String::new, |job| {
+                super::deny::note(s.whooper, "devin", job, on_provider)
+            });
+            let asked = fs::read_to_string(prompt)? + &note;
             s.path = Some(tools_path(&folder, s.env, &ASK_TOOLS)?);
             let cwd = workspace.map_or(folder.clone(), |w| w.join("head"));
             let model = s.whooper.ask_model("devin")?;

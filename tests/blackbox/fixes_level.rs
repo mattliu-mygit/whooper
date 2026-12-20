@@ -60,6 +60,7 @@ while IFS= read -r line; do
     *'"method":"session/new"'*) reply "$id" '{{"sessionId":"s1"}}' ;;
     *'"method":"session/set_mode"'*) printf '%s\n' "$line" >> "$fakes/modes"; reply "$id" null ;;
     *'"method":"session/prompt"'*)
+      printf '%s\n' "$line" >> "$fakes/prompts"
       {asks}
       mkdir -p .whooper-fixes
       case "$answer" in
@@ -263,6 +264,16 @@ fn a_fix_agent_defaults_to_bypass_mode_with_the_deny_list_and_warns_once() {
         "mcp__slack__*",
     ] {
         assert!(deny.iter().any(|r| r == rule), "no {rule} in {deny:#?}");
+    }
+    // Its prompt names them too, since a denied call can end Devin's turn with no answer.
+    let prompts = fs::read_to_string(w.fakes.join("prompts")).unwrap();
+    for word in [
+        "`pkill`",
+        "`git push`",
+        "`~/.ssh/`",
+        "`Exec(terraform apply)`",
+    ] {
+        assert!(prompts.contains(word), "no {word} in {prompts}");
     }
     // The agent's run warns once, in its log.
     let log = fs::read_to_string(run.join("asks").join(format!("{ask}.whooper.log"))).unwrap();

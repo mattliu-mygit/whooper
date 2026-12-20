@@ -355,7 +355,7 @@ pub struct Limits {
 /// How much a review's agent may do without asking, [agents.<agent>] review_level, and a fix
 /// agent's, fixes_level: auto, the CLI's own safe mode, which refuses what it doesn't allow since
 /// nobody answers; ask, where each approval the agent asks for waits on the review's page for the
-/// user's answer; or full, everything allowed but what Whooper's deny list names (agent::deny), which
+/// user's answer; or full, everything allowed but what Whooper's deny list names on this Mac (agent::deny), which
 /// eevee runs on this Mac only because the setting, or its default, says so. Left out, each runs at
 /// the level that asks the user nothing (review_default, fixes_default).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

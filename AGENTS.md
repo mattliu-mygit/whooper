@@ -77,8 +77,14 @@ Matt ruled (W11) that reviewers and fixers should "probably never ask unless it'
 mode kept asking about a review's own scripts, such as `cd <run folder> && python3 -c ...`, which no
 allow rule can cover. So a Devin review and fix agent, and a Claude fix agent, default to `full`
 (`config::ReviewLevel::review_default`, `fixes_default`), and `src/agent/deny.rs` lists what they are
-refused at every level, in each CLI's own rule syntax; README.md's "What reviews and fixes may not
-do" says why each group is there. Codex has no rules by name, so its fix agent defaults to `auto`,
+refused on this Mac at every level, in each CLI's own rule syntax; README.md's "What reviews and
+fixes may not do" says why each group is there. A denied call ends a `devin -p` run with no answer
+(exit 0, "without findings"; seen with `pkill` on 2026-12-19) rather than refusing that one call, so
+the agent's prompt names the same list (`deny::note`), and the rules and the note take the same
+switches, so they can't drift apart. On a provider (reviews, swarm agents, asks) Whooper's list is
+dropped and only the config's `<job>_deny` rules hold: it guards this Mac's keys, settings,
+processes, and Whooper's state, which the environment doesn't hold; the environment has no GitHub
+login and reaches only `review_network`, so it is the boundary there. Codex has no rules by name, so its fix agent defaults to `auto`,
 its sandbox, and never to `full`. Keep the list to plainly harmful commands and paths, never to
 something a review or fix routinely runs, and keep `deny.rs` refusing Whooper's state but `runs`,
 where approvals wait. Its path rules bind only the CLI's file tools, not shell commands. The warning

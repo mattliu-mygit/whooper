@@ -150,11 +150,12 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
             // its checkout's path. A fix agent runs at [agents.claude] fixes_level instead, as a
             // session (session.rs): at full, the default, Claude's bypassPermissions mode; at ask,
             // its default mode, whose prompts wait on the user. At every level it is denied every
-            // Slack tool and the deny rules (super::deny), which hold in bypassPermissions mode too.
-            // On a provider a swarm agent runs at review_level and any other ask at full, denied
-            // what a fix agent is (once::ask_level).
+            // Slack tool and the deny rules (super::deny), which hold in bypassPermissions mode too
+            // and which its prompt names. On a provider a swarm agent runs at review_level and any
+            // other ask at full, denied what a fix agent is there (once::ask_level).
             let (level, allow_full_locally) =
                 super::once::ask_level(whooper, "claude", fix.is_some(), place);
+            let (denied, on_provider) = (fix.is_some() || place.is_some(), place.is_some());
             let folder = s.empty_folder()?;
             s.path = Some(tools_path(&folder, s.env, &ASK_TOOLS)?);
             let trees = crate::ask_trees::dir();
@@ -171,9 +172,9 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
                     options: ClaudeOptions {
                         partial_messages: true,
                         disable_auto_memory: true,
-                        disallowed_tools: match fix.is_some() || place.is_some() {
+                        disallowed_tools: match denied {
                             true => std::iter::once(SLACK.to_string())
-                                .chain(super::deny::claude(whooper))
+                                .chain(super::deny::claude(whooper, on_provider))
                                 .collect(),
                             false => Vec::new(),
                         },
@@ -195,7 +196,11 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
                 answer_schema: None,
                 resume: resume.map(str::to_string),
                 allow_full_locally,
-                prompt: fs::read_to_string(prompt)?,
+                prompt: fs::read_to_string(prompt)?
+                    + &match denied {
+                        true => super::deny::note(whooper, "claude", "fixes", on_provider),
+                        false => String::new(),
+                    },
                 raw: Some(with_suffix(prefix, ".transcript.jsonl")),
                 stderr: Some(with_suffix(prefix, ".stderr.log")),
                 export: None,
