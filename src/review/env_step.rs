@@ -95,7 +95,11 @@ impl StepPlace {
         Some(StepPlace {
             provider: text("provider")?,
             image: text("image")?,
-            resources: serde_json::from_value(v["resources"].clone()).ok()?,
+            // A review an older Whooper started writes no resources: its steps take the default.
+            resources: match &v["resources"] {
+                Value::Null => crate::environment_file::default_resources(),
+                r => serde_json::from_value(r.clone()).ok()?,
+            },
             snapshot: text("snapshot")?,
             owner: text("owner")?,
             run_id: text("run_id")?,
@@ -690,5 +694,43 @@ impl Read for Output {
         into[..n].copy_from_slice(&self.chunk[self.at..self.at + n]);
         self.at += n;
         Ok(n)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_place_without_resources_from_an_older_whooper_takes_the_default() {
+        let place = StepPlace {
+            provider: "p".into(),
+            image: "i".into(),
+            resources: Resources {
+                cpu: "2".into(),
+                memory: "3Gi".into(),
+            },
+            snapshot: "s".into(),
+            owner: "o".into(),
+            run_id: "r".into(),
+            record: "/run".into(),
+            hosts: vec![],
+            start: None,
+            teardown: None,
+            head: "/head".into(),
+            base: "/base".into(),
+        };
+        let mut json: Value = serde_json::from_str(&place.to_json()).unwrap();
+        assert_eq!(
+            StepPlace::from_json(&json.to_string()).unwrap().resources,
+            place.resources
+        );
+        json.as_object_mut().unwrap().remove("resources");
+        assert_eq!(
+            StepPlace::from_json(&json.to_string()).unwrap().resources,
+            crate::environment_file::default_resources()
+        );
+        json["resources"] = json!({"cpu": 2});
+        assert!(StepPlace::from_json(&json.to_string()).is_none());
     }
 }

@@ -51,8 +51,9 @@ pub const MAX_REVIEW_PARALLEL: i64 = 8;
 /// out provider_parallel, and the most it may set. The provider's environments hold the setup and the
 /// agents, so the Mac keeps only each review's fetch, checkouts, GitHub reads, and connections step;
 /// each review still holds a setup environment, then the agent's and one for each step that runs the
-/// PR's code, at 4 CPUs each, so 5 stays within a small team's quota, and a quota refusal holds the
-/// rest (src/round.rs). 32 bounds what the Mac's side of the reviews still runs at once.
+/// PR's code, each at its environment file's resources, 8 CPUs by default: 12 such environments
+/// at once fit the author's CoreWeave team (2026-12-20), so 5 reviews do, and a quota refusal holds
+/// the rest (src/round.rs). 32 bounds what the Mac's side of the reviews still runs at once.
 pub const PROVIDER_PARALLEL: i64 = 5;
 pub const MAX_PROVIDER_PARALLEL: i64 = 32;
 /// How many sessions of the review agent each review runs at once, when the config's [review] leaves
