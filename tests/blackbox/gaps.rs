@@ -108,7 +108,34 @@ fn gaps_tests(allowed: &str) -> String {
 }
 
 fn gaps(w: &Whooper, run: &Path, seconds: Option<f64>, env: &[(&str, &str)]) -> Option<Value> {
+    warm_go();
     w.step_file("test-gaps", run, "test_gaps.json", seconds, env)
+}
+
+/// Builds what a go test with coverage needs into the shared Go build cache (go_cache), once per test
+/// binary and before the first test-gaps step, so a step's time limit counts its own build, not a cold
+/// cache's, which several steps at once would each build, as in a fresh Linux environment.
+fn warm_go() {
+    static WARM: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    WARM.get_or_init(|| {
+        let module = tempfile::tempdir().unwrap();
+        fs::write(module.path().join("go.mod"), "module example.com/warm\n").unwrap();
+        fs::write(
+            module.path().join("warm_test.go"),
+            "package warm\n\nimport (\n\t\"os\"\n\t\"strconv\"\n\t\"testing\"\n\t\"time\"\n)\n\nfunc TestWarm(t *testing.T) {\n\t_ = strconv.Itoa(os.Getpid())\n\t_ = time.Now()\n}\n",
+        )
+        .unwrap();
+        let profile = module.path().join("coverage.out");
+        // No go on PATH leaves nothing to warm; the tests that need go say so.
+        let _ = std::process::Command::new("go")
+            .args(["test", "-json", "-count=1", "-coverpkg=./..."])
+            .arg(format!("-coverprofile={}", profile.display()))
+            .arg("./...")
+            .current_dir(module.path())
+            .env("GOCACHE", go_cache())
+            .env("GOTELEMETRY", "off")
+            .output();
+    });
 }
 
 fn pick(value: &Value, keys: &[&str]) -> Value {
