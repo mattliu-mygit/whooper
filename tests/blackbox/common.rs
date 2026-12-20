@@ -624,11 +624,37 @@ fn running_in(folder: &Path) -> Vec<i32> {
 /// group of its own. Dropping it, when the test ends or an assertion fails first, sends the group a TERM,
 /// so the command stops the groups it started, then a SIGKILL to what is left, so no test leaves a
 /// whooper run polling. A restart in place keeps the process and its group.
-pub struct Started(pub Child);
+///
+/// A test process that ends without unwinding, as on a SIGKILL from a harness that timed it out or a
+/// Ctrl-C, drops nothing, and its own group's signal misses the command's group. So a watchdog in a
+/// group of its own (WATCHDOG) waits on a pipe that only this process writes, and stops the command's
+/// group the same way once the pipe closes with this process. Dropping Started kills the watchdog
+/// first, so it never signals a group whose ID the system may have given to another. On macOS, Rust
+/// marks the pipe close-on-exec only after making it, so a process another test starts in that moment
+/// can keep the pipe open, and the watchdog then waits until that process ends too.
+pub struct Started(pub Child, Child);
+
+/// The watchdog of a Started command whose process group $1 names: it waits for its input to close,
+/// then sends the group a TERM, and a SIGKILL to what is left 8 seconds later, as Started's drop does.
+const WATCHDOG: &str = r#"trap '' INT HUP TERM
+read -r _
+kill -TERM -- "-$1" 2>/dev/null
+n=0
+while kill -0 -- "-$1" 2>/dev/null && [ "$n" -lt 80 ]; do sleep 0.1; n=$((n + 1)); done
+kill -KILL -- "-$1" 2>/dev/null"#;
 
 impl Started {
     pub fn spawn(command: &mut Command) -> Started {
-        Started(command.process_group(0).spawn().unwrap())
+        let child = command.process_group(0).spawn().unwrap();
+        let watchdog = Command::new("sh")
+            .args(["-c", WATCHDOG, "watchdog", &child.id().to_string()])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        Started(child, watchdog)
     }
 }
 
@@ -647,6 +673,8 @@ impl std::ops::DerefMut for Started {
 
 impl Drop for Started {
     fn drop(&mut self) {
+        let _ = self.1.kill();
+        let _ = self.1.wait();
         let group = self.0.id() as i32;
         if self.0.try_wait().unwrap().is_none() {
             unsafe { libc::killpg(group, libc::SIGTERM) };
