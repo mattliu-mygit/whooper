@@ -120,11 +120,21 @@ pub struct Whooper {
 
 /// Writes body as an executable shell script at path. On macOS, /bin/sh only starts bash in its POSIX
 /// mode, so the script starts bash --posix itself, which saves a program start: on a Mac whose security
-/// software checks each program that starts, a call to a fake takes about 9 ms instead of 26.
+/// software checks each program that starts, a call to a fake takes about 9 ms instead of 26. The
+/// script goes in a file of its own that replaces path whole: Linux refuses to start a program whose
+/// file is open for writing, and to open one for writing while it runs ("Text file busy"), as a
+/// test that changes a fake while Whooper runs it would.
 pub fn script(path: &Path, body: &str) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, format!("#!/bin/bash --posix\n{body}\n")).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    let folder = path.parent().unwrap();
+    fs::create_dir_all(folder).unwrap();
+    let file = tempfile::Builder::new()
+        .prefix(".script-")
+        .permissions(fs::Permissions::from_mode(0o755))
+        .tempfile_in(folder)
+        .unwrap()
+        .into_temp_path();
+    fs::write(&file, format!("#!/bin/bash --posix\n{body}\n")).unwrap();
+    file.persist(path).unwrap();
 }
 
 /// What each agent CLI prints for --version, as the real one does, at the oldest version eevee runs,
