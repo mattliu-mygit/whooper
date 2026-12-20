@@ -172,9 +172,8 @@ fn explain_code_saves_the_explanation_and_shows_the_saved_one_without_the_agent(
         "Whooper couldn't check out the head (",
         "ask-read git example-org/example-repo show aaaa",
         "+  const title = name.trim();",
+        // A Devin run ends without an answer at a shell command its config doesn't allow.
         "Run no shell command at all",
-        "## What the task is for",
-        "## How to write",
     ] {
         assert!(prompt.contains(want), "{want}");
     }

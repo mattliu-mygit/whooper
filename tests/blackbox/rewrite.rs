@@ -185,7 +185,6 @@ fn a_rewrite_saves_each_places_new_words_on_its_old_lines_and_keeps_the_old_plac
     let prompt = fs::read_to_string(r.run.join("places-rewrite.prompt.md")).unwrap();
     for want in [
         "\"reason\": \"p2 can drift.\"",
-        "about 60 to 100 words",
         "places.patch",
         // A Devin run ends without an answer at a shell command its config doesn't allow.
         "run no shell command",

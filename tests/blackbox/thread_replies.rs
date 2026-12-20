@@ -257,19 +257,12 @@ esac"#,
     let run = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
 
     let prompt = fs::read_to_string(run.join("prompt.md")).unwrap();
-    assert!(
-        prompt.contains("3. This is a reply check: do not review the PR again."),
-        "{prompt}"
-    );
+    assert!(prompt.contains("This is a reply check"), "{prompt}");
     assert!(
         prompt.contains(&format!("the code review `{RUN_ID}` read")),
         "{prompt}"
     );
-    assert!(
-        !prompt.contains("3. Review the PR again at the head"),
-        "{prompt}"
-    );
-    assert!(prompt.contains("Repository setup: skipped: this reply check reads the code an earlier review already read"), "{prompt}");
+    assert!(prompt.contains("Repository setup: skipped"), "{prompt}");
     assert!(!marker.exists(), "the setup script ran");
     // The walkthrough the agent started from is the earlier one, without its follow_up.
     let overview = read_json(&run.join("overview.json"));

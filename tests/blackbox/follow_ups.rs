@@ -475,7 +475,11 @@ esac"#,
     );
     let run = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
     let prompt = fs::read_to_string(run.join("prompt.md")).unwrap();
-    assert!(prompt.contains("so Whooper keeps its findings"), "{prompt}");
+    // The prompt points at the unposted follow-up's findings, which it keeps.
+    assert!(
+        prompt.contains(&format!("`{}`", follow.join("findings.json").display())),
+        "{prompt}"
+    );
     // The unposted follow-up's question, and the user's include of it, come along.
     let findings = read_json(&run.join("findings.json"));
     assert_eq!(findings["findings"][0]["title"], "Why 15?");

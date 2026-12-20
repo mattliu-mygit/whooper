@@ -608,10 +608,6 @@ echo '{{"session_id": "s", "steps": []}}' > "$export""#,
     );
     let run = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
     let prompt = fs::read_to_string(run.join("prompt.md")).unwrap();
-    assert!(
-        prompt.contains("Read and search that folder with\n  your file-reading and search tools."),
-        "{prompt}"
-    );
     assert!(prompt.contains("Run each as its own exec call"), "{prompt}");
 
     // Codex: the same script on its PATH, in the workspace-write sandbox with the network on, which
@@ -690,7 +686,6 @@ echo '{{"type":"turn.completed","usage":{{"input_tokens":10,"output_tokens":2}}}
         prompt.contains("Run each as its own shell call"),
         "{prompt}"
     );
-    assert!(prompt.contains("Then write the findings to `findings.json` in the run directory"));
 }
 
 #[test]

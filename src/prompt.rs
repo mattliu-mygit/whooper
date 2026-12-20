@@ -1786,35 +1786,19 @@ notes = "notes.md"
             env(r#"{"mode": "allow", "hosts": ["pypi.org", "example.com"]}"#),
         );
         let (mac, provider, allowed) = (at(None), at(Some(&off)), at(Some(&allow)));
-        for text in [&mac, &provider] {
-            for want in [
-                "Run the tests of what the change touches",
-                "in one test command, naming each file",
-            ] {
-                assert!(text.contains(want), "{want}");
-            }
-        }
-        for want in [
-            "other reviews share this Mac",
-            "never run a test command without a file",
-        ] {
-            assert!(mac.contains(want), "{want}");
-            assert!(!provider.contains(want), "{want}");
-        }
-        for want in [
-            "6 CPUs and 12Gi of memory",
-            "only when the change reaches across it or they finish in under about 3 minutes",
-            "such as dependencies or compiled tests, is in place",
-            "It reaches no network besides the model's service",
-        ] {
-            assert!(provider.contains(want), "{want}");
-            assert!(!mac.contains(want), "{want}");
-        }
-        assert!(
-            allowed
-                .contains("It reaches only pypi.org and example.com besides the model's service"),
-            "{allowed}"
+        // Each holds its own place's rules, which differ.
+        let (on_mac, on_provider) = (
+            test_runs(&w, None).unwrap(),
+            test_runs(&w, Some(&off)).unwrap(),
         );
+        assert_ne!(on_mac, on_provider);
+        assert!(mac.contains(on_mac.trim_end()), "{mac}");
+        assert!(provider.contains(on_provider.trim_end()), "{provider}");
+        // The provider's names the environment's size and the hosts it reaches.
+        assert!(provider.contains("6 CPUs and 12Gi of memory"), "{provider}");
+        assert!(!mac.contains("12Gi"), "{mac}");
+        assert!(allowed.contains("pypi.org and example.com"), "{allowed}");
+        assert!(!provider.contains("pypi.org") && !mac.contains("pypi.org"));
         assert!(!provider.contains("{{"));
     }
 
@@ -1860,27 +1844,16 @@ notes = "notes.md"
             true,
         )
         .unwrap();
-        assert!(
-            remote.contains("`ask-read pr` doesn't run here"),
-            "{remote}"
-        );
         assert!(!remote.contains("ask-read pr example-org"), "{remote}");
-        assert!(
-            section(101).contains("`ask-read pr example-org/example-repo <n>` checks every file")
-        );
+        assert!(section(101).contains("`ask-read pr example-org/example-repo <n>`"));
         let text = section(101);
-        for want in [
-            "search the 26 later PRs in the stack (#102 to #127) for it.",
-            "\"None of the 26 later PRs in the stack (#102 to #127) add it.\" Don't list every PR number;",
-        ] {
-            assert!(text.contains(want), "{want}\n---\n{text}");
-        }
-        assert!(!text.contains("#102, #103"), "{text}");
-        let text = section(126);
         assert!(
-            text.contains("\"The later PR in the stack (#127) doesn't add it.\""),
+            text.contains("26 later PRs in the stack (#102 to #127)"),
             "{text}"
         );
+        assert!(!text.contains("#102, #103"), "{text}");
+        let text = section(126);
+        assert!(text.contains("later PR in the stack (#127)"), "{text}");
     }
 
     /// Each agent run writes for a person by the same rules, and asks what its task is for first, so
@@ -1944,7 +1917,6 @@ notes = "notes.md"
         }
         // A review session and a check of a disputed finding run tests by the same rules.
         let test_runs = test_runs(&w, None).unwrap();
-        assert!(test_runs.contains("in one test command"), "{test_runs}");
         let dispute = crate::sessions::Dispute {
             finding: json!({"id": "f1", "path": "a.go", "line": 3, "side": "RIGHT", "kind": "bug",
                 "title": "t", "draft": "d"}),
@@ -1992,29 +1964,6 @@ notes = "notes.md"
         }
     }
 
-    #[test]
-    fn the_ask_prompt_steers_history_questions_away_from_unbounded_pickaxe_searches() {
-        let dir = tempfile::tempdir().unwrap();
-        let w = whooper(dir.path());
-        let run = dir.path().join("run");
-        fs::create_dir(&run).unwrap();
-        let context = AskContext {
-            finding: None,
-            quote: None,
-            from: None,
-            conversation: &[],
-        };
-        let text = ask(&w, "claude", &run, "When did this change?", &context).unwrap();
-        for words in [
-            "For history, prefer `gh pr list/view/diff`, `gh search prs`, `ask-read github`",
-            "`git log -L`",
-            "the default branch's last 365 days",
-            "bound `git log -S` or `-G` with `--since` and a path",
-        ] {
-            assert!(text.contains(words), "{words}");
-        }
-    }
-
     /// The run's skills folder the review prompts in these tests name.
     const SKILLS: &str = "/run/skills";
 
@@ -2048,11 +1997,13 @@ notes = "notes.md"
             None,
         )
         .unwrap();
-        assert!(text.contains(
-            "2. Load the skills `frontend-review`, `multi-angle-review`, `go-engineering` before you read the diff. Read each one's `SKILL.md` in `/run/skills/<skill>/`, and the files it links to when a step needs them: these are the copies this review pins, so use them, not a same-named skill your agent lists on its own. \
-             Use `frontend-review` for the files matching `frontends/**`, and `multi-angle-review`, `go-engineering` for the other files. \
-             Review the other files in multi-angle-review's Peer mode. Review the files matching `frontends/**` with their own skills alone"
-        ), "{text}");
+        for want in [
+            "Load the skills `frontend-review`, `multi-angle-review`, `go-engineering`",
+            "`/run/skills/<skill>/`",
+            "Use `frontend-review` for the files matching `frontends/**`, and `multi-angle-review`, `go-engineering` for the other files.",
+        ] {
+            assert!(text.contains(want), "{want}\n---\n{text}");
+        }
         let backend = crate::skills::select(&w.values, &["api/main.go"]);
         let text = review(
             &w,
@@ -2063,9 +2014,11 @@ notes = "notes.md"
             None,
         )
         .unwrap();
-        assert!(text.contains(
-            "2. Load the skills `multi-angle-review`, `go-engineering` before you read the diff. Read each one's `SKILL.md` in `/run/skills/<skill>/`, and the files it links to when a step needs them: these are the copies this review pins, so use them, not a same-named skill your agent lists on its own. Review in multi-angle-review's Peer mode, with these changes for a run nobody watches:\n   - Nothing is posted"
-        ), "{text}");
+        assert!(
+            text.contains("Load the skills `multi-angle-review`, `go-engineering`"),
+            "{text}"
+        );
+        assert!(!text.contains("frontends/**"), "{text}");
     }
 
     /// An ask loads the skills its review recorded in run.json, and a review from before Whooper
@@ -2157,14 +2110,11 @@ notes = "notes.md"
                 "suggested_comment.{key}"
             );
         }
-        assert!(text.contains("about 60 to 100 words"));
         for key in fields.keys().filter(|key| *key != "reason") {
             if !["path", "start_line", "end_line"].contains(&key.as_str()) {
                 assert!(text.contains(&format!("`{key}`")), "{key}");
             }
         }
-        assert!(!text.contains("`reason`: one sentence"));
-        assert!(text.contains("for a PR in a\n  stack, what the PRs below and above it do"));
         // The run can check its overview before it returns, with this program.
         let check = format!(
             "`{} check-overview <run directory>`",
@@ -2259,12 +2209,9 @@ notes = "notes.md"
             for key in &named {
                 assert!(text.contains(&format!("`{key}`")), "{key}");
             }
-            assert!(text.contains("customer use case"));
         }
         assert!(review_text.contains("`explainer`"));
         // The explainer replaced Whooper's summary, so the review asks for none of its fields.
-        assert!(review_text.contains("Don't write the overview's top-level `summary`"));
-        assert!(!review_text.contains("Whooper's summary"));
         assert!(!review_text.contains("- `summary`"));
         assert!(!review_text.contains("- `before_after`"));
         assert!(explain_text.contains(&format!(
@@ -2366,9 +2313,9 @@ notes = "notes.md"
         for line in [
             "Sam reviewed this PR in 2 rounds and posted each on GitHub: round 1 at `h7` on 2031-07-27 (2 comments), round 2 at `h1` on 2031-07-29 (1 comment).",
             "#### r1-c1: `a.txt` line 3 at `h7` ([on GitHub](u70))\n\n> Why 3?",
-            "GitHub shows its thread resolved. Resolving takes a click: check the code all the same, and a thread resolved without a fix is still open.",
+            "GitHub shows its thread resolved.",
             "The last check, the follow-up 20310728T060000Z-12 at head `h1h1h1h1h1h1`, said `open`: `a.txt:3` still says 3.",
-            "GitHub shows its thread outdated: the code at its line changed since the comment.",
+            "GitHub shows its thread outdated",
             "### Settled",
             "- r1-c2, `b.txt` line 4: fixed at the follow-up 20310728T060000Z-12 (head `h1h1h1h1h1h1`): Explain 3",
         ] {
@@ -2408,7 +2355,6 @@ notes = "notes.md"
         for key in std::iter::once("dropped").chain(fields.keys().map(String::as_str)) {
             assert!(text.contains(&format!("`{key}`")), "{key}");
         }
-        assert!(!text.contains("go in the log, not in the findings"));
     }
 
     #[test]

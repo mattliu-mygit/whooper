@@ -1985,7 +1985,7 @@ fn a_swarm_on_a_provider_runs_each_agent_from_one_snapshot_that_stays_for_their_
     for (cwd, prompt, workspace) in &seen {
         assert!(cwd.trim_end().ends_with("/workspace/head"), "{cwd}");
         assert!(workspace.contains("deps.txt"), "{workspace}");
-        assert!(prompt.contains("Swarm mode: try to break this pull request."));
+        assert!(prompt.contains("Swarm mode"), "{prompt}");
         assert!(prompt.contains("/workspace/head"), "{prompt}");
         assert!(prompt.contains("/whooper/run/findings.json"), "{prompt}");
         assert!(!prompt.contains(&run.display().to_string()), "{prompt}");

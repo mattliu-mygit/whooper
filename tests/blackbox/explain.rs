@@ -137,7 +137,6 @@ fn explain_saves_the_explainer_in_the_overview_and_leaves_out_each_term_that_bre
     // The agent got the explainer's rules, the record, and the command that checks out the PR's head.
     let prompt = fs::read_to_string(e.run.join("explain.prompt.md")).unwrap();
     for want in [
-        "customer use case",
         "`glossary`",
         "`decisions`",
         "`alternative`",

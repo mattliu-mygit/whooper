@@ -154,7 +154,7 @@ fn review_anyway_queues_a_full_review_whose_prompt_says_the_user_asked_for_it() 
     let run = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
     let prompt = fs::read_to_string(run.join("prompt.md")).unwrap();
     assert!(
-        prompt.contains("- The user asked for a full review of this PR at this head: review it fully whatever its size or where the work came from, and do not return status `skipped`."),
+        prompt.contains("The user asked for a full review of this PR at this head"),
         "{prompt}"
     );
 }

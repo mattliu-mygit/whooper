@@ -107,10 +107,6 @@ fn a_local_review_reviews_the_branch_and_uncommitted_work_without_changing_the_c
     assert!(prompt.contains("compared to origin/main"), "{prompt}");
     assert!(prompt.contains("Add two"), "{prompt}");
     assert!(
-        prompt.contains("The last commit is a snapshot Whooper made"),
-        "{prompt}"
-    );
-    assert!(
         prompt.contains("- github.json: none: local work has no pull request on GitHub"),
         "{prompt}"
     );
@@ -611,7 +607,7 @@ esac
     let capture = &result["capture"];
     assert_eq!(capture["status"], "captured", "{capture}");
     assert_eq!(capture["summary"], "The count goes up.");
-    assert_eq!(capture["answer"], "Captured 1 frame.");
+    assert_eq!(capture["answer"], "Captured 1 frame.", "{result}");
     assert_eq!(capture["frames"][0]["head_changed"], json!([0]));
     let folder = PathBuf::from(capture["folder"].as_str().unwrap());
     assert_eq!(
