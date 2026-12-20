@@ -5,12 +5,12 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use eevee_sandbox::types::Resources;
 use regex::Regex;
 use serde_json::Value;
 
 use crate::agent::wording;
 use crate::config::{self, Whooper, table};
+use crate::environment_file::EnvironmentFile;
 use crate::fail;
 use crate::fsx::{self, Result, read_json, read_text};
 
@@ -70,11 +70,50 @@ fn common(whooper: &Whooper) -> Result<BTreeMap<&'static str, String>> {
         ("purpose", "purpose"),
         ("place_rules", "places"),
         ("explainer_rules", "explainer"),
-        ("test_runs", "test-runs"),
     ] {
         values.insert(key, fill(&template(name)?, &values)?.trim_end().to_string());
     }
+    values.insert("test_runs", test_runs(whooper, None)?);
     Ok(values)
+}
+
+/// prompts/test-runs.md filled in: run the tests of what the change touches, with test_place, the
+/// rules of where the review runs. On this Mac, other reviews share the cores, so every test
+/// command names files or tests. On a provider (remote, the repo's environment file), the environment
+/// is the review's own but its tests share the review's time limit, so a whole suite runs only when
+/// the change reaches across it or it is quick; the text names the environment's size, that what its
+/// setup command built is in place, and what network it reaches.
+fn test_runs(whooper: &Whooper, remote: Option<&EnvironmentFile>) -> Result<String> {
+    let place = match remote {
+        None => "Each test command starts the test runner over and uses many CPU cores, and other reviews share this Mac, so never run a test command without a file or test-name filter, such as a whole package's or folder's tests.".to_string(),
+        Some(env) => {
+            let network = match env.review_hosts.as_slice() {
+                [] => "no network besides the model's service, so a test that downloads something fails".to_string(),
+                hosts => {
+                    let hosts: Vec<&str> = hosts.iter().map(String::as_str).collect();
+                    format!(
+                        "only {} besides the model's service, so a test that downloads from elsewhere fails",
+                        fsx::joined(&hosts, "and")
+                    )
+                }
+            };
+            // The setup command is the environment file's own, such as `cargo test --no-run` for a
+            // Rust repo, so the prompt names what it may have built without naming a tool.
+            let built = match env.setup {
+                Some(_) => " The environment starts from what the repository's setup command left in /workspace, so what it installed and built there, such as dependencies or compiled tests, is in place.",
+                None => "",
+            };
+            format!(
+                "This review runs on a provider, in an environment of its own with {} CPUs and {} of memory, but its tests share the review's time limit: run a whole package's, crate's, folder's, or repository's tests only when the change reaches across it or they finish in under about 3 minutes.{built} It reaches {network}.",
+                env.resources.cpu, env.resources.memory,
+            )
+        }
+    };
+    let mut values = names(whooper)?;
+    values.insert("test_place", place);
+    Ok(fill(&template("test-runs")?, &values)?
+        .trim_end()
+        .to_string())
 }
 
 /// prompts/writing.md filled in: how each agent run writes the text a person reads. Every prompt
@@ -155,29 +194,18 @@ pub fn same_findings(pairs: &[(Value, Value)]) -> Result<String> {
 
 /// A review run's prompt, before the run's own facts. skills are the skill lists the PR's changed
 /// files take (skills::select), and skills_dir the run's folder of links to them (skill_source).
-/// On a provider (remote, the size of its environments), the review runs tests by
-/// prompts/test-runs-provider.md, in an environment of its own, rather than by prompts/test-runs.md,
-/// on a Mac other reviews share.
+/// On a provider (remote, the repo's environment file), the review's test rules name its environment
+/// rather than this Mac (test_runs).
 pub fn review(
     whooper: &Whooper,
     repo: &str,
     agent: &str,
     skills: &crate::skills::Selection,
     skills_dir: &Path,
-    remote: Option<&Resources>,
+    remote: Option<&EnvironmentFile>,
 ) -> Result<String> {
     let mut values = common(whooper)?;
-    if let Some(resources) = remote {
-        let mut sized = names(whooper)?;
-        sized.insert("cpu", resources.cpu.clone());
-        sized.insert("memory", resources.memory.clone());
-        values.insert(
-            "test_runs",
-            fill(&template("test-runs-provider")?, &sized)?
-                .trim_end()
-                .to_string(),
-        );
-    }
+    values.insert("test_runs", test_runs(whooper, remote)?);
     let notes = table(table(&whooper.values, "repos"), repo)
         .get("notes")
         .and_then(Value::as_str);
@@ -1723,9 +1751,10 @@ notes = "notes.md"
         assert!(!poll(&w).unwrap().contains("{{"));
     }
 
-    /// A review on Whooper's Mac shares its cores with other reviews, so it runs only the test files
-    /// it needs; a review on a provider has an environment of its own, so it runs the full suites
-    /// the change touches.
+    /// A review runs the tests of what the change touches wherever it runs. On Whooper's Mac, which
+    /// other reviews share, every test command names files or tests; on a provider, in an
+    /// environment of its own, a whole suite runs only when the change reaches across it or it is
+    /// quick, and the text names the environment's size, what its setup built, and its network.
     #[test]
     fn a_review_runs_tests_by_where_it_runs() {
         let dir = tempfile::tempdir().unwrap();
@@ -1741,25 +1770,51 @@ notes = "notes.md"
             )
             .unwrap()
         };
-        let resources = Resources {
-            cpu: "6".into(),
-            memory: "12Gi".into(),
+        let env = |network: &str| {
+            let path = dir.path().join("environment.json");
+            fs::write(
+                &path,
+                format!(
+                    r#"{{"image": "i", "setup": "make deps", "review_network": {network}, "resources": {{"cpu": "6", "memory": "12Gi"}}}}"#
+                ),
+            )
+            .unwrap();
+            crate::environment_file::read(&path).unwrap()
         };
-        let (mac, provider) = (at(None), at(Some(&resources)));
+        let (off, allow) = (
+            env(r#"{"mode": "off"}"#),
+            env(r#"{"mode": "allow", "hosts": ["pypi.org", "example.com"]}"#),
+        );
+        let (mac, provider, allowed) = (at(None), at(Some(&off)), at(Some(&allow)));
+        for text in [&mac, &provider] {
+            for want in [
+                "Run the tests of what the change touches",
+                "in one test command, naming each file",
+            ] {
+                assert!(text.contains(want), "{want}");
+            }
+        }
         for want in [
             "other reviews share this Mac",
-            "Never run a test command without a file",
+            "never run a test command without a file",
         ] {
             assert!(mac.contains(want), "{want}");
             assert!(!provider.contains(want), "{want}");
         }
         for want in [
-            "6 CPUs and 12Gi of memory, which no other review shares",
-            "Run the full test suites of the packages",
+            "6 CPUs and 12Gi of memory",
+            "only when the change reaches across it or they finish in under about 3 minutes",
+            "such as dependencies or compiled tests, is in place",
+            "It reaches no network besides the model's service",
         ] {
             assert!(provider.contains(want), "{want}");
             assert!(!mac.contains(want), "{want}");
         }
+        assert!(
+            allowed
+                .contains("It reaches only pypi.org and example.com besides the model's service"),
+            "{allowed}"
+        );
         assert!(!provider.contains("{{"));
     }
 
@@ -1888,7 +1943,7 @@ notes = "notes.md"
             assert!(text.contains(rules.trim_end()));
         }
         // A review session and a check of a disputed finding run tests by the same rules.
-        let test_runs = fill(&template("test-runs").unwrap(), &names(&w).unwrap()).unwrap();
+        let test_runs = test_runs(&w, None).unwrap();
         assert!(test_runs.contains("in one test command"), "{test_runs}");
         let dispute = crate::sessions::Dispute {
             finding: json!({"id": "f1", "path": "a.go", "line": 3, "side": "RIGHT", "kind": "bug",
@@ -1913,8 +1968,7 @@ notes = "notes.md"
         }
         for entry in fs::read_dir(config::root().join("prompts")).unwrap() {
             let path = entry.unwrap().path();
-            // writing.md, purpose.md, places.md, explainer.md, test-runs.md, test-runs-provider.md,
-            // and the review's stack,
+            // writing.md, purpose.md, places.md, explainer.md, test-runs.md, and the review's stack,
             // follow-up, carried-drafts, and what-changed sections are parts the other prompts include.
             let part = [
                 "writing.md",
@@ -1922,7 +1976,6 @@ notes = "notes.md"
                 "places.md",
                 "explainer.md",
                 "test-runs.md",
-                "test-runs-provider.md",
                 "review-stack.md",
                 "review-follow-up.md",
                 "review-carried.md",

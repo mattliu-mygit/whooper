@@ -631,9 +631,9 @@ impl Place {
         });
     }
 
-    /// The CPUs and memory of each environment the review makes, the environment file's.
-    pub fn resources(&self) -> &Resources {
-        &self.environment.resources
+    /// The repo's environment file, whose size and network the review's prompt names.
+    pub fn environment(&self) -> &EnvironmentFile {
+        &self.environment
     }
 
     /// When the review's time limit passes, which the setup and the agent's steps share.

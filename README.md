@@ -3486,9 +3486,11 @@ environment = "widgets-environment.json"
   service (`off` or `allow`; never `open`).
 - `resources`: the CPUs and memory of each environment the review makes, the setup's, the agent's,
   each step's, and its asks' and swarm agents', as Kubernetes quantities (`"8"` or `"500m"` CPUs,
-  `"16Gi"` of memory); 8 CPUs and 16 GiB when left out. The prompt tells the agent the size, and
-  that the environment is its own, so it runs the full test suites the change touches, which build
-  and run on every core: at 4 CPUs, Whooper's own black-box tests took a review about 55 minutes.
+  `"16Gi"` of memory); 8 CPUs and 16 GiB when left out. The prompt tells the agent the size, the
+  network it reaches, and that what the setup built is in place. It runs tests as a review on this
+  Mac does, those of what the change touches, and a whole suite only when the change reaches across
+  it or the suite takes under about 3 minutes: the tests share the review's time limit, and at 4
+  CPUs Whooper's own black-box tests took a review about 55 minutes.
 
 A review of a repo on a provider without an environment file fails at once, naming the repo and the
 setting. Each agent step runs in an environment of its own, from the setup's snapshot, holding only

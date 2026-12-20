@@ -1821,7 +1821,7 @@ impl Review {
             &agent_name,
             &skills,
             &run.join(crate::skill_source::FOLDER),
-            self.place.as_ref().map(env_place::Place::resources),
+            self.place.as_ref().map(env_place::Place::environment),
         )?;
         let stack_lines = crate::request::prompt_lines(&self.item);
         let what = match &self.local {

@@ -371,7 +371,7 @@ fn a_review_on_a_provider_runs_setup_once_and_each_agent_step_from_its_snapshot(
     assert!(!prompt.contains(&run.display().to_string()), "{prompt}");
     // An environment file that names no resources gets 8 CPUs and 16 GiB, which the prompt states.
     assert!(
-        prompt.contains("8 CPUs and 16Gi of memory, which no other review shares"),
+        prompt.contains("in an environment of its own with 8 CPUs and 16Gi of memory"),
         "{prompt}"
     );
 
