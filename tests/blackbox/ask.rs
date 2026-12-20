@@ -2045,7 +2045,12 @@ while :; do sleep 0.05; done"#,
     )
     .unwrap();
     fs::write(a.run.join("asks/1.partial.md"), "Half an answer").unwrap();
-    let out = a.ask(&[RUN_ID, "--stop", "1"]);
+    // The stop waits out ask::STOP_WAIT, 8 s, on purpose, without the tests' longer scale.
+    let out =
+        a.w.command(&["ask", RUN_ID, "--stop", "1"])
+            .env("WHOOPER_WAIT_SCALE", "1")
+            .output()
+            .unwrap();
     assert_eq!(
         text(&out),
         (Some(0), "stopped ask 1\n".into(), String::new())
