@@ -575,8 +575,10 @@ fn typescript_stops_at_its_share_of_the_time_limit_and_name_search_finds_the_res
     );
     fake_typescript(&run.join("head/shop"), Some(&body), "5.9.3");
     let started = Instant::now();
-    let graph = connections(&w, &run, Some(8.0), &[]);
-    assert!(started.elapsed() < Duration::from_secs(20));
+    // 16 seconds leaves name search its 4 for the files TypeScript didn't answer: 2 ran out in a
+    // loaded Linux environment.
+    let graph = connections(&w, &run, Some(16.0), &[]);
+    assert!(started.elapsed() < Duration::from_secs(30));
     // TypeScript listed prices.ts's declarations, so Cart.add is a method of its own, and name search
     // found the callers of each.
     let ns = "name_search";
@@ -594,7 +596,7 @@ fn typescript_stops_at_its_share_of_the_time_limit_and_name_search_finds_the_res
                       link("shop/src/unrelated.ts:useIt", "shop/src/prices.ts:total", "calls", ns),
                       link("shop/src/checkout.ts:checkout", "shop/src/prices.ts:Cart", "uses", ns),
                       link("shop/src/checkout.ts:checkout", "shop/src/prices.ts:Cart.add", "calls", ns)],
-            "limits": [ONE_LEVEL, "The links of 1 changed file come from name search, since TypeScript's 6-second share of the step's 8-second limit ran out: shop/src/prices.ts.",
+            "limits": [ONE_LEVEL, "The links of 1 changed file come from name search, since TypeScript's 12-second share of the step's 16-second limit ran out: shop/src/prices.ts.",
                        NAME_SEARCH, PATTERNS, JS_METHODS],
         })
     );
