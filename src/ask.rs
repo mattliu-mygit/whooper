@@ -1426,7 +1426,13 @@ fn still_asking(record: &Value) -> bool {
 pub fn read_ask(path: &Path) -> Option<Value> {
     let mut saved = fsx::read_json(path)?;
     let n: u64 = fsx::name_of(path).strip_suffix(".json")?.parse().ok()?;
-    let interrupted = saved["status"] == "asking" && !still_asking(&saved);
+    let mut interrupted = saved["status"] == "asking" && !still_asking(&saved);
+    // The ask saves its record before it ends, so one that ended between the read above and the look
+    // at its process has its record saved: read again, or it would show as interrupted.
+    if interrupted {
+        saved = fsx::read_json(path)?;
+        interrupted = saved["status"] == "asking" && !still_asking(&saved);
+    }
     let object = saved.as_object_mut()?;
     object.entry("id").or_insert(json!(n));
     object.entry("thread").or_insert(json!(n));
