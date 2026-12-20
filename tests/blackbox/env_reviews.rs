@@ -41,7 +41,7 @@ const DEVIN_SECRET: &str = "devin_api_key = \"devin-5ecret-1\"\n";
 /// the session it loaded, if any, a.txt in the folder it runs in, and whether new.txt is there. A
 /// prompt with EDIT appends a line to a.txt and adds new.txt; with NESTED, it leaves a git repository
 /// with no commit in nested/; with BIG, 36 MB of random bytes in big.bin; with WAIT, it waits 8
-/// seconds first, with LONG 8 more, with SLOW 2; with SLEEP, it starts a sleeper whose pid goes in <fakes>/asleep.pid;
+/// seconds first, with SLOW 2, with PAUSE<n> n; with SLEEP, it starts a sleeper whose pid goes in <fakes>/asleep.pid;
 /// the first prompt with DROP gets Devin's retryable "Connection error" instead, as when Devin gave
 /// up reaching the model, and leaves <fakes>/dropped.
 /// A session/cancel stops a child that still runs and ends the turn cancelled.
@@ -89,7 +89,7 @@ sub answer {
   }
   sleep 2 if $text =~ /SLOW/;
   sleep 8 if $text =~ /WAIT/;
-  sleep 8 if $text =~ /LONG/;
+  sleep $1 if $text =~ /PAUSE(\d+)/;
   if ($text =~ /EDIT/) { open(my $a, '>>', 'a.txt'); print $a "edited\n"; close $a; open(my $n, '>', 'new.txt'); print $n "new\n"; close $n; }
   system('mkdir -p nested && git -C nested init -q') if $text =~ /NESTED/;
   system('head -c 36000000 /dev/urandom > big.bin') if $text =~ /BIG/;

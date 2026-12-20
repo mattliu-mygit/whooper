@@ -750,12 +750,12 @@ fn a_follow_up_after_a_pause_with_no_room_ends_as_no_room() {
 #[test]
 fn a_follow_up_runs_within_its_own_time_limit_after_the_setting_rises() {
     let (p, run) = provider_review();
-    // 15 s, which a loaded Mac's start of the conversation's environment fits in.
-    p.w.set_config("[review]\n", "[ask]\ntimeout_minutes = 0.25\n\n[review]\n");
+    // 24 s, which a loaded Mac's start of the conversation's environment fits in.
+    p.w.set_config("[review]\n", "[ask]\ntimeout_minutes = 0.4\n\n[review]\n");
     answered(&ask(&p, &run, "Hello.", None));
-    // The live host's session opened with 15 s a turn; WAIT LONG SLOW takes 18 s.
-    p.w.set_config("timeout_minutes = 0.25\n", "timeout_minutes = 1\n");
-    let next = answered(&ask(&p, &run, "WAIT LONG SLOW then answer.", Some(1)));
+    // The live host's session opened with 24 s a turn; PAUSE28 takes 28 s.
+    p.w.set_config("timeout_minutes = 0.4\n", "timeout_minutes = 1\n");
+    let next = answered(&ask(&p, &run, "PAUSE28 then answer.", Some(1)));
     assert!(
         next["answer"].as_str().unwrap().starts_with("turns 1"),
         "{next}"
