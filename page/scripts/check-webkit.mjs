@@ -449,6 +449,29 @@ async function main() {
       regions.pageFrame().evaluate(() => [1, 2, 3].every((n) => (CSS.highlights.get(`whooper-helper-${n}`)?.size ?? 0) >= 3)),
     );
     const outline = regions.frame.getByRole("group", { name: "Outline of ResultsBoardProject.ts" });
+    const chips = () => outline.locator(".w-regions-chip").allTextContents();
+    const regionsFrame = await (await regions.pageFrame().frameElement()).boundingBox();
+    /** Clicks line `line`'s row in the diff's shadow root where the mouse would. */
+    const clickLine = async (line) => {
+      const box = await regions.pageFrame().evaluate(
+        ({ ts, line }) => {
+          const row = document.querySelector(`article[data-path="${ts}"] diffs-container`).shadowRoot.querySelector(`[data-line="${line}"]`);
+          row.scrollIntoView({ block: "center" });
+          const rect = row.getBoundingClientRect();
+          return { x: rect.x + Math.min(rect.width / 2, 200), y: rect.y + rect.height / 2 };
+        },
+        { ts, line },
+      );
+      await regions.tab.mouse.click(regionsFrame.x + box.x, regionsFrame.y + box.y);
+    };
+    // A click on a fold's first line opens it, and another folds it again; a click on a folded
+    // region's name in the outline opens it.
+    await clickLine(1);
+    await regions.until("a click on the imports' first line opens them", async () => (await rowHeight(3)) > 0 && (await chips())[0] === "Imports");
+    await clickLine(1);
+    await regions.until("a second click on the imports' first line folds them again", async () => (await rowHeight(3)) === 0 && (await chips())[0] === "Imports · folded");
+    await outline.getByRole("button", { name: "Types · 4 · folded" }).click();
+    await regions.until("a click on Types in the outline opens the types", async () => (await rowHeight(14)) > 0 && (await chips())[2] === "Types · 4");
     await regions.pageFrame().evaluate((ts) => {
       const name = [...document.querySelector(`article[data-path="${ts}"] diffs-container`).shadowRoot.querySelectorAll('[data-line="47"] [data-char]')].find((token) => token.textContent === "storageKey");
       name.scrollIntoView({ block: "center" });
@@ -458,18 +481,34 @@ async function main() {
       const box = name.getBoundingClientRect();
       return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
     }, ts);
-    const regionsFrame = await (await regions.pageFrame().frameElement()).boundingBox();
     await regions.tab.mouse.click(regionsFrame.x + nameBox.x, regionsFrame.y + nameBox.y);
-    await outline.getByRole("status").getByText("used at", { exact: false }).waitFor();
+    const picked = outline.getByRole("status");
+    await picked.getByText("used at", { exact: false }).waitFor();
     if ((await regions.pageFrame().evaluate(() => CSS.highlights.get("whooper-helper-picked")?.size ?? 0)) !== 5) throw new Error("A click on storageKey did not highlight its definition and its four uses.");
+    const said = await picked.textContent();
+    if (!said.startsWith("storageKey defined at 29 · used at ")) throw new Error(`The picked function's line says ${JSON.stringify(said)}.`);
+    const links = await picked.getByRole("button").allTextContents();
+    if (links.join() !== "29,34,47,51,142,Clear (Esc)") throw new Error(`The picked function links ${links.join(", ")}.`);
+    if ((await outline.getByRole("button", { name: "storageKey · 4 uses" }).getAttribute("aria-pressed")) !== "true") throw new Error("The outline doesn't show storageKey as picked.");
+    // A link goes to its line: the Diff's target, which highlights it.
+    await picked.getByRole("button", { name: "142" }).click();
+    await regions.until("the link to line 142 targets that line", () =>
+      regions.pageFrame().evaluate(
+        (ts) => [...document.querySelector(`article[data-path="${ts}"] diffs-container`).shadowRoot.querySelectorAll("style")].some((style) => style.textContent.includes('[data-line="142"]')),
+        ts,
+      ),
+    );
     await regions.tab.keyboard.press("Escape");
     await regions.until("Esc clears the picked function", async () => (await outline.getByRole("status").count()) === 0);
     await regions.tab.keyboard.press("Meta+f");
     const regionsFind = regions.frame.getByRole("textbox", { name: "Find in this review" });
     await regionsFind.waitFor();
     await regions.tab.keyboard.type("app/scope");
-    await regions.until("⌘F opens the folded imports to show the match", async () => (await rowHeight(3)) > 0);
-    console.log("ok: a TypeScript file's imports fold, its functions named most are underlined, a click on a name picks it, Esc clears it, and ⌘F opens a fold to show a match");
+    await regions.until("⌘F opens the folded imports to show the match", async () => (await rowHeight(3)) > 0 && (await chips())[0] === "Imports");
+    // Once, though the folded line is in the diff's rows too: the find bar skips the rows a fold hides.
+    const found = await regions.frame.getByRole("search", { name: "Find in this review" }).getByRole("status").textContent();
+    if (found !== "1 of 1") throw new Error(`⌘F found ${found}, not 1 of 1.`);
+    console.log("ok: a TypeScript file's imports fold and open with a click on their first line, an outline name opens its fold, its functions named most are underlined, a click on a name picks it and lists where it is named with links, Esc clears it, and ⌘F opens a fold to show a match");
 
     {
       // Reviewing's queue: a mouse drag by a waiting row's handle shows a line where the row goes and

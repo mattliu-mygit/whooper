@@ -6,7 +6,9 @@ import { scanFile } from "./regions";
 import { fireEvent, openReview, SLOW } from "./test/review";
 
 // Regions of code in the Diff: the outline above a file, folded imports and types, and the
-// functions the file names most, from the highlighter's scopes.
+// functions the file names most, from the highlighter's scopes. Opening and folding a region with a
+// click, picking a function and its links, and ⌘F into a fold are checked in WebKit
+// (scripts/check-webkit.mjs), where a redraw takes milliseconds, not jsdom's seconds.
 
 const RUN = "20310727T010246Z-101";
 const TS = "web/src/evaluations/ResultsBoardProject.ts";
@@ -17,12 +19,6 @@ const shadowOf = (path: string) => card(path).querySelector("diffs-container")!.
 const cssOf = (path: string) => [...shadowOf(path).querySelectorAll("style")].map((style) => style.textContent).join("\n");
 const bar = (path: string) => within(card(path)).getByRole("group", { name: `Outline of ${path.split("/").at(-1)}` });
 const chips = (path: string) => [...bar(path).querySelectorAll(".w-regions-chip")].map((chip) => chip.textContent);
-/** A click as Pierre hears it, which needs the pointer's down and up first. */
-const click = (element: Element) => {
-  element.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true, button: 0 }));
-  element.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, composed: true, button: 0 }));
-  fireEvent.click(element);
-};
 
 /** Opens the regions review on its Diff and shows file `path`, once its outline is drawn. */
 async function openFile(path: string) {
@@ -115,19 +111,6 @@ describe("regions of code", () => {
     expect(await within(card(TS)).findByText("useAppScopeRef", { exact: false }, SLOW)).toBeInTheDocument();
   }, 30_000);
 
-  it("unfolds a fold with a click on its first line or on its name in the outline, and folds it again from its first line", async () => {
-    await openFile(TS);
-    click(shadowOf(TS).querySelector('[data-line="1"]')!);
-    await waitFor(() => expect(cssOf(TS)).toContain('content:"  ▾ Fold"'));
-    expect(chips(TS)[0]).toBe("Imports");
-    click(shadowOf(TS).querySelector('[data-line="1"]')!);
-    await waitFor(() => expect(chips(TS)[0]).toBe("Imports · folded"));
-
-    fireEvent.click(within(bar(TS)).getByRole("button", { name: "Types · 4 · folded" }));
-    await waitFor(() => expect(chips(TS)[2]).toBe("Types · 4"));
-    expect(cssOf(TS)).not.toContain("4 types");
-  }, 30_000);
-
   it("colors the three functions the file names most, with their names beside the colors, and underlines each name", async () => {
     const highlights = new Map<string, Range[]>();
     vi.stubGlobal("Highlight", class {
@@ -147,35 +130,5 @@ describe("regions of code", () => {
     expect(css).toContain("box-shadow:inset -3px 0 0 var(--w-helper-1)");
     expect(css).toContain("::highlight(whooper-helper-1){text-decoration:underline 2px var(--w-helper-1)");
     await waitFor(() => expect(highlights.get("whooper-helper-1")?.map(String)).toEqual(Array(5).fill("storageKey")));
-  }, 30_000);
-
-  it("picks a function with a click on its name in the code, lists where it is named with links, and Esc clears it", async () => {
-    await openFile(TS);
-    const name = [...shadowOf(TS).querySelectorAll('[data-line="47"] [data-char]')].find((token) => token.textContent === "storageKey")!;
-    click(name);
-    const status = await within(bar(TS)).findByRole("status");
-    expect(status.textContent).toMatch(/^storageKey defined at 29 · used at /);
-    expect([...status.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["29", "34", "47", "51", "142", "Clear (Esc)"]);
-    expect(cssOf(TS)).toContain("::highlight(whooper-helper-picked)");
-    expect(within(bar(TS)).getByRole("button", { name: "storageKey · 4 uses" })).toHaveAttribute("aria-pressed", "true");
-
-    // A link scrolls to its line: the Diff's target, which highlights it.
-    fireEvent.click(within(status).getByRole("button", { name: "142" }));
-    await waitFor(() => expect(cssOf(TS)).toContain('[data-line="142"]'));
-
-    fireEvent.keyDown(document.body, { key: "Escape" });
-    expect(within(bar(TS)).queryByRole("status")).toBeNull();
-    expect(cssOf(TS)).not.toContain("whooper-helper-picked");
-  }, 30_000);
-
-  it("lets ⌘F find a line in a folded region, and unfolds the region to show it", async () => {
-    await openFile(TS);
-    fireEvent.keyDown(document.body, { key: "f", metaKey: true });
-    const find = screen.getByRole("search", { name: "Find in this review" });
-    fireEvent.input(within(find).getByRole("textbox"), { target: { value: "app/scope" } });
-    // Once, though the folded line is in the diff's rows too: the find bar skips the rows a fold hides.
-    await waitFor(() => expect(within(find).getByRole("status").textContent).toBe("1 of 1"));
-    await waitFor(() => expect(chips(TS)[0]).toBe("Imports"));
-    expect(cssOf(TS)).not.toContain("6 more lines");
   }, 30_000);
 });
