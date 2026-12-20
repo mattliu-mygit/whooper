@@ -264,8 +264,32 @@ pub fn run_captured(command: &mut Command, limit: Option<Duration>) -> std::io::
     })
 }
 
-fn alive(group: i32) -> bool {
-    unsafe { libc::kill(-group, 0) == 0 }
+/// Whether a process of any of groups still runs. A signal to a group reaches only its live processes
+/// on macOS, but on Linux a zombie counts too, such as the child that led the group and waits for its
+/// wait: so there, when a group answers, ps says whether any of its processes is more than a zombie.
+/// Were the zombie counted, every stop would wait out its 4 and 2 seconds on Linux.
+fn alive(groups: &BTreeSet<i32>) -> bool {
+    let answering: BTreeSet<i32> = groups
+        .iter()
+        .copied()
+        .filter(|&g| unsafe { libc::kill(-g, 0) == 0 })
+        .collect();
+    if answering.is_empty() || cfg!(target_os = "macos") {
+        return !answering.is_empty();
+    }
+    let Ok(out) = Command::new("/bin/ps")
+        .args(["-A", "-o", "pgid=", "-o", "stat="])
+        .output()
+    else {
+        return true;
+    };
+    String::from_utf8_lossy(&out.stdout).lines().any(|l| {
+        let mut f = l.split_whitespace();
+        f.next()
+            .and_then(|g| g.parse().ok())
+            .is_some_and(|g| answering.contains(&g))
+            && f.next().is_some_and(|stat| !stat.starts_with('Z'))
+    })
 }
 
 /// The process groups below groups: the group of each process in them and of each process those
@@ -348,16 +372,15 @@ pub fn stop_tree(group: i32) {
     }
     let mut groups = below(&BTreeSet::from([group]));
     groups.insert(group);
-    let left = |groups: &BTreeSet<i32>| groups.iter().any(|&g| alive(g));
-    if !left(&groups) {
+    if !alive(&groups) {
         return;
     }
     unsafe { libc::kill(-group, libc::SIGTERM) };
     let deadline = Instant::now() + TERM_GRACE;
-    while left(&groups) && Instant::now() < deadline {
+    while alive(&groups) && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(50));
     }
-    if !left(&groups) {
+    if !alive(&groups) {
         return;
     }
     loop {
@@ -375,7 +398,7 @@ pub fn stop_tree(group: i32) {
         unsafe { libc::kill(-g, libc::SIGKILL) };
     }
     let deadline = Instant::now() + Duration::from_secs(2);
-    while left(&groups) && Instant::now() < deadline {
+    while alive(&groups) && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(50));
     }
 }
