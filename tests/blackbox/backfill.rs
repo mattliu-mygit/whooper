@@ -368,11 +368,19 @@ fn a_backfill_holds_no_lock_reviews_and_asks_wait_for_and_says_when_origin_fails
     let w = Whooper::new();
     let h = history(&w);
     add_cache(&w, "history_days = 100");
-    // An origin that answers each backfill request 2 seconds late, or not at all.
+    // An origin that holds each backfill request until the file ORIGIN_SLOW names exists, saying so
+    // in waiting, or that answers none.
     let slow = w.root().join("slow-upload-pack");
+    let (waiting, answer) = (
+        w.root().join("origin-waiting"),
+        w.root().join("origin-answers"),
+    );
     script(
         &slow,
-        "[ -n \"$ORIGIN_FAILS\" ] && { echo 'fatal: the origin is down' >&2; exit 1; }\n[ -n \"$ORIGIN_SLOW\" ] && sleep 2\nexec git upload-pack \"$@\"",
+        &format!(
+            "[ -n \"$ORIGIN_FAILS\" ] && {{ echo 'fatal: the origin is down' >&2; exit 1; }}\nif [ -n \"$ORIGIN_SLOW\" ]; then touch '{}'; while [ ! -e \"$ORIGIN_SLOW\" ]; do sleep 0.05; done; fi\nexec git upload-pack \"$@\"",
+            waiting.display()
+        ),
     );
     w.git(
         &h.clone,
@@ -382,22 +390,28 @@ fn a_backfill_holds_no_lock_reviews_and_asks_wait_for_and_says_when_origin_fails
     let log = w.root().join("backfill.log");
     let mut backfill = Started::spawn(
         w.command(&["backfill"])
-            .env("ORIGIN_SLOW", "1")
+            .env("ORIGIN_SLOW", &answer)
             .stdout(fs::File::create(&log).unwrap()),
     );
-    std::thread::sleep(Duration::from_millis(500));
-    let asked = Instant::now();
-    let read = w.ok(&["ask-read", "git", REPO, "log", "--format=%s", "-1"]);
-    assert_eq!(read.trim(), "change");
-    assert!(
-        asked.elapsed() < Duration::from_secs(2),
-        "{:?}",
-        asked.elapsed()
+    wait_for("the backfill to ask origin", || waiting.exists());
+    // The read ends while origin holds the backfill's fetch, so it waited on no lock the backfill holds.
+    let mut read = Started::spawn(
+        w.command(&["ask-read", "git", REPO, "log", "--format=%s", "-1"])
+            .stdout(std::process::Stdio::piped()),
     );
+    assert_eq!(
+        ends(&mut read, 30),
+        Some(0),
+        "the read waited for the backfill"
+    );
+    let mut said = String::new();
+    std::io::Read::read_to_string(&mut read.stdout.take().unwrap(), &mut said).unwrap();
+    assert_eq!(said.trim(), "change");
     assert!(
         backfill.try_wait().unwrap().is_none(),
         "the backfill was still fetching"
     );
+    fs::write(&answer, "").unwrap();
     assert_eq!(ends(&mut backfill, 30), Some(0));
     assert!(
         fs::read_to_string(&log)
