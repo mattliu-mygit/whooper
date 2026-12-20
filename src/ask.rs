@@ -718,6 +718,7 @@ fn save_queue(run: &Path, n: &str, questions: &[String], as_json: bool) -> Resul
 
 /// How long whooper ask --stop waits for the ask it signalled to save its record before it kills it: the
 /// ask stops its agent's process tree within 6 seconds (proc::stop_tree), then writes the record.
+/// proc::give_up_after scales it in the tests.
 pub(crate) const STOP_WAIT: Duration = Duration::from_secs(8);
 
 /// whooper ask <run-id> --stop <n> [--json]: stops ask n while its agent answers, keeping its answer so
@@ -760,7 +761,7 @@ fn stop_ask(run: &Path, run_id: &str, n: &str, as_json: bool) -> Result<()> {
     };
     unsafe { libc::kill(pid as i32, libc::SIGTERM) };
     let asking = || fsx::read_json(&path).is_some_and(|r| r["status"] == "asking");
-    let deadline = std::time::Instant::now() + STOP_WAIT;
+    let deadline = std::time::Instant::now() + proc::give_up_after(STOP_WAIT);
     while asking() && crate::lock::runs(pid, "whooper-ask") && std::time::Instant::now() < deadline
     {
         std::thread::sleep(Duration::from_millis(50));

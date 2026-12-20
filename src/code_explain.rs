@@ -501,7 +501,7 @@ fn stop_explaining(run: &Path, record: &Path) -> Result<String> {
     };
     unsafe { libc::kill(pid as i32, libc::SIGTERM) };
     let working = || fsx::read_json(record).is_some_and(|r| r["status"] == "explaining");
-    let deadline = std::time::Instant::now() + crate::ask::STOP_WAIT;
+    let deadline = std::time::Instant::now() + proc::give_up_after(crate::ask::STOP_WAIT);
     while working() && crate::lock::runs(pid, TAG) && std::time::Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(50));
     }

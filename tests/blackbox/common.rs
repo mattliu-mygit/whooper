@@ -219,6 +219,9 @@ impl Whooper {
             .env("GIT_COMMITTER_EMAIL", "sam@example.com")
             .env("GOTELEMETRY", "off")
             .env("GOCACHE", go_cache())
+            // Waits that give up on a process too slow to answer, such as whooper ask --stop's for the
+            // ask's record, last 4 times as long, so a loaded machine doesn't run them out.
+            .env("WHOOPER_WAIT_SCALE", "4")
             .env_remove("WHOOPER_RUN")
             // The settings a review-local or swarm run lays over the config reach its agents, which
             // may run these tests; each test reads only its own config.

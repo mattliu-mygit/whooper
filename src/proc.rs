@@ -319,6 +319,19 @@ fn below(groups: &BTreeSet<i32>) -> BTreeSet<i32> {
         .collect()
 }
 
+/// wait, for a wait whose end means a process failed to do what it should have by then, such as an
+/// ask that saved no record after its stop, times WHOOPER_WAIT_SCALE when that is a number above 1.
+/// The black-box tests set it, so a loaded machine's slow process starts don't run such waits out;
+/// unset, the wait is as given.
+pub fn give_up_after(wait: Duration) -> Duration {
+    let scale = std::env::var("WHOOPER_WAIT_SCALE")
+        .ok()
+        .and_then(|s| s.parse::<f64>().ok())
+        .filter(|s| s.is_finite() && *s > 1.0)
+        .unwrap_or(1.0);
+    wait.mul_f64(scale)
+}
+
 /// How long stop_tree and stop_process wait after their TERM before they SIGKILL what is left: under
 /// the 5 seconds Prompting Time gives whooper run between its TERM and its SIGKILL, so whooper run's
 /// own stop ends what it started first.

@@ -828,7 +828,7 @@ fn stop_job(job: Job, run: &Path) -> Result<String> {
     };
     unsafe { libc::kill(pid as i32, libc::SIGTERM) };
     let working_now = || fsx::read_json(&path).is_some_and(|r| r["status"] == working);
-    let deadline = std::time::Instant::now() + crate::ask::STOP_WAIT;
+    let deadline = std::time::Instant::now() + proc::give_up_after(crate::ask::STOP_WAIT);
     while working_now() && crate::lock::runs(pid, job.tag()) && std::time::Instant::now() < deadline
     {
         std::thread::sleep(Duration::from_millis(50));

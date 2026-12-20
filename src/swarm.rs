@@ -72,7 +72,8 @@ pub const FIXES: Angle = Angle {
 /// How many agents a swarm starts when the command does not say.
 pub const DEFAULT_AGENTS: usize = 4;
 
-/// How long a started ask has to write its record before whooper swarm gives up on it.
+/// How long a started ask has to write its record before whooper swarm gives up on it;
+/// proc::give_up_after scales it in the tests.
 const RECORD_WAIT: Duration = Duration::from_secs(60);
 
 /// What every swarm agent's brief asks after its angle.
@@ -372,11 +373,11 @@ pub fn start_ask(
                 }
             )));
         }
-        if waited.elapsed() > RECORD_WAIT {
+        if waited.elapsed() > proc::give_up_after(RECORD_WAIT) {
             return Err(die(format!(
                 "the {name} agent's ask, process {}, wrote no record in {} s",
                 child.id(),
-                RECORD_WAIT.as_secs()
+                proc::give_up_after(RECORD_WAIT).as_secs()
             )));
         }
         std::thread::sleep(Duration::from_millis(100));
