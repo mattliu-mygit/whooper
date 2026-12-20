@@ -14,10 +14,6 @@ use serde_json::{Value, json};
 /// than one (4 s) on a loaded Mac.
 pub(crate) const STOP_TOOK: Duration = Duration::from_secs(7);
 
-fn pid_in(path: &Path) -> i32 {
-    fs::read_to_string(path).unwrap().trim().parse().unwrap()
-}
-
 fn kill_groups(pids: &[i32]) {
     for &pid in pids {
         unsafe {

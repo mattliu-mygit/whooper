@@ -146,10 +146,6 @@ fn pick(value: &Value, keys: &[&str]) -> Value {
     )
 }
 
-fn pid_in(path: &Path) -> i32 {
-    fs::read_to_string(path).unwrap().trim().parse().unwrap()
-}
-
 /// Go code that writes the test's process ID to pid and then waits a minute.
 fn go_waits(pid: &Path) -> String {
     format!(

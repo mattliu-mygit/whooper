@@ -850,6 +850,25 @@ pub fn as_root() -> bool {
     unsafe { libc::geteuid() == 0 }
 }
 
+/// The process ID a test's program wrote to path. It waits up to 10 seconds for one: a shell's
+/// `echo $$ > path` makes the file empty before it writes, so a test that waited for the file alone
+/// can read it between the two.
+pub fn pid_in(path: &Path) -> i32 {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let read = fs::read_to_string(path);
+        if let Some(pid) = read.as_ref().ok().and_then(|t| t.trim().parse().ok()) {
+            return pid;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "no process ID in {}: {read:?}",
+            path.display()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// Whether process pid is still running (or not yet reaped).
 pub fn alive(pid: i32) -> bool {
     unsafe { libc::kill(pid, 0) == 0 }
