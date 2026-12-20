@@ -150,7 +150,9 @@ fn reset(tree: &Path, commit: &str, keep_packages: bool) -> bool {
         let mut installs = vec![];
         crate::clean::find_node_modules(tree, &mut installs);
         for install in installs {
-            let made = fs::metadata(&install).and_then(|m| m.created());
+            // A file system without birth times, such as Linux's virtiofs, gives the last change to
+            // the folder's own entries instead, which an install that adds or drops a package sets.
+            let made = fs::metadata(&install).and_then(|m| m.created().or_else(|_| m.modified()));
             let young = made.is_ok_and(|t| t.elapsed().is_ok_and(|age| age <= PACKAGES_KEPT));
             if let (true, Ok(path)) = (young, install.strip_prefix(tree)) {
                 keep.push("-e".to_string());
