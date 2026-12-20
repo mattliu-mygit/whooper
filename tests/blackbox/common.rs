@@ -717,19 +717,45 @@ impl Drop for Holder {
 }
 
 /// The user's Go build cache, which every test shares so go builds the standard library once, not
-/// once a test; a throwaway folder when there is no go.
+/// once a test; a throwaway folder when there is no go. The first call fills it with what the tests'
+/// Go code imports, test and coverage builds included, so a test that times a real go test, such as
+/// a step's time limit, doesn't time building the standard library too: a review's environment
+/// starts with none of the cache, which lies outside the /workspace its snapshot keeps.
 pub fn go_cache() -> PathBuf {
     static CACHE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     CACHE
         .get_or_init(|| {
-            Command::new("go")
+            let cache = Command::new("go")
                 .args(["env", "GOCACHE"])
                 .output()
                 .ok()
                 .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
                 .filter(|p| !p.is_empty())
-                .map(PathBuf::from)
-                .unwrap_or_else(|| std::env::temp_dir().join("whooper-test-go-cache"))
+                .map(PathBuf::from);
+            let Some(cache) = cache else {
+                return std::env::temp_dir().join("whooper-test-go-cache");
+            };
+            let module = tempfile::tempdir().unwrap();
+            fs::write(module.path().join("go.mod"), "module warm\n\ngo 1.21\n").unwrap();
+            fs::write(
+                module.path().join("warm_test.go"),
+                "package warm\n\nimport (\n\t\"encoding/json\"\n\t\"fmt\"\n\t\"os\"\n\t\"strconv\"\n\t\"testing\"\n\t\"time\"\n)\n\nfunc TestWarm(t *testing.T) {\n\t_, _ = json.Marshal(fmt.Sprint(os.Getpid(), strconv.Itoa(1), time.Second))\n}\n",
+            )
+            .unwrap();
+            for cover in [&["-cover"][..], &[]] {
+                let _ = Command::new("go")
+                    .args(["test", "-count=1"])
+                    .args(cover)
+                    .arg(".")
+                    .current_dir(module.path())
+                    .env("GOCACHE", &cache)
+                    .env("GOTOOLCHAIN", "local")
+                    .env("GOTELEMETRY", "off")
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status();
+            }
+            cache
         })
         .clone()
 }
