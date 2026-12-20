@@ -503,7 +503,7 @@ fn pr_checks_a_head_out_read_only_once_per_commit_and_leaves_the_clone_as_it_was
     assert_eq!(fs::read_to_string(tree.join("src/b.txt")).unwrap(), "b\n");
     assert!(!tree.join(".git").exists());
     assert_eq!(writable(&tree), Vec::<PathBuf>::new());
-    assert!(fs::write(tree.join("new.txt"), "x").is_err());
+    assert!(as_root() || fs::write(tree.join("new.txt"), "x").is_err());
     // The clone's worktrees and index stay as they were, and no partial checkout is left.
     assert_eq!(
         w.git(&clone, &["worktree", "list", "--porcelain"]),

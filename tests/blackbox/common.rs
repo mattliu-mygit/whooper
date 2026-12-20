@@ -608,13 +608,20 @@ impl Drop for Whooper {
 
 /// The processes still running whose command line or environment names folder: a whooper command
 /// the test started has HOME=<folder>/home, and a fake runs as bash <folder>/bin/<name>. ps shows no
-/// environment for macOS's own programs, such as a fake's sleep, so those go unseen; Started's process
-/// group stops them.
+/// environment for macOS's own programs, such as a fake's sleep, so those go unseen there; Started's
+/// process group stops them. The BSD form `axeww` shows the environment on both macOS and Linux, whose
+/// procps refuses macOS's `-E`.
 fn running_in(folder: &Path) -> Vec<i32> {
     let out = Command::new("ps")
-        .args(["-Eww", "-ax", "-o", "pid=,command="])
+        .args(["axeww", "-o", "pid=,command="])
         .output()
         .unwrap();
+    // A ps that refuses its flags would print nothing and so pass every test.
+    assert!(
+        out.status.success(),
+        "ps: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let mark = format!("{}/", folder.display());
     String::from_utf8_lossy(&out.stdout)
         .lines()
@@ -740,6 +747,12 @@ pub fn path_without(names: &[&str]) -> String {
         })
         .collect::<Vec<_>>()
         .join(":")
+}
+
+/// Whether the tests run as root, as a review's tests do in a provider's environment, where a
+/// folder's missing write permission stops no write.
+pub fn as_root() -> bool {
+    unsafe { libc::geteuid() == 0 }
 }
 
 /// Whether process pid is still running (or not yet reaped).

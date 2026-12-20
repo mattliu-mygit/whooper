@@ -3,6 +3,7 @@
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 
 use crate::common::*;
@@ -741,15 +742,30 @@ fn set_writes_through_a_link_and_keeps_the_files_mode() {
 fn a_failed_write_leaves_the_old_file_and_no_temporary_file() {
     let w = Whooper::new();
     use_config(&w, &example());
-    let folder = w.config.parent().unwrap().to_path_buf();
-    fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).unwrap();
-    let out = w.run(&[
+    // A file size limit of 0 fails the write after the temporary file exists, as a full disk would. A
+    // read-only folder can't stand in: root, which a review on a provider runs the tests as, writes
+    // there anyway.
+    let mut settings = w.command(&[
         "settings",
         "set",
         r#"{"schedule": {"interval_minutes": 30}}"#,
     ]);
-    fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
-    assert_eq!(out.status.code(), Some(1));
+    unsafe {
+        settings.pre_exec(|| {
+            libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
+            let none = libc::rlimit {
+                rlim_cur: 0,
+                rlim_max: libc::RLIM_INFINITY,
+            };
+            if libc::setrlimit(libc::RLIMIT_FSIZE, &none) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let out = settings.output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", err(&out));
+    assert!(err(&out).contains("/config/.config.toml."), "{}", err(&out));
     assert_eq!(config_text(&w), example());
     assert_eq!(config_folder(&w), ["config.toml", "notes.md", "notify.sh"]);
 }

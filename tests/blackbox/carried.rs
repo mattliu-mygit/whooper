@@ -194,7 +194,7 @@ fn without_an_entry_it_keeps_a_draft_moves_by_line_or_starts_left_out_when_its_l
         {"from": "you-1", "status": "still_applies", "path": "a.txt", "side": "RIGHT", "line": 9},
         {"from": "you-9", "status": "fixed", "path": "a.txt", "side": "RIGHT", "reason": "Fixed in a1b2c3d: gone"}]});
     let edit = format!(
-        "sed -i '' 's/Why 15b, Sam?/Why 15b, Sam, again?/' '{}'",
+        "perl -pi -e 's/Why 15b, Sam\\?/Why 15b, Sam, again?/' '{}'",
         earlier.join("drafts.json").display()
     );
     let run = review(&r, &second, entries, &edit);
