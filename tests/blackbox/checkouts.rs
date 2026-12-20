@@ -126,24 +126,32 @@ fn reviews_one_after_another_reuse_one_checkout_folder_and_find_only_their_own_c
     );
 }
 
-#[test]
-fn a_checkout_folder_keeps_its_node_modules_folders_and_drops_every_other_file_a_review_made() {
+/// A node_modules folder the repo commits, as a JavaScript GitHub Action does.
+const ACTION: (&str, &str) = ("action/node_modules/dep/index.js", "module.exports = 1;\n");
+
+/// A PR whose repo commits ACTION and has a setup script that installs its packages, so each review's
+/// setup brings them up to date, and a first review whose agent leaves installs and a build as a
+/// setup script's installs and a build leave them. Returns the Whooper, the PR's item, and the head
+/// checkout's folder.
+fn installed_review() -> (Whooper, PathBuf, PathBuf) {
     let w = Whooper::new();
-    // A node_modules folder the repo commits, as a JavaScript GitHub Action does.
-    let action = ("action/node_modules/dep/index.js", "module.exports = 1;\n");
-    let (item, _) = w.pull_request(&[("a.txt", "1\n"), action], &[("a.txt", "2\n"), action]);
-    // A repo whose setup script installs its packages, so each review's setup brings them up to date.
+    let (item, _) = w.pull_request(&[("a.txt", "1\n"), ACTION], &[("a.txt", "2\n"), ACTION]);
     script(&w.root().join("config/setup.sh"), "true");
     w.set_config(
         "[repos.\"sample-org/plain-repo\"]\n",
         "[repos.\"sample-org/plain-repo\"]\nsetup = \"setup.sh\"\n",
     );
-    // As a setup script's installs and a build leave them.
     w.fake_claude(
         "for f in node_modules/a/index.js web/node_modules/b/index.js dist/out.js; do mkdir -p \"$WHOOPER_HEAD/${f%/*}\"; echo x > \"$WHOOPER_HEAD/$f\"; done;",
     );
     review(&w, &item);
     let head = checkout_folder(&w, 0).join("head");
+    (w, item, head)
+}
+
+#[test]
+fn a_checkout_folder_keeps_its_node_modules_folders_and_drops_every_other_file_a_review_made() {
+    let (w, item, head) = installed_review();
     assert!(head.join("node_modules/a/index.js").exists());
     assert!(head.join("web/node_modules/b/index.js").exists());
     assert!(!head.join("dist").exists());
@@ -155,8 +163,12 @@ fn a_checkout_folder_keeps_its_node_modules_folders_and_drops_every_other_file_a
         "index.js\n"
     );
     assert!(checkout_folder(&w, 0).join("last-used").is_file());
+}
 
-    // Packages installed over a day ago go too, as an install can drift from the lockfile meanwhile.
+#[test]
+fn a_checkout_folder_drops_packages_installed_over_a_day_ago_but_not_the_ones_the_repo_commits() {
+    // As an install can drift from the lockfile meanwhile.
+    let (w, item, head) = installed_review();
     for folder in ["node_modules", "web/node_modules", "action/node_modules"] {
         let out = std::process::Command::new("touch")
             .args(["-t", "202001010000"])
@@ -167,7 +179,7 @@ fn a_checkout_folder_keeps_its_node_modules_folders_and_drops_every_other_file_a
     }
     w.fake_claude(&format!(
         "ls \"$WHOOPER_HEAD/{}\" > \"${{0%/*}}/tracked\" 2>&1;",
-        action.0
+        ACTION.0
     ));
     review(&w, &item);
     assert!(!head.join("node_modules").exists());
@@ -178,14 +190,13 @@ fn a_checkout_folder_keeps_its_node_modules_folders_and_drops_every_other_file_a
             .unwrap()
             .contains("No such file")
     );
-    w.fake_claude(
-        "for f in node_modules/a/index.js; do mkdir -p \"$WHOOPER_HEAD/${f%/*}\"; echo x > \"$WHOOPER_HEAD/$f\"; done;",
-    );
-    review(&w, &item);
-    assert!(head.join("node_modules/a/index.js").exists());
+}
 
-    // Without a setup script nothing would bring them up to date, so the next review starts
-    // without them.
+#[test]
+fn without_a_setup_script_the_next_review_starts_without_the_installs() {
+    // Nothing would bring them up to date.
+    let (w, item, head) = installed_review();
+    assert!(head.join("node_modules/a/index.js").exists());
     w.set_config(
         "[repos.\"sample-org/plain-repo\"]\nsetup = \"setup.sh\"\n",
         "[repos.\"sample-org/plain-repo\"]\n",

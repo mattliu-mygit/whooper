@@ -351,8 +351,10 @@ fn a_retraction_left_out_in_an_unsubmitted_follow_up_starts_left_out_in_the_next
     assert_eq!(retraction_choice(&r, &again), (json!(false), false));
     let last = follow_up_of_round_2(&r, &push(&r, 4), &third);
     assert_eq!(retraction_choice(&r, &last), (json!(false), false));
+}
 
-    // Discarded there instead, it starts discarded.
+#[test]
+fn a_retraction_discarded_in_an_unsubmitted_follow_up_starts_discarded_in_the_next() {
     let (r, follow, second) = found_wrong();
     let first_id = follow.file_name().unwrap().to_str().unwrap();
     r.w.ok(&["draft", first_id, "remove", "retract-r2-c1"]);
