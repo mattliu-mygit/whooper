@@ -41,8 +41,8 @@ enum End {
 }
 
 /// Runs starts_whooper_run_and_waits in a test process of its own, ends that process as end says,
-/// and fails unless the whooper run it started ends too, killing the run and deleting its folder
-/// when it doesn't.
+/// and fails unless the whooper run it started ends too, killing the run when it doesn't; then
+/// deletes the run's folder, which a killed test process leaves.
 fn whooper_run_ends_with_its_test(end: End) {
     let scratch = tempfile::tempdir().unwrap();
     let say = scratch.path().join("said");
@@ -81,8 +81,9 @@ fn whooper_run_ends_with_its_test(end: End) {
     let ended = ends_within(pid, 12);
     if !ended {
         unsafe { libc::killpg(pid, libc::SIGKILL) };
-        let _ = fs::remove_dir_all(root);
     }
+    // A test process that a signal ended never dropped its Whooper, whose folder stays.
+    let _ = fs::remove_dir_all(root);
     assert!(
         ended,
         "the test ended ({status}) and left whooper run, process {pid}, running"

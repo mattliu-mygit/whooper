@@ -638,10 +638,10 @@ pub struct Started(pub Child, Child);
 /// then sends the group a TERM, and a SIGKILL to what is left 8 seconds later, as Started's drop does.
 const WATCHDOG: &str = r#"trap '' INT HUP TERM
 read -r _
-kill -TERM -- "-$1" 2>/dev/null
+kill -TERM "-$1" 2>/dev/null
 n=0
-while kill -0 -- "-$1" 2>/dev/null && [ "$n" -lt 80 ]; do sleep 0.1; n=$((n + 1)); done
-kill -KILL -- "-$1" 2>/dev/null"#;
+while kill -0 "-$1" 2>/dev/null && [ "$n" -lt 80 ]; do sleep 0.1; n=$((n + 1)); done
+kill -KILL "-$1" 2>/dev/null"#;
 
 impl Started {
     pub fn spawn(command: &mut Command) -> Started {
