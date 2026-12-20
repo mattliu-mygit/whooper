@@ -319,6 +319,12 @@ fn below(groups: &BTreeSet<i32>) -> BTreeSet<i32> {
         .collect()
 }
 
+/// How long stop_tree and stop_process wait after their TERM before they SIGKILL what is left: under
+/// the 5 seconds Prompting Time gives whooper run between its TERM and its SIGKILL, so whooper run's
+/// own stop ends what it started first.
+const TERM_GRACE: Duration = Duration::from_secs(4);
+const _: () = assert!(TERM_GRACE.as_millis() < 5000);
+
 /// Stops the process group group and every group below it: a TERM to the group, up to 4 seconds for
 /// it all to end, under the 5 Prompting Time gives whooper run between its TERM and its SIGKILL, then
 /// SIGSTOP to what is left until no new group appears, and a SIGKILL to all of it, and up to 2 seconds
@@ -334,7 +340,7 @@ pub fn stop_tree(group: i32) {
         return;
     }
     unsafe { libc::kill(-group, libc::SIGTERM) };
-    let deadline = Instant::now() + Duration::from_secs(4);
+    let deadline = Instant::now() + TERM_GRACE;
     while left(&groups) && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -401,7 +407,7 @@ pub fn stop_process(pid: i32) {
     for p in running {
         unsafe { libc::kill(p, libc::SIGTERM) };
     }
-    let deadline = Instant::now() + Duration::from_secs(4);
+    let deadline = Instant::now() + TERM_GRACE;
     while !tree().is_empty() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(50));
     }

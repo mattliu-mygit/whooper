@@ -744,6 +744,19 @@ pub fn alive(pid: i32) -> bool {
     unsafe { libc::kill(pid, 0) == 0 }
 }
 
+/// Whether process pid still runs: alive and not a zombie, an ended process whose parent has not yet
+/// read its status, as one whose parent just ended is until launchd or init reaps it.
+pub fn running(pid: i32) -> bool {
+    alive(pid)
+        && Command::new("/bin/ps")
+            .args(["-o", "stat=", "-p", &pid.to_string()])
+            .output()
+            .is_ok_and(|out| {
+                let stat = String::from_utf8_lossy(&out.stdout);
+                !stat.trim().is_empty() && !stat.trim_start().starts_with('Z')
+            })
+}
+
 /// Waits up to seconds for process pid to end, and returns whether it did.
 pub fn ends_within(pid: i32, seconds: u64) -> bool {
     let deadline = Instant::now() + Duration::from_secs(seconds);

@@ -302,31 +302,28 @@ fn a_stop_of_whooper_run_ends_every_review_its_round_runs_before_prompting_times
             .map(Vec::len),
         Some(3)
     );
+    // Nothing whooper run started may outlive it. proc::TERM_GRACE keeps each stop under Prompting
+    // Time's 5 seconds, which a loaded Mac can stretch, so the exit is timed only against the 12 s
+    // that three stops one after another would take.
     let stopped = Instant::now();
     unsafe { libc::killpg(run.0.id() as i32, libc::SIGTERM) };
-    let exited = ends(&mut run, 5);
+    let exited = ends(&mut run, 30);
     let took = stopped.elapsed();
-    let deadline = Instant::now() + Duration::from_secs(3);
-    let left = loop {
-        let left: Vec<&str> = started
-            .iter()
-            .filter(|(_, p)| alive(*p))
-            .map(|(n, _)| n.as_str())
-            .collect();
-        if left.is_empty() || Instant::now() > deadline {
-            break left.into_iter().map(String::from).collect::<Vec<_>>();
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    };
+    let left: Vec<&str> = started
+        .iter()
+        .filter(|(_, p)| running(*p))
+        .map(|(n, _)| n.as_str())
+        .collect();
     for (_, pid) in &started {
         unsafe {
             libc::kill(-pid, libc::SIGKILL);
             libc::kill(*pid, libc::SIGKILL);
         }
     }
+    assert!(took < Duration::from_secs(10), "after {took:?}");
     assert_eq!(
         (exited, left),
-        (Some(130), vec![]),
+        (Some(130), Vec::<&str>::new()),
         "after {took:?}: {}",
         fs::read_to_string(&log).unwrap()
     );

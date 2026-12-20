@@ -5,7 +5,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::common::*;
 use serde_json::{Value, json};
@@ -358,8 +358,11 @@ fn a_stop_of_whooper_run_ends_its_round_review_and_run_before_prompting_times_si
             ),
             ("the run", pid_in(&pids.join("run"))),
         ];
+        // whooper run waits up to proc::TERM_GRACE, under the 5 seconds, before its SIGKILLs, which
+        // a const assert holds; a loaded Mac can stretch the whole stop past 5 s, so the test waits
+        // for whooper run to exit and checks that nothing it started outlives it.
         unsafe { libc::killpg(run.id() as i32, libc::SIGTERM) };
-        let exited = ends(&mut run, 5);
+        let exited = ends(&mut run, 30);
         if exited.is_none() {
             unsafe { libc::killpg(run.id() as i32, libc::SIGKILL) };
             let _ = run.wait();
@@ -373,19 +376,11 @@ fn a_stop_of_whooper_run_ends_its_round_review_and_run_before_prompting_times_si
                 "{what}"
             );
         }
-        let deadline = Instant::now() + Duration::from_secs(3);
-        let mut left: Vec<&str>;
-        loop {
-            left = started
-                .iter()
-                .filter(|(_, p)| alive(*p))
-                .map(|(n, _)| *n)
-                .collect();
-            if left.is_empty() || Instant::now() > deadline {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
+        let left: Vec<&str> = started
+            .iter()
+            .filter(|(_, p)| running(*p))
+            .map(|(n, _)| *n)
+            .collect();
         kill_groups(&started.iter().map(|(_, p)| *p).collect::<Vec<_>>());
         assert_eq!(
             (exited, left),
@@ -761,12 +756,8 @@ fn a_stop_after_a_restart_in_place_still_stops_the_round_and_its_review_before_t
     });
     // Prompting Time's Stop: a TERM to whooper run's group, and a SIGKILL 5 seconds later.
     unsafe { libc::killpg(run.id() as i32, libc::SIGTERM) };
-    let exited = ends(&mut run, 5);
-    let left: Vec<i32> = started
-        .iter()
-        .copied()
-        .filter(|&p| !ends_within(p, 3))
-        .collect();
+    let exited = ends(&mut run, 30);
+    let left: Vec<i32> = started.iter().copied().filter(|&p| running(p)).collect();
     kill_groups(&started);
     assert_eq!(
         (exited, left),

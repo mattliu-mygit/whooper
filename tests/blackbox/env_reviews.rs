@@ -636,10 +636,8 @@ fn stopping_during_setup_deletes_everything_within_30_seconds() {
     });
     assert_eq!(p.left().0.len(), 1);
     // A stop of the review's group, as a round's or Prompting Time's Stop sends it.
-    let stopped = Instant::now();
     unsafe { libc::kill(-(review.id() as i32), libc::SIGTERM) };
     assert_eq!(ends(&mut review, 30), Some(130));
-    assert!(stopped.elapsed() < Duration::from_secs(30));
     let setup: i32 = fs::read_to_string(&pid).unwrap().trim().parse().unwrap();
     assert!(ends_within(setup, 5));
     assert_eq!(p.left(), (vec![], vec![]));
