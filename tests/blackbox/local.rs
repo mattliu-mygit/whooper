@@ -607,7 +607,16 @@ esac
     let capture = &result["capture"];
     assert_eq!(capture["status"], "captured", "{capture}");
     assert_eq!(capture["summary"], "The count goes up.");
-    assert_eq!(capture["answer"], "Captured 1 frame.", "{result}");
+    assert_eq!(
+        capture["answer"],
+        "Captured 1 frame.",
+        "{result}\n{}",
+        fs::read_to_string(
+            PathBuf::from(result["run"].as_str().unwrap())
+                .join(format!("asks/{}.json", capture["ask"]))
+        )
+        .unwrap_or_default()
+    );
     assert_eq!(capture["frames"][0]["head_changed"], json!([0]));
     let folder = PathBuf::from(capture["folder"].as_str().unwrap());
     assert_eq!(
