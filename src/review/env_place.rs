@@ -126,6 +126,16 @@ pub const SETUP_LIMIT: Duration = Duration::from_secs(20 * 60);
 /// The most of the repository's tar one put carries: the contract's 64 MiB for one put's tar,
 /// less room for the tar that wraps each part (its header, padding, and end).
 const PUT_PART: usize = 64 * 1024 * 1024 - 64 * 1024;
+
+/// PUT_PART, or the size WHOOPER_PUT_PART_BYTES gives when smaller: the black-box tests set it, so a
+/// test of a repository in parts puts megabytes, not 65 MiB.
+fn put_part() -> usize {
+    std::env::var("WHOOPER_PUT_PART_BYTES")
+        .ok()
+        .and_then(|s| s.parse::<usize>().ok())
+        .filter(|&n| n > 0 && n < PUT_PART)
+        .unwrap_or(PUT_PART)
+}
 /// Where the repository's tar goes, in parts, before the checkouts unpack it: in /workspace, the only
 /// folder every provider's commands and puts agree on, and removed before anything snapshots it.
 const PARTS_AT: &str = "/workspace/.whooper-repo";
@@ -817,7 +827,7 @@ impl Place {
         let stopped = || proc::stopping() || Instant::now() >= deadline;
         // One put carries at most 64 MiB, and a repository's tar may be larger, as example-org/example-monorepo's
         // (109 MB), so it goes in parts, one after another, which the checkouts join and unpack.
-        for (n, part) in repo.chunks(PUT_PART).enumerate() {
+        for (n, part) in repo.chunks(put_part()).enumerate() {
             self.provider
                 .put_within(
                     id,
@@ -1795,6 +1805,12 @@ pub fn network(hosts: &[String]) -> Network {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_whole_part_and_its_tar_fit_one_puts_64_mib() {
+        let tar = part_tar(0, &vec![0; PUT_PART]).unwrap();
+        assert!(tar.len() <= 64 * 1024 * 1024, "{}", tar.len());
+    }
 
     #[test]
     fn the_owner_is_the_same_through_a_link_to_the_state_folder() {

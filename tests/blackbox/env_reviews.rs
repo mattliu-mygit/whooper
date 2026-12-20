@@ -891,13 +891,15 @@ pub(crate) fn only_run(p: &OnProvider) -> PathBuf {
 
 #[test]
 fn a_repository_over_one_puts_64_mib_goes_in_parts_that_the_checkouts_join() {
-    // 65 MiB of bytes git can't compress, in the merge base and so the head, puts the shallow
-    // repository's tar over the 64 MiB one put may carry.
+    // Parts of 1 MiB here (WHOOPER_PUT_PART_BYTES) stand for the 64 MiB one put may carry, which a
+    // unit test holds a whole part's tar to (env_place::tests): 1.5 MiB of bytes git can't
+    // compress, in the merge base and so the head, puts the shallow repository's tar over one part.
+    const PART: usize = 1024 * 1024;
     let w = Whooper::new();
     let origin = w.root().join("origin");
     fs::create_dir_all(&origin).unwrap();
     let mut x: u64 = 0x9E37_79B9_7F4A_7C15;
-    let big: Vec<u8> = (0..65 * 1024 * 1024 / 8)
+    let big: Vec<u8> = (0..3 * PART / 2 / 8)
         .flat_map(|_| {
             x ^= x << 13;
             x ^= x >> 7;
@@ -917,7 +919,11 @@ fn a_repository_over_one_puts_64_mib_goes_in_parts_that_the_checkouts_join() {
             "true",
         )),
     );
-    let out = p.review();
+    let out = p
+        .command()
+        .env("WHOOPER_PUT_PART_BYTES", PART.to_string())
+        .output()
+        .unwrap();
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(
         !out.status.success() && err.contains("exited 3 in the setup environment"),
@@ -927,14 +933,17 @@ fn a_repository_over_one_puts_64_mib_goes_in_parts_that_the_checkouts_join() {
     assert!(setup.contains(&big.len().to_string()), "{setup}");
     assert!(setup.contains("same\n"), "{setup}");
     assert!(!setup.contains(".whooper-repo"), "{setup}");
-    // Each put carried at most 64 MiB, which the fake provider holds them to, as the contract says.
-    let log = fs::read_to_string(p.w.root().join("provider.log")).unwrap();
-    let parts = log
-        .lines()
-        .filter(|l| l.starts_with("> ") && l.contains(r#""method":"put""#))
-        .filter(|l| l.contains(r#""path":"/workspace/.whooper-repo""#))
-        .count();
-    assert_eq!(parts, 2);
+    // Two puts, each a part and its tar's wrapping.
+    let puts: Vec<usize> = p
+        .messages()
+        .into_iter()
+        .filter(|(way, m)| {
+            *way == '>' && m["method"] == "put" && m["params"]["path"] == "/workspace/.whooper-repo"
+        })
+        .map(|(_, m)| m["params"]["tar_base64"].as_str().unwrap().len() / 4 * 3)
+        .collect();
+    assert_eq!(puts.len(), 2, "{puts:?}");
+    assert!(puts.iter().all(|&n| n <= PART + 64 * 1024), "{puts:?}");
     assert_eq!(p.left(), (vec![], vec![]));
 }
 
