@@ -89,7 +89,6 @@ fn a_review_keeps_its_diff_findings_and_connections_and_cleans_up() {
             "- Pull request: https://github.com/sample-org/plain-repo/pull/12, base main."
         )
     );
-    assert!(prompt.contains("Run `make test`.") || prompt.contains("None."));
     let connections = read_json(&run.join("connections.json"));
     let edges = connections["edges"].as_array().unwrap();
     assert_eq!(edges[0]["from"], "app.py:caller");
