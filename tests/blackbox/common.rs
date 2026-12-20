@@ -209,6 +209,10 @@ impl Whooper {
         let mut command = Command::new(env!("CARGO_BIN_EXE_whooper"));
         command
             .args(args)
+            // In the test's folder, not the repository's: a review's image checks the repository out
+            // at /workspace/head, which the fakes that tell a review's run by its folder would take
+            // for a review's checkout.
+            .current_dir(self.root())
             .env(
                 "PATH",
                 format!(
