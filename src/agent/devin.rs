@@ -272,8 +272,10 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
             // it judges safe; or ask, Devin's accept-edits mode; both on its ACP server, where the
             // calls the mode won't run on its own wait on the review's page (session.rs). Every Slack
             // tool and the deny rules are denied, and ask-read allowed, at each; at auto, the reads,
-            // builds, and writes a review routinely makes are allowed too (review_allow). The prompt
-            // names the deny rules, since a denied call ends the run with no answer. On a provider
+            // builds, and writes a review routinely makes are allowed too (review_allow). Since a
+            // denied call ends the run with no answer, the command and path rules go to eevee's
+            // reject hook, which refuses the call and lets the run go on, and the prompt names the
+            // rules. On a provider
             // only the config's deny rules hold (super::deny). The user's config is as it is
             // otherwise.
             let model = model("review_model")?;
@@ -283,6 +285,7 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
             let trees = crate::ask_trees::dir();
             let allow = review_allow(s.whooper, level, &workdir, run, &[base, &trees, &s.schemas]);
             let on_provider = place.is_some();
+            let rules = super::deny::devin(s.whooper, "review", on_provider);
             Ok(Once {
                 agent: eevee::spec::Agent::Devin {
                     model: Some(model),
@@ -291,8 +294,9 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
                         deny: SLACK
                             .map(String::from)
                             .into_iter()
-                            .chain(super::deny::devin(s.whooper, "review", on_provider))
+                            .chain(rules.deny)
                             .collect(),
+                        reject: rules.reject,
                         sessions_dir,
                         ..DevinOptions::default()
                     },
@@ -381,7 +385,8 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
             // server (session.rs), in bypass mode, or in accept-edits mode, whose permission requests
             // wait on the user, and answers with its last message, as on Whooper's own ACP client;
             // at every level it is denied every Slack tool and the deny rules (super::deny), which
-            // its prompt names. On a provider a swarm agent runs at review_level and any other ask
+            // its prompt names, the command and path rules by eevee's reject hook, also in the
+            // config Whooper's own ACP client starts Devin with. On a provider a swarm agent runs at review_level and any other ask
             // at full, as `devin -p` with --resume rather than on the ACP server, denied what a
             // review is there (once::ask_level).
             let (level, allow_full_locally) =
@@ -392,16 +397,23 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
                 (None, Some(_)) => Some("review"),
                 (None, None) => None,
             };
-            let deny: Vec<String> = denied_as.map_or_else(Vec::new, |job| {
-                SLACK
+            let rules = denied_as.map_or_else(Default::default, |job| {
+                super::deny::devin(s.whooper, job, on_provider)
+            });
+            let deny: Vec<String> = match denied_as {
+                Some(_) => SLACK
                     .map(String::from)
                     .into_iter()
-                    .chain(super::deny::devin(s.whooper, job, on_provider))
-                    .collect()
-            });
+                    .chain(rules.deny)
+                    .collect(),
+                None => Vec::new(),
+            };
+            let reject = rules.reject;
             let config_file = with_suffix(prefix, ".devin-config.json");
             let denied: Vec<&str> = deny.iter().map(String::as_str).collect();
-            fsx::write_file(&config_file, &fsx::pretty(&config(false, &denied)), false)?;
+            let mut settings = config(false, &denied);
+            eevee::once::add_devin_reject(&mut settings, &reject)?;
+            fsx::write_file(&config_file, &fsx::pretty(&settings), false)?;
             let folder = s.empty_folder()?;
             let note = denied_as.map_or_else(String::new, |job| {
                 super::deny::note(s.whooper, "devin", job, on_provider)
@@ -435,6 +447,7 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
                     options: DevinOptions {
                         answer_file: (!session).then(|| answer.clone()),
                         deny,
+                        reject,
                         sessions_dir,
                         ..DevinOptions::default()
                     },

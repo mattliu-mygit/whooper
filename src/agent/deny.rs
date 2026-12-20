@@ -11,9 +11,11 @@
 //! so a folder holding the review's own run folder, as Whooper's state does, can't be denied whole:
 //! each of the state's entries but `runs` is denied instead.
 //!
-//! A denied call ends a `devin -p` run at once, exit 0 with no answer (seen with `pkill` on
-//! 2026-12-19), rather than refusing that call and going on, so the agent's prompt names the same
-//! list (note) for it to stay clear of. On a provider an agent gets only the config's own rules: the
+//! A denied call ends a Devin run at once, exit 0 with no answer (seen with `pkill` on 2026-12-19),
+//! rather than refusing that call and going on, so Devin gets each rule eevee's hook can evaluate as
+//! a reject rule (DevinRules), which tells the agent no and lets it go on; eevee keeps them as deny
+//! rules too, which still end the run on a call the hook lets through. The agent's prompt names the
+//! same list (note) for it to stay clear of. On a provider an agent gets only the config's own rules: the
 //! list guards this Mac's keys, settings, processes, and Whooper's state, none of which the
 //! environment holds; it holds no GitHub login, and it reaches only review_network, so the
 //! environment itself is the boundary there.
@@ -134,9 +136,40 @@ fn fs_entries(folder: &Path) -> Vec<(String, bool)> {
         .collect()
 }
 
-/// The rules a Devin review (job `review`) or fix agent (`fixes`) is denied: Whooper's, but on a
+/// The rules a Devin review or fix agent is refused, split as eevee's DevinOptions takes them.
+#[derive(Debug, Default, PartialEq)]
+pub struct DevinRules {
+    /// The rules eevee's hook rejects while the run goes on: `Exec`, `Write`, and `Read`, which
+    /// are all of Whooper's own.
+    pub reject: Vec<String>,
+    /// The config's other rules, such as `mcp__x__*`: a call one names ends the run.
+    pub deny: Vec<String>,
+}
+
+/// The rules a Devin review (job `review`) or fix agent (`fixes`) is refused: Whooper's, but on a
 /// provider or when [agents.devin] <job>_deny_replace drops them, then [agents.devin] <job>_deny.
-pub fn devin(whooper: &Whooper, job: &str, on_provider: bool) -> Vec<String> {
+/// A denied call ends a Devin run with no answer, so each rule eevee's hook can evaluate is
+/// rejected instead (DevinRules::reject): the agent is told no and goes on.
+pub fn devin(whooper: &Whooper, job: &str, on_provider: bool) -> DevinRules {
+    let (reject, deny) = devin_rules(whooper, job, on_provider)
+        .into_iter()
+        .partition(|rule| rejectable(rule));
+    DevinRules { reject, deny }
+}
+
+/// Whether eevee's reject hook evaluates rule: `Exec`, `Write`, or `Read`, with something inside
+/// its parentheses, as eevee's DevinOptions::reject takes them.
+fn rejectable(rule: &str) -> bool {
+    ["Exec", "Write", "Read"].iter().any(|kind| {
+        (rule.strip_prefix(kind))
+            .and_then(|rest| rest.strip_prefix('('))
+            .and_then(|rest| rest.strip_suffix(')'))
+            .is_some_and(|inside| !inside.trim().is_empty())
+    })
+}
+
+/// devin's rules, in one list.
+fn devin_rules(whooper: &Whooper, job: &str, on_provider: bool) -> Vec<String> {
     with_config(whooper, "devin", job, on_provider, || {
         let commands = COMMANDS.iter().map(|c| format!("Exec({c})"));
         let paths = paths(&whooper.state).into_iter().map(|p| {
@@ -269,7 +302,7 @@ mod tests {
         std::fs::create_dir_all(state.path().join("locks")).unwrap();
         std::fs::write(state.path().join("rounds.jsonl"), "").unwrap();
         let s = state.path().display();
-        let rules = devin(&whooper(state.path(), json!({})), "review", false);
+        let rules = devin(&whooper(state.path(), json!({})), "review", false).reject;
         for rule in [
             "Exec(sudo)".to_string(),
             "Exec(git push)".into(),
@@ -323,12 +356,13 @@ mod tests {
             state.path(),
             json!({"devin": {"review_deny": ["Exec(terraform apply)"]}}),
         );
-        let rules = devin(&added, "review", false);
+        let rules = devin(&added, "review", false).reject;
         assert!(rules.iter().any(|r| r == "Exec(terraform apply)"));
         assert!(rules.iter().any(|r| r == "Exec(sudo)"));
         // The review's list leaves the fix agent's alone.
         assert!(
             !devin(&added, "fixes", false)
+                .reject
                 .iter()
                 .any(|r| r == "Exec(terraform apply)")
         );
@@ -337,21 +371,44 @@ mod tests {
             json!({"devin": {"fixes_deny": ["Exec(make deploy)"], "fixes_deny_replace": true},
                    "claude": {"fixes_deny_replace": true}}),
         );
-        assert_eq!(devin(&replaced, "fixes", false), ["Exec(make deploy)"]);
+        assert_eq!(
+            devin(&replaced, "fixes", false).reject,
+            ["Exec(make deploy)"]
+        );
         assert_eq!(claude(&replaced, false), Vec::<String>::new());
+    }
+
+    #[test]
+    fn devins_rules_are_rejected_but_those_the_hook_cant_evaluate() {
+        let state = tempfile::tempdir().unwrap();
+        let added = whooper(
+            state.path(),
+            json!({"devin": {"review_deny": ["Exec(terraform apply)", "mcp__deploy__*", "exec", "Exec()", "Edit(x)"]}}),
+        );
+        let rules = devin(&added, "review", false);
+        assert!(rules.reject.iter().any(|r| r == "Exec(pkill)"), "{rules:?}");
+        assert!(
+            rules.reject.iter().any(|r| r == "Write(~/.ssh/**)"),
+            "{rules:?}"
+        );
+        assert_eq!(rules.reject.last().unwrap(), "Exec(terraform apply)");
+        assert_eq!(rules.deny, ["mcp__deploy__*", "exec", "Exec()", "Edit(x)"]);
     }
 
     #[test]
     fn on_a_provider_only_the_configs_rules_are_denied() {
         let state = tempfile::tempdir().unwrap();
         let plain = whooper(state.path(), json!({}));
-        assert_eq!(devin(&plain, "review", true), Vec::<String>::new());
+        assert_eq!(devin(&plain, "review", true), DevinRules::default());
         assert_eq!(claude(&plain, true), Vec::<String>::new());
         let added = whooper(
             state.path(),
             json!({"devin": {"review_deny": ["Exec(terraform apply)"]}}),
         );
-        assert_eq!(devin(&added, "review", true), ["Exec(terraform apply)"]);
+        assert_eq!(
+            devin(&added, "review", true).reject,
+            ["Exec(terraform apply)"]
+        );
     }
 
     #[test]

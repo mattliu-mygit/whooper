@@ -215,6 +215,27 @@ fn a_fix_agent_at_fixes_level_auto_runs_in_smart_mode_where_what_it_asks_is_reje
     assert!(!w.state.join("approvals").exists());
     // Whooper's deny list holds at auto too.
     assert!(denied(&w).iter().any(|r| r == "Exec(sudo)"));
+    // So does its reject hook, in the config Whooper's own ACP client writes.
+    assert!(
+        reject_hook(&w).contains(" 'Exec(sudo)'"),
+        "{}",
+        reject_hook(&w)
+    );
+}
+
+/// The command of the reject hook in the Devin config the stand-in saved last.
+fn reject_hook(w: &Whooper) -> String {
+    let config = read_json(&w.fakes.join("config.json"));
+    let hooks = config["hooks"]["PreToolUse"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    hooks
+        .iter()
+        .filter_map(|hook| hook["hooks"][0]["command"].as_str())
+        .find(|command| command.starts_with("exec perl -e "))
+        .unwrap_or_else(|| panic!("no reject hook in {config}"))
+        .to_string()
 }
 
 /// The deny rules of the Devin config the stand-in saved last.
@@ -265,6 +286,12 @@ fn a_fix_agent_defaults_to_bypass_mode_with_the_deny_list_and_warns_once() {
     ] {
         assert!(deny.iter().any(|r| r == rule), "no {rule} in {deny:#?}");
     }
+    // The command and path rules are rejected by eevee's hook too, which lets the turn go on.
+    assert!(
+        reject_hook(&w).contains(" 'Exec(pkill)'"),
+        "{}",
+        reject_hook(&w)
+    );
     // Its prompt names them too, since a denied call can end Devin's turn with no answer.
     let prompts = fs::read_to_string(w.fakes.join("prompts")).unwrap();
     for word in [

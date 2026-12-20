@@ -321,10 +321,15 @@ A Devin review and fix agent, and a Claude Code fix agent, are refused these on 
 level, without asking, by deny rules in the CLI's own syntax (`src/agent/deny.rs`). Deny beats every
 allow rule. At `"full"`, the default, they are all that stops the agent.
 
-A denied call doesn't just fail: `devin -p` ends the whole run there, exit 0 with no answer, so a
-review that tries `pkill` ends "without findings". So the agent's prompt ends with the same list,
-generated from `deny.rs` and your `review_deny` or `fixes_deny`, telling it not to run any of it,
-not even to see whether it works, and to `kill` a process it started by its ID instead.
+A call a Devin deny rule names doesn't just fail: Devin ends the whole run there, exit 0 with no
+answer, so a review that tried `pkill` ended "without findings". So Devin gets each command and path
+rule (`Exec`, `Write`, `Read`) as an eevee reject rule instead: a hook Devin runs before
+each call tells the agent the call isn't allowed, naming the rule, and the agent goes on. eevee
+keeps them as deny rules too, so a call the hook misses still ends the run rather than running. A
+rule of yours in another form, such as `mcp__deploy__*`, stays a deny rule. The agent's prompt also
+ends with the same list, generated from `deny.rs` and your `review_deny` or `fixes_deny`, telling it
+not to run any of it, not even to see whether it works, and to `kill` a process it started by its ID
+instead.
 
 On a provider ([Reviews on a provider](#reviews-on-a-provider)) a review, a swarm agent, and an
 ask get none of this list, only your own `review_deny` or `fixes_deny` rules, and their prompts name

@@ -328,6 +328,21 @@ fn a_stop_while_a_smart_mode_review_waits_on_you_denies_the_call() {
     );
 }
 
+/// The command of the reject hook in the Devin config the stand-in saved last.
+fn reject_hook(w: &Whooper) -> String {
+    let config = read_json(&w.fakes.join("config.json"));
+    let hooks = config["hooks"]["PreToolUse"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    hooks
+        .iter()
+        .filter_map(|hook| hook["hooks"][0]["command"].as_str())
+        .find(|command| command.starts_with("exec perl -e "))
+        .unwrap_or_else(|| panic!("no reject hook in {config}"))
+        .to_string()
+}
+
 /// The deny rules of the Devin config the stand-in saved.
 fn denied(w: &Whooper) -> Vec<String> {
     let config = read_json(&w.fakes.join("config.json"));
@@ -371,6 +386,16 @@ fn a_devin_review_defaults_to_dangerous_mode_with_the_deny_list_and_warns_once()
     }
     let approvals = format!("Write({}/approvals/**)", w.state.display());
     assert!(has(&deny, &approvals), "no {approvals} in {deny:#?}");
+    // The command and path rules are rejected by eevee's hook too, which lets the run go on.
+    let hook = reject_hook(&w);
+    for rule in [
+        "'Exec(pkill)'",
+        "'Write(~/.ssh/**)'",
+        "'Exec(terraform apply)'",
+    ] {
+        assert!(hook.contains(rule), "no {rule} in {hook}");
+    }
+    assert!(!hook.contains("mcp__slack"), "{hook}");
     // Its prompt names them too, since a denied call ends a `devin -p` run with no answer.
     let prompt = fs::read_to_string(w.fakes.join("prompt.txt")).unwrap();
     for word in [
