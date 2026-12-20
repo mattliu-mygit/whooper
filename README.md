@@ -1099,13 +1099,17 @@ the one decided last counts.
 While a review runs, its watchdog keeps `progress.json` in the run directory: the step (`fetch`,
 `prepare`, `setup`, `test-gaps`, `agent`, `connections`, `examples`, `mutation`, `teardown`,
 `cleanup`), when it started, the command it waits on, and its last activity. Activity is a change in
-the run directory, CPU time used by what the review started (over 1% of the time), or for an ask any
-line of its transcript but a connection retry. whooper-status gives a running review's `progress`,
-and its row says the step, such as `Agent since 3:42 PM`; the page counts it on, `Agent · 12 min ·
-last activity 20 s ago`.
+the run directory, CPU time used by what the review started (over 1% of the time), for a setup on a
+provider a line it printed, or for an ask any line of its transcript but a connection retry.
+whooper-status gives a running review's `progress`, and its row says the step, such as `Agent since
+3:42 PM`; the page counts it on, `Agent · 12 min · last activity 20 s ago`. A setup on a provider
+says its newest line of output about every second while it prints, its setup secrets replaced as in
+setup.log, and `progress.json` keeps it as `last_output`, which the page adds: `Setup · 3 min · last
+activity 20 s ago · Go: downloaded head's modules.`
 
 A step with no activity for `[review] stall_minutes` (10) is stalled: its row says `No progress
-since 3:42 PM · waiting on git fetch --quiet origin`, with the dot of something to look at, Stop,
+since 3:42 PM · waiting on git fetch --quiet origin`, or for a setup on a provider that printed a
+line, `No progress since 3:42 PM · setup: Frontend: bun install`, with the dot of something to look at, Stop,
 and Rerun review, and [schedule] notify runs once. The watchdog checks GitHub and the agent's
 service with a HEAD request each, every 2 minutes once activity stops. When the agent runs, the Mac
 is online, and the connection dropped meanwhile or the agent runs no command of its own, it stops

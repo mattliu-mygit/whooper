@@ -324,7 +324,8 @@ export interface StatusItem {
 }
 
 /** What the watchdog of a running review, or of an ask being answered, says (src/watch.rs): its step,
- * by name and in words; when that step started; the command it waits on, if any; its newest activity;
+ * by name and in words; when that step started; the command it waits on, if any; the newest line the
+ * step printed, for a step whose output Whooper reads as it runs, as a setup's on a provider; its newest activity;
  * whether it shows none since stalled_since, for stall_minutes or more; whether the Mac is offline
  * meanwhile; and when and why the watchdog started the agent again. Times are ISO 8601 in UTC. */
 export interface Progress {
@@ -332,6 +333,8 @@ export interface Progress {
   label: string;
   phase_started_at: string;
   command: string | null;
+  /** An older Whooper leaves it out. */
+  last_output?: string | null;
   last_activity_at: string;
   stall_minutes: number;
   stalled_since: string | null;

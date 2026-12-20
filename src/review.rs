@@ -1707,7 +1707,20 @@ impl Review {
             self.step = "setup".into();
             self.phase("setup");
             self.step_log = Some(run.join("setup.log"));
-            let prepared = place.prepare(&core, &head_sha, &merge_base, !self.left_out("setup"));
+            // The setup's newest line, as it prints, is its step's activity and last output.
+            let watch = self.watch.as_ref();
+            let noted = |line: &str| {
+                if let Some(watch) = watch {
+                    watch.output(line);
+                }
+            };
+            let prepared = place.prepare(
+                &core,
+                &head_sha,
+                &merge_base,
+                !self.left_out("setup"),
+                &noted,
+            );
             self.place = Some(place);
             match prepared {
                 Ok(_) if self.left_out("setup") => setup = self.setup_skipped(),

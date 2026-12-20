@@ -78,7 +78,9 @@ export function spanWords(ms: number): string {
 }
 
 /** What a running review's or ask's progress says now (Progress): "Agent · 12 min · last activity
- * 20 s ago"; once it stalled, "No progress for 12 min · waiting on git fetch --quiet origin"; while the
+ * 20 s ago", and the step's last line of output when Whooper reads one, as a setup's on a provider;
+ * once it stalled, "No progress for 12 min · waiting on git fetch --quiet origin", or with that line,
+ * "No progress for 12 min · setup: Frontend: bun install", as src/watch.rs's words say it; while the
  * Mac is offline meanwhile, "Offline · will retry when back". */
 export function progressWords(progress: Progress, now: number): string {
   const approval = progress.approvals?.[0];
@@ -87,9 +89,15 @@ export function progressWords(progress: Progress, now: number): string {
   const quiet = now - Date.parse(progress.last_activity_at);
   if (progress.stalled_since) {
     const minutes = Math.max(Math.floor(quiet / 60_000), Math.floor(progress.stall_minutes));
-    return `No progress for ${minutes} min${progress.command ? ` · waiting on ${progress.command}` : ""}`;
+    const last = progress.last_output
+      ? ` · ${progress.phase}: ${progress.last_output}`
+      : progress.command
+        ? ` · waiting on ${progress.command}`
+        : "";
+    return `No progress for ${minutes} min${last}`;
   }
-  return `${progress.label} · ${spanWords(now - Date.parse(progress.phase_started_at))} · last activity ${spanWords(quiet)} ago`;
+  const output = progress.last_output ? ` · ${progress.last_output}` : "";
+  return `${progress.label} · ${spanWords(now - Date.parse(progress.phase_started_at))} · last activity ${spanWords(quiet)} ago${output}`;
 }
 
 /** The newest time the watchdog started an agent again, and why: "Connection dropped · restarted at

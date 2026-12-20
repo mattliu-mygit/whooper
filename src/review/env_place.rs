@@ -162,14 +162,20 @@ pub const REAP_LIMIT: Duration = Duration::from_secs(28);
 /// replaces, longest first, each secret's whole value and each line of it, trimmed, of at least 8
 /// characters, as written and as a JSON string escapes it, with `[setup secret NAME]`, and prints the
 /// setup's output on stdout and its errors on stderr, each its last 4 MiB, starting at a whole line.
-/// The setup runs in this shell's sh, so what it exports is seen after it: then it warns, on stderr,
-/// when Go's module cache or npm's cache, as go and npm report them, or as GOMODCACHE and
-/// npm_config_cache say where those tools are missing, is outside /workspace, which the snapshot keeps
-/// alone. It exits as the setup exited.
+/// While the setup runs, it looks at its output every second and, when the setup printed whole lines
+/// since, prints on stderr SETUP_LINE and the newest of them, its secrets replaced as above and cut
+/// to what a terminal shows last (after a carriage return, without color codes), so Whooper sees the
+/// setup at work before it ends (Place::run_setup). A line it read only part of, as one longer than
+/// the 64 KiB it reads, it leaves out, since a secret's value in it could be cut where no
+/// replacement matches. The setup runs in this shell's sh, so what it exports is seen after it: then
+/// it warns, on stderr, when Go's module cache or npm's cache, as go and npm report them, or as
+/// GOMODCACHE and npm_config_cache say where those tools are missing, is outside /workspace, which the
+/// snapshot keeps alone. It exits as the setup exited.
 const SETUP_RUN: &str = r#"use strict;
 use warnings;
 use File::Temp qw(tempfile);
 use POSIX ();
+use Time::HiRes ();
 my ($seconds, $setup, @names) = @ARGV;
 my $wrap = <<'SH';
 status=0
@@ -192,32 +198,6 @@ else
 fi
 exit $status
 SH
-my ($out_fh, $out) = tempfile();
-my ($err_fh, $err) = tempfile();
-my $pid = fork();
-exit 125 unless defined $pid;
-if ($pid == 0) {
-  open(STDIN, '<', '/dev/null');
-  open(STDOUT, '>&', $out_fh);
-  open(STDERR, '>&', $err_fh);
-  exec('sh', '-c', $wrap, 'sh', $setup) or POSIX::_exit(127);
-}
-my $deadline = time + $seconds;
-my ($status, $late) = (0, 0);
-while (1) {
-  my $done = waitpid($pid, POSIX::WNOHANG());
-  if ($done == $pid) { $status = $?; last; }
-  if (time >= $deadline) {
-    $SIG{TERM} = 'IGNORE';
-    kill('TERM', -getpgrp());
-    sleep 3;
-    kill('KILL', $pid);
-    waitpid($pid, 0);
-    $late = 1;
-    last;
-  }
-  select(undef, undef, undef, 0.2);
-}
 my @found;
 for my $name (@names) {
   my $value = $ENV{$name};
@@ -232,6 +212,76 @@ for my $name (@names) {
   }
 }
 @found = sort { length($b->[0]) <=> length($a->[0]) } @found;
+sub scrub {
+  my ($text) = @_;
+  for my $secret (@found) {
+    my ($value, $name) = @$secret;
+    $text =~ s/\Q$value\E/[setup secret $name]/g;
+  }
+  return $text;
+}
+my ($out_fh, $out) = tempfile();
+my ($err_fh, $err) = tempfile();
+my $pid = fork();
+exit 125 unless defined $pid;
+if ($pid == 0) {
+  open(STDIN, '<', '/dev/null');
+  open(STDOUT, '>&', $out_fh);
+  open(STDERR, '>&', $err_fh);
+  exec('sh', '-c', $wrap, 'sh', $setup) or POSIX::_exit(127);
+}
+# How far each file's whole lines were read, which starts a line.
+my %read = ($out => 0, $err => 0);
+sub note {
+  my ($line, $when);
+  for my $path ($out, $err) {
+    my @stat = Time::HiRes::stat($path) or next;
+    my ($size, $old) = ($stat[7], $read{$path});
+    next if $size <= $old;
+    my $from = $size - $old > 65536 ? $size - 65536 : $old;
+    open(my $in, '<', $path) or next;
+    binmode $in;
+    seek($in, $from, 0);
+    my $got = '';
+    read($in, $got, $size - $from);
+    close $in;
+    my $end = rindex($got, "\n");
+    next if $end < 0;
+    $read{$path} = $from + $end + 1;
+    my $start = $end > 0 ? rindex($got, "\n", $end - 1) : -1;
+    my $text = $start < 0 && $from != $old ? '' : substr($got, $start + 1, $end - $start - 1);
+    ($line, $when) = ($text, $stat[9]) if !defined $when || $stat[9] >= $when;
+  }
+  return unless defined $line;
+  $line = scrub($line);
+  $line =~ s/\r\z//;
+  $line =~ s/.*\r//s;
+  $line =~ s/\e\[[0-9;?]*[ -\/]*[\@-~]//g;
+  $line =~ s/[\x00-\x1f\x7f]+/ /g;
+  $line =~ s/^\s+|\s+$//g;
+  syswrite(STDERR, "\x1ewhooper-setup-line\t" . substr($line, 0, 1000) . "\n");
+}
+my $deadline = time + $seconds;
+my $next_note = Time::HiRes::time() + 1;
+my ($status, $late) = (0, 0);
+while (1) {
+  my $done = waitpid($pid, POSIX::WNOHANG());
+  if ($done == $pid) { $status = $?; last; }
+  if (time >= $deadline) {
+    $SIG{TERM} = 'IGNORE';
+    kill('TERM', -getpgrp());
+    sleep 3;
+    kill('KILL', $pid);
+    waitpid($pid, 0);
+    $late = 1;
+    last;
+  }
+  if (Time::HiRes::time() >= $next_note) {
+    note();
+    $next_note = Time::HiRes::time() + 1;
+  }
+  select(undef, undef, undef, 0.2);
+}
 sub shown {
   my ($path) = @_;
   open(my $in, '<', $path) or return '';
@@ -245,11 +295,7 @@ sub shown {
     $text = substr($text, -$most);
     $text =~ s/\A[^\n]*\n?//;
   }
-  for my $secret (@found) {
-    my ($value, $name) = @$secret;
-    $text =~ s/\Q$value\E/[setup secret $name]/g;
-  }
-  return $text;
+  return scrub($text);
 }
 binmode STDOUT;
 binmode STDERR;
@@ -259,6 +305,10 @@ unlink $out, $err;
 exit 124 if $late;
 exit(($status & 127) ? 128 + ($status & 127) : $status >> 8);
 "#;
+
+/// What starts each line SETUP_RUN prints on stderr while the setup runs, which says the setup's
+/// newest line of output, for the review's progress; the rest of the line is that line.
+const SETUP_LINE: &[u8] = b"\x1ewhooper-setup-line\t";
 
 /// Lists the files under /workspace, the folder it runs in, that hold the value of a setup secret, as
 /// `NAME<tab>/workspace/<path>`, never the value: run as `sh -c SECRETS_LEFT sh <secret names>`. It
@@ -700,14 +750,16 @@ impl Place {
 
     /// Prepares the snapshot each agent step starts from, within the review's time limit: the
     /// checkouts of head_sha and merge_base from core, and, unless setup is false, the repo's setup
-    /// command, whose output, its secrets replaced, goes in the run directory's setup.log. Returns
-    /// what the setup printed on its standard output, for the prompt.
+    /// command, whose output, its secrets replaced, goes in the run directory's setup.log, and whose
+    /// newest line goes to noted about every second while it prints, "" for a line it can't show.
+    /// Returns what the setup printed on its standard output, for the prompt.
     pub fn prepare(
         &mut self,
         core: &Path,
         head_sha: &str,
         merge_base: &str,
         setup: bool,
+        noted: &dyn Fn(&str),
     ) -> Result<String> {
         let deadline = self.deadline.min(Instant::now() + SETUP_LIMIT);
         self.setup_deadline = Some(deadline);
@@ -754,7 +806,9 @@ impl Place {
             })?;
         add_environment(&self.run, &self.name, &created.0)?;
         self.note_ran("checkouts", "provider");
-        let result = self.set_up(&created, &repo, head_sha, merge_base, command, deadline);
+        let result = self.set_up(
+            &created, &repo, head_sha, merge_base, command, deadline, noted,
+        );
         if let Some(snapshot) = &self.snapshot {
             keep_snapshot(&self.run, &self.name, snapshot, &self.path)?;
         }
@@ -814,7 +868,9 @@ impl Place {
     }
 
     /// The steps of prepare in the setup environment id: put the repository, check it out, read the
-    /// image's PATH, run command, if any, check that no secret is left under /workspace, and snapshot.
+    /// image's PATH, run command, if any, giving noted the lines it says (run_setup), check that no
+    /// secret is left under /workspace, and snapshot.
+    #[allow(clippy::too_many_arguments)]
     fn set_up(
         &mut self,
         id: &EnvironmentId,
@@ -823,6 +879,7 @@ impl Place {
         merge_base: &str,
         command: Option<String>,
         deadline: Instant,
+        noted: &dyn Fn(&str),
     ) -> Result<String> {
         let stopped = || proc::stopping() || Instant::now() >= deadline;
         // One put carries at most 64 MiB, and a repository's tar may be larger, as example-org/example-monorepo's
@@ -877,7 +934,7 @@ impl Place {
         self.path = String::from_utf8_lossy(&path).into_owned();
         let mut shown = String::new();
         if let Some(command) = command {
-            shown = self.run_setup(id, command, deadline)?;
+            shown = self.run_setup(id, command, deadline, noted)?;
             self.check_secrets(id, deadline)?;
             self.note_ran("setup", "provider");
         }
@@ -894,9 +951,16 @@ impl Place {
 
     /// Runs the repo's setup command in /workspace of environment id until deadline, less what
     /// reading its output back takes (SETUP_RUN), and writes what it printed, each setup secret's
-    /// value replaced, to the run directory's setup.log, as a setup script's log is on this Mac.
-    /// Returns the start of its standard output, for the prompt.
-    fn run_setup(&self, id: &EnvironmentId, command: String, deadline: Instant) -> Result<String> {
+    /// value replaced, to the run directory's setup.log, as a setup script's log is on this Mac, and
+    /// gives noted each newest line SETUP_RUN says as it runs. Returns the start of its standard
+    /// output, for the prompt.
+    fn run_setup(
+        &self,
+        id: &EnvironmentId,
+        command: String,
+        deadline: Instant,
+        noted: &dyn Fn(&str),
+    ) -> Result<String> {
         let doing = "end the repo's setup command";
         let left = deadline.saturating_duration_since(Instant::now());
         if left <= SETUP_RESERVE {
@@ -912,7 +976,8 @@ impl Place {
             command,
         ];
         argv.extend(self.environment.setup_secrets.iter().cloned());
-        let (mut out, mut err) = (Vec::new(), Vec::new());
+        // stderr goes through by whole lines, SETUP_RUN's own to noted, the rest to err.
+        let (mut out, mut err, mut partial) = (Vec::new(), Vec::new(), Vec::new());
         let code = self.exec(
             id,
             argv,
@@ -920,9 +985,19 @@ impl Place {
             doing,
             &mut |stream, data| match stream {
                 Stream::Stdout => out.extend_from_slice(data),
-                _ => err.extend_from_slice(data),
+                _ => {
+                    partial.extend_from_slice(data);
+                    while let Some(end) = partial.iter().position(|&b| b == b'\n') {
+                        let line: Vec<u8> = partial.drain(..=end).collect();
+                        match line.strip_prefix(SETUP_LINE) {
+                            Some(said) => noted(String::from_utf8_lossy(said).trim_end()),
+                            None => err.extend_from_slice(&line),
+                        }
+                    }
+                }
             },
         )?;
+        err.extend_from_slice(&partial);
         let (out, err) = (
             String::from_utf8_lossy(&out).into_owned(),
             String::from_utf8_lossy(&err).into_owned(),

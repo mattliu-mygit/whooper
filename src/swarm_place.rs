@@ -286,7 +286,8 @@ fn make_snapshot(whooper: &Whooper, place: &mut Place, run: &Path) -> Result<()>
     };
     // As a review's setup, which reads the commits from the clone with git fetch, without its lock.
     let clone = whooper.repo(repo)?.clone;
-    place.prepare(&clone, head, base, true)?;
+    // The setup's lines go to no progress file: a swarm's has no setup step of its own.
+    place.prepare(&clone, head, base, true, &|_| {})?;
     Ok(())
 }
 
