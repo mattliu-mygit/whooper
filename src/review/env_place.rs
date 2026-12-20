@@ -1696,8 +1696,9 @@ impl Step {
     }
 }
 
-/// Copies from to to, following links, skipping what is neither a file nor a folder, and refusing
-/// a link that leads back to a folder it is copying, which would never end.
+/// Copies from to to, following links, skipping what is neither a file nor a folder, or what is gone
+/// by the time it is copied, as the temporary file of connections.json, which the connections step
+/// writes beside the review, and refusing a link that leads back to a folder it is copying, which would never end.
 fn copy_followed(from: &Path, to: &Path) -> Result<()> {
     copy_within(from, to, &mut Vec::new())
 }
@@ -1726,7 +1727,12 @@ fn copy_within(from: &Path, to: &Path, above: &mut Vec<PathBuf>) -> Result<()> {
         if let Some(parent) = to.parent() {
             fs::create_dir_all(parent)?;
         }
-        fs::copy(from, to)?;
+        match fs::copy(from, to) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && fs::metadata(from).is_err() => {}
+            copied => {
+                copied?;
+            }
+        }
     }
     Ok(())
 }
