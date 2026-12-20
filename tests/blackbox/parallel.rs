@@ -6,7 +6,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use crate::common::*;
 use serde_json::{Value, json};
@@ -303,8 +303,8 @@ fn a_stop_of_whooper_run_ends_every_review_its_round_runs_before_prompting_times
         Some(3)
     );
     // Nothing whooper run started may outlive it. proc::TERM_GRACE keeps each stop under Prompting
-    // Time's 5 seconds, which a loaded Mac can stretch, so the exit is timed only against the 12 s
-    // that three stops one after another would take.
+    // Time's 5 seconds, which a loaded Mac can stretch, so the exit is timed only against the 8 s
+    // that two stops one after another would take.
     let stopped = Instant::now();
     unsafe { libc::killpg(run.0.id() as i32, libc::SIGTERM) };
     let exited = ends(&mut run, 30);
@@ -320,7 +320,7 @@ fn a_stop_of_whooper_run_ends_every_review_its_round_runs_before_prompting_times
             libc::kill(*pid, libc::SIGKILL);
         }
     }
-    assert!(took < Duration::from_secs(10), "after {took:?}");
+    assert!(took < crate::stops::STOP_TOOK, "after {took:?}");
     assert_eq!(
         (exited, left),
         (Some(130), Vec::<&str>::new()),

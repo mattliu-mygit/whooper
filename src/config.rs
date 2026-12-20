@@ -21,10 +21,10 @@ const SAME_AI: &str = "Same as above";
 pub const DAYS: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 /// whooper-poll's time limit when the config's [poll] leaves out timeout_minutes.
 pub const POLL_TIMEOUT_MINUTES: i64 = 10;
-/// The least and most [review] timeout_minutes may be: 3 seconds, and a day, which keeps its seconds
-/// within a Duration.
+/// The least and most [review] timeout_minutes may be: 3 seconds, and far past any review, about 69
+/// days, which a deadline (an Instant) can still add.
 const MIN_REVIEW_MINUTES: f64 = 0.05;
-const MAX_REVIEW_MINUTES: f64 = 1440.0;
+const MAX_REVIEW_MINUTES: f64 = 100_000.0;
 
 /// whooper-ask's time limit when the config's [ask] leaves out timeout_minutes.
 pub const ASK_TIMEOUT_MINUTES: i64 = 30;
@@ -558,7 +558,7 @@ pub fn check(values: &Object) -> Result<Limits> {
         .filter(|&n| (MIN_REVIEW_MINUTES..=MAX_REVIEW_MINUTES).contains(&n))
     else {
         fail!(
-            "whooper: [review] timeout_minutes takes a number of minutes from {MIN_REVIEW_MINUTES} to {MAX_REVIEW_MINUTES} (a day); see {}",
+            "whooper: [review] timeout_minutes takes a number of minutes from {MIN_REVIEW_MINUTES} to {MAX_REVIEW_MINUTES}; see {}",
             config_path().display()
         )
     };
@@ -2282,13 +2282,14 @@ mod tests {
             (json!(45.0), 45.0),
             (json!(1.5), 1.5),
             (json!(0.05), 0.05),
-            (json!(1440), 1440.0),
+            (json!(2000), 2000.0),
+            (json!(100_000), 100_000.0),
         ] {
             assert_eq!(with("review", good).unwrap().review, minutes);
         }
         for bad in [
             json!(0.04),
-            json!(1440.5),
+            json!(100_000.5),
             json!(0),
             json!(0.0),
             json!(-5),

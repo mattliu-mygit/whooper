@@ -5,10 +5,14 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::common::*;
 use serde_json::{Value, json};
+
+/// Less than a stop takes that waits out proc::TERM_GRACE twice, one after another (8 s), and more
+/// than one (4 s) on a loaded Mac.
+pub(crate) const STOP_TOOK: Duration = Duration::from_secs(7);
 
 fn pid_in(path: &Path) -> i32 {
     fs::read_to_string(path).unwrap().trim().parse().unwrap()
@@ -358,11 +362,14 @@ fn a_stop_of_whooper_run_ends_its_round_review_and_run_before_prompting_times_si
             ),
             ("the run", pid_in(&pids.join("run"))),
         ];
-        // whooper run waits up to proc::TERM_GRACE, under the 5 seconds, before its SIGKILLs, which
-        // a const assert holds; a loaded Mac can stretch the whole stop past 5 s, so the test waits
-        // for whooper run to exit and checks that nothing it started outlives it.
+        // whooper run waits up to proc::TERM_GRACE, 4 s, before its SIGKILLs, which a const assert
+        // keeps under the 5 s; a loaded Mac can stretch the whole stop past 5 s, so the test checks
+        // that nothing whooper run started outlives it, and that the stop took less than the 8 s of
+        // two graces one after another.
+        let stopped = Instant::now();
         unsafe { libc::killpg(run.id() as i32, libc::SIGTERM) };
         let exited = ends(&mut run, 30);
+        let took = stopped.elapsed();
         if exited.is_none() {
             unsafe { libc::killpg(run.id() as i32, libc::SIGKILL) };
             let _ = run.wait();
@@ -388,6 +395,7 @@ fn a_stop_of_whooper_run_ends_its_round_review_and_run_before_prompting_times_si
             "{what}: {}",
             fs::read_to_string(&log).unwrap()
         );
+        assert!(took < STOP_TOOK, "{what}: the stop took {took:?}");
     }
 }
 
@@ -755,8 +763,10 @@ fn a_stop_after_a_restart_in_place_still_stops_the_round_and_its_review_before_t
         fs::read_to_string(&log).unwrap().contains(&waiting)
     });
     // Prompting Time's Stop: a TERM to whooper run's group, and a SIGKILL 5 seconds later.
+    let stopped = Instant::now();
     unsafe { libc::killpg(run.id() as i32, libc::SIGTERM) };
     let exited = ends(&mut run, 30);
+    let took = stopped.elapsed();
     let left: Vec<i32> = started.iter().copied().filter(|&p| running(p)).collect();
     kill_groups(&started);
     assert_eq!(
@@ -765,6 +775,7 @@ fn a_stop_after_a_restart_in_place_still_stops_the_round_and_its_review_before_t
         "{}",
         fs::read_to_string(&log).unwrap()
     );
+    assert!(took < STOP_TOOK, "the stop took {took:?}");
     let last = read_json(&w.state.join("last-round.json"));
     assert_eq!(
         (&last["result"], &last["reviews"]),

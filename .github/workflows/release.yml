@@ -42,8 +42,8 @@ jobs:
       - name: Add the Rust targets for both Mac processors
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
 
-      # The black-box tests that run the page's Vitest return early without page/node_modules, so the
-      # page's packages install before them.
+      # The black-box tests that run the page's TypeScript and Vitest fail without page/node_modules,
+      # so the page's packages install before them.
       - name: Install the page's packages
         run: cd page && npm ci --no-audit --no-fund
 
@@ -58,6 +58,14 @@ jobs:
         run: |
           npx tsc --noEmit
           npx vitest run
+
+      # The page's checks in WebKit, the engine of Prompting Time's window, such as folding and
+      # picking code in the Diff and typing while files change, which jsdom is too slow for.
+      - name: Check the page in WebKit
+        working-directory: page
+        run: |
+          npx playwright install webkit
+          npm run check:webkit
 
       - name: Build the archive
         run: scripts/build-release "$GITHUB_REF_NAME"

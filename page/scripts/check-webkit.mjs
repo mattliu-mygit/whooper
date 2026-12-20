@@ -500,6 +500,9 @@ async function main() {
     );
     await regions.tab.keyboard.press("Escape");
     await regions.until("Esc clears the picked function", async () => (await outline.getByRole("status").count()) === 0);
+    await regions.until("Esc clears the picked function's highlight", () =>
+      regions.pageFrame().evaluate(() => (CSS.highlights.get("whooper-helper-picked")?.size ?? 0) === 0),
+    );
     await regions.tab.keyboard.press("Meta+f");
     const regionsFind = regions.frame.getByRole("textbox", { name: "Find in this review" });
     await regionsFind.waitFor();

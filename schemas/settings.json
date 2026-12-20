@@ -132,9 +132,10 @@
       "properties": {
         "timeout_minutes": {
           "title": "Stop a review after (minutes)",
-          "description": "whooper-review stops a review that runs longer, and counts it as a failure.",
+          "description": "whooper-review stops a review that runs longer, and counts it as a failure. Up to 100000.",
           "type": "integer",
-          "minimum": 1
+          "minimum": 1,
+          "maximum": 100000
         },
         "stall_minutes": {
           "title": "Call a review stalled after (minutes without progress)",
