@@ -734,19 +734,78 @@ pub fn go_cache() -> PathBuf {
         .clone()
 }
 
-/// PATH without the folders that hold an executable named any of names.
+/// A folder of this test process's own under Cargo's temporary folder for tests, for what tests
+/// share, such as path_without's folders; it removes the folders of test processes that have ended.
+fn shared_scratch() -> &'static Path {
+    static FOLDER: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    FOLDER.get_or_init(|| {
+        let top = Path::new(env!("CARGO_TARGET_TMPDIR"));
+        for entry in fs::read_dir(top).into_iter().flatten().flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if let Some(pid) = name.strip_prefix("blackbox-").and_then(|p| p.parse().ok())
+                && !alive(pid)
+            {
+                let _ = fs::remove_dir_all(entry.path());
+            }
+        }
+        let folder = top.join(format!("blackbox-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(&folder).unwrap();
+        folder
+    })
+}
+
+/// PATH without an executable named any of names. A folder that holds one gives way to a folder of
+/// links to its other programs, since it may hold the tools a test still needs: Homebrew's bin on the
+/// Mac, or /usr/local/bin with git, go, and cargo in a review's image on Linux.
 pub fn path_without(names: &[&str]) -> String {
+    static MAKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let runs = |path: &Path| {
+        fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    };
     std::env::var("PATH")
         .unwrap()
         .split(':')
-        .filter(|folder| {
-            !names.iter().any(|name| {
-                fs::metadata(Path::new(folder).join(name))
-                    .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-            })
+        .map(|folder| {
+            let folder = Path::new(folder);
+            if !names.iter().any(|name| runs(&folder.join(name))) {
+                return folder.display().to_string();
+            }
+            let name = format!("without-{}-{}", names.join("-"), folder.display());
+            let shadow = shared_scratch().join(name.replace('/', "%"));
+            let _making = MAKING.lock().unwrap_or_else(|e| e.into_inner());
+            if !shadow.exists() {
+                fs::create_dir(&shadow).unwrap();
+                for entry in fs::read_dir(folder).unwrap().flatten() {
+                    let name = entry.file_name();
+                    if !names.iter().any(|n| name.to_str() == Some(*n)) {
+                        std::os::unix::fs::symlink(entry.path(), shadow.join(&name)).unwrap();
+                    }
+                }
+            }
+            shadow.display().to_string()
         })
         .collect::<Vec<_>>()
         .join(":")
+}
+
+/// A folder that holds only a link to the git on PATH, for a test that keeps the rest of PATH's
+/// folders out: /usr/bin's git can be too old for Whooper, as Debian bookworm's 2.39 is in a review's
+/// image, where the git Whooper needs is in /usr/local/bin.
+pub fn git_alone() -> &'static Path {
+    static FOLDER: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    FOLDER.get_or_init(|| {
+        let folder = shared_scratch().join("git-alone");
+        fs::create_dir(&folder).unwrap();
+        let git = std::env::var("PATH")
+            .unwrap()
+            .split(':')
+            .map(|f| Path::new(f).join("git"))
+            .find(|g| g.is_file())
+            .expect("git on PATH");
+        std::os::unix::fs::symlink(git, folder.join("git")).unwrap();
+        folder
+    })
 }
 
 /// Whether the tests run as root, as a review's tests do in a provider's environment, where a

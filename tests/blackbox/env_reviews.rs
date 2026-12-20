@@ -239,7 +239,18 @@ impl OnProvider {
         let root = self.w.root();
         let mut command = self.w.command(&["review", self.item.to_str().unwrap()]);
         command
-            .env("PATH", format!("{}:/usr/bin:/bin", self.w.fakes.display()))
+            .env(
+                "PATH",
+                format!(
+                    "{}:{}:/usr/bin:/bin",
+                    self.w.fakes.display(),
+                    git_alone().display()
+                ),
+            )
+            // The test provider's commands get this environment, and a review's image sets these,
+            // which a test of where the setup left the caches would read.
+            .env_remove("GOMODCACHE")
+            .env_remove("npm_config_cache")
             .env("EEVEE_CONFIG", root.join("eevee.toml"))
             .env("FAKE_PROVIDER_STATE", root.join("provider"))
             .env("FAKE_PROVIDER_LOG", root.join("provider.log"))
