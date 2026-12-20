@@ -1222,6 +1222,11 @@ stay, but for the setup snapshot a review on a provider keeps for its asks: Remo
 clean --run <run-id> --snapshot`, which deletes it on the provider, leaving an ask that runs from it
 to end on its own, so asks about the review run on this Mac from then on, even after an undo. `bin/whooper remove <run-id> --undo` deletes the file.
 
+A review that stopped before it wrote `run.json`, which names its head, is removed at the PR's
+newest head Whooper knows, its `pr_head_sha`, and whooper-status reads that review's hold at the same
+head; when Whooper knows none, at the head `""`, which holds only such reviews. `bin/whooper done`
+marks such a review the same way.
+
 `bin/whooper remove owner/repo#12` takes the PR off at the head of its review that waits to start, as
 whooper-status lists it under `queued`, such as a review you requested that has no run yet, or else at
 its newest run's head.

@@ -1866,6 +1866,82 @@ fn a_pr_lists_as_one_review_its_newest_run_and_its_earlier_failed_attempts_are_n
 }
 
 #[test]
+fn removing_a_review_that_stopped_before_it_wrote_run_json_takes_it_off_the_lists() {
+    let r = Reviews::new();
+    let repo = "example-org/example-repo";
+    // Each PR's newest run was interrupted before it wrote run.json, which names the head, after a
+    // review that ended, which names the PR's repo.
+    let cut = |pr: i64| {
+        let reviewed = r.run(5 * HOUR, pr);
+        r.finish(&reviewed, "look_first", vec![], "");
+        let cut = r.make_run(4 * HOUR, pr, false, "");
+        r.write(&cut, "failure.txt", "the review was interrupted\n", 1);
+        r.write(&cut, "failure.json", &cause("unknown").to_string(), 1);
+        cut
+    };
+    // PR 21's record names h2, the newest head Whooper knows of it.
+    let known = cut(21);
+    let folder = r.w.state.join("prs/example-org-example-repo-21");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(
+        folder.join("h2.first_review.json"),
+        json!({"status": "failed", "failures": 1, "started_at": local(r.now - 4 * HOUR)})
+            .to_string(),
+    )
+    .unwrap();
+    // Whooper knows no head of PR 22.
+    let headless = cut(22);
+    let status = r.status();
+    for run in [&known, &headless] {
+        assert!(item_of(&status, run).is_some(), "{}", Reviews::name(run));
+    }
+
+    for (run, pr, at) in [(&known, 21, " at h2"), (&headless, 22, "")] {
+        let id = Reviews::name(run);
+        let name = format!("{repo}#{pr}");
+        assert_eq!(
+            text(&r.command(&["remove", &id])),
+            (
+                Some(0),
+                format!(
+                    "removed {name} from the list{at}; its files stay, and bin/whooper remove {id} --undo puts it back\n"
+                ),
+                String::new()
+            )
+        );
+        assert_eq!(
+            text(&r.command(&["remove", &id])).1,
+            format!("{name} is already marked as removed{at}\n")
+        );
+    }
+    let status = r.status();
+    for run in [&known, &headless] {
+        assert_eq!(item_of(&status, run), None, "{}", Reviews::name(run));
+        let review = status["reviews"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["run_id"] == json!(Reviews::name(run)))
+            .unwrap();
+        assert_eq!(
+            (&review["hold"], &review["removed_by_user"]),
+            (&json!("removed"), &json!(true)),
+            "{}",
+            Reviews::name(run)
+        );
+    }
+    assert_eq!(r.w.intent(repo, 21)["head"], "h2");
+    assert_eq!(r.w.intent(repo, 22)["head"], "");
+    // Undo puts it back.
+    let id = Reviews::name(&known);
+    assert_eq!(
+        text(&r.command(&["remove", &id, "--undo"])).1,
+        format!("put {repo}#21 back on the list\n")
+    );
+    assert!(item_of(&r.status(), &known).is_some());
+}
+
+#[test]
 fn a_failed_reviews_line_says_whether_a_later_round_retries_it() {
     let r = Reviews::new();
     let state = &r.w.state;

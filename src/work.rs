@@ -715,14 +715,24 @@ pub fn park(state: &Path, r: &str, undo: bool) -> Result<String> {
     ))
 }
 
-/// The head of the review run_id reviewed, from its run.json, for command; refuses a review that still
-/// runs, with verb, as run_to_change does, and one whose run.json names no head.
-fn ended_head(state: &Path, run_id: &str, command: &str, verb: &str) -> Result<String> {
+/// The head of the review run_id of pr reviewed, from its run.json, for command; refuses a review that
+/// still runs, with verb, as run_to_change does. A run that stopped before it wrote run.json, which
+/// names the head, takes the PR's newest head Whooper knows, at which whooper status reads such a
+/// run's hold, or "" when Whooper knows none, which marks only runs that name no head.
+fn ended_head(state: &Path, pr: &PrRef, run_id: &str, command: &str, verb: &str) -> Result<String> {
     let run = run_to_change(state, run_id, command, verb)?;
-    match read_object(&run.join("run.json")).and_then(|r| str_of(&r, "head_sha").map(String::from))
-    {
-        Some(head) => Ok(head),
-        None => fail!("{command}: {run_id} has no run.json, which names the head"),
+    Ok(read_object(&run.join("run.json"))
+        .and_then(|r| str_of(&r, "head_sha").map(String::from))
+        .or_else(|| crate::status::known_head(state, &pr.repo, pr.pr))
+        .unwrap_or_default())
+}
+
+/// " at <the head's first 12 characters>", or nothing for "", the head of a run that names none.
+fn at_head(head: &str) -> String {
+    if head.is_empty() {
+        String::new()
+    } else {
+        format!(" at {}", &head[..head.len().min(12)])
     }
 }
 
@@ -745,10 +755,10 @@ pub fn done(state: &Path, r: &str, undo: bool) -> Result<String> {
         ));
     }
     let run_id = pr.run("whooper-done", "mark done")?;
-    let head = ended_head(state, run_id, "whooper-done", "mark it done")?;
-    let short = &head[..head.len().min(12)];
+    let head = ended_head(state, &pr, run_id, "whooper-done", "mark it done")?;
+    let short = at_head(&head);
     if matches!(&marked, Some(Intent::Done { head: at, .. }) if *at == head) {
-        return Ok(format!("{name} is already marked done at {short}"));
+        return Ok(format!("{name} is already marked done{short}"));
     }
     let at = jiff::Timestamp::now().as_second();
     let done = Intent::Done {
@@ -757,7 +767,7 @@ pub fn done(state: &Path, r: &str, undo: bool) -> Result<String> {
     };
     crate::intent::write(state, &pr.repo, pr.pr, &done)?;
     Ok(format!(
-        "marked {name} done at {short}; new commits bring a re-review, and bin/whooper done {r} --undo unmarks it"
+        "marked {name} done{short}; new commits bring a re-review, and bin/whooper done {r} --undo unmarks it"
     ))
 }
 
@@ -813,12 +823,12 @@ pub fn remove(
         None => {
             let run_id = pr.run("whooper-remove", "remove, and no review waiting to start")?;
             removed_run = Some(run_id.to_string());
-            ended_head(state, run_id, "whooper-remove", "remove")?
+            ended_head(state, &pr, run_id, "whooper-remove", "remove")?
         }
     };
-    let short = &head[..head.len().min(12)];
+    let short = at_head(&head);
     if matches!(&marked, Some(Intent::Removed { head: at, .. }) if *at == head) {
-        return Ok(format!("{name} is already marked as removed at {short}"));
+        return Ok(format!("{name} is already marked as removed{short}"));
     }
     let at = jiff::Timestamp::now().as_second();
     let removed = Intent::Removed {
@@ -835,7 +845,7 @@ pub fn remove(
         crate::round::wait_dropped(state, &name);
     }
     Ok(format!(
-        "removed {name} from the list at {short}; its files stay, and bin/whooper remove {r} --undo puts it back"
+        "removed {name} from the list{short}; its files stay, and bin/whooper remove {r} --undo puts it back"
     ))
 }
 
