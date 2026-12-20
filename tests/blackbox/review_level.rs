@@ -950,7 +950,8 @@ fn a_stop_while_an_approval_waits_denies_it() {
 #[test]
 fn a_time_limit_reached_while_an_approval_waits_ends_the_review_timed_out() {
     let (w, item) = on_devin();
-    w.set_config("timeout_minutes = 45", "timeout_minutes = 1");
+    // 15 seconds: time for the agent to ask on a loaded Mac, and then for the limit to pass.
+    w.set_config("timeout_minutes = 45", "timeout_minutes = 0.25");
     let (mut review, log, run_id, _) = waiting_review(&w, &item, ":");
     assert!(ended(&mut review, &log).is_some_and(|code| code != 0));
     assert!(!permission(&w).contains("selected"), "{}", permission(&w));
@@ -1022,7 +1023,7 @@ fn a_review_whose_limit_passes_while_it_waits_to_be_online_ends_timed_out() {
         "[agents.devin]\n",
         "[agents.devin]\nreview_level = \"ask\"\n",
     );
-    w.set_config("timeout_minutes = 45", "timeout_minutes = 1");
+    w.set_config("timeout_minutes = 45", "timeout_minutes = 0.1");
     // `devin acp`, whose turn gives up reaching the model.
     w.fake(
         "devin",
@@ -1051,7 +1052,7 @@ done"#,
     let err = String::from_utf8_lossy(&out.stderr).to_string();
     assert!(!out.status.success(), "{err}");
     assert!(
-        started.elapsed() < std::time::Duration::from_secs(90),
+        started.elapsed() < std::time::Duration::from_secs(45),
         "{err}"
     );
     assert_eq!(

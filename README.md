@@ -3253,7 +3253,7 @@ again, the record says why. `whooper status` lists them under `cleanups`, withou
 which can hold the setup script's passwords.
 
 A run that passes
-`[review] timeout_minutes` is stopped, or kept from starting when the limit passes before it starts,
+`[review] timeout_minutes` (a number of minutes from 0.05 to 1440) is stopped, or kept from starting when the limit passes before it starts,
 and when whooper-review exits it stops the run and every
 process the run started, or, when it exits before the run has its process group, keeps the run from
 starting at all. When whooper-review stops a review for a reason it names, such as the time

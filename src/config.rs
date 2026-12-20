@@ -21,6 +21,11 @@ const SAME_AI: &str = "Same as above";
 pub const DAYS: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 /// whooper-poll's time limit when the config's [poll] leaves out timeout_minutes.
 pub const POLL_TIMEOUT_MINUTES: i64 = 10;
+/// The least and most [review] timeout_minutes may be: 3 seconds, and a day, which keeps its seconds
+/// within a Duration.
+const MIN_REVIEW_MINUTES: f64 = 0.05;
+const MAX_REVIEW_MINUTES: f64 = 1440.0;
+
 /// whooper-ask's time limit when the config's [ask] leaves out timeout_minutes.
 pub const ASK_TIMEOUT_MINUTES: i64 = 30;
 /// The most [ask] timeout_minutes may be. Prompting Time kills ask, explain-code, and request at
@@ -314,7 +319,7 @@ pub fn required<'a>(values: &'a Object, section: &str, key: &str) -> Result<&'a 
 /// once.
 pub struct Limits {
     pub poll: i64,
-    pub review: i64,
+    pub review: f64,
     pub ask: f64,
     /// [review] and [ask] stall_minutes.
     pub review_stall: f64,
@@ -546,10 +551,14 @@ pub fn check(values: &Object) -> Result<Limits> {
             config_path().display()
         )
     };
-    let Some(review) = whole(table(values, "review").get("timeout_minutes")).filter(|&n| n >= 1)
+    // Fractions of a minute let a test end a review at its limit in seconds.
+    let Some(review) = table(values, "review")
+        .get("timeout_minutes")
+        .and_then(Value::as_f64)
+        .filter(|&n| (MIN_REVIEW_MINUTES..=MAX_REVIEW_MINUTES).contains(&n))
     else {
         fail!(
-            "whooper: [review] timeout_minutes takes a whole number of minutes, at least 1; see {}",
+            "whooper: [review] timeout_minutes takes a number of minutes from {MIN_REVIEW_MINUTES} to {MAX_REVIEW_MINUTES} (a day); see {}",
             config_path().display()
         )
     };
@@ -2237,7 +2246,7 @@ mod tests {
             )
         };
         let limits = check(&base()).unwrap();
-        assert_eq!((limits.poll, limits.review, limits.ask), (10, 45, 30.0));
+        assert_eq!((limits.poll, limits.review, limits.ask), (10, 45.0, 30.0));
         let with = |table: &str, value: Value| {
             let mut v = base();
             v.entry(table)
@@ -2267,12 +2276,19 @@ mod tests {
         for bad in [json!(0), json!(60.5), json!("7"), json!(true)] {
             assert!(with("ask", bad.clone()).is_err(), "ask {bad}");
         }
-        for (good, minutes) in [(json!(45), 45), (json!(1), 1)] {
+        for (good, minutes) in [
+            (json!(45), 45.0),
+            (json!(1), 1.0),
+            (json!(45.0), 45.0),
+            (json!(1.5), 1.5),
+            (json!(0.05), 0.05),
+            (json!(1440), 1440.0),
+        ] {
             assert_eq!(with("review", good).unwrap().review, minutes);
         }
         for bad in [
-            json!(45.0),
-            json!(1.5),
+            json!(0.04),
+            json!(1440.5),
             json!(0),
             json!(0.0),
             json!(-5),
@@ -2529,7 +2545,7 @@ mod tests {
             dir: PathBuf::new(),
             limits: Limits {
                 poll: 10,
-                review: 45,
+                review: 45.0,
                 ask: 10.0,
                 review_stall: REVIEW_STALL_MINUTES,
                 ask_stall: ASK_STALL_MINUTES,
@@ -2570,7 +2586,7 @@ mod tests {
             dir: PathBuf::new(),
             limits: Limits {
                 poll: 10,
-                review: 45,
+                review: 45.0,
                 ask: 10.0,
                 review_stall: REVIEW_STALL_MINUTES,
                 ask_stall: ASK_STALL_MINUTES,

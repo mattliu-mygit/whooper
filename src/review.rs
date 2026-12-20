@@ -1336,7 +1336,7 @@ impl Review {
                 &chosen.provider.name,
                 "review",
             )?;
-            let limit = Duration::from_secs(self.whooper.limits.review as u64 * 60);
+            let limit = Duration::from_secs_f64(self.whooper.limits.review * 60.0);
             self.place = Some(env_place::Place::start(
                 chosen,
                 env_place::Job::Review,
@@ -1927,7 +1927,7 @@ impl Review {
         // On a provider the setup and the agent share the review's time limit.
         let deadline = match &self.place {
             Some(place) => place.deadline(),
-            None => std::time::Instant::now() + Duration::from_secs(minutes as u64 * 60),
+            None => std::time::Instant::now() + Duration::from_secs_f64(minutes * 60.0),
         };
         let approvals = self.approvals();
         let step = self.place.as_ref().map(|p| {
@@ -2077,7 +2077,8 @@ impl Review {
             self.step = "time-limit".into();
             if ends[0] == Ended::TimedOut {
                 return Err(die(format!(
-                    "the review run passed its {minutes}-minute limit; see {}/stderr.log and the transcript in {}",
+                    "the review run passed its {} limit; see {}/stderr.log and the transcript in {}",
+                    fsx::limit_text(minutes * 60.0),
                     run.display(),
                     run.display()
                 )));
@@ -2346,7 +2347,10 @@ impl Review {
         for (seat, ended) in seats.iter().zip(ends) {
             let findings = seat.folder.join("findings.json");
             let read = match ended {
-                Ended::TimedOut => Err(format!("the review run passed its {minutes}-minute limit")),
+                Ended::TimedOut => Err(format!(
+                    "the review run passed its {} limit",
+                    fsx::limit_text(minutes * 60.0)
+                )),
                 Ended::Exited(code) if fs::metadata(&findings).map_or(0, |m| m.len()) == 0 => {
                     Err(format!("the review run exited {code} without findings"))
                 }

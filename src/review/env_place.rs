@@ -1045,8 +1045,8 @@ impl Place {
         } else {
             match self.job {
                 Job::Review => format!(
-                    "whooper-review: the setup environment passed the review's {}-minute limit before it could {doing}",
-                    self.limit.as_secs() / 60
+                    "whooper-review: the setup environment passed the review's {} limit before it could {doing}",
+                    fsx::limit_text(self.limit.as_secs_f64())
                 ),
                 // A swarm agent's limit runs from its ask's start, which may be well before this.
                 Job::Swarm { .. } | Job::Ask { .. } => format!(

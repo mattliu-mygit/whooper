@@ -226,11 +226,14 @@ fn a_config_that_still_names_the_removed_summary_job_loads() {
 #[test]
 fn each_time_limit_whooper_cannot_keep_stops_every_command() {
     let w = Whooper::new();
-    let review = "whooper: [review] timeout_minutes takes a whole number of minutes, at least 1";
+    let review =
+        "whooper: [review] timeout_minutes takes a number of minutes from 0.05 to 1440 (a day)";
     let poll = "whooper: [poll] timeout_minutes takes a whole number of minutes, at least 5";
     let ask = "whooper: [ask] timeout_minutes takes a number of minutes above 0, at most 60";
     let mut cases: Vec<(String, Option<&str>)> = vec![];
-    for value in ["45.0", "1.5", "0", "0.0", "-5", "\"45\"", "true"] {
+    for value in [
+        "0", "0.0", "0.04", "-5", "1441", "inf", "nan", "\"45\"", "true",
+    ] {
         cases.push((
             CONFIG.replacen(
                 "timeout_minutes = 45",
@@ -244,10 +247,16 @@ fn each_time_limit_whooper_cannot_keep_stops_every_command() {
         CONFIG.replacen("timeout_minutes = 45\n", "", 1),
         Some(review),
     ));
-    cases.push((
-        CONFIG.replacen("timeout_minutes = 45", "timeout_minutes = 1", 1),
-        None,
-    ));
+    for value in ["1", "45.0", "1.5", "0.05", "1440"] {
+        cases.push((
+            CONFIG.replacen(
+                "timeout_minutes = 45",
+                &format!("timeout_minutes = {value}"),
+                1,
+            ),
+            None,
+        ));
+    }
     for value in ["7.0", "3", "4.0", "7.5", "\"7\"", "true"] {
         cases.push((
             format!("{CONFIG}\n[poll]\ntimeout_minutes = {value}\n"),
@@ -300,9 +309,9 @@ fn the_limits_a_config_sets_are_the_ones_settings_reads() {
 #[test]
 fn set_refuses_a_save_that_leaves_a_time_limit_whooper_refuses_to_start_on() {
     let w = Whooper::new();
-    let review = "[review] timeout_minutes takes a whole number of minutes, at least 1";
+    let review = "[review] timeout_minutes takes a number of minutes from 0.05 to 1440 (a day)";
     for (old, new, why) in [
-        ("timeout_minutes = 45 ", "timeout_minutes = 1.5 ", review),
+        ("timeout_minutes = 45 ", "timeout_minutes = 0.04 ", review),
         ("timeout_minutes = 45 ", "timeout_minutes = 0 ", review),
         ("timeout_minutes = 45 ", "timeout_minutes = \"45\" ", review),
         ("timeout_minutes = 45 ", "timeout_minutes = true ", review),

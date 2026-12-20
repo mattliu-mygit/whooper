@@ -1683,7 +1683,7 @@ notes = "notes.md"
             dir: dir.to_path_buf(),
             limits: config::Limits {
                 poll: 10,
-                review: 45,
+                review: 45.0,
                 ask: 10.0,
                 review_stall: config::REVIEW_STALL_MINUTES,
                 ask_stall: config::ASK_STALL_MINUTES,
