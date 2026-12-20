@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
+use eevee_sandbox::types::Resources;
 use regex::Regex;
 use serde_json::Value;
 
@@ -154,21 +155,22 @@ pub fn same_findings(pairs: &[(Value, Value)]) -> Result<String> {
 
 /// A review run's prompt, before the run's own facts. skills are the skill lists the PR's changed
 /// files take (skills::select), and skills_dir the run's folder of links to them (skill_source).
-/// On a provider (remote), the review runs tests by prompts/test-runs-provider.md, in an
-/// environment of its own, rather than by prompts/test-runs.md, on a Mac other reviews share.
+/// On a provider (remote, the size of its environments), the review runs tests by
+/// prompts/test-runs-provider.md, in an environment of its own, rather than by prompts/test-runs.md,
+/// on a Mac other reviews share.
 pub fn review(
     whooper: &Whooper,
     repo: &str,
     agent: &str,
     skills: &crate::skills::Selection,
     skills_dir: &Path,
-    remote: bool,
+    remote: Option<&Resources>,
 ) -> Result<String> {
     let mut values = common(whooper)?;
-    if remote {
+    if let Some(resources) = remote {
         let mut sized = names(whooper)?;
-        sized.insert("cpu", crate::review::env_place::CPU.into());
-        sized.insert("memory", crate::review::env_place::MEMORY.into());
+        sized.insert("cpu", resources.cpu.clone());
+        sized.insert("memory", resources.memory.clone());
         values.insert(
             "test_runs",
             fill(&template("test-runs-provider")?, &sized)?
@@ -1691,7 +1693,7 @@ notes = "notes.md"
             "claude",
             &default_skills(&w),
             Path::new(SKILLS),
-            false,
+            None,
         )
         .unwrap();
         let schemas = config::root().join("schemas");
@@ -1713,7 +1715,7 @@ notes = "notes.md"
                 "claude",
                 &default_skills(&w),
                 Path::new(SKILLS),
-                false,
+                None,
             )
             .unwrap()
             .contains("Notes for this repository:\n\nNone.")
@@ -1739,7 +1741,11 @@ notes = "notes.md"
             )
             .unwrap()
         };
-        let (mac, provider) = (at(false), at(true));
+        let resources = Resources {
+            cpu: "6".into(),
+            memory: "12Gi".into(),
+        };
+        let (mac, provider) = (at(None), at(Some(&resources)));
         for want in [
             "other reviews share this Mac",
             "Never run a test command without a file",
@@ -1747,12 +1753,10 @@ notes = "notes.md"
             assert!(mac.contains(want), "{want}");
             assert!(!provider.contains(want), "{want}");
         }
-        let own = format!(
-            "{} CPUs and {} of memory, which no other review shares",
-            crate::review::env_place::CPU,
-            crate::review::env_place::MEMORY
-        );
-        for want in [own.as_str(), "Run the full test suites of the packages"] {
+        for want in [
+            "6 CPUs and 12Gi of memory, which no other review shares",
+            "Run the full test suites of the packages",
+        ] {
             assert!(provider.contains(want), "{want}");
             assert!(!mac.contains(want), "{want}");
         }
@@ -1851,7 +1855,7 @@ notes = "notes.md"
                     "devin",
                     &default_skills(&w),
                     Path::new(SKILLS),
-                    false,
+                    None,
                 )
                 .unwrap(),
             ),
@@ -1876,7 +1880,7 @@ notes = "notes.md"
                 "claude",
                 &default_skills(&w),
                 Path::new(SKILLS),
-                false,
+                None,
             )
             .unwrap(),
             rewrite_places(&w, &run, &[]).unwrap(),
@@ -1900,7 +1904,7 @@ notes = "notes.md"
                 "claude",
                 &default_skills(&w),
                 Path::new(SKILLS),
-                false,
+                None,
             )
             .unwrap(),
             verify(&w, "claude", &dispute).unwrap(),
@@ -1988,7 +1992,7 @@ notes = "notes.md"
             "claude",
             &mixed,
             Path::new(SKILLS),
-            false,
+            None,
         )
         .unwrap();
         assert!(text.contains(
@@ -2003,7 +2007,7 @@ notes = "notes.md"
             "claude",
             &backend,
             Path::new(SKILLS),
-            false,
+            None,
         )
         .unwrap();
         assert!(text.contains(
@@ -2077,7 +2081,7 @@ notes = "notes.md"
             "claude",
             &default_skills(&w),
             Path::new(SKILLS),
-            false,
+            None,
         )
         .unwrap();
         let schema: serde_json::Value = serde_json::from_str(
@@ -2128,7 +2132,7 @@ notes = "notes.md"
             "claude",
             &default_skills(&w),
             Path::new(SKILLS),
-            false,
+            None,
         )
         .unwrap();
         let schema: serde_json::Value = serde_json::from_str(
@@ -2193,7 +2197,7 @@ notes = "notes.md"
             "claude",
             &default_skills(&w),
             Path::new(SKILLS),
-            false,
+            None,
         )
         .unwrap();
         let explain_text = explain(&w, &run, &ran).unwrap();
@@ -2338,7 +2342,7 @@ notes = "notes.md"
             "claude",
             &default_skills(&w),
             Path::new(SKILLS),
-            false,
+            None,
         )
         .unwrap();
         let schema: serde_json::Value = serde_json::from_str(
@@ -2365,7 +2369,7 @@ notes = "notes.md"
                 agent,
                 &default_skills(&w),
                 Path::new(SKILLS),
-                false,
+                None,
             )
             .unwrap();
             assert!(!text.contains("{{"), "{agent}");

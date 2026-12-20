@@ -3434,7 +3434,8 @@ environment = "widgets-environment.json"
 {"image": "registry.example.com/widgets-review:1",
  "setup": "make deps", "setup_secrets": ["GITHUB_READ_TOKEN"],
  "setup_network": {"mode": "allow", "hosts": ["proxy.golang.org", "github.com"]},
- "start": "make db", "teardown": "make db-stop", "review_network": {"mode": "off"}}
+ "start": "make db", "teardown": "make db-stop", "review_network": {"mode": "off"},
+ "resources": {"cpu": "8", "memory": "16Gi"}}
 ```
 
 - `image`, required: a registry reference holding the agent's CLI (`claude`, `codex`, or `devin`),
@@ -3478,6 +3479,11 @@ environment = "widgets-environment.json"
   the agent's environment itself, with no command after the agent's, so it doesn't run there.
 - `review_network`: the hosts each agent step and step environment reaches besides the agent's own
   service (`off` or `allow`; never `open`).
+- `resources`: the CPUs and memory of each environment the review makes, the setup's, the agent's,
+  each step's, and its asks' and swarm agents', as Kubernetes quantities (`"8"` or `"500m"` CPUs,
+  `"16Gi"` of memory); 8 CPUs and 16 GiB when left out. The prompt tells the agent the size, and
+  that the environment is its own, so it runs the full test suites the change touches, which build
+  and run on every core: at 4 CPUs, Whooper's own black-box tests took a review about 55 minutes.
 
 A review of a repo on a provider without an environment file fails at once, naming the repo and the
 setting. Each agent step runs in an environment of its own, from the setup's snapshot, holding only
@@ -3547,7 +3553,8 @@ to `log.md`, Where this review ran, says too.
 Reviews run all on this Mac or all on the provider, never mixed, so a round on a provider runs
 `[review] provider_parallel` reviews at once (5 by default, at most 32), whatever this Mac's load:
 size it to your team's quota there, as each review holds a setup environment, then the agent's
-and one for each step that runs the PR's code, at 4 CPUs and 8 GiB each. A create the provider
+and one for each step that runs the PR's code, each at its environment file's `resources` (8 CPUs
+and 16 GiB unless it says otherwise). A create the provider
 answers `no_response`, as CoreWeave does when a sandbox didn't reach running within 9 minutes of
 its creation or its API was briefly unavailable, is tried twice more, after 5 and then 15 seconds, with the same
 idempotency key, so the provider hands back and waits on the environment the first create made:

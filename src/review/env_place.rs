@@ -113,9 +113,6 @@ const LEFT_OUT: [&str; 13] = [
     REAPER_LOG,
     crate::skill_source::FOLDER,
 ];
-/// Each environment's resources.
-pub const CPU: &str = "4";
-pub const MEMORY: &str = "8Gi";
 /// How long past what a review or step may take an environment may live, which the provider enforces.
 pub const LIFETIME_MARGIN: Duration = Duration::from_secs(5 * 60);
 /// The checkouts' time limit in the setup environment.
@@ -634,6 +631,11 @@ impl Place {
         });
     }
 
+    /// The CPUs and memory of each environment the review makes, the environment file's.
+    pub fn resources(&self) -> &Resources {
+        &self.environment.resources
+    }
+
     /// When the review's time limit passes, which the setup and the agent's steps share.
     pub fn deadline(&self) -> Instant {
         self.deadline
@@ -707,10 +709,7 @@ impl Place {
                 image: env.image.clone(),
                 install: None,
                 workdir: eevee::spec::SNAPSHOT_FOLDER.to_string(),
-                resources: Resources {
-                    cpu: CPU.into(),
-                    memory: MEMORY.into(),
-                },
+                resources: env.resources.clone(),
                 lifetime_seconds: (self.limit + LIFETIME_MARGIN).as_secs(),
                 network: env.setup_network.clone(),
                 // The setup's secrets go only where its command runs.
@@ -1152,6 +1151,7 @@ impl Place {
             provider: self.provider.clone(),
             name: self.name.clone(),
             image: self.environment.image.clone(),
+            resources: self.environment.resources.clone(),
             labels: self.labels(phase),
             snapshot: self.snapshot.as_ref().map(|s| s.0.clone()),
             staging: self.staging.join("whooper"),
@@ -1172,6 +1172,7 @@ impl Place {
         let place = crate::review::env_step::StepPlace {
             provider: self.name.clone(),
             image: self.environment.image.clone(),
+            resources: self.environment.resources.clone(),
             snapshot: self
                 .snapshot
                 .as_ref()
@@ -1443,6 +1444,8 @@ pub struct Step {
     /// The provider's name in eevee's config.
     pub name: String,
     pub image: String,
+    /// The environment's CPUs and memory, the environment file's.
+    pub resources: Resources,
     pub labels: BTreeMap<String, String>,
     pub snapshot: Option<String>,
     /// The folder that goes in at /whooper.

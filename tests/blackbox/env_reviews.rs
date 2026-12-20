@@ -369,6 +369,11 @@ fn a_review_on_a_provider_runs_setup_once_and_each_agent_step_from_its_snapshot(
         "{prompt}"
     );
     assert!(!prompt.contains(&run.display().to_string()), "{prompt}");
+    // An environment file that names no resources gets 8 CPUs and 16 GiB, which the prompt states.
+    assert!(
+        prompt.contains("8 CPUs and 16Gi of memory, which no other review shares"),
+        "{prompt}"
+    );
 
     // The findings and the log came back.
     assert_eq!(
@@ -408,6 +413,12 @@ fn a_review_on_a_provider_runs_setup_once_and_each_agent_step_from_its_snapshot(
         })
         .unwrap();
     assert_eq!(step["from_snapshot"], snapshot);
+    for created in [setup, step] {
+        assert_eq!(
+            created["definition"]["resources"],
+            json!({"cpu": "8", "memory": "16Gi"})
+        );
+    }
     for (created, phase) in [(setup, "setup"), (step, "review")] {
         let labels = &created["labels"];
         assert_eq!(labels["product"], "whooper", "{labels}");
@@ -1260,7 +1271,7 @@ const PRICES: &str =
 const PRICES_PR: &str = "package prices\n\n// Clamp keeps n at or under 100.\nfunc Clamp(n int) int {\n\tif n > 100 {\n\t\treturn 100\n\t}\n\treturn n\n}\n";
 
 #[test]
-fn the_steps_and_teardown_run_in_environments_of_their_own_from_the_snapshot() {
+fn the_steps_and_teardown_run_in_environments_of_their_own_from_the_snapshot_at_its_resources() {
     let w = Whooper::new();
     let (item, _) = w.pull_request(
         &[("go.mod", GO_MOD), ("prices/prices.go", PRICES)],
@@ -1278,6 +1289,7 @@ fn the_steps_and_teardown_run_in_environments_of_their_own_from_the_snapshot() {
     environment["teardown"] = json!(
         "pwd -P >> \"$WHOOPER_TEST_ROOT/torn\"; test -f deps.txt && echo deps >> \"$WHOOPER_TEST_ROOT/torn\""
     );
+    environment["resources"] = json!({"cpu": "2", "memory": "3Gi"});
     fs::write(
         w.config.parent().unwrap().join("env.json"),
         environment.to_string(),
@@ -1355,6 +1367,13 @@ echo '{{"Action":"pass","Test":"TestWhooperExamples","Package":"example.com/shop
     assert_eq!(phases, ["connections", "examples", "review", "setup"]);
     for c in &created[1..] {
         assert_eq!(c["from_snapshot"], created[1]["from_snapshot"]);
+    }
+    // Every environment, the setup's, the agent's, and each step's, has the file's resources.
+    for c in &created {
+        assert_eq!(
+            c["definition"]["resources"],
+            json!({"cpu": "2", "memory": "3Gi"})
+        );
     }
     let torn = fs::read_to_string(p.w.root().join("torn")).unwrap();
     let torn: Vec<&str> = torn.lines().collect();

@@ -59,6 +59,8 @@ pub struct StepPlace {
     /// The provider's name in eevee's config.
     pub provider: String,
     pub image: String,
+    /// The environment's CPUs and memory, the environment file's.
+    pub resources: Resources,
     pub snapshot: String,
     pub owner: String,
     pub run_id: String,
@@ -77,7 +79,8 @@ impl StepPlace {
     /// The place as VAR holds it.
     pub fn to_json(&self) -> String {
         json!({
-            "provider": self.provider, "image": self.image, "snapshot": self.snapshot,
+            "provider": self.provider, "image": self.image, "resources": self.resources,
+            "snapshot": self.snapshot,
             "owner": self.owner, "run_id": self.run_id, "record": self.record,
             "hosts": self.hosts, "start": self.start, "teardown": self.teardown,
             "head": self.head, "base": self.base,
@@ -92,6 +95,7 @@ impl StepPlace {
         Some(StepPlace {
             provider: text("provider")?,
             image: text("image")?,
+            resources: serde_json::from_value(v["resources"].clone()).ok()?,
             snapshot: text("snapshot")?,
             owner: text("owner")?,
             run_id: text("run_id")?,
@@ -231,10 +235,7 @@ impl Remote {
                 image: place.image.clone(),
                 install: None,
                 workdir: eevee::spec::SNAPSHOT_FOLDER.to_string(),
-                resources: Resources {
-                    cpu: env_place::CPU.into(),
-                    memory: env_place::MEMORY.into(),
-                },
+                resources: place.resources.clone(),
                 lifetime_seconds: LIFETIME.as_secs(),
                 network: env_place::network(&place.hosts),
                 secrets: vec![],

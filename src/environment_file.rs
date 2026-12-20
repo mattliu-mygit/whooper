@@ -6,7 +6,8 @@
 //! {"image": "registry.example.com/core-review:1",
 //!  "setup": "make deps", "setup_secrets": ["GITHUB_READ_TOKEN"],
 //!  "setup_network": {"mode": "allow", "hosts": ["proxy.golang.org"]},
-//!  "start": "make db", "teardown": "make db-stop", "review_network": {"mode": "off"}}
+//!  "start": "make db", "teardown": "make db-stop", "review_network": {"mode": "off"},
+//!  "resources": {"cpu": "8", "memory": "16Gi"}}
 //! ```
 //!
 //! `image` is a registry reference holding the agent's CLI, git, and perl. `setup` runs once a
@@ -16,19 +17,23 @@
 //! and in each environment of the review's steps that run the PR's code (test-gaps, mutation,
 //! examples); `teardown` runs in /workspace of each environment Whooper deletes itself, the setup's and
 //! the steps', just before it does, as a repo's teardown script does on this Mac. Only `image` is
-//! required; a network left out is `off`. A review environment's network is
+//! required; a network left out is `off`, and `resources`, the CPUs and memory of each environment
+//! the review makes (the setup's, every step's, and its asks' and swarm agents'), as Kubernetes quantities, default to 8 CPUs
+//! and 16 GiB. A review environment's network is
 //! always an allowlist (eevee keeps an agent to its service's hosts plus a list), so
 //! `review_network` can't be `open`.
 
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
-use eevee_sandbox::types::Network;
+use eevee_sandbox::types::{Network, Resources};
+use regex::Regex;
 use serde_json::Value;
 
 use crate::fsx::{Exit, Result};
 
 /// The keys an environment file may hold.
-const KEYS: [&str; 7] = [
+const KEYS: [&str; 8] = [
     "image",
     "setup",
     "setup_secrets",
@@ -36,7 +41,23 @@ const KEYS: [&str; 7] = [
     "start",
     "teardown",
     "review_network",
+    "resources",
 ];
+
+/// Each environment's resources when the file names none: 8 CPUs, so a Rust repo's tests, which
+/// build and run on every core, take minutes rather than tens of them.
+pub fn default_resources() -> Resources {
+    Resources {
+        cpu: "8".into(),
+        memory: "16Gi".into(),
+    }
+}
+
+/// A Kubernetes CPU quantity, whole or decimal CPUs or millicpus, and a memory quantity in bytes,
+/// with an optional decimal or binary suffix. Each must be more than 0, which `positive` checks.
+static CPU: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9]+(\.[0-9]+)?m?$").unwrap());
+static MEMORY: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[0-9]+(\.[0-9]+)?([KMGTP]i|[kMGTP])?$").unwrap());
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct EnvironmentFile {
@@ -49,6 +70,8 @@ pub struct EnvironmentFile {
     pub teardown: Option<String>,
     /// The hosts review environments reach besides the agent's service.
     pub review_hosts: Vec<String>,
+    /// The CPUs and memory of each environment the review makes.
+    pub resources: Resources,
 }
 
 /// Reads the environment file at path, refusing one that isn't as the module's comment says.
@@ -110,6 +133,12 @@ pub fn read(path: &Path) -> Result<EnvironmentFile> {
             ));
         }
     };
+    let resources = match object.get("resources") {
+        None | Some(Value::Null) => default_resources(),
+        Some(v) => resources(v).ok_or_else(|| {
+            bad(r#"resources must be {"cpu": ..., "memory": ...}, Kubernetes quantities such as "8" and "16Gi""#.into())
+        })?,
+    };
     Ok(EnvironmentFile {
         path: path.to_path_buf(),
         image,
@@ -119,6 +148,28 @@ pub fn read(path: &Path) -> Result<EnvironmentFile> {
         start: text_of("start")?,
         teardown: text_of("teardown")?,
         review_hosts,
+        resources,
+    })
+}
+
+/// The resources value names, or None unless it holds exactly a CPU and a memory quantity, each more
+/// than 0.
+fn resources(value: &Value) -> Option<Resources> {
+    let object = value.as_object()?;
+    if object.len() != 2 {
+        return None;
+    }
+    let quantity = |key: &str, form: &Regex| {
+        let text = object.get(key)?.as_str()?;
+        let positive = text
+            .trim_end_matches(|c: char| c.is_ascii_alphabetic())
+            .parse::<f64>()
+            .is_ok_and(|n| n > 0.0);
+        (form.is_match(text) && positive).then(|| text.to_string())
+    };
+    Some(Resources {
+        cpu: quantity("cpu", &CPU)?,
+        memory: quantity("memory", &MEMORY)?,
     })
 }
 
@@ -160,6 +211,50 @@ mod tests {
         ] {
             let e = read_text(text).unwrap_err();
             assert!(e.message.contains(why), "{}", e.message);
+        }
+    }
+
+    #[test]
+    fn resources_default_to_8_cpus_and_16_gib_and_take_the_files_own() {
+        let env = read_text(r#"{"image": "i"}"#).unwrap();
+        assert_eq!(
+            env.resources,
+            Resources {
+                cpu: "8".into(),
+                memory: "16Gi".into()
+            }
+        );
+        let env =
+            read_text(r#"{"image": "i", "resources": {"cpu": "2.5", "memory": "512Mi"}}"#).unwrap();
+        assert_eq!(
+            env.resources,
+            Resources {
+                cpu: "2.5".into(),
+                memory: "512Mi".into()
+            }
+        );
+        let env =
+            read_text(r#"{"image": "i", "resources": {"cpu": "500m", "memory": "4G"}}"#).unwrap();
+        assert_eq!(env.resources.cpu, "500m");
+        for resources in [
+            r#""8""#,
+            r#"{"cpu": "8"}"#,
+            r#"{"memory": "16Gi"}"#,
+            r#"{"cpu": 8, "memory": "16Gi"}"#,
+            r#"{"cpu": "eight", "memory": "16Gi"}"#,
+            r#"{"cpu": "0", "memory": "16Gi"}"#,
+            r#"{"cpu": "8", "memory": "16 GiB"}"#,
+            r#"{"cpu": "8", "memory": "16Gi", "gpu": "1"}"#,
+        ] {
+            let e =
+                read_text(&format!(r#"{{"image": "i", "resources": {resources}}}"#)).unwrap_err();
+            assert!(
+                e.message.contains(
+                    r#"resources must be {"cpu": ..., "memory": ...}, Kubernetes quantities such as "8" and "16Gi""#
+                ),
+                "{resources}: {}",
+                e.message
+            );
         }
     }
 }
