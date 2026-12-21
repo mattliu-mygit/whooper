@@ -1390,6 +1390,13 @@ fn take_workspace(
     crate::ask_workspace::take(
         whooper, repo, ask.run, ask.run_id, ask.thread, head, base, ask.pool, ask.fixes,
     )
+    .map(|mut workspace| {
+        // A fix conversation's agent finds its fix commits in a folder checked out afresh too.
+        if ask.fix {
+            workspace.restore_fixes(ask.run);
+        }
+        workspace
+    })
     .map_err(|e| {
         let message = e.message.trim_start_matches("whooper: ").trim();
         if message.is_empty() {

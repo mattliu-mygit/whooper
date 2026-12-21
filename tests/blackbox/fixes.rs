@@ -925,3 +925,69 @@ fn a_folder_reserved_for_another_run_is_not_claimed() {
         "20310727T010246Z-13"
     );
 }
+
+#[test]
+fn a_follow_up_after_the_folder_was_let_go_sees_the_fixes() {
+    let (w, run) = review();
+    let started: Value = serde_json::from_str(&w.ok(&["fixes", RUN_ID, "--json"])).unwrap();
+    let n = started["ask"].as_u64().unwrap().to_string();
+    answered(&run, n.parse().unwrap());
+    let head = w.git(&w.root().join("origin"), &["rev-parse", "pr-12"]);
+    // Each follow-up's agent records the commits on top of the review's head in its checkout.
+    w.fake(
+        "claude",
+        &format!(
+            r#"fakes="${{0%/*}}"
+pwd >> "$fakes/cwds"
+git log --format=%s {head}..HEAD >> "$fakes/log"
+echo -- >> "$fakes/log"
+printf '{{"type": "result", "subtype": "success", "result": "%s"}}\n' "Checked.""#
+        ),
+    );
+    let folder = |w: &Whooper| {
+        let cwds = fs::read_to_string(w.fakes.join("cwds")).unwrap();
+        PathBuf::from(cwds.lines().last().unwrap())
+            .parent()
+            .unwrap()
+            .to_path_buf()
+    };
+    // The conversation goes idle, so the follow-up's ask lets its folder go and checks out a new one.
+    age(&folder(&w));
+    w.ok(&["ask", RUN_ID, "Check them.", "--thread", &n]);
+    let log = fs::read_to_string(w.fakes.join("log")).unwrap();
+    assert_eq!(log, "Fix: two\nFix: eight\nFix: one\n--\n");
+    // Its fixes.json came back too, so the follow-up kept the generation's fixes.
+    let shown: Value = serde_json::from_str(&w.ok(&["show", RUN_ID])).unwrap();
+    assert_eq!(shown["fixes"]["jobs"][0]["status"], "done", "{shown}");
+    for id in ["1", "2", "3"] {
+        assert_eq!(shown["fixes"]["comments"][id]["status"], "fixed", "{id}");
+    }
+
+    // A patch that no longer applies stops the restore, and the prompt names what is missing.
+    let second = run.join("fixes/1/1.patch");
+    let text = fs::read_to_string(&second)
+        .unwrap()
+        .replace("-eight", "-nine");
+    fs::write(&second, text).unwrap();
+    age(&folder(&w));
+    w.ok(&["ask", RUN_ID, "Check again.", "--thread", &n]);
+    let log = fs::read_to_string(w.fakes.join("log")).unwrap();
+    assert!(log.ends_with("--\nFix: one\n--\n"), "{log}");
+    let asks: Vec<u64> = fs::read_dir(run.join("asks"))
+        .unwrap()
+        .filter_map(|e| {
+            e.unwrap()
+                .file_name()
+                .to_str()?
+                .strip_suffix(".json")?
+                .parse()
+                .ok()
+        })
+        .collect();
+    let last = asks.into_iter().max().unwrap();
+    let prompt = fs::read_to_string(run.join(format!("asks/{last}.prompt.md"))).unwrap();
+    assert!(
+        prompt.contains("Fix: eight") && prompt.contains("Fix: two"),
+        "{prompt}"
+    );
+}

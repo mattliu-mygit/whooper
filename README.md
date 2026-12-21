@@ -1625,7 +1625,10 @@ no included comment to fix. Nothing is pushed or posted until you submit with th
 Running it again asks the same conversation, which keeps its checkout and commits while it holds its
 folder, about the comments with no current fix: new ones, declined ones, and those whose text you
 changed since their fix. A follow-up you ask in the fix conversation, such as "make 2's fix keep the
-old name", collects its fixes.json again into the newest generation.
+old name", collects its fixes.json again into the newest generation. Once the conversation has let its
+folder go, after 30 idle minutes or to another conversation, its next ask commits the saved patches
+again (`git am`) on a fresh checkout of the head, with its fixes.json, and tells the agent which
+fixes did not apply.
 
 `whooper show <run-id>` lists them as `fixes`: `jobs`, each generation's `id`, `ask`, `status`
 (`fixing`, `done`, or `failed` with `problem`), `dropped`, and `approvals`, those a fixing agent

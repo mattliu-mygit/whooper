@@ -92,6 +92,11 @@ pub struct Workspace {
     /// The folder, with no symbolic link in its path.
     pub folder: PathBuf,
     _flock: Flock,
+    /// Whether take checked the conversation's commits out in it afresh (prepare), with none of the
+    /// commits its agent made before.
+    fresh: bool,
+    /// The fixes restore_fixes could not commit again, each a patch's subject and file.
+    unrestored: Vec<String>,
 }
 
 impl Workspace {
@@ -157,6 +162,63 @@ impl Workspace {
         record["session"] =
             json!({"agent": agent, "id": id, "asked_at": asked_at, "drafts": drafts});
         let _ = fsx::write_file(&path, &fsx::pretty(&record), false);
+    }
+
+    /// Commits the fixes of run's fix conversation again on the head of a folder take checked out
+    /// afresh, as git am does, in the order they apply (fixes::patches_in_order), so a follow-up after
+    /// the conversation let its folder go, or another conversation took it, finds its commits on top of
+    /// the review's head as before, and its agent's fixes.json naming them (fixes::restore_list). The
+    /// first patch that fails stops it; that one and the rest are unrestored, which the prompt names
+    /// (prompt_section).
+    pub fn restore_fixes(&mut self, run: &Path) {
+        if !self.fresh {
+            return;
+        }
+        let head = self.head();
+        let git = |args: &[&std::ffi::OsStr]| {
+            let out = Command::new("git")
+                .arg("-C")
+                .arg(&head)
+                .args(["-c", "core.hooksPath=/dev/null"])
+                // As push.rs: no automatic maintenance, which takes minutes on a large clone.
+                .args(["-c", "maintenance.auto=false", "-c", "gc.auto=0"])
+                .args(args)
+                .env_remove("GIT_DIR")
+                .env_remove("GIT_WORK_TREE")
+                .env_remove("GIT_INDEX_FILE")
+                .stdin(Stdio::null())
+                .output()
+                .ok()?;
+            out.status
+                .success()
+                .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+        };
+        let patches = crate::fixes::patches_in_order(run);
+        // Each patch committed again, with its new commit.
+        let mut restored = Vec::new();
+        for patch in &patches {
+            let am = ["am".as_ref(), "--keep-cr".as_ref(), patch.as_os_str()];
+            match git(&am).and_then(|_| git(&["rev-parse".as_ref(), "HEAD".as_ref()])) {
+                Some(commit) => restored.push((patch.clone(), commit)),
+                None => {
+                    git(&["am".as_ref(), "--abort".as_ref()]);
+                    break;
+                }
+            }
+        }
+        self.unrestored = patches[restored.len()..]
+            .iter()
+            .map(|patch| {
+                let subject = fsx::read_text(patch)
+                    .unwrap_or_default()
+                    .lines()
+                    .find_map(|l| l.strip_prefix("Subject: "))
+                    .map(|s| s.trim_start_matches("[PATCH] ").to_string())
+                    .unwrap_or_default();
+                format!("{subject} (`{}`)", patch.display())
+            })
+            .collect();
+        crate::fixes::restore_list(run, &head, &restored);
     }
 
     /// Runs the teardown script when ask-setup ran the setup script, as when the user stops an ask:
@@ -239,6 +301,8 @@ pub fn take(
                 return Ok(Workspace {
                     folder: fs::canonicalize(folder)?,
                     _flock: flock,
+                    fresh: false,
+                    unrestored: Vec::new(),
                 });
             }
         } else if let Some(folder) = folders.iter().find(|f| reserved_for(f, run_id, fixes)) {
@@ -263,6 +327,8 @@ pub fn take(
                 return Ok(Workspace {
                     folder: fs::canonicalize(folder)?,
                     _flock: flock,
+                    fresh: false,
+                    unrestored: Vec::new(),
                 });
             }
         } else {
@@ -271,6 +337,8 @@ pub fn take(
                     let workspace = Workspace {
                         folder: fs::canonicalize(folder)?,
                         _flock: flock,
+                        fresh: true,
+                        unrestored: Vec::new(),
                     };
                     prepare(whooper, &workspace, repo, run, &owner, head, merge_base)?;
                     return Ok(workspace);
@@ -686,6 +754,13 @@ pub fn prompt_section(taken: &std::result::Result<Workspace, String>, has_setup:
                 lines.push(format!(
                     "When a test needs the services the repository's setup script starts, such as databases, run `ask-setup` once. It runs the setup script for this workspace, prints what it started, and leaves the variables those services need in `{}`. Whooper stops the services once the conversation ends; `ask-setup teardown` stops them sooner.",
                     workspace.setup_env().display()
+                ));
+            }
+            if !workspace.unrestored.is_empty() {
+                lines.push(String::new());
+                lines.push(format!(
+                    "Whooper checked the PR out afresh for this conversation and committed its fixes again on the head, but these fixes did not apply, so their commits are missing; make them again: {}.",
+                    workspace.unrestored.join("; ")
                 ));
             }
         }

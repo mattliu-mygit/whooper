@@ -499,6 +499,43 @@ pub fn read_all(run: &Path) -> Value {
     json!({"jobs": jobs, "comments": comments})
 }
 
+/// Writes OUT/FILE in head, a fix conversation's checkout made afresh, as its agent last wrote it: the
+/// newest generation's entries, each fixed one's commit the one restored, (patch, commit) pairs, made
+/// again from its patch (ask_workspace::Workspace::restore_fixes), so the conversation's next ask
+/// collects its fixes as before rather than finding no FILE.
+pub fn restore_list(run: &Path, head: &Path, restored: &[(PathBuf, String)]) {
+    let Some(n) = generations(run).last().copied() else {
+        return;
+    };
+    let Some(fixes) =
+        fsx::read_json(&folder(run, n).join(RESULT)).and_then(|r| r["fixes"].as_array().cloned())
+    else {
+        return;
+    };
+    let list: Vec<Value> = fixes
+        .into_iter()
+        .map(|mut fix| {
+            let patch = fix["patch"].as_str().map(|name| folder(run, n).join(name));
+            if let Some((_, commit)) = restored.iter().find(|(p, _)| Some(p) == patch.as_ref()) {
+                fix["commit"] = json!(commit);
+            }
+            // What collect added to the agent's entry.
+            if let Some(f) = fix.as_object_mut() {
+                for key in ["text", "patch", "applies_alone", "depends_on"] {
+                    f.remove(key);
+                }
+            }
+            fix
+        })
+        .collect();
+    let _ = fs::create_dir_all(head.join(OUT));
+    let _ = fsx::write_file(
+        &head.join(OUT).join(FILE),
+        &fsx::pretty(&json!(list)),
+        false,
+    );
+}
+
 /// A fix whooper submit --with-fixes pushes: its comment's ID and its patch.
 pub struct Included {
     pub comment: String,
@@ -512,6 +549,36 @@ pub struct Included {
 pub fn included(run: &Path) -> Result<Vec<Included>> {
     let shown = read_all(run)["comments"].clone();
     let now = crate::prompt::draft_comments(run).unwrap_or_default();
+    let (ordered, missing) = in_order(run, |id, n| {
+        shown[id]["generation"] == json!(n)
+            && shown[id]["status"] == "fixed"
+            && shown[id]["included"] == true
+            && now[id]["included"] == true
+    });
+    if !missing.is_empty() {
+        crate::fail!(
+            "whooper-submit: nothing pushed or posted: these fixes need fixes that are left out:\n{}Include those with bin/whooper draft <run-id> include-fix <id>, or leave these out with leave-out-fix.",
+            missing.concat()
+        );
+    }
+    Ok(ordered)
+}
+
+/// Every patch of run's fix conversation, the newest fix of each comment that has one, in the order
+/// included gives them but whether or not the user included them: the commits the conversation's
+/// checkout held, for a new checkout to have them again (ask_workspace::Workspace::restore_fixes).
+pub fn patches_in_order(run: &Path) -> Vec<PathBuf> {
+    in_order(run, |_, _| true)
+        .0
+        .into_iter()
+        .map(|f| f.patch)
+        .collect()
+}
+
+/// The newest fix of each comment, generation by generation and each in its fixes.json's order, that
+/// has a patch and that keep takes, given its comment's ID and its generation, each after the fixes it
+/// depends on; and a line for each fix it depends on that is not among them.
+fn in_order(run: &Path, keep: impl Fn(&str, u64) -> bool) -> (Vec<Included>, Vec<String>) {
     // Each comment's newest patch, the newest generation's last, with what it depends on.
     let mut made: Vec<(String, PathBuf, Vec<String>)> = Vec::new();
     for n in generations(run) {
@@ -519,11 +586,7 @@ pub fn included(run: &Path) -> Result<Vec<Included>> {
         for fix in result["fixes"].as_array().into_iter().flatten() {
             let id = fix["comment"].as_str().unwrap_or_default().to_string();
             made.retain(|(c, _, _)| *c != id);
-            let pushed = shown[&id]["generation"] == json!(n)
-                && shown[&id]["status"] == "fixed"
-                && shown[&id]["included"] == true
-                && now[&id]["included"] == true;
-            if let (true, Some(name)) = (pushed, fix["patch"].as_str()) {
+            if let (true, Some(name)) = (keep(&id, n), fix["patch"].as_str()) {
                 let needs = fix["depends_on"].as_array().into_iter().flatten();
                 let needs = needs.filter_map(|d| d.as_str().map(String::from)).collect();
                 made.push((id, folder(run, n).join(name), needs));
@@ -557,13 +620,7 @@ pub fn included(run: &Path) -> Result<Vec<Included>> {
     for at in 0..made.len() {
         place(at, &made, &mut ordered, &mut missing);
     }
-    if !missing.is_empty() {
-        crate::fail!(
-            "whooper-submit: nothing pushed or posted: these fixes need fixes that are left out:\n{}Include those with bin/whooper draft <run-id> include-fix <id>, or leave these out with leave-out-fix.",
-            missing.concat()
-        );
-    }
-    Ok(ordered)
+    (ordered, missing)
 }
 
 #[cfg(test)]
